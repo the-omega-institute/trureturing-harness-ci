@@ -49,4 +49,11 @@ pub fn required_passes(expected: &[Vec<u8>], observed: &[(Vec<u8>, i32)]) -> (ac
     }
     true
 }
+/// Any accepted, nonempty schedule rules out an observed failure at every selected index.
+pub proof fn no_failed_unit_in_an_accepted_plan(expected: &[Vec<u8>], observed: &[(Vec<u8>, i32)], k: int)
+    requires 0 <= k < expected.len(), expected.len() == observed.len(),
+        forall|i: int| 0 <= i < expected.len() ==> (#[trigger] expected@[i])@ == observed@[i].0@
+            && observed@[i].1 == 0,
+    ensures expected@[k]@ == observed@[k].0@ && observed@[k].1 == 0,
+{}
 }

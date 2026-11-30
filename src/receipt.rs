@@ -148,3 +148,79 @@ fn check(mut request: Request) -> Result<()> {
     println!("required passed for {} scheduled units", expected.len());
     Ok(())
 }
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use serde_json::{Value, json};
+
+    fn request() -> Value {
+        let binding = json!({
+            "base": "a".repeat(40), "candidate": "b".repeat(40),
+            "plan": "c".repeat(64), "run": "101-2"
+        });
+        json!({
+            "binding":binding, "selected":{"filemap":true,"current":true,"omega-consumer":false},
+            "receipts":[
+                {"binding":binding,"unit":"filemap","exit_code":0},
+                {"binding":binding,"unit":"current","exit_code":0}
+            ]
+        })
+    }
+
+    fn validate(req: Value) -> Result<()> {
+        check(serde_json::from_value(req)?)
+    }
+
+    #[test]
+    fn complete_receipts_in_arbitrary_order_and_no_selected_units() {
+        assert!(validate(request()).is_ok());
+        let mut req = request();
+        req["selected"] = json!({"filemap":false});
+        req["receipts"] = json!([]);
+        assert!(validate(req).is_ok());
+    }
+
+    #[test]
+    fn rejects_missing_duplicate_substituted_and_extra_receipts() {
+        let req = request();
+        let rows = req["receipts"].as_array().unwrap();
+        for value in [
+            json!([rows[0]]),
+            json!([rows[0], rows[0]]),
+            json!([rows[0], rows[1], rows[1]]),
+        ] {
+            let mut broken = req.clone();
+            broken["receipts"] = value;
+            assert!(validate(broken).is_err());
+        }
+        let mut broken = req;
+        broken["receipts"][1]["unit"] = json!("omega-consumer");
+        assert!(validate(broken).is_err());
+    }
+
+    #[test]
+    fn rejects_foreign_base_candidate_plan_or_workflow_execution() {
+        for (field, changed) in [
+            ("base", "e".repeat(40)),
+            ("candidate", "f".repeat(40)),
+            ("plan", "a".repeat(64)),
+            ("run", "101-1".to_owned()),
+            ("run", "102-2".to_owned()),
+        ] {
+            let mut req = request();
+            req["receipts"][0]["binding"][field] = json!(changed);
+            assert!(validate(req).is_err(), "foreign {field}");
+        }
+    }
+
+    #[test]
+    fn rejects_unsuccessful_receipts_and_ambiguous_plan_membership() {
+        let mut req = request();
+        req["receipts"][1]["exit_code"] = json!(2);
+        assert!(validate(req).is_err());
+        let encoded = serde_json::to_string(&request()).unwrap();
+        let broken = encoded.replace("\"filemap\":true", "\"filemap\":true,\"filemap\":false");
+        assert!(serde_json::from_str::<Request>(&broken).is_err());
+    }
+}
