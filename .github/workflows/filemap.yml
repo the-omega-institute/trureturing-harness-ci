@@ -31,3 +31,4 @@ jobs:
           mise install http:verus
           verifier=$(mise which verus)
           "$verifier" --crate-type=lib --no-cheating --no-external-by-default --num-threads 2 src/policy.rs -o "$RUNNER_TEMP/filemap-policy.rlib"
+          "$verifier" --crate-type=lib --no-cheating --no-external-by-default --num-threads 2 src/required.rs -o "$RUNNER_TEMP/required-policy.rlib"

@@ -1,4 +1,6 @@
 mod policy;
+mod receipt;
+mod required;
 
 use regex::{RegexSet, RegexSetBuilder};
 use serde::Deserialize;
@@ -126,6 +128,12 @@ fn changed_paths(bytes: &[u8]) -> Result<Vec<&str>> {
 }
 
 fn run(args: &[OsString]) -> Result<()> {
+    if args
+        .first()
+        .is_some_and(|name| name == "check-required" || name == "record-unit")
+    {
+        return receipt::run(args);
+    }
     let [command, contract_path, paths_path] = args else {
         return Err("usage: trureturing-ci select-filemap CONTRACT CHANGED_PATHS".into());
     };
