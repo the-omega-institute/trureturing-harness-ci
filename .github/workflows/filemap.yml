@@ -1,0 +1,33 @@
+name: Verify CI adapter
+on:
+  pull_request:
+    branches: [dev]
+  push:
+    branches: [dev]
+permissions:
+  contents: read
+
+jobs:
+  verify:
+    runs-on: ubuntu-24.04
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+        with:
+          persist-credentials: false
+      - uses: jdx/mise-action@924e7c586e33d7d4bae9c14e26c5d22e2beb6e78
+        with:
+          version: 2026.11.12
+          cache: false
+          install: false
+      - name: Build and test the production CLI
+        run: |
+          cargo fmt --check
+          cargo test --locked
+          cargo build --release --locked
+      - name: Verify the selection used by the production CLI
+        run: |
+          rustup toolchain install 1.95.0 --profile minimal
+          mise trust
+          mise install http:verus
+          verifier=$(mise which verus)
+          "$verifier" --crate-type=lib --no-cheating --no-external-by-default --num-threads 2 src/policy.rs -o "$RUNNER_TEMP/filemap-policy.rlib"
