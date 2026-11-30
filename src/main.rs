@@ -50,8 +50,14 @@ fn filemap_patterns(contract: Contract) -> Result<(RegexSet, RegexSet)> {
     for line in contract
         .lines
         .iter()
-        .flat_map(|line| line.lines())
-        .map(str::trim)
+        // The host parses each string with Python's splitlines() and strip().
+        .flat_map(|line| {
+            line.split([
+                '\n', '\r', '\u{b}', '\u{c}', '\u{1c}', '\u{1d}', '\u{1e}', '\u{85}', '\u{2028}',
+                '\u{2029}',
+            ])
+        })
+        .map(|line| line.trim_matches(|ch: char| ch.is_whitespace() || ch == '\u{1f}'))
     {
         if line.is_empty() || line.starts_with('#') {
             continue;
@@ -185,6 +191,20 @@ mod tests {
         assert!(!selected(RULES, b"D5/generated/X.lean\0README.md\0")?);
         assert!(selected(RULES, b"D5/generated/X.lean\0D5/Kept.lean\0")?);
         assert!(!selected(RULES, b"")?);
+        Ok(())
+    }
+
+    #[test]
+    fn honors_the_host_contract_line_boundaries() -> Result<()> {
+        for boundary in [
+            "\r", "\r\n", "\u{b}", "\u{c}", "\u{1c}", "\u{1d}", "\u{1e}", "\u{85}", "\u{2028}",
+            "\u{2029}",
+        ] {
+            let contract =
+                format!("[current]{boundary}*{boundary}[filemap]{boundary}D5/*.lean\u{1f}");
+            assert!(selected(&[&contract], b"D5/Proof.lean\0")?);
+            assert!(!selected(&[&contract], b"README.md\0")?);
+        }
         Ok(())
     }
 
