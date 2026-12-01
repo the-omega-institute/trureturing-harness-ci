@@ -23,7 +23,22 @@ struct Arguments {
 
 fn run(args: Arguments) -> Result<serde_json::Value> {
     let cutoff = args.as_of;
-    let numbers = args.issue;
+    let mut numbers = args.issue;
+    if numbers.is_empty() {
+        match std::env::var("READOUT_ISSUES") {
+            Ok(list) => {
+                for number in list.split_ascii_whitespace() {
+                    numbers.push(
+                        number
+                            .parse()
+                            .map_err(|_| error("ISSUE_IDENTITY", number))?,
+                    );
+                }
+            }
+            Err(std::env::VarError::NotPresent) => {}
+            Err(err) => return Err(error("ISSUE_IDENTITY", err)),
+        }
+    }
     let batch = if numbers.is_empty() {
         let mut input = String::new();
         std::io::stdin()

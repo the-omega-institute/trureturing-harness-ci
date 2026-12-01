@@ -138,16 +138,23 @@ esac
     paths.extend(std::env::split_paths(
         &std::env::var_os("PATH").unwrap_or_default(),
     ));
-    let output = Command::new(env!("CARGO_BIN_EXE_trureturing-research-readouts"))
-        .args(["--as-of", AFTER, "--issue", "7"])
-        .env("READOUT_FIXTURE", root)
-        .env("PATH", std::env::join_paths(paths).unwrap())
-        .output()
-        .unwrap();
-    assert!(
-        output.status.success(),
-        "{}",
-        String::from_utf8_lossy(&output.stderr)
-    );
-    assert_eq!(output.stdout, cli(&batch.to_string()).stdout);
+    let binary = env!("CARGO_BIN_EXE_trureturing-research-readouts");
+    for use_make_input in [false, true] {
+        let mut cmd = Command::new(binary);
+        cmd.args(["--as-of", AFTER])
+            .env("READOUT_FIXTURE", root)
+            .env("PATH", std::env::join_paths(&paths).unwrap());
+        if use_make_input {
+            cmd.env("READOUT_ISSUES", "  7  ");
+        } else {
+            cmd.args(["--issue", "7"]);
+        }
+        let output = cmd.output().unwrap();
+        assert!(
+            output.status.success(),
+            "{}",
+            String::from_utf8_lossy(&output.stderr)
+        );
+        assert_eq!(output.stdout, cli(&batch.to_string()).stdout);
+    }
 }
