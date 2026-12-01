@@ -1,0 +1,9 @@
+# OEIS preregistration readings
+
+Run `trureturing-prereg-readings A123456 [extra-grep-pattern ...]` from the trureturing checkout. The command prints the OEIS entry, settlement markers belonging to each stated conjecture, the arXiv OpenSearch total, matches in the fetched origin/dev revision, and matches in the local Mathlib sources. With no extra pattern the Mathlib section records that no declaration search was requested.
+
+The entry and scanner use the same identified OEIS response. The scanner processes comment lines followed by formula lines, in source order within each field. An explicit conjecture can carry its own settlement marker. Subsequent markers belong to that conjecture until another conjecture begins. These lexical observations support a literature search. Reading the cited papers and determining the mathematical status of the statement require separate evidence.
+
+The process exits 0 when all five readings are available, 3 when a requested reading is unavailable and 2 for invalid invocation or missing prerequisites. Each result distinguishes a successful search with zero matches from a failed request or an invalid search pattern. The executable reads Git, curl and grep results, Git and Mathlib files, the system clock, OEIS text and arXiv Atom XML as external inputs.
+
+The CLI uses the production functions in `src/policy.rs` to decide which lines start a conjecture, which observed arXiv responses are readable, and whether all requested readings completed. The workflow runs Verus on this file with the repository's pinned verifier. Native tests cover marker attribution across multiple conjectures and the XML parser's acceptance of unique numeric totals. [Original readings and scanner](https://github.com/the-omega-institute/trureturing-tools/tree/65f6de092fe96c3e0dc05921fea775e84615826f/tools/scripts/agent/openproblem)
