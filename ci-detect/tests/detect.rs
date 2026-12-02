@@ -168,3 +168,39 @@ fn describe_appends_one_ascii_json_line_in_declared_order() {
     assert_eq!(invoke("a").status.code(), Some(2));
     assert_eq!(fs::read_to_string(out).unwrap(), record);
 }
+
+#[test]
+fn judge_recipe_preserves_cache_input_and_rejects_invalid_registries() {
+    let temp = tempfile::tempdir().unwrap();
+    let meta = temp.path().join("Meta");
+    fs::create_dir(&meta).unwrap();
+    let path = meta.join("ci-units.json");
+    let mut input = registry();
+    let invoke = || {
+        Command::new(env!("CARGO_BIN_EXE_trureturing-ci-detect"))
+            .args(["--current", "judge-recipe"])
+            .current_dir(temp.path())
+            .env_remove("GITHUB_OUTPUT")
+            .output()
+            .unwrap()
+    };
+    input["current"]["judge_build_args"] = json!([
+        "safe_AZaz09@%+=:,./-",
+        "two words",
+        "a'b",
+        "目录\n😀",
+        "$cache"
+    ]);
+    fs::write(&path, input.to_string()).unwrap();
+    let out = invoke();
+    assert!(out.status.success());
+    assert_eq!(
+        String::from_utf8(out.stdout).unwrap(),
+        "safe_AZaz09@%+=:,./- 'two words' 'a'\"'\"'b' '目录\n😀' '$cache'\n"
+    );
+    input["units"]["a"]["project"] = json!("");
+    fs::write(&path, input.to_string()).unwrap();
+    let rejected = invoke();
+    assert_eq!(rejected.status.code(), Some(2));
+    assert!(rejected.stdout.is_empty());
+}

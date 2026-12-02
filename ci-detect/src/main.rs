@@ -145,6 +145,25 @@ fn describe(contract: &Registry, name: &str) -> Result<()> {
 enum Operation<'a> {
     Select(&'a Path),
     Describe(&'a str),
+    JudgeRecipe,
+}
+
+fn write_judge_recipe(arguments: &[String]) -> Result<()> {
+    let mut out = io::BufWriter::new(io::stdout().lock());
+    for (index, arg) in arguments.iter().enumerate() {
+        if index != 0 {
+            out.write_all(b" ")?;
+        }
+        // The source job hashes the shlex.join representation, including its final newline.
+        if arg.bytes().all(policy::plain_recipe_byte) {
+            out.write_all(arg.as_bytes())?;
+        } else {
+            write!(out, "'{}'", arg.replace('\'', "'\"'\"'"))?;
+        }
+    }
+    writeln!(out)?;
+    out.flush()?;
+    Ok(())
 }
 
 fn run() -> Result<()> {
@@ -154,7 +173,11 @@ fn run() -> Result<()> {
         [flag, name] if flag == "--describe" => {
             Operation::Describe(name.to_str().ok_or("invalid unit name")?)
         }
-        _ => return Err("usage: trureturing-ci-detect CHANGED_PATHS | --describe UNIT".into()),
+        [flag, name] if flag == "--current" && name == "judge-recipe" => Operation::JudgeRecipe,
+        _ => return Err(
+            "usage: trureturing-ci-detect CHANGED_PATHS | --describe UNIT | --current judge-recipe"
+                .into(),
+        ),
     };
     let raw = fs::read_to_string("Meta/ci-units.json")?;
     let revision = Sha256::digest(raw.as_bytes())
@@ -196,8 +219,10 @@ fn run() -> Result<()> {
         scope(current.report_paths, manifest.path())?,
         scope(current.delta_paths, manifest.path())?,
     );
-    if let Operation::Describe(name) = operation {
-        return describe(&contract, name);
+    match operation {
+        Operation::Describe(name) => return describe(&contract, name),
+        Operation::JudgeRecipe => return write_judge_recipe(&current.judge_build_args),
+        Operation::Select(_) => {}
     }
     let tree = Command::new("git")
         .args(["rev-parse", "HEAD^{tree}"])
