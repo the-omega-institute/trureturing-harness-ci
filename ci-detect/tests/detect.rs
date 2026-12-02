@@ -127,3 +127,44 @@ fn rejects_invalid_registry_or_manifest_before_appending() {
     }
     assert_eq!(detect(&s, b"unterminated").0, 2);
 }
+
+#[test]
+fn describe_appends_one_ascii_json_line_in_declared_order() {
+    let tmp = tempfile::tempdir().unwrap();
+    let dir = tmp.path().join("Meta");
+    fs::create_dir(&dir).unwrap();
+    let path = dir.join("ci-units.json");
+    let mut data = registry();
+    data["units"]["a"]["cache-dependency-path"] = json!("😀\n编译\u{7f}");
+    fs::write(&path, data.to_string()).unwrap();
+    let out = tmp.path().join("outputs");
+    fs::write(&out, "previous=ok\n").unwrap();
+    let invoke = |name: &str| {
+        Command::new(env!("CARGO_BIN_EXE_trureturing-ci-detect"))
+            .args(["--describe", name])
+            .current_dir(tmp.path())
+            .env("GITHUB_OUTPUT", &out)
+            .output()
+            .unwrap()
+    };
+    let result = invoke("a");
+    assert!(
+        result.status.success(),
+        "{}",
+        String::from_utf8_lossy(&result.stderr)
+    );
+    assert!(result.stdout.is_empty());
+    let record = concat!(
+        "previous=ok\ndefinition=",
+        r#"{"command":"","project":"one","dotnet":true,"lean":"none","cache-dependency-path":"\ud83d\ude00\n\u7f16\u8bd1\u007f"}"#,
+        "\n"
+    );
+    assert_eq!(fs::read_to_string(&out).unwrap(), record);
+    for name in ["absent", "current"] {
+        assert_eq!(invoke(name).status.code(), Some(2));
+    }
+    data["units"]["z"]["project"] = json!("also a command");
+    fs::write(&path, data.to_string()).unwrap();
+    assert_eq!(invoke("a").status.code(), Some(2));
+    assert_eq!(fs::read_to_string(out).unwrap(), record);
+}

@@ -8,9 +8,10 @@ use std::collections::BTreeMap;
 use std::env;
 use std::error::Error;
 use std::fmt;
+use std::fmt::Write as _;
 use std::fs::{self, OpenOptions};
 use std::io::{self, Write};
-use std::path::{Path, PathBuf};
+use std::path::Path;
 use std::process::{Command, ExitCode, Stdio};
 
 type Result<T> = std::result::Result<T, Box<dyn Error>>;
@@ -110,15 +111,51 @@ fn scope(patterns: String, manifest: &Path) -> Result<bool> {
         .ok_or_else(|| "missing current scope".into())
 }
 
-fn run() -> Result<()> {
-    let mut args = env::args_os().skip(1);
-    let changed = PathBuf::from(
-        args.next()
-            .ok_or("usage: trureturing-ci-detect CHANGED_PATHS")?,
-    );
-    if args.next().is_some() {
-        return Err("usage: trureturing-ci-detect CHANGED_PATHS".into());
+fn append_output(record: &str) -> Result<()> {
+    let path = env::var_os("GITHUB_OUTPUT").ok_or("GITHUB_OUTPUT is required")?;
+    OpenOptions::new()
+        .create(true)
+        .append(true)
+        .open(path)?
+        .write_all(record.as_bytes())?;
+    Ok(())
+}
+
+fn describe(contract: &Registry, name: &str) -> Result<()> {
+    let raw = contract
+        .units
+        .get(name)
+        .ok_or_else(|| format!("unknown unit: {name}"))?;
+    let value: serde_json::Value = object(raw.get())?;
+    // Actions receives one compact JSON line in registry field order, with ASCII escapes.
+    let mut record = String::from("definition=");
+    for ch in serde_json::to_string(&value)?.chars() {
+        if ch < '\u{7f}' {
+            record.push(ch);
+        } else {
+            for word in ch.encode_utf16(&mut [0; 2]) {
+                write!(record, "\\u{word:04x}")?;
+            }
+        }
     }
+    record.push('\n');
+    append_output(&record)
+}
+
+enum Operation<'a> {
+    Select(&'a Path),
+    Describe(&'a str),
+}
+
+fn run() -> Result<()> {
+    let args: Vec<_> = env::args_os().skip(1).collect();
+    let operation = match args.as_slice() {
+        [path] => Operation::Select(Path::new(path)),
+        [flag, name] if flag == "--describe" => {
+            Operation::Describe(name.to_str().ok_or("invalid unit name")?)
+        }
+        _ => return Err("usage: trureturing-ci-detect CHANGED_PATHS | --describe UNIT".into()),
+    };
     let raw = fs::read_to_string("Meta/ci-units.json")?;
     let revision = Sha256::digest(raw.as_bytes())
         .iter()
@@ -141,13 +178,17 @@ fn run() -> Result<()> {
     }
     // Each selector reads the same snapshot even if the original manifest changes.
     let mut manifest = tempfile::NamedTempFile::new()?;
-    io::copy(&mut fs::File::open(changed)?, &mut manifest)?;
+    if let Operation::Select(path) = operation {
+        io::copy(&mut fs::File::open(path)?, &mut manifest)?;
+    }
     let (map_text, hits) = select(&contract.rules, manifest.path())?;
     let current_hit = *hits.get("current").ok_or("missing current unit")?;
-    if contract.units.contains_key("current")
-        || hits.len() != contract.units.len() + 1
-        || !contract.units.keys().all(|name| hits.contains_key(name))
-    {
+    if !policy::unit_sections_agree(
+        contract.units.contains_key("current"),
+        hits.len(),
+        contract.units.len(),
+        contract.units.keys().all(|name| hits.contains_key(name)),
+    ) {
         return Err("registered sections and executable units differ".into());
     }
     let (report, delta, source_delta) = policy::current_work(
@@ -155,6 +196,9 @@ fn run() -> Result<()> {
         scope(current.report_paths, manifest.path())?,
         scope(current.delta_paths, manifest.path())?,
     );
+    if let Operation::Describe(name) = operation {
+        return describe(&contract, name);
+    }
     let tree = Command::new("git")
         .args(["rev-parse", "HEAD^{tree}"])
         .output()?;
@@ -168,15 +212,10 @@ fn run() -> Result<()> {
         "push"
     };
     let base = env::var("CI_BASE").ok().filter(|v| !v.is_empty());
-    let path = env::var_os("GITHUB_OUTPUT").ok_or("GITHUB_OUTPUT is required")?;
     let record = format!(
         "hits={map_text}\nreport={report}\ndelta={delta}\nsource-delta={source_delta}\nfull-report=false\ncontract_revision={revision}\n"
     );
-    OpenOptions::new()
-        .create(true)
-        .append(true)
-        .open(path)?
-        .write_all(record.as_bytes())?;
+    append_output(&record)?;
     println!(
         "CI_SELECTION {}",
         serde_json::json!({
