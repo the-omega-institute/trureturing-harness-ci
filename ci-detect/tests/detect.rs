@@ -521,3 +521,64 @@ fn scoped_check_selects_the_base_and_normalizes_the_protected_exit() {
         );
     }
 }
+
+#[test]
+fn local_unit_owns_its_allowance_and_keeps_actions_output() {
+    let temp = tempfile::tempdir().unwrap();
+    let root = temp.path();
+    fs::create_dir(root.join("Meta")).unwrap();
+    let mut contract = registry();
+    contract["units"]["z"]["lean"] = json!("none");
+    contract["units"]["z"]["command"] = json!(
+        "test -f \"$STRATALINT_CI_COMPUTE_BUDGET\" && test \"$CI_DOTNET_PREPARED\" = 0 && printf ran > marker"
+    );
+    fs::write(root.join("Meta/ci-units.json"), contract.to_string()).unwrap();
+    let output = root.join("actions-output");
+    fs::write(&output, "prior=kept\n").unwrap();
+    let result = Command::new(env!("CARGO_BIN_EXE_trureturing-ci-check"))
+        .args(["local-unit", "z"])
+        .current_dir(root)
+        .env("GITHUB_OUTPUT", &output)
+        .env("STRATALINT_CI_COMPUTE_BUDGET", root.join("absent"))
+        .env_remove("STRATALINT_CI_COMPUTE_ACTIVE")
+        .output()
+        .unwrap();
+    assert!(
+        result.status.success(),
+        "{}",
+        String::from_utf8_lossy(&result.stderr)
+    );
+    assert_eq!(fs::read_to_string(root.join("marker")).unwrap(), "ran");
+    assert_eq!(fs::read_to_string(output).unwrap(), "prior=kept\n");
+    assert!(!root.join("absent").exists());
+}
+
+#[test]
+fn failed_local_toolchain_blocks_dependency_preparation_and_unit() {
+    use std::os::unix::fs::PermissionsExt;
+    let temp = tempfile::tempdir().unwrap();
+    let root = temp.path();
+    fs::create_dir(root.join("Meta")).unwrap();
+    let mut contract = registry();
+    contract["units"]["a"]["lean"] = json!("build");
+    fs::write(root.join("Meta/ci-units.json"), contract.to_string()).unwrap();
+    fs::write(root.join("lean-toolchain"), "local-pin\n").unwrap();
+    fs::create_dir_all(root.join(".elan/bin")).unwrap();
+    let elan = root.join(".elan/bin/elan");
+    fs::write(
+        &elan,
+        "#!/bin/sh\ntest \"$*\" = 'run local-pin lake --version' || exit 78\nexit 77\n",
+    )
+    .unwrap();
+    fs::set_permissions(&elan, fs::Permissions::from_mode(0o755)).unwrap();
+    let result = Command::new(env!("CARGO_BIN_EXE_trureturing-ci-check"))
+        .args(["local-unit", "a"])
+        .current_dir(root)
+        .env("HOME", root)
+        .output()
+        .unwrap();
+    assert_eq!(result.status.code(), Some(77));
+    let stdout = String::from_utf8(result.stdout).unwrap();
+    assert!(stdout.contains("\"status\":\"blocked\""));
+    assert!(!stdout.contains("restore:"));
+}

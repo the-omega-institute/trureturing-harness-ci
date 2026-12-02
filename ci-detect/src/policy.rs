@@ -28,6 +28,15 @@ pub fn protected_only_exit(delta: bool, raw: u8) -> (normalized: u8)
     if delta && raw == 3 { 0 } else { raw }
 }
 
+pub fn local_preparation_failure(lean: u8, dependencies: u8) -> (code: u8)
+    ensures
+        (code == 0) == (lean == 0 && dependencies == 0),
+        lean != 0 ==> code == lean,
+        lean == 0 ==> code == dependencies,
+{
+    if lean != 0 { lean } else { dependencies }
+}
+
 pub enum SourceStatus { NotApplicable, Accepted, Rejected, JudgeFailed, Infrastructure, Timeout, Cancelled }
 
 // The caller supplies a completed source exit or a nonzero preparation/build exit.

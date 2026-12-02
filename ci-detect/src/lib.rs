@@ -126,6 +126,11 @@ impl ValidatedRegistry {
         object(raw.get())
     }
 
+    pub fn local_toolchains(&self, name: &str) -> Result<(bool, bool)> {
+        let unit = self.unit(name)?;
+        Ok((unit.lean != "none", unit.dotnet))
+    }
+
     pub fn restore_projects(&self, name: &str) -> Result<Vec<String>> {
         let unit = self.unit(name)?;
         if !unit.dotnet {

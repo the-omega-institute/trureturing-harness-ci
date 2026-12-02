@@ -1,5 +1,5 @@
 use std::env;
-use std::ffi::OsStr;
+use std::ffi::{OsStr, OsString};
 use std::fs::{File, OpenOptions};
 use std::io::{self, Write};
 use std::os::unix::process::ExitStatusExt;
@@ -12,6 +12,16 @@ fn run_command<S: AsRef<OsStr>>(check: &str, argv: &[S], budgeted: bool) -> Resu
 }
 
 fn execute<S: AsRef<OsStr>>(check: &str, argv: &[S], budgeted: bool, delta: bool) -> Result<u8> {
+    execute_with_env(check, argv, budgeted, delta, &[])
+}
+
+fn execute_with_env<S: AsRef<OsStr>>(
+    check: &str,
+    argv: &[S],
+    budgeted: bool,
+    delta: bool,
+    child_env: &[(&str, OsString)],
+) -> Result<u8> {
     let logged: Vec<_> = argv
         .iter()
         .map(|arg| arg.as_ref().to_string_lossy())
@@ -21,24 +31,39 @@ fn execute<S: AsRef<OsStr>>(check: &str, argv: &[S], budgeted: bool, delta: bool
         serde_json::json!({"check": check, "argv": logged})
     );
     io::stdout().flush()?;
-    let result = if budgeted {
-        match env::var_os("STRATALINT_CI_COMPUTE_BUDGET").filter(|path| !path.is_empty()) {
-            Some(path) => Command::new("chrono-ci")
-                .arg("run-budget")
-                .arg(path)
-                .args([
-                    "21600",
-                    "STRATALINT_CI_COMPUTE_ACTIVE",
-                    "--shell-status",
-                    "--",
-                ])
-                .args(argv)
-                .status(),
-            None => Err(io::Error::other("compute allowance is not initialized")),
-        }
+    let configured = if budgeted {
+        let budget = child_env
+            .iter()
+            .find(|(key, _)| *key == "STRATALINT_CI_COMPUTE_BUDGET")
+            .map(|(_, path)| path.clone())
+            .or_else(|| env::var_os("STRATALINT_CI_COMPUTE_BUDGET"))
+            .filter(|path| !path.is_empty());
+        budget
+            .map(|path| {
+                let mut command = Command::new("chrono-ci");
+                command
+                    .arg("run-budget")
+                    .arg(path)
+                    .args([
+                        "21600",
+                        "STRATALINT_CI_COMPUTE_ACTIVE",
+                        "--shell-status",
+                        "--",
+                    ])
+                    .args(argv);
+                command
+            })
+            .ok_or_else(|| io::Error::other("compute allowance is not initialized"))
     } else {
-        Command::new(&argv[0]).args(&argv[1..]).status()
+        let mut command = Command::new(&argv[0]);
+        command.args(&argv[1..]);
+        Ok(command)
     };
+    let result = configured.and_then(|mut command| {
+        command
+            .envs(child_env.iter().map(|(key, value)| (*key, value)))
+            .status()
+    });
     let code = match result {
         Ok(status) => status
             .code()
@@ -166,19 +191,82 @@ fn prerequisite(registry: &ValidatedRegistry) -> Result<u8> {
     finish_prerequisite(policy::prerequisite_status(false, code), code)
 }
 
-fn prepare_unit(name: &str) -> Result<u8> {
-    let projects = read_registry(None)?.restore_projects(name)?;
+fn prepare_unit(
+    registry: &ValidatedRegistry,
+    name: &str,
+    child_env: &[(&str, OsString)],
+) -> Result<u8> {
+    let projects = registry.restore_projects(name)?;
     for project in projects {
-        let code = run_command(
+        let code = execute_with_env(
             &format!("restore:{project}"),
             &["dotnet", "restore", &project, "--locked-mode"],
             false,
+            false,
+            child_env,
         )?;
         if !matches!(policy::check_outcome(code), policy::CheckOutcome::Success) {
             return Ok(code);
         }
     }
     Ok(0)
+}
+
+fn local_unit(name: &str) -> Result<u8> {
+    let registry = read_registry(None)?;
+    let (needs_lean, needs_dotnet) = registry.local_toolchains(name)?;
+    let mut child_env = Vec::new();
+    let lean_exit = if needs_lean {
+        let pin = std::fs::read_to_string("lean-toolchain")?;
+        let pin = pin.trim();
+        if pin.is_empty() {
+            return Err("empty Lean toolchain pin".into());
+        }
+        let home = env::home_dir().ok_or("local home directory is unavailable")?;
+        let original = env::var_os("PATH").unwrap_or_default();
+        let path = env::join_paths(
+            std::iter::once(home.join(".elan/bin")).chain(env::split_paths(&original)),
+        )?;
+        child_env.push(("PATH", path));
+        execute_with_env(
+            "prepare:lean-toolchain",
+            &["elan", "run", pin, "lake", "--version"],
+            false,
+            false,
+            &child_env,
+        )?
+    } else {
+        0
+    };
+    let restore_exit = if lean_exit == 0 {
+        prepare_unit(&registry, name, &child_env)?
+    } else {
+        0
+    };
+    let failure = policy::local_preparation_failure(lean_exit, restore_exit);
+    if failure != 0 {
+        skipped(name, "blocked");
+        return Ok(failure);
+    }
+    let directory = tempfile::Builder::new().prefix("ci-unit-").tempdir()?;
+    let budget = directory.path().join("budget");
+    let initialized = Command::new("chrono-ci")
+        .args(["budget-seconds", "restore"])
+        .arg(&budget)
+        .args(["21600", "7200"])
+        .envs(child_env.iter().map(|(key, value)| (*key, value)))
+        .stdout(Stdio::null())
+        .status()?;
+    if !initialized.success() {
+        return Err("could not initialize the local CI allowance".into());
+    }
+    child_env.push((
+        "CI_DOTNET_PREPARED",
+        if needs_dotnet { "1" } else { "0" }.into(),
+    ));
+    child_env.push(("STRATALINT_CI_COMPUTE_BUDGET", budget.into_os_string()));
+    let command = registry.unit_command(name)?;
+    execute_with_env(name, &command, true, false, &child_env)
 }
 
 #[derive(serde::Deserialize, serde::Serialize)]
@@ -274,7 +362,7 @@ fn pr_lean(scope: Option<&Path>) -> Result<u8> {
 
 fn run() -> Result<u8> {
     let args: Vec<_> = env::args_os().skip(1).collect();
-    let usage = "usage: trureturing-ci-check current prepare|build-judge|prerequisite|check-delta or current lean-plan|pr-lean --scope-file FILE or unit NAME [--prepare]";
+    let usage = "usage: trureturing-ci-check current prepare|build-judge|prerequisite|check-delta or current lean-plan|pr-lean --scope-file FILE or unit NAME [--prepare] or local-unit NAME";
     if let [command, phase, flag, file] = args.as_slice()
         && command == "current"
         && flag == "--scope-file"
@@ -294,11 +382,18 @@ fn run() -> Result<u8> {
         && command == "unit"
         && flag == "--prepare"
     {
-        return prepare_unit(name.to_str().ok_or("invalid unit name")?);
+        return prepare_unit(
+            &read_registry(None)?,
+            name.to_str().ok_or("invalid unit name")?,
+            &[],
+        );
     }
     let [command, name] = args.as_slice() else {
         return Err(usage.into());
     };
+    if command == "local-unit" {
+        return local_unit(name.to_str().ok_or("invalid unit name")?);
+    }
     if command == "unit" {
         return run_unit(name.to_str().ok_or("invalid unit name")?);
     }
