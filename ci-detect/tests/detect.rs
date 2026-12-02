@@ -350,3 +350,33 @@ fn prepare_filemap_restores_only_declared_project_sets() {
         assert!(!root.join("receipt").exists());
     }
 }
+
+#[test]
+fn check_delta_validates_the_local_report_scope() {
+    let temp = tempfile::tempdir().unwrap();
+    let root = temp.path();
+    fs::create_dir(root.join("Meta")).unwrap();
+    fs::write(root.join("Meta/ci-units.json"), registry().to_string()).unwrap();
+    for (manifest, expected) in [("src/x\0", 0), ("", 0), ("report/x\0", 2), ("malformed", 2)] {
+        fs::write(root.join("manifest"), manifest).unwrap();
+        let output = Command::new(env!("CARGO_BIN_EXE_trureturing-ci-check"))
+            .args(["current", "check-delta"])
+            .current_dir(root)
+            .env("CI_CHANGED_PATHS_FILE", "manifest")
+            .env_remove("CI_BASE")
+            .output()
+            .unwrap();
+        assert_eq!(output.status.code(), Some(expected));
+        if expected == 0 {
+            let text = String::from_utf8(output.stdout).unwrap();
+            let row: Value =
+                serde_json::from_str(text.trim().strip_prefix("CI_CHECK ").unwrap()).unwrap();
+            assert_eq!(
+                row,
+                json!({"check":"check-delta","status":"not-applicable","raw_exit":null,"exit":null})
+            );
+        } else {
+            assert!(output.stdout.is_empty());
+        }
+    }
+}

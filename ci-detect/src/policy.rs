@@ -84,6 +84,7 @@ pub fn current_work(current: bool, report_scope: bool, delta_scope: bool) -> (pl
     ensures
         plan.0 == (current && report_scope),
         plan.1 == (current && report_scope && delta_scope),
+        !plan.0 ==> !plan.1,
         plan.2 == (current && delta_scope),
 {
     let report = current && report_scope;
