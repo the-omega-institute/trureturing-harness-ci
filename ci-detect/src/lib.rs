@@ -35,13 +35,12 @@ struct Current {
 #[derive(Deserialize)]
 #[serde(deny_unknown_fields)]
 struct Unit {
-    #[serde(rename = "dotnet")]
-    _dotnet: bool,
+    dotnet: bool,
     lean: String,
     project: String,
     command: String,
     #[serde(rename = "cache-dependency-path")]
-    _cache_dependency_path: String,
+    cache_dependency_path: String,
 }
 
 // A serde struct also accepts a positional array. This contract requires named JSON members.
@@ -119,12 +118,75 @@ pub struct ValidatedRegistry {
 }
 
 impl ValidatedRegistry {
-    pub fn unit_command(&self, name: &str) -> Result<Vec<String>> {
+    fn unit(&self, name: &str) -> Result<Unit> {
         let raw = self
             .units
             .get(name)
             .ok_or_else(|| format!("unknown unit: {name}"))?;
-        let unit: Unit = object(raw.get())?;
+        object(raw.get())
+    }
+
+    pub fn restore_projects(&self, name: &str) -> Result<Vec<String>> {
+        let unit = self.unit(name)?;
+        if !unit.dotnet {
+            return Ok(Vec::new());
+        }
+        if !unit.project.is_empty() {
+            let project = Path::new(&unit.project)
+                .components()
+                .filter(|c| *c != std::path::Component::CurDir)
+                .collect::<std::path::PathBuf>();
+            let mut projects = vec![
+                if project.as_os_str().is_empty() {
+                    ".".into()
+                } else {
+                    project.to_str().ok_or("invalid project path")?.into()
+                },
+                String::from("tools/StrataLint.TestEvidence/StrataLint.TestEvidence.csproj"),
+            ];
+            projects.sort_by(|a, b| {
+                Path::new(a)
+                    .components()
+                    .map(|c| c.as_os_str())
+                    .cmp(Path::new(b).components().map(|c| c.as_os_str()))
+            });
+            projects.dedup();
+            return Ok(projects);
+        }
+        let patterns: Vec<_> = unit
+            .cache_dependency_path
+            .split([
+                '\n', '\r', '\u{b}', '\u{c}', '\u{1c}', '\u{1d}', '\u{1e}', '\u{85}', '\u{2028}',
+                '\u{2029}',
+            ])
+            .map(|s| {
+                s.trim_matches(|c: char| c.is_whitespace() || ('\u{1c}'..='\u{1f}').contains(&c))
+            })
+            .filter(|s| !s.is_empty())
+            .collect();
+        let mut command = Command::new("chrono-ci")
+            .args(["sibling-files", ".csproj"])
+            .stdin(Stdio::piped())
+            .stdout(Stdio::piped())
+            .spawn()?;
+        let sent = serde_json::to_writer(
+            command.stdin.take().ok_or("missing pattern input")?,
+            &patterns,
+        );
+        let result = command.wait_with_output()?;
+        sent?;
+        if !result.status.success() {
+            return Err("could not select projects for dependency restoration".into());
+        }
+        let projects: Vec<String> = serde_json::from_slice(&result.stdout)?;
+        if projects.is_empty() {
+            return Err("no projects selected for dependency restoration".into());
+        }
+        Ok(projects)
+    }
+
+    pub fn unit_command(&self, name: &str) -> Result<Vec<String>> {
+        let unit = self.unit(name)?;
         if unit.project.is_empty() {
             Ok(vec![
                 "bash".into(),
