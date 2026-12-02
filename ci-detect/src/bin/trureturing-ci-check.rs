@@ -1,15 +1,20 @@
 use std::env;
-use std::fs::OpenOptions;
+use std::ffi::OsStr;
+use std::fs::{File, OpenOptions};
 use std::io::{self, Write};
 use std::os::unix::process::ExitStatusExt;
-use std::path::PathBuf;
-use std::process::{Command, ExitCode};
+use std::path::{Path, PathBuf};
+use std::process::{Command, ExitCode, Stdio};
 use trureturing_ci_detect::{Result, ValidatedRegistry, policy, read_registry};
 
-fn run_command(check: &str, argv: &[&str], budgeted: bool) -> Result<u8> {
+fn run_command<S: AsRef<OsStr>>(check: &str, argv: &[S], budgeted: bool) -> Result<u8> {
+    let logged: Vec<_> = argv
+        .iter()
+        .map(|arg| arg.as_ref().to_string_lossy())
+        .collect();
     println!(
         "CI_COMMAND {}",
-        serde_json::json!({"check": check, "argv": argv})
+        serde_json::json!({"check": check, "argv": logged})
     );
     io::stdout().flush()?;
     let result = if budgeted {
@@ -28,7 +33,7 @@ fn run_command(check: &str, argv: &[&str], budgeted: bool) -> Result<u8> {
             None => Err(io::Error::other("compute allowance is not initialized")),
         }
     } else {
-        Command::new(argv[0]).args(&argv[1..]).status()
+        Command::new(&argv[0]).args(&argv[1..]).status()
     };
     let code = match result {
         Ok(status) => status
@@ -167,9 +172,84 @@ fn prepare_unit(name: &str) -> Result<u8> {
     Ok(0)
 }
 
+#[derive(serde::Deserialize, serde::Serialize)]
+struct LeanPlan {
+    targets: Vec<String>,
+    programs: Vec<String>,
+    #[serde(flatten)]
+    fields: serde_json::Map<String, serde_json::Value>,
+}
+
+// This subprocess runs both Scribe selection and plan serialization inside the job allowance.
+fn write_lean_plan(changed: &Path, scope: &Path) -> Result<u8> {
+    let mut command = Command::new("trureturing-scribe");
+    command
+        .args(["lean-inputs", "--affected", "--paths-from"])
+        .arg(changed);
+    if let Some(base) = env::var_os("CI_BASE").filter(|value| !value.is_empty()) {
+        command.arg("--base").arg(base);
+    }
+    let output = command.stderr(Stdio::inherit()).output()?;
+    if !output.status.success() {
+        return Ok(output
+            .status
+            .code()
+            .unwrap_or_else(|| 128 + output.status.signal().unwrap_or(0)) as u8);
+    }
+    let mut plan: LeanPlan = serde_json::from_slice(&output.stdout)?;
+    plan.fields
+        .insert("cache_suites".into(), serde_json::json!([]));
+    let parent = scope
+        .parent()
+        .filter(|p| !p.as_os_str().is_empty())
+        .unwrap_or(Path::new("."));
+    let mut file = tempfile::NamedTempFile::new_in(parent)?;
+    serde_json::to_writer(&mut file, &plan)?;
+    file.persist(scope)?;
+    Ok(0)
+}
+
+fn lean_plan(scope: &Path) -> Result<u8> {
+    let changed = changed_paths();
+    read_registry(Some(&changed))?;
+    let exe = env::current_exe()?;
+    let code = run_command(
+        "lean-plan",
+        &[
+            exe.as_os_str(),
+            OsStr::new("write-lean-plan"),
+            changed.as_os_str(),
+            scope.as_os_str(),
+        ],
+        true,
+    )?;
+    if code != 0 {
+        return Ok(code);
+    }
+    let plan: LeanPlan = serde_json::from_reader(File::open(scope)?)?;
+    let builds = policy::builds_lean(plan.targets.len(), plan.programs.len());
+    if let Some(path) = env::var_os("GITHUB_OUTPUT").filter(|path| !path.is_empty()) {
+        let mut output = OpenOptions::new().append(true).create(true).open(path)?;
+        output.write_all(format!("builds_lean={builds}\nneeds_lean={builds}\n").as_bytes())?;
+    }
+    Ok(0)
+}
+
 fn run() -> Result<u8> {
     let args: Vec<_> = env::args_os().skip(1).collect();
-    let usage = "usage: trureturing-ci-check current prepare|build-judge|prerequisite|check-delta or unit NAME [--prepare]";
+    let usage = "usage: trureturing-ci-check current prepare|build-judge|prerequisite|check-delta or current lean-plan --scope-file FILE or unit NAME [--prepare]";
+    if let [command, phase, flag, file] = args.as_slice()
+        && command == "current"
+        && phase == "lean-plan"
+        && flag == "--scope-file"
+    {
+        return lean_plan(Path::new(file));
+    }
+    if let [command, changed, scope] = args.as_slice()
+        && command == "write-lean-plan"
+    {
+        return write_lean_plan(Path::new(changed), Path::new(scope));
+    }
     if let [command, name, flag] = args.as_slice()
         && command == "unit"
         && flag == "--prepare"
@@ -209,14 +289,17 @@ fn run() -> Result<u8> {
 }
 
 fn current_registry() -> Result<ValidatedRegistry> {
-    let changed = env::var_os("CI_CHANGED_PATHS_FILE")
+    read_registry(Some(&changed_paths()))
+}
+
+fn changed_paths() -> PathBuf {
+    env::var_os("CI_CHANGED_PATHS_FILE")
         .filter(|path| !path.is_empty())
         .map(PathBuf::from)
         .unwrap_or_else(|| {
             PathBuf::from(env::var_os("RUNNER_TEMP").unwrap_or_else(|| "/nonexistent".into()))
                 .join("changed-paths")
-        });
-    read_registry(Some(&changed))
+        })
 }
 
 fn main() -> ExitCode {
