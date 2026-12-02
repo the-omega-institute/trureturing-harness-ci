@@ -152,9 +152,30 @@ fn prerequisite(registry: &ValidatedRegistry) -> Result<u8> {
     finish_prerequisite(policy::prerequisite_status(false, code), code)
 }
 
+fn prepare_unit(name: &str) -> Result<u8> {
+    let projects = read_registry(None)?.restore_projects(name)?;
+    for project in projects {
+        let code = run_command(
+            &format!("restore:{project}"),
+            &["dotnet", "restore", &project, "--locked-mode"],
+            false,
+        )?;
+        if !matches!(policy::check_outcome(code), policy::CheckOutcome::Success) {
+            return Ok(code);
+        }
+    }
+    Ok(0)
+}
+
 fn run() -> Result<u8> {
     let args: Vec<_> = env::args_os().skip(1).collect();
-    let usage = "usage: trureturing-ci-check current prepare|build-judge|prerequisite or unit NAME";
+    let usage = "usage: trureturing-ci-check current prepare|build-judge|prerequisite or unit NAME [--prepare]";
+    if let [command, name, flag] = args.as_slice()
+        && command == "unit"
+        && flag == "--prepare"
+    {
+        return prepare_unit(name.to_str().ok_or("invalid unit name")?);
+    }
     let [command, name] = args.as_slice() else {
         return Err(usage.into());
     };

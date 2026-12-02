@@ -304,3 +304,49 @@ fn source_prerequisite_publishes_the_stage_specific_continuation() {
         );
     }
 }
+
+#[test]
+fn prepare_filemap_restores_only_declared_project_sets() {
+    use std::os::unix::fs::PermissionsExt;
+    let dir = tempfile::tempdir().unwrap();
+    let root = dir.path();
+    fs::create_dir(root.join("Meta")).unwrap();
+    for project in ["alpha", "beta", "unselected"] {
+        fs::create_dir(root.join(project)).unwrap();
+        fs::write(root.join(project).join("project.csproj"), "").unwrap();
+        fs::write(root.join(project).join("lock"), "").unwrap();
+    }
+    let dotnet = root.join("dotnet");
+    fs::write(&dotnet, "#!/bin/sh\n[ \"$1\" = restore ] && [ \"$3\" = --locked-mode ] || exit 9\nprintf '%s\\n' \"$2\" >> restored\nexit \"$RESTORE_EXIT\"\n").unwrap();
+    fs::set_permissions(dotnet, fs::Permissions::from_mode(0o755)).unwrap();
+    let mut dirs = vec![root.to_owned()];
+    dirs.extend(std::env::split_paths(&std::env::var_os("PATH").unwrap()));
+    let path = std::env::join_paths(dirs).unwrap();
+    let mut data = registry();
+    data["units"]["z"]["dotnet"] = json!(true);
+    data["units"]["z"]["cache-dependency-path"] = json!("beta/lock\nalpha/lock\nalpha/lock");
+    fs::write(root.join("Meta/ci-units.json"), data.to_string()).unwrap();
+    for (code, expected) in [
+        (0, "alpha/project.csproj\nbeta/project.csproj\n"),
+        (7, "alpha/project.csproj\n"),
+    ] {
+        fs::write(root.join("restored"), "").unwrap();
+        let run = Command::new(env!("CARGO_BIN_EXE_trureturing-ci-check"))
+            .args(["unit", "z", "--prepare"])
+            .current_dir(root)
+            .env("PATH", &path)
+            .env("RESTORE_EXIT", code.to_string())
+            .env_remove("STRATALINT_CI_COMPUTE_BUDGET")
+            .env("GITHUB_OUTPUT", "receipt")
+            .output()
+            .unwrap();
+        assert_eq!(
+            run.status.code(),
+            Some(code),
+            "{}",
+            String::from_utf8_lossy(&run.stderr)
+        );
+        assert_eq!(fs::read_to_string(root.join("restored")).unwrap(), expected);
+        assert!(!root.join("receipt").exists());
+    }
+}
