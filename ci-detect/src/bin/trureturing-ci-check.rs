@@ -8,6 +8,10 @@ use std::process::{Command, ExitCode, Stdio};
 use trureturing_ci_detect::{Result, ValidatedRegistry, policy, read_registry};
 
 fn run_command<S: AsRef<OsStr>>(check: &str, argv: &[S], budgeted: bool) -> Result<u8> {
+    execute(check, argv, budgeted, false)
+}
+
+fn execute<S: AsRef<OsStr>>(check: &str, argv: &[S], budgeted: bool, delta: bool) -> Result<u8> {
     let logged: Vec<_> = argv
         .iter()
         .map(|arg| arg.as_ref().to_string_lossy())
@@ -44,17 +48,22 @@ fn run_command<S: AsRef<OsStr>>(check: &str, argv: &[S], budgeted: bool) -> Resu
             2
         }
     };
-    let status = match policy::check_outcome(code) {
-        policy::CheckOutcome::Success => "success",
-        policy::CheckOutcome::Timeout => "timeout",
-        policy::CheckOutcome::Cancelled => "cancelled",
-        policy::CheckOutcome::Failure => "failure",
+    let normalized = policy::protected_only_exit(delta, code);
+    let status = if normalized != code {
+        "protected-only"
+    } else {
+        match policy::check_outcome(code) {
+            policy::CheckOutcome::Success => "success",
+            policy::CheckOutcome::Timeout => "timeout",
+            policy::CheckOutcome::Cancelled => "cancelled",
+            policy::CheckOutcome::Failure => "failure",
+        }
     };
     println!(
         "CI_CHECK {}",
-        serde_json::json!({"check": check, "status": status, "raw_exit": code, "exit": code})
+        serde_json::json!({"check": check, "status": status, "raw_exit": code, "exit": normalized})
     );
-    Ok(code)
+    Ok(normalized)
 }
 
 fn run_unit(name: &str) -> Result<u8> {
@@ -235,15 +244,46 @@ fn lean_plan(scope: &Path) -> Result<u8> {
     Ok(0)
 }
 
+fn pr_lean(scope: Option<&Path>) -> Result<u8> {
+    let changed = changed_paths();
+    let delta = read_registry(Some(&changed))?.current_work.1;
+    if !changed.is_file() {
+        return Err("incremental Lean checks require the changed paths".into());
+    }
+    let base = env::var_os("CI_BASE").filter(|value| !value.is_empty());
+    if delta && base.is_none() {
+        return Err("selected delta requires a readable protected base".into());
+    }
+    // The scoped checker and judges belong to the version installed for this checkout.
+    let mut argv = vec![
+        OsStr::new("python3"),
+        OsStr::new("tools/scripts/workflow/ci_pr_lean.py"),
+        changed.as_os_str(),
+    ];
+    if !delta && let Some(base) = &base {
+        argv.extend([OsStr::new("--base"), base.as_os_str()]);
+    }
+    if let Some(scope) = scope {
+        argv.extend([OsStr::new("--read-plan"), scope.as_os_str()]);
+    }
+    if delta && let Some(base) = &base {
+        argv.extend([OsStr::new("--protected-base"), base.as_os_str()]);
+    }
+    execute("pr-lean", &argv, true, delta)
+}
+
 fn run() -> Result<u8> {
     let args: Vec<_> = env::args_os().skip(1).collect();
-    let usage = "usage: trureturing-ci-check current prepare|build-judge|prerequisite|check-delta or current lean-plan --scope-file FILE or unit NAME [--prepare]";
+    let usage = "usage: trureturing-ci-check current prepare|build-judge|prerequisite|check-delta or current lean-plan|pr-lean --scope-file FILE or unit NAME [--prepare]";
     if let [command, phase, flag, file] = args.as_slice()
         && command == "current"
-        && phase == "lean-plan"
         && flag == "--scope-file"
     {
-        return lean_plan(Path::new(file));
+        return match phase.to_str() {
+            Some("lean-plan") => lean_plan(Path::new(file)),
+            Some("pr-lean") => pr_lean(Some(Path::new(file))),
+            _ => Err(usage.into()),
+        };
     }
     if let [command, changed, scope] = args.as_slice()
         && command == "write-lean-plan"
@@ -283,6 +323,7 @@ fn run() -> Result<u8> {
             skipped("check-delta", "not-applicable");
             Ok(0)
         }
+        Some("pr-lean") => pr_lean(None),
         Some("prerequisite") => prerequisite(&current_registry()?),
         _ => Err(usage.into()),
     }

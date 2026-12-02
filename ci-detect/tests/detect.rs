@@ -454,3 +454,70 @@ exit "$SCRIBE_EXIT"
         assert_eq!(fs::read(root.join("plan")).unwrap(), b"previous");
     }
 }
+
+#[test]
+fn scoped_check_selects_the_base_and_normalizes_the_protected_exit() {
+    let temp = tempfile::tempdir().unwrap();
+    let root = temp.path();
+    fs::create_dir(root.join("Meta")).unwrap();
+    fs::write(root.join("Meta/ci-units.json"), registry().to_string()).unwrap();
+    fs::create_dir_all(root.join("tools/scripts/workflow")).unwrap();
+    fs::write(root.join("tools/scripts/workflow/ci_pr_lean.py"),
+        "import json, os, sys\nfrom pathlib import Path\nPath('received').write_text(json.dumps(sys.argv[1:]))\nsys.exit(int(os.environ['SCOPED_EXIT']))\n").unwrap();
+    for (path, base, raw, result, base_flag) in [
+        ("report/src/x", "review base", 3, 0, "--protected-base"),
+        ("report/x", "ordinary base", 3, 3, "--base"),
+        ("report/src/x", "review base", 143, 143, "--protected-base"),
+        ("report/x", "", 0, 0, ""),
+        ("report/src/x", "", 0, 2, ""),
+    ] {
+        fs::write(root.join("paths"), format!("{path}\0")).unwrap();
+        fs::write(root.join("budget"), "90").unwrap();
+        let received = root.join("received");
+        let _ = fs::remove_file(&received);
+        let run = Command::new(env!("CARGO_BIN_EXE_trureturing-ci-check"))
+            .args(["current", "pr-lean", "--scope-file", "selected plan"])
+            .current_dir(root)
+            .env("CI_CHANGED_PATHS_FILE", "paths")
+            .env("CI_BASE", base)
+            .env("STRATALINT_CI_COMPUTE_BUDGET", "budget")
+            .env_remove("STRATALINT_CI_COMPUTE_ACTIVE")
+            .env("SCOPED_EXIT", raw.to_string())
+            .output()
+            .unwrap();
+        assert_eq!(
+            run.status.code(),
+            Some(result),
+            "{}",
+            String::from_utf8_lossy(&run.stderr)
+        );
+        if result == 2 {
+            assert!(!received.exists());
+            continue;
+        }
+        let argv: Vec<String> = serde_json::from_slice(&fs::read(received).unwrap()).unwrap();
+        let mut expected = vec!["paths"];
+        if base_flag == "--base" {
+            expected.extend([base_flag, base]);
+        }
+        expected.extend(["--read-plan", "selected plan"]);
+        if base_flag == "--protected-base" {
+            expected.extend([base_flag, base]);
+        }
+        assert_eq!(argv, expected);
+        let stdout = String::from_utf8(run.stdout).unwrap();
+        let check: Value = serde_json::from_str(
+            stdout
+                .lines()
+                .find_map(|line| line.strip_prefix("CI_CHECK "))
+                .unwrap(),
+        )
+        .unwrap();
+        assert_eq!(check["exit"], result);
+        assert_eq!(check["raw_exit"], raw);
+        assert_eq!(
+            check["status"] == "protected-only",
+            raw == 3 && base_flag == "--protected-base"
+        );
+    }
+}

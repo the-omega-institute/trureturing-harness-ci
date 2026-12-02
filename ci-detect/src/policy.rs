@@ -22,6 +22,12 @@ pub fn check_outcome(code: u8) -> (outcome: CheckOutcome)
     }
 }
 
+pub fn protected_only_exit(delta: bool, raw: u8) -> (normalized: u8)
+    ensures normalized == (if delta && raw == 3 { 0u8 } else { raw }),
+{
+    if delta && raw == 3 { 0 } else { raw }
+}
+
 pub enum SourceStatus { NotApplicable, Accepted, Rejected, JudgeFailed, Infrastructure, Timeout, Cancelled }
 
 // The caller supplies a completed source exit or a nonzero preparation/build exit.
