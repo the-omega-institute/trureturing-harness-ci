@@ -15,7 +15,16 @@
       "language": "rust",
       "root": "oeis-readings",
       "test_project": "readings-tests",
-      "actions": {}
+      "actions": {
+        "build": {
+          "operation": "build.readings",
+          "tool": "sh",
+          "argv": [
+            "-c",
+            "cd oeis-readings && exec cargo build --release --locked"
+          ]
+        }
+      }
     },
     {
       "id": "readings-tests",
