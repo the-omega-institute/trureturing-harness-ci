@@ -30,12 +30,18 @@ jobs:
         with:
           persist-credentials: false
       - uses: jdx/mise-action@3277a0f272901982804abc53abd93520db809be4
+        env:
+          MISE_CEILING_PATHS: ${{ github.workspace }}
         with:
+          working_directory: ci-detect
+          env: false
           version: 2026.11.12
           install: false
           cache: false
       - name: Build and test the command
         working-directory: ci-detect
+        env:
+          MISE_CEILING_PATHS: ${{ github.workspace }}
         run: |
           cargo fmt --check
           mise trust
