@@ -1,13 +1,13 @@
 [package]
 name = "trureturing-ci-detect"
-version = "0.1.0-alpha.1"
+version = "0.1.0-alpha.2"
 edition = "2024"
 license = "Apache-2.0"
 publish = false
 
 [dependencies]
 serde = { version = "1", features = ["derive"] }
-serde_json = { version = "1", features = ["raw_value"] }
+serde_json = { version = "1", features = ["raw_value", "preserve_order"] }
 sha2 = "0.11"
 tempfile = "3"
 verus_builtin_macros = "=0.0.0-2026-11-22-0344"

@@ -11,6 +11,13 @@ pub fn valid_unit_action(has_project: bool, has_command: bool) -> (valid: bool)
     has_project != has_command
 }
 
+// The caller has found the reserved current section and parsed unique section and unit names.
+pub fn unit_sections_agree(current_is_executable: bool, sections: usize, units: usize, all_present: bool) -> (valid: bool)
+    ensures valid == (!current_is_executable && sections as int == units as int + 1 && all_present),
+{
+    !current_is_executable && sections > 0 && sections - 1 == units && all_present
+}
+
 pub fn current_work(current: bool, report_scope: bool, delta_scope: bool) -> (plan: (bool, bool, bool))
     ensures
         plan.0 == (current && report_scope),
