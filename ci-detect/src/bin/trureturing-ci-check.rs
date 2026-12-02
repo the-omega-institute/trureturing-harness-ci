@@ -110,16 +110,16 @@ fn finish_prerequisite(status: policy::SourceStatus, code: u8) -> Result<u8> {
     Ok(code)
 }
 
-fn source_skipped(status: &str) {
+fn skipped(check: &str, status: &str) {
     println!(
         "CI_CHECK {}",
-        serde_json::json!({"check":"source","status":status,"raw_exit":null,"exit":null})
+        serde_json::json!({"check":check,"status":status,"raw_exit":null,"exit":null})
     );
 }
 
 fn prerequisite(registry: &ValidatedRegistry) -> Result<u8> {
     if !registry.hits["current"] {
-        source_skipped("not-applicable");
+        skipped("source", "not-applicable");
         return finish_prerequisite(policy::SourceStatus::NotApplicable, 0);
     }
     if env::var("JUDGE_HIT").as_deref() != Ok("true") {
@@ -130,7 +130,7 @@ fn prerequisite(registry: &ValidatedRegistry) -> Result<u8> {
             restored
         };
         if judge_code != 0 {
-            source_skipped("blocked");
+            skipped("source", "blocked");
             return finish_prerequisite(policy::prerequisite_status(true, judge_code), judge_code);
         }
     }
@@ -169,7 +169,7 @@ fn prepare_unit(name: &str) -> Result<u8> {
 
 fn run() -> Result<u8> {
     let args: Vec<_> = env::args_os().skip(1).collect();
-    let usage = "usage: trureturing-ci-check current prepare|build-judge|prerequisite or unit NAME [--prepare]";
+    let usage = "usage: trureturing-ci-check current prepare|build-judge|prerequisite|check-delta or unit NAME [--prepare]";
     if let [command, name, flag] = args.as_slice()
         && command == "unit"
         && flag == "--prepare"
@@ -195,6 +195,14 @@ fn run() -> Result<u8> {
             }
         }
         Some("build-judge") => build_judge(&current_registry()?),
+        Some("check-delta") => {
+            let (report, _, _) = current_registry()?.current_work;
+            if report {
+                return Err("unexpected check-delta phase for the selected report".into());
+            }
+            skipped("check-delta", "not-applicable");
+            Ok(0)
+        }
         Some("prerequisite") => prerequisite(&current_registry()?),
         _ => Err(usage.into()),
     }
