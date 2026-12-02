@@ -118,6 +118,34 @@ pub struct ValidatedRegistry {
     pub current_work: (bool, bool, bool),
 }
 
+impl ValidatedRegistry {
+    pub fn unit_command(&self, name: &str) -> Result<Vec<String>> {
+        let raw = self
+            .units
+            .get(name)
+            .ok_or_else(|| format!("unknown unit: {name}"))?;
+        let unit: Unit = object(raw.get())?;
+        if unit.project.is_empty() {
+            Ok(vec![
+                "bash".into(),
+                "-e".into(),
+                "-o".into(),
+                "pipefail".into(),
+                "-c".into(),
+                unit.command,
+            ])
+        } else {
+            Ok(vec![
+                "make".into(),
+                "-C".into(),
+                "tools".into(),
+                "test".into(),
+                format!("TEST_PROJECT={}", unit.project),
+            ])
+        }
+    }
+}
+
 pub fn read_registry(changed: Option<&Path>) -> Result<ValidatedRegistry> {
     let raw = fs::read_to_string("Meta/ci-units.json")?;
     let revision = Sha256::digest(raw.as_bytes())

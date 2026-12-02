@@ -14,28 +14,47 @@ fn main() {
             let args: Vec<_> = env::args().skip(1).collect();
             if args.first().map(String::as_str) == Some("run-budget") {
                 assert_eq!(
-                    args,
+                    &args[..6],
                     [
                         "run-budget",
                         "test-budget",
                         "21600",
                         "STRATALINT_CI_COMPUTE_ACTIVE",
                         "--shell-status",
-                        "--",
-                        "dotnet",
-                        "build",
-                        "project with spaces.csproj",
-                        "other",
-                        "--no-restore"
+                        "--"
                     ]
                 );
+                if let Ok(expected) = env::var("EXPECTED_UNIT_ARGV") {
+                    let expected: Vec<String> = serde_json::from_str(&expected).unwrap();
+                    assert_eq!(&args[6..], expected);
+                } else {
+                    assert_eq!(
+                        &args[6..],
+                        [
+                            "dotnet",
+                            "build",
+                            "project with spaces.csproj",
+                            "other",
+                            "--no-restore"
+                        ]
+                    );
+                }
                 fs::write("budget-arguments", serde_json::to_vec(&args).unwrap()).unwrap();
                 exit(env::var("MOCK_EXIT").unwrap().parse().unwrap());
             }
             assert_eq!(args.len(), 2);
             assert_eq!(args[0], "select-path-units");
-            assert_eq!(fs::read(&args[1]).unwrap(), b"README.md\0");
+            let changed = fs::read(&args[1]).unwrap();
+            if env::var_os("EXPECTED_UNIT_ARGV").is_some() {
+                assert!(changed.is_empty());
+            } else {
+                assert_eq!(changed, b"README.md\0");
+            }
             let patterns: Vec<String> = serde_json::from_reader(io::stdin()).unwrap();
+            if patterns.iter().any(|p| p == "[unit]") {
+                print!("{}", json!({"current": false, "unit": false}));
+                return;
+            }
             let name = match patterns[0].as_str() {
                 "[current]" => "current",
                 "[scope]" => "scope",
@@ -154,6 +173,45 @@ fn exercise() {
             assert!(!cwd.join("budget-arguments").exists());
         }
     }
+    let output = cwd.join("gha");
+    fs::write(&output, "prior=1\n").unwrap();
+    for (project, command, argv, code) in [
+        (
+            "",
+            "make filemap-conform",
+            vec!["bash", "-e", "-o", "pipefail", "-c", "make filemap-conform"],
+            0,
+        ),
+        (
+            "one.csproj",
+            "",
+            vec!["make", "-C", "tools", "test", "TEST_PROJECT=one.csproj"],
+            143,
+        ),
+    ] {
+        let mut registered = registry.clone();
+        registered["CI_UNITS"] = json!(["[current]", "*", "[unit]", "*"]);
+        registered["units"]["unit"] = json!({"command":command,"project":project,"dotnet":true,"lean":"none","cache-dependency-path":"locks"});
+        fs::write(&path, registered.to_string()).unwrap();
+        let res = Command::new(env!("CARGO_BIN_EXE_trureturing-ci-check"))
+            .args(["unit", "unit"])
+            .current_dir(cwd)
+            .env("PATH", cwd)
+            .env("EXPECTED_UNIT_ARGV", serde_json::to_string(&argv).unwrap())
+            .env("STRATALINT_CI_COMPUTE_BUDGET", "test-budget")
+            .env("MOCK_EXIT", code.to_string())
+            .env("GITHUB_OUTPUT", &output)
+            .output()
+            .unwrap();
+        assert_eq!(
+            res.status.code(),
+            Some(code),
+            "{}",
+            String::from_utf8_lossy(&res.stderr)
+        );
+        assert_eq!(fs::read_to_string(&output).unwrap(), "prior=1\nunit=unit\n");
+    }
+    fs::write(&path, registry.to_string()).unwrap();
     fs::remove_file(received).unwrap();
     fs::remove_file(cwd.join("dotnet")).unwrap();
     let unavailable = invoke("false", "0");
