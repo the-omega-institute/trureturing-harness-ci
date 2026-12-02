@@ -1,4 +1,5 @@
 use std::env;
+use std::fs::OpenOptions;
 use std::io::{self, Write};
 use std::os::unix::process::ExitStatusExt;
 use std::path::PathBuf;
@@ -51,15 +52,36 @@ fn run_command(check: &str, argv: &[&str], budgeted: bool) -> Result<u8> {
     Ok(code)
 }
 
+fn run_unit(name: &str) -> Result<u8> {
+    let registry = read_registry(None)?;
+    let command = registry.unit_command(name)?;
+    let argv: Vec<_> = command.iter().map(String::as_str).collect();
+    let code = run_command(name, &argv, true)?;
+    if matches!(policy::check_outcome(code), policy::CheckOutcome::Success)
+        && let Some(path) = env::var_os("GITHUB_OUTPUT").filter(|p| !p.is_empty())
+    {
+        let mut output = OpenOptions::new().append(true).create(true).open(path)?;
+        output.write_all(format!("unit={name}\n").as_bytes())?;
+    }
+    Ok(code)
+}
+
 fn run() -> Result<u8> {
     let args: Vec<_> = env::args_os().skip(1).collect();
     let phase = match args.as_slice() {
+        [command, name] if command == "unit" => {
+            return run_unit(name.to_str().ok_or("invalid unit name")?);
+        }
         [command, phase]
             if command == "current" && (phase == "prepare" || phase == "build-judge") =>
         {
             phase
         }
-        _ => return Err("usage: trureturing-ci-check current prepare|build-judge".into()),
+        _ => {
+            return Err(
+                "usage: trureturing-ci-check current prepare|build-judge or unit NAME".into(),
+            );
+        }
     };
     let changed = env::var_os("CI_CHANGED_PATHS_FILE")
         .filter(|path| !path.is_empty())
