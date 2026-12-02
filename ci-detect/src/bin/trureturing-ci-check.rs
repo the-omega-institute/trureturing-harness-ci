@@ -4,7 +4,7 @@ use std::io::{self, Write};
 use std::os::unix::process::ExitStatusExt;
 use std::path::PathBuf;
 use std::process::{Command, ExitCode};
-use trureturing_ci_detect::{Result, policy, read_registry};
+use trureturing_ci_detect::{Result, ValidatedRegistry, policy, read_registry};
 
 fn run_command(check: &str, argv: &[&str], budgeted: bool) -> Result<u8> {
     println!(
@@ -66,40 +66,7 @@ fn run_unit(name: &str) -> Result<u8> {
     Ok(code)
 }
 
-fn run() -> Result<u8> {
-    let args: Vec<_> = env::args_os().skip(1).collect();
-    let phase = match args.as_slice() {
-        [command, name] if command == "unit" => {
-            return run_unit(name.to_str().ok_or("invalid unit name")?);
-        }
-        [command, phase]
-            if command == "current" && (phase == "prepare" || phase == "build-judge") =>
-        {
-            phase
-        }
-        _ => {
-            return Err(
-                "usage: trureturing-ci-check current prepare|build-judge or unit NAME".into(),
-            );
-        }
-    };
-    let changed = env::var_os("CI_CHANGED_PATHS_FILE")
-        .filter(|path| !path.is_empty())
-        .map(PathBuf::from)
-        .unwrap_or_else(|| {
-            PathBuf::from(env::var_os("RUNNER_TEMP").unwrap_or_else(|| "/nonexistent".into()))
-                .join("changed-paths")
-        });
-    let registry = read_registry(Some(&changed))?;
-    if phase == "build-judge" {
-        let mut argv = vec!["dotnet", "build"];
-        argv.extend(registry.judge_build_args.iter().map(String::as_str));
-        argv.push("--no-restore");
-        return run_command("build-judge", &argv, true);
-    }
-    if env::var("JUDGE_HIT").as_deref() == Ok("true") {
-        return Ok(0);
-    }
+fn prepare_judge(registry: &ValidatedRegistry) -> Result<u8> {
     run_command(
         "restore:judge",
         &[
@@ -110,6 +77,117 @@ fn run() -> Result<u8> {
         ],
         false,
     )
+}
+
+fn build_judge(registry: &ValidatedRegistry) -> Result<u8> {
+    let mut argv = vec!["dotnet", "build"];
+    argv.extend(registry.judge_build_args.iter().map(String::as_str));
+    argv.push("--no-restore");
+    run_command("build-judge", &argv, true)
+}
+
+fn finish_prerequisite(status: policy::SourceStatus, code: u8) -> Result<u8> {
+    use policy::SourceStatus::*;
+    let name = match status {
+        NotApplicable => "not-applicable",
+        Accepted => "accepted",
+        Rejected => "rejected",
+        JudgeFailed => "judge-failed",
+        Infrastructure => "infrastructure",
+        Timeout => "timeout",
+        Cancelled => "cancelled",
+    };
+    if let Some(path) = env::var_os("GITHUB_OUTPUT").filter(|p| !p.is_empty()) {
+        let mut output = OpenOptions::new().append(true).create(true).open(path)?;
+        output.write_all(
+            format!(
+                "source_status={name}\ncontinuation={}\n",
+                status.allows_continuation()
+            )
+            .as_bytes(),
+        )?;
+    }
+    Ok(code)
+}
+
+fn source_skipped(status: &str) {
+    println!(
+        "CI_CHECK {}",
+        serde_json::json!({"check":"source","status":status,"raw_exit":null,"exit":null})
+    );
+}
+
+fn prerequisite(registry: &ValidatedRegistry) -> Result<u8> {
+    if !registry.hits["current"] {
+        source_skipped("not-applicable");
+        return finish_prerequisite(policy::SourceStatus::NotApplicable, 0);
+    }
+    if env::var("JUDGE_HIT").as_deref() != Ok("true") {
+        let restored = prepare_judge(registry)?;
+        let judge_code = if restored == 0 {
+            build_judge(registry)?
+        } else {
+            restored
+        };
+        if judge_code != 0 {
+            source_skipped("blocked");
+            return finish_prerequisite(policy::prerequisite_status(true, judge_code), judge_code);
+        }
+    }
+    let mut argv = vec![
+        "dotnet",
+        "tools/StrataLint.Cli/bin/Release/net10.0/StrataLint.dll",
+        "check-source",
+        "--current",
+    ];
+    let base;
+    if registry.current_work.2 {
+        base = env::var("CI_BASE")
+            .ok()
+            .filter(|base| !base.is_empty())
+            .ok_or("selected source delta requires a readable protected base")?;
+        argv.extend(["--protected-base", &base]);
+    }
+    let code = run_command("source", &argv, true)?;
+    finish_prerequisite(policy::prerequisite_status(false, code), code)
+}
+
+fn run() -> Result<u8> {
+    let args: Vec<_> = env::args_os().skip(1).collect();
+    let usage = "usage: trureturing-ci-check current prepare|build-judge|prerequisite or unit NAME";
+    let [command, name] = args.as_slice() else {
+        return Err(usage.into());
+    };
+    if command == "unit" {
+        return run_unit(name.to_str().ok_or("invalid unit name")?);
+    }
+    if command != "current" {
+        return Err(usage.into());
+    }
+    match name.to_str() {
+        Some("prepare") => {
+            let registry = current_registry()?;
+            if env::var("JUDGE_HIT").as_deref() == Ok("true") {
+                Ok(0)
+            } else {
+                prepare_judge(&registry)
+            }
+        }
+        Some("build-judge") => build_judge(&current_registry()?),
+        Some("prerequisite") => prerequisite(&current_registry()?),
+        _ => Err(usage.into()),
+    }
+}
+
+fn current_registry() -> Result<ValidatedRegistry> {
+    let changed = env::var_os("CI_CHANGED_PATHS_FILE")
+        .filter(|path| !path.is_empty())
+        .map(PathBuf::from)
+        .unwrap_or_else(|| {
+            PathBuf::from(env::var_os("RUNNER_TEMP").unwrap_or_else(|| "/nonexistent".into()))
+                .join("changed-paths")
+        });
+    read_registry(Some(&changed))
 }
 
 fn main() -> ExitCode {

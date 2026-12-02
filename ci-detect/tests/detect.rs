@@ -204,3 +204,103 @@ fn judge_recipe_preserves_cache_input_and_rejects_invalid_registries() {
     assert_eq!(rejected.status.code(), Some(2));
     assert!(rejected.stdout.is_empty());
 }
+
+#[test]
+fn source_prerequisite_publishes_the_stage_specific_continuation() {
+    use std::os::unix::fs::PermissionsExt;
+    let temp = tempfile::tempdir().unwrap();
+    let root = temp.path();
+    fs::create_dir(root.join("Meta")).unwrap();
+    fs::write(root.join("Meta/ci-units.json"), registry().to_string()).unwrap();
+    let dotnet = root.join("dotnet");
+    fs::write(&dotnet, "#!/bin/sh\ncase \"$1\" in restore|build) exit \"$JUDGE_EXIT\";; *) exit \"$SOURCE_EXIT\";; esac\n").unwrap();
+    fs::set_permissions(dotnet, fs::Permissions::from_mode(0o755)).unwrap();
+    let mut paths = vec![root.to_owned()];
+    paths.extend(std::env::split_paths(&std::env::var_os("PATH").unwrap()));
+    let path = std::env::join_paths(paths).unwrap();
+    for (manifest, hit, judge, source, expected, output) in [
+        (
+            "",
+            "false",
+            "1",
+            "1",
+            0,
+            "source_status=not-applicable\ncontinuation=true\n",
+        ),
+        (
+            "src/x\0",
+            "true",
+            "1",
+            "0",
+            0,
+            "source_status=accepted\ncontinuation=true\n",
+        ),
+        (
+            "src/x\0",
+            "false",
+            "1",
+            "0",
+            1,
+            "source_status=judge-failed\ncontinuation=true\n",
+        ),
+        (
+            "src/x\0",
+            "false",
+            "0",
+            "1",
+            1,
+            "source_status=rejected\ncontinuation=false\n",
+        ),
+        (
+            "src/x\0",
+            "true",
+            "1",
+            "2",
+            2,
+            "source_status=infrastructure\ncontinuation=true\n",
+        ),
+        (
+            "src/x\0",
+            "false",
+            "143",
+            "0",
+            143,
+            "source_status=cancelled\ncontinuation=false\n",
+        ),
+        (
+            "src/x\0",
+            "true",
+            "0",
+            "124",
+            124,
+            "source_status=timeout\ncontinuation=false\n",
+        ),
+    ] {
+        fs::write(root.join("manifest"), manifest).unwrap();
+        fs::write(root.join("output"), "prior=yes\n").unwrap();
+        let result = Command::new(env!("CARGO_BIN_EXE_trureturing-ci-check"))
+            .args(["current", "prerequisite"])
+            .current_dir(root)
+            .env("PATH", &path)
+            .env("CI_CHANGED_PATHS_FILE", "manifest")
+            .env("CI_BASE", "protected-base")
+            .env("GITHUB_OUTPUT", "output")
+            .env("JUDGE_HIT", hit)
+            .env("JUDGE_EXIT", judge)
+            .env("SOURCE_EXIT", source)
+            .env("STRATALINT_CI_COMPUTE_BUDGET", "shared-budget")
+            .env("STRATALINT_CI_COMPUTE_ACTIVE", "1")
+            .output()
+            .unwrap();
+        assert_eq!(
+            result.status.code(),
+            Some(expected),
+            "{}",
+            String::from_utf8_lossy(&result.stderr)
+        );
+        assert_eq!(
+            fs::read_to_string(root.join("output")).unwrap(),
+            format!("prior=yes\n{output}")
+        );
+    }
+}

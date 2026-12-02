@@ -22,6 +22,38 @@ pub fn check_outcome(code: u8) -> (outcome: CheckOutcome)
     }
 }
 
+pub enum SourceStatus { NotApplicable, Accepted, Rejected, JudgeFailed, Infrastructure, Timeout, Cancelled }
+
+// The caller supplies a completed source exit or a nonzero preparation/build exit.
+pub fn prerequisite_status(judge_failed: bool, code: u8) -> (status: SourceStatus)
+    requires judge_failed ==> code != 0,
+    ensures
+        !(status is NotApplicable),
+        (status is Accepted) == (code == 0),
+        (status is Rejected) == (!judge_failed && code == 1),
+        (status is Timeout) == (code == 124 || code == 137),
+        (status is Cancelled) == (code == 130 || code == 143),
+        (status is JudgeFailed) == (judge_failed && code != 124 && code != 137 && code != 130 && code != 143),
+        (status is Infrastructure) == (!judge_failed && code > 1 && code != 124 && code != 137 && code != 130 && code != 143),
+{
+    match check_outcome(code) {
+        CheckOutcome::Success => SourceStatus::Accepted,
+        CheckOutcome::Timeout => SourceStatus::Timeout,
+        CheckOutcome::Cancelled => SourceStatus::Cancelled,
+        CheckOutcome::Failure if judge_failed => SourceStatus::JudgeFailed,
+        CheckOutcome::Failure if code == 1 => SourceStatus::Rejected,
+        CheckOutcome::Failure => SourceStatus::Infrastructure,
+    }
+}
+
+impl SourceStatus {
+    pub fn allows_continuation(&self) -> (allowed: bool)
+        ensures allowed == (self is NotApplicable || self is Accepted || self is JudgeFailed || self is Infrastructure),
+    {
+        matches!(self, SourceStatus::NotApplicable | SourceStatus::Accepted | SourceStatus::JudgeFailed | SourceStatus::Infrastructure)
+    }
+}
+
 pub fn valid_unit_action(has_project: bool, has_command: bool) -> (valid: bool)
     ensures valid == (has_project != has_command),
 {
