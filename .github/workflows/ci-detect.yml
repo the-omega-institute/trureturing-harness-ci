@@ -38,6 +38,9 @@ jobs:
           version: 2026.11.12
           install: false
           cache: false
+      - name: Install the timer used by Chrono CI
+        if: runner.os == 'macOS'
+        run: command -v gtimeout || brew install coreutils
       - name: Build and test the command
         working-directory: ci-detect
         env:

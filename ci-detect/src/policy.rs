@@ -80,6 +80,12 @@ pub fn unit_sections_agree(current_is_executable: bool, sections: usize, units: 
     !current_is_executable && sections > 0 && sections - 1 == units && all_present
 }
 
+pub fn builds_lean(targets: usize, programs: usize) -> (builds: bool)
+    ensures builds == (targets > 0 || programs > 0),
+{
+    targets != 0 || programs != 0
+}
+
 pub fn current_work(current: bool, report_scope: bool, delta_scope: bool) -> (plan: (bool, bool, bool))
     ensures
         plan.0 == (current && report_scope),

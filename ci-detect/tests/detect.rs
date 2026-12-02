@@ -380,3 +380,77 @@ fn check_delta_validates_the_local_report_scope() {
         }
     }
 }
+
+#[test]
+fn lean_plan_commits_valid_scope_and_only_signals_successful_planning() {
+    use std::os::unix::fs::PermissionsExt;
+    let temp = tempfile::tempdir().unwrap();
+    let root = temp.path();
+    fs::create_dir(root.join("Meta")).unwrap();
+    fs::write(root.join("Meta/ci-units.json"), registry().to_string()).unwrap();
+    fs::write(root.join("manifest"), "src/x\0").unwrap();
+    let scribe = root.join("trureturing-scribe");
+    fs::write(&scribe, r#"#!/bin/sh
+set -eu
+test "$#" = 6 && test "$1/$2/$3/$4/$5/$6" = "lean-inputs/--affected/--paths-from/manifest/--base/base with space" || exit 99
+cat reply
+exit "$SCRIBE_EXIT"
+"#).unwrap();
+    fs::set_permissions(scribe, fs::Permissions::from_mode(0o755)).unwrap();
+    let path = std::env::join_paths(
+        std::iter::once(root.to_owned())
+            .chain(std::env::split_paths(&std::env::var_os("PATH").unwrap())),
+    )
+    .unwrap();
+    let invoke = |reply: &str, scribe_exit: u8, budget: &str| {
+        fs::write(root.join("reply"), reply).unwrap();
+        fs::write(root.join("budget"), budget).unwrap();
+        fs::write(root.join("actions"), "prior=1\n").unwrap();
+        fs::write(root.join("plan"), b"previous").unwrap();
+        Command::new(env!("CARGO_BIN_EXE_trureturing-ci-check"))
+            .args(["current", "lean-plan", "--scope-file", "plan"])
+            .current_dir(root)
+            .env("PATH", &path)
+            .env("CI_BASE", "base with space")
+            .env("CI_CHANGED_PATHS_FILE", "manifest")
+            .env("GITHUB_OUTPUT", "actions")
+            .env("STRATALINT_CI_COMPUTE_BUDGET", "budget")
+            .env_remove("STRATALINT_CI_COMPUTE_ACTIVE")
+            .env("SCRIBE_EXIT", scribe_exit.to_string())
+            .output()
+            .unwrap()
+    };
+    for (targets, programs, builds) in [
+        (json!([]), json!([]), false),
+        (json!(["A"]), json!([]), true),
+        (json!([]), json!(["P"]), true),
+        (json!(["A"]), json!(["P"]), true),
+    ] {
+        let mut scope = json!({"targets":targets, "programs":programs, "paths":["bp"], "definitions":{"bp":["A"]}, "extra":1});
+        let run = invoke(&scope.to_string(), 0, "60");
+        assert!(
+            run.status.success(),
+            "{}",
+            String::from_utf8_lossy(&run.stderr)
+        );
+        scope["cache_suites"] = json!([]);
+        assert_eq!(
+            serde_json::from_slice::<Value>(&fs::read(root.join("plan")).unwrap()).unwrap(),
+            scope
+        );
+        assert_eq!(
+            fs::read_to_string(root.join("actions")).unwrap(),
+            format!("prior=1\nbuilds_lean={builds}\nneeds_lean={builds}\n")
+        );
+    }
+    for (reply, code, budget, expected) in [
+        ("{", 0, "60", 2),
+        ("{}", 0, "60", 2),
+        ("", 17, "60", 17),
+        ("", 1, "0", 124),
+    ] {
+        assert_eq!(invoke(reply, code, budget).status.code(), Some(expected));
+        assert_eq!(fs::read(root.join("actions")).unwrap(), b"prior=1\n");
+        assert_eq!(fs::read(root.join("plan")).unwrap(), b"previous");
+    }
+}
