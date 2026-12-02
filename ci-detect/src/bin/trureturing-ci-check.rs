@@ -5,19 +5,31 @@ use std::path::PathBuf;
 use std::process::{Command, ExitCode};
 use trureturing_ci_detect::{Result, policy, read_registry};
 
-fn prepare_current(changed: PathBuf) -> Result<u8> {
-    let registry = read_registry(Some(&changed))?;
-    if env::var("JUDGE_HIT").as_deref() == Ok("true") {
-        return Ok(0);
-    }
-    let project = &registry.judge_build_args[0];
-    let argv = ["dotnet", "restore", project, "--locked-mode"];
+fn run_command(check: &str, argv: &[&str], budgeted: bool) -> Result<u8> {
     println!(
         "CI_COMMAND {}",
-        serde_json::json!({"check": "restore:judge", "argv": argv})
+        serde_json::json!({"check": check, "argv": argv})
     );
     io::stdout().flush()?;
-    let code = match Command::new(argv[0]).args(&argv[1..]).status() {
+    let result = if budgeted {
+        match env::var_os("STRATALINT_CI_COMPUTE_BUDGET").filter(|path| !path.is_empty()) {
+            Some(path) => Command::new("chrono-ci")
+                .arg("run-budget")
+                .arg(path)
+                .args([
+                    "21600",
+                    "STRATALINT_CI_COMPUTE_ACTIVE",
+                    "--shell-status",
+                    "--",
+                ])
+                .args(argv)
+                .status(),
+            None => Err(io::Error::other("compute allowance is not initialized")),
+        }
+    } else {
+        Command::new(argv[0]).args(&argv[1..]).status()
+    };
+    let code = match result {
         Ok(status) => status
             .code()
             .unwrap_or_else(|| 128 + status.signal().unwrap_or(0)) as u8,
@@ -26,24 +38,29 @@ fn prepare_current(changed: PathBuf) -> Result<u8> {
             2
         }
     };
-    let status = match policy::restore_outcome(code) {
-        policy::RestoreOutcome::Success => "success",
-        policy::RestoreOutcome::Timeout => "timeout",
-        policy::RestoreOutcome::Cancelled => "cancelled",
-        policy::RestoreOutcome::Failure => "failure",
+    let status = match policy::check_outcome(code) {
+        policy::CheckOutcome::Success => "success",
+        policy::CheckOutcome::Timeout => "timeout",
+        policy::CheckOutcome::Cancelled => "cancelled",
+        policy::CheckOutcome::Failure => "failure",
     };
     println!(
         "CI_CHECK {}",
-        serde_json::json!({"check": "restore:judge", "status": status, "raw_exit": code, "exit": code})
+        serde_json::json!({"check": check, "status": status, "raw_exit": code, "exit": code})
     );
     Ok(code)
 }
 
 fn run() -> Result<u8> {
     let args: Vec<_> = env::args_os().skip(1).collect();
-    if args.as_slice() != ["current", "prepare"] {
-        return Err("usage: trureturing-ci-check current prepare".into());
-    }
+    let phase = match args.as_slice() {
+        [command, phase]
+            if command == "current" && (phase == "prepare" || phase == "build-judge") =>
+        {
+            phase
+        }
+        _ => return Err("usage: trureturing-ci-check current prepare|build-judge".into()),
+    };
     let changed = env::var_os("CI_CHANGED_PATHS_FILE")
         .filter(|path| !path.is_empty())
         .map(PathBuf::from)
@@ -51,7 +68,26 @@ fn run() -> Result<u8> {
             PathBuf::from(env::var_os("RUNNER_TEMP").unwrap_or_else(|| "/nonexistent".into()))
                 .join("changed-paths")
         });
-    prepare_current(changed)
+    let registry = read_registry(Some(&changed))?;
+    if phase == "build-judge" {
+        let mut argv = vec!["dotnet", "build"];
+        argv.extend(registry.judge_build_args.iter().map(String::as_str));
+        argv.push("--no-restore");
+        return run_command("build-judge", &argv, true);
+    }
+    if env::var("JUDGE_HIT").as_deref() == Ok("true") {
+        return Ok(0);
+    }
+    run_command(
+        "restore:judge",
+        &[
+            "dotnet",
+            "restore",
+            &registry.judge_build_args[0],
+            "--locked-mode",
+        ],
+        false,
+    )
 }
 
 fn main() -> ExitCode {

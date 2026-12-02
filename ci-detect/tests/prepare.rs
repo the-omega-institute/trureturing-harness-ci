@@ -12,6 +12,26 @@ fn main() {
     match Path::new(&program).file_name().and_then(OsStr::to_str) {
         Some("chrono-ci") => {
             let args: Vec<_> = env::args().skip(1).collect();
+            if args.first().map(String::as_str) == Some("run-budget") {
+                assert_eq!(
+                    args,
+                    [
+                        "run-budget",
+                        "test-budget",
+                        "21600",
+                        "STRATALINT_CI_COMPUTE_ACTIVE",
+                        "--shell-status",
+                        "--",
+                        "dotnet",
+                        "build",
+                        "project with spaces.csproj",
+                        "other",
+                        "--no-restore"
+                    ]
+                );
+                fs::write("budget-arguments", serde_json::to_vec(&args).unwrap()).unwrap();
+                exit(env::var("MOCK_EXIT").unwrap().parse().unwrap());
+            }
             assert_eq!(args.len(), 2);
             assert_eq!(args[0], "select-path-units");
             assert_eq!(fs::read(&args[1]).unwrap(), b"README.md\0");
@@ -98,6 +118,41 @@ fn exercise() {
             check,
             json!({"check":"restore:judge","status":outcome,"raw_exit":code,"exit":code})
         );
+    }
+    for (budget, code, expected) in [
+        (Some("test-budget"), "143", 143),
+        (Some("test-budget"), "0", 0),
+        (None, "0", 2),
+    ] {
+        let mut check = Command::new(env!("CARGO_BIN_EXE_trureturing-ci-check"));
+        check
+            .args(["current", "build-judge"])
+            .current_dir(cwd)
+            .env("PATH", cwd)
+            .env("CI_CHANGED_PATHS_FILE", cwd.join("changed-paths"))
+            .env("MOCK_EXIT", code)
+            .env_remove("STRATALINT_CI_COMPUTE_BUDGET");
+        if let Some(path) = budget {
+            check.env("STRATALINT_CI_COMPUTE_BUDGET", path);
+        }
+        let out = check.output().unwrap();
+        assert_eq!(out.status.code(), Some(expected));
+        let text = String::from_utf8(out.stdout).unwrap();
+        let record: Value = serde_json::from_str(
+            text.lines()
+                .last()
+                .unwrap()
+                .strip_prefix("CI_CHECK ")
+                .unwrap(),
+        )
+        .unwrap();
+        assert_eq!(record["check"], "build-judge");
+        assert_eq!(record["exit"], expected);
+        if budget.is_some() {
+            fs::remove_file(cwd.join("budget-arguments")).unwrap();
+        } else {
+            assert!(!cwd.join("budget-arguments").exists());
+        }
     }
     fs::remove_file(received).unwrap();
     fs::remove_file(cwd.join("dotnet")).unwrap();

@@ -5,9 +5,9 @@ use verus_builtin_macros::verus;
 use vstd::prelude::*;
 
 verus! {
-pub enum RestoreOutcome { Success, Timeout, Cancelled, Failure }
+pub enum CheckOutcome { Success, Timeout, Cancelled, Failure }
 
-pub fn restore_outcome(code: u8) -> (outcome: RestoreOutcome)
+pub fn check_outcome(code: u8) -> (outcome: CheckOutcome)
     ensures
         (outcome is Success) == (code == 0),
         (outcome is Timeout) == (code == 124 || code == 137),
@@ -15,10 +15,10 @@ pub fn restore_outcome(code: u8) -> (outcome: RestoreOutcome)
         (outcome is Failure) == (code != 0 && code != 124 && code != 137 && code != 130 && code != 143),
 {
     match code {
-        0 => RestoreOutcome::Success,
-        124 | 137 => RestoreOutcome::Timeout,
-        130 | 143 => RestoreOutcome::Cancelled,
-        _ => RestoreOutcome::Failure,
+        0 => CheckOutcome::Success,
+        124 | 137 => CheckOutcome::Timeout,
+        130 | 143 => CheckOutcome::Cancelled,
+        _ => CheckOutcome::Failure,
     }
 }
 
