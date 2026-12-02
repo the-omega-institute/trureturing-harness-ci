@@ -6,7 +6,9 @@
     "setup",
     "setup-proof",
     "readings",
-    "readings-tests"
+    "readings-tests",
+    "ci-detect",
+    "ci-detect-tests"
   ],
   "projects": [
     {
@@ -42,6 +44,43 @@
           "argv": [
             "-c",
             "cd oeis-readings && exec cargo test --locked"
+          ]
+        }
+      }
+    },
+    {
+      "id": "ci-detect",
+      "kind": "production",
+      "language": "rust",
+      "root": "ci-detect",
+      "test_project": "ci-detect-tests",
+      "actions": {
+        "build": {
+          "operation": "build.ci-detect",
+          "tool": "sh",
+          "argv": [
+            "-c",
+            "cd ci-detect && exec cargo build --release --locked"
+          ]
+        }
+      }
+    },
+    {
+      "id": "ci-detect-tests",
+      "kind": "test",
+      "language": "rust",
+      "root": "ci-detect/tests",
+      "tests_for": "ci-detect",
+      "test_groups": {
+        "ci-detect-tests": "execute"
+      },
+      "actions": {
+        "execute": {
+          "operation": "test.ci-detect",
+          "tool": "sh",
+          "argv": [
+            "-c",
+            "cd ci-detect && MISE_TRUSTED_CONFIG_PATHS=\"$PWD\" MISE_ACTIVATE_AGGRESSIVE=1 exec mise exec http:chrono-ci -- cargo test --locked"
           ]
         }
       }

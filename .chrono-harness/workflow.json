@@ -19,7 +19,8 @@
   "integration": {
     "tests": [
       "setup-proof",
-      "readings-tests"
+      "readings-tests",
+      "ci-detect-tests"
     ],
     "bind": [
       "base",
