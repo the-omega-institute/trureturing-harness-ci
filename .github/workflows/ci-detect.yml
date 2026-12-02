@@ -63,3 +63,11 @@ jobs:
           name: trureturing-ci-detect-${{ matrix.platform }}
           path: ${{ runner.temp }}/trureturing-ci-detect-${{ matrix.platform }}.tar.gz
           if-no-files-found: error
+      - name: Package the judge preparation command
+        working-directory: ci-detect
+        run: tar -czf "$RUNNER_TEMP/trureturing-ci-check-${{ matrix.platform }}.tar.gz" -C target/release trureturing-ci-check
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9
+        with:
+          name: trureturing-ci-check-${{ matrix.platform }}
+          path: ${{ runner.temp }}/trureturing-ci-check-${{ matrix.platform }}.tar.gz
+          if-no-files-found: error

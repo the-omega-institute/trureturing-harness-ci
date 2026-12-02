@@ -11,3 +11,8 @@ serde_json = { version = "1", features = ["raw_value", "preserve_order"] }
 sha2 = "0.11"
 tempfile = "3"
 verus_builtin_macros = "=0.0.0-2026-11-22-0344"
+
+[[test]]
+name = "prepare"
+path = "tests/prepare.rs"
+harness = false
