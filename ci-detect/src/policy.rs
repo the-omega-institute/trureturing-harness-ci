@@ -28,13 +28,13 @@ pub fn protected_only_exit(delta: bool, raw: u8) -> (normalized: u8)
     if delta && raw == 3 { 0 } else { raw }
 }
 
-pub fn local_preparation_failure(lean: u8, dependencies: u8) -> (code: u8)
+pub fn first_failure(earlier: u8, later: u8) -> (code: u8)
     ensures
-        (code == 0) == (lean == 0 && dependencies == 0),
-        lean != 0 ==> code == lean,
-        lean == 0 ==> code == dependencies,
+        (code == 0) == (earlier == 0 && later == 0),
+        earlier != 0 ==> code == earlier,
+        earlier == 0 ==> code == later,
 {
-    if lean != 0 { lean } else { dependencies }
+    if earlier != 0 { earlier } else { later }
 }
 
 pub enum SourceStatus { NotApplicable, Accepted, Rejected, JudgeFailed, Infrastructure, Timeout, Cancelled }
@@ -67,6 +67,42 @@ impl SourceStatus {
     {
         matches!(self, SourceStatus::NotApplicable | SourceStatus::Accepted | SourceStatus::JudgeFailed | SourceStatus::Infrastructure)
     }
+}
+
+pub enum LocalAction { Skip, Block, Run }
+
+pub fn local_report_action(selected: bool, source: &SourceStatus) -> (action: LocalAction)
+    ensures
+        (action is Skip) == !selected,
+        (action is Run) == (selected
+            && (source is NotApplicable || source is Accepted || source is JudgeFailed || source is Infrastructure)),
+        (action is Block) == (selected && (source is Rejected || source is Timeout || source is Cancelled)),
+{
+    if !selected { LocalAction::Skip }
+    else if source.allows_continuation() { LocalAction::Run }
+    else { LocalAction::Block }
+}
+
+// The second component is the last completed current stage or unit, including
+// a failed preparation. Skips and blocks do not record an exit.
+pub fn record_local_exit(exits: (u8, u8), code: u8) -> (recorded: (u8, u8))
+    ensures recorded.0 == (if exits.0 == 0 { code } else { exits.0 }), recorded.1 == code,
+{
+    (first_failure(exits.0, code), code)
+}
+
+pub fn local_unit_action(selected: bool, source: &SourceStatus, latest: u8) -> (action: LocalAction)
+    ensures
+        (action is Skip) == !selected,
+        (action is Block) == (selected && (source is Rejected || source is Timeout || source is Cancelled
+            || latest == 130 || latest == 143)),
+        (action is Run) == (selected && !(source is Rejected || source is Timeout || source is Cancelled)
+            && latest != 130 && latest != 143),
+{
+    if !selected { LocalAction::Skip }
+    else if !source.allows_continuation() || matches!(check_outcome(latest), CheckOutcome::Cancelled) {
+        LocalAction::Block
+    } else { LocalAction::Run }
 }
 
 pub fn valid_unit_action(has_project: bool, has_command: bool) -> (valid: bool)

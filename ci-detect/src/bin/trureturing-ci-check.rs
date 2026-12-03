@@ -1,26 +1,25 @@
-use std::env;
 use std::ffi::{OsStr, OsString};
-use std::fs::{File, OpenOptions};
+use std::fs::{self, File, OpenOptions};
 use std::io::{self, Write};
+use std::os::unix::fs::PermissionsExt;
 use std::os::unix::process::ExitStatusExt;
 use std::path::{Path, PathBuf};
 use std::process::{Command, ExitCode, Stdio};
-use trureturing_ci_detect::{Result, ValidatedRegistry, policy, read_registry};
+use std::{collections::BTreeMap, env};
+use trureturing_ci_detect::{
+    Result, ValidatedRegistry, policy, read_registry, read_registry_snapshot,
+};
 
-fn run_command<S: AsRef<OsStr>>(check: &str, argv: &[S], budgeted: bool) -> Result<u8> {
-    execute(check, argv, budgeted, false)
-}
-
-fn execute<S: AsRef<OsStr>>(check: &str, argv: &[S], budgeted: bool, delta: bool) -> Result<u8> {
-    execute_with_env(check, argv, budgeted, delta, &[])
-}
+type ChildEnv = BTreeMap<&'static str, OsString>;
+const BUDGET: &str = "STRATALINT_CI_COMPUTE_BUDGET";
+const ACTIVE: &str = "STRATALINT_CI_COMPUTE_ACTIVE";
 
 fn execute_with_env<S: AsRef<OsStr>>(
     check: &str,
     argv: &[S],
     budgeted: bool,
     delta: bool,
-    child_env: &[(&str, OsString)],
+    child_env: &ChildEnv,
 ) -> Result<u8> {
     let logged: Vec<_> = argv
         .iter()
@@ -33,10 +32,9 @@ fn execute_with_env<S: AsRef<OsStr>>(
     io::stdout().flush()?;
     let configured = if budgeted {
         let budget = child_env
-            .iter()
-            .find(|(key, _)| *key == "STRATALINT_CI_COMPUTE_BUDGET")
-            .map(|(_, path)| path.clone())
-            .or_else(|| env::var_os("STRATALINT_CI_COMPUTE_BUDGET"))
+            .get(BUDGET)
+            .cloned()
+            .or_else(|| env::var_os(BUDGET))
             .filter(|path| !path.is_empty());
         budget
             .map(|path| {
@@ -44,12 +42,7 @@ fn execute_with_env<S: AsRef<OsStr>>(
                 command
                     .arg("run-budget")
                     .arg(path)
-                    .args([
-                        "21600",
-                        "STRATALINT_CI_COMPUTE_ACTIVE",
-                        "--shell-status",
-                        "--",
-                    ])
+                    .args(["21600", ACTIVE, "--shell-status", "--"])
                     .args(argv);
                 command
             })
@@ -59,11 +52,7 @@ fn execute_with_env<S: AsRef<OsStr>>(
         command.args(&argv[1..]);
         Ok(command)
     };
-    let result = configured.and_then(|mut command| {
-        command
-            .envs(child_env.iter().map(|(key, value)| (*key, value)))
-            .status()
-    });
+    let result = configured.and_then(|mut command| command.envs(child_env).status());
     let code = match result {
         Ok(status) => status
             .code()
@@ -84,10 +73,7 @@ fn execute_with_env<S: AsRef<OsStr>>(
             policy::CheckOutcome::Failure => "failure",
         }
     };
-    println!(
-        "CI_CHECK {}",
-        serde_json::json!({"check": check, "status": status, "raw_exit": code, "exit": normalized})
-    );
+    check_result(check, status, Some(code), Some(normalized));
     Ok(normalized)
 }
 
@@ -95,7 +81,7 @@ fn run_unit(name: &str) -> Result<u8> {
     let registry = read_registry(None)?;
     let command = registry.unit_command(name)?;
     let argv: Vec<_> = command.iter().map(String::as_str).collect();
-    let code = run_command(name, &argv, true)?;
+    let code = execute_with_env(name, &argv, true, false, &ChildEnv::new())?;
     if matches!(policy::check_outcome(code), policy::CheckOutcome::Success)
         && let Some(path) = env::var_os("GITHUB_OUTPUT").filter(|p| !p.is_empty())
     {
@@ -105,8 +91,8 @@ fn run_unit(name: &str) -> Result<u8> {
     Ok(code)
 }
 
-fn prepare_judge(registry: &ValidatedRegistry) -> Result<u8> {
-    run_command(
+fn prepare_judge(registry: &ValidatedRegistry, child_env: &ChildEnv) -> Result<u8> {
+    execute_with_env(
         "restore:judge",
         &[
             "dotnet",
@@ -115,14 +101,16 @@ fn prepare_judge(registry: &ValidatedRegistry) -> Result<u8> {
             "--locked-mode",
         ],
         false,
+        false,
+        child_env,
     )
 }
 
-fn build_judge(registry: &ValidatedRegistry) -> Result<u8> {
+fn build_judge(registry: &ValidatedRegistry, child_env: &ChildEnv) -> Result<u8> {
     let mut argv = vec!["dotnet", "build"];
     argv.extend(registry.judge_build_args.iter().map(String::as_str));
     argv.push("--no-restore");
-    run_command("build-judge", &argv, true)
+    execute_with_env("build-judge", &argv, true, false, child_env)
 }
 
 fn finish_prerequisite(status: policy::SourceStatus, code: u8) -> Result<u8> {
@@ -150,52 +138,63 @@ fn finish_prerequisite(status: policy::SourceStatus, code: u8) -> Result<u8> {
 }
 
 fn skipped(check: &str, status: &str) {
+    check_result(check, status, None, None);
+}
+
+fn check_result(check: &str, status: &str, raw: Option<u8>, code: Option<u8>) {
     println!(
         "CI_CHECK {}",
-        serde_json::json!({"check":check,"status":status,"raw_exit":null,"exit":null})
+        serde_json::json!({"check": check, "status": status, "raw_exit": raw, "exit": code})
     );
 }
 
-fn prerequisite(registry: &ValidatedRegistry) -> Result<u8> {
+fn stage_result(check: &str, code: u8) {
+    check_result(
+        check,
+        if code == 0 { "success" } else { "failure" },
+        Some(code),
+        Some(code),
+    );
+}
+
+fn prerequisite(
+    registry: &ValidatedRegistry,
+    base: Option<&OsStr>,
+    child_env: &ChildEnv,
+) -> Result<(policy::SourceStatus, u8)> {
     if !registry.hits["current"] {
         skipped("source", "not-applicable");
-        return finish_prerequisite(policy::SourceStatus::NotApplicable, 0);
+        return Ok((policy::SourceStatus::NotApplicable, 0));
     }
     if env::var("JUDGE_HIT").as_deref() != Ok("true") {
-        let restored = prepare_judge(registry)?;
+        let restored = prepare_judge(registry, child_env)?;
         let judge_code = if restored == 0 {
-            build_judge(registry)?
+            build_judge(registry, child_env)?
         } else {
             restored
         };
         if judge_code != 0 {
             skipped("source", "blocked");
-            return finish_prerequisite(policy::prerequisite_status(true, judge_code), judge_code);
+            return Ok((policy::prerequisite_status(true, judge_code), judge_code));
         }
     }
-    let mut argv = vec![
+    let mut argv: Vec<&OsStr> = [
         "dotnet",
         "tools/StrataLint.Cli/bin/Release/net10.0/StrataLint.dll",
         "check-source",
         "--current",
-    ];
-    let base;
+    ]
+    .map(OsStr::new)
+    .into();
     if registry.current_work.2 {
-        base = env::var("CI_BASE")
-            .ok()
-            .filter(|base| !base.is_empty())
-            .ok_or("selected source delta requires a readable protected base")?;
-        argv.extend(["--protected-base", &base]);
+        let base = base.ok_or("selected source delta requires a readable protected base")?;
+        argv.extend([OsStr::new("--protected-base"), base]);
     }
-    let code = run_command("source", &argv, true)?;
-    finish_prerequisite(policy::prerequisite_status(false, code), code)
+    let code = execute_with_env("source", &argv, true, false, child_env)?;
+    Ok((policy::prerequisite_status(false, code), code))
 }
 
-fn prepare_unit(
-    registry: &ValidatedRegistry,
-    name: &str,
-    child_env: &[(&str, OsString)],
-) -> Result<u8> {
+fn prepare_unit(registry: &ValidatedRegistry, name: &str, child_env: &ChildEnv) -> Result<u8> {
     let projects = registry.restore_projects(name)?;
     for project in projects {
         let code = execute_with_env(
@@ -212,61 +211,81 @@ fn prepare_unit(
     Ok(0)
 }
 
-fn local_unit(name: &str) -> Result<u8> {
-    let registry = read_registry(None)?;
-    let (needs_lean, needs_dotnet) = registry.local_toolchains(name)?;
-    let mut child_env = Vec::new();
-    let lean_exit = if needs_lean {
-        let pin = std::fs::read_to_string("lean-toolchain")?;
-        let pin = pin.trim();
-        if pin.is_empty() {
-            return Err("empty Lean toolchain pin".into());
-        }
+fn prepare_local_lean(child_env: &mut ChildEnv) -> Result<u8> {
+    let pin = fs::read_to_string("lean-toolchain")?;
+    let pin = pin.trim();
+    if pin.is_empty() {
+        return Err("empty Lean toolchain pin".into());
+    }
+    if !child_env.contains_key("PATH") {
         let home = env::home_dir().ok_or("local home directory is unavailable")?;
         let original = env::var_os("PATH").unwrap_or_default();
         let path = env::join_paths(
             std::iter::once(home.join(".elan/bin")).chain(env::split_paths(&original)),
         )?;
-        child_env.push(("PATH", path));
-        execute_with_env(
-            "prepare:lean-toolchain",
-            &["elan", "run", pin, "lake", "--version"],
-            false,
-            false,
-            &child_env,
-        )?
+        child_env.insert("PATH", path);
+    }
+    execute_with_env(
+        "prepare:lean-toolchain",
+        &["elan", "run", pin, "lake", "--version"],
+        false,
+        false,
+        child_env,
+    )
+}
+
+fn local_unit(
+    registry: &ValidatedRegistry,
+    name: &str,
+    gate_directory: Option<&Path>,
+    child_env: &mut ChildEnv,
+) -> Result<u8> {
+    let (needs_lean, needs_dotnet) = registry.local_toolchains(name)?;
+    let lean_exit = if needs_lean {
+        prepare_local_lean(child_env)?
     } else {
         0
     };
     let restore_exit = if lean_exit == 0 {
-        prepare_unit(&registry, name, &child_env)?
+        prepare_unit(registry, name, child_env)?
     } else {
         0
     };
-    let failure = policy::local_preparation_failure(lean_exit, restore_exit);
+    let failure = policy::first_failure(lean_exit, restore_exit);
     if failure != 0 {
         skipped(name, "blocked");
         return Ok(failure);
     }
-    let directory = tempfile::Builder::new().prefix("ci-unit-").tempdir()?;
-    let budget = directory.path().join("budget");
+    let directory;
+    let budget = if let Some(gate) = gate_directory {
+        gate.join(format!("{name}-budget"))
+    } else {
+        directory = tempfile::Builder::new().prefix("ci-unit-").tempdir()?;
+        directory.path().join("budget")
+    };
+    initialize_budget(&budget, child_env)?;
+    let mut unit_env = child_env.clone();
+    unit_env.insert(
+        "CI_DOTNET_PREPARED",
+        if needs_dotnet { "1" } else { "0" }.into(),
+    );
+    unit_env.insert(BUDGET, budget.into_os_string());
+    let command = registry.unit_command(name)?;
+    execute_with_env(name, &command, true, false, &unit_env)
+}
+
+fn initialize_budget(budget: &Path, child_env: &ChildEnv) -> Result<()> {
     let initialized = Command::new("chrono-ci")
         .args(["budget-seconds", "restore"])
-        .arg(&budget)
+        .arg(budget)
         .args(["21600", "7200"])
-        .envs(child_env.iter().map(|(key, value)| (*key, value)))
+        .envs(child_env)
         .stdout(Stdio::null())
         .status()?;
     if !initialized.success() {
         return Err("could not initialize the local CI allowance".into());
     }
-    child_env.push((
-        "CI_DOTNET_PREPARED",
-        if needs_dotnet { "1" } else { "0" }.into(),
-    ));
-    child_env.push(("STRATALINT_CI_COMPUTE_BUDGET", budget.into_os_string()));
-    let command = registry.unit_command(name)?;
-    execute_with_env(name, &command, true, false, &child_env)
+    Ok(())
 }
 
 #[derive(serde::Deserialize, serde::Serialize)]
@@ -309,8 +328,21 @@ fn write_lean_plan(changed: &Path, scope: &Path) -> Result<u8> {
 fn lean_plan(scope: &Path) -> Result<u8> {
     let changed = changed_paths();
     read_registry(Some(&changed))?;
+    let code = run_lean_plan(&changed, scope, &ChildEnv::new())?;
+    if code != 0 {
+        return Ok(code);
+    }
+    let builds = lean_plan_builds(scope)?;
+    if let Some(path) = env::var_os("GITHUB_OUTPUT").filter(|path| !path.is_empty()) {
+        let mut output = OpenOptions::new().append(true).create(true).open(path)?;
+        output.write_all(format!("builds_lean={builds}\nneeds_lean={builds}\n").as_bytes())?;
+    }
+    Ok(0)
+}
+
+fn run_lean_plan(changed: &Path, scope: &Path, child_env: &ChildEnv) -> Result<u8> {
     let exe = env::current_exe()?;
-    let code = run_command(
+    execute_with_env(
         "lean-plan",
         &[
             exe.as_os_str(),
@@ -319,17 +351,14 @@ fn lean_plan(scope: &Path) -> Result<u8> {
             scope.as_os_str(),
         ],
         true,
-    )?;
-    if code != 0 {
-        return Ok(code);
-    }
+        false,
+        child_env,
+    )
+}
+
+fn lean_plan_builds(scope: &Path) -> Result<bool> {
     let plan: LeanPlan = serde_json::from_reader(File::open(scope)?)?;
-    let builds = policy::builds_lean(plan.targets.len(), plan.programs.len());
-    if let Some(path) = env::var_os("GITHUB_OUTPUT").filter(|path| !path.is_empty()) {
-        let mut output = OpenOptions::new().append(true).create(true).open(path)?;
-        output.write_all(format!("builds_lean={builds}\nneeds_lean={builds}\n").as_bytes())?;
-    }
-    Ok(0)
+    Ok(policy::builds_lean(plan.targets.len(), plan.programs.len()))
 }
 
 fn pr_lean(scope: Option<&Path>) -> Result<u8> {
@@ -339,6 +368,16 @@ fn pr_lean(scope: Option<&Path>) -> Result<u8> {
         return Err("incremental Lean checks require the changed paths".into());
     }
     let base = env::var_os("CI_BASE").filter(|value| !value.is_empty());
+    scoped_check(&changed, base.as_deref(), scope, delta, &ChildEnv::new())
+}
+
+fn scoped_check(
+    changed: &Path,
+    base: Option<&OsStr>,
+    scope: Option<&Path>,
+    delta: bool,
+    child_env: &ChildEnv,
+) -> Result<u8> {
     if delta && base.is_none() {
         return Err("selected delta requires a readable protected base".into());
     }
@@ -348,36 +387,19 @@ fn pr_lean(scope: Option<&Path>) -> Result<u8> {
         OsStr::new("tools/scripts/workflow/ci_pr_lean.py"),
         changed.as_os_str(),
     ];
-    if !delta && let Some(base) = &base {
-        argv.extend([OsStr::new("--base"), base.as_os_str()]);
+    if !delta && let Some(base) = base {
+        argv.extend([OsStr::new("--base"), base]);
     }
     if let Some(scope) = scope {
         argv.extend([OsStr::new("--read-plan"), scope.as_os_str()]);
     }
-    if delta && let Some(base) = &base {
-        argv.extend([OsStr::new("--protected-base"), base.as_os_str()]);
+    if delta && let Some(base) = base {
+        argv.extend([OsStr::new("--protected-base"), base]);
     }
-    execute("pr-lean", &argv, true, delta)
+    execute_with_env("pr-lean", &argv, true, delta, child_env)
 }
 
-fn local_plan(base: &str, purpose: &str) -> Result<u8> {
-    if !matches!(purpose, "pull-request" | "push") {
-        return Err(format!("invalid validation purpose: {purpose}").into());
-    }
-    let base = Command::new("git")
-        .env("GIT_OPTIONAL_LOCKS", "0")
-        .args([
-            "rev-parse",
-            "--verify",
-            "--end-of-options",
-            &format!("{base}^{{commit}}"),
-        ])
-        .output()?;
-    if !base.status.success() {
-        return Err(String::from_utf8_lossy(&base.stderr).into_owned().into());
-    }
-    let base = std::str::from_utf8(&base.stdout)?.trim_end();
-    // Read both Git observations before creating scratch files. TMPDIR may be inside the candidate.
+fn observe_worktree(base: &str) -> Result<(Vec<u8>, String)> {
     let paths = Command::new("chrono-ci")
         .args(["worktree-paths", base, "/dev/stdout"])
         .output()?;
@@ -390,18 +412,46 @@ fn local_plan(base: &str, purpose: &str) -> Result<u8> {
     if !tree.status.success() {
         return Err(String::from_utf8_lossy(&tree.stderr).into_owned().into());
     }
-    let tree = std::str::from_utf8(&tree.stdout)?.trim_end();
-    if !policy::valid_local_identity(base.as_bytes(), false)
-        || !policy::valid_local_identity(tree.as_bytes(), true)
-    {
+    let tree = String::from_utf8(tree.stdout)?.trim_end().to_owned();
+    if !policy::valid_local_identity(tree.as_bytes(), true) {
         return Err("invalid local CI object identity".into());
     }
-    let mut manifest = tempfile::NamedTempFile::new()?;
-    manifest.write_all(&paths.stdout)?;
-    let registry = read_registry(Some(manifest.path()))?;
+    Ok((paths.stdout, tree))
+}
+
+fn resolve_local_base(base: &str, purpose: &str) -> Result<String> {
+    if !matches!(purpose, "pull-request" | "push") {
+        return Err(format!("invalid validation purpose: {purpose}").into());
+    }
+    let resolved = Command::new("git")
+        .env("GIT_OPTIONAL_LOCKS", "0")
+        .args([
+            "rev-parse",
+            "--verify",
+            "--end-of-options",
+            &format!("{base}^{{commit}}"),
+        ])
+        .output()?;
+    if !resolved.status.success() {
+        return Err(String::from_utf8_lossy(&resolved.stderr)
+            .into_owned()
+            .into());
+    }
+    let base = String::from_utf8(resolved.stdout)?.trim_end().to_owned();
+    if !policy::valid_local_identity(base.as_bytes(), false) {
+        return Err("invalid local CI object identity".into());
+    }
+    Ok(base)
+}
+
+fn print_local_plan(
+    registry: &ValidatedRegistry,
+    base: &str,
+    candidate: &str,
+    purpose: &str,
+) -> Result<()> {
     let (report, delta, source_delta) = registry.current_work;
-    // The registered unit names contain only lowercase ASCII, digits and hyphens.
-    // Preserve the registry order and historical CI_LOCAL JSON spacing.
+    // Chrono emits the path sections in order. Unit execution uses the separate unit order.
     let hits: serde_json::Map<String, serde_json::Value> =
         serde_json::from_str(&registry.map_text)?;
     let hits = hits
@@ -410,21 +460,158 @@ fn local_plan(base: &str, purpose: &str) -> Result<u8> {
         .collect::<Vec<_>>()
         .join(", ");
     println!(
-        r#"CI_LOCAL {{"hits": {{{hits}}}, "report": {report}, "delta": {delta}, "source-delta": {source_delta}, "full-report": false, "base": "{base}", "candidate": "{tree}", "contract_revision": "{}", "purpose": "{purpose}"}}"#,
+        r#"CI_LOCAL {{"hits": {{{hits}}}, "report": {report}, "delta": {delta}, "source-delta": {source_delta}, "full-report": false, "base": "{base}", "candidate": "{candidate}", "contract_revision": "{}", "purpose": "{purpose}"}}"#,
         registry.revision
     );
-    Ok(0)
+    io::stdout().flush()?;
+    Ok(())
+}
+
+fn local_scratch() -> Result<tempfile::TempDir> {
+    let root = env::current_dir()?.canonicalize()?;
+    let mut parent = env::temp_dir().canonicalize()?;
+    // Another gate can be taking its Git observations while this gate runs children.
+    if parent.starts_with(&root) {
+        parent = Path::new("/tmp").canonicalize()?;
+    }
+    if parent.starts_with(root) {
+        return Err("no scratch directory outside the checkout".into());
+    }
+    Ok(tempfile::Builder::new()
+        .prefix("ci-local-")
+        .permissions(fs::Permissions::from_mode(0o700))
+        .tempdir_in(parent)?)
+}
+
+fn local_report(
+    manifest: &Path,
+    base: &OsStr,
+    workspace: &Path,
+    delta: bool,
+    child_env: &mut ChildEnv,
+) -> Result<u8> {
+    let scope = workspace.join("current-lean-plan.json");
+    let planned = run_lean_plan(manifest, &scope, child_env)?;
+    let preparation = if planned == 0 && lean_plan_builds(&scope)? {
+        prepare_local_lean(child_env)?
+    } else {
+        planned
+    };
+    if preparation != 0 {
+        skipped("pr-lean", "blocked");
+        return Ok(preparation);
+    }
+    scoped_check(manifest, Some(base), Some(&scope), delta, child_env)
+}
+
+fn local(base: &str, purpose: &str, plan_only: bool) -> Result<u8> {
+    let base = resolve_local_base(base, purpose)?;
+    let (changed_bytes, candidate) = observe_worktree(&base)?;
+    let scratch = local_scratch()?;
+    let workspace = scratch.path();
+    let manifest = workspace.join("changed");
+    fs::write(&manifest, changed_bytes)?;
+    let registry = read_registry_snapshot(&manifest)?;
+    print_local_plan(&registry, &base, &candidate, purpose)?;
+    if plan_only {
+        return Ok(0);
+    }
+    run_local_gate(&registry, &base, &manifest, workspace)
+}
+
+fn run_local_gate(
+    registry: &ValidatedRegistry,
+    base: &str,
+    manifest: &Path,
+    workspace: &Path,
+) -> Result<u8> {
+    use policy::{LocalAction, SourceStatus};
+    let base_os = OsStr::new(base);
+    let mut child_env = ChildEnv::from([
+        ("CI_BASE", base.into()),
+        ("CI_CHANGED_PATHS_FILE", manifest.as_os_str().to_owned()),
+        ("TMPDIR", workspace.as_os_str().to_owned()),
+        ("PYTHONDONTWRITEBYTECODE", "1".into()),
+        (ACTIVE, "0".into()),
+        (BUDGET, OsString::new()),
+    ]);
+    let (report, delta, source_delta) = registry.current_work;
+    if source_delta && Path::new("Meta/tools-release.json").is_file() {
+        let cached = execute_with_env(
+            "cache-base-tools",
+            &[
+                "python3",
+                "-I",
+                "-B",
+                ".github/scripts/install-tools.py",
+                "--cache-revision",
+                base,
+            ],
+            false,
+            false,
+            &child_env,
+        )?;
+        if cached != 0 {
+            return Ok(cached);
+        }
+    }
+
+    let mut exits = (0, 0);
+    let mut source = SourceStatus::NotApplicable;
+    if registry.hits["current"] {
+        let budget = workspace.join("current-budget");
+        initialize_budget(&budget, &child_env)?;
+        let mut current_env = child_env.clone();
+        current_env.insert(BUDGET, budget.into_os_string());
+        let (status, prerequisite_exit) = prerequisite(registry, Some(base_os), &current_env)?;
+        source = status;
+        let report_exit = match policy::local_report_action(report, &source) {
+            LocalAction::Run => {
+                local_report(manifest, base_os, workspace, delta, &mut current_env)?
+            }
+            LocalAction::Block => {
+                skipped("pr-lean", "blocked");
+                0
+            }
+            LocalAction::Skip => {
+                if !source.allows_continuation() {
+                    skipped("pr-lean", "not-applicable");
+                }
+                0
+            }
+        };
+        let code = policy::first_failure(prerequisite_exit, report_exit);
+        stage_result("current", code);
+        exits = policy::record_local_exit(exits, code);
+        if let Some(path) = current_env.remove("PATH") {
+            child_env.insert("PATH", path);
+        }
+    }
+
+    for name in &registry.unit_order {
+        match policy::local_unit_action(registry.hits[name], &source, exits.1) {
+            LocalAction::Skip => skipped(name, "not-applicable"),
+            LocalAction::Block => skipped(name, "blocked"),
+            LocalAction::Run => {
+                let code = local_unit(registry, name, Some(workspace), &mut child_env)?;
+                exits = policy::record_local_exit(exits, code);
+            }
+        }
+    }
+    stage_result("local-gate", exits.0);
+    Ok(exits.0)
 }
 
 fn run() -> Result<u8> {
     let args: Vec<_> = env::args_os().skip(1).collect();
-    let usage = "usage: trureturing-ci-check current prepare|build-judge|prerequisite|check-delta or current lean-plan|pr-lean --scope-file FILE or unit NAME [--prepare] or local-unit NAME or local-plan BASE PURPOSE";
+    let usage = "usage: trureturing-ci-check current prepare|build-judge|prerequisite|check-delta or current lean-plan|pr-lean --scope-file FILE or unit NAME [--prepare] or local-unit NAME or local-plan|local-gate BASE PURPOSE";
     if let [command, base, purpose] = args.as_slice()
-        && command == "local-plan"
+        && (command == "local-plan" || command == "local-gate")
     {
-        return local_plan(
+        return local(
             base.to_str().ok_or("invalid base")?,
             purpose.to_str().ok_or("invalid purpose")?,
+            command == "local-plan",
         );
     }
     if let [command, phase, flag, file] = args.as_slice()
@@ -449,14 +636,19 @@ fn run() -> Result<u8> {
         return prepare_unit(
             &read_registry(None)?,
             name.to_str().ok_or("invalid unit name")?,
-            &[],
+            &ChildEnv::new(),
         );
     }
     let [command, name] = args.as_slice() else {
         return Err(usage.into());
     };
     if command == "local-unit" {
-        return local_unit(name.to_str().ok_or("invalid unit name")?);
+        return local_unit(
+            &read_registry(None)?,
+            name.to_str().ok_or("invalid unit name")?,
+            None,
+            &mut ChildEnv::new(),
+        );
     }
     if command == "unit" {
         return run_unit(name.to_str().ok_or("invalid unit name")?);
@@ -470,10 +662,10 @@ fn run() -> Result<u8> {
             if env::var("JUDGE_HIT").as_deref() == Ok("true") {
                 Ok(0)
             } else {
-                prepare_judge(&registry)
+                prepare_judge(&registry, &ChildEnv::new())
             }
         }
-        Some("build-judge") => build_judge(&current_registry()?),
+        Some("build-judge") => build_judge(&current_registry()?, &ChildEnv::new()),
         Some("check-delta") => {
             let (report, _, _) = current_registry()?.current_work;
             if report {
@@ -483,7 +675,13 @@ fn run() -> Result<u8> {
             Ok(0)
         }
         Some("pr-lean") => pr_lean(None),
-        Some("prerequisite") => prerequisite(&current_registry()?),
+        Some("prerequisite") => {
+            let registry = current_registry()?;
+            let base = env::var("CI_BASE").ok().filter(|value| !value.is_empty());
+            let (status, code) =
+                prerequisite(&registry, base.as_deref().map(OsStr::new), &ChildEnv::new())?;
+            finish_prerequisite(status, code)
+        }
         _ => Err(usage.into()),
     }
 }
