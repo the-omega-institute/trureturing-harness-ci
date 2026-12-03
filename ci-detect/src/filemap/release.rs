@@ -2,6 +2,7 @@
 
 use super::Result;
 use crate::policy::{tools_archive_executable, tools_install_executable, tools_release_digest};
+use crate::sha256_hex;
 use flate2::read::MultiGzDecoder;
 use rustix::{
     fd::{AsFd, OwnedFd},
@@ -9,7 +10,6 @@ use rustix::{
     io::Errno,
 };
 use serde_json::value::RawValue;
-use sha2::{Digest, Sha256};
 use std::{
     collections::{BTreeMap, btree_map::Entry},
     fs::File,
@@ -65,7 +65,7 @@ impl ReleaseMembers {
             super::facts::read_error(&root.join(&path), std::io::ErrorKind::NotFound.into())
         })?;
         // Decode the same bytes that were authenticated, without reopening the path.
-        if compressed_digest(&compressed) != digest {
+        if sha256_hex(&compressed) != digest {
             return Err(format!("tools release digest mismatch: {path}"));
         }
         Self::read_archive(&compressed).map(Some)
@@ -186,13 +186,6 @@ impl ReleaseMembers {
     }
 }
 
-fn compressed_digest(bytes: &[u8]) -> String {
-    Sha256::digest(bytes)
-        .iter()
-        .map(|byte| format!("{byte:02x}"))
-        .collect()
-}
-
 // Search-only directory descriptors also support directories with no read permission.
 fn directory_flags() -> OFlags {
     #[cfg(target_os = "linux")]
@@ -293,7 +286,7 @@ mod tests {
     }
 
     fn cache(root: &Path, bytes: &[u8]) {
-        let digest = compressed_digest(bytes);
+        let digest = sha256_hex(bytes);
         let cache = root.join("build/tools-releases");
         fs::create_dir_all(&cache).unwrap();
         fs::write(cache.join(format!("{digest}.tar.gz")), bytes).unwrap();
@@ -343,7 +336,7 @@ mod tests {
             release.members()[regular.0].effective_mode().name(),
             "100644"
         );
-        let path = format!("build/tools-releases/{}.tar.gz", compressed_digest(&bytes));
+        let path = format!("build/tools-releases/{}.tar.gz", sha256_hex(&bytes));
         fs::write(
             root.join(path),
             archive(&[("tools/other", EntryType::Regular, 0o644, &[])]),

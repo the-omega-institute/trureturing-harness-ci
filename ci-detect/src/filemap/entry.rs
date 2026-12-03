@@ -348,7 +348,27 @@ pub(super) fn parse(table: &Table, location: &str) -> std::result::Result<Entry,
         return Err(invalid(location, "generated produced_by must name a producer").into());
     }
     if generated && !verifiers.contains(&producer) {
-        return Err(invalid(location, "generated verified_by must include its producer").into());
+        // This checks the authored pair. Conformance resolves it against the installed provider.
+        let disposition = get("runtime_disposition").unwrap_or_default();
+        let role = |actor: &str, field: &str| {
+            crate::policy::filemap_scribe_fetch_role(
+                true,
+                path,
+                generated,
+                disposition,
+                actor,
+                field,
+            )
+        };
+        if !role(producer, "produced_by")
+            || !verifiers
+                .iter()
+                .any(|verifier| role(verifier, "verified_by"))
+        {
+            return Err(
+                invalid(location, "generated verified_by must include its producer").into(),
+            );
+        }
     }
     let artifact = string(table, "artifact_id", location)?;
     canonical_name(artifact, &format!("{location}:artifact_id"))?;
