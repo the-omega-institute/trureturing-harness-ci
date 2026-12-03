@@ -7,7 +7,7 @@ use toml::{Table, Value};
 
 pub(super) struct Pattern {
     text: String,
-    wildcard: Option<Regex>,
+    wildcard: Option<(usize, Regex)>,
 }
 
 impl Pattern {
@@ -23,8 +23,8 @@ impl Pattern {
                 message: format!("unsafe FILEMAP pattern: {s}"),
             });
         }
-        let wildcard = if s.contains('*') {
-            let mut parts = s.chars().peekable();
+        let wildcard = if let Some(offset) = s.find('*') {
+            let mut parts = s[offset..].chars().peekable();
             let mut expression = String::from(r"\A");
             while let Some(ch) = parts.next() {
                 if ch != '*' {
@@ -38,7 +38,7 @@ impl Pattern {
                 }
             }
             expression.push_str(r"\z");
-            Some(Regex::new(&expression).map_err(|e| e.to_string())?)
+            Some((offset, Regex::new(&expression).map_err(|e| e.to_string())?))
         } else {
             None
         };
@@ -49,7 +49,9 @@ impl Pattern {
     }
     fn matches(&self, s: &str) -> bool {
         match &self.wildcard {
-            Some(re) => re.is_match(s),
+            Some((offset, re)) => s
+                .strip_prefix(&self.text[..*offset])
+                .is_some_and(|suffix| re.is_match(suffix)),
             None => self.text == s,
         }
     }

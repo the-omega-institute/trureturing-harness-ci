@@ -330,8 +330,9 @@ pub fn check_repository(mut output: impl std::io::Write) -> Result<u8> {
     let findings = match load_registry() {
         Ok(registry) => {
             facts::require_unpinned()?;
-            let facts = facts::Facts::read()?;
-            conform::inspect(&registry, &facts, &HashSet::new())?
+            facts::require_git_root()?;
+            let worktree = facts::read_worktree()?;
+            conform::inspect(&registry, &worktree, &HashSet::new())?
         }
         Err(RegistryError::Finding {
             code,

@@ -74,7 +74,7 @@ fn mapping(value: YamlNode, location: &str) -> Result<Vec<(String, YamlNode)>> {
                 return Err(format!("YAML merge key is forbidden at {location}."));
             }
             if !names.insert(key.clone()) {
-                return Err(format!("Duplicate key {key} at {location}."));
+                return Err(format!("Duplicate key {key}"));
             }
             Ok((key, value))
         })
@@ -114,7 +114,12 @@ fn parse_domains(bytes: &[u8]) -> Result<Domains> {
     let mut events = Events::default();
     parser
         .load(&mut events, true)
-        .map_err(|error| error.to_string())?;
+        .map_err(|error| match error.info() {
+            "while parsing a node, did not find expected node content" => {
+                "While parsing a node, did not find expected node content.".to_owned()
+            }
+            _ => error.to_string(),
+        })?;
     for event in &events.0 {
         match event {
             Event::Alias(_) => return Err("YAML alias is forbidden in domains.yaml.".into()),
@@ -468,6 +473,7 @@ static CI_WORKFLOW: LazyLock<Regex> =
 fn opaque_digest(path: &str) -> bool {
     path.strip_prefix("Meta/Digestion/atoms/sha256/")
         .is_some_and(|digest| {
+            let digest = digest.strip_suffix('\n').unwrap_or(digest);
             digest.len() == 64
                 && digest
                     .bytes()
@@ -485,17 +491,22 @@ fn validate(path: &str, matches: &[&Entry], registry: &Registry, domains: &Domai
             matches.len()
         ));
     };
-    if (!path.contains('/') || path.starts_with("agents/")) && entry.pattern() != path {
+    if crate::policy::filemap_exact_entry(
+        !path.contains('/'),
+        path.starts_with("agents/"),
+        entry.pattern() == path,
+    ) {
         return Err("root files and agent charters require an exact FILEMAP entry".into());
     }
     if path.starts_with("strict/") {
-        return if path.ends_with(".lean")
-            && entry.kind == Kind::Truth
-            && entry.plane == Plane::Content
-            && entry.consumers.iter().any(|name| name == "Lean")
-            && entry.verifies("lean-build")
-            && entry.row.runtime_disposition == "committed-source"
-        {
+        return if crate::policy::filemap_strict_source(
+            path.ends_with(".lean"),
+            entry.kind == Kind::Truth,
+            entry.plane == Plane::Content,
+            entry.consumers.iter().any(|name| name == "Lean"),
+            entry.verifies("lean-build"),
+            entry.row.runtime_disposition == "committed-source",
+        ) {
             Ok(())
         } else {
             Err("strict sources must be Lean-verified mathematical source files".into())

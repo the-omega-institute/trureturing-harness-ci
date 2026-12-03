@@ -309,10 +309,44 @@ fn identifier(part: &str) -> bool {
             .all(|byte| byte.is_ascii_alphanumeric() || byte == b'_')
 }
 
+fn invalid_json(text: &str, error: serde_path_to_error::Error<serde_json::Error>) -> String {
+    let json = error.inner();
+    let line = json.line().saturating_sub(1);
+    let byte = json.column().saturating_sub(1);
+    if json.to_string().starts_with("expected value")
+        && let Some(token) = text
+            .as_bytes()
+            .split(|value| *value == b'\n')
+            .nth(line)
+            .and_then(|line| line.get(byte))
+            .copied()
+            .filter(u8::is_ascii_graphic)
+    {
+        let path = error.path().to_string();
+        let path = if path == "." {
+            "$".into()
+        } else if path.starts_with('[') {
+            format!("${path}")
+        } else {
+            format!("$.{path}")
+        };
+        return format!(
+            "invalid engineering project registration: '{}' is an invalid start of a value. Path: {path} | LineNumber: {line} | BytePositionInLine: {byte}.",
+            char::from(token)
+        );
+    }
+    format!("invalid engineering project registration: {json}")
+}
+
 fn engineering(text: &str) -> Result<Value> {
-    let manifest: EngineeringManifest = serde_json::from_str::<Option<_>>(text)
-        .map_err(|error| format!("invalid engineering project registration: {error}"))?
-        .ok_or("invalid engineering project registration version or projects")?;
+    let mut reader = serde_json::Deserializer::from_str(text);
+    let manifest: Option<EngineeringManifest> =
+        serde_path_to_error::deserialize(&mut reader).map_err(|error| invalid_json(text, error))?;
+    reader
+        .end()
+        .map_err(|error| format!("invalid engineering project registration: {error}"))?;
+    let manifest =
+        manifest.ok_or("invalid engineering project registration version or projects")?;
     for project in project_declarations(&manifest)? {
         let path = project.path.as_deref().unwrap();
         patterns(project.include.as_deref(), path)?;

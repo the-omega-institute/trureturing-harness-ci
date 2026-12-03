@@ -15,6 +15,7 @@ tempfile = "3"
 toml = { version = "1", features = ["preserve_order"] }
 verus_builtin_macros = "=0.0.0-2026-11-22-0344"
 yaml-rust2 = { version = "0.13.2", default-features = false }
+serde_path_to_error = "0.1.20"
 
 [[test]]
 name = "prepare"

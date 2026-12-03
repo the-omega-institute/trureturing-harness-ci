@@ -1,7 +1,7 @@
 use super::{
     ROOT, Registry, Result,
     entry::{Entry, Kind, Plane},
-    facts::{self, Facts, FileKind, Mode, WorktreeRow},
+    facts::{self, FileKind, GeneratedRow, Mode, WorktreeRow},
     ordinal, source,
 };
 use crate::policy;
@@ -88,9 +88,8 @@ pub(super) struct Candidate<'a> {
 }
 
 impl<'a> Candidate<'a> {
-    fn new(registry: &'a Registry, facts: &'a Facts) -> Self {
-        let present: Vec<_> = facts
-            .worktree
+    fn new(registry: &'a Registry, worktree: &'a [WorktreeRow]) -> Self {
+        let present: Vec<_> = worktree
             .iter()
             .filter(|row| row.effective_mode.is_some())
             .collect();
@@ -368,13 +367,13 @@ fn below(path: &str, parent: &str) -> bool {
         .is_some_and(|suffix| suffix.starts_with('/'))
 }
 
-fn generated_findings(candidate: &Candidate, facts: &Facts, findings: &mut Vec<Finding>) {
-    let inventory_paths: HashSet<_> = facts
-        .generated
-        .iter()
-        .map(|row| row.path.as_str())
-        .collect();
-    for artifact in &facts.generated {
+fn generated_findings(
+    candidate: &Candidate,
+    generated: &[GeneratedRow],
+    findings: &mut Vec<Finding>,
+) {
+    let inventory_paths: HashSet<_> = generated.iter().map(|row| row.path.as_str()).collect();
+    for artifact in generated {
         let path = &artifact.path;
         let scratch;
         let matches = if let Some(matches) = candidate.matches.get(path.as_str()) {
@@ -505,10 +504,10 @@ fn generated_findings(candidate: &Candidate, facts: &Facts, findings: &mut Vec<F
 
 pub(super) fn inspect(
     registry: &Registry,
-    facts: &Facts,
+    worktree: &[WorktreeRow],
     release_members: &HashSet<&str>,
 ) -> Result<Vec<Finding>> {
-    let candidate = Candidate::new(registry, facts);
+    let candidate = Candidate::new(registry, worktree);
     candidate.validate_links()?;
     let dependencies = super::dependencies::inspect(&candidate)?;
     let domains = super::paths::read_domains()?;
@@ -518,7 +517,7 @@ pub(super) fn inspect(
     candidate.population(&mut findings);
     super::paths::inspect(&candidate, domains, &mut findings);
     super::actors::inspect(&candidate, &mut findings)?;
-    generated_findings(&candidate, facts, &mut findings);
+    generated_findings(&candidate, &facts::read_generated()?, &mut findings);
     candidate.modes(&mut findings);
     candidate.directories(&mut findings, release_members);
     findings.extend(dependencies);

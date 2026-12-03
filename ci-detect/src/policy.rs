@@ -221,3 +221,19 @@ pub fn filemap_data_dependency(data: bool, policy: bool, machine: bool) -> (insp
     data && !policy && machine
 }
 }
+
+verus! {
+pub fn filemap_exact_entry(root: bool, charter: bool, exact: bool) -> (finding: bool)
+    ensures finding == ((root || charter) && !exact),
+{
+    (root || charter) && !exact
+}
+
+pub fn filemap_strict_source(lean_path: bool, truth: bool, content: bool, lean_consumer: bool, lean_verifier: bool, committed: bool) -> (accepted: bool)
+    ensures
+        accepted == (lean_path && truth && content && lean_consumer && lean_verifier && committed),
+        accepted ==> lean_path && lean_verifier,
+{
+    lean_path && truth && content && lean_consumer && lean_verifier && committed
+}
+}
