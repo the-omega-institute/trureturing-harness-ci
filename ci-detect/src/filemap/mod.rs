@@ -1,4 +1,5 @@
 mod entry;
+pub mod release;
 mod source;
 
 use std::collections::{BTreeSet, HashSet};

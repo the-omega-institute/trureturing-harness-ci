@@ -134,6 +134,36 @@ pub fn filemap_actor_name(bytes: &[u8]) -> (valid: bool)
     true
 }
 
+pub fn tools_release_digest(bytes: &[u8]) -> (valid: bool)
+    ensures valid == (bytes@.len() == 64 && forall|i: int| 0 <= i < bytes@.len() ==>
+        (48 <= #[trigger] bytes@[i] <= 57 || 97 <= bytes@[i] <= 102)),
+{
+    if bytes.len() != 64 { return false; }
+    let mut i = 0;
+    while i < bytes.len()
+        invariant i <= bytes.len(), bytes.len() == 64, forall|j: int| 0 <= j < i ==>
+            (48 <= #[trigger] bytes@[j] <= 57 || 97 <= bytes@[j] <= 102),
+        decreases bytes.len() - i,
+    {
+        let byte = bytes[i];
+        if !(48 <= byte && byte <= 57 || 97 <= byte && byte <= 102) { return false; }
+        i += 1;
+    }
+    true
+}
+
+pub fn tools_archive_executable(mode: u32) -> (executable: bool)
+    ensures executable == (mode & 0o100u32 != 0),
+{
+    mode & 0o100 != 0
+}
+
+pub fn tools_install_executable(mode: u32) -> (executable: bool)
+    ensures executable == (mode & 0o111u32 != 0),
+{
+    mode & 0o111 != 0
+}
+
 pub fn canonical_manifest_lines(bytes: &[u8]) -> (valid: bool)
     ensures valid == (bytes@.len() > 0 && bytes@[bytes@.len() - 1] == 10
         && forall|i: int| 0 <= i < bytes@.len() ==> bytes@[i] != 13),
