@@ -377,15 +377,13 @@ fn local_plan(base: &str, purpose: &str) -> Result<u8> {
         return Err(String::from_utf8_lossy(&base.stderr).into_owned().into());
     }
     let base = std::str::from_utf8(&base.stdout)?.trim_end();
-    let manifest = tempfile::NamedTempFile::new()?;
+    // Read both Git observations before creating scratch files. TMPDIR may be inside the candidate.
     let paths = Command::new("chrono-ci")
-        .args(["worktree-paths", base])
-        .arg(manifest.path())
-        .status()?;
-    if !paths.success() {
-        return Err("could not read changed paths".into());
+        .args(["worktree-paths", base, "/dev/stdout"])
+        .output()?;
+    if !paths.status.success() {
+        return Err(String::from_utf8_lossy(&paths.stderr).into_owned().into());
     }
-    let registry = read_registry(Some(manifest.path()))?;
     let tree = Command::new("chrono-ci")
         .args(["worktree-tree", "sha1"])
         .output()?;
@@ -398,6 +396,9 @@ fn local_plan(base: &str, purpose: &str) -> Result<u8> {
     {
         return Err("invalid local CI object identity".into());
     }
+    let mut manifest = tempfile::NamedTempFile::new()?;
+    manifest.write_all(&paths.stdout)?;
+    let registry = read_registry(Some(manifest.path()))?;
     let (report, delta, source_delta) = registry.current_work;
     // The registered unit names contain only lowercase ASCII, digits and hyphens.
     // Preserve the registry order and historical CI_LOCAL JSON spacing.

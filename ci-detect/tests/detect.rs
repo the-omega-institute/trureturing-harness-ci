@@ -618,6 +618,7 @@ fn local_plan_binds_the_dirty_candidate_and_observed_registry_before_execution()
     let plan = |base: &str, purpose: &str| {
         Command::new(env!("CARGO_BIN_EXE_trureturing-ci-check"))
             .args(["local-plan", base, purpose])
+            .env("TMPDIR", root)
             .current_dir(root)
             .output()
             .unwrap()
