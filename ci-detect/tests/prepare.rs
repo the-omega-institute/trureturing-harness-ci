@@ -96,6 +96,9 @@ fn main() {
                 ["filemap", "--actor-bindings"] => {
                     println!("{}", env::var("MOCK_SCRIBE_BINDINGS").unwrap());
                 }
+                ["filemap", "--sdk-actor-binding"] => {
+                    println!("{}", env::var("MOCK_SDK_BINDING").unwrap());
+                }
                 ["filemap", "--release-actor-binding"] => {
                     println!("{}", env::var("MOCK_RELEASE_BINDING").unwrap());
                     if env::var_os("MOCK_RELEASE_FAILURE").is_some() {
@@ -108,12 +111,12 @@ fn main() {
         }
         _ => {
             exercise();
-            filemap_release_binding();
+            filemap_scribe_directory_bindings();
         }
     }
 }
 
-fn filemap_release_binding() {
+fn filemap_scribe_directory_bindings() {
     const LEGACY: &str = r#"{"ScribeEmitter":"StrataLint.Scribe.ScribeEmitter","ScribeCompiler":"StrataLint.Scribe.ScribeScriptHost"}"#;
     const RELEASE: &str = r#"{"ScribeReleaseCommands":"StrataLint.Scribe.ScribeReleaseCommands"}"#;
     const RULE: &str = r#"{ pattern = "Generated/scribe-release/**", kind = "generated", admission_plane = "content", produced_by = "ScribeReleaseCommands", consumed_by = ["ScribeReleaseCommands", "reader"], verified_by = ["ScribeReleaseCommands"], artifact_id = "none", runtime_disposition = "run-local" }"#;
@@ -166,6 +169,8 @@ path_selectors = ["formal"]
                 .env("PATH", cwd)
                 .env_remove("TRURETURING_FILEMAP_SCRIBE_RELEASE_BINDING")
                 .env_remove("TRURETURING_FILEMAP_SCRIBE_BINDINGS")
+                .env_remove("TRURETURING_FILEMAP_SCRIBE_SDK_BINDING")
+                .env_remove("MOCK_SDK_BINDING")
                 .env_remove("MOCK_RELEASE_BINDING")
                 .env_remove("MOCK_RELEASE_FAILURE")
                 .env_remove("MOCK_SCRIBE_BINDINGS");
@@ -257,6 +262,48 @@ path_selectors = ["formal"]
         .output()
         .unwrap();
     assert_infrastructure(out, "unknown field `ScribeReleaseCommands`");
+
+    const SDK: &str = r#"{"ScribeSdkAdmission":"StrataLint.Scribe.ScribeSdkAdmission","ScribeSdkBatch":"StrataLint.Scribe.ScribeSdkBatch"}"#;
+    let sdk_rule = RULE
+        .replace("Generated/scribe-release/**", "build/scribe-sdk/**")
+        .replace("ScribeReleaseCommands", "ScribeSdkAdmission");
+    write_rule(&sdk_rule);
+    let sdk_command = |binding| {
+        command(&scope, Some("1"), Some(LEGACY), Some(RELEASE))
+            .env("TRURETURING_FILEMAP_SCRIBE_SDK_BINDING", "1")
+            .env("MOCK_SDK_BINDING", binding)
+            .output()
+            .unwrap()
+    };
+    assert_eq!(sdk_command(SDK).status.code(), Some(0));
+    let disabled = command(&scope, Some("1"), Some(LEGACY), Some(RELEASE))
+        .output()
+        .unwrap();
+    assert_eq!(disabled.status.code(), Some(1));
+    assert_eq!(
+        String::from_utf8_lossy(&disabled.stdout)
+            .matches("names ScribeSdkAdmission")
+            .count(),
+        3
+    );
+    for invalid in [
+        RELEASE,
+        "{}",
+        "[]",
+        r#"{"ScribeSdkAdmission":"StrataLint.Scribe.ScribeSdkAdmission","ScribeSdkBatch":"wrong"}"#,
+    ] {
+        assert_infrastructure(sdk_command(invalid), "SDK");
+    }
+    for changed in [
+        sdk_rule.replace("build/scribe-sdk/**", "Generated/scribe-release/**"),
+        sdk_rule.replace("build/scribe-sdk/**", "build/scribe-sdk/*"),
+        sdk_rule.replace("ScribeSdkAdmission", "ScribeSdkBatch"),
+    ] {
+        write_rule(&changed);
+        let rejected = sdk_command(SDK);
+        assert_eq!(rejected.status.code(), Some(1), "{rejected:?}");
+        assert!(String::from_utf8_lossy(&rejected.stdout).contains("FILEMAP-ACTOR-DANGLING"));
+    }
 }
 
 fn exercise() {

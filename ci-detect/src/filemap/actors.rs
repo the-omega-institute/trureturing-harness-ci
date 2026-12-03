@@ -178,19 +178,25 @@ fn projection_registered(
         })
 }
 
+pub(super) struct ScribeRoles {
+    pub emitter_and_compiler: bool,
+    pub release: bool,
+    pub fetch: bool,
+    pub sdk: bool,
+}
+
 pub(super) fn inspect(
     candidate: &Candidate,
-    scribe_bindings: bool,
-    scribe_release_binding: bool,
-    scribe_fetch_binding: bool,
+    scribe: ScribeRoles,
     generated: &[super::facts::GeneratedRow],
     registry_inputs: &HashSet<&str>,
     findings: &mut Vec<Finding>,
 ) -> Result<()> {
     let manifest = candidate.registry;
-    let scribe_projection = scribe_bindings && projection_registered(manifest, generated);
+    let scribe_projection =
+        scribe.emitter_and_compiler && projection_registered(manifest, generated);
     let mut declared = HashSet::new();
-    if scribe_bindings {
+    if scribe.emitter_and_compiler {
         declared.insert("ScribeEmitter".to_owned());
     }
     for row in &candidate.present {
@@ -234,8 +240,9 @@ pub(super) fn inspect(
                         path == FILEMAP_PROJECTION,
                         matches!(field, "produced_by" | "verified_by"),
                     )
-                    || crate::policy::filemap_scribe_release_role(
-                        scribe_release_binding,
+                    || crate::policy::filemap_scribe_generated_role(
+                        scribe.release,
+                        scribe.sdk,
                         path,
                         entry.kind == Kind::Generated,
                         &entry.row.runtime_disposition,
@@ -246,7 +253,7 @@ pub(super) fn inspect(
                 entry.kind == Kind::Ledger && field == "verified_by" && RULE.is_match(name),
             );
             if !crate::policy::filemap_scribe_fetch_role(
-                scribe_fetch_binding,
+                scribe.fetch,
                 path,
                 entry.kind == Kind::Generated,
                 &entry.row.runtime_disposition,

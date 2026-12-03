@@ -291,21 +291,27 @@ pub fn filemap_projection_role(emitter: bool, loaded_input: bool, consumer: bool
     emitter && ((loaded_input && consumer) || (projection && writer_or_verifier))
 }
 
-pub fn filemap_scribe_release_role(
-    binding: bool, pattern: &str, generated: bool, disposition: &str, actor: &str, field: &str,
+pub fn filemap_scribe_generated_role(
+    release: bool, sdk: bool, pattern: &str, generated: bool, disposition: &str, actor: &str, field: &str,
 ) -> (resolved: bool)
-    ensures resolved == (binding && generated
-        && pattern.spec_bytes() == "Generated/scribe-release/**".spec_bytes()
+    ensures resolved == (generated
         && disposition.spec_bytes() == "run-local".spec_bytes()
-        && actor.spec_bytes() == "ScribeReleaseCommands".spec_bytes()
+        && ((release && pattern.spec_bytes() == "Generated/scribe-release/**".spec_bytes()
+                && actor.spec_bytes() == "ScribeReleaseCommands".spec_bytes())
+            || (sdk && pattern.spec_bytes() == "build/scribe-sdk/**".spec_bytes()
+                && actor.spec_bytes() == "ScribeSdkAdmission".spec_bytes()))
         && (field.spec_bytes() == "produced_by".spec_bytes()
             || field.spec_bytes() == "consumed_by".spec_bytes()
             || field.spec_bytes() == "verified_by".spec_bytes())),
 {
-    binding && generated
+    let release_directory = release
         && same_bytes(pattern.as_bytes(), "Generated/scribe-release/**".as_bytes())
-        && same_bytes(disposition.as_bytes(), "run-local".as_bytes())
-        && same_bytes(actor.as_bytes(), "ScribeReleaseCommands".as_bytes())
+        && same_bytes(actor.as_bytes(), "ScribeReleaseCommands".as_bytes());
+    let sdk_directory = sdk
+        && same_bytes(pattern.as_bytes(), "build/scribe-sdk/**".as_bytes())
+        && same_bytes(actor.as_bytes(), "ScribeSdkAdmission".as_bytes());
+    generated && same_bytes(disposition.as_bytes(), "run-local".as_bytes())
+        && (release_directory || sdk_directory)
         && (same_bytes(field.as_bytes(), "produced_by".as_bytes())
             || same_bytes(field.as_bytes(), "consumed_by".as_bytes())
             || same_bytes(field.as_bytes(), "verified_by".as_bytes()))
