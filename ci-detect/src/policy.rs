@@ -95,6 +95,32 @@ pub fn unit_sections_agree(current_is_executable: bool, sections: usize, units: 
     !current_is_executable && sections > 0 && sections - 1 == units && all_present
 }
 
+fn byte_prefix(value: &[u8], prefix: &[u8]) -> (matched: bool)
+    ensures matched == (prefix.len() <= value.len()
+        && forall|j: int| 0 <= j < prefix.len() ==> #[trigger] value@[j] == prefix@[j]),
+{
+    if value.len() < prefix.len() { return false; }
+    let mut index = 0;
+    while index < prefix.len()
+        invariant index <= prefix.len() <= value.len(),
+            forall|j: int| 0 <= j < index ==> #[trigger] value@[j] == prefix@[j],
+        decreases prefix.len() - index,
+    {
+        if value[index] != prefix[index] { return false; }
+        index += 1;
+    }
+    true
+}
+
+pub fn selected_producer(owner: &[u8], requested: &[u8], disposition: &[u8], committed: &[u8]) -> (selected: bool)
+    ensures selected == (owner@ == requested@ && committed.len() <= disposition.len()
+        && forall|j: int| 0 <= j < committed.len() ==> #[trigger] disposition@[j] == committed@[j]),
+{
+    let same = owner.len() == requested.len() && byte_prefix(owner, requested);
+    proof { if same { assert(owner@ =~= requested@); } }
+    same && byte_prefix(disposition, committed)
+}
+
 pub fn builds_lean(targets: usize, programs: usize) -> (builds: bool)
     ensures builds == (targets > 0 || programs > 0),
 {
