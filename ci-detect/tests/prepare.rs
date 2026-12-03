@@ -97,6 +97,10 @@ fn main() {
                     println!("{}", env::var("MOCK_SCRIBE_BINDINGS").unwrap());
                 }
                 ["filemap", "--sdk-actor-binding"] => {
+                    if let Ok(usage) = env::var("MOCK_SDK_USAGE") {
+                        eprintln!("{usage}");
+                        exit(2);
+                    }
                     println!("{}", env::var("MOCK_SDK_BINDING").unwrap());
                 }
                 ["filemap", "--release-actor-binding"] => {
@@ -170,6 +174,7 @@ path_selectors = ["formal"]
                 .env_remove("TRURETURING_FILEMAP_SCRIBE_RELEASE_BINDING")
                 .env_remove("TRURETURING_FILEMAP_SCRIBE_BINDINGS")
                 .env_remove("TRURETURING_FILEMAP_SCRIBE_SDK_BINDING")
+                .env_remove("MOCK_SDK_USAGE")
                 .env_remove("MOCK_SDK_BINDING")
                 .env_remove("MOCK_RELEASE_BINDING")
                 .env_remove("MOCK_RELEASE_FAILURE")
@@ -294,6 +299,33 @@ path_selectors = ["formal"]
     ] {
         assert_infrastructure(sdk_command(invalid), "SDK");
     }
+    let previous_usage = "usage: dotnet run --project tools/StrataLint.Scribe -- emit-selected | filemap [--check|--generated-artifacts|--actor-bindings|--release-actor-binding] | lean-inputs";
+    let previous_query = |usage: &str| {
+        command(&scope, Some("1"), Some(LEGACY), Some(RELEASE))
+            .env("TRURETURING_FILEMAP_SCRIBE_SDK_BINDING", "1")
+            .env("MOCK_SDK_USAGE", usage)
+            .output()
+            .unwrap()
+    };
+    let profile = cwd.join("Meta/filemap-producer");
+    fs::create_dir(&profile).unwrap();
+    let old_pin = r#"[tools."http:trureturing-scribe-filemap"]
+version = "source-57bf9e8d8eb9"
+checksum = "sha256:c8d007b3a889dc9e1d6298a294990cafde8c593e0eba023d8ee1fb5a9271a40b"
+"#;
+    assert_infrastructure(previous_query(previous_usage), "--sdk-actor-binding");
+    fs::write(profile.join("mise.toml"), old_pin).unwrap();
+    let historical = previous_query(previous_usage);
+    assert_eq!(historical.status, disabled.status);
+    assert_eq!(historical.stdout, disabled.stdout);
+    assert_infrastructure(previous_query("SDK build failed"), "--sdk-actor-binding");
+    fs::write(
+        profile.join("mise.toml"),
+        old_pin.replace("c8d007b3", "12345678"),
+    )
+    .unwrap();
+    assert_infrastructure(previous_query(previous_usage), "--sdk-actor-binding");
+
     for changed in [
         sdk_rule.replace("build/scribe-sdk/**", "Generated/scribe-release/**"),
         sdk_rule.replace("build/scribe-sdk/**", "build/scribe-sdk/*"),

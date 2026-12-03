@@ -394,13 +394,58 @@ struct ScribeSdkBinding {
     scribe_sdk_batch: String,
 }
 
+// This source release predates the SDK query. Withholding its SDK evidence restores
+// the previous checker's findings when only the Scribe component is rolled back.
+fn previous_scribe_sdk_query(output: &Output) -> Result<bool> {
+    const MANIFEST: &str = "Meta/filemap-producer/mise.toml";
+    const OPTIONS: &str =
+        " | filemap [--check|--generated-artifacts|--actor-bindings|--release-actor-binding] | ";
+    let stderr = String::from_utf8_lossy(&output.stderr);
+    let Some(usage) = stderr.lines().last() else {
+        return Ok(false);
+    };
+    if output.status.code() != Some(2)
+        || !output.stdout.is_empty()
+        || !usage.starts_with("usage: dotnet run --project tools/StrataLint.Scribe -- ")
+        || !usage.contains(OPTIONS)
+    {
+        return Ok(false);
+    }
+    let text = match fs::read_to_string(MANIFEST) {
+        Ok(text) => text,
+        Err(error) if error.kind() == io::ErrorKind::NotFound => return Ok(false),
+        Err(error) => return Err(read_error(Path::new(MANIFEST), error)),
+    };
+    let manifest: toml::Table =
+        toml::from_str(&text).map_err(|error| format!("{MANIFEST}: {error}"))?;
+    let Some(tool) = manifest
+        .get("tools")
+        .and_then(|tools| tools.get("http:trureturing-scribe-filemap"))
+    else {
+        return Ok(false);
+    };
+    let field = |name: &str| tool.get(name).and_then(toml::Value::as_str);
+    Ok(field("version") == Some("source-57bf9e8d8eb9")
+        && field("checksum")
+            == Some("sha256:c8d007b3a889dc9e1d6298a294990cafde8c593e0eba023d8ee1fb5a9271a40b"))
+}
+
 pub(super) fn selected_scribe_sdk_binding() -> Result<bool> {
     if !std::env::var_os("TRURETURING_FILEMAP_SCRIBE_SDK_BINDING").is_some_and(|value| value == "1")
     {
         return Ok(false);
     }
-    let raw: Box<serde_json::value::RawValue> =
-        read("trureturing-scribe", &["filemap", "--sdk-actor-binding"])?;
+    let command = "trureturing-scribe filemap --sdk-actor-binding";
+    let output = Command::new("trureturing-scribe")
+        .args(["filemap", "--sdk-actor-binding"])
+        .output()
+        .map_err(|error| format!("{command}: {error}"))?;
+    if previous_scribe_sdk_query(&output)? {
+        return Ok(false);
+    }
+    let raw: Box<serde_json::value::RawValue> = decode_output(command, &output, |body| {
+        serde_json::from_slice(body).map_err(|error| error.to_string())
+    })?;
     if !raw.get().starts_with('{') {
         return Err("Scribe SDK actor binding must be a JSON object".into());
     }
