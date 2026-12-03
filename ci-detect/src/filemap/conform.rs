@@ -2,7 +2,9 @@ use super::{
     ROOT, Registry, Result,
     entry::{Entry, Kind, Plane},
     facts::{self, FileKind, GeneratedRow, Mode, WorktreeRow},
-    ordinal, source,
+    ordinal,
+    scope::Scope,
+    source,
 };
 use crate::policy;
 use std::collections::{HashMap, HashSet};
@@ -83,12 +85,13 @@ impl Entry {
 pub(super) struct Candidate<'a> {
     pub registry: &'a Registry,
     pub present: Vec<&'a WorktreeRow>,
+    scope: &'a Scope,
     by_path: HashMap<&'a str, &'a WorktreeRow>,
     matches: HashMap<&'a str, Vec<&'a Entry>>,
 }
 
 impl<'a> Candidate<'a> {
-    fn new(registry: &'a Registry, worktree: &'a [WorktreeRow]) -> Self {
+    fn new(registry: &'a Registry, worktree: &'a [WorktreeRow], scope: &'a Scope) -> Self {
         let present: Vec<_> = worktree
             .iter()
             .filter(|row| row.effective_mode.is_some())
@@ -104,6 +107,7 @@ impl<'a> Candidate<'a> {
         Self {
             registry,
             present,
+            scope,
             by_path,
             matches,
         }
@@ -111,6 +115,22 @@ impl<'a> Candidate<'a> {
 
     pub fn matches(&self, path: &str) -> &[&Entry] {
         &self.matches[path]
+    }
+
+    pub fn selected(&self) -> impl Iterator<Item = &'a WorktreeRow> {
+        self.present
+            .iter()
+            .copied()
+            .filter(|row| self.scope.includes(&row.path))
+    }
+
+    fn selected_entries(&self) -> impl Iterator<Item = &'a Entry> {
+        self.registry.entries.iter().filter(|entry| {
+            self.scope
+                .paths
+                .as_ref()
+                .is_none_or(|paths| paths.iter().any(|path| entry.matches(path)))
+        })
     }
 
     fn validate_links(&self) -> Result<()> {
@@ -128,12 +148,16 @@ impl<'a> Candidate<'a> {
                 .get(path.as_str())
                 .is_some_and(|row| row.kind == FileKind::Regular)
             {
-                let detail = if path == ROOT {
-                    "a plain FILEMAP must be present in the same snapshot"
-                } else {
-                    "a plain included FILEMAP must be present in the same snapshot"
-                };
-                return Err(format!("non-regular repository entry {path}: {detail}"));
+                if path == ROOT {
+                    return Err(format!(
+                        "non-regular repository entry {path}: a plain FILEMAP must be present in the same snapshot"
+                    ));
+                }
+                let error = super::invalid(
+                    path,
+                    "a plain included FILEMAP must be present in the same snapshot",
+                );
+                return Err(format!("non-regular repository entry: {error}"));
             }
         }
         for row in &links {
@@ -182,7 +206,7 @@ impl<'a> Candidate<'a> {
     }
 
     fn coverage(&self, findings: &mut Vec<Finding>) {
-        for row in &self.present {
+        for row in self.selected() {
             let path = row.path.as_str();
             if experimental(path) {
                 add(findings, "FILEMAP-EXPERIMENT-EXTERNAL", path, EXPERIMENTAL);
@@ -220,7 +244,7 @@ impl<'a> Candidate<'a> {
         }
     }
 
-    fn population(&self, findings: &mut Vec<Finding>) {
+    fn population(&self, entries: &[&Entry], findings: &mut Vec<Finding>) {
         let reg_configs = ["Reg/lakefile.toml", "Reg/lake-manifest.json"].into_iter().all(|path| {
             self.matches.get(path).is_some_and(|matches| matches!(
                 matches.as_slice(), [entry] if entry.kind == Kind::Program && entry.plane == Plane::Judge
@@ -232,7 +256,7 @@ impl<'a> Candidate<'a> {
             .flatten()
             .map(|entry| entry.pattern())
             .collect();
-        for entry in &self.registry.entries {
+        for entry in entries {
             let pattern = entry.pattern();
             let reg_family = matches!(
                 pattern,
@@ -258,8 +282,8 @@ impl<'a> Candidate<'a> {
         }
     }
 
-    fn modes(&self, findings: &mut Vec<Finding>) {
-        for entry in &self.registry.entries {
+    fn modes(&self, entries: &[&Entry], findings: &mut Vec<Finding>) {
+        for entry in entries {
             if entry.kind != Kind::Generated
                 || entry.artifact == "none"
                 || entry.row.runtime_disposition != "committed-source"
@@ -291,6 +315,13 @@ impl<'a> Candidate<'a> {
             let [entry] = self.matches(path) else {
                 continue;
             };
+            let in_tools = path.starts_with("tools/");
+            if in_tools && entry.kind == Kind::Data && entry.residence_violation {
+                violations += 1;
+            }
+            if !self.scope.includes(path) {
+                continue;
+            }
             if is_policy_path(path) && entry.plane != Plane::Judge {
                 add(
                     findings,
@@ -310,7 +341,6 @@ impl<'a> Candidate<'a> {
                     format!("class directory contains {} content", entry.kind.name()),
                 );
             }
-            let in_tools = path.starts_with("tools/");
             let released = match path {
                 "tools/ci/ci-units.json" => Some("CiUnitContract"),
                 "tools/ci/ci-cache-paths.json" => Some("NativeArchivePaths"),
@@ -337,17 +367,13 @@ impl<'a> Candidate<'a> {
                     "data must live outside the tools protected program surface",
                 );
             }
-            if entry.residence_violation {
-                if in_tools {
-                    violations += 1;
-                } else {
-                    add(
-                        findings,
-                        "FILEMAP-RESIDENCE-MARKER",
-                        path,
-                        "residence_violation may mark only data in the protected program surface",
-                    );
-                }
+            if entry.residence_violation && !in_tools {
+                add(
+                    findings,
+                    "FILEMAP-RESIDENCE-MARKER",
+                    path,
+                    "residence_violation may mark only data in the protected program surface",
+                );
             }
         }
         let expected = self.registry.residence_violations;
@@ -375,6 +401,9 @@ fn generated_findings(
     let inventory_paths: HashSet<_> = generated.iter().map(|row| row.path.as_str()).collect();
     for artifact in generated {
         let path = &artifact.path;
+        if !candidate.scope.includes_generated(path) {
+            continue;
+        }
         let scratch;
         let matches = if let Some(matches) = candidate.matches.get(path.as_str()) {
             matches
@@ -476,6 +505,9 @@ fn generated_findings(
     }
     for row in &candidate.present {
         let path = row.path.as_str();
+        if !candidate.scope.includes_generated(path) {
+            continue;
+        }
         let [entry] = candidate.matches(path) else {
             continue;
         };
@@ -506,19 +538,25 @@ pub(super) fn inspect(
     registry: &Registry,
     worktree: &[WorktreeRow],
     release_members: &HashSet<&str>,
+    scope: &Scope,
 ) -> Result<Vec<Finding>> {
-    let candidate = Candidate::new(registry, worktree);
+    let candidate = Candidate::new(registry, worktree, scope);
     candidate.validate_links()?;
+    let entries: Vec<_> = candidate.selected_entries().collect();
     let dependencies = super::dependencies::inspect(&candidate)?;
+    let available = super::actors::available_verifiers(registry);
     let domains = super::paths::read_domains()?;
 
     let mut findings = Vec::new();
     candidate.coverage(&mut findings);
-    candidate.population(&mut findings);
+    candidate.population(&entries, &mut findings);
     super::paths::inspect(&candidate, domains, &mut findings);
-    super::actors::inspect(&candidate, &mut findings)?;
+    if scope.actors {
+        super::actors::inspect(&candidate, &mut findings)?;
+    }
+    super::actors::inspect_verifiers(registry, &available, &mut findings);
     generated_findings(&candidate, &facts::read_generated()?, &mut findings);
-    candidate.modes(&mut findings);
+    candidate.modes(&entries, &mut findings);
     candidate.directories(&mut findings, release_members);
     findings.extend(dependencies);
 

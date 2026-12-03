@@ -209,6 +209,26 @@ pub fn current_work(current: bool, report_scope: bool, delta_scope: bool) -> (pl
 }
 
 verus! {
+pub fn filemap_scope_valid(has_paths: bool, actors: bool) -> (valid: bool)
+    ensures valid <==> has_paths || actors
+{
+    has_paths || actors
+}
+
+pub fn filemap_scope_inventory(has_paths: bool, inventory: bool) -> (whole_tree: bool)
+    ensures whole_tree <==> !has_paths || inventory
+{
+    !has_paths || inventory
+}
+
+pub fn filemap_scope_generated(whole_tree: bool, selected: bool, related: bool) -> (inspect: bool)
+    ensures
+        whole_tree ==> inspect,
+        !whole_tree ==> (inspect <==> selected || related),
+{
+    whole_tree || selected || related
+}
+
 pub fn filemap_population(local: bool, report: bool, reg: bool, populated: bool) -> (finding: bool)
     ensures finding == (!local && !report && !reg && !populated),
 {

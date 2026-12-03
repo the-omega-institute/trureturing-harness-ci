@@ -35,7 +35,7 @@ pub(super) fn inspect(candidate: &Candidate) -> Result<Vec<Finding>> {
     // Preserve overlapping literal matches and the ordinal producer order.
     let search = AhoCorasick::new(&generated).map_err(|error| error.to_string())?;
     let mut findings = Vec::new();
-    for row in &candidate.present {
+    for row in candidate.selected() {
         let path = row.path.as_str();
         let lean = path.ends_with(".lean");
         let entries = candidate.matches(path);

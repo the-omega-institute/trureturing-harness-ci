@@ -5,6 +5,7 @@ mod entry;
 mod facts;
 mod paths;
 pub mod release;
+mod scope;
 mod source;
 
 use std::collections::{BTreeSet, HashSet};
@@ -326,8 +327,11 @@ fn load_registry() -> std::result::Result<Registry, RegistryError> {
     })
 }
 
-/// Run the whole-tree project policy using the checkout's independent fact producers.
-pub fn check_repository(mut output: impl std::io::Write) -> Result<u8> {
+/// Run the project policy using the checkout's independent fact producers.
+pub fn check_repository(scope_file: Option<&str>, mut output: impl std::io::Write) -> Result<u8> {
+    let scope = scope_file.map(scope::Scope::read).transpose()?;
+    let whole_tree = scope::Scope::WHOLE_TREE;
+    let inspection = scope.as_ref().unwrap_or(&whole_tree);
     let findings = match load_registry() {
         Ok(registry) => {
             facts::require_git_root()?;
@@ -358,7 +362,7 @@ pub fn check_repository(mut output: impl std::io::Write) -> Result<u8> {
                 }
                 worktree.sort_unstable_by(|left, right| ordinal(&left.path, &right.path));
             }
-            conform::inspect(&registry, &worktree, &release_paths)?
+            conform::inspect(&registry, &worktree, &release_paths, inspection)?
         }
         Err(RegistryError::Finding {
             code,
@@ -373,6 +377,10 @@ pub fn check_repository(mut output: impl std::io::Write) -> Result<u8> {
         }
         Err(RegistryError::Infrastructure(message)) => return Err(message),
     };
+    if let Some(scope) = scope {
+        writeln!(output, "FILEMAP_SCOPE {}", scope.description())
+            .map_err(|error| error.to_string())?;
+    }
     for finding in &findings {
         writeln!(
             output,

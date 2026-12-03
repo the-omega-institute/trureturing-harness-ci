@@ -394,8 +394,19 @@ fn producer_write_set(
 fn run() -> Result<u8> {
     let args: Vec<_> = env::args_os().skip(1).collect();
     if args.first().is_some_and(|arg| arg == "filemap-conform") {
-        if args.len() == 1 {
-            return match trureturing_ci_detect::filemap::check_repository(io::stdout().lock()) {
+        let scope = match args.as_slice() {
+            [_] => Some(None),
+            [_, flag, path] if flag == "--scope" => path
+                .to_str()
+                .filter(|path| !path.trim().is_empty())
+                .map(Some),
+            _ => None,
+        };
+        if let Some(scope) = scope {
+            return match trureturing_ci_detect::filemap::check_repository(
+                scope,
+                io::stdout().lock(),
+            ) {
                 Ok(code) => Ok(code),
                 Err(error) => {
                     eprintln!("INFRASTRUCTURE_FAILURE filemap-conform: {error}");
@@ -420,7 +431,7 @@ fn run() -> Result<u8> {
         );
         return Ok(2);
     }
-    let usage = "usage: trureturing-ci-check current prepare|build-judge|prerequisite|check-delta or current lean-plan|pr-lean --scope-file FILE or unit NAME [--prepare] or local-unit NAME or filemap-producer-write-set PRODUCER or filemap-conform [--producer-write-set PRODUCER]";
+    let usage = "usage: trureturing-ci-check current prepare|build-judge|prerequisite|check-delta or current lean-plan|pr-lean --scope-file FILE or unit NAME [--prepare] or local-unit NAME or filemap-producer-write-set PRODUCER or filemap-conform [--producer-write-set PRODUCER | --scope PATH]";
     if let [command, phase, flag, file] = args.as_slice()
         && command == "current"
         && flag == "--scope-file"

@@ -133,6 +133,13 @@ static TYPES: LazyLock<Regex> = LazyLock::new(|| {
 });
 static RULE: LazyLock<Regex> = LazyLock::new(|| Regex::new(r"\ASL-\d{3}\n?\z").unwrap());
 
+pub(super) fn available_verifiers(manifest: &super::Registry) -> HashSet<&'static str> {
+    DATA_VERIFIERS.iter().filter_map(|&(name, path)| {
+        (Path::new(path).is_file() && matches!(manifest.matches(path).as_slice(), [entry] if entry.kind == Kind::Program))
+            .then_some(name)
+    }).collect()
+}
+
 pub(super) fn inspect(candidate: &Candidate, findings: &mut Vec<Finding>) -> Result<()> {
     let manifest = candidate.registry;
     let mut declared = HashSet::new();
@@ -146,11 +153,6 @@ pub(super) fn inspect(candidate: &Candidate, findings: &mut Vec<Finding>) -> Res
             );
         }
     }
-
-    let available: HashSet<_> = DATA_VERIFIERS.iter().filter_map(|&(name, path)| {
-        (Path::new(path).is_file() && matches!(manifest.matches(path).as_slice(), [entry] if entry.kind == Kind::Program))
-            .then_some(name)
-    }).collect();
 
     let mut composition = None;
     for entry in &manifest.entries {
@@ -208,32 +210,44 @@ pub(super) fn inspect(candidate: &Candidate, findings: &mut Vec<Finding>) -> Res
                 }
             }
         }
-        if entry.kind == Kind::Data {
-            if !entry
-                .verifiers
-                .iter()
-                .any(|name| available.contains(name.as_str()))
-            {
+    }
+    Ok(())
+}
+
+pub(super) fn inspect_verifiers(
+    manifest: &super::Registry,
+    available: &HashSet<&str>,
+    findings: &mut Vec<Finding>,
+) {
+    for entry in manifest
+        .entries
+        .iter()
+        .filter(|entry| entry.kind == Kind::Data)
+    {
+        let path = entry.pattern();
+        if !entry
+            .verifiers
+            .iter()
+            .any(|name| available.contains(name.as_str()))
+        {
+            add(
+                findings,
+                "FILEMAP-DATA-VERIFIER",
+                path,
+                "data pattern names no existing loader/schema verifier",
+            );
+        }
+        for name in &entry.verifiers {
+            if !available.contains(name.as_str()) && !RULE.is_match(name) {
                 add(
                     findings,
-                    "FILEMAP-DATA-VERIFIER",
+                    "FILEMAP-DATA-VERIFIER-DANGLING",
                     path,
-                    "data pattern names no existing loader/schema verifier",
+                    format!(
+                        "verified_by names {name}, which is neither a known loader/schema verifier nor a rule id"
+                    ),
                 );
-            }
-            for name in &entry.verifiers {
-                if !available.contains(name.as_str()) && !RULE.is_match(name) {
-                    add(
-                        findings,
-                        "FILEMAP-DATA-VERIFIER-DANGLING",
-                        path,
-                        format!(
-                            "verified_by names {name}, which is neither a known loader/schema verifier nor a rule id"
-                        ),
-                    );
-                }
             }
         }
     }
-    Ok(())
 }

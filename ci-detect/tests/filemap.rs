@@ -55,6 +55,63 @@ fn refused(out: Output, reason: &str) {
 }
 
 #[test]
+fn scope_errors_precede_repository_errors_and_only_findings_get_a_header() {
+    let directory = tempfile::tempdir().unwrap();
+    let root = directory.path();
+    let scope = root.join("scope.json");
+    for (body, message) in [
+        ("null", "missing filemap inspection scope"),
+        (
+            "{}",
+            "JSON deserialization for type 'StrataLint.FileMap.FileMapInspectionScope' was missing required properties including: 'paths', 'actors'.",
+        ),
+        (
+            r#"{"Paths":[],"actors":false}"#,
+            "The JSON property 'Paths' could not be mapped to any .NET member contained in type 'StrataLint.FileMap.FileMapInspectionScope'.",
+        ),
+        (
+            r#"{"paths":[],"actors":false,"actors":true}"#,
+            "Duplicate property 'actors' encountered during deserialization of type 'StrataLint.FileMap.FileMapInspectionScope'.",
+        ),
+        (
+            r#"{"paths":[],"actors":false,"inventory":null}"#,
+            "The JSON value could not be converted to StrataLint.FileMap.FileMapInspectionScope. Path: $.inventory | LineNumber: 0 | BytePositionInLine: 43.",
+        ),
+        (
+            r#"{"paths":}"#,
+            "'}' is an invalid start of a value. Path: $.paths | LineNumber: 0 | BytePositionInLine: 9.",
+        ),
+    ] {
+        fs::write(&scope, body).unwrap();
+        let out = run(root, &["--scope", "missing/../scope.json"]);
+        assert_eq!(out.status.code(), Some(2));
+        assert!(out.stdout.is_empty());
+        assert_eq!(
+            out.stderr,
+            format!("INFRASTRUCTURE_FAILURE filemap-conform: {message}\n").as_bytes(),
+            "{body}"
+        );
+    }
+    fs::write(&scope, r#"{"paths":[],"actors":false}"#).unwrap();
+    refused(run(root, &["--scope", "scope.json"]), "Meta/FILEMAP.toml");
+
+    fs::create_dir(root.join("Meta")).unwrap();
+    fs::write(root.join("Meta/FILEMAP.docs.toml"), INCLUDE).unwrap();
+    fs::write(
+        root.join("Meta/FILEMAP.toml"),
+        ROOT.replace("pattern = \"A\"", "pattern = \"A?\""),
+    )
+    .unwrap();
+    let out = run(root, &["--scope", scope.to_str().unwrap()]);
+    assert_eq!(out.status.code(), Some(1));
+    assert!(out.stderr.is_empty());
+    assert_eq!(
+        out.stdout,
+        b"FILEMAP_SCOPE {\"scope\":\"delta\",\"paths\":0,\"actors\":false,\"inventory\":false}\nFILEMAP-PATTERN-UNSAFE A?: unsafe FILEMAP pattern: A?\n"
+    );
+}
+
+#[test]
 fn validates_both_documents_before_selecting_rows() {
     let directory = tempfile::tempdir().unwrap();
     let root = directory.path();

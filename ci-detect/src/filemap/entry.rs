@@ -47,7 +47,7 @@ impl Pattern {
             wildcard,
         })
     }
-    fn matches(&self, s: &str) -> bool {
+    pub(super) fn matches(&self, s: &str) -> bool {
         match &self.wildcard {
             Some((offset, re)) => s
                 .strip_prefix(&self.text[..*offset])

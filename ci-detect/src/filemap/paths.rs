@@ -214,7 +214,7 @@ pub(super) fn inspect(
 ) {
     match domains {
         Ok(domains) => {
-            for row in &candidate.present {
+            for row in candidate.selected() {
                 let path = &row.path;
                 if let Err(message) =
                     validate(path, candidate.matches(path), candidate.registry, &domains)

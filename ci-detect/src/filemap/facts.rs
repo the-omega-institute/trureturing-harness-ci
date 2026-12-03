@@ -159,6 +159,12 @@ pub(super) fn read_bytes(path: &str) -> Result<Vec<u8>> {
 pub(super) fn read_error(path: &Path, error: io::Error) -> String {
     let absolute = std::path::absolute(path).unwrap_or_else(|_| path.to_owned());
     match error.kind() {
+        io::ErrorKind::NotADirectory => {
+            format!(
+                "Could not find a part of the path '{}'.",
+                absolute.display()
+            )
+        }
         io::ErrorKind::NotFound if !absolute.parent().is_some_and(Path::is_dir) => {
             format!(
                 "Could not find a part of the path '{}'.",
@@ -174,8 +180,9 @@ pub(super) fn read_error(path: &Path, error: io::Error) -> String {
 }
 
 // File.ReadAllText detects Unicode BOMs and replaces malformed code units.
-pub(super) fn read_text(path: &str) -> Result<String> {
-    let bytes = read_bytes(path)?;
+pub(super) fn read_text(path: impl AsRef<Path>) -> Result<String> {
+    let path = path.as_ref();
+    let bytes = fs::read(path).map_err(|error| read_error(path, error))?;
     Ok(match bytes.as_slice() {
         [0xff, 0xfe, 0, 0, rest @ ..] => utf32(rest, u32::from_le_bytes),
         [0, 0, 0xfe, 0xff, rest @ ..] => utf32(rest, u32::from_be_bytes),
