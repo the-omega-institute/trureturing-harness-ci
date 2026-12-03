@@ -394,12 +394,15 @@ struct ScribeSdkBinding {
     scribe_sdk_batch: String,
 }
 
-// This source release predates the SDK query. Withholding its SDK evidence restores
-// the previous checker's findings when only the Scribe component is rolled back.
-fn previous_scribe_sdk_query(output: &Output) -> Result<bool> {
+// An older pinned Scribe can identify a query it predates through its historical
+// usage. Its absence of evidence then restores the previous checker's findings.
+fn previous_scribe_query(
+    output: &Output,
+    options: &str,
+    version: &str,
+    checksum: &str,
+) -> Result<bool> {
     const MANIFEST: &str = "Meta/filemap-producer/mise.toml";
-    const OPTIONS: &str =
-        " | filemap [--check|--generated-artifacts|--actor-bindings|--release-actor-binding] | ";
     let stderr = String::from_utf8_lossy(&output.stderr);
     let Some(usage) = stderr.lines().last() else {
         return Ok(false);
@@ -407,7 +410,7 @@ fn previous_scribe_sdk_query(output: &Output) -> Result<bool> {
     if output.status.code() != Some(2)
         || !output.stdout.is_empty()
         || !usage.starts_with("usage: dotnet run --project tools/StrataLint.Scribe -- ")
-        || !usage.contains(OPTIONS)
+        || !usage.contains(options)
     {
         return Ok(false);
     }
@@ -425,9 +428,7 @@ fn previous_scribe_sdk_query(output: &Output) -> Result<bool> {
         return Ok(false);
     };
     let field = |name: &str| tool.get(name).and_then(toml::Value::as_str);
-    Ok(field("version") == Some("source-57bf9e8d8eb9")
-        && field("checksum")
-            == Some("sha256:c8d007b3a889dc9e1d6298a294990cafde8c593e0eba023d8ee1fb5a9271a40b"))
+    Ok(field("version") == Some(version) && field("checksum") == Some(checksum))
 }
 
 pub(super) fn selected_scribe_sdk_binding() -> Result<bool> {
@@ -440,7 +441,12 @@ pub(super) fn selected_scribe_sdk_binding() -> Result<bool> {
         .args(["filemap", "--sdk-actor-binding"])
         .output()
         .map_err(|error| format!("{command}: {error}"))?;
-    if previous_scribe_sdk_query(&output)? {
+    if previous_scribe_query(
+        &output,
+        " | filemap [--check|--generated-artifacts|--actor-bindings|--release-actor-binding] | ",
+        "source-57bf9e8d8eb9",
+        "sha256:c8d007b3a889dc9e1d6298a294990cafde8c593e0eba023d8ee1fb5a9271a40b",
+    )? {
         return Ok(false);
     }
     let raw: Box<serde_json::value::RawValue> = decode_output(command, &output, |body| {
@@ -458,6 +464,55 @@ pub(super) fn selected_scribe_sdk_binding() -> Result<bool> {
             "Scribe SDK binding must identify the admission and batch implementations".into(),
         );
     }
+    Ok(true)
+}
+
+#[derive(Deserialize)]
+#[serde(rename_all = "PascalCase", deny_unknown_fields)]
+struct ScribeReportBinding {
+    statement_projection_reconciliation: String,
+    report_producer_scope: String,
+    published_scribe_inputs: String,
+}
+
+fn decode_scribe_report_binding(bytes: &[u8]) -> Result<()> {
+    let raw: Box<serde_json::value::RawValue> = serde_json::from_slice(bytes)
+        .map_err(|error| format!("invalid Scribe report producer binding: {error}"))?;
+    if !raw.get().starts_with('{') {
+        return Err("Scribe report producer binding must be a JSON object".into());
+    }
+    let binding: ScribeReportBinding = serde_json::from_str(raw.get())
+        .map_err(|error| format!("invalid Scribe report producer binding: {error}"))?;
+    if binding.statement_projection_reconciliation
+        != "StrataLint.Scribe.StatementProjectionReconciliation"
+        || binding.report_producer_scope != "StrataLint.Engine.ReportProducerScope"
+        || binding.published_scribe_inputs != "StrataLint.Scribe.PublishedScribeInputs"
+    {
+        return Err("Scribe report producer binding must identify the projection and both registration readers".into());
+    }
+    Ok(())
+}
+
+pub(super) fn selected_scribe_report_binding() -> Result<bool> {
+    match std::env::var_os("TRURETURING_FILEMAP_SCRIBE_REPORT_BINDING").as_deref() {
+        None => return Ok(false),
+        Some(value) if value == "1" => {}
+        _ => return Err("TRURETURING_FILEMAP_SCRIBE_REPORT_BINDING must be 1 when set".into()),
+    }
+    let command = "trureturing-scribe filemap --report-producer-binding";
+    let output = Command::new("trureturing-scribe")
+        .args(["filemap", "--report-producer-binding"])
+        .output()
+        .map_err(|error| format!("{command}: {error}"))?;
+    if previous_scribe_query(
+        &output,
+        " | filemap [--check|--generated-artifacts|--actor-bindings|--release-actor-binding|--sdk-actor-binding] | ",
+        "source-cb9374fe967f",
+        "sha256:057d2a33c4c51ef88722cc31d32f1f1d4a5baf7d52a401351926a5486ab55d14",
+    )? {
+        return Ok(false);
+    }
+    decode_output(command, &output, decode_scribe_report_binding)?;
     Ok(true)
 }
 
@@ -541,6 +596,20 @@ fn utf32(bytes: &[u8], decode: fn([u8; 4]) -> u32) -> String {
 mod tests {
     use super::*;
 
+    #[test]
+    fn report_bindings_require_the_exact_named_compiled_types() {
+        let good = r#"{"StatementProjectionReconciliation":"StrataLint.Scribe.StatementProjectionReconciliation","ReportProducerScope":"StrataLint.Engine.ReportProducerScope","PublishedScribeInputs":"StrataLint.Scribe.PublishedScribeInputs"}"#;
+        assert!(decode_scribe_report_binding(good.as_bytes()).is_ok());
+        for bad in [
+            good.replace("StrataLint.Engine.ReportProducerScope", "StrataLint.Scribe.ReportProducerScope"),
+            good.replace("PublishedScribeInputs", "ExternalProject"),
+            good.replace('}', r#","PublishedScribeInputs":"StrataLint.Scribe.PublishedScribeInputs"}"#),
+            good.replace('}', r#","unknown":true}"#),
+            r#"["StrataLint.Scribe.StatementProjectionReconciliation","StrataLint.Engine.ReportProducerScope","StrataLint.Scribe.PublishedScribeInputs"]"#.into(),
+        ] {
+            assert!(decode_scribe_report_binding(bad.as_bytes()).is_err(), "{bad}");
+        }
+    }
     #[test]
     fn scribe_fetch_requires_exactly_the_two_named_actors() {
         let producer = r#""producer":"trureturing-scribe-fetch""#;

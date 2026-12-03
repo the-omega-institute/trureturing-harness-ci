@@ -589,11 +589,13 @@ pub(super) fn inspect(
     let entries: Vec<_> = candidate.selected_entries().collect();
     let dependencies = super::dependencies::inspect(&candidate)?;
     let scribe_bindings = facts::selected_scribe_bindings()?;
+    let report_binding = facts::selected_scribe_report_binding()?;
     let scribe = super::actors::ScribeRoles {
         emitter_and_compiler: scribe_bindings,
         release: facts::selected_scribe_release_binding()?,
         fetch: facts::selected_scribe_fetch_binding()?,
         sdk: facts::selected_scribe_sdk_binding()?,
+        report: report_binding,
     };
     let mut available = super::actors::available_verifiers(registry);
     if scribe_bindings {
@@ -625,6 +627,7 @@ pub(super) fn inspect(
         &available,
         &registry_inputs,
         native_unit_registry,
+        report_binding,
         &mut findings,
     );
     generated_findings(&candidate, &generated, &mut findings);
@@ -711,6 +714,7 @@ mod tests {
                     release: false,
                     fetch: binding,
                     sdk: false,
+                    report: false,
                 },
                 &[],
                 &HashSet::new(),
@@ -727,6 +731,77 @@ mod tests {
                 .collect();
             assert_eq!(observed, expected, "{source}");
         }
+    }
+
+    #[test]
+    fn report_roles_resolve_only_their_authored_fields_and_declarations() {
+        for path in [
+            "Meta/ReportProducers/scribe-content.json",
+            "Meta/ReportProducers/scribe-published-inputs.json",
+        ] {
+            let resolves = |seen, judge_data, committed, actor, field| {
+                crate::policy::filemap_scribe_report_role(
+                    seen, judge_data, committed, path, actor, field,
+                )
+            };
+            assert!(resolves(
+                true,
+                true,
+                true,
+                "StatementProjectionReconciliation",
+                "consumed_by"
+            ));
+            assert!(resolves(
+                true,
+                true,
+                true,
+                "ReportProducerScope",
+                "verified_by"
+            ));
+            assert!(!resolves(
+                true,
+                true,
+                true,
+                "ReportProducerScope",
+                "produced_by"
+            ));
+            assert!(!resolves(
+                true,
+                true,
+                true,
+                "StatementProjectionReconciliation",
+                "verified_by"
+            ));
+            assert!(!resolves(
+                false,
+                true,
+                true,
+                "ReportProducerScope",
+                "verified_by"
+            ));
+            assert!(!resolves(
+                true,
+                false,
+                true,
+                "ReportProducerScope",
+                "verified_by"
+            ));
+            assert!(!resolves(
+                true,
+                true,
+                false,
+                "ReportProducerScope",
+                "verified_by"
+            ));
+        }
+        assert!(!crate::policy::filemap_scribe_report_role(
+            true,
+            true,
+            true,
+            "Meta/ReportProducers/*.json",
+            "ReportProducerScope",
+            "verified_by"
+        ));
     }
 
     #[test]
