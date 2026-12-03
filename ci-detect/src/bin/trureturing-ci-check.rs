@@ -394,6 +394,15 @@ fn producer_write_set(
 fn run() -> Result<u8> {
     let args: Vec<_> = env::args_os().skip(1).collect();
     if args.first().is_some_and(|arg| arg == "filemap-conform") {
+        if args.len() == 1 {
+            return match trureturing_ci_detect::filemap::check_repository(io::stdout().lock()) {
+                Ok(code) => Ok(code),
+                Err(error) => {
+                    eprintln!("INFRASTRUCTURE_FAILURE filemap-conform: {error}");
+                    Ok(2)
+                }
+            };
+        }
         if let [_, flag, producer] = args.as_slice()
             && flag == "--producer-write-set"
             && let Some(name) = producer.to_str().filter(|s| !s.trim().is_empty())
@@ -411,7 +420,7 @@ fn run() -> Result<u8> {
         );
         return Ok(2);
     }
-    let usage = "usage: trureturing-ci-check current prepare|build-judge|prerequisite|check-delta or current lean-plan|pr-lean --scope-file FILE or unit NAME [--prepare] or local-unit NAME or filemap-producer-write-set PRODUCER or filemap-conform --producer-write-set PRODUCER";
+    let usage = "usage: trureturing-ci-check current prepare|build-judge|prerequisite|check-delta or current lean-plan|pr-lean --scope-file FILE or unit NAME [--prepare] or local-unit NAME or filemap-producer-write-set PRODUCER or filemap-conform [--producer-write-set PRODUCER]";
     if let [command, phase, flag, file] = args.as_slice()
         && command == "current"
         && flag == "--scope-file"

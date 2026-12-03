@@ -5,13 +5,13 @@ use regex::Regex;
 use std::collections::HashSet;
 use toml::{Table, Value};
 
-struct Pattern {
+pub(super) struct Pattern {
     text: String,
     wildcard: Option<Regex>,
 }
 
 impl Pattern {
-    fn parse(s: &str) -> std::result::Result<Self, RegistryError> {
+    pub(super) fn parse(s: &str) -> std::result::Result<Self, RegistryError> {
         if s.trim() != s
             || s.bytes()
                 .any(|b| !(b' '..=b'~').contains(&b) || b == b'\\' || b == b'?')

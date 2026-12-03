@@ -1,4 +1,9 @@
+mod actors;
+mod conform;
+mod dependencies;
 mod entry;
+mod facts;
+mod paths;
 mod source;
 
 use std::collections::{BTreeSet, HashSet};
@@ -43,8 +48,12 @@ impl From<String> for RegistryError {
 struct Registry {
     entries: Vec<entry::Entry>,
     residence_violations: usize,
-    evidence_selectors: Vec<(String, String)>,
+    evidence: Vec<EvidenceKind>,
     documents: Vec<String>,
+}
+
+fn ordinal(left: &str, right: &str) -> std::cmp::Ordering {
+    left.encode_utf16().cmp(right.encode_utf16())
 }
 
 fn invalid(location: &str, detail: impl std::fmt::Display) -> String {
@@ -119,7 +128,13 @@ fn residence(root: &Table) -> Result<usize> {
     Ok(count as usize)
 }
 
-fn evidence(root: &Table) -> Result<Vec<(String, String)>> {
+struct EvidenceKind {
+    name: String,
+    selectors: HashSet<String>,
+    scopes: HashSet<String>,
+}
+
+fn evidence(root: &Table) -> Result<Vec<EvidenceKind>> {
     let evidence = root["evidence"]
         .as_table()
         .ok_or_else(|| invalid(ROOT, "evidence must be a table"))?;
@@ -128,7 +143,7 @@ fn evidence(root: &Table) -> Result<Vec<(String, String)>> {
         .as_table()
         .filter(|v| !v.is_empty())
         .ok_or_else(|| invalid(ROOT, "evidence.artifact_kinds must be a non-empty table"))?;
-    let mut path_selectors = Vec::new();
+    let mut parsed = Vec::new();
     for (name, raw) in kinds {
         // The producer's .NET regular expressions use a final line anchor.
         let stem = name.strip_suffix('\n').unwrap_or(name);
@@ -159,7 +174,15 @@ fn evidence(root: &Table) -> Result<Vec<(String, String)>> {
                 format!("unknown Evidence profile for {name}"),
             ));
         }
-        for key in ["selectors", "path_selectors"] {
+        let mut artifact = EvidenceKind {
+            name: name.clone(),
+            selectors: HashSet::new(),
+            scopes: HashSet::new(),
+        };
+        for (key, destination) in [
+            ("selectors", &mut artifact.selectors),
+            ("path_selectors", &mut artifact.scopes),
+        ] {
             let values = kind[key]
                 .as_array()
                 .filter(|v| !v.is_empty())
@@ -182,8 +205,8 @@ fn evidence(root: &Table) -> Result<Vec<(String, String)>> {
                     };
                     allowed && seen.insert(value.to_ascii_lowercase())
                 });
-                if valid && key == "path_selectors" {
-                    path_selectors.push((name.clone(), raw.as_str().unwrap().into()));
+                if valid {
+                    destination.insert(raw.as_str().unwrap().into());
                 }
                 if !valid {
                     let shown = match raw {
@@ -199,8 +222,9 @@ fn evidence(root: &Table) -> Result<Vec<(String, String)>> {
                 }
             }
         }
+        parsed.push(artifact);
     }
-    Ok(path_selectors)
+    Ok(parsed)
 }
 
 pub fn repository_entries() -> Result<Vec<ProducerEntry>> {
@@ -292,11 +316,44 @@ fn load_registry() -> std::result::Result<Registry, RegistryError> {
             .into());
         }
     }
-    let evidence_selectors = evidence(root)?;
+    let evidence = evidence(root)?;
     Ok(Registry {
         entries,
         residence_violations,
-        evidence_selectors,
+        evidence,
         documents: documents.into_iter().map(|(path, _)| path).collect(),
     })
+}
+
+/// Run the whole-tree project policy using the checkout's independent fact producers.
+pub fn check_repository(mut output: impl std::io::Write) -> Result<u8> {
+    let findings = match load_registry() {
+        Ok(registry) => {
+            facts::require_unpinned()?;
+            let facts = facts::Facts::read()?;
+            conform::inspect(&registry, &facts, &HashSet::new())?
+        }
+        Err(RegistryError::Finding {
+            code,
+            path,
+            message,
+        }) => {
+            vec![conform::Finding {
+                code,
+                path,
+                message,
+            }]
+        }
+        Err(RegistryError::Infrastructure(message)) => return Err(message),
+    };
+    for finding in &findings {
+        writeln!(
+            output,
+            "{} {}: {}",
+            finding.code, finding.path, finding.message
+        )
+        .map_err(|error| error.to_string())?;
+    }
+    output.flush().map_err(|error| error.to_string())?;
+    Ok(u8::from(!findings.is_empty()))
 }

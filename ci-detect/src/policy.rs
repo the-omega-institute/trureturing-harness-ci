@@ -177,3 +177,47 @@ pub fn current_work(current: bool, report_scope: bool, delta_scope: bool) -> (pl
     (report, report && source_delta, source_delta)
 }
 }
+
+verus! {
+pub fn filemap_population(local: bool, report: bool, reg: bool, populated: bool) -> (finding: bool)
+    ensures finding == (!local && !report && !reg && !populated),
+{
+    !local && !report && !reg && !populated
+}
+
+pub fn filemap_mode_finding(present: bool, equal: bool) -> (finding: bool)
+    ensures finding == (!present || !equal),
+{
+    !present || !equal
+}
+
+pub fn filemap_run_local_tracked(local: bool, indexed: bool) -> (finding: bool)
+    ensures finding == (local && indexed),
+{
+    local && indexed
+}
+
+pub fn filemap_stale_generated(present: bool, local: bool, clean_join: bool) -> (finding: bool)
+    ensures finding == !(present || (local && clean_join)),
+{
+    !(present || (local && clean_join))
+}
+
+pub fn filemap_data_residence(tools: bool, tests: bool, data: bool, marked: bool, released: bool) -> (finding: bool)
+    ensures finding == (tools && data && !(tests || marked || released)),
+{
+    tools && !tests && data && !marked && !released
+}
+
+pub fn filemap_actor_resolves(word: bool, declared: bool, descriptor: bool, ledger_rule: bool) -> (resolved: bool)
+    ensures resolved == (word || declared || descriptor || ledger_rule),
+{
+    word || declared || descriptor || ledger_rule
+}
+
+pub fn filemap_data_dependency(data: bool, policy: bool, machine: bool) -> (inspect: bool)
+    ensures inspect == (data && !policy && machine),
+{
+    data && !policy && machine
+}
+}
