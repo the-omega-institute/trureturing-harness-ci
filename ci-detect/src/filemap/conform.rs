@@ -544,7 +544,11 @@ pub(super) fn inspect(
     candidate.validate_links()?;
     let entries: Vec<_> = candidate.selected_entries().collect();
     let dependencies = super::dependencies::inspect(&candidate)?;
-    let available = super::actors::available_verifiers(registry);
+    let scribe_bindings = facts::selected_scribe_bindings()?;
+    let mut available = super::actors::available_verifiers(registry);
+    if scribe_bindings {
+        available.extend(["ScribeEmitter", "ScribeCompiler"]);
+    }
     let domains = super::paths::read_domains()?;
 
     let mut findings = Vec::new();
@@ -552,7 +556,7 @@ pub(super) fn inspect(
     candidate.population(&entries, &mut findings);
     super::paths::inspect(&candidate, domains, &mut findings);
     if scope.actors {
-        super::actors::inspect(&candidate, &mut findings)?;
+        super::actors::inspect(&candidate, scribe_bindings, &mut findings)?;
     }
     super::actors::inspect_verifiers(registry, &available, &mut findings);
     generated_findings(&candidate, &facts::read_generated()?, &mut findings);

@@ -180,13 +180,19 @@ pub fn canonical_manifest_lines(bytes: &[u8]) -> (valid: bool)
     true
 }
 
+pub fn same_bytes(value: &[u8], expected: &[u8]) -> (same: bool)
+    ensures same == (value@ == expected@),
+{
+    let same = value.len() == expected.len() && byte_prefix(value, expected);
+    proof { if same { assert(value@ =~= expected@); } }
+    same
+}
+
 pub fn selected_producer(owner: &[u8], requested: &[u8], disposition: &[u8], committed: &[u8]) -> (selected: bool)
     ensures selected == (owner@ == requested@ && committed.len() <= disposition.len()
         && forall|j: int| 0 <= j < committed.len() ==> #[trigger] disposition@[j] == committed@[j]),
 {
-    let same = owner.len() == requested.len() && byte_prefix(owner, requested);
-    proof { if same { assert(owner@ =~= requested@); } }
-    same && byte_prefix(disposition, committed)
+    same_bytes(owner, requested) && byte_prefix(disposition, committed)
 }
 
 pub fn builds_lean(targets: usize, programs: usize) -> (builds: bool)

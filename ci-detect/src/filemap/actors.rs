@@ -140,9 +140,16 @@ pub(super) fn available_verifiers(manifest: &super::Registry) -> HashSet<&'stati
     }).collect()
 }
 
-pub(super) fn inspect(candidate: &Candidate, findings: &mut Vec<Finding>) -> Result<()> {
+pub(super) fn inspect(
+    candidate: &Candidate,
+    scribe_bindings: bool,
+    findings: &mut Vec<Finding>,
+) -> Result<()> {
     let manifest = candidate.registry;
     let mut declared = HashSet::new();
+    if scribe_bindings {
+        declared.insert("ScribeEmitter".to_owned());
+    }
     for row in &candidate.present {
         if row.path.ends_with(".cs") {
             let text = read_text(&row.path)?;

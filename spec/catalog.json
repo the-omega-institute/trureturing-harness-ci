@@ -31,6 +31,21 @@
         "https://github.com/the-omega-institute/trureturing-harness-ci/issues/37",
         "https://github.com/the-omega-institute/trureturing/issues/29037"
       ]
+    },
+    {
+      "id": "harness-ci/filemap-scribe-bindings",
+      "title": "Installed Scribe roles in FILEMAP",
+      "behavior": "Hosts can use their pinned Scribe component to supply the emitter and compiler FILEMAP identities.",
+      "acceptance": [
+        "Require both qualified types from the selected provider and reject missing, extra, duplicated or mismatched bindings.",
+        "Resolve ScribeEmitter as an actor and data verifier. Resolve the ScribeCompiler alias as a data verifier.",
+        "Retain archive integrity checks and preserve the previous behavior when the component bindings are not selected."
+      ],
+      "requires": ["harness-ci/filemap-inspection-scope"],
+      "evidence": [
+        "https://github.com/the-omega-institute/trureturing-harness-ci/issues/39",
+        "https://github.com/the-omega-institute/trureturing-harness-scribe/issues/29"
+      ]
     }
   ],
   "deliveries": []

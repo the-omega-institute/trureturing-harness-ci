@@ -137,6 +137,54 @@ fn validate_worktree(worktree: &[WorktreeRow]) -> Result<()> {
     Ok(())
 }
 
+#[derive(Deserialize)]
+#[serde(deny_unknown_fields, rename_all = "PascalCase")]
+struct ScribeBindings {
+    scribe_emitter: String,
+    scribe_compiler: String,
+}
+
+fn validate_scribe_bindings(json: &serde_json::value::RawValue) -> Result<()> {
+    // Serde also accepts positional arrays for structs. Bind roles by name only.
+    if !json.get().starts_with('{') {
+        return Err("Scribe actor bindings must be a JSON object".into());
+    }
+    let bindings: ScribeBindings = serde_json::from_str(json.get())
+        .map_err(|error| format!("invalid Scribe actor bindings: {error}"))?;
+    for (role, observed, expected) in [
+        (
+            "ScribeEmitter",
+            bindings.scribe_emitter,
+            "StrataLint.Scribe.ScribeEmitter",
+        ),
+        (
+            "ScribeCompiler",
+            bindings.scribe_compiler,
+            "StrataLint.Scribe.ScribeScriptHost",
+        ),
+    ] {
+        if !crate::policy::same_bytes(observed.as_bytes(), expected.as_bytes()) {
+            return Err(format!(
+                "Scribe actor {role} expected {expected}, received {observed:?}"
+            ));
+        }
+    }
+    Ok(())
+}
+
+pub(super) fn selected_scribe_bindings() -> Result<bool> {
+    match std::env::var_os("TRURETURING_FILEMAP_SCRIBE_BINDINGS").as_deref() {
+        None => Ok(false),
+        Some(value) if value == "1" => {
+            let raw: Box<serde_json::value::RawValue> =
+                read("trureturing-scribe", &["filemap", "--actor-bindings"])?;
+            validate_scribe_bindings(&raw)?;
+            Ok(true)
+        }
+        _ => Err("TRURETURING_FILEMAP_SCRIBE_BINDINGS must be 1 when set".into()),
+    }
+}
+
 pub(super) fn read_generated() -> Result<Vec<GeneratedRow>> {
     let mut generated: Vec<GeneratedRow> =
         read("trureturing-scribe", &["filemap", "--generated-artifacts"])?;
@@ -216,6 +264,30 @@ fn utf32(bytes: &[u8], decode: fn([u8; 4]) -> u32) -> String {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn scribe_requires_two_named_compiled_types() {
+        let emitter = r#""ScribeEmitter":"StrataLint.Scribe.ScribeEmitter""#;
+        let compiler = r#""ScribeCompiler":"StrataLint.Scribe.ScribeScriptHost""#;
+        let check = |json: String| {
+            let raw = serde_json::value::RawValue::from_string(json).unwrap();
+            validate_scribe_bindings(&raw)
+        };
+        assert!(check(format!("{{{compiler},{emitter}}}")).is_ok());
+        for invalid in [
+            format!("{{{emitter}}}"),
+            format!("{{{compiler}}}"),
+            format!("{{{emitter},{compiler},{emitter}}}"),
+            format!("{{{emitter},{compiler},\"Other\":\"X\"}}"),
+            format!("{{{emitter},{compiler}}}").replace("ScribeScriptHost", "ScribeCompiler"),
+            format!("{{{emitter},{compiler}}}")
+                .replace("StrataLint.Scribe.ScribeEmitter", "ScribeEmitter"),
+            format!("{{{emitter},{compiler}}}").replace("ScribeCompiler\":", "ScribeScriptHost\":"),
+            r#"["StrataLint.Scribe.ScribeEmitter","StrataLint.Scribe.ScribeScriptHost"]"#.into(),
+        ] {
+            assert!(check(invalid.clone()).is_err(), "{invalid}");
+        }
+    }
 
     #[test]
     fn worktree_requires_explicit_fields_and_consistent_observations() {
