@@ -1,7 +1,7 @@
 use super::{
     Result,
     conform::{Candidate, Finding, add},
-    entry::Kind,
+    entry::{Entry, Kind, Plane},
     facts::read_text,
 };
 use regex::Regex;
@@ -183,6 +183,18 @@ pub(super) struct ScribeRoles {
     pub release: bool,
     pub fetch: bool,
     pub sdk: bool,
+    pub report: bool,
+}
+
+fn scribe_report_role(observed: bool, entry: &Entry, name: &str, field: &str) -> bool {
+    crate::policy::filemap_scribe_report_role(
+        observed,
+        entry.kind == Kind::Data && entry.plane == Plane::Judge,
+        entry.row.runtime_disposition == "committed-source",
+        entry.pattern(),
+        name,
+        field,
+    )
 }
 
 pub(super) fn inspect(
@@ -231,6 +243,7 @@ pub(super) fn inspect(
             let fallback = crate::policy::filemap_actor_resolves(
                 WORDS.contains(&name),
                 declared.contains(name)
+                    || scribe_report_role(scribe.report, entry, name, field)
                     || field == "consumed_by"
                         && registry_roles(registry_inputs, path, name).consumer
                     || crate::policy::filemap_projection_role(
@@ -302,6 +315,7 @@ pub(super) fn inspect_verifiers(
     available: &HashSet<&str>,
     registry_inputs: &HashSet<&str>,
     native_unit_registry: bool,
+    scribe_report: bool,
     findings: &mut Vec<Finding>,
 ) {
     for entry in manifest
@@ -312,6 +326,7 @@ pub(super) fn inspect_verifiers(
         let path = entry.pattern();
         let resolves = |name: &str| {
             available.contains(name)
+                || scribe_report_role(scribe_report, entry, name, "verified_by")
                 || registry_roles(registry_inputs, path, name).data_verifier
                 || crate::policy::filemap_ci_unit_verifier(
                     native_unit_registry,

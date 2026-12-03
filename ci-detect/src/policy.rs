@@ -279,6 +279,22 @@ pub fn filemap_registry_roles(loaded: bool, loader: bool, checker: bool) -> (rol
     RegistryRoles { consumer: loaded && (loader || checker), data_verifier: loaded && loader }
 }
 
+pub fn filemap_scribe_report_role(
+    observed: bool, judge_data: bool, committed: bool, path: &str, name: &str, field: &str,
+) -> (resolved: bool)
+    ensures resolved == (observed && judge_data && committed
+        && (path.spec_bytes() == "Meta/ReportProducers/scribe-content.json".spec_bytes()
+            || path.spec_bytes() == "Meta/ReportProducers/scribe-published-inputs.json".spec_bytes())
+        && ((name.spec_bytes() == "ReportProducerScope".spec_bytes() && field.spec_bytes() == "verified_by".spec_bytes())
+            || (name.spec_bytes() == "StatementProjectionReconciliation".spec_bytes() && field.spec_bytes() == "consumed_by".spec_bytes()))),
+{
+    observed && judge_data && committed
+        && (same_bytes(path.as_bytes(), "Meta/ReportProducers/scribe-content.json".as_bytes())
+            || same_bytes(path.as_bytes(), "Meta/ReportProducers/scribe-published-inputs.json".as_bytes()))
+        && ((same_bytes(name.as_bytes(), "ReportProducerScope".as_bytes()) && same_bytes(field.as_bytes(), "verified_by".as_bytes()))
+            || (same_bytes(name.as_bytes(), "StatementProjectionReconciliation".as_bytes()) && same_bytes(field.as_bytes(), "consumed_by".as_bytes())))
+}
+
 pub fn filemap_ci_unit_verifier(validated: bool, same_registry: bool, contract_role: bool) -> (resolved: bool)
     ensures resolved == (validated && same_registry && contract_role),
 {
