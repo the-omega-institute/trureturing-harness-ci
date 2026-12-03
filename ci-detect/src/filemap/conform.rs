@@ -117,6 +117,38 @@ impl<'a> Candidate<'a> {
         &self.matches[path]
     }
 
+    /// Only declarations whose observed files were all read as registry documents.
+    fn registry_input_patterns(&self) -> HashSet<&'a str> {
+        self.registry
+            .entries
+            .iter()
+            .filter(|entry| {
+                if entry.kind != Kind::Data
+                    || !(is_policy_path(entry.pattern())
+                        || entry.pattern() == "Meta/FILEMAP.*.toml")
+                {
+                    return false;
+                }
+                let mut observed = false;
+                for row in self
+                    .present
+                    .iter()
+                    .filter(|row| row.path.starts_with("Meta/FILEMAP") && entry.matches(&row.path))
+                {
+                    if row.kind != FileKind::Regular
+                        || self.matches(&row.path).len() != 1
+                        || !self.registry.documents.contains(&row.path)
+                    {
+                        return false;
+                    }
+                    observed = true;
+                }
+                observed
+            })
+            .map(Entry::pattern)
+            .collect()
+    }
+
     pub fn selected(&self) -> impl Iterator<Item = &'a WorktreeRow> {
         self.present
             .iter()
@@ -549,6 +581,7 @@ pub(super) fn inspect(
     if scribe_bindings {
         available.extend(["ScribeEmitter", "ScribeCompiler"]);
     }
+    let registry_inputs = candidate.registry_input_patterns();
     let domains = super::paths::read_domains()?;
 
     let mut findings = Vec::new();
@@ -556,9 +589,9 @@ pub(super) fn inspect(
     candidate.population(&entries, &mut findings);
     super::paths::inspect(&candidate, domains, &mut findings);
     if scope.actors {
-        super::actors::inspect(&candidate, scribe_bindings, &mut findings)?;
+        super::actors::inspect(&candidate, scribe_bindings, &registry_inputs, &mut findings)?;
     }
-    super::actors::inspect_verifiers(registry, &available, &mut findings);
+    super::actors::inspect_verifiers(registry, &available, &registry_inputs, &mut findings);
     generated_findings(&candidate, &facts::read_generated()?, &mut findings);
     candidate.modes(&entries, &mut findings);
     candidate.directories(&mut findings, release_members);
@@ -579,4 +612,68 @@ pub(super) fn inspect(
 
     findings.sort_by(|a, b| ordinal(&a.path, &b.path).then_with(|| ordinal(a.code, b.code)));
     Ok(findings)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn data(pattern: &str) -> Entry {
+        let text = format!(
+            r#"
+            pattern = "{pattern}"
+            kind = "data"
+            admission_plane = "judge"
+            produced_by = "none"
+            consumed_by = ["FileMapPolicy"]
+            verified_by = ["FileMapLoader"]
+            artifact_id = "none"
+            runtime_disposition = "committed-source"
+        "#
+        );
+        super::super::entry::parse(&text.parse().unwrap(), "fixture")
+            .ok()
+            .unwrap()
+    }
+
+    fn row(path: &str) -> WorktreeRow {
+        WorktreeRow {
+            path: path.into(),
+            index_mode: Some(Mode::Plain),
+            kind: FileKind::Regular,
+            effective_mode: Some(Mode::Plain),
+            link_target: None,
+        }
+    }
+
+    #[test]
+    fn native_reader_requires_loaded_and_uniquely_observed_documents() {
+        let fragment = "Meta/FILEMAP.docs.toml";
+        let pattern = "Meta/FILEMAP.*.toml";
+        let mut registry = Registry {
+            entries: vec![data(ROOT), data(pattern), data("Meta/other.toml")],
+            residence_violations: 0,
+            evidence: Vec::new(),
+            documents: vec![ROOT.into(), fragment.into()],
+        };
+        let mut rows = vec![row(ROOT), row("Meta/other.toml")];
+        let observed = |registry: &Registry, rows: &[WorktreeRow]| {
+            Candidate::new(registry, rows, &Scope::WHOLE_TREE)
+                .registry_input_patterns()
+                .into_iter()
+                .map(str::to_owned)
+                .collect::<HashSet<_>>()
+        };
+        assert_eq!(observed(&registry, &rows), HashSet::from([ROOT.into()]));
+        rows.push(row(fragment));
+        assert_eq!(
+            observed(&registry, &rows),
+            HashSet::from([ROOT.into(), pattern.into()])
+        );
+        rows.push(row("Meta/FILEMAP.unused.toml"));
+        assert_eq!(observed(&registry, &rows), HashSet::from([ROOT.into()]));
+        rows.pop();
+        registry.entries.push(data(fragment));
+        assert_eq!(observed(&registry, &rows), HashSet::from([ROOT.into()]));
+    }
 }

@@ -46,6 +46,18 @@
         "https://github.com/the-omega-institute/trureturing-harness-ci/issues/39",
         "https://github.com/the-omega-institute/trureturing-harness-scribe/issues/29"
       ]
+    },
+    {
+      "id": "harness-ci/filemap-registry-input-roles",
+      "title": "FILEMAP registry consumers and schema verifier",
+      "behavior": "The native registry reader and conformance policy resolve their roles on the registry documents they inspected.",
+      "acceptance": [
+        "A registry data declaration must have at least one observed match. Every match must be regular, uniquely registered and read through the declared FILEMAP family.",
+        "FileMapLoader and FileMapPolicy may consume these inputs. Only FileMapLoader supplies their data verification.",
+        "Retain ordinary findings on other roles, fields and inputs, and preserve the aggregate archive checks."
+      ],
+      "requires": ["harness-ci/filemap-inspection-scope"],
+      "evidence": ["https://github.com/the-omega-institute/trureturing-harness-ci/issues/41"]
     }
   ],
   "deliveries": []

@@ -140,9 +140,22 @@ pub(super) fn available_verifiers(manifest: &super::Registry) -> HashSet<&'stati
     }).collect()
 }
 
+fn registry_roles(
+    inputs: &HashSet<&str>,
+    pattern: &str,
+    name: &str,
+) -> crate::policy::RegistryRoles {
+    crate::policy::filemap_registry_roles(
+        inputs.contains(pattern),
+        name == "FileMapLoader",
+        name == "FileMapPolicy",
+    )
+}
+
 pub(super) fn inspect(
     candidate: &Candidate,
     scribe_bindings: bool,
+    registry_inputs: &HashSet<&str>,
     findings: &mut Vec<Finding>,
 ) -> Result<()> {
     let manifest = candidate.registry;
@@ -181,7 +194,9 @@ pub(super) fn inspect(
         for (field, name) in fields {
             if !crate::policy::filemap_actor_resolves(
                 WORDS.contains(&name),
-                declared.contains(name),
+                declared.contains(name)
+                    || field == "consumed_by"
+                        && registry_roles(registry_inputs, path, name).consumer,
                 entry.kind == Kind::Data && DESCRIPTORS.contains(&name),
                 entry.kind == Kind::Ledger && field == "verified_by" && RULE.is_match(name),
             ) {
@@ -224,6 +239,7 @@ pub(super) fn inspect(
 pub(super) fn inspect_verifiers(
     manifest: &super::Registry,
     available: &HashSet<&str>,
+    registry_inputs: &HashSet<&str>,
     findings: &mut Vec<Finding>,
 ) {
     for entry in manifest
@@ -232,11 +248,10 @@ pub(super) fn inspect_verifiers(
         .filter(|entry| entry.kind == Kind::Data)
     {
         let path = entry.pattern();
-        if !entry
-            .verifiers
-            .iter()
-            .any(|name| available.contains(name.as_str()))
-        {
+        let resolves = |name: &str| {
+            available.contains(name) || registry_roles(registry_inputs, path, name).data_verifier
+        };
+        if !entry.verifiers.iter().any(|name| resolves(name)) {
             add(
                 findings,
                 "FILEMAP-DATA-VERIFIER",
@@ -245,7 +260,7 @@ pub(super) fn inspect_verifiers(
             );
         }
         for name in &entry.verifiers {
-            if !available.contains(name.as_str()) && !RULE.is_match(name) {
+            if !resolves(name) && !RULE.is_match(name) {
                 add(
                     findings,
                     "FILEMAP-DATA-VERIFIER-DANGLING",

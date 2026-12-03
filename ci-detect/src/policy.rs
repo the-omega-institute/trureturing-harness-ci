@@ -265,6 +265,18 @@ pub fn filemap_data_residence(tools: bool, tests: bool, data: bool, marked: bool
     tools && !tests && data && !marked && !released
 }
 
+pub struct RegistryRoles {
+    pub consumer: bool,
+    pub data_verifier: bool,
+}
+
+pub fn filemap_registry_roles(loaded: bool, loader: bool, checker: bool) -> (roles: RegistryRoles)
+    ensures roles.consumer == (loaded && (loader || checker)),
+            roles.data_verifier == (loaded && loader),
+{
+    RegistryRoles { consumer: loaded && (loader || checker), data_verifier: loaded && loader }
+}
+
 pub fn filemap_actor_resolves(word: bool, declared: bool, descriptor: bool, ledger_rule: bool) -> (resolved: bool)
     ensures resolved == (word || declared || descriptor || ledger_rule),
 {
