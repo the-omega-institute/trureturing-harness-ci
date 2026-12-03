@@ -252,16 +252,7 @@ fn local_unit(
         0
     };
     let restore_exit = if lean_exit == 0 {
-        match prepare_unit(registry, name, child_env) {
-            Err(ref error)
-                if gate_manifest.is_some()
-                    && let Some(failed) = error.downcast_ref::<RestoreSelectorFailed>() =>
-            {
-                eprintln!("CI_CHECK_ERROR {failed} ({})", failed.0);
-                shell_exit(failed.0)
-            }
-            result => result?,
-        }
+        prepare_unit(registry, name, child_env)?
     } else {
         0
     };
@@ -553,6 +544,22 @@ fn local(base: &str, purpose: &str, plan_only: bool) -> Result<u8> {
     run_local_gate(&registry, &base, &manifest, workspace)
 }
 
+fn gate_check_exit(check: &str, result: Result<u8>) -> u8 {
+    let error = match result {
+        Ok(code) => return code,
+        Err(error) => error,
+    };
+    let code = if let Some(failed) = error.downcast_ref::<RestoreSelectorFailed>() {
+        eprintln!("CI_CHECK_ERROR {failed} ({})", failed.0);
+        shell_exit(failed.0)
+    } else {
+        eprintln!("CI_CHECK_ERROR {error}");
+        2
+    };
+    skipped(check, "blocked");
+    code
+}
+
 fn run_local_gate(
     registry: &ValidatedRegistry,
     base: &str,
@@ -599,9 +606,10 @@ fn run_local_gate(
             let (status, prerequisite_exit) = prerequisite(registry, Some(base_os), &current_env)?;
             source = status;
             let report_exit = match policy::local_report_action(report, &source) {
-                LocalAction::Run => {
-                    local_report(manifest, base_os, workspace, delta, &mut current_env)?
-                }
+                LocalAction::Run => gate_check_exit(
+                    "pr-lean",
+                    local_report(manifest, base_os, workspace, delta, &mut current_env),
+                ),
                 LocalAction::Block => {
                     skipped("pr-lean", "blocked");
                     0
@@ -632,7 +640,10 @@ fn run_local_gate(
             LocalAction::Skip => skipped(name, "not-applicable"),
             LocalAction::Block => skipped(name, "blocked"),
             LocalAction::Run => {
-                let code = local_unit(registry, name, Some(manifest), &mut child_env)?;
+                let code = gate_check_exit(
+                    name,
+                    local_unit(registry, name, Some(manifest), &mut child_env),
+                );
                 exits = policy::record_local_exit(exits, code);
             }
         }

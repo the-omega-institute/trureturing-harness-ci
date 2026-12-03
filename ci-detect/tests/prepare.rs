@@ -343,7 +343,9 @@ fn gate_mock(program: &Path) {
                 let patterns: Vec<String> = serde_json::from_reader(io::stdin()).unwrap();
                 assert_eq!(patterns, [LOCK_PATTERN]);
                 outcome("SELECTOR_EXIT");
-                print!("{}", json!([PROJECT]));
+                let projects =
+                    env::var("SELECTOR_PROJECTS").unwrap_or_else(|_| json!([PROJECT]).to_string());
+                print!("{projects}");
             }
             "run-budget" => {
                 assert_eq!(args[2..6], ["21600", ACTIVE, "--shell-status", "--"]);
@@ -560,6 +562,37 @@ fn exercise_gate() {
             final_failed,
         ],
     );
+    for (projects, diagnostic) in [
+        ("[]", "no projects selected for dependency restoration"),
+        ("{}", "invalid type: map, expected a sequence"),
+    ] {
+        for first in [7, 0] {
+            let expected = if first == 0 { 2 } else { first };
+            let (out, _) = invoke(
+                &gate,
+                "change",
+                &[
+                    ("FIRST_EXIT", &first.to_string()),
+                    ("SELECTOR_PROJECTS", projects),
+                ],
+                expected,
+            );
+            assert!(String::from_utf8_lossy(&out.stderr).contains(diagnostic));
+            check_receipts(
+                &out.stdout,
+                &[
+                    if first == 0 {
+                        ("z", "success", Some(0))
+                    } else {
+                        first_failed
+                    },
+                    middle_blocked,
+                    last_ok,
+                    ("local-gate", "failure", Some(expected)),
+                ],
+            );
+        }
+    }
     let (out, _) = invoke(
         &gate,
         "change",
@@ -803,4 +836,27 @@ fn exercise_gate() {
     receipts.extend(later_units);
     receipts.push(("local-gate", "failure", Some(2)));
     check_receipts(&out.stdout, &receipts);
+
+    fs::write(root.join("lean-toolchain"), "").unwrap();
+    let (out, _) = invoke(&gate, selected, &[("SOURCE_EXIT", "9")], 9);
+    assert!(String::from_utf8_lossy(&out.stderr).contains("empty Lean toolchain pin"));
+    let mut receipts = vec![
+        cache_ok,
+        judge_ok,
+        build_ok,
+        ("source", "failure", Some(9)),
+        plan_ok,
+        ("pr-lean", "blocked", None),
+        ("current", "failure", Some(9)),
+    ];
+    receipts.extend(later_units);
+    receipts.push(("local-gate", "failure", Some(9)));
+    check_receipts(&out.stdout, &receipts);
+
+    for invalid in ["", "{"] {
+        fs::write(root.join("Meta/ci-units.json"), invalid).unwrap();
+        let (out, _) = invoke(&gate, selected, &[], 2);
+        assert!(out.stdout.is_empty());
+        assert!(String::from_utf8_lossy(&out.stderr).contains("CI_CHECK_ERROR"));
+    }
 }
