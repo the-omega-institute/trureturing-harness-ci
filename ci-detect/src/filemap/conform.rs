@@ -729,6 +729,26 @@ mod tests {
         let resource = "Generated/scribe-resources/**";
         let fetch = "trureturing-scribe-fetch";
         let handler = "ScribeResourceCommands";
+        for (actor, field, expected) in [
+            (handler, "produced_by", false),
+            (fetch, "consumed_by", false),
+            (handler, "consumed_by", true),
+            (fetch, "verified_by", true),
+            ("reader", "consumed_by", true),
+        ] {
+            assert_eq!(
+                policy::filemap_scribe_fetch_role(
+                    true,
+                    resource,
+                    true,
+                    "run-local",
+                    actor,
+                    field,
+                    true
+                ),
+                expected
+            );
+        }
         for (pattern, generated, disposition, actor, field) in [
             (
                 "Generated/scribe-resources/*",
@@ -775,7 +795,8 @@ mod tests {
                 generated,
                 disposition,
                 actor,
-                field
+                field,
+                false,
             ));
         }
     }

@@ -313,26 +313,34 @@ pub fn filemap_scribe_release_role(
 
 pub fn filemap_scribe_fetch_role(
     binding: bool, pattern: &str, generated: bool, disposition: &str, actor: &str, field: &str,
+    fallback: bool,
 ) -> (resolved: bool)
-    ensures resolved == (binding && generated
+    ensures resolved == (if binding && generated
         && pattern.spec_bytes() == "Generated/scribe-resources/**".spec_bytes()
         && disposition.spec_bytes() == "run-local".spec_bytes()
-        && ((actor.spec_bytes() == "trureturing-scribe-fetch".spec_bytes()
-                && (field.spec_bytes() == "produced_by".spec_bytes()
-                    || field.spec_bytes() == "verified_by".spec_bytes()))
-            || (actor.spec_bytes() == "ScribeResourceCommands".spec_bytes()
-                && (field.spec_bytes() == "consumed_by".spec_bytes()
-                    || field.spec_bytes() == "verified_by".spec_bytes())))),
+        && actor.spec_bytes() == "trureturing-scribe-fetch".spec_bytes() {
+            field.spec_bytes() == "produced_by".spec_bytes() || field.spec_bytes() == "verified_by".spec_bytes()
+        } else if binding && generated
+            && pattern.spec_bytes() == "Generated/scribe-resources/**".spec_bytes()
+            && disposition.spec_bytes() == "run-local".spec_bytes()
+            && actor.spec_bytes() == "ScribeResourceCommands".spec_bytes() {
+            field.spec_bytes() == "consumed_by".spec_bytes() || field.spec_bytes() == "verified_by".spec_bytes()
+        } else { fallback }),
 {
-    binding && generated
-        && same_bytes(pattern.as_bytes(), "Generated/scribe-resources/**".as_bytes())
-        && same_bytes(disposition.as_bytes(), "run-local".as_bytes())
-        && ((same_bytes(actor.as_bytes(), "trureturing-scribe-fetch".as_bytes())
-                && (same_bytes(field.as_bytes(), "produced_by".as_bytes())
-                    || same_bytes(field.as_bytes(), "verified_by".as_bytes())))
-            || (same_bytes(actor.as_bytes(), "ScribeResourceCommands".as_bytes())
-                && (same_bytes(field.as_bytes(), "consumed_by".as_bytes())
-                    || same_bytes(field.as_bytes(), "verified_by".as_bytes()))))
+    if !binding || !generated
+        || !same_bytes(pattern.as_bytes(), "Generated/scribe-resources/**".as_bytes())
+        || !same_bytes(disposition.as_bytes(), "run-local".as_bytes()) {
+        return fallback;
+    }
+    if same_bytes(actor.as_bytes(), "trureturing-scribe-fetch".as_bytes()) {
+        same_bytes(field.as_bytes(), "produced_by".as_bytes())
+            || same_bytes(field.as_bytes(), "verified_by".as_bytes())
+    } else if same_bytes(actor.as_bytes(), "ScribeResourceCommands".as_bytes()) {
+        same_bytes(field.as_bytes(), "consumed_by".as_bytes())
+            || same_bytes(field.as_bytes(), "verified_by".as_bytes())
+    } else {
+        fallback
+    }
 }
 
 pub fn filemap_actor_resolves(word: bool, declared: bool, descriptor: bool, ledger_rule: bool) -> (resolved: bool)
