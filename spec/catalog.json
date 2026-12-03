@@ -1,6 +1,6 @@
 {
   "schema": 2,
-  "repository": "chrono-harness/chrono-harness-template",
+  "repository": "the-omega-institute/trureturing-harness-ci",
   "requirements": [
     {
       "id": "template/install-new-template-host",
@@ -16,6 +16,48 @@
       "evidence": [
         "https://github.com/chrono-harness/chrono-harness-template/issues/65"
       ]
+    },
+    {
+      "id": "harness-ci/filemap-inspection-scope",
+      "title": "Scoped FILEMAP conformance",
+      "behavior": "The trureturing Make entry can pass its developer scope to trureturing-ci-check filemap-conform --scope PATH.",
+      "acceptance": [
+        "The production command validates the scope before repository inspection and emits the scope header and ordinal findings with the reference exit status.",
+        "Explicit paths select coverage, modes, population, path policy, directory kinds and dependency findings. Actor and generated findings follow the scope flags, with related patterns expanding generated findings. Repository-wide inputs and global findings remain active.",
+        "Compare scoped invocations with the fixed C# checker on real Chrono CI and Scribe inputs, including the historical 13-path review scope."
+      ],
+      "requires": ["ci/worktree-inventory"],
+      "evidence": [
+        "https://github.com/the-omega-institute/trureturing-harness-ci/issues/37",
+        "https://github.com/the-omega-institute/trureturing/issues/29037"
+      ]
+    },
+    {
+      "id": "harness-ci/filemap-scribe-bindings",
+      "title": "Installed Scribe roles in FILEMAP",
+      "behavior": "Hosts can use their pinned Scribe component to supply the emitter and compiler FILEMAP identities.",
+      "acceptance": [
+        "Require both qualified types from the selected provider and reject missing, extra, duplicated or mismatched bindings.",
+        "Resolve ScribeEmitter as an actor and data verifier. Resolve the ScribeCompiler alias as a data verifier.",
+        "Retain archive integrity checks and preserve the previous behavior when the component bindings are not selected."
+      ],
+      "requires": ["harness-ci/filemap-inspection-scope"],
+      "evidence": [
+        "https://github.com/the-omega-institute/trureturing-harness-ci/issues/39",
+        "https://github.com/the-omega-institute/trureturing-harness-scribe/issues/29"
+      ]
+    },
+    {
+      "id": "harness-ci/filemap-registry-input-roles",
+      "title": "FILEMAP registry consumers and schema verifier",
+      "behavior": "The native registry reader and conformance policy resolve their roles on the registry documents they inspected.",
+      "acceptance": [
+        "A registry data declaration must have at least one observed match. Every match must be regular, uniquely registered and read through the declared FILEMAP family.",
+        "FileMapLoader and FileMapPolicy may consume these inputs. Only FileMapLoader supplies their data verification.",
+        "Retain ordinary findings on other roles, fields and inputs, and preserve the aggregate archive checks."
+      ],
+      "requires": ["harness-ci/filemap-inspection-scope"],
+      "evidence": ["https://github.com/the-omega-institute/trureturing-harness-ci/issues/41"]
     }
   ],
   "deliveries": []

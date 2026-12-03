@@ -582,3 +582,49 @@ fn failed_local_toolchain_blocks_dependency_preparation_and_unit() {
     assert!(stdout.contains("\"status\":\"blocked\""));
     assert!(!stdout.contains("restore:"));
 }
+
+#[test]
+fn filemap_committed_write_set_uses_ordinal_paths_and_exact_producer() {
+    use std::io::Write;
+    use std::process::Stdio;
+    let input = json!([
+        {"produced_by":"Scribe","runtime_disposition":"committed-source","pattern":"\u{e000}"},
+        {"produced_by":"Scribe","runtime_disposition":"run-local","pattern":"temp"},
+        {"produced_by":"scribe","runtime_disposition":"committed-source","pattern":"different"},
+        {"produced_by":"Scribe","runtime_disposition":"committed-data","pattern":"\u{10000}"},
+        {"produced_by":"Scribe","runtime_disposition":"committed","pattern":"incomplete"},
+    ]);
+    let run = |producer: &str, input: &str| {
+        let mut child = Command::new(env!("CARGO_BIN_EXE_trureturing-ci-check"))
+            .args(["filemap-producer-write-set", producer])
+            .stdin(Stdio::piped())
+            .stdout(Stdio::piped())
+            .stderr(Stdio::piped())
+            .spawn()
+            .unwrap();
+        child
+            .stdin
+            .take()
+            .unwrap()
+            .write_all(input.as_bytes())
+            .unwrap();
+        child.wait_with_output().unwrap()
+    };
+    let result = run("Scribe", &input.to_string());
+    assert!(result.status.success());
+    assert_eq!(
+        String::from_utf8(result.stdout).unwrap(),
+        "\u{10000}\n\u{e000}\n"
+    );
+    assert!(result.stderr.is_empty());
+    let absent = run("unknown", &input.to_string());
+    assert_eq!(absent.status.code(), Some(2));
+    assert!(absent.stdout.is_empty());
+    assert_eq!(
+        absent.stderr,
+        b"INFRASTRUCTURE_FAILURE filemap-conform: producer unknown has no committed write set\n"
+    );
+    let incomplete = run("Scribe", r#"[{"pattern":"p"}]"#);
+    assert_eq!(incomplete.status.code(), Some(2));
+    assert!(incomplete.stdout.is_empty());
+}

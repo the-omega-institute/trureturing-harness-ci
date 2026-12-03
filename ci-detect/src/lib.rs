@@ -1,3 +1,4 @@
+pub mod filemap;
 pub mod policy;
 
 use serde::Deserialize;
@@ -213,8 +214,10 @@ impl ValidatedRegistry {
     }
 }
 
+const CI_UNIT_REGISTRY: &str = "Meta/ci-units.json";
+
 pub fn read_registry(changed: Option<&Path>) -> Result<ValidatedRegistry> {
-    let raw = fs::read_to_string("Meta/ci-units.json")?;
+    let raw = fs::read_to_string(CI_UNIT_REGISTRY)?;
     let revision = Sha256::digest(raw.as_bytes())
         .iter()
         .map(|byte| format!("{byte:02x}"))
