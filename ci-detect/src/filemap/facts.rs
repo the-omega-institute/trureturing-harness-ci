@@ -185,6 +185,39 @@ pub(super) fn selected_scribe_bindings() -> Result<bool> {
     }
 }
 
+#[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
+struct ScribeReleaseBinding {
+    #[serde(rename = "ScribeReleaseCommands")]
+    release_commands: String,
+}
+
+pub(super) fn selected_scribe_release_binding() -> Result<bool> {
+    if !std::env::var_os("TRURETURING_FILEMAP_SCRIBE_RELEASE_BINDING")
+        .is_some_and(|value| value == "1")
+    {
+        return Ok(false);
+    }
+    let raw: Box<serde_json::value::RawValue> = read(
+        "trureturing-scribe",
+        &["filemap", "--release-actor-binding"],
+    )?;
+    // The role must be named. Serde also accepts positional arrays for structs.
+    if !raw.get().starts_with('{') {
+        return Err("Scribe release actor binding must be a JSON object".into());
+    }
+    let binding: ScribeReleaseBinding = serde_json::from_str(raw.get())
+        .map_err(|error| format!("invalid Scribe release actor binding: {error}"))?;
+    let expected = "StrataLint.Scribe.ScribeReleaseCommands";
+    if !crate::policy::same_bytes(binding.release_commands.as_bytes(), expected.as_bytes()) {
+        return Err(format!(
+            "Scribe release actor ScribeReleaseCommands expected {expected}, received {:?}",
+            binding.release_commands
+        ));
+    }
+    Ok(true)
+}
+
 pub(super) fn read_generated() -> Result<Vec<GeneratedRow>> {
     let mut generated: Vec<GeneratedRow> =
         read("trureturing-scribe", &["filemap", "--generated-artifacts"])?;

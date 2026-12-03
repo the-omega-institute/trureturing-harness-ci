@@ -12,6 +12,18 @@ fn main() {
     match Path::new(&program).file_name().and_then(OsStr::to_str) {
         Some("chrono-ci") => {
             let args: Vec<_> = env::args().skip(1).collect();
+            if args == ["worktree-inventory"] {
+                println!(
+                    "{}",
+                    json!([
+                        {"path":".gitignore", "index_mode":"100644", "kind":"regular",
+                            "effective_mode":"100644", "link_target":null},
+                        {"path":"Generated/fixture.txt", "index_mode":null, "kind":"regular",
+                            "effective_mode":"100644", "link_target":null}
+                    ])
+                );
+                return;
+            }
             if args.first().map(String::as_str) == Some("run-budget") {
                 assert_eq!(
                     &args[..6],
@@ -69,8 +81,182 @@ fn main() {
             eprintln!("restore stderr");
             exit(env::var("MOCK_EXIT").unwrap().parse().unwrap());
         }
-        _ => exercise(),
+        Some("trureturing-scribe") => {
+            let args: Vec<_> = env::args().skip(1).collect();
+            match args
+                .iter()
+                .map(String::as_str)
+                .collect::<Vec<_>>()
+                .as_slice()
+            {
+                ["filemap", "--generated-artifacts"] => println!(
+                    "{}",
+                    json!([{"path":"Generated/fixture.txt", "producer":"reader", "artifact_id":"Fixture"}])
+                ),
+                ["filemap", "--actor-bindings"] => {
+                    println!("{}", env::var("MOCK_SCRIBE_BINDINGS").unwrap());
+                }
+                ["filemap", "--release-actor-binding"] => {
+                    println!("{}", env::var("MOCK_RELEASE_BINDING").unwrap());
+                    if env::var_os("MOCK_RELEASE_FAILURE").is_some() {
+                        eprintln!("release binding provider failed");
+                        exit(17);
+                    }
+                }
+                _ => panic!("unexpected Scribe arguments: {args:?}"),
+            }
+        }
+        _ => {
+            exercise();
+            filemap_release_binding();
+        }
     }
+}
+
+fn filemap_release_binding() {
+    const LEGACY: &str = r#"{"ScribeEmitter":"StrataLint.Scribe.ScribeEmitter","ScribeCompiler":"StrataLint.Scribe.ScribeScriptHost"}"#;
+    const RELEASE: &str = r#"{"ScribeReleaseCommands":"StrataLint.Scribe.ScribeReleaseCommands"}"#;
+    const RULE: &str = r#"{ pattern = "Generated/scribe-release/**", kind = "generated", admission_plane = "content", produced_by = "ScribeReleaseCommands", consumed_by = ["ScribeReleaseCommands", "reader"], verified_by = ["ScribeReleaseCommands"], artifact_id = "none", runtime_disposition = "run-local" }"#;
+    let root = tempfile::tempdir().unwrap();
+    let cwd = root.path();
+    fs::create_dir(cwd.join("Meta")).unwrap();
+    fs::create_dir(cwd.join(".git")).unwrap();
+    fs::create_dir(cwd.join("Generated")).unwrap();
+    fs::write(cwd.join("Generated/fixture.txt"), "fixture\n").unwrap();
+    fs::write(
+        cwd.join(".gitignore"),
+        ".caller-review-prompt.md\n.echo-review.md\n.sshx-*\n",
+    )
+    .unwrap();
+    fs::write(cwd.join("scope.json"), r#"{"paths":[],"actors":true}"#).unwrap();
+    fs::write(
+        cwd.join("Meta/domains.yaml"),
+        "domains:\n  Algebra:\n    stratum: S3\n    definition: Algebra\n",
+    )
+    .unwrap();
+    let exe = env::current_exe().unwrap();
+    for name in ["chrono-ci", "trureturing-scribe"] {
+        symlink(&exe, cwd.join(name)).unwrap();
+    }
+    let write_rule = |rule: &str| {
+        fs::write(cwd.join("Meta/FILEMAP.toml"), format!(r#"schema_version = 6
+files = [
+  {{ pattern = ".gitignore", kind = "program", admission_plane = "judge", produced_by = "none", consumed_by = ["reader"], verified_by = ["repository-policy"], artifact_id = "none", runtime_disposition = "committed-source" }},
+  {{ pattern = "Generated/fixture.txt", kind = "generated", admission_plane = "content", produced_by = "reader", consumed_by = ["reader"], verified_by = ["reader"], artifact_id = "Fixture", mode = "100644", history_requirement = "not-required", runtime_disposition = "run-local" }},
+  {rule},
+]
+[residence_policy]
+case_id = "Case"
+desired = "plain source"
+known_violation_count = 0
+status = "closed"
+[evidence.artifact_kinds.json]
+profile = "structured-json"
+selectors = ["content"]
+path_selectors = ["formal"]
+"#)).unwrap();
+    };
+    let command =
+        |args: &[&str], setting: Option<&str>, legacy: Option<&str>, binding: Option<&str>| {
+            let mut command = Command::new(env!("CARGO_BIN_EXE_trureturing-ci-check"));
+            command
+                .arg("filemap-conform")
+                .args(args)
+                .current_dir(cwd)
+                .env("PATH", cwd)
+                .env_remove("TRURETURING_FILEMAP_SCRIBE_RELEASE_BINDING")
+                .env_remove("TRURETURING_FILEMAP_SCRIBE_BINDINGS")
+                .env_remove("MOCK_RELEASE_BINDING")
+                .env_remove("MOCK_RELEASE_FAILURE")
+                .env_remove("MOCK_SCRIBE_BINDINGS");
+            if let Some(setting) = setting {
+                command.env("TRURETURING_FILEMAP_SCRIBE_RELEASE_BINDING", setting);
+            }
+            if let Some(legacy) = legacy {
+                command
+                    .env("TRURETURING_FILEMAP_SCRIBE_BINDINGS", "1")
+                    .env("MOCK_SCRIBE_BINDINGS", legacy);
+            }
+            if let Some(binding) = binding {
+                command.env("MOCK_RELEASE_BINDING", binding);
+            }
+            command
+        };
+    let scope = ["--scope", "scope.json"];
+    write_rule(RULE);
+    let legacy = command(&scope, None, Some(LEGACY), None).output().unwrap();
+    assert_eq!(legacy.status.code(), Some(1), "{legacy:?}");
+    let baseline = String::from_utf8_lossy(&legacy.stdout);
+    for field in ["produced_by", "consumed_by", "verified_by"] {
+        assert!(baseline.contains(&format!("FILEMAP-ACTOR-DANGLING Generated/scribe-release/**: {field} names ScribeReleaseCommands")), "{baseline}");
+    }
+    for setting in [None, Some(""), Some("0"), Some("true")] {
+        let off = command(&scope, setting, None, None).output().unwrap();
+        assert_eq!(off.status, legacy.status, "{off:?}");
+        assert_eq!(off.stdout, legacy.stdout);
+        assert_eq!(off.stderr, legacy.stderr);
+    }
+    for (args, legacy) in [(&[][..], None), (&scope[..], Some(LEGACY))] {
+        let admitted = command(args, Some("1"), legacy, Some(RELEASE))
+            .output()
+            .unwrap();
+        assert_eq!(admitted.status.code(), Some(0), "{admitted:?}");
+        assert!(admitted.stderr.is_empty());
+    }
+
+    for (rule, code, role) in [
+        (RULE.replace("scribe-release/**", "scribe-release/*"), "FILEMAP-ACTOR-DANGLING", "verified_by names"),
+        (RULE.replace("scribe-release/**", "scribe-release/item" ).replace("artifact_id = \"none\"", "artifact_id = \"Item\", mode = \"100644\", history_requirement = \"not-required\""), "FILEMAP-ACTOR-DANGLING", "produced_by names"),
+        (RULE.replace("scribe-release/**", "scribe-fetch/**"), "FILEMAP-ACTOR-DANGLING", "produced_by names"),
+        (RULE.replace("Generated/scribe-release/**", "Meta/scribe-fetch/mise.toml").replace("\"generated\"", "\"program\"").replace("\"run-local\"", "\"committed-source\""), "FILEMAP-ACTOR-DANGLING", "consumed_by names"),
+        (RULE.replace("\"generated\"", "\"program\"").replace("\"run-local\"", "\"committed-source\""), "FILEMAP-ACTOR-DANGLING", "verified_by names"),
+        (RULE.replace("\"run-local\"", "\"committed-source\""), "FILEMAP-ACTOR-DANGLING", "verified_by names"),
+        (RULE.replace("ScribeReleaseCommands", "ScribeReleaseCommand"), "FILEMAP-ACTOR-DANGLING", "verified_by names"),
+        (RULE.replace("Generated/scribe-release/**", "Meta/other.json").replace("\"generated\"", "\"data\"").replace("\"run-local\"", "\"committed-source\""), "FILEMAP-DATA-VERIFIER-DANGLING", "verified_by names"),
+    ] {
+        write_rule(&rule);
+        let out = command(&scope, Some("1"), Some(LEGACY), Some(RELEASE)).output().unwrap();
+        assert_eq!(out.status.code(), Some(1), "{out:?}");
+        let stdout = String::from_utf8_lossy(&out.stdout);
+        assert!(stdout.lines().any(|line| line.starts_with(code) && line.contains(role)), "{stdout}");
+    }
+
+    write_rule(RULE);
+    let assert_infrastructure = |out: std::process::Output, diagnostic: &str| {
+        assert_eq!(out.status.code(), Some(2), "{out:?}");
+        assert!(out.stdout.is_empty());
+        let stderr = String::from_utf8_lossy(&out.stderr);
+        assert!(stderr.starts_with("INFRASTRUCTURE_FAILURE filemap-conform:"));
+        assert!(stderr.contains(diagnostic), "{stderr}");
+    };
+    for invalid in [
+        "{}",
+        "null",
+        "{",
+        "[]",
+        LEGACY,
+        r#"["StrataLint.Scribe.ScribeReleaseCommands"]"#,
+        r#"{"ScribeReleaseCommands":null}"#,
+        r#"{"ScribeReleaseCommands":"StrataLint.Scribe.FetchCommands"}"#,
+        r#"{"ScribeReleaseCommands":"StrataLint.Scribe.ScribeReleaseCommands","Extra":"X"}"#,
+        r#"{"ScribeReleaseCommands":"StrataLint.Scribe.ScribeReleaseCommands","ScribeReleaseCommands":"StrataLint.Scribe.ScribeReleaseCommands"}"#,
+    ] {
+        let out = command(&scope, Some("1"), None, Some(invalid))
+            .output()
+            .unwrap();
+        assert_infrastructure(out, "release");
+    }
+    let failed = command(&scope, Some("1"), None, Some(RELEASE))
+        .env("MOCK_RELEASE_FAILURE", "1")
+        .output()
+        .unwrap();
+    assert_infrastructure(failed, "release binding provider failed");
+    let extended_legacy =
+        LEGACY.trim_end_matches('}').to_owned() + "," + RELEASE.trim_start_matches('{');
+    let out = command(&scope, Some("1"), Some(&extended_legacy), Some(RELEASE))
+        .output()
+        .unwrap();
+    assert_infrastructure(out, "unknown field `ScribeReleaseCommands`");
 }
 
 fn exercise() {

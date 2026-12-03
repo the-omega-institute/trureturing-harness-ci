@@ -181,6 +181,7 @@ fn projection_registered(
 pub(super) fn inspect(
     candidate: &Candidate,
     scribe_bindings: bool,
+    scribe_release_binding: bool,
     generated: &[super::facts::GeneratedRow],
     registry_inputs: &HashSet<&str>,
     findings: &mut Vec<Finding>,
@@ -231,6 +232,14 @@ pub(super) fn inspect(
                         field == "consumed_by",
                         path == FILEMAP_PROJECTION,
                         matches!(field, "produced_by" | "verified_by"),
+                    )
+                    || crate::policy::filemap_scribe_release_role(
+                        scribe_release_binding,
+                        path,
+                        entry.kind == Kind::Generated,
+                        &entry.row.runtime_disposition,
+                        name,
+                        field,
                     ),
                 entry.kind == Kind::Data && DESCRIPTORS.contains(&name),
                 entry.kind == Kind::Ledger && field == "verified_by" && RULE.is_match(name),

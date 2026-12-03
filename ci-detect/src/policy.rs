@@ -3,6 +3,8 @@
 use verus_builtin_macros::verus;
 #[cfg(verus_keep_ghost)]
 use vstd::prelude::*;
+#[cfg(verus_keep_ghost)]
+use vstd::string::StringSliceAdditionalSpecFns;
 
 verus! {
 pub enum CheckOutcome { Success, Timeout, Cancelled, Failure }
@@ -287,6 +289,26 @@ pub fn filemap_projection_role(emitter: bool, loaded_input: bool, consumer: bool
     ensures resolved == (emitter && ((loaded_input && consumer) || (projection && writer_or_verifier))),
 {
     emitter && ((loaded_input && consumer) || (projection && writer_or_verifier))
+}
+
+pub fn filemap_scribe_release_role(
+    binding: bool, pattern: &str, generated: bool, disposition: &str, actor: &str, field: &str,
+) -> (resolved: bool)
+    ensures resolved == (binding && generated
+        && pattern.spec_bytes() == "Generated/scribe-release/**".spec_bytes()
+        && disposition.spec_bytes() == "run-local".spec_bytes()
+        && actor.spec_bytes() == "ScribeReleaseCommands".spec_bytes()
+        && (field.spec_bytes() == "produced_by".spec_bytes()
+            || field.spec_bytes() == "consumed_by".spec_bytes()
+            || field.spec_bytes() == "verified_by".spec_bytes())),
+{
+    binding && generated
+        && same_bytes(pattern.as_bytes(), "Generated/scribe-release/**".as_bytes())
+        && same_bytes(disposition.as_bytes(), "run-local".as_bytes())
+        && same_bytes(actor.as_bytes(), "ScribeReleaseCommands".as_bytes())
+        && (same_bytes(field.as_bytes(), "produced_by".as_bytes())
+            || same_bytes(field.as_bytes(), "consumed_by".as_bytes())
+            || same_bytes(field.as_bytes(), "verified_by".as_bytes()))
 }
 
 pub fn filemap_actor_resolves(word: bool, declared: bool, descriptor: bool, ledger_rule: bool) -> (resolved: bool)
