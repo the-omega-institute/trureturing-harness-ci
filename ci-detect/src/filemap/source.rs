@@ -35,18 +35,32 @@ pub fn tables<'a>(raw: &'a Value, location: &str) -> Result<Vec<&'a Table>> {
 
 fn read_document(parent: &OwnedFd, name: &str, included: bool) -> Result<Table> {
     let location = format!("Meta/{name}");
+    let unavailable = || invalid(&location, "included file is unavailable in this snapshot");
+    let absolute = std::path::absolute(&location).map_err(|error| error.to_string())?;
     let flags = OFlags::RDONLY | OFlags::NOFOLLOW | OFlags::CLOEXEC | OFlags::NONBLOCK;
     let descriptor = openat(parent, name, flags, Mode::empty()).map_err(|e| {
         if e == rustix::io::Errno::LOOP {
             invalid(&location, "FILEMAP sources must be regular files")
         } else if included {
-            invalid(&location, "included file is unavailable in this snapshot")
+            unavailable()
+        } else if e == rustix::io::Errno::NOENT {
+            format!("Could not find file '{}'.", absolute.display())
+        } else if e == rustix::io::Errno::ACCESS {
+            format!("Access to the path '{}' is denied.", absolute.display())
         } else {
             format!("{location}: {e}")
         }
     })?;
     let mut file = File::from(descriptor);
-    if !file.metadata().map_err(|e| e.to_string())?.is_file() {
+    let metadata = file.metadata().map_err(|e| e.to_string())?;
+    if metadata.is_dir() {
+        return Err(if included {
+            unavailable()
+        } else {
+            format!("Access to the path '{}' is denied.", absolute.display())
+        });
+    }
+    if !metadata.is_file() {
         return Err(invalid(&location, "FILEMAP sources must be regular files"));
     }
     let mut bytes = Vec::new();
@@ -66,6 +80,7 @@ fn read_document(parent: &OwnedFd, name: &str, included: bool) -> Result<Table> 
 }
 
 pub fn documents() -> Result<Vec<(String, Table)>> {
+    let root_path = std::path::absolute(ROOT).map_err(|error| error.to_string())?;
     let meta = open(
         "Meta",
         OFlags::RDONLY | OFlags::NOFOLLOW | OFlags::CLOEXEC | OFlags::DIRECTORY,
@@ -74,6 +89,11 @@ pub fn documents() -> Result<Vec<(String, Table)>> {
     .map_err(|e| {
         if fs::symlink_metadata("Meta").is_ok_and(|m| m.is_symlink()) {
             format!("non-regular repository entry {ROOT}: repository entry has a symlink ancestor")
+        } else if matches!(e, rustix::io::Errno::NOENT | rustix::io::Errno::NOTDIR) {
+            format!(
+                "Could not find a part of the path '{}'.",
+                root_path.display()
+            )
         } else {
             format!("{ROOT}: {e}")
         }

@@ -155,9 +155,17 @@ fn checks_file_identity_and_registered_symlink_coverage() {
     let directory = tempfile::tempdir().unwrap();
     let root = directory.path();
     let meta = root.join("Meta");
+    refused(query(root), "Could not find a part of the path");
     fs::create_dir(&meta).unwrap();
+    refused(query(root), "Could not find file");
+    fs::create_dir(meta.join("FILEMAP.toml")).unwrap();
+    refused(query(root), "is denied");
+    fs::remove_dir(meta.join("FILEMAP.toml")).unwrap();
     fs::write(meta.join("FILEMAP.toml"), ROOT).unwrap();
     refused(query(root), "included file is unavailable");
+    fs::create_dir(meta.join("FILEMAP.docs.toml")).unwrap();
+    refused(query(root), "included file is unavailable");
+    fs::remove_dir(meta.join("FILEMAP.docs.toml")).unwrap();
     fs::write(root.join("fragment"), INCLUDE).unwrap();
     symlink("../fragment", meta.join("FILEMAP.docs.toml")).unwrap();
     refused(query(root), "sources must be regular files");

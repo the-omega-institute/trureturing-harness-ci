@@ -23,7 +23,8 @@ fn keys(table: &Table, required: &[&str], location: &str) -> Result<()> {
     let expected: BTreeSet<_> = required.iter().copied().collect();
     let actual: BTreeSet<_> = table.keys().map(String::as_str).collect();
     if actual != expected {
-        let unknown: Vec<_> = actual.difference(&expected).copied().collect();
+        let mut unknown: Vec<_> = actual.difference(&expected).copied().collect();
+        unknown.sort_unstable_by(|left, right| left.encode_utf16().cmp(right.encode_utf16()));
         let missing: Vec<_> = expected.difference(&actual).copied().collect();
         return Err(invalid(
             location,
