@@ -1,3 +1,4 @@
+pub mod filemap;
 pub mod policy;
 
 use serde::Deserialize;
