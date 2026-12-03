@@ -10,7 +10,7 @@ use serde::Deserialize;
 use serde_json::Value;
 use std::{collections::HashSet, sync::LazyLock};
 
-const ENGINEERING: &str = "Meta/engineering-projects.json";
+pub(super) const ENGINEERING: &str = "Meta/engineering-projects.json";
 
 // .NET's \s includes Unicode separators and NEL, but excludes the information separators.
 static IMPORT: LazyLock<Regex> = LazyLock::new(|| {
@@ -25,7 +25,8 @@ fn machine_path(path: &str) -> bool {
         .any(|suffix| path.ends_with(suffix))
 }
 
-pub(super) fn inspect(candidate: &Candidate) -> Result<Vec<Finding>> {
+pub(super) fn inspect(candidate: &Candidate) -> Result<(Vec<Finding>, bool)> {
+    let mut engineering_checked = false;
     let generated: Vec<_> = candidate
         .present
         .iter()
@@ -52,6 +53,7 @@ pub(super) fn inspect(candidate: &Candidate) -> Result<Vec<Finding>> {
             let content;
             let strings = if path == ENGINEERING {
                 content = engineering(&text)?;
+                engineering_checked = true;
                 let mut strings = Vec::new();
                 json_strings(&content, &mut strings);
                 strings
@@ -90,7 +92,24 @@ pub(super) fn inspect(candidate: &Candidate) -> Result<Vec<Finding>> {
             }
         }
     }
-    Ok(findings)
+    // Data verifiers apply even when the dependency scope excludes their input.
+    // A schema failure propagates above for a selected input. An unselected bad
+    // registry supplies no role evidence.
+    let registered = candidate
+        .registered_judge_data(ENGINEERING)
+        .is_some_and(|entry| {
+            entry.verifies(super::actors::ENGINEERING_READER)
+                || entry
+                    .consumers
+                    .iter()
+                    .any(|name| name == super::actors::ENGINEERING_READER)
+        });
+    let observed = registered
+        && (engineering_checked
+            || read_text(ENGINEERING)
+                .and_then(|text| engineering(&text))
+                .is_ok());
+    Ok((findings, observed))
 }
 
 fn json_strings<'a>(value: &'a Value, strings: &mut Vec<&'a str>) {

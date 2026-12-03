@@ -40,6 +40,7 @@ const DESCRIPTORS: &[&str] = &[
     "SL-022", "SL-023", "SL-025", "SL-026", "SL-028", "SL-030", "SL-031", "SL-032", "SL-034",
 ];
 
+pub(super) const ENGINEERING_READER: &str = "EngineeringProjectRegistry";
 const DOMAINS_LOADER: &str = "DomainsLoader";
 pub(super) const CI_UNIT_CONTRACT: &str = "CiUnitContract";
 
@@ -49,7 +50,7 @@ const DATA_VERIFIERS: &[(&str, &str)] = &[
         "tools/StrataLint.Engine/RepositoryIo/RegisteredCheckMaterials.cs",
     ),
     (
-        "EngineeringProjectRegistry",
+        ENGINEERING_READER,
         "tools/StrataLint.Engine/RepositoryIo/EngineeringProjectRegistry.cs",
     ),
     (
@@ -147,22 +148,23 @@ pub(super) fn available_verifiers(manifest: &super::Registry) -> HashSet<&'stati
 pub(super) struct RegistryInputs<'a> {
     pub filemap: HashSet<&'a str>,
     pub domains: bool,
+    pub engineering: bool,
 }
 
 impl RegistryInputs<'_> {
     fn roles(&self, pattern: &str, name: &str) -> crate::policy::RegistryRoles {
-        if pattern == super::paths::DOMAIN_PATH {
-            return crate::policy::filemap_registry_roles(
-                self.domains,
-                name == DOMAINS_LOADER,
-                false,
-            );
-        }
-        crate::policy::filemap_registry_roles(
-            self.filemap.contains(pattern),
-            name == "FileMapLoader",
-            name == "FileMapPolicy",
-        )
+        let (loaded, loader, checker) = match pattern {
+            super::paths::DOMAIN_PATH => (self.domains, name == DOMAINS_LOADER, false),
+            super::dependencies::ENGINEERING => {
+                (self.engineering, name == ENGINEERING_READER, false)
+            }
+            _ => (
+                self.filemap.contains(pattern),
+                name == "FileMapLoader",
+                name == "FileMapPolicy",
+            ),
+        };
+        crate::policy::filemap_registry_roles(loaded, loader, checker)
     }
 }
 
@@ -378,6 +380,30 @@ pub(super) fn inspect_verifiers(
 mod tests {
     use super::*;
     use crate::filemap::{Registry, entry, facts::GeneratedRow};
+
+    #[test]
+    fn engineering_manifest_roles_are_independent_of_materials_and_domains() {
+        let path = super::super::dependencies::ENGINEERING;
+        for (observed, pattern, name, expected) in [
+            (true, path, ENGINEERING_READER, true),
+            (false, path, ENGINEERING_READER, false),
+            (true, path, "RegisteredCheckMaterials", false),
+            (true, path, DOMAINS_LOADER, false),
+            (
+                true,
+                super::super::paths::DOMAIN_PATH,
+                ENGINEERING_READER,
+                false,
+            ),
+        ] {
+            let inputs = RegistryInputs {
+                engineering: observed,
+                ..Default::default()
+            };
+            let roles = inputs.roles(pattern, name);
+            assert_eq!((roles.consumer, roles.data_verifier), (expected, expected));
+        }
+    }
 
     #[test]
     fn domain_roles_require_the_observed_input_and_its_exact_loader() {
