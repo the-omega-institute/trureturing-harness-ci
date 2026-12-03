@@ -1,6 +1,10 @@
 use super::{Result, ordinal};
 use serde::{Deserialize, Deserializer, de::DeserializeOwned};
-use std::{fs, io, path::Path, process::Command};
+use std::{
+    fs, io,
+    path::Path,
+    process::{Command, Output},
+};
 
 #[derive(Clone, Copy, Deserialize, PartialEq, Eq)]
 #[serde(rename_all = "lowercase")]
@@ -63,12 +67,24 @@ pub(super) fn repo_path(path: &str) -> bool {
     !path.contains(['\\', '\0']) && path.split('/').all(|part| !matches!(part, "" | "." | ".."))
 }
 
-fn read<T: DeserializeOwned>(command: &str, args: &[&str]) -> Result<T> {
+fn read_output<T>(
+    command: &str,
+    args: &[&str],
+    decode: impl FnOnce(&[u8]) -> Result<T>,
+) -> Result<T> {
     let name = format!("{command} {}", args.join(" "));
     let output = Command::new(command)
         .args(args)
         .output()
         .map_err(|error| format!("{name}: {error}"))?;
+    decode_output(&name, &output, decode)
+}
+
+fn decode_output<T>(
+    name: &str,
+    output: &Output,
+    decode: impl FnOnce(&[u8]) -> Result<T>,
+) -> Result<T> {
     if !output.status.success() {
         return Err(format!(
             "{name} failed ({}): {}",
@@ -76,7 +92,13 @@ fn read<T: DeserializeOwned>(command: &str, args: &[&str]) -> Result<T> {
             String::from_utf8_lossy(&output.stderr).trim_end()
         ));
     }
-    serde_json::from_slice(&output.stdout).map_err(|error| format!("{name}: {error}"))
+    decode(&output.stdout).map_err(|error| format!("{name}: {error}"))
+}
+
+fn read<T: DeserializeOwned>(command: &str, args: &[&str]) -> Result<T> {
+    read_output(command, args, |body| {
+        serde_json::from_slice(body).map_err(|error| error.to_string())
+    })
 }
 
 fn ordered_paths<'a>(label: &str, paths: impl IntoIterator<Item = &'a str>) -> Result<()> {
@@ -218,6 +240,153 @@ pub(super) fn selected_scribe_release_binding() -> Result<bool> {
     Ok(true)
 }
 
+const SCRIBE_FETCH: &str = "trureturing-scribe-fetch";
+const SCRIBE_FETCH_TOOL: &str = "http:trureturing-scribe-fetch";
+const SCRIBE_FETCH_COMPONENT: &str = "Meta/scribe-fetch";
+const SCRIBE_FETCH_MANIFEST: &str = "Meta/scribe-fetch/mise.toml";
+const LEGACY_FETCH_VERSION: &str = "0.1.0-alpha.2";
+const LEGACY_FETCH_CHECKSUM: &str =
+    "sha256:b050cd784ca711a090f5926f9ef27394b25cd4a197e287c522374c1f97020a9d";
+
+// Sources from e2f65420d80d6125d7b1eb27378f876b707c33d7 establish the launcher,
+// native fetch and C# dispatch to the pack reader/verifier in this fixed archive.
+const LEGACY_FETCH_SOURCES: &[(&str, &str)] = &[
+    (
+        "bin/trureturing-scribe-fetch",
+        "51bb4da13cbc8ee1d7812db4f2cdf97a21f4d7e68f6b0b8f3e4d6295dc936527",
+    ),
+    (
+        "verification/resource-fetch.rs",
+        "567b8fb685fdfc7018ac21ee771f91fbc26aa559c9ac94547804a23bcd95d3ce",
+    ),
+    (
+        "tools/StrataLint.Scribe/StrataLint.Scribe.csproj",
+        "8c691171d22d5591127d1eb26189cf482f95f838f089fc7592dc19c33fb83997",
+    ),
+    (
+        "tools/StrataLint.Scribe/Program.cs",
+        "fc8acd4def109fe8b0373be64f0525f4b2c26e6f52b8f6aaba0ef69a608592b6",
+    ),
+    (
+        "tools/StrataLint.Scribe/Emission/ScribeCli.cs",
+        "ed3e0f0e7f87e2116f427bf87b87edf321d5fc5dc2313b2d69cd809ea799ea42",
+    ),
+    (
+        "tools/StrataLint.Scribe/Resources/ScribeResourceCommands.cs",
+        "ab362364bf0c5652413f290c7f33abd4643e50fa83e69111d84b86970926f87f",
+    ),
+];
+
+#[derive(Deserialize)]
+#[serde(deny_unknown_fields, rename_all = "camelCase")]
+struct ScribeFetchBinding {
+    producer: String,
+    pack_verifier: String,
+}
+
+fn decode_scribe_fetch_binding(body: &[u8]) -> Result<()> {
+    let json: Box<serde_json::value::RawValue> = serde_json::from_slice(body)
+        .map_err(|error| format!("invalid Scribe fetch actor JSON: {error}"))?;
+    if !json.get().starts_with('{') {
+        return Err("Scribe fetch actor bindings must be a JSON object".into());
+    }
+    let binding: ScribeFetchBinding = serde_json::from_str(json.get())
+        .map_err(|error| format!("invalid Scribe fetch actor bindings: {error}"))?;
+    for (role, observed, expected) in [
+        ("producer", binding.producer, SCRIBE_FETCH),
+        (
+            "packVerifier",
+            binding.pack_verifier,
+            "StrataLint.Scribe.ScribeResourceCommands",
+        ),
+    ] {
+        if observed != expected {
+            return Err(format!(
+                "Scribe fetch actor {role} expected {expected}, received {observed:?}"
+            ));
+        }
+    }
+    Ok(())
+}
+
+fn legacy_scribe_fetch_pin(manifest: &str) -> Result<bool> {
+    let manifest: toml::Table =
+        toml::from_str(manifest).map_err(|error| format!("{SCRIBE_FETCH_MANIFEST}: {error}"))?;
+    let tool = manifest
+        .get("tools")
+        .and_then(|tools| tools.get(SCRIBE_FETCH_TOOL))
+        .ok_or_else(|| format!("{SCRIBE_FETCH_MANIFEST}: missing {SCRIBE_FETCH_TOOL}"))?;
+    let field = |name: &str| tool.get(name).and_then(toml::Value::as_str);
+    Ok(field("version") == Some(LEGACY_FETCH_VERSION)
+        && field("checksum") == Some(LEGACY_FETCH_CHECKSUM)
+        && field("bin_path") == Some("bin"))
+}
+
+fn verify_legacy_scribe_fetch(body: &[u8]) -> Result<()> {
+    let installed = std::str::from_utf8(body)
+        .map_err(|error| format!("invalid Scribe fetch install path: {error}"))?;
+    let root = Path::new(installed.trim_end_matches(['\r', '\n']));
+    if !root.is_absolute() {
+        return Err("Scribe fetch install path must be absolute".into());
+    }
+    for &(name, expected) in LEGACY_FETCH_SOURCES {
+        let path = root.join(name);
+        let bytes = fs::read(&path).map_err(|error| read_error(&path, error))?;
+        if crate::sha256_hex(&bytes) != expected {
+            return Err(format!(
+                "installed Scribe fetch source differs from e2f65420: {}",
+                path.display()
+            ));
+        }
+    }
+    Ok(())
+}
+
+pub(super) fn selected_scribe_fetch_binding() -> Result<bool> {
+    match std::env::var_os("TRURETURING_FILEMAP_SCRIBE_FETCH_BINDING").as_deref() {
+        None => return Ok(false),
+        Some(value) if value == "1" => {}
+        _ => return Err("TRURETURING_FILEMAP_SCRIBE_FETCH_BINDING must be 1 when set".into()),
+    }
+    match fs::symlink_metadata(SCRIBE_FETCH_MANIFEST) {
+        Ok(_) => {
+            let manifest = fs::read_to_string(SCRIBE_FETCH_MANIFEST)
+                .map_err(|error| read_error(Path::new(SCRIBE_FETCH_MANIFEST), error))?;
+            if legacy_scribe_fetch_pin(&manifest)? {
+                read_output(
+                    "mise",
+                    &["-C", SCRIBE_FETCH_COMPONENT, "exec", SCRIBE_FETCH_TOOL, "--", "mise", "where", "http:trureturing-scribe-fetch@0.1.0-alpha.2"],
+                    verify_legacy_scribe_fetch,
+                )
+                .map_err(|error| format!("Scribe fetch actor query unsupported by the e2f65420 archive and legacy source verification failed: {error}"))?;
+            } else {
+                read_output(
+                    "mise",
+                    &[
+                        "-C",
+                        SCRIBE_FETCH_COMPONENT,
+                        "exec",
+                        SCRIBE_FETCH_TOOL,
+                        "--",
+                        SCRIBE_FETCH,
+                        "--filemap-actors",
+                    ],
+                    decode_scribe_fetch_binding,
+                )?;
+            }
+        }
+        Err(error) if error.kind() == io::ErrorKind::NotFound => {
+            read_output(
+                SCRIBE_FETCH,
+                &["--filemap-actors"],
+                decode_scribe_fetch_binding,
+            )?;
+        }
+        Err(error) => return Err(read_error(Path::new(SCRIBE_FETCH_MANIFEST), error)),
+    }
+    Ok(true)
+}
+
 pub(super) fn read_generated() -> Result<Vec<GeneratedRow>> {
     let mut generated: Vec<GeneratedRow> =
         read("trureturing-scribe", &["filemap", "--generated-artifacts"])?;
@@ -297,6 +466,98 @@ fn utf32(bytes: &[u8], decode: fn([u8; 4]) -> u32) -> String {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn scribe_fetch_requires_exactly_the_two_named_actors() {
+        let producer = r#""producer":"trureturing-scribe-fetch""#;
+        let verifier = r#""packVerifier":"StrataLint.Scribe.ScribeResourceCommands""#;
+        let valid = format!("{{{producer},{verifier}}}");
+        let check = |body: &str| decode_scribe_fetch_binding(body.as_bytes());
+        assert!(check(&format!(" {{ {verifier}, {producer} }}\n")).is_ok());
+        for invalid in [
+            "".into(),
+            format!("{valid}{valid}"),
+            format!("build output\n{valid}"),
+            format!("{{{producer}}}"),
+            format!("{{{verifier}}}"),
+            format!("{{{producer},{verifier},{producer}}}"),
+            format!("{{{producer},{verifier},{verifier}}}"),
+            format!("{{{producer},{verifier},\"extra\":null}}"),
+            valid.replace("packVerifier", "PackVerifier"),
+            valid.replace("trureturing-scribe-fetch", "Scribe"),
+            valid.replace(
+                "StrataLint.Scribe.ScribeResourceCommands",
+                "ScribeResourceCommands",
+            ),
+            format!("{{{producer},\"packVerifier\":null}}"),
+            r#"["trureturing-scribe-fetch","StrataLint.Scribe.ScribeResourceCommands"]"#.into(),
+        ] {
+            assert!(check(&invalid).is_err(), "{invalid}");
+        }
+    }
+
+    #[test]
+    fn scribe_fetch_distinguishes_command_failure_from_invalid_json() {
+        use std::os::unix::process::ExitStatusExt;
+        use std::process::ExitStatus;
+
+        let command = "trureturing-scribe-fetch --filemap-actors";
+        for (code, stdout, stderr, diagnostic) in [
+            (
+                2,
+                "",
+                "InvalidDigest",
+                "failed (exit status: 2): InvalidDigest",
+            ),
+            (
+                1,
+                r#"{"producer":"trureturing-scribe-fetch","packVerifier":"StrataLint.Scribe.ScribeResourceCommands"}"#,
+                "failed to load DLL",
+                "failed (exit status: 1): failed to load DLL",
+            ),
+            (0, "malformed", "", "invalid Scribe fetch actor JSON"),
+        ] {
+            let output = Output {
+                status: ExitStatus::from_raw(code << 8),
+                stdout: stdout.as_bytes().to_vec(),
+                stderr: stderr.as_bytes().to_vec(),
+            };
+            let error = decode_output(command, &output, decode_scribe_fetch_binding).unwrap_err();
+            assert!(
+                error.starts_with(command) && error.contains(diagnostic),
+                "{error}"
+            );
+        }
+    }
+
+    #[test]
+    fn scribe_fetch_legacy_path_requires_the_fixed_manifest_and_source() {
+        let pin = format!(
+            "[tools.\"{SCRIBE_FETCH_TOOL}\"]\nversion = \"{LEGACY_FETCH_VERSION}\"\nchecksum = \"{LEGACY_FETCH_CHECKSUM}\"\nbin_path = \"bin\"\n"
+        );
+        assert!(legacy_scribe_fetch_pin(&pin).unwrap());
+        for changed in [
+            pin.replace(LEGACY_FETCH_VERSION, "0.1.0-alpha.3"),
+            pin.replace(LEGACY_FETCH_CHECKSUM, "another-checksum"),
+            pin.replace("\"bin\"", "\"other-bin\""),
+        ] {
+            assert!(!legacy_scribe_fetch_pin(&changed).unwrap());
+        }
+        assert!(legacy_scribe_fetch_pin("[tools]").is_err());
+        assert!(verify_legacy_scribe_fetch(b"relative/path\n").is_err());
+        let install = tempfile::tempdir().unwrap();
+        fs::create_dir(install.path().join("bin")).unwrap();
+        fs::write(
+            install.path().join("bin/trureturing-scribe-fetch"),
+            "altered",
+        )
+        .unwrap();
+        assert!(
+            verify_legacy_scribe_fetch(install.path().as_os_str().as_encoded_bytes())
+                .unwrap_err()
+                .contains("installed Scribe fetch source differs from e2f65420")
+        );
+    }
 
     #[test]
     fn scribe_requires_two_named_compiled_types() {

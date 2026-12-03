@@ -48,6 +48,18 @@
       ]
     },
     {
+      "id": "harness-ci/filemap-scribe-fetch-roles",
+      "title": "Installed Scribe resource fetch roles in FILEMAP",
+      "behavior": "The host can opt into FILEMAP role evidence from its registered resource fetch component.",
+      "acceptance": [
+        "Require the exact producer and compiled pack verifier from the fetch query and report command failures and invalid bindings as infrastructure errors.",
+        "Bind the digest verifier and the pack verifier in the exact run-local resource rule. Resolve each actor only in its authored columns and scope.",
+        "Recognize the fixed e2f65420 archive before querying and check its installed fetch and pack verifier source binding by exact digests."
+      ],
+      "requires": ["harness-ci/filemap-inspection-scope"],
+      "evidence": ["https://github.com/the-omega-institute/trureturing/issues/36448"]
+    },
+    {
       "id": "harness-ci/filemap-registry-input-roles",
       "title": "FILEMAP registry consumers and schema verifier",
       "behavior": "The native registry reader and conformance policy resolve their roles on the registry documents they inspected.",

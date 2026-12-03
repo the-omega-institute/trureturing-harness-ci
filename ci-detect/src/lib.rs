@@ -216,12 +216,16 @@ impl ValidatedRegistry {
 
 const CI_UNIT_REGISTRY: &str = "Meta/ci-units.json";
 
-pub fn read_registry(changed: Option<&Path>) -> Result<ValidatedRegistry> {
-    let raw = fs::read_to_string(CI_UNIT_REGISTRY)?;
-    let revision = Sha256::digest(raw.as_bytes())
+fn sha256_hex(bytes: &[u8]) -> String {
+    Sha256::digest(bytes)
         .iter()
         .map(|byte| format!("{byte:02x}"))
-        .collect::<String>();
+        .collect()
+}
+
+pub fn read_registry(changed: Option<&Path>) -> Result<ValidatedRegistry> {
+    let raw = fs::read_to_string(CI_UNIT_REGISTRY)?;
+    let revision = sha256_hex(raw.as_bytes());
     let contract: Registry = object(raw.strip_prefix('\u{feff}').unwrap_or(&raw))?;
     let current: Current = object(contract.current.get())?;
     if current.judge_build_args.is_empty() || current.judge_build_args.iter().any(String::is_empty)

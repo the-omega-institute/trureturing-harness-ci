@@ -182,6 +182,7 @@ pub(super) fn inspect(
     candidate: &Candidate,
     scribe_bindings: bool,
     scribe_release_binding: bool,
+    scribe_fetch_binding: bool,
     generated: &[super::facts::GeneratedRow],
     registry_inputs: &HashSet<&str>,
     findings: &mut Vec<Finding>,
@@ -235,6 +236,14 @@ pub(super) fn inspect(
                     )
                     || crate::policy::filemap_scribe_release_role(
                         scribe_release_binding,
+                        path,
+                        entry.kind == Kind::Generated,
+                        &entry.row.runtime_disposition,
+                        name,
+                        field,
+                    )
+                    || crate::policy::filemap_scribe_fetch_role(
+                        scribe_fetch_binding,
                         path,
                         entry.kind == Kind::Generated,
                         &entry.row.runtime_disposition,

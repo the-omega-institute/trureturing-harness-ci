@@ -590,6 +590,7 @@ pub(super) fn inspect(
     let dependencies = super::dependencies::inspect(&candidate)?;
     let scribe_bindings = facts::selected_scribe_bindings()?;
     let scribe_release_binding = facts::selected_scribe_release_binding()?;
+    let scribe_fetch_binding = facts::selected_scribe_fetch_binding()?;
     let mut available = super::actors::available_verifiers(registry);
     if scribe_bindings {
         available.extend(["ScribeEmitter", "ScribeCompiler"]);
@@ -607,6 +608,7 @@ pub(super) fn inspect(
             &candidate,
             scribe_bindings,
             scribe_release_binding,
+            scribe_fetch_binding,
             &generated,
             &registry_inputs,
             &mut findings,
@@ -648,6 +650,135 @@ pub(super) fn inspect(
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn scribe_fetch_evidence_resolves_only_the_resource_rule_roles() {
+        let resource = "Generated/scribe-resources/**";
+        let fetch = "trureturing-scribe-fetch";
+        let handler = "ScribeResourceCommands";
+        for (binding, producer, consumer, verifiers, expected) in [
+            (true, fetch, handler, &[handler, fetch][..], &[][..]),
+            (
+                false,
+                fetch,
+                handler,
+                &[handler, fetch][..],
+                &["produced_by", "consumed_by", "verified_by", "verified_by"][..],
+            ),
+            (true, handler, handler, &[handler][..], &["produced_by"][..]),
+            (true, fetch, fetch, &[fetch][..], &["consumed_by"][..]),
+        ] {
+            let mut consumers = [consumer, "reader"];
+            consumers.sort();
+            let source = format!(
+                r#"
+                pattern = "{resource}"
+                kind = "generated"
+                admission_plane = "content"
+                produced_by = "{producer}"
+                consumed_by = {consumers:?}
+                verified_by = {verifiers:?}
+                artifact_id = "none"
+                runtime_disposition = "run-local"
+                "#
+            );
+            let registry = Registry {
+                entries: vec![
+                    super::super::entry::parse(&source.parse().unwrap(), "fixture").unwrap_or_else(
+                        |error| {
+                            use super::super::RegistryError;
+                            let message = match error {
+                                RegistryError::Finding { message, .. }
+                                | RegistryError::Infrastructure(message) => message,
+                            };
+                            panic!("{source}: {message}")
+                        },
+                    ),
+                ],
+                residence_violations: 0,
+                evidence: Vec::new(),
+                documents: Vec::new(),
+            };
+            let scope = Scope::WHOLE_TREE;
+            let candidate = Candidate::new(&registry, &[], &scope);
+            let mut findings = Vec::new();
+            super::super::actors::inspect(
+                &candidate,
+                false,
+                false,
+                binding,
+                &[],
+                &HashSet::new(),
+                &mut findings,
+            )
+            .unwrap();
+            let observed: Vec<_> = findings
+                .iter()
+                .map(|finding| {
+                    assert_eq!(finding.code, "FILEMAP-ACTOR-DANGLING");
+                    assert_eq!(finding.path, resource);
+                    finding.message.split_once(' ').unwrap().0
+                })
+                .collect();
+            assert_eq!(observed, expected, "{source}");
+        }
+    }
+
+    #[test]
+    fn scribe_fetch_roles_require_exact_authored_names_and_scope() {
+        let resource = "Generated/scribe-resources/**";
+        let fetch = "trureturing-scribe-fetch";
+        let handler = "ScribeResourceCommands";
+        for (pattern, generated, disposition, actor, field) in [
+            (
+                "Generated/scribe-resources/*",
+                true,
+                "run-local",
+                fetch,
+                "produced_by",
+            ),
+            (
+                "Generated/scribe-release/**",
+                true,
+                "run-local",
+                handler,
+                "verified_by",
+            ),
+            (resource, false, "run-local", fetch, "produced_by"),
+            (resource, true, "committed-source", handler, "consumed_by"),
+            (
+                resource,
+                true,
+                "run-local",
+                "Trureturing-scribe-fetch",
+                "produced_by",
+            ),
+            (
+                resource,
+                true,
+                "run-local",
+                "StrataLint.Scribe.ScribeResourceCommands",
+                "verified_by",
+            ),
+            (
+                resource,
+                true,
+                "run-local",
+                "scribeResourceCommands",
+                "consumed_by",
+            ),
+            (resource, true, "run-local", handler, "Verified_by"),
+        ] {
+            assert!(!policy::filemap_scribe_fetch_role(
+                true,
+                pattern,
+                generated,
+                disposition,
+                actor,
+                field
+            ));
+        }
+    }
 
     fn data(pattern: &str) -> Entry {
         let text = format!(
