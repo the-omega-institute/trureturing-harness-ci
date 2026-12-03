@@ -582,3 +582,101 @@ fn failed_local_toolchain_blocks_dependency_preparation_and_unit() {
     assert!(stdout.contains("\"status\":\"blocked\""));
     assert!(!stdout.contains("restore:"));
 }
+
+#[test]
+fn local_plan_binds_the_dirty_candidate_and_observed_registry_before_execution() {
+    let tmp = tempfile::tempdir().unwrap();
+    let root = tmp.path();
+    let git = |args: &[&str]| {
+        let out = Command::new("git")
+            .args([
+                "-c",
+                "user.name=CI",
+                "-c",
+                "user.email=ci@example.com",
+                "-c",
+                "commit.gpgsign=false",
+            ])
+            .args(args)
+            .current_dir(root)
+            .output()
+            .unwrap();
+        assert!(
+            out.status.success(),
+            "{}",
+            String::from_utf8_lossy(&out.stderr)
+        );
+        String::from_utf8(out.stdout).unwrap().trim_end().to_owned()
+    };
+    git(&["init", "-q"]);
+    fs::create_dir(root.join("Meta")).unwrap();
+    let path = root.join("Meta/ci-units.json");
+    let registry = registry().to_string();
+    fs::write(&path, &registry).unwrap();
+    git(&["add", "."]);
+    git(&["commit", "-qm", "base"]);
+    let plan = |base: &str, purpose: &str| {
+        Command::new(env!("CARGO_BIN_EXE_trureturing-ci-check"))
+            .args(["local-plan", base, purpose])
+            .env("TMPDIR", root)
+            .current_dir(root)
+            .output()
+            .unwrap()
+    };
+    let base = git(&["rev-parse", "HEAD"]);
+    let empty = plan("HEAD", "push");
+    assert!(
+        empty.status.success(),
+        "{}",
+        String::from_utf8_lossy(&empty.stderr)
+    );
+    let record = |output: &[u8]| -> Value {
+        serde_json::from_str(
+            std::str::from_utf8(output)
+                .unwrap()
+                .strip_prefix("CI_LOCAL ")
+                .unwrap(),
+        )
+        .unwrap()
+    };
+    let empty = record(&empty.stdout);
+    assert_eq!(empty["base"], base);
+    assert_eq!(empty["candidate"], git(&["rev-parse", "HEAD^{tree}"]));
+    assert_eq!(empty["purpose"], "push");
+    assert_eq!(empty["hits"], json!({"z":false,"current":false,"a":false}));
+    fs::create_dir_all(root.join("report/src")).unwrap();
+    fs::write(root.join("report/src/new"), "new").unwrap();
+    fs::write(&path, format!("{registry}\n")).unwrap();
+    let index = fs::read(root.join(".git/index")).unwrap();
+    let dirty = plan("HEAD", "pull-request");
+    assert!(
+        dirty.status.success(),
+        "{}",
+        String::from_utf8_lossy(&dirty.stderr)
+    );
+    assert_eq!(fs::read(root.join(".git/index")).unwrap(), index);
+    let dirty = record(&dirty.stdout);
+    assert_ne!(dirty["contract_revision"], empty["contract_revision"]);
+    assert_eq!(
+        dirty["contract_revision"],
+        Sha256::digest(fs::read(&path).unwrap())
+            .iter()
+            .map(|byte| format!("{byte:02x}"))
+            .collect::<String>()
+    );
+    assert_eq!(dirty["hits"], json!({"z":false,"current":true,"a":false}));
+    assert_eq!(dirty["purpose"], "pull-request");
+    for flag in ["report", "delta", "source-delta"] {
+        assert_eq!(dirty[flag], true);
+    }
+    assert_eq!(dirty["full-report"], false);
+    git(&["add", "-A"]);
+    assert_eq!(dirty["candidate"], git(&["write-tree"]));
+    for (base, purpose) in [("missing", "push"), ("HEAD", "other")] {
+        let output = plan(base, purpose);
+        assert_eq!(output.status.code(), Some(2));
+        assert!(output.stdout.is_empty());
+    }
+    fs::write(path, "{}").unwrap();
+    assert_eq!(plan("HEAD", "push").status.code(), Some(2));
+}

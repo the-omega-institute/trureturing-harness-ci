@@ -360,9 +360,73 @@ fn pr_lean(scope: Option<&Path>) -> Result<u8> {
     execute("pr-lean", &argv, true, delta)
 }
 
+fn local_plan(base: &str, purpose: &str) -> Result<u8> {
+    if !matches!(purpose, "pull-request" | "push") {
+        return Err(format!("invalid validation purpose: {purpose}").into());
+    }
+    let base = Command::new("git")
+        .env("GIT_OPTIONAL_LOCKS", "0")
+        .args([
+            "rev-parse",
+            "--verify",
+            "--end-of-options",
+            &format!("{base}^{{commit}}"),
+        ])
+        .output()?;
+    if !base.status.success() {
+        return Err(String::from_utf8_lossy(&base.stderr).into_owned().into());
+    }
+    let base = std::str::from_utf8(&base.stdout)?.trim_end();
+    // Read both Git observations before creating scratch files. TMPDIR may be inside the candidate.
+    let paths = Command::new("chrono-ci")
+        .args(["worktree-paths", base, "/dev/stdout"])
+        .output()?;
+    if !paths.status.success() {
+        return Err(String::from_utf8_lossy(&paths.stderr).into_owned().into());
+    }
+    let tree = Command::new("chrono-ci")
+        .args(["worktree-tree", "sha1"])
+        .output()?;
+    if !tree.status.success() {
+        return Err(String::from_utf8_lossy(&tree.stderr).into_owned().into());
+    }
+    let tree = std::str::from_utf8(&tree.stdout)?.trim_end();
+    if !policy::valid_local_identity(base.as_bytes(), false)
+        || !policy::valid_local_identity(tree.as_bytes(), true)
+    {
+        return Err("invalid local CI object identity".into());
+    }
+    let mut manifest = tempfile::NamedTempFile::new()?;
+    manifest.write_all(&paths.stdout)?;
+    let registry = read_registry(Some(manifest.path()))?;
+    let (report, delta, source_delta) = registry.current_work;
+    // The registered unit names contain only lowercase ASCII, digits and hyphens.
+    // Preserve the registry order and historical CI_LOCAL JSON spacing.
+    let hits: serde_json::Map<String, serde_json::Value> =
+        serde_json::from_str(&registry.map_text)?;
+    let hits = hits
+        .iter()
+        .map(|(name, hit)| format!(r#""{name}": {hit}"#))
+        .collect::<Vec<_>>()
+        .join(", ");
+    println!(
+        r#"CI_LOCAL {{"hits": {{{hits}}}, "report": {report}, "delta": {delta}, "source-delta": {source_delta}, "full-report": false, "base": "{base}", "candidate": "{tree}", "contract_revision": "{}", "purpose": "{purpose}"}}"#,
+        registry.revision
+    );
+    Ok(0)
+}
+
 fn run() -> Result<u8> {
     let args: Vec<_> = env::args_os().skip(1).collect();
-    let usage = "usage: trureturing-ci-check current prepare|build-judge|prerequisite|check-delta or current lean-plan|pr-lean --scope-file FILE or unit NAME [--prepare] or local-unit NAME";
+    let usage = "usage: trureturing-ci-check current prepare|build-judge|prerequisite|check-delta or current lean-plan|pr-lean --scope-file FILE or unit NAME [--prepare] or local-unit NAME or local-plan BASE PURPOSE";
+    if let [command, base, purpose] = args.as_slice()
+        && command == "local-plan"
+    {
+        return local_plan(
+            base.to_str().ok_or("invalid base")?,
+            purpose.to_str().ok_or("invalid purpose")?,
+        );
+    }
     if let [command, phase, flag, file] = args.as_slice()
         && command == "current"
         && flag == "--scope-file"
