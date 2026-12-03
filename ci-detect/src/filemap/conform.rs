@@ -589,6 +589,7 @@ pub(super) fn inspect(
     let entries: Vec<_> = candidate.selected_entries().collect();
     let dependencies = super::dependencies::inspect(&candidate)?;
     let scribe_bindings = facts::selected_scribe_bindings()?;
+    let scribe_release_binding = facts::selected_scribe_release_binding()?;
     let mut available = super::actors::available_verifiers(registry);
     if scribe_bindings {
         available.extend(["ScribeEmitter", "ScribeCompiler"]);
@@ -605,6 +606,7 @@ pub(super) fn inspect(
         super::actors::inspect(
             &candidate,
             scribe_bindings,
+            scribe_release_binding,
             &generated,
             &registry_inputs,
             &mut findings,
