@@ -593,33 +593,38 @@ fn run_local_gate(
     if registry.hits["current"] {
         let budget = workspace.join("current-budget");
         let initialized = gate_budget_exit(&budget, &child_env);
-        if initialized == 0 {
+        let current_exit = if initialized == 0 {
             let mut current_env = child_env.clone();
             current_env.insert(BUDGET, budget.into_os_string());
             let (status, prerequisite_exit) = prerequisite(registry, Some(base_os), &current_env)?;
             source = status;
-            exits = policy::record_local_exit(exits, prerequisite_exit);
-            match policy::local_report_action(report, &source) {
+            let report_exit = match policy::local_report_action(report, &source) {
                 LocalAction::Run => {
-                    let code = local_report(manifest, base_os, workspace, delta, &mut current_env)?;
-                    exits = policy::record_local_exit(exits, code);
+                    local_report(manifest, base_os, workspace, delta, &mut current_env)?
                 }
-                LocalAction::Block => skipped("pr-lean", "blocked"),
-                LocalAction::Skip if !source.allows_continuation() => {
-                    skipped("pr-lean", "not-applicable");
+                LocalAction::Block => {
+                    skipped("pr-lean", "blocked");
+                    0
                 }
-                LocalAction::Skip => {}
-            }
+                LocalAction::Skip => {
+                    if !source.allows_continuation() {
+                        skipped("pr-lean", "not-applicable");
+                    }
+                    0
+                }
+            };
             if let Some(path) = current_env.remove("PATH") {
                 child_env.insert("PATH", path);
             }
+            policy::first_failure(prerequisite_exit, report_exit)
         } else {
             skipped("source", "blocked");
             skipped("pr-lean", if report { "blocked" } else { "not-applicable" });
             source = policy::prerequisite_status(true, initialized);
-            exits = policy::record_local_exit(exits, initialized);
-        }
-        stage_result("current", exits.0);
+            initialized
+        };
+        exits = policy::record_local_exit(exits, current_exit);
+        stage_result("current", current_exit);
     }
 
     for name in &registry.unit_order {

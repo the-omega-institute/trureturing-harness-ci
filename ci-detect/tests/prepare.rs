@@ -800,7 +800,7 @@ fn exercise_gate() {
         ("pr-lean", "cancelled", Some(143)),
         ("current", "failure", Some(2)),
     ];
-    receipts.extend(blocked_units);
+    receipts.extend(later_units);
     receipts.push(("local-gate", "failure", Some(2)));
     check_receipts(&out.stdout, &receipts);
 }
