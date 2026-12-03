@@ -15,6 +15,38 @@ pub struct ProducerEntry {
     pub runtime_disposition: String,
 }
 
+enum RegistryError {
+    Infrastructure(String),
+    Finding {
+        code: &'static str,
+        path: String,
+        message: String,
+    },
+}
+
+impl RegistryError {
+    fn admission(code: &'static str, path: &str, location: &str, message: &str) -> Self {
+        Self::Finding {
+            code,
+            path: path.into(),
+            message: invalid(location, format!("{code}: {message}")),
+        }
+    }
+}
+
+impl From<String> for RegistryError {
+    fn from(message: String) -> Self {
+        Self::Infrastructure(message)
+    }
+}
+
+struct Registry {
+    entries: Vec<entry::Entry>,
+    residence_violations: usize,
+    evidence_selectors: Vec<(String, String)>,
+    documents: Vec<String>,
+}
+
 fn invalid(location: &str, detail: impl std::fmt::Display) -> String {
     format!("Invalid FILEMAP at {location}: {detail}.")
 }
@@ -62,7 +94,7 @@ fn canonical_name(value: &str, location: &str) -> Result<()> {
     }
 }
 
-fn residence(root: &Table) -> Result<()> {
+fn residence(root: &Table) -> Result<usize> {
     let at = "Meta/FILEMAP.toml:residence_policy";
     let table = root["residence_policy"]
         .as_table()
@@ -72,22 +104,22 @@ fn residence(root: &Table) -> Result<()> {
         &["case_id", "desired", "known_violation_count", "status"],
         at,
     )?;
-    if !table["known_violation_count"]
+    let count = table["known_violation_count"]
         .as_integer()
-        .is_some_and(|n| (0..=i64::from(i32::MAX)).contains(&n))
-    {
-        return Err(invalid(
-            at,
-            "known_violation_count must be a non-negative 32-bit integer",
-        ));
-    }
+        .filter(|n| (0..=i64::from(i32::MAX)).contains(n))
+        .ok_or_else(|| {
+            invalid(
+                at,
+                "known_violation_count must be a non-negative 32-bit integer",
+            )
+        })?;
     canonical_name(string(table, "case_id", at)?, &format!("{at}:case_id"))?;
     string(table, "desired", at)?;
     string(table, "status", at)?;
-    Ok(())
+    Ok(count as usize)
 }
 
-fn evidence(root: &Table) -> Result<()> {
+fn evidence(root: &Table) -> Result<Vec<(String, String)>> {
     let evidence = root["evidence"]
         .as_table()
         .ok_or_else(|| invalid(ROOT, "evidence must be a table"))?;
@@ -96,6 +128,7 @@ fn evidence(root: &Table) -> Result<()> {
         .as_table()
         .filter(|v| !v.is_empty())
         .ok_or_else(|| invalid(ROOT, "evidence.artifact_kinds must be a non-empty table"))?;
+    let mut path_selectors = Vec::new();
     for (name, raw) in kinds {
         // The producer's .NET regular expressions use a final line anchor.
         let stem = name.strip_suffix('\n').unwrap_or(name);
@@ -149,6 +182,9 @@ fn evidence(root: &Table) -> Result<()> {
                     };
                     allowed && seen.insert(value.to_ascii_lowercase())
                 });
+                if valid && key == "path_selectors" {
+                    path_selectors.push((name.clone(), raw.as_str().unwrap().into()));
+                }
                 if !valid {
                     let shown = match raw {
                         Value::String(text) => text.clone(),
@@ -164,10 +200,26 @@ fn evidence(root: &Table) -> Result<()> {
             }
         }
     }
-    Ok(())
+    Ok(path_selectors)
 }
 
 pub fn repository_entries() -> Result<Vec<ProducerEntry>> {
+    load_registry()
+        .map(|registry| {
+            registry
+                .entries
+                .into_iter()
+                .map(|entry| entry.row)
+                .collect()
+        })
+        .map_err(|error| match error {
+            RegistryError::Infrastructure(message) | RegistryError::Finding { message, .. } => {
+                message
+            }
+        })
+}
+
+fn load_registry() -> std::result::Result<Registry, RegistryError> {
     let documents = source::documents()?;
     let root = &documents[0].1;
     let mut expected = vec!["evidence", "residence_policy", "schema_version"];
@@ -177,13 +229,13 @@ pub fn repository_entries() -> Result<Vec<ProducerEntry>> {
         }
     }
     if expected.len() == 3 {
-        return Err(invalid(ROOT, "files or include must be present"));
+        return Err(invalid(ROOT, "files or include must be present").into());
     }
     keys(root, &expected, ROOT)?;
     if root["schema_version"].as_integer() != Some(6) {
-        return Err(invalid(ROOT, "schema_version must be 6"));
+        return Err(invalid(ROOT, "schema_version must be 6").into());
     }
-    residence(root)?;
+    let residence_violations = residence(root)?;
     let mut entries = Vec::new();
     for (location, document) in &documents {
         let Some(files) = document.get("files") else {
@@ -201,7 +253,8 @@ pub fn repository_entries() -> Result<Vec<ProducerEntry>> {
             return Err(invalid(
                 location,
                 "file patterns must be unique and ordinally sorted",
-            ));
+            )
+            .into());
         }
     }
     // All admitted patterns are printable ASCII, where UTF-8 and UTF-16 ordinal order agree.
@@ -213,18 +266,16 @@ pub fn repository_entries() -> Result<Vec<ProducerEntry>> {
         return Err(invalid(
             ROOT,
             "file patterns must be unique and ordinally sorted across all included files",
-        ));
+        )
+        .into());
     }
     let mut artifacts = HashSet::new();
     for e in &entries {
         if e.artifact != "none" && !artifacts.insert(e.artifact.to_ascii_lowercase()) {
-            return Err(invalid(
-                ROOT,
-                "artifact_id values other than none must be unique",
-            ));
+            return Err(invalid(ROOT, "artifact_id values other than none must be unique").into());
         }
     }
-    for e in entries.iter().filter(|e| e.link) {
+    for e in entries.iter().filter(|e| e.link.is_some()) {
         if entries
             .iter()
             .filter(|candidate| candidate.matches(&e.row.pattern))
@@ -237,9 +288,15 @@ pub fn repository_entries() -> Result<Vec<ProducerEntry>> {
                     "symlink path {} must match exactly one FILEMAP entry",
                     e.row.pattern
                 ),
-            ));
+            )
+            .into());
         }
     }
-    evidence(root)?;
-    Ok(entries.into_iter().map(|e| e.row).collect())
+    let evidence_selectors = evidence(root)?;
+    Ok(Registry {
+        entries,
+        residence_violations,
+        evidence_selectors,
+        documents: documents.into_iter().map(|(path, _)| path).collect(),
+    })
 }
