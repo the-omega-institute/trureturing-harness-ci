@@ -277,6 +277,12 @@ pub fn filemap_registry_roles(loaded: bool, loader: bool, checker: bool) -> (rol
     RegistryRoles { consumer: loaded && (loader || checker), data_verifier: loaded && loader }
 }
 
+pub fn filemap_projection_role(emitter: bool, loaded_input: bool, consumer: bool, projection: bool, writer_or_verifier: bool) -> (resolved: bool)
+    ensures resolved == (emitter && ((loaded_input && consumer) || (projection && writer_or_verifier))),
+{
+    emitter && ((loaded_input && consumer) || (projection && writer_or_verifier))
+}
+
 pub fn filemap_actor_resolves(word: bool, declared: bool, descriptor: bool, ledger_rule: bool) -> (resolved: bool)
     ensures resolved == (word || declared || descriptor || ledger_rule),
 {

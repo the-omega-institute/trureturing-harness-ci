@@ -152,13 +152,39 @@ fn registry_roles(
     )
 }
 
+const FILEMAP_PROJECTION: &str = "Generated/FILEMAP.md";
+const FILEMAP_ARTIFACT: &str = "A-FILEMAP";
+const FILEMAP_EMITTER: &str = "FileMapEmitter";
+
+fn projection_registered(
+    registry: &super::Registry,
+    generated: &[super::facts::GeneratedRow],
+) -> bool {
+    let entries = registry.matches(FILEMAP_PROJECTION);
+    let [entry] = entries.as_slice() else {
+        return false;
+    };
+    entry.pattern() == FILEMAP_PROJECTION
+        && entry.kind == Kind::Generated
+        && entry.local()
+        && entry.artifact == FILEMAP_ARTIFACT
+        && entry.producer() == FILEMAP_EMITTER
+        && generated.iter().any(|row| {
+            row.path == FILEMAP_PROJECTION
+                && row.artifact_id == FILEMAP_ARTIFACT
+                && row.producer == FILEMAP_EMITTER
+        })
+}
+
 pub(super) fn inspect(
     candidate: &Candidate,
     scribe_bindings: bool,
+    generated: &[super::facts::GeneratedRow],
     registry_inputs: &HashSet<&str>,
     findings: &mut Vec<Finding>,
 ) -> Result<()> {
     let manifest = candidate.registry;
+    let scribe_projection = scribe_bindings && projection_registered(manifest, generated);
     let mut declared = HashSet::new();
     if scribe_bindings {
         declared.insert("ScribeEmitter".to_owned());
@@ -196,7 +222,14 @@ pub(super) fn inspect(
                 WORDS.contains(&name),
                 declared.contains(name)
                     || field == "consumed_by"
-                        && registry_roles(registry_inputs, path, name).consumer,
+                        && registry_roles(registry_inputs, path, name).consumer
+                    || crate::policy::filemap_projection_role(
+                        scribe_projection && name == FILEMAP_EMITTER,
+                        registry_inputs.contains(path),
+                        field == "consumed_by",
+                        path == FILEMAP_PROJECTION,
+                        matches!(field, "produced_by" | "verified_by"),
+                    ),
                 entry.kind == Kind::Data && DESCRIPTORS.contains(&name),
                 entry.kind == Kind::Ledger && field == "verified_by" && RULE.is_match(name),
             ) {
@@ -271,5 +304,53 @@ pub(super) fn inspect_verifiers(
                 );
             }
         }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::filemap::{Registry, entry, facts::GeneratedRow};
+
+    #[test]
+    fn projection_needs_a_unique_literal_declaration_and_matching_scribe_identity() {
+        let declaration = r#"
+            pattern = "Generated/FILEMAP.md"
+            artifact_id = "A-FILEMAP"
+            mode = "100644"
+            history_requirement = "not-required"
+            kind = "generated"
+            admission_plane = "content"
+            produced_by = "FileMapEmitter"
+            consumed_by = ["reader"]
+            verified_by = ["FileMapEmitter"]
+            runtime_disposition = "run-local"
+        "#;
+        let entry = |source: &str| {
+            entry::parse(&source.parse().unwrap(), "fixture")
+                .ok()
+                .unwrap()
+        };
+        let mut registry = Registry {
+            entries: vec![entry(declaration)],
+            residence_violations: 0,
+            evidence: vec![],
+            documents: vec![],
+        };
+        let mut inventory = vec![GeneratedRow {
+            path: FILEMAP_PROJECTION.into(),
+            producer: FILEMAP_EMITTER.into(),
+            artifact_id: FILEMAP_ARTIFACT.into(),
+        }];
+        assert!(projection_registered(&registry, &inventory));
+        assert!(!projection_registered(&registry, &[]));
+        inventory[0].artifact_id = "A-OTHER".into();
+        assert!(!projection_registered(&registry, &inventory));
+        inventory[0].artifact_id = FILEMAP_ARTIFACT.into();
+        inventory[0].producer = "OtherProducer".into();
+        assert!(!projection_registered(&registry, &inventory));
+        inventory[0].producer = FILEMAP_EMITTER.into();
+        registry.entries.push(entry(declaration));
+        assert!(!projection_registered(&registry, &inventory));
     }
 }

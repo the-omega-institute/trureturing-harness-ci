@@ -588,11 +588,18 @@ pub(super) fn inspect(
     candidate.coverage(&mut findings);
     candidate.population(&entries, &mut findings);
     super::paths::inspect(&candidate, domains, &mut findings);
+    let generated = facts::read_generated()?;
     if scope.actors {
-        super::actors::inspect(&candidate, scribe_bindings, &registry_inputs, &mut findings)?;
+        super::actors::inspect(
+            &candidate,
+            scribe_bindings,
+            &generated,
+            &registry_inputs,
+            &mut findings,
+        )?;
     }
     super::actors::inspect_verifiers(registry, &available, &registry_inputs, &mut findings);
-    generated_findings(&candidate, &facts::read_generated()?, &mut findings);
+    generated_findings(&candidate, &generated, &mut findings);
     candidate.modes(&entries, &mut findings);
     candidate.directories(&mut findings, release_members);
     findings.extend(dependencies);
