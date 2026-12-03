@@ -1,21 +1,27 @@
-use super::{ProducerEntry, Result, canonical_name, invalid, keys, source::fragment, string};
+use super::{
+    ProducerEntry, RegistryError, Result, canonical_name, invalid, keys, source::fragment, string,
+};
 use regex::Regex;
 use std::collections::HashSet;
 use toml::{Table, Value};
 
-struct Pattern {
+pub(super) struct Pattern {
     text: String,
     wildcard: Option<Regex>,
 }
 
 impl Pattern {
-    fn parse(s: &str) -> Result<Self> {
+    pub(super) fn parse(s: &str) -> std::result::Result<Self, RegistryError> {
         if s.trim() != s
             || s.bytes()
                 .any(|b| !(b' '..=b'~').contains(&b) || b == b'\\' || b == b'?')
             || s.split('/').any(|part| matches!(part, "" | "." | ".."))
         {
-            return Err(format!("unsafe FILEMAP pattern: {s}"));
+            return Err(RegistryError::Finding {
+                code: "FILEMAP-PATTERN-UNSAFE",
+                path: s.into(),
+                message: format!("unsafe FILEMAP pattern: {s}"),
+            });
         }
         let wildcard = if s.contains('*') {
             let mut parts = s.chars().peekable();
@@ -49,10 +55,50 @@ impl Pattern {
     }
 }
 
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(super) enum Kind {
+    Truth,
+    Program,
+    Data,
+    Generated,
+    Ledger,
+}
+
+impl Kind {
+    pub fn name(self) -> &'static str {
+        match self {
+            Self::Truth => "truth",
+            Self::Program => "program",
+            Self::Data => "data",
+            Self::Generated => "generated",
+            Self::Ledger => "ledger",
+        }
+    }
+}
+
+#[derive(Clone, Copy, PartialEq, Eq)]
+pub(super) enum Plane {
+    Judge,
+    Content,
+}
+
+pub(super) struct Link {
+    pub target: String,
+    pub resolved: String,
+    pub directory: bool,
+}
+
 pub(super) struct Entry {
     pub row: ProducerEntry,
     pub artifact: String,
-    pub link: bool,
+    pub link: Option<Link>,
+    pub kind: Kind,
+    pub plane: Plane,
+    pub consumers: Vec<String>,
+    pub verifiers: Vec<String>,
+    pub residence_violation: bool,
+    pub mode: Option<String>,
+    pub history: Option<String>,
     pattern: Pattern,
     exclusions: Vec<Pattern>,
 }
@@ -69,7 +115,7 @@ fn literal(path: &str) -> bool {
         })
 }
 
-fn validate_link(table: &Table, location: &str) -> Result<()> {
+fn parse_link(table: &Table, location: &str) -> Result<Link> {
     let bad = || {
         invalid(
             location,
@@ -141,7 +187,11 @@ fn validate_link(table: &Table, location: &str) -> Result<()> {
             "symlink cannot alias Git/cache state, FILEMAP, itself or an ancestor directory",
         ));
     }
-    Ok(())
+    Ok(Link {
+        target: target.into(),
+        resolved,
+        directory: kind == "directory",
+    })
 }
 
 fn actors<'a>(table: &'a Table, key: &str, location: &str) -> Result<Vec<&'a str>> {
@@ -168,7 +218,7 @@ fn actors<'a>(table: &'a Table, key: &str, location: &str) -> Result<Vec<&'a str
     Ok(values)
 }
 
-fn exclusions(table: &Table, location: &str) -> Result<Vec<Pattern>> {
+fn exclusions(table: &Table, location: &str) -> std::result::Result<Vec<Pattern>, RegistryError> {
     let Some(raw) = table.get("exclude") else {
         return Ok(Vec::new());
     };
@@ -181,19 +231,21 @@ fn exclusions(table: &Table, location: &str) -> Result<Vec<Pattern>> {
         .windows(2)
         .any(|p| !p[0].encode_utf16().cmp(p[1].encode_utf16()).is_lt())
     {
-        return Err(invalid(
-            location,
-            "exclude must be unique and ordinally sorted",
-        ));
+        return Err(invalid(location, "exclude must be unique and ordinally sorted").into());
     }
     names.into_iter().map(Pattern::parse).collect()
 }
 
-pub(super) fn parse(table: &Table, location: &str) -> Result<Entry> {
+pub(super) fn parse(table: &Table, location: &str) -> std::result::Result<Entry, RegistryError> {
     if !table.contains_key("admission_plane") {
-        return Err(invalid(
+        return Err(RegistryError::admission(
+            "FILEMAP-ADMISSION-PLANE-MISSING",
+            table
+                .get("pattern")
+                .and_then(Value::as_str)
+                .unwrap_or(location),
             location,
-            "FILEMAP-ADMISSION-PLANE-MISSING: admission_plane is required",
+            "admission_plane is required",
         ));
     }
     let get = |key: &str| table.get(key).and_then(Value::as_str);
@@ -235,56 +287,66 @@ pub(super) fn parse(table: &Table, location: &str) -> Result<Entry> {
         return Err(invalid(
             location,
             "digestion_source must be the canonical boolean true",
-        ));
+        )
+        .into());
     }
-    let link = table.contains_key("symlink");
-    if link {
-        validate_link(table, location)?;
-    }
+    let link = table
+        .contains_key("symlink")
+        .then(|| parse_link(table, location))
+        .transpose()?;
     let path = string(table, "pattern", location)?;
     let pattern = Pattern::parse(path)?;
-    let kind = string(table, "kind", location)?;
-    if !matches!(kind, "truth" | "program" | "data" | "generated" | "ledger") {
-        return Err(invalid(
-            location,
-            "kind must be truth, program, data, generated, or ledger",
-        ));
-    }
-    if !matches!(get("admission_plane"), Some("judge" | "content")) {
-        return Err(invalid(
-            location,
-            "FILEMAP-ADMISSION-PLANE-INVALID: admission_plane must be judge or content",
-        ));
-    }
+    let kind = match string(table, "kind", location)? {
+        "truth" => Kind::Truth,
+        "program" => Kind::Program,
+        "data" => Kind::Data,
+        "generated" => Kind::Generated,
+        "ledger" => Kind::Ledger,
+        _ => {
+            return Err(invalid(
+                location,
+                "kind must be truth, program, data, generated, or ledger",
+            )
+            .into());
+        }
+    };
+    let plane = match get("admission_plane") {
+        Some("judge") => Plane::Judge,
+        Some("content") => Plane::Content,
+        _ => {
+            return Err(RegistryError::admission(
+                "FILEMAP-ADMISSION-PLANE-INVALID",
+                path,
+                location,
+                "admission_plane must be judge or content",
+            ));
+        }
+    };
     let producer = string(table, "produced_by", location)?;
     canonical_name(producer, &format!("{location}:produced_by"))?;
-    actors(table, "consumed_by", location)?;
+    let consumers = actors(table, "consumed_by", location)?;
     let verifiers = actors(table, "verified_by", location)?;
     if residence {
         if table["residence_violation"].as_bool() != Some(true) {
             return Err(invalid(
                 location,
                 "residence_violation must be the canonical boolean true",
-            ));
+            )
+            .into());
         }
-        if kind != "data" {
+        if kind != Kind::Data {
             return Err(invalid(
                 location,
                 "residence_violation is valid only for data entries",
-            ));
+            )
+            .into());
         }
     }
     if generated && producer == "none" {
-        return Err(invalid(
-            location,
-            "generated produced_by must name a producer",
-        ));
+        return Err(invalid(location, "generated produced_by must name a producer").into());
     }
     if generated && !verifiers.contains(&producer) {
-        return Err(invalid(
-            location,
-            "generated verified_by must include its producer",
-        ));
+        return Err(invalid(location, "generated verified_by must include its producer").into());
     }
     let artifact = string(table, "artifact_id", location)?;
     canonical_name(artifact, &format!("{location}:artifact_id"))?;
@@ -296,34 +358,40 @@ pub(super) fn parse(table: &Table, location: &str) -> Result<Entry> {
         return Err(invalid(
             location,
             "runtime_disposition must be committed-source, committed-ledger, or run-local",
-        ));
+        )
+        .into());
     }
-    if projected {
-        let mode = string(table, "mode", location)?;
-        let history = string(table, "history_requirement", location)?;
+    let mode = projected
+        .then(|| string(table, "mode", location))
+        .transpose()?;
+    let history = projected
+        .then(|| string(table, "history_requirement", location))
+        .transpose()?;
+    if let (Some(mode), Some(history)) = (mode, history) {
         if !generated
             || artifact == "none"
             || mode.len() != 6
             || !mode.bytes().all(|b| matches!(b, b'0'..=b'7'))
             || history != "not-required"
         {
-            return Err(invalid(
-                location,
-                "generated artifact projection fields are invalid",
-            ));
+            return Err(
+                invalid(location, "generated artifact projection fields are invalid").into(),
+            );
         }
     }
-    if disposition == "committed-ledger" && kind != "ledger" {
+    if disposition == "committed-ledger" && kind != Kind::Ledger {
         return Err(invalid(
             location,
             "committed-ledger disposition requires ledger kind",
-        ));
+        )
+        .into());
     }
-    if kind == "ledger" && disposition != "committed-ledger" {
+    if kind == Kind::Ledger && disposition != "committed-ledger" {
         return Err(invalid(
             location,
             "ledger kind requires committed-ledger disposition",
-        ));
+        )
+        .into());
     }
     Ok(Entry {
         row: ProducerEntry {
@@ -335,5 +403,12 @@ pub(super) fn parse(table: &Table, location: &str) -> Result<Entry> {
         exclusions: exclusions(table, location)?,
         artifact: artifact.into(),
         link,
+        kind,
+        plane,
+        consumers: consumers.into_iter().map(str::to_owned).collect(),
+        verifiers: verifiers.into_iter().map(str::to_owned).collect(),
+        residence_violation: residence,
+        mode: mode.map(str::to_owned),
+        history: history.map(str::to_owned),
     })
 }

@@ -1,0 +1,239 @@
+use super::{
+    Result,
+    conform::{Candidate, Finding, add},
+    entry::Kind,
+    facts::read_text,
+};
+use regex::Regex;
+use std::{collections::HashSet, path::Path, sync::LazyLock};
+
+const PATH_POLICY: &str = "tools/StrataLint.Engine/Coordinates/RepositoryPathPolicy.cs";
+
+const WORDS: &[&str] = &[
+    "GitHub-Actions",
+    "Lean",
+    "Scribe",
+    "StrataLint",
+    "agent",
+    "architecture-tests",
+    "automation",
+    "BannedApiAnalyzers",
+    "developer",
+    "dotnet",
+    "git",
+    "make-gate",
+    "repository-policy",
+    "dotnet-build",
+    "dotnet-test",
+    "lean-build",
+    "lean-inspector",
+    "reader",
+    "harness-gate",
+    "none",
+];
+
+// RepositoryRules.CreateRegistrations at the fixed FILEMAP reference. RuleId's
+// syntax alone also admits IDs that have no descriptor.
+const DESCRIPTORS: &[&str] = &[
+    "SL-001", "SL-002", "SL-003", "SL-004", "SL-006", "SL-007", "SL-008", "SL-009", "SL-010",
+    "SL-011", "SL-012", "SL-013", "SL-014", "SL-015", "SL-017", "SL-019", "SL-020", "SL-021",
+    "SL-022", "SL-023", "SL-025", "SL-026", "SL-028", "SL-030", "SL-031", "SL-032", "SL-034",
+];
+
+const DATA_VERIFIERS: &[(&str, &str)] = &[
+    (
+        "RegisteredCheckMaterials",
+        "tools/StrataLint.Engine/RepositoryIo/RegisteredCheckMaterials.cs",
+    ),
+    (
+        "EngineeringProjectRegistry",
+        "tools/StrataLint.Engine/RepositoryIo/EngineeringProjectRegistry.cs",
+    ),
+    (
+        "BackfillInventoryLoader",
+        "tools/StrataLint.Engine/Rules/Backfill/BackfillInventoryLoader.cs",
+    ),
+    ("CiUnitContract", "tools/scripts/workflow/ci_contract.py"),
+    (
+        "FileMapLoader",
+        "tools/StrataLint.Engine/RepositoryIo/FileMapManifest.cs",
+    ),
+    (
+        "FrozenStateRecordLoader",
+        "tools/StrataLint.Engine/FrozenState/FrozenStateRecord.cs",
+    ),
+    (
+        "GateAuthorityRootCatalogLoader",
+        "tools/StrataLint.Cli/GateAuthority/GateAuthorityRootCatalogLoader.cs",
+    ),
+    (
+        "LibraryNoteCatalog",
+        "tools/StrataLint.Scribe/Library/LibraryNoteCatalog.cs",
+    ),
+    (
+        "LeanReportSelection",
+        "tools/scripts/report/lean-report-selection.py",
+    ),
+    ("lean-build", "tools/scripts/worktree/lean-cache-run.sh"),
+    (
+        "lean-inspector",
+        "tools/scripts/report/lean-report-scoped.sh",
+    ),
+    (
+        "ToolsRelease",
+        "tools/StrataLint.Engine/Snapshot/ToolsRelease.cs",
+    ),
+    (
+        "OmegaMathRelease",
+        ".github/scripts/verify-omegamath-release.py",
+    ),
+    (
+        "NativeArchivePaths",
+        "tools/scripts/worktree/lean_actions.py",
+    ),
+    (
+        "ProblemCandidateCatalog",
+        "tools/StrataLint.Scribe/Problems/ProblemCandidateCatalog.cs",
+    ),
+    (
+        "DomainsLoader",
+        "tools/StrataLint.Configuration/DomainsLoader.cs",
+    ),
+    (
+        "ReportProducerScope",
+        "tools/StrataLint.Engine/RepositoryIo/ReportProducerScope.cs",
+    ),
+    (
+        "ScribeEmitter",
+        "tools/StrataLint.Scribe/Emission/ScribeEmitter.cs",
+    ),
+    (
+        "ScribeCompiler",
+        "tools/StrataLint.Scribe/Scripting/ScribeScriptHost.cs",
+    ),
+    (
+        "SnapshotDecoder",
+        "tools/StrataLint.Engine/Snapshot/RepositorySnapshot.cs",
+    ),
+    (
+        "StatementProjectionFixtureLoader",
+        "tools/StrataLint.Scribe/Projection/StatementProjection.cs",
+    ),
+    (
+        "YamlSubsetParser",
+        "tools/Trureturing.Truth/YamlSubsetParser.cs",
+    ),
+];
+
+static TYPES: LazyLock<Regex> = LazyLock::new(|| {
+    Regex::new(
+        r"\b(?:class|record|interface|struct)[\p{Z}\t\n\v\f\r\u{85}]+([A-Za-z_][A-Za-z0-9_]*)",
+    )
+    .unwrap()
+});
+static RULE: LazyLock<Regex> = LazyLock::new(|| Regex::new(r"\ASL-\d{3}\n?\z").unwrap());
+
+pub(super) fn inspect(candidate: &Candidate, findings: &mut Vec<Finding>) -> Result<()> {
+    let manifest = candidate.registry;
+    let mut declared = HashSet::new();
+    for row in &candidate.present {
+        if row.path.ends_with(".cs") {
+            let text = read_text(&row.path)?;
+            declared.extend(
+                TYPES
+                    .captures_iter(&text)
+                    .map(|capture| capture[1].to_owned()),
+            );
+        }
+    }
+
+    let available: HashSet<_> = DATA_VERIFIERS.iter().filter_map(|&(name, path)| {
+        (Path::new(path).is_file() && matches!(manifest.matches(path).as_slice(), [entry] if entry.kind == Kind::Program))
+            .then_some(name)
+    }).collect();
+
+    let mut composition = None;
+    for entry in &manifest.entries {
+        let path = entry.pattern();
+        let fields = std::iter::once(("produced_by", entry.producer()))
+            .chain(
+                entry
+                    .consumers
+                    .iter()
+                    .map(|name| ("consumed_by", name.as_str())),
+            )
+            .chain(
+                entry
+                    .verifiers
+                    .iter()
+                    .filter(|_| entry.kind != Kind::Data)
+                    .map(|name| ("verified_by", name.as_str())),
+            );
+        for (field, name) in fields {
+            if !crate::policy::filemap_actor_resolves(
+                WORDS.contains(&name),
+                declared.contains(name),
+                entry.kind == Kind::Data && DESCRIPTORS.contains(&name),
+                entry.kind == Kind::Ledger && field == "verified_by" && RULE.is_match(name),
+            ) {
+                add(
+                    findings,
+                    "FILEMAP-ACTOR-DANGLING",
+                    path,
+                    format!(
+                        "{field} names {name}, which is neither a declared type nor a deliberate word"
+                    ),
+                );
+            }
+            if entry.kind == Kind::Program && name == "RepositoryPathPolicy" {
+                let live = match composition {
+                    Some(live) => live,
+                    None => {
+                        let live = Path::new(PATH_POLICY).is_file()
+                            && read_text(PATH_POLICY)?
+                                .contains("IsBlueprintContentCompositionBuildFile");
+                        composition = Some(live);
+                        live
+                    }
+                };
+                if !live {
+                    add(
+                        findings,
+                        "FILEMAP-PROGRAM-ACTOR",
+                        path,
+                        format!(
+                            "program actor {name} has no live Blueprint composition consumer: {PATH_POLICY}"
+                        ),
+                    );
+                }
+            }
+        }
+        if entry.kind == Kind::Data {
+            if !entry
+                .verifiers
+                .iter()
+                .any(|name| available.contains(name.as_str()))
+            {
+                add(
+                    findings,
+                    "FILEMAP-DATA-VERIFIER",
+                    path,
+                    "data pattern names no existing loader/schema verifier",
+                );
+            }
+            for name in &entry.verifiers {
+                if !available.contains(name.as_str()) && !RULE.is_match(name) {
+                    add(
+                        findings,
+                        "FILEMAP-DATA-VERIFIER-DANGLING",
+                        path,
+                        format!(
+                            "verified_by names {name}, which is neither a known loader/schema verifier nor a rule id"
+                        ),
+                    );
+                }
+            }
+        }
+    }
+    Ok(())
+}
