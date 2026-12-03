@@ -221,9 +221,12 @@ fn whole_tree_preserves_registry_findings_and_rejects_unavailable_inputs() {
     assert!(outcome.stderr.is_empty());
 
     fs::write(meta.join("FILEMAP.toml"), ROOT).unwrap();
+    let init = std::process::Command::new("git")
+        .args(["init", "-q"])
+        .current_dir(root)
+        .status()
+        .unwrap();
+    assert!(init.success());
     fs::write(meta.join("tools-release.json"), "{}").unwrap();
-    refused(
-        run(root, &[]),
-        "requires authenticated tools-release members",
-    );
+    refused(run(root, &[]), "invalid SHA-256 in Meta/tools-release.json");
 }

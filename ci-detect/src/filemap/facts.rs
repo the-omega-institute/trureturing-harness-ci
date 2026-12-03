@@ -2,8 +2,6 @@ use super::{Result, ordinal};
 use serde::{Deserialize, Deserializer, de::DeserializeOwned};
 use std::{fs, io, path::Path, process::Command};
 
-const RELEASE_PIN: &str = "Meta/tools-release.json";
-
 #[derive(Clone, Copy, Deserialize, PartialEq, Eq)]
 #[serde(rename_all = "lowercase")]
 pub(super) enum FileKind {
@@ -107,17 +105,6 @@ pub(super) fn require_git_root() -> Result<()> {
         Ok(())
     } else {
         Err("filemap-conform must run at the candidate Git worktree root".into())
-    }
-}
-
-pub(super) fn require_unpinned() -> Result<()> {
-    match fs::metadata(RELEASE_PIN) {
-        Ok(metadata) if metadata.is_dir() => Ok(()), // File.Exists returns false for directories.
-        Ok(_) => Err(format!(
-            "{RELEASE_PIN} requires authenticated tools-release members and installed-file observations"
-        )),
-        Err(error) if error.kind() == io::ErrorKind::NotFound => Ok(()),
-        Err(error) => Err(format!("{RELEASE_PIN}: {error}")),
     }
 }
 

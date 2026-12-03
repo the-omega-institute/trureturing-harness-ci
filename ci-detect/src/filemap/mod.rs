@@ -330,10 +330,35 @@ fn load_registry() -> std::result::Result<Registry, RegistryError> {
 pub fn check_repository(mut output: impl std::io::Write) -> Result<u8> {
     let findings = match load_registry() {
         Ok(registry) => {
-            facts::require_unpinned()?;
             facts::require_git_root()?;
-            let worktree = facts::read_worktree()?;
-            conform::inspect(&registry, &worktree, &HashSet::new())?
+            let root = std::path::Path::new(".");
+            let release = release::ReleaseMembers::current(root)?;
+            let mut worktree = facts::read_worktree()?;
+            let mut release_paths = HashSet::new();
+            if let Some(release) = &release {
+                release.verify_installed(
+                    root,
+                    worktree
+                        .iter()
+                        .filter(|row| row.index_mode.is_some())
+                        .map(|row| row.path.as_str()),
+                    |_| false,
+                )?;
+                // The overlay may already be visible as untracked files when tools/ is not ignored.
+                worktree.retain(|row| !release.members().contains_key(&row.path));
+                for (path, member) in release.members() {
+                    release_paths.insert(path.as_str());
+                    worktree.push(facts::WorktreeRow {
+                        path: path.clone(),
+                        index_mode: None,
+                        kind: facts::FileKind::Regular,
+                        effective_mode: Some(member.effective_mode()),
+                        link_target: None,
+                    });
+                }
+                worktree.sort_unstable_by(|left, right| ordinal(&left.path, &right.path));
+            }
+            conform::inspect(&registry, &worktree, &release_paths)?
         }
         Err(RegistryError::Finding {
             code,

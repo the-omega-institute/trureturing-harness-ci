@@ -34,8 +34,12 @@ pub struct ReleaseMember {
 }
 
 impl ReleaseMember {
-    pub fn mode(&self) -> &'static str {
-        if self.executable { "100755" } else { "100644" }
+    pub(super) fn effective_mode(&self) -> super::facts::Mode {
+        if self.executable {
+            super::facts::Mode::Executable
+        } else {
+            super::facts::Mode::Plain
+        }
     }
 }
 
@@ -334,7 +338,10 @@ mod tests {
         cache(root, &bytes);
         let release = ReleaseMembers::current(root).unwrap().unwrap();
         assert_eq!(release.members().len(), 1);
-        assert_eq!(release.members()[regular.0].mode(), "100644");
+        assert_eq!(
+            release.members()[regular.0].effective_mode().name(),
+            "100644"
+        );
         let path = format!("build/tools-releases/{}.tar.gz", compressed_digest(&bytes));
         fs::write(
             root.join(path),
@@ -381,7 +388,7 @@ mod tests {
             &archive(&[(tool, EntryType::Regular, 0o700, b"original")]),
         );
         let release = ReleaseMembers::current(root).unwrap().unwrap();
-        assert_eq!(release.members()[tool].mode(), "100755");
+        assert_eq!(release.members()[tool].effective_mode().name(), "100755");
         assert_eq!(
             release
                 .verify_installed(root, [tool], |_| false)
