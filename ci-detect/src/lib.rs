@@ -7,9 +7,10 @@ use sha2::{Digest, Sha256};
 use std::collections::BTreeMap;
 use std::{
     error::Error,
+    ffi::OsString,
     fmt, fs, io,
     path::Path,
-    process::{Command, Stdio},
+    process::{Command, ExitStatus, Stdio},
 };
 
 pub type Result<T> = std::result::Result<T, Box<dyn Error>>;
@@ -20,7 +21,7 @@ struct Registry {
     #[serde(rename = "CI_UNITS")]
     rules: Vec<String>,
     #[serde(deserialize_with = "unit_names")]
-    units: BTreeMap<String, Box<RawValue>>,
+    units: UnitDefinitions,
     current: Box<RawValue>,
 }
 
@@ -51,12 +52,18 @@ fn object<'a, T: Deserialize<'a>>(text: &'a str) -> Result<T> {
     Ok(serde_json::from_str(text)?)
 }
 
+#[derive(Default)]
+struct UnitDefinitions {
+    by_name: BTreeMap<String, Box<RawValue>>,
+    order: Vec<String>,
+}
+
 fn unit_names<'de, D: de::Deserializer<'de>>(
     deserializer: D,
-) -> std::result::Result<BTreeMap<String, Box<RawValue>>, D::Error> {
+) -> std::result::Result<UnitDefinitions, D::Error> {
     struct Units;
     impl<'de> Visitor<'de> for Units {
-        type Value = BTreeMap<String, Box<RawValue>>;
+        type Value = UnitDefinitions;
 
         fn expecting(&self, f: &mut fmt::Formatter) -> fmt::Result {
             f.write_str("a map of unique unit names")
@@ -66,9 +73,10 @@ fn unit_names<'de, D: de::Deserializer<'de>>(
             self,
             mut map: M,
         ) -> std::result::Result<Self::Value, M::Error> {
-            let mut units = BTreeMap::new();
+            let mut units = UnitDefinitions::default();
             while let Some((key, value)) = map.next_entry::<String, Box<RawValue>>()? {
-                if units.insert(key, value).is_some() {
+                units.order.push(key.clone());
+                if units.by_name.insert(key, value).is_some() {
                     return Err(de::Error::custom("duplicate unit name"));
                 }
             }
@@ -110,12 +118,24 @@ fn scope(patterns: String, manifest: &Path) -> Result<bool> {
 
 pub struct ValidatedRegistry {
     pub units: BTreeMap<String, Box<RawValue>>,
+    pub unit_order: Vec<String>,
     pub judge_build_args: Vec<String>,
     pub revision: String,
     pub map_text: String,
     pub hits: BTreeMap<String, bool>,
     pub current_work: (bool, bool, bool),
 }
+
+#[derive(Debug)]
+pub struct RestoreSelectorFailed(pub ExitStatus);
+
+impl fmt::Display for RestoreSelectorFailed {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        f.write_str("could not select projects for dependency restoration")
+    }
+}
+
+impl Error for RestoreSelectorFailed {}
 
 impl ValidatedRegistry {
     fn unit(&self, name: &str) -> Result<Unit> {
@@ -131,7 +151,11 @@ impl ValidatedRegistry {
         Ok((unit.lean != "none", unit.dotnet))
     }
 
-    pub fn restore_projects(&self, name: &str) -> Result<Vec<String>> {
+    pub fn restore_projects(
+        &self,
+        name: &str,
+        child_env: &BTreeMap<&str, OsString>,
+    ) -> Result<Vec<String>> {
         let unit = self.unit(name)?;
         if !unit.dotnet {
             return Ok(Vec::new());
@@ -171,6 +195,7 @@ impl ValidatedRegistry {
             .collect();
         let mut command = Command::new("chrono-ci")
             .args(["sibling-files", ".csproj"])
+            .envs(child_env)
             .stdin(Stdio::piped())
             .stdout(Stdio::piped())
             .spawn()?;
@@ -179,10 +204,10 @@ impl ValidatedRegistry {
             &patterns,
         );
         let result = command.wait_with_output()?;
-        sent?;
         if !result.status.success() {
-            return Err("could not select projects for dependency restoration".into());
+            return Err(RestoreSelectorFailed(result.status).into());
         }
+        sent?;
         let projects: Vec<String> = serde_json::from_slice(&result.stdout)?;
         if projects.is_empty() {
             return Err("no projects selected for dependency restoration".into());
@@ -214,6 +239,16 @@ impl ValidatedRegistry {
 }
 
 pub fn read_registry(changed: Option<&Path>) -> Result<ValidatedRegistry> {
+    // Hosted callers can supply a shared path. Every selector reads our copy of it.
+    let mut manifest = tempfile::NamedTempFile::new()?;
+    if let Some(path) = changed {
+        io::copy(&mut fs::File::open(path)?, &mut manifest)?;
+    }
+    read_registry_snapshot(manifest.path())
+}
+
+/// The caller owns this manifest and keeps it stable until selection and checks finish.
+pub fn read_registry_snapshot(manifest: &Path) -> Result<ValidatedRegistry> {
     let raw = fs::read_to_string("Meta/ci-units.json")?;
     let revision = Sha256::digest(raw.as_bytes())
         .iter()
@@ -225,7 +260,7 @@ pub fn read_registry(changed: Option<&Path>) -> Result<ValidatedRegistry> {
     {
         return Err("invalid judge recipe".into());
     }
-    for (name, definition) in &contract.units {
+    for (name, definition) in &contract.units.by_name {
         let unit: Unit = object(definition.get())?;
         if !matches!(unit.lean.as_str(), "none" | "toolchain" | "build") {
             return Err(format!("invalid Lean preparation for {name}").into());
@@ -234,28 +269,28 @@ pub fn read_registry(changed: Option<&Path>) -> Result<ValidatedRegistry> {
             return Err(format!("set exactly one of project and command for {name}").into());
         }
     }
-    // Each selector reads the same snapshot even if the original manifest changes.
-    let mut manifest = tempfile::NamedTempFile::new()?;
-    if let Some(path) = changed {
-        io::copy(&mut fs::File::open(path)?, &mut manifest)?;
-    }
-    let (map_text, hits) = select(&contract.rules, manifest.path())?;
+    let (map_text, hits) = select(&contract.rules, manifest)?;
     let current_hit = *hits.get("current").ok_or("missing current unit")?;
     if !policy::unit_sections_agree(
-        contract.units.contains_key("current"),
+        contract.units.by_name.contains_key("current"),
         hits.len(),
-        contract.units.len(),
-        contract.units.keys().all(|name| hits.contains_key(name)),
+        contract.units.by_name.len(),
+        contract
+            .units
+            .by_name
+            .keys()
+            .all(|name| hits.contains_key(name)),
     ) {
         return Err("registered sections and executable units differ".into());
     }
     let (report, delta, source_delta) = policy::current_work(
         current_hit,
-        scope(current.report_paths, manifest.path())?,
-        scope(current.delta_paths, manifest.path())?,
+        scope(current.report_paths, manifest)?,
+        scope(current.delta_paths, manifest)?,
     );
     Ok(ValidatedRegistry {
-        units: contract.units,
+        units: contract.units.by_name,
+        unit_order: contract.units.order,
         judge_build_args: current.judge_build_args,
         revision,
         map_text,
