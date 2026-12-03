@@ -277,6 +277,12 @@ pub fn filemap_registry_roles(loaded: bool, loader: bool, checker: bool) -> (rol
     RegistryRoles { consumer: loaded && (loader || checker), data_verifier: loaded && loader }
 }
 
+pub fn filemap_ci_unit_verifier(validated: bool, same_registry: bool, contract_role: bool) -> (resolved: bool)
+    ensures resolved == (validated && same_registry && contract_role),
+{
+    validated && same_registry && contract_role
+}
+
 pub fn filemap_projection_role(emitter: bool, loaded_input: bool, consumer: bool, projection: bool, writer_or_verifier: bool) -> (resolved: bool)
     ensures resolved == (emitter && ((loaded_input && consumer) || (projection && writer_or_verifier))),
 {

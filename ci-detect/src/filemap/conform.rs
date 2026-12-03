@@ -117,6 +117,18 @@ impl<'a> Candidate<'a> {
         &self.matches[path]
     }
 
+    fn declares_ci_unit_registry(&self) -> bool {
+        let path = crate::CI_UNIT_REGISTRY;
+        let Some(row) = self.by_path.get(path) else {
+            return false;
+        };
+        row.kind == FileKind::Regular
+            && matches!(row.index_mode, Some(Mode::Plain | Mode::Executable))
+            && matches!(self.matches(path), [entry] if entry.pattern() == path
+                && entry.kind == Kind::Data && entry.plane == Plane::Judge && !entry.local()
+                && entry.verifies(super::actors::CI_UNIT_CONTRACT))
+    }
+
     /// Only declarations whose observed files were all read as registry documents.
     fn registry_input_patterns(&self) -> HashSet<&'a str> {
         self.registry
@@ -598,7 +610,17 @@ pub(super) fn inspect(
             &mut findings,
         )?;
     }
-    super::actors::inspect_verifiers(registry, &available, &registry_inputs, &mut findings);
+    // The native checker reads this exact file. A rejected contract supplies no verifier evidence.
+    let native_unit_registry = !available.contains(super::actors::CI_UNIT_CONTRACT)
+        && candidate.declares_ci_unit_registry()
+        && crate::read_registry(None).is_ok();
+    super::actors::inspect_verifiers(
+        registry,
+        &available,
+        &registry_inputs,
+        native_unit_registry,
+        &mut findings,
+    );
     generated_findings(&candidate, &generated, &mut findings);
     candidate.modes(&entries, &mut findings);
     candidate.directories(&mut findings, release_members);
@@ -651,6 +673,35 @@ mod tests {
             effective_mode: Some(Mode::Plain),
             link_target: None,
         }
+    }
+
+    #[test]
+    fn unit_contract_requires_the_registered_regular_judge_input() {
+        let path = crate::CI_UNIT_REGISTRY;
+        let mut registry = Registry {
+            entries: vec![data(path)],
+            residence_violations: 0,
+            evidence: Vec::new(),
+            documents: vec![ROOT.into()],
+        };
+        let declares = |registry: &Registry, rows: &[WorktreeRow]| {
+            Candidate::new(registry, rows, &Scope::WHOLE_TREE).declares_ci_unit_registry()
+        };
+        assert!(!declares(&registry, &[row(path)]));
+        registry.entries[0].verifiers = vec![super::super::actors::CI_UNIT_CONTRACT.into()];
+        assert!(declares(&registry, &[row(path)]));
+        assert!(!declares(&registry, &[]));
+        let mut untracked = row(path);
+        untracked.index_mode = None;
+        assert!(!declares(&registry, &[untracked]));
+        let mut indexed_link = row(path);
+        indexed_link.index_mode = Some(Mode::Symlink);
+        assert!(!declares(&registry, &[indexed_link]));
+        let mut symlink = row(path);
+        symlink.kind = FileKind::Symlink;
+        assert!(!declares(&registry, &[symlink]));
+        registry.entries.push(data("Meta/*.json"));
+        assert!(!declares(&registry, &[row(path)]));
     }
 
     #[test]

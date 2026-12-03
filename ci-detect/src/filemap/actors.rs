@@ -40,6 +40,8 @@ const DESCRIPTORS: &[&str] = &[
     "SL-022", "SL-023", "SL-025", "SL-026", "SL-028", "SL-030", "SL-031", "SL-032", "SL-034",
 ];
 
+pub(super) const CI_UNIT_CONTRACT: &str = "CiUnitContract";
+
 const DATA_VERIFIERS: &[(&str, &str)] = &[
     (
         "RegisteredCheckMaterials",
@@ -53,7 +55,7 @@ const DATA_VERIFIERS: &[(&str, &str)] = &[
         "BackfillInventoryLoader",
         "tools/StrataLint.Engine/Rules/Backfill/BackfillInventoryLoader.cs",
     ),
-    ("CiUnitContract", "tools/scripts/workflow/ci_contract.py"),
+    (CI_UNIT_CONTRACT, "tools/scripts/workflow/ci_contract.py"),
     (
         "FileMapLoader",
         "tools/StrataLint.Engine/RepositoryIo/FileMapManifest.cs",
@@ -273,6 +275,7 @@ pub(super) fn inspect_verifiers(
     manifest: &super::Registry,
     available: &HashSet<&str>,
     registry_inputs: &HashSet<&str>,
+    native_unit_registry: bool,
     findings: &mut Vec<Finding>,
 ) {
     for entry in manifest
@@ -282,7 +285,13 @@ pub(super) fn inspect_verifiers(
     {
         let path = entry.pattern();
         let resolves = |name: &str| {
-            available.contains(name) || registry_roles(registry_inputs, path, name).data_verifier
+            available.contains(name)
+                || registry_roles(registry_inputs, path, name).data_verifier
+                || crate::policy::filemap_ci_unit_verifier(
+                    native_unit_registry,
+                    path == crate::CI_UNIT_REGISTRY,
+                    name == CI_UNIT_CONTRACT,
+                )
         };
         if !entry.verifiers.iter().any(|name| resolves(name)) {
             add(
