@@ -83,7 +83,7 @@ pub fn local_report_action(selected: bool, source: &SourceStatus) -> (action: Lo
     else { LocalAction::Block }
 }
 
-// The second component is the last completed current stage or unit, including
+// The second component is the last completed check or unit, including
 // a failed preparation. Skips and blocks do not record an exit.
 pub fn record_local_exit(exits: (u8, u8), code: u8) -> (recorded: (u8, u8))
     ensures recorded.0 == (if exits.0 == 0 { code } else { exits.0 }), recorded.1 == code,

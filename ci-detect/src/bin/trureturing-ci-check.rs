@@ -4,15 +4,22 @@ use std::io::{self, Write};
 use std::os::unix::fs::PermissionsExt;
 use std::os::unix::process::ExitStatusExt;
 use std::path::{Path, PathBuf};
-use std::process::{Command, ExitCode, Stdio};
+use std::process::{Command, ExitCode, ExitStatus, Stdio};
 use std::{collections::BTreeMap, env};
 use trureturing_ci_detect::{
-    Result, ValidatedRegistry, policy, read_registry, read_registry_snapshot,
+    RestoreSelectorFailed, Result, ValidatedRegistry, policy, read_registry, read_registry_snapshot,
 };
 
 type ChildEnv = BTreeMap<&'static str, OsString>;
 const BUDGET: &str = "STRATALINT_CI_COMPUTE_BUDGET";
 const ACTIVE: &str = "STRATALINT_CI_COMPUTE_ACTIVE";
+const ALLOWANCE_ERROR: &str = "could not initialize the local CI allowance";
+
+fn shell_exit(status: ExitStatus) -> u8 {
+    status
+        .code()
+        .unwrap_or_else(|| 128 + status.signal().unwrap_or(0)) as u8
+}
 
 fn execute_with_env<S: AsRef<OsStr>>(
     check: &str,
@@ -54,9 +61,7 @@ fn execute_with_env<S: AsRef<OsStr>>(
     };
     let result = configured.and_then(|mut command| command.envs(child_env).status());
     let code = match result {
-        Ok(status) => status
-            .code()
-            .unwrap_or_else(|| 128 + status.signal().unwrap_or(0)) as u8,
+        Ok(status) => shell_exit(status),
         Err(error) => {
             eprintln!("CI_CHECK_ERROR {error}");
             2
@@ -195,7 +200,7 @@ fn prerequisite(
 }
 
 fn prepare_unit(registry: &ValidatedRegistry, name: &str, child_env: &ChildEnv) -> Result<u8> {
-    let projects = registry.restore_projects(name)?;
+    let projects = registry.restore_projects(name, child_env)?;
     for project in projects {
         let code = execute_with_env(
             &format!("restore:{project}"),
@@ -237,7 +242,7 @@ fn prepare_local_lean(child_env: &mut ChildEnv) -> Result<u8> {
 fn local_unit(
     registry: &ValidatedRegistry,
     name: &str,
-    gate_directory: Option<&Path>,
+    gate_manifest: Option<&Path>,
     child_env: &mut ChildEnv,
 ) -> Result<u8> {
     let (needs_lean, needs_dotnet) = registry.local_toolchains(name)?;
@@ -247,7 +252,16 @@ fn local_unit(
         0
     };
     let restore_exit = if lean_exit == 0 {
-        prepare_unit(registry, name, child_env)?
+        match prepare_unit(registry, name, child_env) {
+            Err(ref error)
+                if gate_manifest.is_some()
+                    && let Some(failed) = error.downcast_ref::<RestoreSelectorFailed>() =>
+            {
+                eprintln!("CI_CHECK_ERROR {failed} ({})", failed.0);
+                shell_exit(failed.0)
+            }
+            result => result?,
+        }
     } else {
         0
     };
@@ -257,14 +271,25 @@ fn local_unit(
         return Ok(failure);
     }
     let directory;
-    let budget = if let Some(gate) = gate_directory {
-        gate.join(format!("{name}-budget"))
+    let budget = if let Some(manifest) = gate_manifest {
+        manifest.with_file_name(format!("{name}-budget"))
     } else {
         directory = tempfile::Builder::new().prefix("ci-unit-").tempdir()?;
         directory.path().join("budget")
     };
-    initialize_budget(&budget, child_env)?;
+    if gate_manifest.is_some() {
+        let code = gate_budget_exit(&budget, child_env);
+        if code != 0 {
+            skipped(name, "blocked");
+            return Ok(code);
+        }
+    } else if !initialize_budget(&budget, child_env)?.success() {
+        return Err(ALLOWANCE_ERROR.into());
+    }
     let mut unit_env = child_env.clone();
+    if let Some(manifest) = gate_manifest {
+        unit_env.insert("CI_CHANGED_PATHS_FILE", manifest.as_os_str().to_owned());
+    }
     unit_env.insert(
         "CI_DOTNET_PREPARED",
         if needs_dotnet { "1" } else { "0" }.into(),
@@ -274,18 +299,28 @@ fn local_unit(
     execute_with_env(name, &command, true, false, &unit_env)
 }
 
-fn initialize_budget(budget: &Path, child_env: &ChildEnv) -> Result<()> {
-    let initialized = Command::new("chrono-ci")
+fn initialize_budget(budget: &Path, child_env: &ChildEnv) -> io::Result<ExitStatus> {
+    Command::new("chrono-ci")
         .args(["budget-seconds", "restore"])
         .arg(budget)
         .args(["21600", "7200"])
         .envs(child_env)
         .stdout(Stdio::null())
-        .status()?;
-    if !initialized.success() {
-        return Err("could not initialize the local CI allowance".into());
+        .status()
+}
+
+fn gate_budget_exit(budget: &Path, child_env: &ChildEnv) -> u8 {
+    match initialize_budget(budget, child_env) {
+        Ok(status) if status.success() => 0,
+        Ok(status) => {
+            eprintln!("CI_CHECK_ERROR {ALLOWANCE_ERROR} ({status})");
+            shell_exit(status)
+        }
+        Err(error) => {
+            eprintln!("CI_CHECK_ERROR {ALLOWANCE_ERROR}: {error}");
+            2
+        }
     }
-    Ok(())
 }
 
 #[derive(serde::Deserialize, serde::Serialize)]
@@ -307,10 +342,7 @@ fn write_lean_plan(changed: &Path, scope: &Path) -> Result<u8> {
     }
     let output = command.stderr(Stdio::inherit()).output()?;
     if !output.status.success() {
-        return Ok(output
-            .status
-            .code()
-            .unwrap_or_else(|| 128 + output.status.signal().unwrap_or(0)) as u8);
+        return Ok(shell_exit(output.status));
     }
     let mut plan: LeanPlan = serde_json::from_slice(&output.stdout)?;
     plan.fields
@@ -491,7 +523,9 @@ fn local_report(
     child_env: &mut ChildEnv,
 ) -> Result<u8> {
     let scope = workspace.join("current-lean-plan.json");
-    let planned = run_lean_plan(manifest, &scope, child_env)?;
+    let mut planner_env = child_env.clone();
+    planner_env.insert("CI_BASE", base.to_owned());
+    let planned = run_lean_plan(manifest, &scope, &planner_env)?;
     let preparation = if planned == 0 && lean_plan_builds(&scope)? {
         prepare_local_lean(child_env)?
     } else {
@@ -528,8 +562,6 @@ fn run_local_gate(
     use policy::{LocalAction, SourceStatus};
     let base_os = OsStr::new(base);
     let mut child_env = ChildEnv::from([
-        ("CI_BASE", base.into()),
-        ("CI_CHANGED_PATHS_FILE", manifest.as_os_str().to_owned()),
         ("TMPDIR", workspace.as_os_str().to_owned()),
         ("PYTHONDONTWRITEBYTECODE", "1".into()),
         (ACTIVE, "0".into()),
@@ -560,32 +592,34 @@ fn run_local_gate(
     let mut source = SourceStatus::NotApplicable;
     if registry.hits["current"] {
         let budget = workspace.join("current-budget");
-        initialize_budget(&budget, &child_env)?;
-        let mut current_env = child_env.clone();
-        current_env.insert(BUDGET, budget.into_os_string());
-        let (status, prerequisite_exit) = prerequisite(registry, Some(base_os), &current_env)?;
-        source = status;
-        let report_exit = match policy::local_report_action(report, &source) {
-            LocalAction::Run => {
-                local_report(manifest, base_os, workspace, delta, &mut current_env)?
-            }
-            LocalAction::Block => {
-                skipped("pr-lean", "blocked");
-                0
-            }
-            LocalAction::Skip => {
-                if !source.allows_continuation() {
+        let initialized = gate_budget_exit(&budget, &child_env);
+        if initialized == 0 {
+            let mut current_env = child_env.clone();
+            current_env.insert(BUDGET, budget.into_os_string());
+            let (status, prerequisite_exit) = prerequisite(registry, Some(base_os), &current_env)?;
+            source = status;
+            exits = policy::record_local_exit(exits, prerequisite_exit);
+            match policy::local_report_action(report, &source) {
+                LocalAction::Run => {
+                    let code = local_report(manifest, base_os, workspace, delta, &mut current_env)?;
+                    exits = policy::record_local_exit(exits, code);
+                }
+                LocalAction::Block => skipped("pr-lean", "blocked"),
+                LocalAction::Skip if !source.allows_continuation() => {
                     skipped("pr-lean", "not-applicable");
                 }
-                0
+                LocalAction::Skip => {}
             }
-        };
-        let code = policy::first_failure(prerequisite_exit, report_exit);
-        stage_result("current", code);
-        exits = policy::record_local_exit(exits, code);
-        if let Some(path) = current_env.remove("PATH") {
-            child_env.insert("PATH", path);
+            if let Some(path) = current_env.remove("PATH") {
+                child_env.insert("PATH", path);
+            }
+        } else {
+            skipped("source", "blocked");
+            skipped("pr-lean", if report { "blocked" } else { "not-applicable" });
+            source = policy::prerequisite_status(true, initialized);
+            exits = policy::record_local_exit(exits, initialized);
         }
+        stage_result("current", exits.0);
     }
 
     for name in &registry.unit_order {
@@ -593,7 +627,7 @@ fn run_local_gate(
             LocalAction::Skip => skipped(name, "not-applicable"),
             LocalAction::Block => skipped(name, "blocked"),
             LocalAction::Run => {
-                let code = local_unit(registry, name, Some(workspace), &mut child_env)?;
+                let code = local_unit(registry, name, Some(manifest), &mut child_env)?;
                 exits = policy::record_local_exit(exits, code);
             }
         }

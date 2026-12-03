@@ -7,9 +7,10 @@ use sha2::{Digest, Sha256};
 use std::collections::BTreeMap;
 use std::{
     error::Error,
+    ffi::OsString,
     fmt, fs, io,
     path::Path,
-    process::{Command, Stdio},
+    process::{Command, ExitStatus, Stdio},
 };
 
 pub type Result<T> = std::result::Result<T, Box<dyn Error>>;
@@ -125,6 +126,17 @@ pub struct ValidatedRegistry {
     pub current_work: (bool, bool, bool),
 }
 
+#[derive(Debug)]
+pub struct RestoreSelectorFailed(pub ExitStatus);
+
+impl fmt::Display for RestoreSelectorFailed {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        f.write_str("could not select projects for dependency restoration")
+    }
+}
+
+impl Error for RestoreSelectorFailed {}
+
 impl ValidatedRegistry {
     fn unit(&self, name: &str) -> Result<Unit> {
         let raw = self
@@ -139,7 +151,11 @@ impl ValidatedRegistry {
         Ok((unit.lean != "none", unit.dotnet))
     }
 
-    pub fn restore_projects(&self, name: &str) -> Result<Vec<String>> {
+    pub fn restore_projects(
+        &self,
+        name: &str,
+        child_env: &BTreeMap<&str, OsString>,
+    ) -> Result<Vec<String>> {
         let unit = self.unit(name)?;
         if !unit.dotnet {
             return Ok(Vec::new());
@@ -179,6 +195,7 @@ impl ValidatedRegistry {
             .collect();
         let mut command = Command::new("chrono-ci")
             .args(["sibling-files", ".csproj"])
+            .envs(child_env)
             .stdin(Stdio::piped())
             .stdout(Stdio::piped())
             .spawn()?;
@@ -187,10 +204,10 @@ impl ValidatedRegistry {
             &patterns,
         );
         let result = command.wait_with_output()?;
-        sent?;
         if !result.status.success() {
-            return Err("could not select projects for dependency restoration".into());
+            return Err(RestoreSelectorFailed(result.status).into());
         }
+        sent?;
         let projects: Vec<String> = serde_json::from_slice(&result.stdout)?;
         if projects.is_empty() {
             return Err("no projects selected for dependency restoration".into());
