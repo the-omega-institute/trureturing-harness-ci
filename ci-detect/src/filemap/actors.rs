@@ -222,7 +222,7 @@ pub(super) fn inspect(
                     .map(|name| ("verified_by", name.as_str())),
             );
         for (field, name) in fields {
-            if !crate::policy::filemap_actor_resolves(
+            let fallback = crate::policy::filemap_actor_resolves(
                 WORDS.contains(&name),
                 declared.contains(name)
                     || field == "consumed_by"
@@ -241,17 +241,18 @@ pub(super) fn inspect(
                         &entry.row.runtime_disposition,
                         name,
                         field,
-                    )
-                    || crate::policy::filemap_scribe_fetch_role(
-                        scribe_fetch_binding,
-                        path,
-                        entry.kind == Kind::Generated,
-                        &entry.row.runtime_disposition,
-                        name,
-                        field,
                     ),
                 entry.kind == Kind::Data && DESCRIPTORS.contains(&name),
                 entry.kind == Kind::Ledger && field == "verified_by" && RULE.is_match(name),
+            );
+            if !crate::policy::filemap_scribe_fetch_role(
+                scribe_fetch_binding,
+                path,
+                entry.kind == Kind::Generated,
+                &entry.row.runtime_disposition,
+                name,
+                field,
+                fallback,
             ) {
                 add(
                     findings,
