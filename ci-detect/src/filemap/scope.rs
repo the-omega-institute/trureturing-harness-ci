@@ -199,7 +199,7 @@ fn json_error(text: &str, path: &str, error: &serde_json::Error) -> String {
             "Duplicate property '{name}' encountered during deserialization of type '{SCOPE_TYPE}'."
         );
     }
-    let path = if matches!(path, "." | "?") {
+    let mut path = if matches!(path, "." | "?") {
         "$".into()
     } else {
         format!("$.{path}")
@@ -229,6 +229,61 @@ fn json_error(text: &str, path: &str, error: &serde_json::Error) -> String {
         .get(position..)
         .and_then(|tail| tail.chars().next())
         .unwrap_or_default();
+    let source = text.as_bytes();
+    if message == "expected ident" {
+        let start = source[..position]
+            .iter()
+            .rposition(|byte| !byte.is_ascii_alphabetic())
+            .map_or(0, |i| i + 1);
+        if let Some(literal) = match source.get(start) {
+            Some(b't') => Some("true"),
+            Some(b'f') => Some("false"),
+            Some(b'n') => Some("null"),
+            _ => None,
+        } {
+            let detail = format!(
+                "'{}' is an invalid JSON literal. Expected the literal '{literal}'.",
+                &text[start..]
+            );
+            return at(&detail, &path, text, position);
+        }
+    }
+    if path.ends_with(']')
+        && matches!(
+            message,
+            "unexpected end of hex escape" | "lone leading surrogate in hex escape"
+        )
+    {
+        // The reference reader reports a string conversion at its closing quote.
+        let mut escaped = false;
+        for (index, &byte) in source.iter().enumerate().skip(position) {
+            if !escaped && byte == b'"' {
+                return conversion("System.String", &path, text, index + 1);
+            }
+            escaped = !escaped && byte == b'\\';
+        }
+    }
+    if message == "trailing comma" && token == ']' {
+        // Scope arrays contain strings or null. Quoted punctuation is data.
+        static TOKENS: std::sync::LazyLock<regex::Regex> =
+            std::sync::LazyLock::new(|| regex::Regex::new(r#""(?:[^"\\]|\\.)*"|[\[\],]"#).unwrap());
+        let mut count = None;
+        for token in TOKENS.find_iter(&text[..position]) {
+            match token.as_str() {
+                "[" => count = Some(0),
+                "]" => count = None,
+                "," => {
+                    if let Some(n) = &mut count {
+                        *n += 1;
+                    }
+                }
+                _ => {}
+            }
+        }
+        if let Some(count) = count {
+            path.push_str(&format!("[{count}]"));
+        }
+    }
     let message = match message {
         "EOF while parsing a value" if text.trim_matches([' ', '\t', '\r', '\n']).is_empty() => {
             "The input does not contain any JSON tokens. Expected the input to start with a valid JSON token, when isFinalBlock is true.".into()
@@ -254,6 +309,27 @@ fn json_error(text: &str, path: &str, error: &serde_json::Error) -> String {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn malformed_values_report_the_original_field_and_byte_position() {
+        let cases = [
+            (
+                r#"{"paths":tru}"#,
+                "'tru}' is an invalid JSON literal. Expected the literal 'true'. Path: $.paths | LineNumber: 0 | BytePositionInLine: 12.",
+            ),
+            (
+                r#"{"paths":["A",],"actors":false}"#,
+                "The JSON array contains a trailing comma at the end which is not supported in this mode. Change the reader options. Path: $.paths[1] | LineNumber: 0 | BytePositionInLine: 14.",
+            ),
+            (
+                r#"{"paths":["\ud800"],"actors":false}"#,
+                "The JSON value could not be converted to System.String. Path: $.paths[0] | LineNumber: 0 | BytePositionInLine: 18.",
+            ),
+        ];
+        for (text, expected) in cases {
+            assert_eq!(Scope::parse(text).err().as_deref(), Some(expected));
+        }
+    }
 
     #[test]
     fn selection_distinguishes_explicit_paths_from_generated_inventory() {
