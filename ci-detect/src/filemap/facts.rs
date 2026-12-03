@@ -138,11 +138,6 @@ fn validate_worktree(worktree: &[WorktreeRow]) -> Result<()> {
 }
 
 pub(super) fn read_generated() -> Result<Vec<GeneratedRow>> {
-    // The current Scribe launcher enters the Git root, but its C# command can
-    // still search ancestor directories if these candidate markers are missing.
-    if !Path::new("global.json").is_file() || !Path::new("Blueprint").is_dir() {
-        return Err("trureturing-scribe filemap --generated-artifacts requires the candidate's global.json and Blueprint/ to keep repository discovery at the candidate root".into());
-    }
     let mut generated: Vec<GeneratedRow> =
         read("trureturing-scribe", &["filemap", "--generated-artifacts"])?;
     generated.sort_by(|left, right| ordinal(&left.path, &right.path));
