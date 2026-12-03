@@ -117,7 +117,7 @@ impl<'a> Candidate<'a> {
         &self.matches[path]
     }
 
-    fn registered_judge_data(&self, path: &str) -> Option<&Entry> {
+    pub(super) fn registered_judge_data(&self, path: &str) -> Option<&Entry> {
         let row = self.by_path.get(path)?;
         if row.kind != FileKind::Regular
             || !matches!(row.index_mode, Some(Mode::Plain | Mode::Executable))
@@ -600,7 +600,7 @@ pub(super) fn inspect(
     let candidate = Candidate::new(registry, worktree, scope);
     candidate.validate_links()?;
     let entries: Vec<_> = candidate.selected_entries().collect();
-    let dependencies = super::dependencies::inspect(&candidate)?;
+    let (dependencies, engineering) = super::dependencies::inspect(&candidate)?;
     let scribe_bindings = facts::selected_scribe_bindings()?;
     let report_binding = facts::selected_scribe_report_binding()?;
     let scribe = super::actors::ScribeRoles {
@@ -617,6 +617,7 @@ pub(super) fn inspect(
     let domains = super::paths::read_domains()?;
     let registry_inputs = super::actors::RegistryInputs {
         filemap: candidate.registry_input_patterns(),
+        engineering,
         domains: domains.is_ok()
             && candidate
                 .registered_judge_data(super::paths::DOMAIN_PATH)
