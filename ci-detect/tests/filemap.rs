@@ -199,3 +199,31 @@ fn checks_file_identity_and_registered_symlink_coverage() {
     symlink("other", &meta).unwrap();
     refused(query(root), "symlink ancestor");
 }
+
+#[test]
+fn whole_tree_preserves_registry_findings_and_rejects_unavailable_inputs() {
+    let directory = tempfile::tempdir().unwrap();
+    let root = directory.path();
+    let meta = root.join("Meta");
+    fs::create_dir(&meta).unwrap();
+    fs::write(meta.join("FILEMAP.docs.toml"), INCLUDE).unwrap();
+    fs::write(
+        meta.join("FILEMAP.toml"),
+        ROOT.replace("admission_plane = \"judge\", ", ""),
+    )
+    .unwrap();
+    let outcome = run(root, &[]);
+    assert_eq!(outcome.status.code(), Some(1));
+    assert_eq!(
+        outcome.stdout,
+        b"FILEMAP-ADMISSION-PLANE-MISSING A: Invalid FILEMAP at Meta/FILEMAP.toml:files[0]: FILEMAP-ADMISSION-PLANE-MISSING: admission_plane is required.\n"
+    );
+    assert!(outcome.stderr.is_empty());
+
+    fs::write(meta.join("FILEMAP.toml"), ROOT).unwrap();
+    fs::write(meta.join("tools-release.json"), "{}").unwrap();
+    refused(
+        run(root, &[]),
+        "requires authenticated tools-release members",
+    );
+}

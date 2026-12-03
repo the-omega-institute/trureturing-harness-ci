@@ -61,11 +61,6 @@ pub(super) struct GeneratedRow {
     pub artifact_id: String,
 }
 
-pub(super) struct Facts {
-    pub worktree: Vec<WorktreeRow>,
-    pub generated: Vec<GeneratedRow>,
-}
-
 pub(super) fn repo_path(path: &str) -> bool {
     !path.contains(['\\', '\0']) && path.split('/').all(|part| !matches!(part, "" | "." | ".."))
 }
@@ -87,25 +82,32 @@ fn read<T: DeserializeOwned>(command: &str, args: &[&str]) -> Result<T> {
 }
 
 fn ordered_paths<'a>(label: &str, paths: impl IntoIterator<Item = &'a str>) -> Result<()> {
-    let mut paths = paths.into_iter();
-    let Some(mut previous) = paths.next() else {
-        return Err(format!("{label} inventory is empty"));
-    };
-    for path in std::iter::once(previous).chain(paths.by_ref()).enumerate() {
-        let (index, path) = path;
+    let mut previous = None;
+    for path in paths {
         if !repo_path(path) {
             return Err(format!(
                 "{label} inventory contains an invalid repository path: {path}"
             ));
         }
-        if index > 0 && !ordinal(previous, path).is_lt() {
+        if previous.is_some_and(|previous| !ordinal(previous, path).is_lt()) {
             return Err(format!(
                 "{label} inventory paths must be unique and ordinally sorted: {path}"
             ));
         }
-        previous = path;
+        previous = Some(path);
     }
-    Ok(())
+    previous
+        .map(|_| ())
+        .ok_or_else(|| format!("{label} inventory is empty"))
+}
+
+pub(super) fn require_git_root() -> Result<()> {
+    let marker = Path::new(".git");
+    if marker.is_dir() || marker.is_file() {
+        Ok(())
+    } else {
+        Err("filemap-conform must run at the candidate Git worktree root".into())
+    }
 }
 
 pub(super) fn require_unpinned() -> Result<()> {
@@ -119,45 +121,53 @@ pub(super) fn require_unpinned() -> Result<()> {
     }
 }
 
-impl Facts {
-    pub fn read() -> Result<Self> {
-        let worktree: Vec<WorktreeRow> = read("chrono-ci", &["worktree-inventory"])?;
-        ordered_paths("worktree", worktree.iter().map(|row| row.path.as_str()))?;
-        for row in &worktree {
-            let valid = match row.kind {
-                FileKind::Regular => {
-                    matches!(row.effective_mode, Some(Mode::Plain | Mode::Executable))
-                        && row.link_target.is_none()
-                }
-                FileKind::Symlink => {
-                    row.effective_mode == Some(Mode::Symlink) && row.link_target.is_some()
-                }
-                FileKind::Absent => row.effective_mode.is_none() && row.link_target.is_none(),
-            };
-            if !valid {
-                return Err(format!(
-                    "inconsistent worktree inventory facts for {}",
-                    row.path
-                ));
-            }
-        }
+pub(super) fn read_worktree() -> Result<Vec<WorktreeRow>> {
+    let worktree: Vec<WorktreeRow> = read("chrono-ci", &["worktree-inventory"])?;
+    validate_worktree(&worktree)?;
+    Ok(worktree)
+}
 
-        let mut generated: Vec<GeneratedRow> =
-            read("trureturing-scribe", &["filemap", "--generated-artifacts"])?;
-        generated.sort_by(|left, right| ordinal(&left.path, &right.path));
-        ordered_paths(
-            "generated artifact",
-            generated.iter().map(|row| row.path.as_str()),
-        )?;
-        for row in &generated {
-            super::canonical_name(&row.producer, &row.path)?;
-            super::canonical_name(&row.artifact_id, &row.path)?;
+fn validate_worktree(worktree: &[WorktreeRow]) -> Result<()> {
+    ordered_paths("worktree", worktree.iter().map(|row| row.path.as_str()))?;
+    for row in worktree {
+        let valid = match row.kind {
+            FileKind::Regular => {
+                matches!(row.effective_mode, Some(Mode::Plain | Mode::Executable))
+                    && row.link_target.is_none()
+            }
+            FileKind::Symlink => {
+                row.effective_mode == Some(Mode::Symlink) && row.link_target.is_some()
+            }
+            FileKind::Absent => row.effective_mode.is_none() && row.link_target.is_none(),
+        };
+        if !valid {
+            return Err(format!(
+                "inconsistent worktree inventory facts for {}",
+                row.path
+            ));
         }
-        Ok(Self {
-            worktree,
-            generated,
-        })
     }
+    Ok(())
+}
+
+pub(super) fn read_generated() -> Result<Vec<GeneratedRow>> {
+    // The current Scribe launcher enters the Git root, but its C# command can
+    // still search ancestor directories if these candidate markers are missing.
+    if !Path::new("global.json").is_file() || !Path::new("Blueprint").is_dir() {
+        return Err("trureturing-scribe filemap --generated-artifacts requires the candidate's global.json and Blueprint/ to keep repository discovery at the candidate root".into());
+    }
+    let mut generated: Vec<GeneratedRow> =
+        read("trureturing-scribe", &["filemap", "--generated-artifacts"])?;
+    generated.sort_by(|left, right| ordinal(&left.path, &right.path));
+    ordered_paths(
+        "generated artifact",
+        generated.iter().map(|row| row.path.as_str()),
+    )?;
+    for row in &generated {
+        super::canonical_name(&row.producer, &row.path)?;
+        super::canonical_name(&row.artifact_id, &row.path)?;
+    }
+    Ok(generated)
 }
 
 pub(super) fn read_bytes(path: &str) -> Result<Vec<u8>> {
@@ -210,4 +220,34 @@ fn utf32(bytes: &[u8], decode: fn([u8; 4]) -> u32) -> String {
         })
         .chain((bytes.len() % 4 != 0).then_some(char::REPLACEMENT_CHARACTER))
         .collect()
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn worktree_requires_explicit_fields_and_consistent_observations() {
+        let payload = r#"[{"path":"file","index_mode":"100644","kind":"absent","effective_mode":null,"link_target":null}]"#;
+        let parsed: Vec<WorktreeRow> = serde_json::from_str(payload).unwrap();
+        assert!(validate_worktree(&parsed).is_ok());
+        assert!(
+            serde_json::from_str::<Vec<WorktreeRow>>(
+                &payload.replace(r#","link_target":null"#, "")
+            )
+            .is_err()
+        );
+        let inconsistent: Vec<WorktreeRow> =
+            serde_json::from_str(&payload.replace(r#""absent""#, r#""regular""#)).unwrap();
+        assert!(validate_worktree(&inconsistent).is_err());
+        assert!(validate_worktree(&[]).is_err());
+    }
+
+    #[test]
+    fn worktree_paths_use_utf16_ordinal_order() {
+        assert!(ordered_paths("worktree", ["😀", "\u{e000}"]).is_ok());
+        assert!(ordered_paths("worktree", ["\u{e000}", "😀"]).is_err());
+        assert!(ordered_paths("worktree", ["Same", "Same"]).is_err());
+        assert!(ordered_paths("worktree", ["a/../b"]).is_err());
+    }
 }
