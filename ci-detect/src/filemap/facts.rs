@@ -387,6 +387,35 @@ pub(super) fn selected_scribe_fetch_binding() -> Result<bool> {
     Ok(true)
 }
 
+#[derive(Deserialize)]
+#[serde(rename_all = "PascalCase", deny_unknown_fields)]
+struct ScribeSdkBinding {
+    scribe_sdk_admission: String,
+    scribe_sdk_batch: String,
+}
+
+pub(super) fn selected_scribe_sdk_binding() -> Result<bool> {
+    if !std::env::var_os("TRURETURING_FILEMAP_SCRIBE_SDK_BINDING").is_some_and(|value| value == "1")
+    {
+        return Ok(false);
+    }
+    let raw: Box<serde_json::value::RawValue> =
+        read("trureturing-scribe", &["filemap", "--sdk-actor-binding"])?;
+    if !raw.get().starts_with('{') {
+        return Err("Scribe SDK actor binding must be a JSON object".into());
+    }
+    let binding: ScribeSdkBinding = serde_json::from_str(raw.get())
+        .map_err(|error| format!("invalid Scribe SDK actor binding: {error}"))?;
+    if binding.scribe_sdk_admission != "StrataLint.Scribe.ScribeSdkAdmission"
+        || binding.scribe_sdk_batch != "StrataLint.Scribe.ScribeSdkBatch"
+    {
+        return Err(
+            "Scribe SDK binding must identify the admission and batch implementations".into(),
+        );
+    }
+    Ok(true)
+}
+
 pub(super) fn read_generated() -> Result<Vec<GeneratedRow>> {
     let mut generated: Vec<GeneratedRow> =
         read("trureturing-scribe", &["filemap", "--generated-artifacts"])?;

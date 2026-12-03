@@ -589,8 +589,12 @@ pub(super) fn inspect(
     let entries: Vec<_> = candidate.selected_entries().collect();
     let dependencies = super::dependencies::inspect(&candidate)?;
     let scribe_bindings = facts::selected_scribe_bindings()?;
-    let scribe_release_binding = facts::selected_scribe_release_binding()?;
-    let scribe_fetch_binding = facts::selected_scribe_fetch_binding()?;
+    let scribe = super::actors::ScribeRoles {
+        emitter_and_compiler: scribe_bindings,
+        release: facts::selected_scribe_release_binding()?,
+        fetch: facts::selected_scribe_fetch_binding()?,
+        sdk: facts::selected_scribe_sdk_binding()?,
+    };
     let mut available = super::actors::available_verifiers(registry);
     if scribe_bindings {
         available.extend(["ScribeEmitter", "ScribeCompiler"]);
@@ -606,9 +610,7 @@ pub(super) fn inspect(
     if scope.actors {
         super::actors::inspect(
             &candidate,
-            scribe_bindings,
-            scribe_release_binding,
-            scribe_fetch_binding,
+            scribe,
             &generated,
             &registry_inputs,
             &mut findings,
@@ -704,9 +706,12 @@ mod tests {
             let mut findings = Vec::new();
             super::super::actors::inspect(
                 &candidate,
-                false,
-                false,
-                binding,
+                super::super::actors::ScribeRoles {
+                    emitter_and_compiler: false,
+                    release: false,
+                    fetch: binding,
+                    sdk: false,
+                },
                 &[],
                 &HashSet::new(),
                 &mut findings,
