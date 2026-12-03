@@ -65,8 +65,19 @@ pub(super) fn observe() -> Result<Observation> {
     {
         return Ok(Observation::Unselected);
     }
-    let output = Command::new(TOOL)
-        .args(["archive-paths", "--repository", "."])
+    let repository = std::env::current_dir().map_err(|error| error.to_string())?;
+    let output = Command::new("mise")
+        .args([
+            "-C",
+            "Meta/filemap-producer",
+            "exec",
+            "http:trureturing-dependency-cache",
+            "--",
+            TOOL,
+            "archive-paths",
+            "--repository",
+        ])
+        .arg(repository)
         .output()
         .map_err(|error| format!("{TOOL} archive-paths: {error}"))?;
     if output.status.code() == Some(2) && output.stdout.is_empty() {
