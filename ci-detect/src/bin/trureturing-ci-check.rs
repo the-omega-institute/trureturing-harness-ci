@@ -360,15 +360,10 @@ fn pr_lean(scope: Option<&Path>) -> Result<u8> {
     execute("pr-lean", &argv, true, delta)
 }
 
-fn producer_write_set(requested: &str) -> Result<u8> {
-    #[derive(serde::Deserialize)]
-    #[serde(deny_unknown_fields)]
-    struct Entry {
-        produced_by: String,
-        runtime_disposition: String,
-        pattern: String,
-    }
-    let rows: Vec<Entry> = serde_json::from_reader(io::stdin().lock())?;
+fn producer_write_set(
+    requested: &str,
+    rows: Vec<trureturing_ci_detect::filemap::ProducerEntry>,
+) -> Result<u8> {
     let mut patterns: Vec<_> = rows
         .into_iter()
         .filter(|row| {
@@ -398,7 +393,25 @@ fn producer_write_set(requested: &str) -> Result<u8> {
 
 fn run() -> Result<u8> {
     let args: Vec<_> = env::args_os().skip(1).collect();
-    let usage = "usage: trureturing-ci-check current prepare|build-judge|prerequisite|check-delta or current lean-plan|pr-lean --scope-file FILE or unit NAME [--prepare] or local-unit NAME or filemap-producer-write-set PRODUCER";
+    if args.first().is_some_and(|arg| arg == "filemap-conform") {
+        if let [_, flag, producer] = args.as_slice()
+            && flag == "--producer-write-set"
+            && let Some(name) = producer.to_str().filter(|s| !s.trim().is_empty())
+        {
+            return match trureturing_ci_detect::filemap::repository_entries() {
+                Ok(rows) => producer_write_set(name, rows),
+                Err(error) => {
+                    eprintln!("INFRASTRUCTURE_FAILURE filemap-conform: {error}");
+                    Ok(2)
+                }
+            };
+        }
+        eprintln!(
+            "USAGE: StrataLint filemap-conform [--producer-write-set PRODUCER | --scope PATH]"
+        );
+        return Ok(2);
+    }
+    let usage = "usage: trureturing-ci-check current prepare|build-judge|prerequisite|check-delta or current lean-plan|pr-lean --scope-file FILE or unit NAME [--prepare] or local-unit NAME or filemap-producer-write-set PRODUCER or filemap-conform --producer-write-set PRODUCER";
     if let [command, phase, flag, file] = args.as_slice()
         && command == "current"
         && flag == "--scope-file"
@@ -428,7 +441,8 @@ fn run() -> Result<u8> {
         return Err(usage.into());
     };
     if command == "filemap-producer-write-set" {
-        return producer_write_set(name.to_str().ok_or("invalid producer name")?);
+        let rows = serde_json::from_reader(io::stdin().lock())?;
+        return producer_write_set(name.to_str().ok_or("invalid producer name")?, rows);
     }
     if command == "local-unit" {
         return local_unit(name.to_str().ok_or("invalid unit name")?);
