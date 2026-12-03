@@ -5,6 +5,19 @@ use verus_builtin_macros::verus;
 use vstd::prelude::*;
 
 verus! {
+pub enum OmegaActivation { Skip, Headers, Run }
+
+pub fn omega_activation(hit: bool, non_module_hit: bool) -> (route: OmegaActivation)
+    ensures
+        (route is Run) == non_module_hit,
+        (route is Headers) == (hit && !non_module_hit),
+        (route is Skip) == (!hit && !non_module_hit),
+{
+    if non_module_hit { OmegaActivation::Run }
+    else if hit { OmegaActivation::Headers }
+    else { OmegaActivation::Skip }
+}
+
 pub enum CheckOutcome { Success, Timeout, Cancelled, Failure }
 
 pub fn check_outcome(code: u8) -> (outcome: CheckOutcome)

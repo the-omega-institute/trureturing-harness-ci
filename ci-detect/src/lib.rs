@@ -114,6 +114,7 @@ pub struct ValidatedRegistry {
     pub revision: String,
     pub map_text: String,
     pub hits: BTreeMap<String, bool>,
+    rules: Vec<String>,
     pub current_work: (bool, bool, bool),
 }
 
@@ -256,10 +257,40 @@ pub fn read_registry(changed: Option<&Path>) -> Result<ValidatedRegistry> {
     );
     Ok(ValidatedRegistry {
         units: contract.units,
+        rules: contract.rules,
         judge_build_args: current.judge_build_args,
         revision,
         map_text,
         hits,
         current_work: (report, delta, source_delta),
     })
+}
+
+/// Classify the effective host change via the same registration used by the detect job.
+/// The host compares the workflow and its dependencies on the two actual revisions.
+pub fn omega_activation(paths: &[u8], unchanged_workflow: bool) -> Result<policy::OmegaActivation> {
+    use io::Write;
+    let mut effective = tempfile::NamedTempFile::new()?;
+    let mut other = tempfile::NamedTempFile::new()?;
+    for record in paths.split_inclusive(|&byte| byte == 0) {
+        if unchanged_workflow && record == b".github/workflows/ci-current.yml\0" {
+            continue;
+        }
+        effective.write_all(record)?;
+        let module = record == b"Trureturing.lean\0"
+            || ((record.starts_with(b"D5/") || record.starts_with(b"Reg/"))
+                && record.ends_with(b".lean\0"));
+        if !module {
+            other.write_all(record)?;
+        }
+    }
+    let registry = read_registry(Some(effective.path()))?;
+    let name = "omega-consumer";
+    let full_hit = *registry
+        .hits
+        .get(name)
+        .ok_or("missing omega-consumer unit")?;
+    let (_, other_hits) = select(&registry.rules, other.path())?;
+    let other_hit = *other_hits.get(name).ok_or("missing omega-consumer unit")?;
+    Ok(policy::omega_activation(full_hit, other_hit))
 }
