@@ -582,3 +582,76 @@ fn failed_local_toolchain_blocks_dependency_preparation_and_unit() {
     assert!(stdout.contains("\"status\":\"blocked\""));
     assert!(!stdout.contains("restore:"));
 }
+
+#[test]
+fn omega_activation_uses_the_checked_registry_and_host_workflow_result() {
+    let tmp = tempfile::tempdir().unwrap();
+    let root = tmp.path();
+    fs::create_dir(root.join("Meta")).unwrap();
+    let mut contract = registry();
+    contract["CI_UNITS"] = json!([
+        "[current]",
+        "*",
+        "[omega-consumer]",
+        "D5/*.lean",
+        "Reg/*.lean",
+        "Trureturing.lean",
+        "lean-toolchain",
+        ".github/workflows/ci-current.yml",
+        "!D5/excluded.lean",
+        "[a]",
+        "a/*"
+    ]);
+    let units = contract["units"].as_object_mut().unwrap();
+    let unit = units.remove("z").unwrap();
+    units.insert("omega-consumer".into(), unit);
+    let contract_path = root.join("Meta/ci-units.json");
+    fs::write(&contract_path, contract.to_string()).unwrap();
+    let classify = |changes: &[u8], workflow_unchanged: bool| {
+        let input = root.join("changed");
+        fs::write(&input, changes).unwrap();
+        let mut command = Command::new(env!("CARGO_BIN_EXE_trureturing-ci-detect"));
+        command.arg("--omega-activation");
+        if workflow_unchanged {
+            command.arg("--unchanged-workflow");
+        }
+        let out = command
+            .current_dir(root)
+            .stdin(fs::File::open(input).unwrap())
+            .output()
+            .unwrap();
+        (
+            out.status.code().unwrap(),
+            String::from_utf8(out.stdout).unwrap(),
+        )
+    };
+    for (input, unchanged, expected) in [
+        (b"".as_slice(), false, "skip"),
+        (b"D5/excluded.lean\0README.md\0", false, "skip"),
+        (
+            b"D5/Dir/A.lean\0Reg/B.lean\0Trureturing.lean\0",
+            false,
+            "headers",
+        ),
+        (b"lean-toolchain\0Reg/B.lean\0", false, "run"),
+        (b".github/workflows/ci-current.yml\0", false, "run"),
+        (b".github/workflows/ci-current.yml\0", true, "skip"),
+        (
+            b"D5/A.lean\0.github/workflows/ci-current.yml\0",
+            true,
+            "headers",
+        ),
+    ] {
+        assert_eq!(classify(input, unchanged), (0, format!("{expected}\n")));
+    }
+    for invalid in [
+        b"D5/A.lean".as_slice(),
+        b"D5/../A.lean\0",
+        b"D5/\xff.lean\0",
+        b".github/workflows/ci-current.yml\0\0",
+    ] {
+        assert_eq!(classify(invalid, true), (2, String::new()));
+    }
+    fs::write(contract_path, registry().to_string()).unwrap();
+    assert_eq!(classify(b"README.md\0", false), (2, String::new()));
+}

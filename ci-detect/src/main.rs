@@ -1,7 +1,7 @@
 use std::env;
 use std::fmt::Write as _;
 use std::fs::OpenOptions;
-use std::io::{self, Write};
+use std::io::{self, Read, Write};
 use std::path::Path;
 use std::process::{Command, ExitCode};
 use trureturing_ci_detect::{Result, ValidatedRegistry, policy, read_registry};
@@ -63,6 +63,32 @@ fn write_judge_recipe(arguments: &[String]) -> Result<()> {
 
 fn run() -> Result<()> {
     let args: Vec<_> = env::args_os().skip(1).collect();
+    if args
+        .first()
+        .is_some_and(|flag| flag == "--omega-activation")
+    {
+        let unchanged_workflow = match &args[1..] {
+            [] => false,
+            [flag] if flag == "--unchanged-workflow" => true,
+            _ => {
+                return Err(
+                    "usage: --omega-activation [--unchanged-workflow] < CHANGED_PATHS".into(),
+                );
+            }
+        };
+        let mut paths = Vec::new();
+        io::stdin().lock().read_to_end(&mut paths)?;
+        let route = trureturing_ci_detect::omega_activation(&paths, unchanged_workflow)?;
+        println!(
+            "{}",
+            match route {
+                policy::OmegaActivation::Run => "run",
+                policy::OmegaActivation::Headers => "headers",
+                policy::OmegaActivation::Skip => "skip",
+            }
+        );
+        return Ok(());
+    }
     let operation = match args.as_slice() {
         [path] => Operation::Select(Path::new(path)),
         [flag, name] if flag == "--describe" => {
