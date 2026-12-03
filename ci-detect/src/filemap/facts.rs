@@ -153,22 +153,24 @@ pub(super) fn read_generated() -> Result<Vec<GeneratedRow>> {
 }
 
 pub(super) fn read_bytes(path: &str) -> Result<Vec<u8>> {
-    fs::read(path).map_err(|error| {
-        let absolute = std::path::absolute(path).unwrap_or_else(|_| Path::new(path).to_owned());
-        match error.kind() {
-            io::ErrorKind::NotFound if !absolute.parent().is_some_and(Path::is_dir) => {
-                format!(
-                    "Could not find a part of the path '{}'.",
-                    absolute.display()
-                )
-            }
-            io::ErrorKind::NotFound => format!("Could not find file '{}'.", absolute.display()),
-            io::ErrorKind::PermissionDenied | io::ErrorKind::IsADirectory => {
-                format!("Access to the path '{}' is denied.", absolute.display())
-            }
-            _ => format!("{}: {error}", absolute.display()),
+    fs::read(path).map_err(|error| read_error(Path::new(path), error))
+}
+
+pub(super) fn read_error(path: &Path, error: io::Error) -> String {
+    let absolute = std::path::absolute(path).unwrap_or_else(|_| path.to_owned());
+    match error.kind() {
+        io::ErrorKind::NotFound if !absolute.parent().is_some_and(Path::is_dir) => {
+            format!(
+                "Could not find a part of the path '{}'.",
+                absolute.display()
+            )
         }
-    })
+        io::ErrorKind::NotFound => format!("Could not find file '{}'.", absolute.display()),
+        io::ErrorKind::PermissionDenied | io::ErrorKind::IsADirectory => {
+            format!("Access to the path '{}' is denied.", absolute.display())
+        }
+        _ => format!("{}: {error}", absolute.display()),
+    }
 }
 
 // File.ReadAllText detects Unicode BOMs and replaces malformed code units.

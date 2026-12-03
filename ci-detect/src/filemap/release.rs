@@ -47,8 +47,8 @@ impl ReleaseMembers {
     /// Open the current pin and its local archive. A checkout without a pin
     /// uses its ordinary Git inventory, including any historical tracked tools.
     pub fn current(root: &Path) -> Result<Option<Self>> {
-        let root = open_root(root)?;
-        let Some(pin) = read_input(&root, PIN)? else {
+        let descriptor = open_root(root)?;
+        let Some(pin) = read_input(&descriptor, PIN)? else {
             return Ok(None);
         };
         // The historical judge consumes only sha256. Other pin fields belong
@@ -61,8 +61,9 @@ impl ReleaseMembers {
             .filter(|value| tools_release_digest(value.as_bytes()))
             .ok_or_else(|| format!("invalid SHA-256 in {PIN}"))?;
         let path = format!("build/tools-releases/{digest}.tar.gz");
-        let compressed = read_input(&root, &path)?
-            .ok_or_else(|| format!("tools release archive missing: {path}"))?;
+        let compressed = read_input(&descriptor, &path)?.ok_or_else(|| {
+            super::facts::read_error(&root.join(&path), std::io::ErrorKind::NotFound.into())
+        })?;
         // Decode the same bytes that were authenticated, without reopening the path.
         if compressed_digest(&compressed) != digest {
             return Err(format!("tools release digest mismatch: {path}"));
@@ -325,7 +326,7 @@ mod tests {
             ReleaseMembers::current(root)
                 .err()
                 .unwrap()
-                .contains("archive missing")
+                .contains("Could not find")
         );
     }
 

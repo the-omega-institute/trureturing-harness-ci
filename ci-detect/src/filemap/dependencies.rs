@@ -4,7 +4,8 @@ use super::{
     entry::{Kind, Pattern},
     facts::{read_text, repo_path},
 };
-use regex::{Regex, RegexSet};
+use aho_corasick::AhoCorasick;
+use regex::Regex;
 use serde::Deserialize;
 use serde_json::Value;
 use std::{collections::HashSet, sync::LazyLock};
@@ -31,9 +32,8 @@ pub(super) fn inspect(candidate: &Candidate) -> Result<Vec<Finding>> {
         .map(|row| row.path.as_str())
         .filter(|path| matches!(candidate.matches(path), [entry] if entry.kind == Kind::Generated))
         .collect();
-    // Worktree rows are already ordinal. RegexSet finds every literal, including
-    // overlapping paths. Fall back to direct matching if the aggregate exceeds its limit.
-    let search = RegexSet::new(generated.iter().map(|path| regex::escape(path))).ok();
+    // Preserve overlapping literal matches and the ordinal producer order.
+    let search = AhoCorasick::new(&generated).map_err(|error| error.to_string())?;
     let mut findings = Vec::new();
     for row in &candidate.present {
         let path = row.path.as_str();
@@ -58,19 +58,15 @@ pub(super) fn inspect(candidate: &Candidate) -> Result<Vec<Finding>> {
             } else {
                 vec![text.as_str()]
             };
-            let mut matched = vec![false; generated.len()];
-            for string in strings {
-                if let Some(search) = &search {
-                    for index in search.matches(string) {
-                        matched[index] = true;
-                    }
-                } else {
-                    for (index, artifact) in generated.iter().enumerate() {
-                        matched[index] |= string.contains(artifact);
-                    }
-                }
-            }
-            for (artifact, _) in generated.iter().zip(matched).filter(|(_, found)| *found) {
+            let mut matched: Vec<_> = strings
+                .into_iter()
+                .flat_map(|string| search.find_overlapping_iter(string))
+                .map(|found| found.pattern().as_usize())
+                .collect();
+            matched.sort_unstable();
+            matched.dedup();
+            for index in matched {
+                let artifact = generated[index];
                 add(
                     &mut findings,
                     "FILEMAP-DATA-GENERATED-DEPENDENCY",
