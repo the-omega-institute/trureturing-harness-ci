@@ -82,10 +82,13 @@ pub(super) fn observe() -> Result<Observation> {
         .map_err(|error| format!("{TOOL} archive-paths: {error}"))?;
     if output.status.code() == Some(2) && output.stdout.is_empty() {
         let stderr = String::from_utf8_lossy(&output.stderr);
-        if let Some(reason) = stderr.trim_end().strip_prefix("CI_INPUT_FAILED ") {
-            if !reason.is_empty() && !reason.starts_with("usage: ") {
-                return Ok(Observation::Rejected(reason.into()));
-            }
+        if let Some(reason) = stderr
+            .lines()
+            .find_map(|line| line.strip_prefix("CI_INPUT_FAILED "))
+            && !reason.is_empty()
+            && !reason.starts_with("usage: ")
+        {
+            return Ok(Observation::Rejected(reason.into()));
         }
     }
     facts::decode_output(TOOL, &output, |bytes| {
