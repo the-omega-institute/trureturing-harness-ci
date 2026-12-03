@@ -1,4 +1,5 @@
 mod actors;
+mod archive_paths;
 mod conform;
 mod dependencies;
 mod entry;

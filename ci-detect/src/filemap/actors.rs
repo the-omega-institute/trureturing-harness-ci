@@ -90,7 +90,7 @@ const DATA_VERIFIERS: &[(&str, &str)] = &[
         ".github/scripts/verify-omegamath-release.py",
     ),
     (
-        "NativeArchivePaths",
+        super::archive_paths::VERIFIER,
         "tools/scripts/worktree/lean_actions.py",
     ),
     (
@@ -315,6 +315,7 @@ pub(super) fn inspect_verifiers(
     available: &HashSet<&str>,
     registry_inputs: &HashSet<&str>,
     native_unit_registry: bool,
+    native_archive: bool,
     scribe_report: bool,
     findings: &mut Vec<Finding>,
 ) {
@@ -328,7 +329,12 @@ pub(super) fn inspect_verifiers(
             available.contains(name)
                 || scribe_report_role(scribe_report, entry, name, "verified_by")
                 || registry_roles(registry_inputs, path, name).data_verifier
-                || crate::policy::filemap_ci_unit_verifier(
+                || crate::policy::filemap_registered_verifier(
+                    native_archive,
+                    path == super::archive_paths::MANIFEST,
+                    name == super::archive_paths::VERIFIER,
+                )
+                || crate::policy::filemap_registered_verifier(
                     native_unit_registry,
                     path == crate::CI_UNIT_REGISTRY,
                     name == CI_UNIT_CONTRACT,

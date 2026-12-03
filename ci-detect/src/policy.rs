@@ -295,7 +295,7 @@ pub fn filemap_scribe_report_role(
             || (same_bytes(name.as_bytes(), "StatementProjectionReconciliation".as_bytes()) && same_bytes(field.as_bytes(), "consumed_by".as_bytes())))
 }
 
-pub fn filemap_ci_unit_verifier(validated: bool, same_registry: bool, contract_role: bool) -> (resolved: bool)
+pub fn filemap_registered_verifier(validated: bool, same_registry: bool, contract_role: bool) -> (resolved: bool)
     ensures resolved == (validated && same_registry && contract_role),
 {
     validated && same_registry && contract_role
