@@ -117,15 +117,29 @@ impl<'a> Candidate<'a> {
         &self.matches[path]
     }
 
+    fn registered_judge_data(&self, path: &str) -> Option<&Entry> {
+        let row = self.by_path.get(path)?;
+        if row.kind != FileKind::Regular
+            || !matches!(row.index_mode, Some(Mode::Plain | Mode::Executable))
+        {
+            return None;
+        }
+        match self.matches(path) {
+            [entry]
+                if entry.pattern() == path
+                    && entry.kind == Kind::Data
+                    && entry.plane == Plane::Judge
+                    && !entry.local() =>
+            {
+                Some(entry)
+            }
+            _ => None,
+        }
+    }
+
     fn declares_verifier(&self, path: &str, verifier: &str) -> bool {
-        let Some(row) = self.by_path.get(path) else {
-            return false;
-        };
-        row.kind == FileKind::Regular
-            && matches!(row.index_mode, Some(Mode::Plain | Mode::Executable))
-            && matches!(self.matches(path), [entry] if entry.pattern() == path
-                && entry.kind == Kind::Data && entry.plane == Plane::Judge && !entry.local()
-                && entry.verifies(verifier))
+        self.registered_judge_data(path)
+            .is_some_and(|entry| entry.verifies(verifier))
     }
 
     /// Only declarations whose observed files were all read as registry documents.
@@ -600,8 +614,14 @@ pub(super) fn inspect(
     if scribe_bindings {
         available.extend(["ScribeEmitter", "ScribeCompiler"]);
     }
-    let registry_inputs = candidate.registry_input_patterns();
     let domains = super::paths::read_domains()?;
+    let registry_inputs = super::actors::RegistryInputs {
+        filemap: candidate.registry_input_patterns(),
+        domains: domains.is_ok()
+            && candidate
+                .registered_judge_data(super::paths::DOMAIN_PATH)
+                .is_some(),
+    };
 
     let mut findings = Vec::new();
     candidate.coverage(&mut findings);
@@ -732,7 +752,7 @@ mod tests {
                     report: false,
                 },
                 &[],
-                &HashSet::new(),
+                &super::super::actors::RegistryInputs::default(),
                 &mut findings,
             )
             .unwrap();

@@ -20,7 +20,7 @@ impl EventReceiver for Events {
     }
 }
 
-const DOMAIN_PATH: &str = "Meta/domains.yaml";
+pub(super) const DOMAIN_PATH: &str = "Meta/domains.yaml";
 pub(super) type Domains = HashMap<String, String>;
 
 enum YamlNode {

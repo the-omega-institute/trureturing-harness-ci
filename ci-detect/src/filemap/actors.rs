@@ -40,6 +40,7 @@ const DESCRIPTORS: &[&str] = &[
     "SL-022", "SL-023", "SL-025", "SL-026", "SL-028", "SL-030", "SL-031", "SL-032", "SL-034",
 ];
 
+const DOMAINS_LOADER: &str = "DomainsLoader";
 pub(super) const CI_UNIT_CONTRACT: &str = "CiUnitContract";
 
 const DATA_VERIFIERS: &[(&str, &str)] = &[
@@ -98,7 +99,7 @@ const DATA_VERIFIERS: &[(&str, &str)] = &[
         "tools/StrataLint.Scribe/Problems/ProblemCandidateCatalog.cs",
     ),
     (
-        "DomainsLoader",
+        DOMAINS_LOADER,
         "tools/StrataLint.Configuration/DomainsLoader.cs",
     ),
     (
@@ -142,16 +143,27 @@ pub(super) fn available_verifiers(manifest: &super::Registry) -> HashSet<&'stati
     }).collect()
 }
 
-fn registry_roles(
-    inputs: &HashSet<&str>,
-    pattern: &str,
-    name: &str,
-) -> crate::policy::RegistryRoles {
-    crate::policy::filemap_registry_roles(
-        inputs.contains(pattern),
-        name == "FileMapLoader",
-        name == "FileMapPolicy",
-    )
+#[derive(Default)]
+pub(super) struct RegistryInputs<'a> {
+    pub filemap: HashSet<&'a str>,
+    pub domains: bool,
+}
+
+impl RegistryInputs<'_> {
+    fn roles(&self, pattern: &str, name: &str) -> crate::policy::RegistryRoles {
+        if pattern == super::paths::DOMAIN_PATH {
+            return crate::policy::filemap_registry_roles(
+                self.domains,
+                name == DOMAINS_LOADER,
+                false,
+            );
+        }
+        crate::policy::filemap_registry_roles(
+            self.filemap.contains(pattern),
+            name == "FileMapLoader",
+            name == "FileMapPolicy",
+        )
+    }
 }
 
 const FILEMAP_PROJECTION: &str = "Generated/FILEMAP.md";
@@ -201,7 +213,7 @@ pub(super) fn inspect(
     candidate: &Candidate,
     scribe: ScribeRoles,
     generated: &[super::facts::GeneratedRow],
-    registry_inputs: &HashSet<&str>,
+    registry_inputs: &RegistryInputs<'_>,
     findings: &mut Vec<Finding>,
 ) -> Result<()> {
     let manifest = candidate.registry;
@@ -244,11 +256,10 @@ pub(super) fn inspect(
                 WORDS.contains(&name),
                 declared.contains(name)
                     || scribe_report_role(scribe.report, entry, name, field)
-                    || field == "consumed_by"
-                        && registry_roles(registry_inputs, path, name).consumer
+                    || field == "consumed_by" && registry_inputs.roles(path, name).consumer
                     || crate::policy::filemap_projection_role(
                         scribe_projection && name == FILEMAP_EMITTER,
-                        registry_inputs.contains(path),
+                        registry_inputs.filemap.contains(path),
                         field == "consumed_by",
                         path == FILEMAP_PROJECTION,
                         matches!(field, "produced_by" | "verified_by"),
@@ -313,7 +324,7 @@ pub(super) fn inspect(
 pub(super) fn inspect_verifiers(
     manifest: &super::Registry,
     available: &HashSet<&str>,
-    registry_inputs: &HashSet<&str>,
+    registry_inputs: &RegistryInputs<'_>,
     native_unit_registry: bool,
     native_archive: bool,
     scribe_report: bool,
@@ -328,7 +339,7 @@ pub(super) fn inspect_verifiers(
         let resolves = |name: &str| {
             available.contains(name)
                 || scribe_report_role(scribe_report, entry, name, "verified_by")
-                || registry_roles(registry_inputs, path, name).data_verifier
+                || registry_inputs.roles(path, name).data_verifier
                 || crate::policy::filemap_registered_verifier(
                     native_archive,
                     path == super::archive_paths::MANIFEST,
@@ -367,6 +378,25 @@ pub(super) fn inspect_verifiers(
 mod tests {
     use super::*;
     use crate::filemap::{Registry, entry, facts::GeneratedRow};
+
+    #[test]
+    fn domain_roles_require_the_observed_input_and_its_exact_loader() {
+        let path = super::super::paths::DOMAIN_PATH;
+        for (loaded, pattern, name, expected) in [
+            (true, path, DOMAINS_LOADER, true),
+            (false, path, DOMAINS_LOADER, false),
+            (true, path, "FileMapLoader", false),
+            (true, path, "Trureturing.DomainsLoader", false),
+            (true, "Meta/*.yaml", DOMAINS_LOADER, false),
+        ] {
+            let inputs = RegistryInputs {
+                domains: loaded,
+                ..Default::default()
+            };
+            let roles = inputs.roles(pattern, name);
+            assert_eq!((roles.consumer, roles.data_verifier), (expected, expected));
+        }
+    }
 
     #[test]
     fn projection_needs_a_unique_literal_declaration_and_matching_scribe_identity() {
