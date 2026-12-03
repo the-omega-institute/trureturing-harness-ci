@@ -95,6 +95,100 @@ pub fn unit_sections_agree(current_is_executable: bool, sections: usize, units: 
     !current_is_executable && sections > 0 && sections - 1 == units && all_present
 }
 
+fn byte_prefix(value: &[u8], prefix: &[u8]) -> (matched: bool)
+    ensures matched == (prefix.len() <= value.len()
+        && forall|j: int| 0 <= j < prefix.len() ==> #[trigger] value@[j] == prefix@[j]),
+{
+    if value.len() < prefix.len() { return false; }
+    let mut index = 0;
+    while index < prefix.len()
+        invariant index <= prefix.len() <= value.len(),
+            forall|j: int| 0 <= j < index ==> #[trigger] value@[j] == prefix@[j],
+        decreases prefix.len() - index,
+    {
+        if value[index] != prefix[index] { return false; }
+        index += 1;
+    }
+    true
+}
+
+pub fn filemap_actor_name(bytes: &[u8]) -> (valid: bool)
+    ensures valid == (bytes@.len() > 0 && forall|i: int| 0 <= i < bytes@.len() ==>
+        (65 <= #[trigger] bytes@[i] <= 90 || 97 <= bytes@[i] <= 122 ||
+         (i > 0 && (48 <= bytes@[i] <= 57 || bytes@[i] == 45 || bytes@[i] == 46)))),
+{
+    if bytes.is_empty() { return false; }
+    let mut i = 0;
+    while i < bytes.len()
+        invariant i <= bytes.len(), forall|j: int| 0 <= j < i ==>
+            (65 <= #[trigger] bytes@[j] <= 90 || 97 <= bytes@[j] <= 122 ||
+             (j > 0 && (48 <= bytes@[j] <= 57 || bytes@[j] == 45 || bytes@[j] == 46))),
+        decreases bytes.len() - i,
+    {
+        let byte = bytes[i];
+        let letter = (65 <= byte && byte <= 90) || (97 <= byte && byte <= 122);
+        let suffix = (48 <= byte && byte <= 57) || byte == 45 || byte == 46;
+        if !letter && !(i > 0 && suffix) { return false; }
+        i += 1;
+    }
+    true
+}
+
+pub fn tools_release_digest(bytes: &[u8]) -> (valid: bool)
+    ensures valid == (bytes@.len() == 64 && forall|i: int| 0 <= i < bytes@.len() ==>
+        (48 <= #[trigger] bytes@[i] <= 57 || 97 <= bytes@[i] <= 102)),
+{
+    if bytes.len() != 64 { return false; }
+    let mut i = 0;
+    while i < bytes.len()
+        invariant i <= bytes.len(), bytes.len() == 64, forall|j: int| 0 <= j < i ==>
+            (48 <= #[trigger] bytes@[j] <= 57 || 97 <= bytes@[j] <= 102),
+        decreases bytes.len() - i,
+    {
+        let byte = bytes[i];
+        if !(48 <= byte && byte <= 57 || 97 <= byte && byte <= 102) { return false; }
+        i += 1;
+    }
+    true
+}
+
+pub fn tools_archive_executable(mode: u32) -> (executable: bool)
+    ensures executable == (mode & 0o100u32 != 0),
+{
+    mode & 0o100 != 0
+}
+
+pub fn tools_install_executable(mode: u32) -> (executable: bool)
+    ensures executable == (mode & 0o111u32 != 0),
+{
+    mode & 0o111 != 0
+}
+
+pub fn canonical_manifest_lines(bytes: &[u8]) -> (valid: bool)
+    ensures valid == (bytes@.len() > 0 && bytes@[bytes@.len() - 1] == 10
+        && forall|i: int| 0 <= i < bytes@.len() ==> bytes@[i] != 13),
+{
+    if bytes.is_empty() || bytes[bytes.len() - 1] != 10 { return false; }
+    let mut i = 0;
+    while i < bytes.len()
+        invariant i <= bytes.len(), forall|j: int| 0 <= j < i ==> bytes@[j] != 13,
+        decreases bytes.len() - i,
+    {
+        if bytes[i] == 13 { return false; }
+        i += 1;
+    }
+    true
+}
+
+pub fn selected_producer(owner: &[u8], requested: &[u8], disposition: &[u8], committed: &[u8]) -> (selected: bool)
+    ensures selected == (owner@ == requested@ && committed.len() <= disposition.len()
+        && forall|j: int| 0 <= j < committed.len() ==> #[trigger] disposition@[j] == committed@[j]),
+{
+    let same = owner.len() == requested.len() && byte_prefix(owner, requested);
+    proof { if same { assert(owner@ =~= requested@); } }
+    same && byte_prefix(disposition, committed)
+}
+
 pub fn builds_lean(targets: usize, programs: usize) -> (builds: bool)
     ensures builds == (targets > 0 || programs > 0),
 {
@@ -111,5 +205,85 @@ pub fn current_work(current: bool, report_scope: bool, delta_scope: bool) -> (pl
     let report = current && report_scope;
     let source_delta = current && delta_scope;
     (report, report && source_delta, source_delta)
+}
+}
+
+verus! {
+pub fn filemap_scope_valid(has_paths: bool, actors: bool) -> (valid: bool)
+    ensures valid <==> has_paths || actors
+{
+    has_paths || actors
+}
+
+pub fn filemap_scope_inventory(has_paths: bool, inventory: bool) -> (whole_tree: bool)
+    ensures whole_tree <==> !has_paths || inventory
+{
+    !has_paths || inventory
+}
+
+pub fn filemap_scope_generated(whole_tree: bool, selected: bool, related: bool) -> (inspect: bool)
+    ensures
+        whole_tree ==> inspect,
+        !whole_tree ==> (inspect <==> selected || related),
+{
+    whole_tree || selected || related
+}
+
+pub fn filemap_population(local: bool, report: bool, reg: bool, populated: bool) -> (finding: bool)
+    ensures finding == (!local && !report && !reg && !populated),
+{
+    !local && !report && !reg && !populated
+}
+
+pub fn filemap_mode_finding(present: bool, equal: bool) -> (finding: bool)
+    ensures finding == (!present || !equal),
+{
+    !present || !equal
+}
+
+pub fn filemap_run_local_tracked(local: bool, indexed: bool) -> (finding: bool)
+    ensures finding == (local && indexed),
+{
+    local && indexed
+}
+
+pub fn filemap_stale_generated(present: bool, local: bool, clean_join: bool) -> (finding: bool)
+    ensures finding == !(present || (local && clean_join)),
+{
+    !(present || (local && clean_join))
+}
+
+pub fn filemap_data_residence(tools: bool, tests: bool, data: bool, marked: bool, released: bool) -> (finding: bool)
+    ensures finding == (tools && data && !(tests || marked || released)),
+{
+    tools && !tests && data && !marked && !released
+}
+
+pub fn filemap_actor_resolves(word: bool, declared: bool, descriptor: bool, ledger_rule: bool) -> (resolved: bool)
+    ensures resolved == (word || declared || descriptor || ledger_rule),
+{
+    word || declared || descriptor || ledger_rule
+}
+
+pub fn filemap_data_dependency(data: bool, policy: bool, machine: bool) -> (inspect: bool)
+    ensures inspect == (data && !policy && machine),
+{
+    data && !policy && machine
+}
+}
+
+verus! {
+pub fn filemap_exact_entry(root: bool, charter: bool, exact: bool) -> (finding: bool)
+    ensures finding == ((root || charter) && !exact),
+{
+    (root || charter) && !exact
+}
+
+pub fn filemap_strict_source(lean_path: bool, truth: bool, content: bool, lean_consumer: bool, lean_verifier: bool, committed: bool) -> (accepted: bool)
+    ensures
+        accepted == (lean_path && truth && content && lean_consumer && lean_verifier && committed),
+        accepted ==> lean_path && lean_verifier,
+{
+    lean_path && truth && content && lean_consumer && lean_verifier && committed
 }
 }
