@@ -656,18 +656,17 @@ mod tests {
         let resource = "Generated/scribe-resources/**";
         let fetch = "trureturing-scribe-fetch";
         let handler = "ScribeResourceCommands";
-        let all = &["produced_by", "consumed_by", "verified_by"][..];
-        for (binding, producer, consumer, verifier, expected) in [
-            (true, fetch, handler, handler, &[][..]),
-            (false, fetch, handler, handler, all),
-            (true, handler, handler, handler, &["produced_by"][..]),
+        for (binding, producer, consumer, verifiers, expected) in [
+            (true, fetch, handler, &[handler, fetch][..], &[][..]),
             (
-                true,
+                false,
                 fetch,
-                fetch,
-                fetch,
-                &["consumed_by", "verified_by"][..],
+                handler,
+                &[handler, fetch][..],
+                &["produced_by", "consumed_by", "verified_by", "verified_by"][..],
             ),
+            (true, handler, handler, &[handler][..], &["produced_by"][..]),
+            (true, fetch, fetch, &[fetch][..], &["consumed_by"][..]),
         ] {
             let mut consumers = [consumer, "reader"];
             consumers.sort();
@@ -678,7 +677,7 @@ mod tests {
                 admission_plane = "content"
                 produced_by = "{producer}"
                 consumed_by = {consumers:?}
-                verified_by = ["{verifier}"]
+                verified_by = {verifiers:?}
                 artifact_id = "none"
                 runtime_disposition = "run-local"
                 "#

@@ -48,6 +48,6 @@ Set `TRURETURING_FILEMAP_SCRIBE_FETCH_BINDING=1` in the host's FILEMAP mise mani
 
 For the checksum-pinned `0.1.0-alpha.2` archive from `e2f65420`, the checker identifies the unsupported query from the manifest and uses `mise where` to locate the installed source. It checks fixed SHA-256 digests for the launcher, Rust fetch implementation, and C# entry point, dispatcher, project and handler. A missing install or mismatched source exits 2. Every other pin uses the CLI query.
 
-The exact generated, run-local rule `Generated/scribe-resources/**` may pair `trureturing-scribe-fetch` in `produced_by` with `ScribeResourceCommands` in `verified_by`. The validated binding resolves the executable only as producer and the handler only as consumer or verifier. The host's Scribe generated-inventory provider must also accept that authored pair.
+The generated resource entry names the fetch command as its producer and includes it among its verifiers because it checks the requested manifest digest. The C# pack handler consumes and verifies the ZIP. Verus restricts these role bindings to the generated, run-local resource cache directory.
 
 The registry reader supplies the `FileMapLoader` consumer and data-verifier roles for the root FILEMAP and its registered fragments. Conformance supplies the `FileMapPolicy` consumer on the same inputs. A declaration must match at least one observed regular file, and every match must be uniquely registered and loaded from the root include list or the root itself. These roles are scoped to registry data and their respective fields.

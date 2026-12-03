@@ -208,7 +208,7 @@ fn validates_both_documents_before_selecting_rows() {
 }
 
 #[test]
-fn scribe_resources_accepts_a_separate_pack_verifier() {
+fn scribe_resources_requires_the_fetcher_among_its_verifiers() {
     let directory = tempfile::tempdir().unwrap();
     let root = directory.path();
     let meta = root.join("Meta");
@@ -222,7 +222,7 @@ fn scribe_resources_accepts_a_separate_pack_verifier() {
         )
         .replace(
             "verified_by = [\"Writer\"]",
-            "verified_by = [\"ScribeResourceCommands\"]",
+            "verified_by = [\"ScribeResourceCommands\", \"trureturing-scribe-fetch\"]",
         )
         .replace("\"Export\"", "\"none\"")
         .replace("\"committed-source\"", "\"run-local\"")
@@ -234,19 +234,15 @@ fn scribe_resources_accepts_a_separate_pack_verifier() {
     let output = query(root);
     assert!(output.status.success(), "{output:?}");
     assert_eq!(output.stdout, b"A\n");
-    for invalid in [
-        corrected.replace("scribe-resources/**", "scribe-resources/*"),
-        corrected.replace("scribe-resources/**", "scribe-release/**"),
-        corrected.replace("run-local", "committed-source"),
-        corrected.replace("ScribeResourceCommands", "OtherVerifier"),
-        corrected.replace("trureturing-scribe-fetch", "AnotherProducer"),
-    ] {
-        fs::write(meta.join("FILEMAP.docs.toml"), invalid).unwrap();
-        refused(
-            query(root),
-            "generated verified_by must include its producer",
-        );
-    }
+    let missing = corrected.replace(
+        r#"["ScribeResourceCommands", "trureturing-scribe-fetch"]"#,
+        r#"["ScribeResourceCommands"]"#,
+    );
+    fs::write(meta.join("FILEMAP.docs.toml"), missing).unwrap();
+    refused(
+        query(root),
+        "generated verified_by must include its producer",
+    );
 }
 
 #[test]

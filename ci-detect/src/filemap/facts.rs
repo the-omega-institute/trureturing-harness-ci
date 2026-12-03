@@ -355,7 +355,7 @@ pub(super) fn selected_scribe_fetch_binding() -> Result<bool> {
             if legacy_scribe_fetch_pin(&manifest)? {
                 read_output(
                     "mise",
-                    &["-C", SCRIBE_FETCH_COMPONENT, "where", SCRIBE_FETCH_TOOL],
+                    &["-C", SCRIBE_FETCH_COMPONENT, "exec", SCRIBE_FETCH_TOOL, "--", "mise", "where", "http:trureturing-scribe-fetch@0.1.0-alpha.2"],
                     verify_legacy_scribe_fetch,
                 )
                 .map_err(|error| format!("Scribe fetch actor query unsupported by the e2f65420 archive and legacy source verification failed: {error}"))?;

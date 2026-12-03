@@ -53,7 +53,7 @@
       "behavior": "The host can opt into FILEMAP role evidence from its registered resource fetch component.",
       "acceptance": [
         "Require the exact producer and compiled pack verifier from the fetch query and report command failures and invalid bindings as infrastructure errors.",
-        "Allow the separate producer and verifier in the exact run-local resource rule. Resolve each actor only in its authored columns and scope.",
+        "Bind the digest verifier and the pack verifier in the exact run-local resource rule. Resolve each actor only in its authored columns and scope.",
         "Recognize the fixed e2f65420 archive before querying and check its installed fetch and pack verifier source binding by exact digests."
       ],
       "requires": ["harness-ci/filemap-inspection-scope"],
