@@ -80,7 +80,7 @@ fn read_output<T>(
     decode_output(&name, &output, decode)
 }
 
-fn decode_output<T>(
+pub(super) fn decode_output<T>(
     name: &str,
     output: &Output,
     decode: impl FnOnce(&[u8]) -> Result<T>,
@@ -101,7 +101,10 @@ fn read<T: DeserializeOwned>(command: &str, args: &[&str]) -> Result<T> {
     })
 }
 
-fn ordered_paths<'a>(label: &str, paths: impl IntoIterator<Item = &'a str>) -> Result<()> {
+pub(super) fn ordered_paths<'a>(
+    label: &str,
+    paths: impl IntoIterator<Item = &'a str>,
+) -> Result<()> {
     let mut previous = None;
     for path in paths {
         if !repo_path(path) {

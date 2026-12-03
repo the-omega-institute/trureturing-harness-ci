@@ -117,8 +117,7 @@ impl<'a> Candidate<'a> {
         &self.matches[path]
     }
 
-    fn declares_ci_unit_registry(&self) -> bool {
-        let path = crate::CI_UNIT_REGISTRY;
+    fn declares_verifier(&self, path: &str, verifier: &str) -> bool {
         let Some(row) = self.by_path.get(path) else {
             return false;
         };
@@ -126,7 +125,7 @@ impl<'a> Candidate<'a> {
             && matches!(row.index_mode, Some(Mode::Plain | Mode::Executable))
             && matches!(self.matches(path), [entry] if entry.pattern() == path
                 && entry.kind == Kind::Data && entry.plane == Plane::Judge && !entry.local()
-                && entry.verifies(super::actors::CI_UNIT_CONTRACT))
+                && entry.verifies(verifier))
     }
 
     /// Only declarations whose observed files were all read as registry documents.
@@ -620,13 +619,29 @@ pub(super) fn inspect(
     }
     // The native checker reads this exact file. A rejected contract supplies no verifier evidence.
     let native_unit_registry = !available.contains(super::actors::CI_UNIT_CONTRACT)
-        && candidate.declares_ci_unit_registry()
+        && candidate.declares_verifier(crate::CI_UNIT_REGISTRY, super::actors::CI_UNIT_CONTRACT)
         && crate::read_registry(None).is_ok();
+    use super::archive_paths::{self, Observation};
+    let archive = if candidate.declares_verifier(archive_paths::MANIFEST, archive_paths::VERIFIER) {
+        archive_paths::observe()?
+    } else {
+        Observation::Unselected
+    };
+    let native_archive = matches!(archive, Observation::Verified);
+    if let Observation::Rejected(reason) = archive {
+        add(
+            &mut findings,
+            "FILEMAP-CACHE-PATHS",
+            archive_paths::MANIFEST,
+            reason,
+        );
+    }
     super::actors::inspect_verifiers(
         registry,
         &available,
         &registry_inputs,
         native_unit_registry,
+        native_archive,
         report_binding,
         &mut findings,
     );
@@ -919,7 +934,8 @@ mod tests {
             documents: vec![ROOT.into()],
         };
         let declares = |registry: &Registry, rows: &[WorktreeRow]| {
-            Candidate::new(registry, rows, &Scope::WHOLE_TREE).declares_ci_unit_registry()
+            Candidate::new(registry, rows, &Scope::WHOLE_TREE)
+                .declares_verifier(path, super::super::actors::CI_UNIT_CONTRACT)
         };
         assert!(!declares(&registry, &[row(path)]));
         registry.entries[0].verifiers = vec![super::super::actors::CI_UNIT_CONTRACT.into()];
