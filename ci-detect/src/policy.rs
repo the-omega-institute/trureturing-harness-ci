@@ -95,6 +95,28 @@ pub fn unit_sections_agree(current_is_executable: bool, sections: usize, units: 
     !current_is_executable && sections > 0 && sections - 1 == units && all_present
 }
 
+pub fn valid_local_identity(id: &[u8], tree: bool) -> (valid: bool)
+    ensures valid == ((id.len() == 40 || (!tree && id.len() == 64))
+        && forall|i: int| 0 <= i < id.len() ==> (0x30 <= #[trigger] id@[i] <= 0x39 || 0x61 <= id@[i] <= 0x66)),
+{
+    if id.len() != 40 && (tree || id.len() != 64) {
+        return false;
+    }
+    let mut i = 0;
+    while i < id.len()
+        invariant i <= id.len(),
+            forall|j: int| 0 <= j < i ==> (0x30 <= #[trigger] id@[j] <= 0x39 || 0x61 <= id@[j] <= 0x66),
+        decreases id.len() - i,
+    {
+        let b = id[i];
+        if !(0x30 <= b && b <= 0x39 || 0x61 <= b && b <= 0x66) {
+            return false;
+        }
+        i += 1;
+    }
+    true
+}
+
 pub fn builds_lean(targets: usize, programs: usize) -> (builds: bool)
     ensures builds == (targets > 0 || programs > 0),
 {
