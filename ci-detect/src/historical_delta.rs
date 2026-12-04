@@ -1,0 +1,205 @@
+use crate::policy::use_historical_delta;
+use crate::rule_build_inputs::{Material, verify_material};
+use crate::topology_projects::{ProjectInventoryRequest, hash};
+use serde::{Deserialize, Serialize};
+use std::collections::{BTreeMap, BTreeSet};
+use std::path::{Path, PathBuf};
+use std::process::Command;
+
+// These archives have regular, strict UTF-8 members. They share the same
+// project identities and Reg interface sources, but their member sets differ.
+const MEMBER_DIGESTS: [(&str, &str); 5] = [
+    (
+        "709acceae9da6094ba5b879b6d798a0df019de2552404c8f42ec778d6ceb6c12",
+        "9dcce32f2cb17eca5ce4cc9fc7e893ea0368a12a549047aa3fd70cad7a55848b",
+    ),
+    (
+        "8ef0eebb6317632b66916b57e235d931a1f7a6b115e1bcc6c5aa286a5de648a8",
+        "016ef65330a21df5070ce19892a5376fd1809eefad3f8defaba536079f3e3f50",
+    ),
+    (
+        "92b74b0cf384b02911350bd71f6ac5f584f477cce978974ed921c136b0a378e7",
+        "d62adbe91d103ab697612f4128911e6df8e8e76aaea7edffef4de1238e2c497f",
+    ),
+    (
+        "a1cc779578658eac010a68577f6e34e0a0a2cc89f03fbbbde783e935313b83ac",
+        "4efcc5a60b1f118380229cc76085d41093e96a952a13434a148fb904813419a0",
+    ),
+    (
+        "d943e696746b3002d4e694dbdd9d0cfde3cefcb2317fd047cb8541323475a6c2",
+        "656f06aa8cc27f260fe37fce55c1c6d4064103f9ed05cb8d6482dd2424973cdb",
+    ),
+];
+const PROJECT_DIGEST: &str = "8cc7d866273cc6ec17d6be7d5f5368ac416355aa94b8d790048414a1b1a1cecf";
+
+#[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct Request {
+    digest: String,
+    change_count: usize,
+    pin_deleted: bool,
+    candidate_has_release_paths: bool,
+}
+
+#[derive(Debug, Serialize)]
+pub struct Inputs {
+    paths: Vec<String>,
+    projects: BTreeMap<String, String>,
+    sources: BTreeMap<String, String>,
+}
+
+impl Request {
+    pub fn resolve(
+        &self,
+        installation: &Path,
+        projects: impl IntoIterator<Item = PathBuf>,
+    ) -> crate::Result<Option<Inputs>> {
+        self.resolve_with(
+            installation,
+            projects,
+            include_str!("../historical-delta-sources.json"),
+            |digest| {
+                let output = Command::new(installation.join("managed/tools-release-members"))
+                    .args([digest, "empty"])
+                    .output()?;
+                if !output.status.success() || !output.stderr.is_empty() {
+                    return Err(format!(
+                        "historical tools membership failed: {} {}",
+                        output.status,
+                        String::from_utf8_lossy(&output.stderr).trim_end()
+                    )
+                    .into());
+                }
+                Ok(output.stdout)
+            },
+        )
+    }
+
+    fn resolve_with(
+        &self,
+        installation: &Path,
+        projects: impl IntoIterator<Item = PathBuf>,
+        catalog: &str,
+        read_members: impl FnOnce(&str) -> crate::Result<Vec<u8>>,
+    ) -> crate::Result<Option<Inputs>> {
+        let registered = MEMBER_DIGESTS
+            .iter()
+            .find(|(digest, _)| *digest == self.digest);
+        if !use_historical_delta(
+            self.change_count,
+            self.pin_deleted,
+            self.candidate_has_release_paths,
+            registered.is_some(),
+        ) {
+            return Ok(None);
+        }
+        let mut projects = projects.into_iter().peekable();
+        if projects.peek().is_none() {
+            return Ok(None);
+        }
+        let (_, inventory_digest) = registered.expect("checked historical archive identity");
+        let members = read_members(&self.digest)?;
+        if hash(&members) != *inventory_digest {
+            return Err("historical tools membership SHA-256 mismatch".into());
+        }
+        let text = std::str::from_utf8(&members)?;
+        let paths: Vec<_> = text.lines().map(str::to_owned).collect();
+        let project_files = ProjectInventoryRequest::resolve_historical(PROJECT_DIGEST, projects)?;
+        let project_paths: BTreeSet<_> = paths
+            .iter()
+            .filter(|path| path.ends_with(".csproj"))
+            .collect();
+        if project_paths != project_files.keys().collect() {
+            return Err(
+                "historical engineering project inventory does not match tool membership".into(),
+            );
+        }
+        let materials: BTreeMap<String, Material> = serde_json::from_str(catalog)?;
+        let mut sources = BTreeMap::new();
+        for (path, material) in materials {
+            if !paths.contains(&path) {
+                return Err(
+                    format!("historical source missing from tool membership: {path}").into(),
+                );
+            }
+            let body = verify_material(&material, installation)
+                .map_err(|error| format!("invalid historical source {path}: {error}"))?;
+            sources.insert(path, String::from_utf8(body)?);
+        }
+        Ok(Some(Inputs {
+            paths,
+            projects: project_files,
+            sources,
+        }))
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn retirement() -> Request {
+        Request {
+            digest: MEMBER_DIGESTS[0].0.to_owned(),
+            change_count: 1,
+            pin_deleted: true,
+            candidate_has_release_paths: false,
+        }
+    }
+
+    #[test]
+    fn historical_membership_is_only_requested_for_registered_pure_retirement() {
+        for request in [
+            Request {
+                digest: "f".repeat(64),
+                ..retirement()
+            },
+            Request {
+                change_count: 2,
+                ..retirement()
+            },
+            Request {
+                pin_deleted: false,
+                ..retirement()
+            },
+            Request {
+                candidate_has_release_paths: true,
+                ..retirement()
+            },
+        ] {
+            assert!(
+                request
+                    .resolve_with(
+                        Path::new("."),
+                        [PathBuf::from("unused")],
+                        "unused",
+                        |_| panic!("historical inputs must not be read")
+                    )
+                    .unwrap()
+                    .is_none()
+            );
+        }
+        assert!(
+            retirement()
+                .resolve_with(Path::new("."), [], "unused", |_| panic!(
+                    "no historical topology inventory configured"
+                ))
+                .unwrap()
+                .is_none()
+        );
+    }
+
+    #[test]
+    fn altered_membership_is_rejected_before_project_inventory_io() {
+        let error = retirement()
+            .resolve_with(Path::new("."), [PathBuf::from("missing")], "{}", |digest| {
+                assert_eq!(digest, MEMBER_DIGESTS[0].0);
+                Ok(b"tools/forged.csproj\n".to_vec())
+            })
+            .unwrap_err();
+        assert_eq!(
+            error.to_string(),
+            "historical tools membership SHA-256 mismatch"
+        );
+    }
+}

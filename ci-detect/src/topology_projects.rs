@@ -27,7 +27,7 @@ fn sha256_hex(value: &str) -> bool {
             .all(|ch| ch.is_ascii_digit() || (b'a'..=b'f').contains(&ch))
 }
 
-fn hash(bytes: &[u8]) -> String {
+pub(crate) fn hash(bytes: &[u8]) -> String {
     Sha256::digest(bytes)
         .iter()
         .map(|byte| format!("{byte:02x}"))
@@ -46,17 +46,35 @@ impl ProjectInventoryRequest {
         {
             return Err("invalid engineering project inventory identity".into());
         }
+        self.resolve_digest(&binding.manifest_sha256, paths)
+    }
+
+    pub(crate) fn resolve_historical(
+        digest: &str,
+        paths: impl IntoIterator<Item = PathBuf>,
+    ) -> Result<BTreeMap<String, String>, String> {
+        Self {
+            binding: String::new(),
+            observed: HashSet::new(),
+            other_tracked: HashSet::new(),
+        }
+        .resolve_digest(digest, paths)
+    }
+
+    fn resolve_digest(
+        &self,
+        digest: &str,
+        paths: impl IntoIterator<Item = PathBuf>,
+    ) -> Result<BTreeMap<String, String>, String> {
         for path in paths {
             let data =
                 fs::read(&path).map_err(|e| format!("cannot read {}: {e}", path.display()))?;
-            if hash(&data) == binding.manifest_sha256 {
-                let text = std::str::from_utf8(&data).map_err(|e| e.to_string())?;
-                return self.read_projects(text);
+            if hash(&data) == digest {
+                return self.read_projects(std::str::from_utf8(&data).map_err(|e| e.to_string())?);
             }
         }
         Err(format!(
-            "missing engineering project inventory for {}",
-            binding.manifest_sha256
+            "missing engineering project inventory for {digest}"
         ))
     }
 
