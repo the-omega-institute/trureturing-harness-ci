@@ -174,7 +174,11 @@ fn prerequisite(
         skipped("source", "not-applicable");
         return Ok((policy::SourceStatus::NotApplicable, 0));
     }
-    if env::var("JUDGE_HIT").as_deref() != Ok("true") {
+    let installed = env::var_os("TRURETURING_SOURCE_ADMISSION").filter(|value| !value.is_empty());
+    if policy::source_needs_judge(
+        installed.is_some(),
+        env::var("JUDGE_HIT").as_deref() == Ok("true"),
+    ) {
         let restored = prepare_judge(registry, child_env)?;
         let judge_code = if restored == 0 {
             build_judge(registry, child_env)?
@@ -186,14 +190,14 @@ fn prerequisite(
             return Ok((policy::prerequisite_status(true, judge_code), judge_code));
         }
     }
-    let mut argv: Vec<&OsStr> = [
-        "dotnet",
-        "tools/StrataLint.Cli/bin/Release/net10.0/StrataLint.dll",
-        "check-source",
-        "--current",
-    ]
-    .map(OsStr::new)
-    .into();
+    let mut argv = match installed.as_deref() {
+        Some(executable) => vec![executable],
+        None => vec![
+            OsStr::new("dotnet"),
+            OsStr::new("tools/StrataLint.Cli/bin/Release/net10.0/StrataLint.dll"),
+        ],
+    };
+    argv.extend([OsStr::new("check-source"), OsStr::new("--current")]);
     if registry.current_work.2 {
         let base = base.ok_or("selected source delta requires a readable protected base")?;
         argv.extend([OsStr::new("--protected-base"), base]);

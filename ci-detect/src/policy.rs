@@ -39,6 +39,12 @@ pub fn first_failure(earlier: u8, later: u8) -> (code: u8)
 
 pub enum SourceStatus { NotApplicable, Accepted, Rejected, JudgeFailed, Infrastructure, Timeout, Cancelled }
 
+pub fn source_needs_judge(installed: bool, judge_hit: bool) -> (build: bool)
+    ensures build == (!installed && !judge_hit),
+{
+    !installed && !judge_hit
+}
+
 // The caller supplies a completed source exit or a nonzero preparation/build exit.
 pub fn prerequisite_status(judge_failed: bool, code: u8) -> (status: SourceStatus)
     requires judge_failed ==> code != 0,

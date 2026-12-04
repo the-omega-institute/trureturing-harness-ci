@@ -413,6 +413,13 @@ fn gate_mock(program: &Path) {
                 outcome("SOURCE_EXIT");
             }
         }
+        "installed admission" => {
+            assert_eq!(
+                args,
+                ["check-source", "--current", "--protected-base", BASE]
+            );
+            outcome("SOURCE_EXIT");
+        }
         "elan" => {
             assert_eq!(args, ["run", "fixture-pin", "lake", "--version"]);
             outcome("ELAN_EXIT");
@@ -508,6 +515,7 @@ fn exercise_gate() {
         "python3",
         "make",
         "trureturing-scribe",
+        "installed admission",
     ] {
         symlink(&exe, bin.join(name)).unwrap();
     }
@@ -686,6 +694,32 @@ fn exercise_gate() {
         last_ok,
     ];
     let blocked_units = [("z", "blocked", None), middle_blocked, last_blocked];
+    let installed = bin.join("installed admission");
+    let (source, trace) = invoke(
+        &gate,
+        selected,
+        &[
+            ("TRURETURING_SOURCE_ADMISSION", installed.to_str().unwrap()),
+            ("JUDGE_RESTORE_EXIT", "9"),
+            ("SOURCE_EXIT", "1"),
+        ],
+        1,
+    );
+    let output = String::from_utf8(source.stdout).unwrap();
+    assert!(
+        output.contains(r#""check":"source""#)
+            && output.contains(r#""check":"pr-lean","status":"blocked""#)
+    );
+    assert!(
+        trace
+            .iter()
+            .any(|entry| entry["program"] == "installed admission")
+    );
+    assert!(
+        !trace
+            .iter()
+            .any(|entry| entry["program"] == "dotnet" && entry["argv"][1] == "judge.csproj")
+    );
     for input in [vec![], vec![(ACTIVE, "1")]] {
         let (out, trace) = invoke(&gate, selected, &input, 0);
         let mut receipts = vec![
