@@ -1,3 +1,6 @@
+#[path = "read_plan/mod.rs"]
+mod read_plan;
+
 use std::ffi::{OsStr, OsString};
 use std::fs::{self, File, OpenOptions};
 use std::io::{self, Write};
@@ -404,12 +407,20 @@ fn scoped_check(
     if delta && base.is_none() {
         return Err("selected delta requires a readable protected base".into());
     }
-    // The scoped checker and judges belong to the version installed for this checkout.
-    let mut argv = vec![
-        OsStr::new("python3"),
-        OsStr::new("tools/scripts/workflow/ci_pr_lean.py"),
-        changed.as_os_str(),
-    ];
+    let executable = env::current_exe()?;
+    let mut argv = if scope.is_some() {
+        vec![
+            executable.as_os_str(),
+            OsStr::new("read-lean-plan"),
+            changed.as_os_str(),
+        ]
+    } else {
+        vec![
+            OsStr::new("python3"),
+            OsStr::new("tools/scripts/workflow/ci_pr_lean.py"),
+            changed.as_os_str(),
+        ]
+    };
     if !delta && let Some(base) = base {
         argv.extend([OsStr::new("--base"), base]);
     }
@@ -654,7 +665,13 @@ fn run_local_gate(
 
 fn run() -> Result<u8> {
     let args: Vec<_> = env::args_os().skip(1).collect();
-    let usage = "usage: trureturing-ci-check current prepare|build-judge|prerequisite|check-delta or current lean-plan|pr-lean --scope-file FILE or unit NAME [--prepare] or local-unit NAME or local-plan|local-gate BASE PURPOSE";
+    if args
+        .first()
+        .is_some_and(|command| command == "read-lean-plan")
+    {
+        return read_plan::run(&args[1..]);
+    }
+    let usage = "usage: trureturing-ci-check current prepare|build-judge|prerequisite|check-delta or current lean-plan|pr-lean --scope-file FILE or unit NAME [--prepare] or local-unit NAME or local-plan|local-gate BASE PURPOSE or read-lean-plan CHANGED --read-plan PLAN [--base BASE] [--protected-base BASE]";
     if let [command, base, purpose] = args.as_slice()
         && (command == "local-plan" || command == "local-gate")
     {

@@ -461,9 +461,22 @@ fn scoped_check_selects_the_base_and_normalizes_the_protected_exit() {
     let root = temp.path();
     fs::create_dir(root.join("Meta")).unwrap();
     fs::write(root.join("Meta/ci-units.json"), registry().to_string()).unwrap();
-    fs::create_dir_all(root.join("tools/scripts/workflow")).unwrap();
-    fs::write(root.join("tools/scripts/workflow/ci_pr_lean.py"),
-        "import json, os, sys\nfrom pathlib import Path\nPath('received').write_text(json.dumps(sys.argv[1:]))\nsys.exit(int(os.environ['SCOPED_EXIT']))\n").unwrap();
+    use std::os::unix::fs::PermissionsExt;
+    let judge = root.join("dotnet");
+    fs::write(
+        &judge,
+        "#!/bin/sh\nprintf '%s\\n' \"$@\" >> received\nexit \"$SCOPED_EXIT\"\n",
+    )
+    .unwrap();
+    fs::set_permissions(&judge, fs::Permissions::from_mode(0o755)).unwrap();
+    fs::write(
+        root.join("selected plan"),
+        r#"{"targets":[],"programs":[]}"#,
+    )
+    .unwrap();
+    let mut path_entries = vec![root.to_path_buf()];
+    path_entries.extend(std::env::split_paths(&std::env::var_os("PATH").unwrap()));
+    let command_path = std::env::join_paths(path_entries).unwrap();
     for (path, base, raw, result, base_flag) in [
         ("report/src/x", "review base", 3, 0, "--protected-base"),
         ("report/x", "ordinary base", 3, 3, "--base"),
@@ -483,6 +496,7 @@ fn scoped_check_selects_the_base_and_normalizes_the_protected_exit() {
             .env("STRATALINT_CI_COMPUTE_BUDGET", "budget")
             .env_remove("STRATALINT_CI_COMPUTE_ACTIVE")
             .env("SCOPED_EXIT", raw.to_string())
+            .env("PATH", &command_path)
             .output()
             .unwrap();
         assert_eq!(
@@ -495,16 +509,15 @@ fn scoped_check_selects_the_base_and_normalizes_the_protected_exit() {
             assert!(!received.exists());
             continue;
         }
-        let argv: Vec<String> = serde_json::from_slice(&fs::read(received).unwrap()).unwrap();
-        let mut expected = vec!["paths"];
-        if base_flag == "--base" {
-            expected.extend([base_flag, base]);
-        }
-        expected.extend(["--read-plan", "selected plan"]);
+        let called = fs::read_to_string(received).unwrap();
+        assert!(called.contains("check-current\n--changed-paths-from\npaths\n"));
+        assert_eq!(
+            called.contains("check-delta\n--protected-base\n"),
+            base_flag == "--protected-base"
+        );
         if base_flag == "--protected-base" {
-            expected.extend([base_flag, base]);
+            assert!(called.contains(&format!("--protected-base\n{base}\n")));
         }
-        assert_eq!(argv, expected);
         let stdout = String::from_utf8(run.stdout).unwrap();
         let check: Value = serde_json::from_str(
             stdout
@@ -679,4 +692,60 @@ fn local_plan_binds_the_dirty_candidate_and_observed_registry_before_execution()
     }
     fs::write(path, "{}").unwrap();
     assert_eq!(plan("HEAD", "push").status.code(), Some(2));
+}
+
+#[test]
+fn bound_current_admission_preserves_the_delta_command_and_first_failure() {
+    use std::os::unix::fs::PermissionsExt;
+    let directory = tempfile::tempdir().unwrap();
+    let root = directory.path();
+    fs::write(root.join("changed list"), b"Meta/tools-release.json\0").unwrap();
+    fs::write(root.join("plan"), r#"{"targets":[],"programs":[]}"#).unwrap();
+    let judge = root.join("dotnet");
+    let current = root.join("bound admission");
+    fs::write(
+        &judge,
+        "#!/bin/sh\nprintf '%s\\n' \"$@\" > delta.args\nexit 3\n",
+    )
+    .unwrap();
+    fs::write(
+        &current,
+        "#!/bin/sh\nprintf '%s\\n' \"$@\" > current.args\nexit 17\n",
+    )
+    .unwrap();
+    for command in [&judge, &current] {
+        fs::set_permissions(command, fs::Permissions::from_mode(0o755)).unwrap();
+    }
+    let invoke = |binding: &std::path::Path| {
+        Command::new(env!("CARGO_BIN_EXE_trureturing-ci-check"))
+            .current_dir(root)
+            .args([
+                "read-lean-plan",
+                "changed list",
+                "--read-plan",
+                "plan",
+                "--protected-base",
+                "base commit",
+            ])
+            .env("TRURETURING_ADMISSION", binding)
+            .env("PATH", root)
+            .output()
+            .unwrap()
+    };
+    assert_eq!(invoke(&current).status.code(), Some(17));
+    let observed = fs::read_to_string(root.join("current.args")).unwrap();
+    assert!(
+        observed.starts_with(
+            "check-current\n--changed-paths-from\nchanged list\n--scoped-reports-from\n"
+        )
+    );
+    assert!(observed.ends_with("\n--scope-base\nbase commit\n"));
+    let delta = fs::read_to_string(root.join("delta.args")).unwrap();
+    assert!(delta.starts_with("tools/StrataLint.Cli/bin/Release/net10.0/StrataLint.dll\ncheck-delta\n--protected-base\nbase commit\n"));
+    fs::remove_file(root.join("delta.args")).unwrap();
+    assert_eq!(
+        invoke(&root.join("absent admission")).status.code(),
+        Some(2)
+    );
+    assert!(!root.join("delta.args").exists());
 }
