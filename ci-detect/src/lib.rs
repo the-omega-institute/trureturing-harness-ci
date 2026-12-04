@@ -1,3 +1,4 @@
+pub mod formalization_capacity;
 pub mod policy;
 
 use serde::Deserialize;

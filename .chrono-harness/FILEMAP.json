@@ -636,6 +636,18 @@
       ]
     },
     {
+      "path": "ci-detect/src/formalization_capacity.rs",
+      "owner": "ci-detect",
+      "surface": "product",
+      "cost": "unmeasured",
+      "edges": [
+        {
+          "kind": "test-execution",
+          "to": "test:ci-detect-tests"
+        }
+      ]
+    },
+    {
       "path": "ci-detect/src/lib.rs",
       "owner": "ci-detect",
       "surface": "product",
@@ -673,6 +685,18 @@
     },
     {
       "path": "ci-detect/tests/detect.rs",
+      "owner": "ci-detect-tests",
+      "surface": "product",
+      "cost": "unmeasured",
+      "edges": [
+        {
+          "kind": "test-execution",
+          "to": "test:ci-detect-tests"
+        }
+      ]
+    },
+    {
+      "path": "ci-detect/tests/formalization_capacity.py",
       "owner": "ci-detect-tests",
       "surface": "product",
       "cost": "unmeasured",

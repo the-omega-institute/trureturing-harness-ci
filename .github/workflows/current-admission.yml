@@ -77,11 +77,13 @@ jobs:
         run: |
           driver="$RUNNER_TEMP/admission-target/release/trureturing-admission"
           archive="$RUNNER_TEMP/trureturing-admission-$PLATFORM.tar.gz"
-          python3 -I -B ci-detect/package_admission.py "$driver" "$RUNNER_TEMP/admission-managed" "$RUNTIME" "$archive"
-          python3 -I -B ci-detect/package_admission.py "$driver" "$RUNNER_TEMP/admission-managed" "$RUNTIME" "$RUNNER_TEMP/repeat.tar.gz"
+          structure=pinned-tools-source/tools/StrataLint.Engine/Rules/RepositoryRules.Structure.cs
+          python3 -I -B ci-detect/package_admission.py --structure-source "$structure" "$driver" "$RUNNER_TEMP/admission-managed" "$RUNTIME" "$archive"
+          python3 -I -B ci-detect/package_admission.py --structure-source "$structure" "$driver" "$RUNNER_TEMP/admission-managed" "$RUNTIME" "$RUNNER_TEMP/repeat.tar.gz"
           cmp "$archive" "$RUNNER_TEMP/repeat.tar.gz"
           mkdir "$RUNNER_TEMP/installed" "$RUNNER_TEMP/consumer"
           tar -xzf "$archive" -C "$RUNNER_TEMP/installed"
+          python3 -I -B ci-detect/tests/formalization_capacity.py "$RUNNER_TEMP/installed/trureturing-admission" "$structure"
           cd "$RUNNER_TEMP/consumer"
           git init -q
           touch changed
