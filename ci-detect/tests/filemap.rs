@@ -316,12 +316,41 @@ fn whole_tree_preserves_registry_findings_and_rejects_unavailable_inputs() {
     assert!(outcome.stderr.is_empty());
 
     fs::write(meta.join("FILEMAP.toml"), ROOT).unwrap();
-    let init = std::process::Command::new("git")
-        .args(["init", "-q"])
-        .current_dir(root)
-        .status()
-        .unwrap();
-    assert!(init.success());
+    fs::create_dir(root.join(".git")).unwrap();
     fs::write(meta.join("tools-release.json"), "{}").unwrap();
     refused(run(root, &[]), "invalid SHA-256 in Meta/tools-release.json");
+}
+
+#[test]
+fn filemap_runtime_provider_errors_are_explicit_and_producer_queries_ignore_it() {
+    let directory = tempfile::tempdir().unwrap();
+    let root = directory.path();
+    fs::create_dir(root.join(".git")).unwrap();
+    fs::create_dir(root.join("Meta")).unwrap();
+    fs::write(root.join("Meta/FILEMAP.toml"), ROOT).unwrap();
+    fs::write(root.join("Meta/FILEMAP.docs.toml"), INCLUDE).unwrap();
+    fs::write(root.join("scope.json"), r#"{"paths":[],"actors":false}"#).unwrap();
+    let run = |args: &[&str]| {
+        Command::new(env!("CARGO_BIN_EXE_trureturing-ci-check"))
+            .arg("filemap-conform")
+            .args(args)
+            .env("TRURETURING_FILEMAP_COMPILED_JUDGE_RUNTIME", "relative")
+            .env("PATH", root)
+            .current_dir(root)
+            .output()
+            .unwrap()
+    };
+
+    for args in [&[][..], &["--scope", "scope.json"][..]] {
+        refused(
+            run(args),
+            "TRURETURING_FILEMAP_COMPILED_JUDGE_RUNTIME: expected an absolute executable path",
+        );
+    }
+    let output = run(&["--producer-write-set", "Writer"]);
+    assert!(output.status.success(), "{output:?}");
+    assert_eq!(output.stdout, b"A\nB\n");
+
+    fs::write(root.join("Meta/tools-release.json"), "{}").unwrap();
+    refused(run(&[]), "invalid SHA-256 in Meta/tools-release.json");
 }
