@@ -1,6 +1,7 @@
 use std::{env, ffi::OsString, io, os::unix::process::CommandExt, process::Command};
 use trureturing_ci_detect::policy::{
-    add_check_option, check_options_complete, source_options_complete,
+    add_check_option, check_options_complete, gate_authority_options_complete,
+    source_options_complete,
 };
 use trureturing_ci_detect::rule_build_inputs::RuleBuildInputs;
 
@@ -12,6 +13,12 @@ fn accepts(arguments: &[OsString]) -> bool {
     let Some((command, options)) = arguments.split_first() else {
         return false;
     };
+    if command == "gate-authority" {
+        return gate_authority_options_complete(
+            options.len(),
+            options.first().is_some_and(|arg| arg == "--check"),
+        );
+    }
     if command == "check-source" {
         return source_options_complete(
             options.len(),
@@ -66,10 +73,10 @@ fn main() {
         }
     }
     if !accepts(&arguments) {
-        let usage = if arguments.first().is_some_and(|arg| arg == "check-source") {
-            SOURCE_USAGE
-        } else {
-            USAGE
+        let usage = match arguments.first().and_then(|arg| arg.to_str()) {
+            Some("gate-authority") => "USAGE: StrataLint gate-authority --check",
+            Some("check-source") => SOURCE_USAGE,
+            _ => USAGE,
         };
         eprintln!("{usage}");
         std::process::exit(2);
@@ -122,6 +129,14 @@ mod tests {
 
     fn check(args: &[&str]) -> bool {
         accepts(&args.iter().map(OsString::from).collect::<Vec<_>>())
+    }
+
+    #[test]
+    fn gate_authority_requires_only_the_check_option() {
+        assert!(check(&["gate-authority", "--check"]));
+        assert!(!check(&["gate-authority"]));
+        assert!(!check(&["gate-authority", "--current"]));
+        assert!(!check(&["gate-authority", "--check", "extra"]));
     }
 
     #[test]
