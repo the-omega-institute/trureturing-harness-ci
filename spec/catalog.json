@@ -82,6 +82,22 @@
       ],
       "requires": [],
       "evidence": ["https://github.com/the-omega-institute/trureturing-harness-ci/issues/65"]
+    },
+    {
+      "id": "harness-ci/current-capacity",
+      "title": "Classify current capacity findings for Make admission",
+      "behavior": "The current admission rule classifies each ordered artifact and directory count using the limits supplied by the snapshot reader.",
+      "acceptance": [
+        "Report an observation above the artifact soft limit and a blocking finding above its hard limit.",
+        "Report directory occupancy strictly above the repository tolerance and preserve finding messages and order.",
+        "Match the original current rule on the host inventory and at the checked-in boundary inputs."
+      ],
+      "requires": [
+        "harness-ci/registered-check-materials"
+      ],
+      "evidence": [
+        "https://github.com/the-omega-institute/trureturing-harness-ci/issues/67"
+      ]
     }
   ],
   "deliveries": []
