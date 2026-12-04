@@ -600,6 +600,18 @@
       ]
     },
     {
+      "path": "ci-detect/rule-build-materials.json",
+      "owner": "ci-detect",
+      "surface": "product",
+      "cost": "unmeasured",
+      "edges": [
+        {
+          "kind": "test-execution",
+          "to": "test:ci-detect-tests"
+        }
+      ]
+    },
+    {
       "path": "ci-detect/rust-toolchain.toml",
       "owner": "ci-detect",
       "surface": "product",
@@ -661,6 +673,18 @@
     },
     {
       "path": "ci-detect/src/policy.rs",
+      "owner": "ci-detect",
+      "surface": "product",
+      "cost": "unmeasured",
+      "edges": [
+        {
+          "kind": "test-execution",
+          "to": "test:ci-detect-tests"
+        }
+      ]
+    },
+    {
+      "path": "ci-detect/src/rule_build_inputs.rs",
       "owner": "ci-detect",
       "surface": "product",
       "cost": "unmeasured",

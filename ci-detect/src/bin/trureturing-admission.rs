@@ -1,7 +1,8 @@
-use std::{env, ffi::OsString, os::unix::process::CommandExt, process::Command};
+use std::{env, ffi::OsString, io, os::unix::process::CommandExt, process::Command};
 use trureturing_ci_detect::policy::{
     add_current_option, current_options_complete, source_options_complete,
 };
+use trureturing_ci_detect::rule_build_inputs::RuleBuildInputs;
 
 const USAGE: &str = "INFRASTRUCTURE_FAILURE USAGE: check-current [--scope-base SHA] | check-delta --protected-base SHA. Supply --changed-paths-from FILE [--scoped-reports-from FILE]";
 const SOURCE_USAGE: &str =
@@ -39,6 +40,15 @@ fn accepts(arguments: &[OsString]) -> bool {
 
 fn main() {
     let arguments: Vec<_> = env::args_os().skip(1).collect();
+    if arguments.len() == 1 && arguments[0] == "rule-build-inputs" {
+        match select_rule_build_inputs() {
+            Ok(()) => return,
+            Err(error) => {
+                eprintln!("{error}");
+                std::process::exit(1);
+            }
+        }
+    }
     if !accepts(&arguments) {
         let usage = if arguments.first().is_some_and(|arg| arg == "check-source") {
             SOURCE_USAGE
@@ -56,6 +66,17 @@ fn main() {
     let error = Command::new("dotnet").arg(managed).args(arguments).exec();
     eprintln!("INFRASTRUCTURE_FAILURE cannot start current admission: {error}");
     std::process::exit(2);
+}
+
+fn select_rule_build_inputs() -> trureturing_ci_detect::Result<()> {
+    let executable = env::current_exe()?;
+    let installation = executable
+        .parent()
+        .ok_or("admission installation has no directory")?;
+    let request: RuleBuildInputs = serde_json::from_reader(io::stdin().lock())?;
+    let inputs = request.select(installation)?;
+    serde_json::to_writer(io::stdout().lock(), &inputs)?;
+    Ok(())
 }
 
 #[cfg(test)]
