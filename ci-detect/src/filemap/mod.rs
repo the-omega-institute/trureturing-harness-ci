@@ -6,6 +6,7 @@ mod conform;
 mod dependencies;
 mod entry;
 mod facts;
+mod gate_authority;
 mod lean_report;
 mod paths;
 pub mod release;

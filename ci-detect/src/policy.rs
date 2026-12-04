@@ -289,6 +289,16 @@ pub fn filemap_admission_roles(observed: bool, name: &str) -> (roles: RegistryRo
     }
 }
 
+pub fn filemap_gate_authority_roles(observed: bool, name: &str) -> (roles: RegistryRoles)
+    ensures roles.consumer == (observed && name.spec_bytes() == "GateAuthorityRootCatalogLoader".spec_bytes()),
+            roles.data_verifier == (observed && name.spec_bytes() == "trureturing-admission".spec_bytes()),
+{
+    RegistryRoles {
+        consumer: observed && same_bytes(name.as_bytes(), "GateAuthorityRootCatalogLoader".as_bytes()),
+        data_verifier: observed && same_bytes(name.as_bytes(), "trureturing-admission".as_bytes()),
+    }
+}
+
 pub fn filemap_scribe_report_role(
     observed: bool, judge_data: bool, committed: bool, path: &str, name: &str, field: &str,
 ) -> (resolved: bool)

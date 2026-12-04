@@ -67,10 +67,7 @@ const DATA_VERIFIERS: &[(&str, &str)] = &[
         "FrozenStateRecordLoader",
         "tools/StrataLint.Engine/FrozenState/FrozenStateRecord.cs",
     ),
-    (
-        "GateAuthorityRootCatalogLoader",
-        "tools/StrataLint.Cli/GateAuthority/GateAuthorityRootCatalogLoader.cs",
-    ),
+    (super::gate_authority::LOADER, super::gate_authority::SOURCE),
     (
         "LibraryNoteCatalog",
         "tools/StrataLint.Scribe/Library/LibraryNoteCatalog.cs",
@@ -149,12 +146,16 @@ pub(super) struct RegistryInputs<'a> {
     pub engineering: bool,
     pub lean_report: bool,
     pub admission: bool,
+    pub gate_authority: bool,
 }
 
 impl RegistryInputs<'_> {
     fn roles(&self, pattern: &str, name: &str) -> crate::policy::RegistryRoles {
         if pattern == super::admission::BINDING {
             return crate::policy::filemap_admission_roles(self.admission, name);
+        }
+        if pattern == super::gate_authority::CATALOG {
+            return crate::policy::filemap_gate_authority_roles(self.gate_authority, name);
         }
         let (loaded, loader, checker) = match pattern {
             super::paths::DOMAIN_PATH => (self.domains, name == DOMAINS_LOADER, false),
@@ -600,6 +601,29 @@ mod tests {
                 .iter()
                 .all(|finding| finding.path == "other.json")
         );
+    }
+
+    #[test]
+    fn installed_gate_authority_roles_require_its_catalog_and_verified_input() {
+        let catalog = super::super::gate_authority::CATALOG;
+        let loader = super::super::gate_authority::LOADER;
+        let verifier = super::super::admission::VERIFIER;
+        for (path, observed, name, expected) in [
+            (catalog, true, loader, (true, false)),
+            (catalog, true, verifier, (false, true)),
+            (catalog, false, loader, (false, false)),
+            (catalog, false, verifier, (false, false)),
+            (catalog, true, "FileMapLoader", (false, false)),
+            ("Golden/other.toml", true, loader, (false, false)),
+            ("Golden/other.toml", true, verifier, (false, false)),
+        ] {
+            let inputs = RegistryInputs {
+                gate_authority: observed,
+                ..Default::default()
+            };
+            let roles = inputs.roles(path, name);
+            assert_eq!((roles.consumer, roles.data_verifier), expected);
+        }
     }
 
     #[test]

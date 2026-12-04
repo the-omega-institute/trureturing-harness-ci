@@ -670,7 +670,32 @@ pub(super) fn inspect(
     } else {
         admission::Observation::Absent
     };
+    use super::gate_authority;
+    let gate_authority = if candidate
+        .registered_judge_data(gate_authority::CATALOG)
+        .is_some_and(|entry| {
+            entry.row.runtime_disposition == "committed-source"
+                && entry.link.is_none()
+                && entry.verifies(admission::VERIFIER)
+                && entry
+                    .consumers
+                    .iter()
+                    .any(|name| name == gate_authority::LOADER)
+        })
+        && candidate
+            .registry
+            .registered_judge_program(admission::PROFILE)
+        && candidate
+            .by_path
+            .get(admission::PROFILE)
+            .is_some_and(|row| row.kind == FileKind::Regular && row.index_mode == Some(Mode::Plain))
+    {
+        gate_authority::observe()?
+    } else {
+        admission::Observation::Absent
+    };
     let registry_inputs = super::actors::RegistryInputs {
+        gate_authority: matches!(gate_authority, admission::Observation::Verified),
         admission: matches!(admission, admission::Observation::Verified),
         filemap: candidate.registry_input_patterns(),
         engineering,
@@ -682,6 +707,16 @@ pub(super) fn inspect(
     };
 
     let mut findings = Vec::new();
+    if let admission::Observation::Rejected(reason) = gate_authority
+        && scope.includes(gate_authority::CATALOG)
+    {
+        add(
+            &mut findings,
+            "FILEMAP-GATE-AUTHORITY",
+            gate_authority::CATALOG,
+            reason,
+        );
+    }
     if let admission::Observation::Rejected(reason) = admission
         && scope.includes(admission::BINDING)
     {
