@@ -54,7 +54,7 @@ fn verify_provider(host: &Path, reference: &Path) -> Result<()> {
         return Err(format!("expected the published {RUNTIME} executable"));
     }
     selected_version(host, DRIVER)?;
-    if selected_version(host, RUNTIME)? != "0.1.0-alpha.1.pr.117" {
+    if !policy::filemap_scoped_lean_runtime_version(selected_version(host, RUNTIME)?.as_bytes()) {
         return Err("host does not select the supported compiled-judge runtime".into());
     }
     let package = release::open_root(executable.parent().unwrap())?;
@@ -107,6 +107,18 @@ mod tests {
     use crate::sha256_hex;
     use std::os::unix::fs::PermissionsExt;
     use std::os::unix::fs::symlink;
+
+    #[test]
+    fn only_the_two_verified_release_versions_supply_the_scoped_source() {
+        for supported in [b"0.1.0-alpha.1.pr.117", b"0.1.0-alpha.3.pr.132"] {
+            assert!(policy::filemap_scoped_lean_runtime_version(supported));
+        }
+        for rejected in ["", "0.1.0-alpha.3.pr.131", "0.1.0-alpha.3.pr.132-extra"] {
+            assert!(!policy::filemap_scoped_lean_runtime_version(
+                rejected.as_bytes()
+            ));
+        }
+    }
 
     #[test]
     fn the_aggregate_and_existing_source_supersede_a_bad_reference() {
