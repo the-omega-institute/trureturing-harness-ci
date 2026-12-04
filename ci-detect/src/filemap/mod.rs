@@ -1,5 +1,6 @@
 mod actors;
 mod archive_paths;
+mod compiled_judge;
 mod conform;
 mod dependencies;
 mod entry;
@@ -338,6 +339,7 @@ pub fn check_repository(scope_file: Option<&str>, mut output: impl std::io::Writ
             facts::require_git_root()?;
             let root = std::path::Path::new(".");
             let release = release::ReleaseMembers::current(root)?;
+            let scoped_lean_source = compiled_judge::selected_source(root, release.is_some())?;
             let mut worktree = facts::read_worktree()?;
             let mut release_paths = HashSet::new();
             if let Some(release) = &release {
@@ -363,7 +365,13 @@ pub fn check_repository(scope_file: Option<&str>, mut output: impl std::io::Writ
                 }
                 worktree.sort_unstable_by(|left, right| ordinal(&left.path, &right.path));
             }
-            conform::inspect(&registry, &worktree, &release_paths, inspection)?
+            conform::inspect(
+                &registry,
+                &worktree,
+                &release_paths,
+                scoped_lean_source,
+                inspection,
+            )?
         }
         Err(RegistryError::Finding {
             code,

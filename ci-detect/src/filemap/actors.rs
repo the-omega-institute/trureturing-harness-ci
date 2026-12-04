@@ -1,5 +1,5 @@
 use super::{
-    Result,
+    Result, compiled_judge,
     conform::{Candidate, Finding, add},
     entry::{Entry, Kind, Plane},
     facts::read_text,
@@ -78,7 +78,7 @@ const DATA_VERIFIERS: &[(&str, &str)] = &[
         "LeanReportSelection",
         "tools/scripts/report/lean-report-selection.py",
     ),
-    ("lean-build", "tools/scripts/worktree/lean-cache-run.sh"),
+    (compiled_judge::LEAN_BUILD, compiled_judge::SOURCE),
     (
         "lean-inspector",
         "tools/scripts/report/lean-report-scoped.sh",
@@ -330,8 +330,10 @@ pub(super) fn inspect_verifiers(
     native_unit_registry: bool,
     native_archive: bool,
     scribe_report: bool,
+    scoped_lean_source: bool,
     findings: &mut Vec<Finding>,
 ) {
+    let scoped_lean_program = scoped_lean_source && compiled_judge::registered_program(manifest);
     for entry in manifest
         .entries
         .iter()
@@ -340,6 +342,14 @@ pub(super) fn inspect_verifiers(
         let path = entry.pattern();
         let resolves = |name: &str| {
             available.contains(name)
+                || crate::policy::filemap_scoped_lean_verifier(
+                    scoped_lean_program,
+                    entry.kind == Kind::Data && entry.plane == Plane::Content,
+                    entry.row.runtime_disposition == "committed-source",
+                    entry.consumers.iter().any(|consumer| consumer == "Lean"),
+                    path,
+                    name,
+                )
                 || scribe_report_role(scribe_report, entry, name, "verified_by")
                 || registry_inputs.roles(path, name).data_verifier
                 || crate::policy::filemap_registered_verifier(
@@ -380,6 +390,101 @@ pub(super) fn inspect_verifiers(
 mod tests {
     use super::*;
     use crate::filemap::{Registry, entry, facts::GeneratedRow};
+
+    #[test]
+    fn scoped_lean_source_removes_only_the_six_warranted_findings() {
+        let data = |pattern: &str, plane: &str, consumer: &str| {
+            entry::parse(
+                &format!(
+                    r#"pattern = "{pattern}"
+                    artifact_id = "none"
+                    kind = "data"
+                    admission_plane = "{plane}"
+                    produced_by = "none"
+                    consumed_by = ["{consumer}"]
+                    verified_by = ["lean-build", "lean-inspector"]
+                    runtime_disposition = "committed-source""#,
+                )
+                .parse()
+                .unwrap(),
+                "fixture",
+            )
+            .ok()
+            .unwrap()
+        };
+        let program = entry::parse(
+            &r#"pattern = "tools/scripts/worktree/lean-cache-run.sh"
+                artifact_id = "none"
+                kind = "program"
+                admission_plane = "judge"
+                produced_by = "none"
+                consumed_by = ["automation"]
+                verified_by = ["make-gate"]
+                runtime_disposition = "committed-source""#
+                .parse()
+                .unwrap(),
+            "fixture",
+        )
+        .ok()
+        .unwrap();
+        let mut registry = Registry {
+            entries: vec![
+                data("Reg/Catalogs/**/*.lean", "content", "Lean"),
+                data("Reg/D5/**/*.lean", "content", "Lean"),
+                data("Reg/Support/**/*.lean", "content", "Lean"),
+                data("Reg/Other/**/*.lean", "content", "Lean"),
+                data("Reg/D5/*.lean", "content", "Lean"),
+            ],
+            residence_violations: 0,
+            evidence: vec![],
+            documents: vec![],
+        };
+        let findings = |registry: &Registry, observed, live| {
+            let mut findings = vec![];
+            inspect_verifiers(
+                registry,
+                &if live {
+                    HashSet::from(["lean-build"])
+                } else {
+                    HashSet::new()
+                },
+                &RegistryInputs::default(),
+                false,
+                false,
+                false,
+                observed,
+                &mut findings,
+            );
+            findings
+                .into_iter()
+                .map(|finding| (finding.path, finding.code, finding.message))
+                .collect::<Vec<_>>()
+        };
+        let original = findings(&registry, false, false);
+        assert_eq!(original.len(), 15);
+        assert_eq!(findings(&registry, true, false), original);
+
+        registry.entries.push(program);
+        let observed = findings(&registry, true, false);
+        assert_eq!(findings(&registry, false, false), original);
+        let mut expected = original.clone();
+        expected.retain(|(path, code, message)| {
+            !matches!(
+                path.as_str(),
+                "Reg/Catalogs/**/*.lean" | "Reg/D5/**/*.lean" | "Reg/Support/**/*.lean"
+            ) || *code == "FILEMAP-DATA-VERIFIER-DANGLING" && message.contains("lean-inspector")
+        });
+        assert_eq!(observed, expected);
+        assert_eq!(original.len() - observed.len(), 6);
+        assert_eq!(findings(&registry, false, true).len(), 5);
+
+        registry.entries[0] = data("Reg/Catalogs/**/*.lean", "judge", "Lean");
+        registry.entries[1] = data("Reg/D5/**/*.lean", "content", "reader");
+        let observed = findings(&registry, true, false);
+        assert_eq!(observed.len(), 13);
+        registry.entries[5].kind = Kind::Truth;
+        assert_eq!(findings(&registry, true, false), original);
+    }
 
     #[test]
     fn engineering_manifest_roles_are_independent_of_materials_and_domains() {

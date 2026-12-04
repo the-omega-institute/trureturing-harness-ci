@@ -301,6 +301,29 @@ pub fn filemap_registered_verifier(validated: bool, same_registry: bool, contrac
     validated && same_registry && contract_role
 }
 
+pub fn filemap_scoped_lean_source_selected(aggregate: bool, live: bool) -> (selected: bool)
+    ensures selected == (!aggregate && !live),
+{
+    !aggregate && !live
+}
+
+pub fn filemap_scoped_lean_verifier(
+    verified_program: bool, content_data: bool, committed: bool, lean_consumer: bool,
+    pattern: &str, verifier: &str,
+) -> (resolved: bool)
+    ensures resolved == (verified_program && content_data && committed && lean_consumer
+        && verifier.spec_bytes() == "lean-build".spec_bytes()
+        && (pattern.spec_bytes() == "Reg/Catalogs/**/*.lean".spec_bytes()
+            || pattern.spec_bytes() == "Reg/D5/**/*.lean".spec_bytes()
+            || pattern.spec_bytes() == "Reg/Support/**/*.lean".spec_bytes())),
+{
+    verified_program && content_data && committed && lean_consumer
+        && same_bytes(verifier.as_bytes(), "lean-build".as_bytes())
+        && (same_bytes(pattern.as_bytes(), "Reg/Catalogs/**/*.lean".as_bytes())
+            || same_bytes(pattern.as_bytes(), "Reg/D5/**/*.lean".as_bytes())
+            || same_bytes(pattern.as_bytes(), "Reg/Support/**/*.lean".as_bytes()))
+}
+
 pub fn filemap_projection_role(emitter: bool, loaded_input: bool, consumer: bool, projection: bool, writer_or_verifier: bool) -> (resolved: bool)
     ensures resolved == (emitter && ((loaded_input && consumer) || (projection && writer_or_verifier))),
 {

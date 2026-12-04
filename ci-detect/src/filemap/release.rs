@@ -19,8 +19,8 @@ use std::{
 };
 use tar::Archive;
 
-const PIN: &str = "Meta/tools-release.json";
-const READ_FILE: OFlags = OFlags::RDONLY
+pub(super) const PIN: &str = "Meta/tools-release.json";
+pub(super) const READ_FILE: OFlags = OFlags::RDONLY
     .union(OFlags::CLOEXEC)
     .union(OFlags::NONBLOCK);
 
@@ -197,12 +197,16 @@ fn directory_flags() -> OFlags {
     access | OFlags::CLOEXEC | OFlags::DIRECTORY
 }
 
-fn open_root(root: &Path) -> Result<OwnedFd> {
+pub(super) fn open_root(root: &Path) -> Result<OwnedFd> {
     open(root, directory_flags(), Mode::empty())
         .map_err(|error| format!("{}: {error}", root.display()))
 }
 
-fn open_directory(root: &OwnedFd, directory: &str, path: &str) -> Result<Option<OwnedFd>> {
+pub(super) fn open_directory(
+    root: &OwnedFd,
+    directory: &str,
+    path: &str,
+) -> Result<Option<OwnedFd>> {
     let mut parent: Option<OwnedFd> = None;
     for component in directory.split('/') {
         let at = parent.as_ref().unwrap_or(root).as_fd();

@@ -595,6 +595,7 @@ pub(super) fn inspect(
     registry: &Registry,
     worktree: &[WorktreeRow],
     release_members: &HashSet<&str>,
+    scoped_lean_source: bool,
     scope: &Scope,
 ) -> Result<Vec<Finding>> {
     let candidate = Candidate::new(registry, worktree, scope);
@@ -664,6 +665,7 @@ pub(super) fn inspect(
         native_unit_registry,
         native_archive,
         report_binding,
+        scoped_lean_source,
         &mut findings,
     );
     generated_findings(&candidate, &generated, &mut findings);

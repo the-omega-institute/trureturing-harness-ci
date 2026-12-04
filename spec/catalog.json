@@ -70,6 +70,20 @@
       ],
       "requires": ["harness-ci/filemap-inspection-scope"],
       "evidence": ["https://github.com/the-omega-institute/trureturing-harness-ci/issues/41"]
+    },
+    {
+      "id": "harness-ci/filemap-scoped-lean-build-verifier",
+      "title": "Installed scoped Lean build verifier in FILEMAP",
+      "behavior": "A host using the published compiled-judge driver and runtime can supply the scoped Lean build source for three Reg data-verifier declarations.",
+      "acceptance": [
+        "Keep the aggregate release and live source decisions when their original inputs are present. Keep the original findings when the optional binding is absent.",
+        "Require a selected driver and the supported runtime release. Verify the installed runtime launcher, provenance, source list, and script bytes and executable mode. Report a supplied invalid binding as a conformance input error.",
+        "Require the unique literal judge program registration and resolve lean-build only as the verifier of the three committed Reg content data patterns consumed by Lean. Preserve population and the other findings in whole-tree and scoped conformance."
+      ],
+      "requires": ["harness-ci/filemap-inspection-scope"],
+      "evidence": [
+        "https://github.com/the-omega-institute/trureturing-harness-lean/pull/117"
+      ]
     }
   ],
   "deliveries": []
