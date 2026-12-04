@@ -28,6 +28,17 @@ fn accepts(arguments: &[OsString]) -> bool {
 
 fn main() {
     let arguments: Vec<_> = env::args_os().skip(1).collect();
+    if let Some((command, tail)) = arguments.split_first()
+        && command == "formalization-capacity"
+    {
+        match trureturing_ci_detect::formalization_capacity::run(tail) {
+            Ok(code) => std::process::exit(i32::from(code)),
+            Err(error) => {
+                eprintln!("CAPACITY_INVALID {error}");
+                std::process::exit(2);
+            }
+        }
+    }
     if !accepts(&arguments) {
         eprintln!("{USAGE}");
         std::process::exit(2);

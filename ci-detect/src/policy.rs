@@ -132,4 +132,11 @@ pub fn current_work(current: bool, report_scope: bool, delta_scope: bool) -> (pl
     let source_delta = current && delta_scope;
     (report, report && source_delta, source_delta)
 }
+/// Adding one counted file to each directory must fit both admission bounds.
+pub fn formalization_fits(lean: usize, blueprint: usize, limit: usize) -> (fits: bool)
+    ensures fits == (lean as int + 1 <= limit as int && blueprint as int + 1 <= limit as int),
+{
+    lean < limit && blueprint < limit
+}
+
 }
