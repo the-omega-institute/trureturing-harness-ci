@@ -131,6 +131,18 @@ pub fn unit_sections_agree(current_is_executable: bool, sections: usize, units: 
     !current_is_executable && sections > 0 && sections - 1 == units && all_present
 }
 
+pub fn split_lean_report_batch(has_targets: bool, size: usize, added: usize, limit: usize) -> (split: bool)
+    ensures split == (has_targets && size as int + added as int > limit as int),
+{
+    has_targets && (size > limit || added > limit - size)
+}
+
+pub fn lean_plan_admission_exit(current: u8, delta: u8) -> (code: u8)
+    ensures code == (if current != 0 { current } else if delta == 3 { 0u8 } else { delta }),
+{
+    first_failure(current, protected_only_exit(true, delta))
+}
+
 pub fn valid_local_identity(id: &[u8], tree: bool) -> (valid: bool)
     ensures valid == ((id.len() == 40 || (!tree && id.len() == 64))
         && forall|i: int| 0 <= i < id.len() ==> (0x30 <= #[trigger] id@[i] <= 0x39 || 0x61 <= id@[i] <= 0x66)),

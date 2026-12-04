@@ -16,6 +16,19 @@
       "evidence": [
         "https://github.com/chrono-harness/chrono-harness-template/issues/65"
       ]
+    },
+    {
+      "id": "harness-ci/execute-precomputed-lean-plan",
+      "title": "Execute a precomputed Lean plan for local gate and Make callers",
+      "behavior": "Apply the selected programs and grouped report targets before current and protected delta admission.",
+      "acceptance": [
+        "Preserve the original document grouping and report membership, failure and signal exit codes, native timings, and scoped admission arguments.",
+        "Exercise the local gate and Make test callers with original, installed and independently reverted execution."
+      ],
+      "requires": [],
+      "evidence": [
+        "https://github.com/the-omega-institute/trureturing-harness-ci/issues/77"
+      ]
     }
   ],
   "deliveries": []

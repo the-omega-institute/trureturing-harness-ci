@@ -388,6 +388,17 @@ fn gate_mock(program: &Path) {
             } else if args[0] == "build" {
                 assert_eq!(args, ["build", "judge.csproj", "--no-restore"]);
                 outcome("JUDGE_BUILD_EXIT");
+            } else if args.get(1).is_some_and(|s| s == "content-check") {
+                assert_eq!(fs::read(&args[6]).unwrap(), b"A.lean\0");
+                assert_eq!(fs::read(&args[8]).unwrap(), b"reach.lean\0");
+            } else if args
+                .get(1)
+                .is_some_and(|s| s == "check-current" || s == "check-delta")
+            {
+                assert!(args.iter().any(|value| value == "--scoped-reports-from"));
+                if args[1] == "check-delta" {
+                    assert_eq!(args[3], BASE);
+                }
             } else {
                 assert_eq!(
                     args,
@@ -421,32 +432,25 @@ fn gate_mock(program: &Path) {
             );
         }
         "python3" => {
-            if args[0] == "-I" {
-                assert_eq!(
-                    args,
-                    [
-                        "-I",
-                        "-B",
-                        ".github/scripts/install-tools.py",
-                        "--cache-revision",
-                        BASE
-                    ]
-                );
-                outcome("INSTALL_EXIT");
-            } else {
-                assert_eq!(args[0], "tools/scripts/workflow/ci_pr_lean.py");
-                assert!(
-                    fs::read_to_string(&args[1])
-                        .unwrap()
-                        .contains("reach.lean\0")
-                );
-                assert_eq!(args[2], "--read-plan");
-                let plan: Value = serde_json::from_slice(&fs::read(&args[3]).unwrap()).unwrap();
-                assert_eq!(
-                    plan,
-                    json!({"targets":["A"],"programs":[],"paths":["reach.lean"],"cache_suites":[]})
-                );
-                assert_eq!(args[4..], ["--protected-base", BASE]);
+            assert_eq!(
+                args,
+                [
+                    "-I",
+                    "-B",
+                    ".github/scripts/install-tools.py",
+                    "--cache-revision",
+                    BASE
+                ]
+            );
+            outcome("INSTALL_EXIT");
+        }
+        "make" => {
+            assert!(matches!(
+                args[0].as_str(),
+                "lean-report-prepare" | "lean-report-scoped"
+            ));
+            assert_eq!(args[1], "LEAN_TARGETS=A");
+            if args[0] == "lean-report-prepare" {
                 outcome("REPORT_EXIT");
             }
         }
@@ -502,6 +506,7 @@ fn exercise_gate() {
         "chrono-ci",
         "dotnet",
         "python3",
+        "make",
         "trureturing-scribe",
     ] {
         symlink(&exe, bin.join(name)).unwrap();
