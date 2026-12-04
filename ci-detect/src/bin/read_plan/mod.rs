@@ -176,6 +176,15 @@ fn observation_file(path: &Path) -> Result<BTreeMap<String, Timing>> {
     Ok(timers)
 }
 
+fn managed_command(binding: &str, checkout_dll: &str) -> Command {
+    if let Some(executable) = env::var_os(binding).filter(|value| !value.is_empty()) {
+        return Command::new(executable);
+    }
+    let mut command = Command::new("dotnet");
+    command.arg(checkout_dll);
+    command
+}
+
 fn report_stage(phase: &str, index: usize, report: &Path, command: &mut Command) -> Result<()> {
     let started = Instant::now();
     let result = checked(command);
@@ -326,7 +335,7 @@ fn execute(
             .collect();
         write_list(&roots, &files)?;
         write_list(&documents, &batch.documents)?;
-        let mut scribe = Command::new("dotnet");
+        let mut scribe = managed_command("TRURETURING_SCRIBE_CONTENT", SCRIBE);
         if env::var_os("DOTNET_GCConserveMemory").is_none()
             && env::var_os("COMPlus_GCConserveMemory").is_none()
         {
@@ -334,7 +343,7 @@ fn execute(
         }
         checked(
             scribe
-                .args([SCRIBE, "content-check", "--scoped", "--report"])
+                .args(["content-check", "--scoped", "--report"])
                 .arg(&report)
                 .arg("--targets-from")
                 .arg(&roots)
@@ -345,15 +354,7 @@ fn execute(
     }
     let list = temp.path().join("reports");
     write_list(&list, &reports)?;
-    let mut current = if let Some(executable) =
-        env::var_os("TRURETURING_ADMISSION").filter(|value| !value.is_empty())
-    {
-        Command::new(executable)
-    } else {
-        let mut command = Command::new("dotnet");
-        command.arg(JUDGE);
-        command
-    };
+    let mut current = managed_command("TRURETURING_ADMISSION", JUDGE);
     current
         .arg("check-current")
         .arg("--changed-paths-from")
@@ -368,8 +369,8 @@ fn execute(
     let result = super::shell_exit(current.status()?);
     if let Some(base) = protected {
         let delta = super::shell_exit(
-            Command::new("dotnet")
-                .args([JUDGE, "check-delta", "--protected-base"])
+            managed_command("TRURETURING_DELTA_ADMISSION", JUDGE)
+                .args(["check-delta", "--protected-base"])
                 .arg(base)
                 .arg("--changed-paths-from")
                 .arg(changed)

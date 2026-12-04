@@ -413,6 +413,36 @@ fn gate_mock(program: &Path) {
                 outcome("SOURCE_EXIT");
             }
         }
+        "installed content" => {
+            assert_eq!(args[..3], ["content-check", "--scoped", "--report"]);
+            assert!(Path::new(&args[3]).is_file());
+            assert_eq!(args[4], "--targets-from");
+            assert_eq!(fs::read(&args[5]).unwrap(), b"A.lean\0");
+            assert_eq!(args[6], "--paths-from");
+            assert_eq!(fs::read(&args[7]).unwrap(), b"reach.lean\0");
+            assert_eq!(args.len(), 8);
+            outcome("SCOPED_CONTENT_EXIT");
+        }
+        "installed delta" => {
+            assert_eq!(
+                args[..4],
+                [
+                    "check-delta",
+                    "--protected-base",
+                    BASE,
+                    "--changed-paths-from"
+                ]
+            );
+            assert_eq!(
+                fs::read_to_string(&args[4]).unwrap(),
+                "reach.lean\0change\0"
+            );
+            assert_eq!(args[5], "--scoped-reports-from");
+            let paths = fs::read_to_string(&args[6]).unwrap();
+            assert!(Path::new(paths.strip_suffix('\0').unwrap()).is_file());
+            assert_eq!(args.len(), 7);
+            outcome("PROTECTED_DELTA_EXIT");
+        }
         "installed admission" => {
             assert_eq!(
                 args,
@@ -459,6 +489,8 @@ fn gate_mock(program: &Path) {
             assert_eq!(args[1], "LEAN_TARGETS=A");
             if args[0] == "lean-report-prepare" {
                 outcome("REPORT_EXIT");
+            } else {
+                fs::write(env::var_os("LEAN_REPORT").unwrap(), b"{}").unwrap();
             }
         }
         _ => panic!("unexpected program: {program} {args:?}"),
@@ -516,6 +548,8 @@ fn exercise_gate() {
         "make",
         "trureturing-scribe",
         "installed admission",
+        "installed content",
+        "installed delta",
     ] {
         symlink(&exe, bin.join(name)).unwrap();
     }
@@ -720,6 +754,50 @@ fn exercise_gate() {
             .iter()
             .any(|entry| entry["program"] == "dotnet" && entry["argv"][1] == "judge.csproj")
     );
+    let content = bin.join("installed content");
+    let delta = bin.join("installed delta");
+    for (binding, path, child, status, expected) in [
+        (
+            "TRURETURING_SCRIBE_CONTENT",
+            &content,
+            "SCOPED_CONTENT_EXIT",
+            "0",
+            0,
+        ),
+        (
+            "TRURETURING_SCRIBE_CONTENT",
+            &content,
+            "SCOPED_CONTENT_EXIT",
+            "19",
+            19,
+        ),
+        (
+            "TRURETURING_DELTA_ADMISSION",
+            &delta,
+            "PROTECTED_DELTA_EXIT",
+            "3",
+            0,
+        ),
+        (
+            "TRURETURING_DELTA_ADMISSION",
+            &delta,
+            "PROTECTED_DELTA_EXIT",
+            "17",
+            17,
+        ),
+    ] {
+        let (_, trace) = invoke(
+            &gate,
+            selected,
+            &[(binding, path.to_str().unwrap()), (child, status)],
+            expected,
+        );
+        assert!(
+            trace
+                .iter()
+                .any(|entry| entry["program"] == path.file_name().unwrap().to_str().unwrap())
+        );
+    }
     for input in [vec![], vec![(ACTIVE, "1")]] {
         let (out, trace) = invoke(&gate, selected, &input, 0);
         let mut receipts = vec![
