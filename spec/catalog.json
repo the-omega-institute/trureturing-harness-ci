@@ -72,6 +72,22 @@
       "evidence": ["https://github.com/the-omega-institute/trureturing-harness-ci/issues/41"]
     },
     {
+      "id": "harness-ci/filemap-protected-rule-build-inputs",
+      "title": "Protected source build-input binding in FILEMAP",
+      "behavior": "FILEMAP recognizes the managed reader and native schema verifier for the registered protected rule build input binding after the selected admission package validates its contents.",
+      "acceptance": [
+        "Read the exact committed binding and require its registered admission profile and engineering registry. Query the selected admission rule-build-inputs command with the three observed registration inputs and require its exact response.",
+        "Report an invalid binding as a finding. Grant the managed consumer and native verifier roles only to the declaration for that binding."
+      ],
+      "requires": [
+        "harness-ci/filemap-inspection-scope"
+      ],
+      "evidence": [
+        "https://github.com/the-omega-institute/trureturing-harness-ci/pull/87",
+        "https://github.com/the-omega-institute/trureturing/pull/39729"
+      ]
+    },
+    {
       "id": "harness-ci/filemap-scoped-lean-build-verifier",
       "title": "Installed scoped Lean build verifier in FILEMAP",
       "behavior": "A host using the published compiled-judge driver and runtime can supply the scoped Lean build source for three Reg data-verifier declarations. Mise verifies the pinned upstream platform archive. FILEMAP authenticates the installed launcher, provenance, staging manifest and scoped source by their exact digests and modes.",
