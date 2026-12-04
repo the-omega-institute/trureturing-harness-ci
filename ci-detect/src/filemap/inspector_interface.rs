@@ -6,7 +6,7 @@ use std::{collections::BTreeSet, fs, io, os::fd::OwnedFd, path::Path, process::C
 const DIRECTORY: &str = "tools/lean-inspector-interface";
 const DIGEST: &str = "TRURETURING_FILEMAP_INSPECTOR_INTERFACE_SHA256";
 
-fn members(root: &OwnedFd, expected: &str) -> Result<Vec<String>> {
+fn members(root: &OwnedFd, expected: &str) -> Result<Vec<(String, Vec<u8>)>> {
     if !policy::tools_release_digest(expected.as_bytes()) {
         return Err(format!("{DIGEST}: expected a SHA-256 digest"));
     }
@@ -24,7 +24,8 @@ fn members(root: &OwnedFd, expected: &str) -> Result<Vec<String>> {
         return Err("report workspace has no registered Inspector interface members".into());
     }
     let mut records = Vec::new();
-    for path in &paths {
+    let mut files = Vec::with_capacity(paths.len());
+    for path in paths {
         let bytes = release::read_package_file(root, path, Some(0o644))?
             .ok_or_else(|| format!("missing Inspector interface input {path}"))?;
         // Bind every package name, normalized Git mode and actual file contents.
@@ -33,13 +34,14 @@ fn members(root: &OwnedFd, expected: &str) -> Result<Vec<String>> {
         records.extend_from_slice(b"100644\0");
         records.extend_from_slice(sha256_hex(&bytes).as_bytes());
         records.push(0);
+        files.push((path.to_owned(), bytes));
     }
     if sha256_hex(&records) != expected {
         return Err(
             "Inspector interface inputs differ from the registered report workspace".into(),
         );
     }
-    Ok(paths.into_iter().map(str::to_owned).collect())
+    Ok(files)
 }
 
 fn staged_deletions(root: &Path) -> Result<BTreeSet<String>> {
@@ -122,7 +124,7 @@ pub(super) fn supply(
             .map(|row| row.path.clone()),
     );
     let original_len = rows.len();
-    for name in published {
+    for (name, contents) in published {
         if !host_owns(root, &name, &claimed)? {
             rows.push(facts::WorktreeRow {
                 path: name,
@@ -130,6 +132,7 @@ pub(super) fn supply(
                 kind: facts::FileKind::Regular,
                 effective_mode: Some(facts::Mode::Plain),
                 link_target: None,
+                published_contents: Some(contents),
             });
         }
     }
@@ -164,7 +167,10 @@ mod tests {
         let digest =
             sha256_hex(format!("{name}\x00100644\x00{}\x00", sha256_hex(b"first")).as_bytes());
         let root = release::open_root(directory.path()).unwrap();
-        assert_eq!(members(&root, &digest).unwrap(), [name.as_str()]);
+        assert_eq!(
+            members(&root, &digest).unwrap(),
+            [(name.clone(), b"first".to_vec())]
+        );
         write_file(directory.path(), &name, b"changed");
         assert!(members(&root, &digest).is_err());
         write_file(directory.path(), &name, b"first");

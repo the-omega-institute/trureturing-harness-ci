@@ -45,7 +45,7 @@ pub(super) fn inspect(candidate: &Candidate) -> Result<(Vec<Finding>, bool)> {
         if !lean && !(data && machine) {
             continue;
         }
-        let text = read_text(path)?;
+        let text = row.read_text()?;
         if entries.len() != 1 {
             continue;
         }

@@ -53,6 +53,17 @@ pub(super) struct WorktreeRow {
     pub effective_mode: Option<Mode>,
     #[serde(deserialize_with = "nullable")]
     pub link_target: Option<String>,
+    #[serde(skip)]
+    pub published_contents: Option<Vec<u8>>,
+}
+
+impl WorktreeRow {
+    pub fn read_text(&self) -> Result<String> {
+        match &self.published_contents {
+            Some(bytes) => Ok(decode_text(bytes)),
+            None => read_text(&self.path),
+        }
+    }
 }
 
 #[derive(Deserialize)]
@@ -573,13 +584,17 @@ pub(super) fn read_error(path: &Path, error: io::Error) -> String {
 pub(super) fn read_text(path: impl AsRef<Path>) -> Result<String> {
     let path = path.as_ref();
     let bytes = fs::read(path).map_err(|error| read_error(path, error))?;
-    Ok(match bytes.as_slice() {
+    Ok(decode_text(&bytes))
+}
+
+fn decode_text(bytes: &[u8]) -> String {
+    match bytes {
         [0xff, 0xfe, 0, 0, rest @ ..] => utf32(rest, u32::from_le_bytes),
         [0, 0, 0xfe, 0xff, rest @ ..] => utf32(rest, u32::from_be_bytes),
         [0xff, 0xfe, rest @ ..] => utf16(rest, u16::from_le_bytes),
         [0xfe, 0xff, rest @ ..] => utf16(rest, u16::from_be_bytes),
         [0xef, 0xbb, 0xbf, rest @ ..] | [rest @ ..] => String::from_utf8_lossy(rest).into_owned(),
-    })
+    }
 }
 
 fn utf16(bytes: &[u8], decode: fn([u8; 2]) -> u16) -> String {

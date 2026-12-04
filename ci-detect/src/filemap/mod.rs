@@ -365,6 +365,7 @@ pub fn check_repository(scope_file: Option<&str>, mut output: impl std::io::Writ
                         kind: facts::FileKind::Regular,
                         effective_mode: Some(member.effective_mode()),
                         link_target: None,
+                        published_contents: None,
                     });
                 }
                 worktree.sort_unstable_by(|left, right| ordinal(&left.path, &right.path));
