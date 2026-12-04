@@ -25,6 +25,12 @@ pub fn current_options_complete(seen: u8) -> (accepted: bool)
     seen <= 7 && (seen & 1) != 0
 }
 
+pub fn source_options_complete(count: usize, current: bool, protected: bool) -> (accepted: bool)
+    ensures accepted == (current && (count == 1 || (count == 3 && protected))),
+{
+    current && (count == 1 || (count == 3 && protected))
+}
+
 pub enum CheckOutcome { Success, Timeout, Cancelled, Failure }
 
 pub fn check_outcome(code: u8) -> (outcome: CheckOutcome)
