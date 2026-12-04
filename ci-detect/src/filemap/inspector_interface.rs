@@ -1,5 +1,5 @@
 //! Read the Inspector interface inputs from the host's selected report workspace.
-use super::{Registry, Result, facts, lean_report, ordinal, release};
+use super::{Registry, Result, facts, lean_report, release};
 use crate::{policy, sha256_hex};
 use std::{collections::BTreeSet, os::fd::OwnedFd, path::Path};
 
@@ -65,34 +65,7 @@ pub(super) fn supply(
         .ok_or("Inspector interface requires the host's registered report workspace executable")?;
     let package = release::open_root(executable.parent().unwrap())?;
     let published = members(&package, expected)?;
-    let mut claimed = facts::staged_tools_deletions(root)?;
-    claimed.extend(
-        rows.iter()
-            .filter(|row| {
-                row.path.starts_with(DIRECTORY)
-                    || DIRECTORY
-                        .strip_prefix(&row.path)
-                        .is_some_and(|tail| tail.starts_with('/'))
-            })
-            .map(|row| row.path.clone()),
-    );
-    let original_len = rows.len();
-    for (name, contents) in published {
-        if !facts::host_owns(root, &name, &claimed)? {
-            rows.push(facts::WorktreeRow {
-                path: name,
-                index_mode: None,
-                kind: facts::FileKind::Regular,
-                effective_mode: Some(facts::Mode::Plain),
-                link_target: None,
-                published_contents: Some(contents),
-            });
-        }
-    }
-    if rows.len() != original_len {
-        rows.sort_unstable_by(|left, right| ordinal(&left.path, &right.path));
-    }
-    Ok(())
+    facts::supply_published(root, rows, published)
 }
 
 #[cfg(test)]

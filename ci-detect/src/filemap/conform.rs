@@ -127,6 +127,10 @@ impl<'a> Candidate<'a> {
         }
     }
 
+    pub(super) fn published_contents(&self, path: &str) -> Option<&[u8]> {
+        self.by_path.get(path)?.published_contents.as_deref()
+    }
+
     pub fn matches(&self, path: &str) -> &[&Entry] {
         &self.matches[path]
     }
@@ -649,7 +653,7 @@ pub(super) fn inspect(
         sdk: facts::selected_scribe_sdk_binding()?,
         report: report_binding,
     };
-    let mut available = super::actors::available_verifiers(registry);
+    let mut available = super::actors::available_verifiers(&candidate)?;
     if release_members.is_empty()
         && !available.contains(super::snapshot_decoder::VERIFIER)
         && candidate.tracked_judge_program(super::snapshot_decoder::PROFILE)
@@ -1063,6 +1067,57 @@ mod tests {
             effective_mode: Some(Mode::Plain),
             link_target: None,
             published_contents: None,
+        }
+    }
+
+    #[test]
+    fn published_csharp_supplies_the_actual_frozen_actors_and_verifier() {
+        let name = "FrozenStateRecordLoader";
+        let path = "tools/StrataLint.Engine/FrozenState/FrozenStateRecord.cs";
+        let mut program = data(path);
+        program.kind = Kind::Program;
+        program.consumers = vec!["FrozenStateCatalog".into()];
+        let registry = Registry {
+            entries: vec![program],
+            residence_violations: 0,
+            evidence: vec![],
+            documents: vec![],
+        };
+        for (text, expected) in [
+            (
+                "class FrozenStateCatalog {} class FrozenStateRecordLoader {}",
+                true,
+            ),
+            ("class DifferentType {}", false),
+        ] {
+            let mut source = row(path);
+            source.index_mode = None;
+            source.published_contents = Some(text.as_bytes().to_vec());
+            let rows = [source];
+            let scope = Scope::WHOLE_TREE;
+            let candidate = Candidate::new(&registry, &rows, &scope);
+            let verifiers = super::super::actors::available_verifiers(&candidate).unwrap();
+            assert_eq!(verifiers.contains(name), expected);
+            let mut findings = Vec::new();
+            super::super::actors::inspect(
+                &candidate,
+                super::super::actors::ScribeRoles {
+                    emitter_and_compiler: false,
+                    release: false,
+                    fetch: false,
+                    sdk: false,
+                    report: false,
+                },
+                &[],
+                &super::super::actors::RegistryInputs::default(),
+                &mut findings,
+            )
+            .unwrap();
+            assert_eq!(
+                findings.iter().any(|f| f.code == "FILEMAP-ACTOR-DANGLING"
+                    && f.message.contains("FrozenStateCatalog")),
+                !expected
+            );
         }
     }
 

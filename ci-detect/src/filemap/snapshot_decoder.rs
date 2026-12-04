@@ -1,13 +1,12 @@
 //! Resolve the registered decoder from Scribe's installed production source.
 use super::{Result, facts, release};
 use crate::policy;
-use std::{path::Path, process::Command};
+use std::path::Path;
 
 pub(super) const PROFILE: &str = "Meta/filemap-producer/mise.toml";
 pub(super) const SOURCE: &str = "tools/StrataLint.Engine/Snapshot/RepositorySnapshot.cs";
 pub(super) const VERIFIER: &str = "SnapshotDecoder";
 const DIGEST: &str = "TRURETURING_FILEMAP_SNAPSHOT_DECODER_SHA256";
-const TOOL: &str = "http:trureturing-scribe-filemap";
 
 fn verify_source(package: &Path, digest: &str) -> Result<()> {
     if !package.is_absolute() || !policy::tools_release_digest(digest.as_bytes()) {
@@ -47,14 +46,7 @@ pub(super) fn selected(worktree: &[facts::WorktreeRow]) -> Result<bool> {
     let digest = digest
         .to_str()
         .ok_or_else(|| format!("{DIGEST}: invalid digest"))?;
-    let output = Command::new("mise")
-        .args(["-C", "Meta/filemap-producer", "where", TOOL])
-        .output()
-        .map_err(|error| format!("resolve the installed FILEMAP Scribe: {error}"))?;
-    facts::decode_output("resolve the installed FILEMAP Scribe", &output, |bytes| {
-        let path = std::str::from_utf8(bytes).map_err(|error| error.to_string())?;
-        verify_source(Path::new(path.trim_end_matches(['\r', '\n'])), digest)
-    })?;
+    super::facts::with_filemap_scribe(|package| verify_source(package, digest))?;
     Ok(true)
 }
 

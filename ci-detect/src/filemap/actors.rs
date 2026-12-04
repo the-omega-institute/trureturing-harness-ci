@@ -137,11 +137,22 @@ pub(super) fn declares_type(bytes: &[u8], name: &str) -> Result<bool> {
 
 static RULE: LazyLock<Regex> = LazyLock::new(|| Regex::new(r"\ASL-\d{3}\n?\z").unwrap());
 
-pub(super) fn available_verifiers(manifest: &super::Registry) -> HashSet<&'static str> {
-    DATA_VERIFIERS.iter().filter_map(|&(name, path)| {
-        (Path::new(path).is_file() && matches!(manifest.matches(path).as_slice(), [entry] if entry.kind == Kind::Program))
-            .then_some(name)
-    }).collect()
+pub(super) fn available_verifiers(candidate: &Candidate) -> Result<HashSet<&'static str>> {
+    let mut available = HashSet::new();
+    for &(name, path) in DATA_VERIFIERS {
+        if !matches!(candidate.registry.matches(path).as_slice(), [entry] if entry.kind == Kind::Program)
+        {
+            continue;
+        }
+        let present = match candidate.published_contents(path) {
+            Some(bytes) => declares_type(bytes, name)?,
+            None => Path::new(path).is_file(),
+        };
+        if present {
+            available.insert(name);
+        }
+    }
+    Ok(available)
 }
 
 #[derive(Default)]
@@ -236,7 +247,7 @@ pub(super) fn inspect(
     }
     for row in &candidate.present {
         if row.path.ends_with(".cs") {
-            let text = read_text(&row.path)?;
+            let text = row.read_text()?;
             declared.extend(
                 TYPES
                     .captures_iter(&text)

@@ -192,6 +192,58 @@ pub(super) fn host_owns(root: &Path, name: &str, claimed: &BTreeSet<String>) -> 
     Ok(false)
 }
 
+pub(super) fn with_filemap_scribe<T>(read: impl FnOnce(&Path) -> Result<T>) -> Result<T> {
+    let label = "resolve the installed FILEMAP Scribe";
+    let output = Command::new("mise")
+        .args([
+            "-C",
+            "Meta/filemap-producer",
+            "where",
+            "http:trureturing-scribe-filemap",
+        ])
+        .output()
+        .map_err(|error| format!("{label}: {error}"))?;
+    decode_output(label, &output, |bytes| {
+        let text = std::str::from_utf8(bytes).map_err(|error| error.to_string())?;
+        let path = Path::new(text.trim_end_matches(['\r', '\n']));
+        if !path.is_absolute() {
+            return Err("expected an absolute Scribe installation".into());
+        }
+        read(path)
+    })
+}
+
+pub(super) fn supply_published(
+    root: &Path,
+    rows: &mut Vec<WorktreeRow>,
+    published: Vec<(String, Vec<u8>)>,
+) -> Result<()> {
+    let mut claimed = staged_tools_deletions(root)?;
+    claimed.extend(
+        rows.iter()
+            .filter(|row| row.path == "tools" || row.path.starts_with("tools/"))
+            .map(|row| row.path.clone()),
+    );
+    let original_len = rows.len();
+    for (name, contents) in published {
+        if crate::policy::filemap_package_source_selected(false, host_owns(root, &name, &claimed)?)
+        {
+            rows.push(WorktreeRow {
+                path: name,
+                index_mode: None,
+                kind: FileKind::Regular,
+                effective_mode: Some(Mode::Plain),
+                link_target: None,
+                published_contents: Some(contents),
+            });
+        }
+    }
+    if rows.len() != original_len {
+        rows.sort_unstable_by(|left, right| ordinal(&left.path, &right.path));
+    }
+    Ok(())
+}
+
 pub(super) fn read_worktree() -> Result<Vec<WorktreeRow>> {
     let worktree: Vec<WorktreeRow> = read("chrono-ci", &["worktree-inventory"])?;
     validate_worktree(&worktree)?;
