@@ -151,6 +151,13 @@ impl<'a> Candidate<'a> {
             .is_some_and(|entry| entry.verifies(verifier))
     }
 
+    fn tracked_judge_program(&self, path: &str) -> bool {
+        self.by_path
+            .get(path)
+            .is_some_and(|row| row.kind == FileKind::Regular && row.index_mode == Some(Mode::Plain))
+            && self.registry.registered_judge_program(path)
+    }
+
     fn declares_lean_report_verifier(&self) -> bool {
         self.registry.registered_judge_program(lean_report::SOURCE)
             && self
@@ -621,7 +628,10 @@ pub(super) fn inspect(
     let candidate = Candidate::new(registry, worktree, scope);
     candidate.validate_links()?;
     let lean_report = if candidate.declares_lean_report_verifier() {
-        lean_report::observe(!release_members.is_empty())?
+        lean_report::observe(
+            !release_members.is_empty(),
+            candidate.tracked_judge_program(lean_report::WORKSPACE_PROFILE),
+        )?
     } else {
         lean_report::Observation::Unselected
     };
@@ -653,15 +663,7 @@ pub(super) fn inspect(
                         .iter()
                         .any(|name| name == admission::CONSUMER))
         })
-        && candidate
-            .by_path
-            .get(admission::PROFILE)
-            .is_some_and(|row| {
-                row.kind == FileKind::Regular && row.index_mode == Some(Mode::Plain)
-            })
-        && candidate
-            .registry
-            .registered_judge_program(admission::PROFILE)
+        && candidate.tracked_judge_program(admission::PROFILE)
         && candidate
             .registered_judge_data(super::dependencies::ENGINEERING)
             .is_some();
@@ -682,13 +684,7 @@ pub(super) fn inspect(
                     .iter()
                     .any(|name| name == gate_authority::LOADER)
         })
-        && candidate
-            .registry
-            .registered_judge_program(admission::PROFILE)
-        && candidate
-            .by_path
-            .get(admission::PROFILE)
-            .is_some_and(|row| row.kind == FileKind::Regular && row.index_mode == Some(Mode::Plain))
+        && candidate.tracked_judge_program(admission::PROFILE)
     {
         gate_authority::observe()?
     } else {

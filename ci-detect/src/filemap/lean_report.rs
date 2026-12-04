@@ -1,5 +1,5 @@
 use super::{
-    Result,
+    Result, compiled_judge,
     entry::{Entry, Kind, Plane},
     facts, release,
 };
@@ -14,6 +14,9 @@ use std::{
 pub(super) const MANIFEST: &str = "lean-report-inputs.json";
 pub(super) const VERIFIER: &str = "LeanReportSelection";
 pub(super) const SOURCE: &str = "tools/scripts/report/lean-report-selection.py";
+pub(super) const WORKSPACE_PROFILE: &str = "Meta/scoped-report-workspace/mise.toml";
+const VALIDATOR_DIGEST: &str = "filemap_validate_inputs_sha256_";
+const RUNTIME: &str = "trureturing-compiled-judge-runtime";
 const PROVIDER: &str = "TRURETURING_FILEMAP_LEAN_REPORT_PACKAGE";
 const PIN: &str = ".config/mise/conf.d/lean-inspector.toml";
 const TOOL: &str = "http:trureturing-lean-report";
@@ -127,15 +130,30 @@ fn validation_result(output: &Output) -> Result<Observation> {
     ))
 }
 
-fn observe_package(host: &Path, aggregate: bool, reference: Option<&OsStr>) -> Result<Observation> {
-    let Some(reference) = reference else {
+fn observe_sources(
+    host: &Path,
+    aggregate: bool,
+    reference: Option<&OsStr>,
+    registered: bool,
+) -> Result<Observation> {
+    if reference.is_none() && !registered {
         return Ok(Observation::Unselected);
-    };
+    }
     let aggregate = aggregate || facts::entry_exists(&host.join(release::PIN))?;
     let live = !aggregate && facts::entry_exists(&host.join(SOURCE))?;
     if !policy::filemap_scoped_lean_source_selected(aggregate, live) {
         return Ok(Observation::Unselected);
     }
+    if registered && let Some(observation) = workspace_validation(host)? {
+        return Ok(observation);
+    }
+    let Some(reference) = reference else {
+        return Ok(Observation::Unselected);
+    };
+    observe_inspector(host, reference).map_err(|error| format!("{PROVIDER}: {error}"))
+}
+
+fn observe_inspector(host: &Path, reference: &OsStr) -> Result<Observation> {
     let root = release::open_root(host)?;
     let Some(pin) = release::read_package_file(&root, PIN, None)? else {
         return Ok(Observation::Unselected);
@@ -150,14 +168,83 @@ fn observe_package(host: &Path, aggregate: bool, reference: Option<&OsStr>) -> R
     validation_result(&output)
 }
 
-pub(super) fn observe(aggregate: bool) -> Result<Observation> {
-    let reference = std::env::var_os(PROVIDER);
-    let Some(reference) = reference.as_deref() else {
-        return Ok(Observation::Unselected);
+/// The host records the native file digest next to its pinned transport.
+fn validator_digest<'a>(pins: &'a toml::Table, platform: &str) -> Result<Option<&'a str>> {
+    let Some(vars) = pins.get("vars").and_then(toml::Value::as_table) else {
+        return Ok(None);
     };
+    if !vars.keys().any(|key| key.starts_with(VALIDATOR_DIGEST)) {
+        return Ok(None);
+    }
+    let key = format!("{VALIDATOR_DIGEST}{}", platform.replace('-', "_"));
+    let digest = vars.get(&key).and_then(toml::Value::as_str).unwrap_or("");
+    if !policy::tools_release_digest(digest.as_bytes()) {
+        return Err(format!("{WORKSPACE_PROFILE}: expected a SHA-256 for {key}"));
+    }
+    Ok(Some(digest))
+}
+
+fn workspace_validation(host: &Path) -> Result<Option<Observation>> {
+    let root = release::open_root(host)?;
+    let bytes = release::read_package_file(&root, WORKSPACE_PROFILE, None)?
+        .ok_or_else(|| format!("missing {WORKSPACE_PROFILE}"))?;
+    let pins: toml::Table = std::str::from_utf8(&bytes)
+        .map_err(|error| format!("{WORKSPACE_PROFILE}: {error}"))?
+        .parse()
+        .map_err(|error| format!("{WORKSPACE_PROFILE}: {error}"))?;
+    let (platform, asset, _) = compiled_judge::runtime_platform()?;
+    let Some(digest) = validator_digest(&pins, platform)? else {
+        return Ok(None);
+    };
+    let tool = pins
+        .get("tools")
+        .and_then(|tools| tools.get("http:trureturing-compiled-judge-runtime"))
+        .and_then(toml::Value::as_table)
+        .ok_or_else(|| format!("missing runtime in {WORKSPACE_PROFILE}"))?;
+    compiled_judge::verify_runtime_pin(tool, platform, asset)?;
+    let profile = host.join(WORKSPACE_PROFILE);
+    let output = Command::new("mise")
+        .env("MISE_OVERRIDE_CONFIG_FILENAMES", "mise.toml")
+        .env("MISE_CEILING_PATHS", host.join("Meta"))
+        .env("MISE_ACTIVATE_AGGRESSIVE", "1")
+        .arg("-q")
+        .arg("-C")
+        .arg(profile.parent().unwrap())
+        .args([
+            "exec",
+            "http:trureturing-compiled-judge-runtime",
+            "--",
+            "/usr/bin/which",
+            RUNTIME,
+        ])
+        .output()
+        .map_err(|error| format!("{WORKSPACE_PROFILE}: {error}"))?;
+    let executable = facts::decode_output(WORKSPACE_PROFILE, &output, |bytes| {
+        let line = bytes
+            .strip_suffix(b"\n")
+            .filter(|line| !line.contains(&b'\n'))
+            .ok_or_else(|| format!("expected one path for {RUNTIME}"))?;
+        let path = Path::new(OsStr::from_bytes(line));
+        if !path.is_absolute() || path.file_name() != Some(OsStr::new(RUNTIME)) {
+            return Err(format!("expected an absolute path to {RUNTIME}"));
+        }
+        Ok(path.to_owned())
+    })?;
+    let package = release::open_root(executable.parent().unwrap())?;
+    release::verified_package_member(&package, RUNTIME, Some(0o755), digest)?;
+    let output = Command::new(executable)
+        .arg("--host-root")
+        .arg(host)
+        .arg("validate-inputs")
+        .output()
+        .map_err(|error| format!("{RUNTIME} validate-inputs: {error}"))?;
+    validation_result(&output).map(Some)
+}
+
+pub(super) fn observe(aggregate: bool, registered: bool) -> Result<Observation> {
+    let reference = std::env::var_os(PROVIDER);
     let host = std::env::current_dir().map_err(|error| error.to_string())?;
-    observe_package(&host, aggregate, Some(reference))
-        .map_err(|error| format!("{PROVIDER}: {error}"))
+    observe_sources(&host, aggregate, reference.as_deref(), registered)
 }
 
 #[cfg(test)]
@@ -200,13 +287,14 @@ bin_path = "tools/lean-inspector"
     fn aggregate_live_and_missing_pin_take_precedence_over_a_broken_package() {
         let directory = tempfile::tempdir().unwrap();
         let root = directory.path();
-        let observe = |aggregate| observe_package(root, aggregate, Some(OsStr::new("relative")));
+        let observe =
+            |aggregate| observe_sources(root, aggregate, Some(OsStr::new("relative")), false);
         let pin_path = root.join(PIN);
         assert_eq!(observe(false).unwrap(), Observation::Unselected);
         fs::create_dir_all(pin_path.parent().unwrap()).unwrap();
         fs::write(&pin_path, pin()).unwrap();
         assert_eq!(
-            observe_package(root, false, None).unwrap(),
+            observe_sources(root, false, None, false).unwrap(),
             Observation::Unselected
         );
         assert_eq!(observe(true).unwrap(), Observation::Unselected);
@@ -216,7 +304,7 @@ bin_path = "tools/lean-inspector"
                 .contains("absolute package directory")
         );
         assert!(
-            observe_package(root, false, Some(root.as_os_str()))
+            observe_sources(root, false, Some(root.as_os_str()), false)
                 .unwrap_err()
                 .contains(LAUNCHER)
         );
@@ -230,6 +318,25 @@ bin_path = "tools/lean-inspector"
         fs::create_dir(aggregate.parent().unwrap()).unwrap();
         fs::write(aggregate, b"existing aggregate pin").unwrap();
         assert_eq!(observe(false).unwrap(), Observation::Unselected);
+    }
+
+    #[test]
+    fn report_workspace_uses_the_pinned_native_digest_for_this_platform() {
+        let pins: toml::Table = "[vars]\nunrelated = 'value'".parse().unwrap();
+        assert_eq!(validator_digest(&pins, "linux-arm64").unwrap(), None);
+        let digest = "ab".repeat(32);
+        let pins: toml::Table = format!("[vars]\n{VALIDATOR_DIGEST}linux_arm64 = '{digest}'")
+            .parse()
+            .unwrap();
+        assert_eq!(
+            validator_digest(&pins, "linux-arm64").unwrap(),
+            Some(digest.as_str())
+        );
+        assert!(validator_digest(&pins, "macos-arm64").is_err());
+        let malformed: toml::Table = format!("[vars]\n{VALIDATOR_DIGEST}linux_arm64 = 'changed'")
+            .parse()
+            .unwrap();
+        assert!(validator_digest(&malformed, "linux-arm64").is_err());
     }
 
     #[test]

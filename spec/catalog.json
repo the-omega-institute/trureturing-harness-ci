@@ -109,10 +109,11 @@
         "Require the tracked regular committed-source judge data row that names lean-inspector as a consumer and LeanReportSelection as its verifier, and a unique literal committed-source judge program registration for the reader.",
         "Keep the original decisions when the binding or Inspector pin is absent. Give the aggregate release and the original live source precedence. Leave physical findings and producer queries on their ordinary paths.",
         "Read the selected component version and layout. Authenticate the installed launcher, publication module and reader against their published paths, modes and digests. Run the verified reader bytes in isolated Python with validate --repository.",
+        "When the caller selects the registered scoped report workspace, require its tracked profile, published platform archive and authenticated native program. Run validate-inputs on the live host and classify its output under the same declaration contract.",
         "Resolve verifier availability on successful validation or a documented named rejection. Report the rejection as FILEMAP-LEAN-REPORT-INPUTS when the declaration is in scope. Report unsupported provenance and abnormal execution as infrastructure errors."
       ],
       "requires": ["harness-ci/filemap-inspection-scope"],
-      "evidence": ["https://github.com/the-omega-institute/trureturing-harness-ci/issues/75"]
+      "evidence": ["https://github.com/the-omega-institute/trureturing-harness-ci/issues/75", "https://github.com/the-omega-institute/trureturing-harness-ci/issues/102"]
     },
     {
       "id": "harness-ci/filemap-gate-authority",

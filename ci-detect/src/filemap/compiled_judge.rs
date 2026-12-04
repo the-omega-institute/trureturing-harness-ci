@@ -12,7 +12,7 @@ const PROVIDER: &str = "TRURETURING_FILEMAP_COMPILED_JUDGE_RUNTIME";
 const RUNTIME: &str = "trureturing-compiled-judge-runtime";
 const DRIVER: &str = "trureturing-compiled-judge";
 
-fn runtime_platform() -> Result<(&'static str, &'static str, &'static str)> {
+pub(super) fn runtime_platform() -> Result<(&'static str, &'static str, &'static str)> {
     match (std::env::consts::OS, std::env::consts::ARCH) {
         ("linux", "aarch64") => Ok((
             "linux-arm64",
@@ -52,7 +52,7 @@ fn selected_tool(host: &Path, name: &str) -> Result<toml::Table> {
         .ok_or_else(|| format!("{}: missing {name} version", path.display()))
 }
 
-fn verify_runtime_pin(tool: &toml::Table, platform: &str, asset: &str) -> Result<()> {
+pub(super) fn verify_runtime_pin(tool: &toml::Table, platform: &str, asset: &str) -> Result<()> {
     let version = tool
         .get("version")
         .and_then(toml::Value::as_str)
