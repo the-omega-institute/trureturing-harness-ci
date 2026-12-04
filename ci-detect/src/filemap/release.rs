@@ -240,6 +240,21 @@ pub(super) fn read_package_file(
     path: &str,
     mode: Option<u32>,
 ) -> Result<Option<Vec<u8>>> {
+    read_package_member(root, path, |permissions| {
+        mode.is_none_or(|mode| permissions & 0o7777 == mode)
+    })
+}
+
+pub(super) fn read_plain_source(root: &OwnedFd, path: &str) -> Result<Vec<u8>> {
+    read_package_member(root, path, |mode| !tools_install_executable(mode))?
+        .ok_or_else(|| format!("missing package member {path}"))
+}
+
+fn read_package_member(
+    root: &OwnedFd,
+    path: &str,
+    accepts_mode: impl FnOnce(u32) -> bool,
+) -> Result<Option<Vec<u8>>> {
     let (directory, name) = path.rsplit_once('/').unwrap_or(("", path));
     let parent = if directory.is_empty() {
         None
@@ -262,9 +277,7 @@ pub(super) fn read_package_file(
     let metadata = file
         .metadata()
         .map_err(|error| format!("{path}: {error}"))?;
-    if !metadata.is_file()
-        || mode.is_some_and(|mode| metadata.permissions().mode() & 0o7777 != mode)
-    {
+    if !metadata.is_file() || !accepts_mode(metadata.permissions().mode()) {
         return Err(format!(
             "{path}: expected a regular package file with its published mode"
         ));
