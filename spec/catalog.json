@@ -74,10 +74,10 @@
     {
       "id": "harness-ci/filemap-scoped-lean-build-verifier",
       "title": "Installed scoped Lean build verifier in FILEMAP",
-      "behavior": "A host using the published compiled-judge driver and runtime can supply the scoped Lean build source for three Reg data-verifier declarations. Both verified runtime releases, alpha.1.pr.117 and alpha.3.pr.132, carry the same platform launcher, provenance, staging manifest and source digests.",
+      "behavior": "A host using the published compiled-judge driver and runtime can supply the scoped Lean build source for three Reg data-verifier declarations. Mise verifies the pinned upstream platform archive. FILEMAP authenticates the installed launcher, provenance, staging manifest and scoped source by their exact digests and modes.",
       "acceptance": [
         "Keep the aggregate release and live source decisions when their original inputs are present. Keep the original findings when the optional binding is absent.",
-        "Require a selected driver and the supported runtime release. Verify the installed runtime launcher, provenance, source list, and script bytes and executable mode. Report a supplied invalid binding as a conformance input error.",
+        "Require a selected driver and a fixed, SHA-256-pinned runtime release from the registered producer and platform. Verify the installed runtime launcher, provenance, source list, and script bytes and executable mode. Report a supplied invalid binding as a conformance input error.",
         "Require the unique literal judge program registration and resolve lean-build only as the verifier of the three committed Reg content data patterns consumed by Lean. Preserve population and the other findings in whole-tree and scoped conformance."
       ],
       "requires": ["harness-ci/filemap-inspection-scope"],
