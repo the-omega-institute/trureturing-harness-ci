@@ -17,6 +17,6 @@
   },
   "tools/StrataLint.Engine/RepositoryIo/EngineeringProjectRegistry.cs": {
     "member": "managed/RuleBuildInputs/EngineeringProjectRegistry.cs",
-    "sha256": "7146debeea901aadf68306f850ef74b34c81f39c1fb168a1ca76d9758a52c981"
+    "sha256": "290b4f82c1f2cd1d49258f30814e88489f9e04fd2a11baeefaf5f38033010f66"
   }
 }

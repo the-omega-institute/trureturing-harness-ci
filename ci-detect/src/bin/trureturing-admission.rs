@@ -42,6 +42,13 @@ fn accepts(arguments: &[OsString]) -> bool {
 
 fn main() {
     let arguments: Vec<_> = env::args_os().skip(1).collect();
+    if arguments.len() == 1 && arguments[0] == "topology-projects" {
+        if let Err(error) = topology_projects() {
+            eprintln!("{error}");
+            std::process::exit(1);
+        }
+        return;
+    }
     if arguments.len() == 1 && arguments[0] == "rule-build-inputs" {
         match select_rule_build_inputs() {
             Ok(()) => return,
@@ -68,6 +75,18 @@ fn main() {
     let error = Command::new("dotnet").arg(managed).args(arguments).exec();
     eprintln!("INFRASTRUCTURE_FAILURE cannot start current admission: {error}");
     std::process::exit(2);
+}
+
+fn topology_projects() -> trureturing_ci_detect::Result<()> {
+    let files = env::var_os("TRURETURING_ENGINEERING_PROJECT_FILES")
+        .ok_or("missing installed engineering project inventory")?;
+    let request: trureturing_ci_detect::topology_projects::ProjectInventoryRequest =
+        serde_json::from_reader(io::stdin().lock())?;
+    serde_json::to_writer(
+        io::stdout().lock(),
+        &request.resolve(env::split_paths(&files))?,
+    )?;
+    Ok(())
 }
 
 fn select_rule_build_inputs() -> trureturing_ci_detect::Result<()> {

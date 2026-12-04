@@ -16,6 +16,20 @@
       "evidence": [
         "https://github.com/chrono-harness/chrono-harness-template/issues/65"
       ]
+    },
+    {
+      "id": "admission/protected-engineering-topology",
+      "title": "无整包检出的受保护工程拓扑比较",
+      "behavior": "主仓受保护的 delta 检查按基线和候选各自登记的清单摘要，读取已退役工程的内容身份，并按各自工程登记中的引用关系比较拓扑债务。",
+      "acceptance": [
+        "在无整包的工程改动上从 make gate 运行受保护 delta，单独退回 admission 后复现原有缺失输入诊断。",
+        "库存摘要不符时退出失败。本端已观察路径和对端由 Git 跟踪的增删端点使用真实快照。",
+        "历史整包检出的比较结果和原版本相同。"
+      ],
+      "requires": [],
+      "evidence": [
+        "https://github.com/the-omega-institute/trureturing-harness-ci/issues/92"
+      ]
     }
   ],
   "deliveries": []
