@@ -87,15 +87,21 @@ jobs:
           touch changed
           for stage in original installed; do
             if test "$stage" = original; then cmd=(dotnet "$RUNNER_TEMP/admission-managed/StrataLint.dll"); else cmd=("$RUNNER_TEMP/installed/trureturing-admission"); fi
-            for case in invalid empty; do
-              if test "$case" = invalid; then args=(--protected-base HEAD --changed-paths-from changed); else args=(--changed-paths-from changed); fi
+            for case in invalid empty source protected source-order; do
+              case "$case" in
+                invalid) args=(check-current --protected-base HEAD --changed-paths-from changed) ;;
+                empty) args=(check-current --changed-paths-from changed) ;;
+                source) args=(check-source --current) ;;
+                protected) args=(check-source --current --protected-base HEAD) ;;
+                source-order) args=(check-source --protected-base HEAD --current) ;;
+              esac
               rc=0
-              "${cmd[@]}" check-current "${args[@]}" > "$RUNNER_TEMP/$stage-$case.out" 2> "$RUNNER_TEMP/$stage-$case.err" || rc=$?
+              "${cmd[@]}" "${args[@]}" > "$RUNNER_TEMP/$stage-$case.out" 2> "$RUNNER_TEMP/$stage-$case.err" || rc=$?
               test "$rc" -eq 2
               grep '^INFRASTRUCTURE_FAILURE ' "$RUNNER_TEMP/$stage-$case.err" > "$RUNNER_TEMP/$stage-$case.failure"
             done
           done
-          for case in invalid empty; do
+          for case in invalid empty source protected source-order; do
             cmp "$RUNNER_TEMP/original-$case.failure" "$RUNNER_TEMP/installed-$case.failure"
             cmp "$RUNNER_TEMP/original-$case.out" "$RUNNER_TEMP/installed-$case.out"
           done

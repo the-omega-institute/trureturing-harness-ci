@@ -1,12 +1,23 @@
 use std::{env, ffi::OsString, os::unix::process::CommandExt, process::Command};
-use trureturing_ci_detect::policy::{add_current_option, current_options_complete};
+use trureturing_ci_detect::policy::{
+    add_current_option, current_options_complete, source_options_complete,
+};
 
 const USAGE: &str = "INFRASTRUCTURE_FAILURE USAGE: check-current [--scope-base SHA] | check-delta --protected-base SHA. Supply --changed-paths-from FILE [--scoped-reports-from FILE]";
+const SOURCE_USAGE: &str =
+    "INFRASTRUCTURE_FAILURE USAGE: StrataLint check-source --current [--protected-base SHA]";
 
 fn accepts(arguments: &[OsString]) -> bool {
     let Some((command, options)) = arguments.split_first() else {
         return false;
     };
+    if command == "check-source" {
+        return source_options_complete(
+            options.len(),
+            options.first().is_some_and(|arg| arg == "--current"),
+            options.get(1).is_some_and(|arg| arg == "--protected-base"),
+        );
+    }
     if command != "check-current" {
         return false;
     }
@@ -29,7 +40,12 @@ fn accepts(arguments: &[OsString]) -> bool {
 fn main() {
     let arguments: Vec<_> = env::args_os().skip(1).collect();
     if !accepts(&arguments) {
-        eprintln!("{USAGE}");
+        let usage = if arguments.first().is_some_and(|arg| arg == "check-source") {
+            SOURCE_USAGE
+        } else {
+            USAGE
+        };
+        eprintln!("{usage}");
         std::process::exit(2);
     }
     let executable = env::current_exe().unwrap_or_else(|error| {
@@ -48,6 +64,35 @@ mod tests {
 
     fn check(args: &[&str]) -> bool {
         accepts(&args.iter().map(OsString::from).collect::<Vec<_>>())
+    }
+
+    #[test]
+    fn source_requires_current_then_an_optional_protected_base_pair() {
+        assert!(check(&["check-source", "--current"]));
+        // The managed repository reader validates the base after reading current inputs.
+        for base in ["", "HEAD", "0123456789abcdef0123456789abcdef01234567"] {
+            assert!(check(&[
+                "check-source",
+                "--current",
+                "--protected-base",
+                base
+            ]));
+        }
+        for args in [
+            &["check-source"][..],
+            &["check-source", "--current", "--protected-base"],
+            &["check-source", "--protected-base", "SHA", "--current"],
+            &["check-source", "--current", "--scope-base", "SHA"],
+            &[
+                "check-source",
+                "--current",
+                "--protected-base",
+                "SHA",
+                "--current",
+            ],
+        ] {
+            assert!(!check(args), "{args:?}");
+        }
     }
 
     #[test]
