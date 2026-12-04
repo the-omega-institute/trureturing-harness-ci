@@ -235,6 +235,62 @@ pub(super) fn open_directory(
     Ok(parent)
 }
 
+pub(super) fn read_package_file(
+    root: &OwnedFd,
+    path: &str,
+    mode: Option<u32>,
+) -> Result<Option<Vec<u8>>> {
+    let (directory, name) = path.rsplit_once('/').unwrap_or(("", path));
+    let parent = if directory.is_empty() {
+        None
+    } else {
+        let Some(parent) = open_directory(root, directory, path)? else {
+            return Ok(None);
+        };
+        Some(parent)
+    };
+    let mut file = match openat(
+        parent.as_ref().unwrap_or(root),
+        name,
+        READ_FILE | OFlags::NOFOLLOW,
+        Mode::empty(),
+    ) {
+        Ok(descriptor) => File::from(descriptor),
+        Err(Errno::NOENT) => return Ok(None),
+        Err(error) => return Err(format!("{path}: {error}")),
+    };
+    let metadata = file
+        .metadata()
+        .map_err(|error| format!("{path}: {error}"))?;
+    if !metadata.is_file()
+        || mode.is_some_and(|mode| metadata.permissions().mode() & 0o7777 != mode)
+    {
+        return Err(format!(
+            "{path}: expected a regular package file with its published mode"
+        ));
+    }
+    let mut bytes = Vec::new();
+    file.read_to_end(&mut bytes)
+        .map_err(|error| format!("{path}: {error}"))?;
+    Ok(Some(bytes))
+}
+
+pub(super) fn verified_package_member(
+    root: &OwnedFd,
+    path: &str,
+    mode: Option<u32>,
+    digest: &str,
+) -> Result<Vec<u8>> {
+    let bytes = read_package_file(root, path, mode)?
+        .ok_or_else(|| format!("missing package member {path}"))?;
+    if sha256_hex(&bytes) != digest {
+        return Err(format!(
+            "{path}: SHA-256 differs from the published package member"
+        ));
+    }
+    Ok(bytes)
+}
+
 fn read_input(root: &OwnedFd, path: &str) -> Result<Option<Vec<u8>>> {
     let (parent, name) = path.rsplit_once('/').expect("release input has a parent");
     let Some(parent) = open_directory(root, parent, path)? else {

@@ -2,7 +2,7 @@ use super::{
     ROOT, Registry, Result,
     entry::{Entry, Kind, Plane},
     facts::{self, FileKind, GeneratedRow, Mode, WorktreeRow},
-    ordinal,
+    lean_report, ordinal,
     scope::Scope,
     source,
 };
@@ -57,6 +57,15 @@ impl Registry {
             .iter()
             .filter(|entry| entry.matches(path))
             .collect()
+    }
+
+    pub(super) fn registered_judge_program(&self, path: &str) -> bool {
+        matches!(self.matches(path).as_slice(), [entry]
+            if entry.pattern() == path
+                && entry.kind == Kind::Program
+                && entry.plane == Plane::Judge
+                && entry.row.runtime_disposition == "committed-source"
+                && entry.link.is_none())
     }
 }
 
@@ -140,6 +149,17 @@ impl<'a> Candidate<'a> {
     fn declares_verifier(&self, path: &str, verifier: &str) -> bool {
         self.registered_judge_data(path)
             .is_some_and(|entry| entry.verifies(verifier))
+    }
+
+    fn declares_lean_report_verifier(&self) -> bool {
+        self.registry.registered_judge_program(lean_report::SOURCE)
+            && self
+                .registered_judge_data(lean_report::MANIFEST)
+                .is_some_and(|entry| {
+                    entry.link.is_none()
+                        && entry.verifies(lean_report::VERIFIER)
+                        && lean_report::verifier_role(true, entry, lean_report::VERIFIER)
+                })
     }
 
     /// Only declarations whose observed files were all read as registry documents.
@@ -600,6 +620,11 @@ pub(super) fn inspect(
 ) -> Result<Vec<Finding>> {
     let candidate = Candidate::new(registry, worktree, scope);
     candidate.validate_links()?;
+    let lean_report = if candidate.declares_lean_report_verifier() {
+        lean_report::observe(!release_members.is_empty())?
+    } else {
+        lean_report::Observation::Unselected
+    };
     let entries: Vec<_> = candidate.selected_entries().collect();
     let (dependencies, engineering) = super::dependencies::inspect(&candidate)?;
     let scribe_bindings = facts::selected_scribe_bindings()?;
@@ -623,9 +648,20 @@ pub(super) fn inspect(
             && candidate
                 .registered_judge_data(super::paths::DOMAIN_PATH)
                 .is_some(),
+        lean_report: !matches!(lean_report, lean_report::Observation::Unselected),
     };
 
     let mut findings = Vec::new();
+    if let lean_report::Observation::Rejected(reason) = lean_report
+        && scope.includes(lean_report::MANIFEST)
+    {
+        add(
+            &mut findings,
+            "FILEMAP-LEAN-REPORT-INPUTS",
+            lean_report::MANIFEST,
+            reason,
+        );
+    }
     candidate.coverage(&mut findings);
     candidate.population(&entries, &mut findings);
     super::paths::inspect(&candidate, domains, &mut findings);
@@ -975,6 +1011,60 @@ mod tests {
         assert!(!declares(&registry, &[symlink]));
         registry.entries.push(data("Meta/*.json"));
         assert!(!declares(&registry, &[row(path)]));
+    }
+
+    #[test]
+    fn lean_report_binding_requires_both_exact_registrations_and_a_tracked_manifest() {
+        let path = lean_report::MANIFEST;
+        let source = lean_report::SOURCE;
+        let verifier = lean_report::VERIFIER;
+        let mut manifest = data(path);
+        manifest.verifiers = vec![verifier.into()];
+        manifest.consumers = vec!["lean-inspector".into()];
+        let mut program = data(source);
+        program.kind = Kind::Program;
+        let mut registry = Registry {
+            entries: vec![manifest, program],
+            residence_violations: 0,
+            evidence: Vec::new(),
+            documents: vec![],
+        };
+        let declares = |registry: &Registry, rows: &[WorktreeRow]| {
+            Candidate::new(registry, rows, &Scope::WHOLE_TREE).declares_lean_report_verifier()
+        };
+        let tracked = [row(path)];
+        assert!(declares(&registry, &tracked));
+        assert!(!declares(&registry, &[]));
+        let mut untracked = row(path);
+        untracked.index_mode = None;
+        assert!(!declares(&registry, &[untracked]));
+        let mut indexed_link = row(path);
+        indexed_link.index_mode = Some(Mode::Symlink);
+        assert!(!declares(&registry, &[indexed_link]));
+
+        registry.entries[0].row.runtime_disposition = "committed-ledger".into();
+        assert!(!declares(&registry, &tracked));
+        registry.entries[0].row.runtime_disposition = "committed-source".into();
+        registry.entries[0].plane = Plane::Content;
+        assert!(!declares(&registry, &tracked));
+        registry.entries[0].plane = Plane::Judge;
+        registry.entries[0].consumers = vec!["reader".into(), verifier.into()];
+        assert!(!declares(&registry, &tracked));
+        registry.entries[0].consumers = vec!["lean-inspector".into()];
+        registry.entries[0].verifiers.clear();
+        assert!(!declares(&registry, &tracked));
+        registry.entries[0].verifiers = vec![verifier.into()];
+        registry.entries[1].kind = Kind::Data;
+        assert!(!declares(&registry, &tracked));
+        registry.entries[1].kind = Kind::Program;
+        registry.entries[1].plane = Plane::Content;
+        assert!(!declares(&registry, &tracked));
+        registry.entries[1].plane = Plane::Judge;
+        registry.entries.push(data("tools/scripts/report/*.py"));
+        assert!(!declares(&registry, &tracked));
+        registry.entries.pop();
+        registry.entries.push(data("*.json"));
+        assert!(!declares(&registry, &tracked));
     }
 
     #[test]

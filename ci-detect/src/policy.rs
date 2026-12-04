@@ -324,6 +324,19 @@ pub fn filemap_scoped_lean_verifier(
             || same_bytes(pattern.as_bytes(), "Reg/Support/**/*.lean".as_bytes()))
 }
 
+pub fn filemap_lean_report_verifier(
+    observed: bool, judge_data: bool, committed: bool, inspector_consumer: bool,
+    pattern: &str, verifier: &str,
+) -> (resolved: bool)
+    ensures resolved == (observed && judge_data && committed && inspector_consumer
+        && pattern.spec_bytes() == "lean-report-inputs.json".spec_bytes()
+        && verifier.spec_bytes() == "LeanReportSelection".spec_bytes()),
+{
+    observed && judge_data && committed && inspector_consumer
+        && same_bytes(pattern.as_bytes(), "lean-report-inputs.json".as_bytes())
+        && same_bytes(verifier.as_bytes(), "LeanReportSelection".as_bytes())
+}
+
 pub fn filemap_projection_role(emitter: bool, loaded_input: bool, consumer: bool, projection: bool, writer_or_verifier: bool) -> (resolved: bool)
     ensures resolved == (emitter && ((loaded_input && consumer) || (projection && writer_or_verifier))),
 {

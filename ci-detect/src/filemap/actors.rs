@@ -3,6 +3,7 @@ use super::{
     conform::{Candidate, Finding, add},
     entry::{Entry, Kind, Plane},
     facts::read_text,
+    lean_report,
 };
 use regex::Regex;
 use std::{collections::HashSet, path::Path, sync::LazyLock};
@@ -74,10 +75,7 @@ const DATA_VERIFIERS: &[(&str, &str)] = &[
         "LibraryNoteCatalog",
         "tools/StrataLint.Scribe/Library/LibraryNoteCatalog.cs",
     ),
-    (
-        "LeanReportSelection",
-        "tools/scripts/report/lean-report-selection.py",
-    ),
+    (lean_report::VERIFIER, lean_report::SOURCE),
     (compiled_judge::LEAN_BUILD, compiled_judge::SOURCE),
     (
         "lean-inspector",
@@ -149,6 +147,7 @@ pub(super) struct RegistryInputs<'a> {
     pub filemap: HashSet<&'a str>,
     pub domains: bool,
     pub engineering: bool,
+    pub lean_report: bool,
 }
 
 impl RegistryInputs<'_> {
@@ -333,7 +332,8 @@ pub(super) fn inspect_verifiers(
     scoped_lean_source: bool,
     findings: &mut Vec<Finding>,
 ) {
-    let scoped_lean_program = scoped_lean_source && compiled_judge::registered_program(manifest);
+    let scoped_lean_program =
+        scoped_lean_source && manifest.registered_judge_program(compiled_judge::SOURCE);
     for entry in manifest
         .entries
         .iter()
@@ -350,6 +350,7 @@ pub(super) fn inspect_verifiers(
                     path,
                     name,
                 )
+                || lean_report::verifier_role(registry_inputs.lean_report, entry, name)
                 || scribe_report_role(scribe_report, entry, name, "verified_by")
                 || registry_inputs.roles(path, name).data_verifier
                 || crate::policy::filemap_registered_verifier(
@@ -508,6 +509,58 @@ mod tests {
             let roles = inputs.roles(pattern, name);
             assert_eq!((roles.consumer, roles.data_verifier), (expected, expected));
         }
+    }
+
+    #[test]
+    fn installed_report_reader_supplies_only_its_named_data_verifier() {
+        let data = |pattern| {
+            entry::parse(
+                &format!(
+                    r#"pattern = "{pattern}"
+                    artifact_id = "none"
+                    kind = "data"
+                    admission_plane = "judge"
+                    produced_by = "none"
+                    consumed_by = ["lean-inspector"]
+                    verified_by = ["LeanReportSelection", "OtherReader"]
+                    runtime_disposition = "committed-source""#,
+                )
+                .parse()
+                .unwrap(),
+                "fixture",
+            )
+            .ok()
+            .unwrap()
+        };
+        let registry = Registry {
+            entries: vec![data(lean_report::MANIFEST), data("other.json")],
+            residence_violations: 0,
+            evidence: vec![],
+            documents: vec![],
+        };
+        let mut findings = vec![];
+        inspect_verifiers(
+            &registry,
+            &HashSet::new(),
+            &RegistryInputs {
+                lean_report: true,
+                ..Default::default()
+            },
+            false,
+            false,
+            false,
+            false,
+            &mut findings,
+        );
+        assert_eq!(findings.len(), 4);
+        assert_eq!(findings[0].path, lean_report::MANIFEST);
+        assert_eq!(findings[0].code, "FILEMAP-DATA-VERIFIER-DANGLING");
+        assert!(findings[0].message.contains("OtherReader"));
+        assert!(
+            findings[1..]
+                .iter()
+                .all(|finding| finding.path == "other.json")
+        );
     }
 
     #[test]
