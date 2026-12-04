@@ -696,6 +696,18 @@
       ]
     },
     {
+      "path": "ci-detect/src/filemap/inspector_interface.rs",
+      "owner": "ci-detect",
+      "surface": "product",
+      "cost": "unmeasured",
+      "edges": [
+        {
+          "kind": "test-execution",
+          "to": "test:ci-detect-tests"
+        }
+      ]
+    },
+    {
       "path": "ci-detect/src/filemap/lean_report.rs",
       "owner": "ci-detect",
       "surface": "product",

@@ -184,16 +184,22 @@ fn validator_digest<'a>(pins: &'a toml::Table, platform: &str) -> Result<Option<
     Ok(Some(digest))
 }
 
-fn workspace_validation(host: &Path) -> Result<Option<Observation>> {
+pub(super) fn workspace_profile(host: &Path) -> Result<toml::Table> {
     let root = release::open_root(host)?;
     let bytes = release::read_package_file(&root, WORKSPACE_PROFILE, None)?
         .ok_or_else(|| format!("missing {WORKSPACE_PROFILE}"))?;
-    let pins: toml::Table = std::str::from_utf8(&bytes)
+    std::str::from_utf8(&bytes)
         .map_err(|error| format!("{WORKSPACE_PROFILE}: {error}"))?
         .parse()
-        .map_err(|error| format!("{WORKSPACE_PROFILE}: {error}"))?;
+        .map_err(|error| format!("{WORKSPACE_PROFILE}: {error}"))
+}
+
+pub(super) fn workspace_validator(
+    host: &Path,
+    pins: &toml::Table,
+) -> Result<Option<std::path::PathBuf>> {
     let (platform, asset, _) = compiled_judge::runtime_platform()?;
-    let Some(digest) = validator_digest(&pins, platform)? else {
+    let Some(digest) = validator_digest(pins, platform)? else {
         return Ok(None);
     };
     let tool = pins
@@ -232,6 +238,14 @@ fn workspace_validation(host: &Path) -> Result<Option<Observation>> {
     })?;
     let package = release::open_root(executable.parent().unwrap())?;
     release::verified_package_member(&package, RUNTIME, Some(0o755), digest)?;
+    Ok(Some(executable))
+}
+
+fn workspace_validation(host: &Path) -> Result<Option<Observation>> {
+    let pins = workspace_profile(host)?;
+    let Some(executable) = workspace_validator(host, &pins)? else {
+        return Ok(None);
+    };
     let output = Command::new(executable)
         .arg("--host-root")
         .arg(host)

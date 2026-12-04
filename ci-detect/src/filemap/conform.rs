@@ -59,6 +59,11 @@ impl Registry {
             .collect()
     }
 
+    pub(super) fn tracked_judge_program(&self, path: &str, row: Option<&WorktreeRow>) -> bool {
+        row.is_some_and(|row| row.kind == FileKind::Regular && row.index_mode == Some(Mode::Plain))
+            && self.registered_judge_program(path)
+    }
+
     pub(super) fn registered_judge_program(&self, path: &str) -> bool {
         matches!(self.matches(path).as_slice(), [entry]
             if entry.pattern() == path
@@ -152,10 +157,8 @@ impl<'a> Candidate<'a> {
     }
 
     fn tracked_judge_program(&self, path: &str) -> bool {
-        self.by_path
-            .get(path)
-            .is_some_and(|row| row.kind == FileKind::Regular && row.index_mode == Some(Mode::Plain))
-            && self.registry.registered_judge_program(path)
+        self.registry
+            .tracked_judge_program(path, self.by_path.get(path).copied())
     }
 
     fn declares_lean_report_verifier(&self) -> bool {
@@ -1051,7 +1054,31 @@ mod tests {
             kind: FileKind::Regular,
             effective_mode: Some(Mode::Plain),
             link_target: None,
+            published_contents: None,
         }
+    }
+
+    #[test]
+    fn published_lean_contents_are_checked_for_generated_imports() {
+        let path = "tools/lean-inspector-interface/Contract.lean";
+        let mut generated = data("Generated/Source.lean");
+        generated.kind = Kind::Generated;
+        let registry = Registry {
+            entries: vec![data(path), generated],
+            residence_violations: 0,
+            evidence: Vec::new(),
+            documents: Vec::new(),
+        };
+        let mut source = row(path);
+        source.index_mode = None;
+        source.published_contents = Some(b"import Generated.Source\n".to_vec());
+        let rows = [source];
+        let scope = Scope::WHOLE_TREE;
+        let candidate = Candidate::new(&registry, &rows, &scope);
+        let (findings, _) = super::super::dependencies::inspect(&candidate).unwrap();
+        assert_eq!(findings.len(), 1);
+        assert_eq!(findings[0].code, "FILEMAP-LEAN-GENERATED-IMPORT");
+        assert_eq!(findings[0].path, path);
     }
 
     #[test]

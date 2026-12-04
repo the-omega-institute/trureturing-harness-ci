@@ -7,6 +7,7 @@ mod dependencies;
 mod entry;
 mod facts;
 mod gate_authority;
+mod inspector_interface;
 mod lean_report;
 mod paths;
 pub mod release;
@@ -364,9 +365,12 @@ pub fn check_repository(scope_file: Option<&str>, mut output: impl std::io::Writ
                         kind: facts::FileKind::Regular,
                         effective_mode: Some(member.effective_mode()),
                         link_target: None,
+                        published_contents: None,
                     });
                 }
                 worktree.sort_unstable_by(|left, right| ordinal(&left.path, &right.path));
+            } else {
+                inspector_interface::supply(root, &registry, &mut worktree)?;
             }
             conform::inspect(
                 &registry,
