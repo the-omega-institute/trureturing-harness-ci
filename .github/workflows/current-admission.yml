@@ -70,6 +70,25 @@ jobs:
           mise install http:verus
           mise exec http:verus -- verus --crate-type=lib --no-cheating --no-external-by-default \
             ci-detect/src/policy.rs -o "$RUNNER_TEMP/current-admission-policy.rlib"
+      - name: Install the Scribe member inventory for this platform
+        env:
+          GH_TOKEN: ${{ github.token }}
+          PLATFORM: ${{ matrix.platform }}
+        run: |
+          gh release download scribe-lean-inputs-v0.1.0-alpha.22.pr.89 -R the-omega-institute/trureturing-harness-scribe \
+            --pattern trureturing-scribe.tar.gz --dir "$RUNNER_TEMP"
+          python3 -I -B - "$RUNNER_TEMP" "$PLATFORM" <<'PYTHON'
+          import hashlib, pathlib, sys, tarfile
+          tmp, platform = pathlib.Path(sys.argv[1]), sys.argv[2]
+          archive = tmp / "trureturing-scribe.tar.gz"
+          assert hashlib.sha256(archive.read_bytes()).hexdigest() == "a3475d97863011b4c3bd2d2921bb809639e8d4d29e69d6755f0a95e0b74fd906"
+          with tarfile.open(archive) as package:
+              member = package.getmember("trureturing-scribe/libexec/tools-release-members-" + platform)
+              assert member.isfile() and member.mode & 0o111
+              executable = tmp / "admission-managed" / "tools-release-members"
+              executable.write_bytes(package.extractfile(member).read())
+              executable.chmod(0o755)
+          PYTHON
       - name: Exercise the installed platform archive
         env:
           PLATFORM: ${{ matrix.platform }}
@@ -82,6 +101,13 @@ jobs:
           cmp "$archive" "$RUNNER_TEMP/repeat.tar.gz"
           mkdir "$RUNNER_TEMP/installed" "$RUNNER_TEMP/consumer"
           tar -xzf "$archive" -C "$RUNNER_TEMP/installed"
+          "$RUNNER_TEMP/installed/managed/tools-release-members" 709acceae9da6094ba5b879b6d798a0df019de2552404c8f42ec778d6ceb6c12 empty > "$RUNNER_TEMP/historical-paths"
+          python3 -I -B - "$RUNNER_TEMP/historical-paths" <<'PYTHON'
+          import hashlib, pathlib, sys
+          paths = pathlib.Path(sys.argv[1]).read_bytes()
+          assert len(paths.splitlines()) == 1457
+          assert hashlib.sha256(paths).hexdigest() == "9dcce32f2cb17eca5ce4cc9fc7e893ea0368a12a549047aa3fd70cad7a55848b"
+          PYTHON
           cd "$RUNNER_TEMP/consumer"
           git init -q
           touch changed
