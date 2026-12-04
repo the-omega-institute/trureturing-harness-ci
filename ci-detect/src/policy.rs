@@ -7,6 +7,25 @@ use vstd::prelude::*;
 use vstd::string::StringSliceAdditionalSpecFns;
 
 verus! {
+pub enum ArtifactCapacity { WithinLimit, Observe, Exceeded }
+
+pub fn current_artifact_capacity(lines: u32, soft: u32, hard: u32) -> (result: ArtifactCapacity)
+    ensures
+        (result is Exceeded) == (lines > hard),
+        (result is Observe) == (lines <= hard && lines > soft),
+        (result is WithinLimit) == (lines <= hard && lines <= soft),
+{
+    if lines > hard { ArtifactCapacity::Exceeded }
+    else if lines > soft { ArtifactCapacity::Observe }
+    else { ArtifactCapacity::WithinLimit }
+}
+
+pub fn current_directory_exceeded(count: u32, tolerance: u32) -> (exceeded: bool)
+    ensures exceeded == (count > tolerance),
+{
+    count > tolerance
+}
+
 pub enum CheckOutcome { Success, Timeout, Cancelled, Failure }
 
 pub fn check_outcome(code: u8) -> (outcome: CheckOutcome)

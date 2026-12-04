@@ -588,6 +588,18 @@
       ]
     },
     {
+      "path": "ci-detect/src/capacity.rs",
+      "owner": "ci-detect",
+      "surface": "product",
+      "cost": "unmeasured",
+      "edges": [
+        {
+          "kind": "test-execution",
+          "to": "test:ci-detect-tests"
+        }
+      ]
+    },
+    {
       "path": "ci-detect/src/filemap/actors.rs",
       "owner": "ci-detect",
       "surface": "product",
