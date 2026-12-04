@@ -301,12 +301,12 @@ pub fn filemap_registered_verifier(validated: bool, same_registry: bool, contrac
     validated && same_registry && contract_role
 }
 
-pub fn filemap_scoped_lean_runtime_version(version: &[u8]) -> (supported: bool)
-    ensures supported == (version@ == "0.1.0-alpha.1.pr.117".spec_bytes()
-        || version@ == "0.1.0-alpha.3.pr.132".spec_bytes()),
+pub fn filemap_scoped_lean_runtime_pin(fixed: bool, layout: bool, canonical: bool, digest: &[u8]) -> (valid: bool)
+    ensures valid == (fixed && layout && canonical && digest@.len() == 64
+        && forall|i: int| 0 <= i < digest@.len() ==>
+            (48 <= #[trigger] digest@[i] <= 57 || 97 <= digest@[i] <= 102)),
 {
-    same_bytes(version, "0.1.0-alpha.1.pr.117".as_bytes())
-        || same_bytes(version, "0.1.0-alpha.3.pr.132".as_bytes())
+    fixed && layout && canonical && tools_release_digest(digest)
 }
 
 pub fn filemap_scoped_lean_source_selected(aggregate: bool, live: bool) -> (selected: bool)

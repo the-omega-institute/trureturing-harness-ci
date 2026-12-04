@@ -12,22 +12,28 @@ const PROVIDER: &str = "TRURETURING_FILEMAP_COMPILED_JUDGE_RUNTIME";
 const RUNTIME: &str = "trureturing-compiled-judge-runtime";
 const DRIVER: &str = "trureturing-compiled-judge";
 
-fn launcher_digest() -> Result<&'static str> {
+fn runtime_platform() -> Result<(&'static str, &'static str, &'static str)> {
     match (std::env::consts::OS, std::env::consts::ARCH) {
-        ("linux", "aarch64") => {
-            Ok("ce4a2711a5bd9b092e39a9d058f25ba3688ef74709620fa85c26e4dd5eab62b4")
-        }
-        ("linux", "x86_64") => {
-            Ok("d79dbd658e219094cf7a9cc08a549a0a94d9acc167cb07b1c7c89491f38aa82b")
-        }
-        ("macos", "aarch64") => {
-            Ok("5167803b13e75acb210222cb06f46edb094f2fd3124af87976f7f02e7cb6f8db")
-        }
+        ("linux", "aarch64") => Ok((
+            "linux-arm64",
+            "linux-aarch64",
+            "ce4a2711a5bd9b092e39a9d058f25ba3688ef74709620fa85c26e4dd5eab62b4",
+        )),
+        ("linux", "x86_64") => Ok((
+            "linux-x64",
+            "linux-x86_64",
+            "d79dbd658e219094cf7a9cc08a549a0a94d9acc167cb07b1c7c89491f38aa82b",
+        )),
+        ("macos", "aarch64") => Ok((
+            "macos-arm64",
+            "macos-aarch64",
+            "5167803b13e75acb210222cb06f46edb094f2fd3124af87976f7f02e7cb6f8db",
+        )),
         _ => Err("unsupported compiled-judge runtime platform".into()),
     }
 }
 
-fn selected_version(host: &Path, name: &str) -> Result<String> {
+fn selected_tool(host: &Path, name: &str) -> Result<toml::Table> {
     let config = name.strip_prefix("trureturing-").unwrap();
     let path = host.join(format!(".config/mise/conf.d/{config}.toml"));
     let text = fs::read_to_string(&path).map_err(|error| read_error(&path, error))?;
@@ -36,11 +42,51 @@ fn selected_version(host: &Path, name: &str) -> Result<String> {
         .map_err(|error| format!("{}: {error}", path.display()))?;
     pin.get("tools")
         .and_then(|tools| tools.get(format!("http:{name}")))
-        .and_then(|tool| tool.get("version"))
-        .and_then(toml::Value::as_str)
-        .filter(|version| !version.is_empty())
-        .map(str::to_owned)
+        .and_then(toml::Value::as_table)
+        .filter(|tool| {
+            tool.get("version")
+                .and_then(toml::Value::as_str)
+                .is_some_and(|v| !v.is_empty())
+        })
+        .cloned()
         .ok_or_else(|| format!("{}: missing {name} version", path.display()))
+}
+
+fn verify_runtime_pin(tool: &toml::Table, platform: &str, asset: &str) -> Result<()> {
+    let version = tool
+        .get("version")
+        .and_then(toml::Value::as_str)
+        .unwrap_or("");
+    let fixed = version.starts_with(|c: char| c.is_ascii_digit())
+        && version
+            .bytes()
+            .all(|b| b.is_ascii_alphanumeric() || b".-+".contains(&b));
+    let layout = tool
+        .get("strip_components")
+        .and_then(toml::Value::as_integer)
+        == Some(0)
+        && tool.get("bin_path").and_then(toml::Value::as_str) == Some(".");
+    let tag = format!("compiled-judge-runtime-v{version}");
+    let url = format!(
+        "https://github.com/the-omega-institute/trureturing-harness-lean/releases/download/{tag}/{RUNTIME}-{asset}.tar.gz"
+    );
+    let transport = tool.get("platforms").and_then(|p| p.get(platform));
+    let canonical = transport
+        .and_then(|t| t.get("url"))
+        .and_then(toml::Value::as_str)
+        == Some(&url);
+    let digest = transport
+        .and_then(|t| t.get("checksum"))
+        .and_then(toml::Value::as_str)
+        .and_then(|v| v.strip_prefix("sha256:"))
+        .unwrap_or("");
+    if !policy::filemap_scoped_lean_runtime_pin(fixed, layout, canonical, digest.as_bytes()) {
+        return Err(
+            "expected a checksum-pinned compiled-judge runtime from its published platform release"
+                .into(),
+        );
+    }
+    Ok(())
 }
 
 fn verify_provider(host: &Path, reference: &Path) -> Result<()> {
@@ -53,32 +99,31 @@ fn verify_provider(host: &Path, reference: &Path) -> Result<()> {
     if executable.file_name() != Some(OsStr::new(RUNTIME)) {
         return Err(format!("expected the published {RUNTIME} executable"));
     }
-    selected_version(host, DRIVER)?;
-    if !policy::filemap_scoped_lean_runtime_version(selected_version(host, RUNTIME)?.as_bytes()) {
-        return Err("host does not select the supported compiled-judge runtime".into());
-    }
+    selected_tool(host, DRIVER)?;
+    let (platform, asset, launcher) = runtime_platform()?;
+    verify_runtime_pin(&selected_tool(host, RUNTIME)?, platform, asset)?;
     let package = release::open_root(executable.parent().unwrap())?;
-    release::verified_package_member(&package, RUNTIME, Some(0o755), launcher_digest()?)?;
+    release::verified_package_member(&package, RUNTIME, Some(0o755), launcher)?;
     // These exact files bind the audited tools revision and the launcher's
     // staging manifest to the source bytes used through the host's Lean recipe.
-    for (path, executable, digest) in [
+    for (path, mode, digest) in [
         (
             "provenance.json",
-            false,
+            0o644,
             "00e52cd888f2844ac5219e6141f4ab08e4c420f5b061a3b0671483183abaa795",
         ),
         (
             "runtime-files.txt",
-            false,
+            0o644,
             "5e2ffa3678f3522d1b48ccb42c2b5289f41d11f6c60bec8aceb4d6d224195771",
         ),
         (
             SOURCE,
-            true,
+            0o755,
             "0d2c772e13ebc3576fde8f9c49531f956d16f0027cd63b6757df58db270c254b",
         ),
     ] {
-        release::verified_package_member(&package, path, executable.then_some(0o755), digest)?;
+        release::verified_package_member(&package, path, Some(mode), digest)?;
     }
     Ok(())
 }
@@ -109,14 +154,41 @@ mod tests {
     use std::os::unix::fs::symlink;
 
     #[test]
-    fn only_the_two_verified_release_versions_supply_the_scoped_source() {
-        for supported in [b"0.1.0-alpha.1.pr.117", b"0.1.0-alpha.3.pr.132"] {
-            assert!(policy::filemap_scoped_lean_runtime_version(supported));
-        }
-        for rejected in ["", "0.1.0-alpha.3.pr.131", "0.1.0-alpha.3.pr.132-extra"] {
-            assert!(!policy::filemap_scoped_lean_runtime_version(
-                rejected.as_bytes()
-            ));
+    fn transport_version_selects_the_pinned_release_and_platform() {
+        let (platform, asset, _) = runtime_platform().unwrap();
+        for version in [
+            "0.1.0-alpha.1.pr.117",
+            "0.1.0-alpha.3.pr.132",
+            "0.1.0-alpha.4.pr.134",
+        ] {
+            let checksum = "0123456789abcdef".repeat(4);
+            let raw = format!(
+                r#"
+                version = "{version}"
+                strip_components = 0
+                bin_path = "."
+                [platforms.{platform}]
+                url = "https://github.com/the-omega-institute/trureturing-harness-lean/releases/download/compiled-judge-runtime-v{version}/{RUNTIME}-{asset}.tar.gz"
+                checksum = "sha256:{checksum}"
+            "#
+            );
+            let check = |pin: &str| verify_runtime_pin(&pin.parse().unwrap(), platform, asset);
+            check(&raw).unwrap();
+            for bad in [
+                raw.replace("github.com/", "example.invalid/"),
+                raw.replace(
+                    "releases/download/compiled-judge-runtime-v",
+                    "releases/download/different-v",
+                ),
+                raw.replace(&format!("-{asset}.tar.gz"), "-other.tar.gz"),
+                raw.replace(&checksum, "abcd"),
+                raw.replace("sha256:", "sha1:"),
+                raw.replace("strip_components = 0", "strip_components = 1"),
+                raw.replace("bin_path = \".\"", "bin_path = \"bin\""),
+                raw.replace(version, "../other"),
+            ] {
+                assert!(check(&bad).is_err(), "{bad}");
+            }
         }
     }
 
