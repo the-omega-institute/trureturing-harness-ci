@@ -44,7 +44,7 @@ jobs:
           CARGO_TARGET_DIR: ${{ runner.temp }}/admission-target
         run: |
           cargo fmt --check
-          cargo test --locked --bin trureturing-admission
+          cargo test --locked --lib --bin trureturing-admission
           cargo build --locked --release --bin trureturing-admission
       - name: Publish the managed rules and renderer dependencies
         working-directory: pinned-tools-source
@@ -77,8 +77,8 @@ jobs:
         run: |
           driver="$RUNNER_TEMP/admission-target/release/trureturing-admission"
           archive="$RUNNER_TEMP/trureturing-admission-$PLATFORM.tar.gz"
-          python3 -I -B ci-detect/package_admission.py "$driver" "$RUNNER_TEMP/admission-managed" "$RUNTIME" "$archive"
-          python3 -I -B ci-detect/package_admission.py "$driver" "$RUNNER_TEMP/admission-managed" "$RUNTIME" "$RUNNER_TEMP/repeat.tar.gz"
+          python3 -I -B ci-detect/package_admission.py "$driver" "$RUNNER_TEMP/admission-managed" pinned-tools-source "$RUNTIME" "$archive"
+          python3 -I -B ci-detect/package_admission.py "$driver" "$RUNNER_TEMP/admission-managed" pinned-tools-source "$RUNTIME" "$RUNNER_TEMP/repeat.tar.gz"
           cmp "$archive" "$RUNNER_TEMP/repeat.tar.gz"
           mkdir "$RUNNER_TEMP/installed" "$RUNNER_TEMP/consumer"
           tar -xzf "$archive" -C "$RUNNER_TEMP/installed"

@@ -6,6 +6,35 @@ use vstd::prelude::*;
 
 verus! {
 
+pub fn first_missing_input(present: &[bool]) -> (missing: Option<usize>)
+    ensures
+        match missing {
+            Some(index) => index < present.len() && !present@[index as int]
+                && forall|i: int| 0 <= i < index ==> #[trigger] present@[i],
+            None => forall|i: int| 0 <= i < present.len() ==> #[trigger] present@[i],
+        },
+{
+    let mut index = 0;
+    while index < present.len()
+        invariant
+            index <= present.len(),
+            forall|i: int| 0 <= i < index ==> #[trigger] present@[i],
+        decreases present.len() - index,
+    {
+        if !present[index] {
+            return Some(index);
+        }
+        index += 1;
+    }
+    None
+}
+
+pub fn rule_build_input_available(present: bool, inventoried: bool, released: bool) -> (available: bool)
+    ensures available == (present || (!inventoried && released)),
+{
+    present || (!inventoried && released)
+}
+
 // The managed current command accepts one changed-paths manifest and optional
 // scoped reports and scope base. A protected base belongs to the delta command.
 pub fn add_current_option(seen: u8, flag: u8, has_value: bool) -> (next: u8)

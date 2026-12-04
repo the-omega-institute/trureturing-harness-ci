@@ -1,0 +1,22 @@
+{
+  "tools/Architecture/BannedSymbols.txt": {
+    "member": "managed/Scripting/BannedSymbols.txt",
+    "sha256": "4a7f8b5a7fd72830d798d1f7b4fdeb010ea1be0d089e68e96a6a495451ea646b"
+  },
+  "tools/Architecture/BannedSymbols.Determinism.txt": {
+    "member": "managed/Scripting/BannedSymbols.Determinism.txt",
+    "sha256": "a19be5fdae27542b99514374fa5bb59ae33d66ec0ca956e0e98b0d7afc3056d7"
+  },
+  "tools/Architecture/BannedSymbols.Guid.txt": {
+    "member": "managed/Scripting/BannedSymbols.Guid.txt",
+    "sha256": "2fb1c322931e81e2c258e90468bed4c781adcd900a2fe89bc51478875c34e390"
+  },
+  "tools/StrataLint.Engine/packages.lock.json": {
+    "member": "managed/RuleBuildInputs/packages.lock.json",
+    "sha256": "b9c6e675f950dfd0dd77c8565230944d3b5cc86be0e462deabd793217360a43b"
+  },
+  "tools/StrataLint.Engine/RepositoryIo/EngineeringProjectRegistry.cs": {
+    "member": "managed/RuleBuildInputs/EngineeringProjectRegistry.cs",
+    "sha256": "7146debeea901aadf68306f850ef74b34c81f39c1fb168a1ca76d9758a52c981"
+  }
+}
