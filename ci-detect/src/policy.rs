@@ -279,6 +279,16 @@ pub fn filemap_registry_roles(loaded: bool, loader: bool, checker: bool) -> (rol
     RegistryRoles { consumer: loaded && (loader || checker), data_verifier: loaded && loader }
 }
 
+pub fn filemap_admission_roles(observed: bool, name: &str) -> (roles: RegistryRoles)
+    ensures roles.consumer == (observed && name.spec_bytes() == "ProtectedSourceRuleBuildInputs".spec_bytes()),
+            roles.data_verifier == (observed && name.spec_bytes() == "trureturing-admission".spec_bytes()),
+{
+    RegistryRoles {
+        consumer: observed && same_bytes(name.as_bytes(), "ProtectedSourceRuleBuildInputs".as_bytes()),
+        data_verifier: observed && same_bytes(name.as_bytes(), "trureturing-admission".as_bytes()),
+    }
+}
+
 pub fn filemap_scribe_report_role(
     observed: bool, judge_data: bool, committed: bool, path: &str, name: &str, field: &str,
 ) -> (resolved: bool)

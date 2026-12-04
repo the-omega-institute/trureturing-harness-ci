@@ -1,4 +1,5 @@
 mod actors;
+mod admission;
 mod archive_paths;
 mod compiled_judge;
 mod conform;

@@ -148,10 +148,14 @@ pub(super) struct RegistryInputs<'a> {
     pub domains: bool,
     pub engineering: bool,
     pub lean_report: bool,
+    pub admission: bool,
 }
 
 impl RegistryInputs<'_> {
     fn roles(&self, pattern: &str, name: &str) -> crate::policy::RegistryRoles {
+        if pattern == super::admission::BINDING {
+            return crate::policy::filemap_admission_roles(self.admission, name);
+        }
         let (loaded, loader, checker) = match pattern {
             super::paths::DOMAIN_PATH => (self.domains, name == DOMAINS_LOADER, false),
             super::dependencies::ENGINEERING => {
@@ -391,6 +395,41 @@ pub(super) fn inspect_verifiers(
 mod tests {
     use super::*;
     use crate::filemap::{Registry, entry, facts::GeneratedRow};
+
+    #[test]
+    fn observed_admission_roles_resolve_the_binding_only() {
+        for observed in [false, true] {
+            let inputs = RegistryInputs {
+                admission: observed,
+                ..Default::default()
+            };
+            for (path, name, consumer, verifier) in [
+                (
+                    super::super::admission::BINDING,
+                    "ProtectedSourceRuleBuildInputs",
+                    observed,
+                    false,
+                ),
+                (
+                    super::super::admission::BINDING,
+                    "trureturing-admission",
+                    false,
+                    observed,
+                ),
+                (super::super::admission::BINDING, "other", false, false),
+                (
+                    "Meta/unrelated.json",
+                    "ProtectedSourceRuleBuildInputs",
+                    false,
+                    false,
+                ),
+                ("Meta/unrelated.json", "trureturing-admission", false, false),
+            ] {
+                let roles = inputs.roles(path, name);
+                assert_eq!((roles.consumer, roles.data_verifier), (consumer, verifier));
+            }
+        }
+    }
 
     #[test]
     fn scoped_lean_source_removes_only_the_six_warranted_findings() {

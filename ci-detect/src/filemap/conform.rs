@@ -641,7 +641,37 @@ pub(super) fn inspect(
         available.extend(["ScribeEmitter", "ScribeCompiler"]);
     }
     let domains = super::paths::read_domains()?;
+    use super::admission;
+    let admission_selected = candidate
+        .registered_judge_data(admission::BINDING)
+        .is_some_and(|entry| {
+            entry.row.runtime_disposition == "committed-source"
+                && entry.link.is_none()
+                && (entry.verifies(admission::VERIFIER)
+                    || entry
+                        .consumers
+                        .iter()
+                        .any(|name| name == admission::CONSUMER))
+        })
+        && candidate
+            .by_path
+            .get(admission::PROFILE)
+            .is_some_and(|row| {
+                row.kind == FileKind::Regular && row.index_mode == Some(Mode::Plain)
+            })
+        && candidate
+            .registry
+            .registered_judge_program(admission::PROFILE)
+        && candidate
+            .registered_judge_data(super::dependencies::ENGINEERING)
+            .is_some();
+    let admission = if admission_selected {
+        admission::observe()?
+    } else {
+        admission::Observation::Absent
+    };
     let registry_inputs = super::actors::RegistryInputs {
+        admission: matches!(admission, admission::Observation::Verified),
         filemap: candidate.registry_input_patterns(),
         engineering,
         domains: domains.is_ok()
@@ -652,6 +682,16 @@ pub(super) fn inspect(
     };
 
     let mut findings = Vec::new();
+    if let admission::Observation::Rejected(reason) = admission
+        && scope.includes(admission::BINDING)
+    {
+        add(
+            &mut findings,
+            "FILEMAP-SOURCE-RULE-BUILD-INPUTS",
+            admission::BINDING,
+            reason,
+        );
+    }
     if let lean_report::Observation::Rejected(reason) = lean_report
         && scope.includes(lean_report::MANIFEST)
     {
