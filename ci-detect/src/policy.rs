@@ -66,6 +66,12 @@ pub fn source_options_complete(count: usize, current: bool, protected: bool) -> 
     current && (count == 1 || (count == 3 && protected))
 }
 
+pub fn gate_authority_options_complete(count: usize, check: bool) -> (accepted: bool)
+    ensures accepted == (count == 1 && check),
+{
+    count == 1 && check
+}
+
 pub enum CheckOutcome { Success, Timeout, Cancelled, Failure }
 
 pub fn check_outcome(code: u8) -> (outcome: CheckOutcome)
