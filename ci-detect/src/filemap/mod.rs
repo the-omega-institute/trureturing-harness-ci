@@ -4,6 +4,8 @@ mod conform;
 mod dependencies;
 mod entry;
 mod facts;
+mod materials;
+pub use materials::CheckMaterials;
 mod paths;
 pub mod release;
 mod scope;
