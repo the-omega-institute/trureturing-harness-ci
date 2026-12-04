@@ -1,6 +1,7 @@
 use super::{Result, ordinal};
 use serde::{Deserialize, Deserializer, de::DeserializeOwned};
 use std::{
+    collections::BTreeSet,
     fs, io,
     path::Path,
     process::{Command, Output},
@@ -142,6 +143,53 @@ pub(super) fn require_git_root() -> Result<()> {
     } else {
         Err("filemap-conform must run at the candidate Git worktree root".into())
     }
+}
+
+pub(super) fn staged_tools_deletions(root: &Path) -> Result<BTreeSet<String>> {
+    let output = Command::new("git")
+        .arg("-C")
+        .arg(root)
+        .args([
+            "diff",
+            "--cached",
+            "--no-renames",
+            "--name-only",
+            "--diff-filter=D",
+            "-z",
+            "--",
+            "tools",
+        ])
+        .output()
+        .map_err(|error| error.to_string())?;
+    if !output.status.success() {
+        return Err(format!(
+            "read staged tools deletions: {}",
+            String::from_utf8_lossy(&output.stderr)
+        ));
+    }
+    let names = std::str::from_utf8(&output.stdout).map_err(|error| error.to_string())?;
+    Ok(names.split_terminator('\0').map(str::to_owned).collect())
+}
+
+pub(super) fn host_owns(root: &Path, name: &str, claimed: &BTreeSet<String>) -> Result<bool> {
+    let child_prefix = format!("{name}/");
+    if claimed.iter().any(|path| path.starts_with(&child_prefix)) {
+        return Ok(true);
+    }
+    let mut relative = std::path::PathBuf::new();
+    for part in name.split('/') {
+        relative.push(part);
+        if relative.to_str().is_some_and(|path| claimed.contains(path)) {
+            return Ok(true);
+        }
+        match fs::symlink_metadata(root.join(&relative)) {
+            Ok(info) if relative == Path::new(name) || !info.is_dir() => return Ok(true),
+            Ok(_) => {}
+            Err(error) if error.kind() == io::ErrorKind::NotFound => {}
+            Err(error) => return Err(format!("{}: {error}", relative.display())),
+        }
+    }
+    Ok(false)
 }
 
 pub(super) fn read_worktree() -> Result<Vec<WorktreeRow>> {

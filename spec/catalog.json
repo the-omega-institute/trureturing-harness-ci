@@ -24,12 +24,14 @@
       "acceptance": [
         "The production command validates the scope before repository inspection and emits the scope header and ordinal findings with the reference exit status.",
         "Explicit paths select coverage, modes, population, path policy, directory kinds and dependency findings. Actor and generated findings follow the scope flags, with related patterns expanding generated findings. Repository-wide inputs and global findings remain active.",
-        "Compare scoped invocations with the fixed C# checker on real Chrono CI and Scribe inputs, including the historical 13-path review scope."
+        "Compare scoped invocations with the fixed C# checker on real Chrono CI and Scribe inputs, including the historical 13-path review scope.",
+        "Resolve the registered SnapshotDecoder verifier from the SHA-256-checked installed Scribe source when the checkout retires its tools release. Honor worktree entries and staged deletions."
       ],
       "requires": ["ci/worktree-inventory"],
       "evidence": [
         "https://github.com/the-omega-institute/trureturing-harness-ci/issues/37",
-        "https://github.com/the-omega-institute/trureturing/issues/29037"
+        "https://github.com/the-omega-institute/trureturing/issues/29037",
+        "https://github.com/the-omega-institute/trureturing-harness-ci/issues/112"
       ]
     },
     {

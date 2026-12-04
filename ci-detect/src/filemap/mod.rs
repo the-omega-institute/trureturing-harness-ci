@@ -12,6 +12,7 @@ mod lean_report;
 mod paths;
 pub mod release;
 mod scope;
+mod snapshot_decoder;
 mod source;
 
 use std::collections::{BTreeSet, HashSet};
