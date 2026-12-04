@@ -7,6 +7,44 @@ use vstd::prelude::*;
 use vstd::string::StringSliceAdditionalSpecFns;
 
 verus! {
+pub enum FormulaToken { Number, Bound, Unbound, Sqrt, Open, Close, Sign, Product, End }
+
+pub enum FormulaStep { Value, Sign, Operator, Open, Sqrt, Close, Accept, Unbound, NeedFactor, NeedClose, Trailing }
+
+pub fn formula_step(factor: bool, nested: bool, token: FormulaToken) -> (step: FormulaStep)
+    ensures
+        (step is Value) == (factor && (token is Number || token is Bound)),
+        (step is Sign) == (factor && token is Sign),
+        (step is Operator) == (!factor && (token is Sign || token is Product)),
+        (step is Open) == (factor && token is Open),
+        (step is Sqrt) == (factor && token is Sqrt),
+        (step is Unbound) == (factor && token is Unbound),
+        (step is Close) == (!factor && nested && token is Close),
+        (step is Accept) == (!factor && !nested && token is End),
+        (step is NeedFactor) == (factor && (token is Product || token is Close || token is End)),
+        (step is NeedClose) == (!factor && nested && !(token is Sign || token is Product || token is Close)),
+        (step is Trailing) == (!factor && !nested && !(token is Sign || token is Product || token is End)),
+{
+    if factor {
+        match token {
+            FormulaToken::Number | FormulaToken::Bound => FormulaStep::Value,
+            FormulaToken::Sign => FormulaStep::Sign,
+            FormulaToken::Open => FormulaStep::Open,
+            FormulaToken::Sqrt => FormulaStep::Sqrt,
+            FormulaToken::Unbound => FormulaStep::Unbound,
+            _ => FormulaStep::NeedFactor,
+        }
+    } else {
+        match token {
+            FormulaToken::Sign | FormulaToken::Product => FormulaStep::Operator,
+            FormulaToken::Close if nested => FormulaStep::Close,
+            FormulaToken::End if !nested => FormulaStep::Accept,
+            _ if nested => FormulaStep::NeedClose,
+            _ => FormulaStep::Trailing,
+        }
+    }
+}
+
 pub enum ArtifactCapacity { WithinLimit, Observe, Exceeded }
 
 pub fn current_artifact_capacity(lines: u32, soft: u32, hard: u32) -> (result: ArtifactCapacity)

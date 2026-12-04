@@ -98,6 +98,22 @@
       "evidence": [
         "https://github.com/the-omega-institute/trureturing-harness-ci/issues/67"
       ]
+    },
+    {
+      "id": "harness-ci/current-formula-expression",
+      "title": "Validate current admission formula expressions",
+      "behavior": "Check ordered formula strings using the reference names supplied by the current rule.",
+      "acceptance": [
+        "Preserve lexical error precedence, reference lookup, operand and operator positions, and nested parenthesis diagnostics.",
+        "Return the original ordered per-expression results for each batch, including an empty batch.",
+        "Compare the historical public Make entry and a component-only rollback on identical evidence inputs."
+      ],
+      "requires": [
+        "harness-ci/registered-check-materials"
+      ],
+      "evidence": [
+        "https://github.com/the-omega-institute/trureturing-harness-ci/issues/69"
+      ]
     }
   ],
   "deliveries": []
