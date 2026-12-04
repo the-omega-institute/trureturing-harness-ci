@@ -42,6 +42,13 @@ fn accepts(arguments: &[OsString]) -> bool {
 
 fn main() {
     let arguments: Vec<_> = env::args_os().skip(1).collect();
+    if arguments.len() == 1 && arguments[0] == "report-dependency-sources" {
+        if let Err(error) = report_dependency_sources() {
+            eprintln!("{error}");
+            std::process::exit(1);
+        }
+        return;
+    }
     if arguments.len() == 1 && arguments[0] == "topology-projects" {
         if let Err(error) = topology_projects() {
             eprintln!("{error}");
@@ -75,6 +82,15 @@ fn main() {
     let error = Command::new("dotnet").arg(managed).args(arguments).exec();
     eprintln!("INFRASTRUCTURE_FAILURE cannot start current admission: {error}");
     std::process::exit(2);
+}
+
+fn report_dependency_sources() -> trureturing_ci_detect::Result<()> {
+    let program = env::var_os("TRURETURING_SCRIBE_CONTENT")
+        .ok_or("missing installed Scribe content reader")?;
+    let request: trureturing_ci_detect::report_sources::Request =
+        serde_json::from_reader(io::stdin().lock())?;
+    serde_json::to_writer(io::stdout().lock(), &request.read(&program)?)?;
+    Ok(())
 }
 
 fn topology_projects() -> trureturing_ci_detect::Result<()> {
