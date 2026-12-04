@@ -749,3 +749,106 @@ fn bound_current_admission_preserves_the_delta_command_and_first_failure() {
     );
     assert!(!root.join("delta.args").exists());
 }
+
+#[test]
+fn planned_programs_use_the_bound_workspace_or_the_cached_lake_commands() {
+    use std::ffi::OsStr;
+    use std::os::unix::fs::PermissionsExt;
+    let directory = tempfile::tempdir().unwrap();
+    let root = directory.path();
+    fs::create_dir_all(root.join("src/Local")).unwrap();
+    for name in ["Zed'", "Alpha"] {
+        fs::write(root.join(format!("src/Local/{name}.lean")), "").unwrap();
+    }
+    fs::write(root.join("changed"), "").unwrap();
+    let all = ["Local.Zed'", "Outside.Only", "Local.Alpha"];
+    let driver = root.join("lakefile.toml");
+    #[cfg(not(target_os = "linux"))]
+    let workspace_name = OsStr::new("installed workspace");
+    #[cfg(target_os = "linux")]
+    let workspace_name = {
+        use std::os::unix::ffi::OsStrExt;
+        OsStr::from_bytes(b"installed workspace\xff")
+    };
+    let workspace = root.join(workspace_name);
+    let cache = root.join("tools/scripts/worktree/lean-cache-run.sh");
+    fs::create_dir_all(cache.parent().unwrap()).unwrap();
+    let recorder = r#"#!/bin/sh
+{
+    printf '%s|' "$FULL_BUILD" "$STRATALINT_LEAN_PRODUCER_DLL" "$@"
+    printf '\n'
+} >> calls
+case "$3" in build-programs) exit "$BUILD_EXIT" ;; test-programs) exit "$TEST_EXIT" ;; esac
+"#;
+    fs::write(&workspace, recorder).unwrap();
+    fs::set_permissions(&workspace, fs::Permissions::from_mode(0o755)).unwrap();
+    fs::write(cache, recorder).unwrap();
+    let admission = root.join("admission");
+    fs::write(&admission, "#!/bin/sh\nprintf '%s\\n' \"$1\" >> calls\n").unwrap();
+    fs::set_permissions(&admission, fs::Permissions::from_mode(0o755)).unwrap();
+    let invoke = |binding: Option<&OsStr>, programs: &[&str], build: u8, test: u8| {
+        fs::write(
+            root.join("plan"),
+            json!({"targets": [], "programs": programs}).to_string(),
+        )
+        .unwrap();
+        fs::write(root.join("calls"), "").unwrap();
+        let mut command = Command::new(env!("CARGO_BIN_EXE_trureturing-ci-check"));
+        command
+            .current_dir(root)
+            .args([
+                "read-lean-plan",
+                "changed",
+                "--read-plan",
+                "plan",
+                "--protected-base",
+                "base",
+            ])
+            .env_remove("TRURETURING_PROGRAM_WORKSPACE")
+            .env("TRURETURING_ADMISSION", &admission)
+            .env("TRURETURING_DELTA_ADMISSION", &admission)
+            .env("FULL_BUILD", "1")
+            .env("STRATALINT_LEAN_PRODUCER_DLL", "producer path")
+            .env("BUILD_EXIT", build.to_string())
+            .env("TEST_EXIT", test.to_string());
+        if let Some(binding) = binding {
+            command.env("TRURETURING_PROGRAM_WORKSPACE", binding);
+        }
+        let output = command.output().unwrap();
+        (
+            output.status.code().unwrap(),
+            fs::read_to_string(root.join("calls")).unwrap(),
+        )
+    };
+    let bound = Some(workspace.as_os_str());
+    let build =
+        "0|producer path|--host-root|.|build-programs|Local.Zed'|Outside.Only|Local.Alpha|\n";
+    let test = "0|producer path|--host-root|.|test-programs|Local.Zed'|Local.Alpha|\n";
+    let checks = "check-current\ncheck-delta\n";
+    fs::write(&driver, "testDriver = 'runTests'").unwrap();
+    assert_eq!(
+        invoke(bound, &all, 0, 0),
+        (0, format!("{build}{test}{checks}"))
+    );
+    assert_eq!(invoke(bound, &all, 73, 0), (73, build.into()));
+    assert_eq!(invoke(bound, &all, 0, 77), (77, format!("{build}{test}")));
+    for binding in [None, Some(OsStr::new(""))] {
+        let legacy_build = "0|producer path|lake|-d|tools/lean-inspector-reg|build|+Local.Zed'|+Outside.Only|+Local.Alpha|\n";
+        let legacy_test = "0|producer path|lake|test|--|Local.Zed'|Local.Alpha|\n";
+        assert_eq!(
+            invoke(binding, &all, 0, 0),
+            (0, format!("{legacy_build}{legacy_test}{checks}"))
+        );
+    }
+    fs::write(&driver, "testDriver = false").unwrap();
+    assert_eq!(invoke(bound, &all, 0, 0), (0, format!("{build}{checks}")));
+    fs::remove_file(driver).unwrap();
+    assert_eq!(
+        invoke(bound, &["Outside.Only"], 0, 0),
+        (
+            0,
+            format!("0|producer path|--host-root|.|build-programs|Outside.Only|\n{checks}")
+        )
+    );
+    assert_eq!(invoke(bound, &[], 0, 0), (0, checks.into()));
+}

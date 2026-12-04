@@ -272,7 +272,7 @@ fn execute(
         }
         producer = Some(String::from_utf8(output.stdout)?.trim().into());
     }
-    let scoped = |program: &str| {
+    let scoped = |program: &OsStr| {
         let mut c = Command::new(program);
         c.env("FULL_BUILD", "0");
         if let Some(v) = &producer {
@@ -281,11 +281,19 @@ fn execute(
         c
     };
     if !plan.programs.is_empty() {
-        checked(
-            scoped("bash")
+        let workspace = env::var_os("TRURETURING_PROGRAM_WORKSPACE").filter(|s| !s.is_empty());
+        let executable = workspace.as_deref().unwrap_or(OsStr::new("bash"));
+        let mut build = scoped(executable);
+        if workspace.is_some() {
+            build
+                .args(["--host-root", ".", "build-programs"])
+                .args(&plan.programs);
+        } else {
+            build
                 .args([CACHE, "lake", "-d", "tools/lean-inspector-reg", "build"])
-                .args(plan.programs.iter().map(|m| format!("+{m}"))),
-        )?;
+                .args(plan.programs.iter().map(|m| format!("+{m}")));
+        }
+        checked(&mut build)?;
         let internal: Vec<_> = plan
             .programs
             .iter()
@@ -297,11 +305,13 @@ fn execute(
             })
             .collect();
         if !internal.is_empty() && test_driver()? {
-            checked(
-                scoped("bash")
-                    .args([CACHE, "lake", "test", "--"])
-                    .args(internal),
-            )?;
+            let mut test = scoped(executable);
+            if workspace.is_some() {
+                test.args(["--host-root", ".", "test-programs"]);
+            } else {
+                test.args([CACHE, "lake", "test", "--"]);
+            }
+            checked(test.args(internal))?;
         }
     }
     let temp = tempfile::Builder::new().prefix("ci-pr-lean-").tempdir()?;
@@ -315,13 +325,13 @@ fn execute(
             "prepare",
             index,
             &report,
-            scoped("make").args(["lean-report-prepare", &targets]),
+            scoped("make".as_ref()).args(["lean-report-prepare", &targets]),
         )?;
         report_stage(
             "report",
             index,
             &report,
-            scoped("make")
+            scoped("make".as_ref())
                 .args(["lean-report-scoped", &targets])
                 .env("LEAN_REPORT", &report)
                 .env("LEAN_NUM_THREADS", "1"),
