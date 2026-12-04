@@ -114,6 +114,22 @@
       "evidence": [
         "https://github.com/the-omega-institute/trureturing-harness-ci/issues/69"
       ]
+    },
+    {
+      "id": "harness-ci/registered-rule-build-inputs",
+      "title": "Select registered rule build inputs for protected admission",
+      "behavior": "Resolve validated rule build input paths against the exact candidate snapshot supplied by the judge.",
+      "acceptance": [
+        "Return the exact case-sensitive registered set with the engineering manifest.",
+        "Refuse the first missing declaration in authored order and distinguish an absent manifest.",
+        "Compare the protected source prerequisite and a binding-only rollback on the same host inputs."
+      ],
+      "requires": [
+        "main/component-ownership"
+      ],
+      "evidence": [
+        "https://github.com/the-omega-institute/trureturing-harness-ci/issues/71"
+      ]
     }
   ],
   "deliveries": []

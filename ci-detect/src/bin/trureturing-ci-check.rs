@@ -394,6 +394,20 @@ fn producer_write_set(
 fn run() -> Result<u8> {
     let args: Vec<_> = env::args_os().skip(1).collect();
     if let [command] = args.as_slice()
+        && command == "rule-build-inputs"
+    {
+        let request: trureturing_ci_detect::rule_build_inputs::RuleBuildInputs =
+            serde_json::from_reader(io::stdin().lock())?;
+        match request.select() {
+            Ok(inputs) => serde_json::to_writer(io::stdout().lock(), &inputs)?,
+            Err(error) => {
+                eprintln!("{error}");
+                return Ok(1);
+            }
+        }
+        return Ok(0);
+    }
+    if let [command] = args.as_slice()
         && command == "formula-expressions"
     {
         trureturing_ci_detect::formula::write_results(io::stdin().lock(), io::stdout().lock())?;
@@ -460,7 +474,7 @@ fn run() -> Result<u8> {
         );
         return Ok(2);
     }
-    let usage = "usage: trureturing-ci-check current prepare|build-judge|prerequisite|check-delta or current lean-plan|pr-lean --scope-file FILE or unit NAME [--prepare] or local-unit NAME or registered-check-materials CHECK or current-capacity or formula-expressions or filemap-producer-write-set PRODUCER or filemap-conform [--producer-write-set PRODUCER | --scope PATH]";
+    let usage = "usage: trureturing-ci-check current prepare|build-judge|prerequisite|check-delta or current lean-plan|pr-lean --scope-file FILE or unit NAME [--prepare] or local-unit NAME or registered-check-materials CHECK or current-capacity or formula-expressions or rule-build-inputs or filemap-producer-write-set PRODUCER or filemap-conform [--producer-write-set PRODUCER | --scope PATH]";
     if let [command, phase, flag, file] = args.as_slice()
         && command == "current"
         && flag == "--scope-file"

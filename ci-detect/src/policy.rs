@@ -7,6 +7,29 @@ use vstd::prelude::*;
 use vstd::string::StringSliceAdditionalSpecFns;
 
 verus! {
+pub fn first_missing_input(present: &[bool]) -> (missing: Option<usize>)
+    ensures
+        match missing {
+            Some(index) => index < present.len() && !present@[index as int]
+                && forall|i: int| 0 <= i < index ==> #[trigger] present@[i],
+            None => forall|i: int| 0 <= i < present.len() ==> #[trigger] present@[i],
+        },
+{
+    let mut index = 0;
+    while index < present.len()
+        invariant
+            index <= present.len(),
+            forall|i: int| 0 <= i < index ==> #[trigger] present@[i],
+        decreases present.len() - index,
+    {
+        if !present[index] {
+            return Some(index);
+        }
+        index += 1;
+    }
+    None
+}
+
 pub enum FormulaToken { Number, Bound, Unbound, Sqrt, Open, Close, Sign, Product, End }
 
 pub enum FormulaStep { Value, Sign, Operator, Open, Sqrt, Close, Accept, Unbound, NeedFactor, NeedClose, Trailing }
