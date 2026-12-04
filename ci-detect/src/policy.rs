@@ -35,9 +35,9 @@ pub fn rule_build_input_available(present: bool, inventoried: bool, released: bo
     present || (!inventoried && released)
 }
 
-// The managed current command accepts one changed-paths manifest and optional
-// scoped reports and scope base. A protected base belongs to the delta command.
-pub fn add_current_option(seen: u8, flag: u8, has_value: bool) -> (next: u8)
+// Both commands consume changed paths and optional scoped reports. Bit four
+// represents a scope base for current admission or the required protected base for delta.
+pub fn add_check_option(seen: u8, flag: u8, has_value: bool) -> (next: u8)
     ensures next == (if seen <= 7 && (flag == 1 || flag == 2 || flag == 4)
         && has_value && (seen & flag) == 0 { seen | flag } else { 8u8 }),
 {
@@ -48,10 +48,10 @@ pub fn add_current_option(seen: u8, flag: u8, has_value: bool) -> (next: u8)
     }
 }
 
-pub fn current_options_complete(seen: u8) -> (accepted: bool)
-    ensures accepted == (seen <= 7 && (seen & 1) != 0),
+pub fn check_options_complete(seen: u8, delta: bool) -> (accepted: bool)
+    ensures accepted == (seen <= 7 && (seen & 1) != 0 && (!delta || (seen & 4) != 0)),
 {
-    seen <= 7 && (seen & 1) != 0
+    seen <= 7 && (seen & 1) != 0 && (!delta || (seen & 4) != 0)
 }
 
 pub fn source_options_complete(count: usize, current: bool, protected: bool) -> (accepted: bool)

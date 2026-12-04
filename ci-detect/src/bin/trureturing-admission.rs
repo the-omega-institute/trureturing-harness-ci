@@ -1,6 +1,6 @@
 use std::{env, ffi::OsString, io, os::unix::process::CommandExt, process::Command};
 use trureturing_ci_detect::policy::{
-    add_current_option, current_options_complete, source_options_complete,
+    add_check_option, check_options_complete, source_options_complete,
 };
 use trureturing_ci_detect::rule_build_inputs::RuleBuildInputs;
 
@@ -19,7 +19,8 @@ fn accepts(arguments: &[OsString]) -> bool {
             options.get(1).is_some_and(|arg| arg == "--protected-base"),
         );
     }
-    if command != "check-current" {
+    let delta = command == "check-delta";
+    if !delta && command != "check-current" {
         return false;
     }
     let mut seen = 0;
@@ -27,15 +28,16 @@ fn accepts(arguments: &[OsString]) -> bool {
         let flag = match pair[0].to_str() {
             Some("--changed-paths-from") => 1,
             Some("--scoped-reports-from") => 2,
-            Some("--scope-base") => 4,
+            Some("--scope-base") if !delta => 4,
+            Some("--protected-base") if delta => 4,
             _ => 0,
         };
         let supplied = pair
             .get(1)
             .is_some_and(|s| !s.to_string_lossy().trim().is_empty());
-        seen = add_current_option(seen, flag, supplied);
+        seen = add_check_option(seen, flag, supplied);
     }
-    current_options_complete(seen)
+    check_options_complete(seen, delta)
 }
 
 fn main() {
@@ -133,6 +135,54 @@ mod tests {
             "--changed-paths-from",
             "--scope-base"
         ]));
+    }
+
+    #[test]
+    fn delta_requires_the_changed_paths_and_a_protected_base() {
+        let valid = [
+            "check-delta",
+            "--changed-paths-from",
+            "paths",
+            "--protected-base",
+            "base",
+        ];
+        assert!(check(&valid));
+        assert!(check(&[
+            "check-delta",
+            "--scoped-reports-from",
+            "reports",
+            "--protected-base",
+            "base",
+            "--changed-paths-from",
+            "paths"
+        ]));
+        for tail in [
+            &["--scope-base", "another"][..],
+            &["--protected-base", "another"],
+            &["--changed-paths-from", "again"],
+            &["--scoped-reports-from"],
+        ] {
+            assert!(!check(&[valid.as_slice(), tail].concat()));
+        }
+        for invalid in [
+            &["check-delta", "--protected-base", "base"][..],
+            &[
+                "check-delta",
+                "--changed-paths-from",
+                "paths",
+                "--protected-base",
+                "  ",
+            ],
+            &[
+                "check-delta",
+                "--changed-paths-from",
+                "paths",
+                "--scope-base",
+                "base",
+            ],
+        ] {
+            assert!(!check(invalid));
+        }
     }
 
     #[test]
