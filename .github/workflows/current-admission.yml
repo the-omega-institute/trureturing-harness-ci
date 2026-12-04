@@ -1,0 +1,107 @@
+name: Current admission runtime
+on:
+  pull_request:
+    paths:
+      - 'ci-detect/**'
+      - '.github/workflows/current-admission.yml'
+  push:
+    branches: [dev]
+    paths:
+      - 'ci-detect/**'
+      - '.github/workflows/current-admission.yml'
+permissions:
+  contents: read
+jobs:
+  package:
+    strategy:
+      matrix:
+        include:
+          - { runner: ubuntu-24.04, platform: linux-x86_64, runtime: linux-x64 }
+          - { runner: ubuntu-24.04-arm, platform: linux-aarch64, runtime: linux-arm64 }
+          - { runner: macos-15, platform: macos-aarch64, runtime: osx-arm64 }
+    runs-on: ${{ matrix.runner }}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+        with:
+          ref: ${{ github.event.pull_request.head.sha || github.sha }}
+          persist-credentials: false
+      - id: managed
+        run: jq -r 'to_entries[] | "\(.key)=\(.value)"' ci-detect/admission-source.json >> "$GITHUB_OUTPUT"
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+        with:
+          repository: ${{ steps.managed.outputs.repository }}
+          ref: ${{ steps.managed.outputs.source }}
+          path: pinned-tools-source
+          persist-credentials: false
+      - uses: actions/setup-dotnet@26b0ec14cb23fa6904739307f278c14f94c95bf1
+        env:
+          DOTNET_INSTALL_DIR: ${{ runner.temp }}/admission-dotnet
+        with:
+          global-json-file: pinned-tools-source/global.json
+      - name: Build the registered command
+        working-directory: ci-detect
+        env:
+          CARGO_TARGET_DIR: ${{ runner.temp }}/admission-target
+        run: |
+          cargo fmt --check
+          cargo test --locked --bin trureturing-admission
+          cargo build --locked --release --bin trureturing-admission
+      - name: Publish the managed rules and renderer dependencies
+        working-directory: pinned-tools-source
+        env:
+          PROJECT: ${{ steps.managed.outputs.project }}
+          REVISION: ${{ steps.managed.outputs.source }}
+        run: |
+          test "$(git rev-parse HEAD)" = "$REVISION"
+          dotnet publish "$PROJECT" -c Release --self-contained false -p:UseAppHost=false \
+            -p:RestoreLockedMode=true "-p:PathMap=$PWD=/trureturing-tools" --output "$RUNNER_TEMP/admission-managed"
+      - uses: jdx/mise-action@3277a0f272901982804abc53abd93520db809be4
+        if: matrix.platform != 'linux-aarch64'
+        with:
+          env: false
+          install: false
+          cache: false
+          version: 2026.11.12
+      - name: Verify the current-admission option policy
+        if: matrix.platform != 'linux-aarch64'
+        run: |
+          rustup toolchain install 1.95.0 --profile minimal
+          mise trust
+          mise install http:verus
+          mise exec http:verus -- verus --crate-type=lib --no-cheating --no-external-by-default \
+            ci-detect/src/policy.rs -o "$RUNNER_TEMP/current-admission-policy.rlib"
+      - name: Exercise the installed platform archive
+        env:
+          PLATFORM: ${{ matrix.platform }}
+          RUNTIME: ${{ matrix.runtime }}
+        run: |
+          driver="$RUNNER_TEMP/admission-target/release/trureturing-admission"
+          archive="$RUNNER_TEMP/trureturing-admission-$PLATFORM.tar.gz"
+          python3 -I -B ci-detect/package_admission.py "$driver" "$RUNNER_TEMP/admission-managed" "$RUNTIME" "$archive"
+          python3 -I -B ci-detect/package_admission.py "$driver" "$RUNNER_TEMP/admission-managed" "$RUNTIME" "$RUNNER_TEMP/repeat.tar.gz"
+          cmp "$archive" "$RUNNER_TEMP/repeat.tar.gz"
+          mkdir "$RUNNER_TEMP/installed" "$RUNNER_TEMP/consumer"
+          tar -xzf "$archive" -C "$RUNNER_TEMP/installed"
+          cd "$RUNNER_TEMP/consumer"
+          git init -q
+          touch changed
+          for stage in original installed; do
+            if test "$stage" = original; then cmd=(dotnet "$RUNNER_TEMP/admission-managed/StrataLint.dll"); else cmd=("$RUNNER_TEMP/installed/trureturing-admission"); fi
+            for case in invalid empty; do
+              if test "$case" = invalid; then args=(--protected-base HEAD --changed-paths-from changed); else args=(--changed-paths-from changed); fi
+              rc=0
+              "${cmd[@]}" check-current "${args[@]}" > "$RUNNER_TEMP/$stage-$case.out" 2> "$RUNNER_TEMP/$stage-$case.err" || rc=$?
+              test "$rc" -eq 2
+              grep '^INFRASTRUCTURE_FAILURE ' "$RUNNER_TEMP/$stage-$case.err" > "$RUNNER_TEMP/$stage-$case.failure"
+            done
+          done
+          for case in invalid empty; do
+            cmp "$RUNNER_TEMP/original-$case.failure" "$RUNNER_TEMP/installed-$case.failure"
+            cmp "$RUNNER_TEMP/original-$case.out" "$RUNNER_TEMP/installed-$case.out"
+          done
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9
+        with:
+          name: trureturing-admission-${{ matrix.platform }}
+          path: ${{ runner.temp }}/trureturing-admission-${{ matrix.platform }}.tar.gz
+          if-no-files-found: error
+          retention-days: 5

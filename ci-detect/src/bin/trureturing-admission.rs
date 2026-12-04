@@ -1,0 +1,106 @@
+use std::{env, ffi::OsString, os::unix::process::CommandExt, process::Command};
+use trureturing_ci_detect::policy::{add_current_option, current_options_complete};
+
+const USAGE: &str = "INFRASTRUCTURE_FAILURE USAGE: check-current [--scope-base SHA] | check-delta --protected-base SHA. Supply --changed-paths-from FILE [--scoped-reports-from FILE]";
+
+fn accepts(arguments: &[OsString]) -> bool {
+    let Some((command, options)) = arguments.split_first() else {
+        return false;
+    };
+    if command != "check-current" {
+        return false;
+    }
+    let mut seen = 0;
+    for pair in options.chunks(2) {
+        let flag = match pair[0].to_str() {
+            Some("--changed-paths-from") => 1,
+            Some("--scoped-reports-from") => 2,
+            Some("--scope-base") => 4,
+            _ => 0,
+        };
+        let supplied = pair
+            .get(1)
+            .is_some_and(|s| !s.to_string_lossy().trim().is_empty());
+        seen = add_current_option(seen, flag, supplied);
+    }
+    current_options_complete(seen)
+}
+
+fn main() {
+    let arguments: Vec<_> = env::args_os().skip(1).collect();
+    if !accepts(&arguments) {
+        eprintln!("{USAGE}");
+        std::process::exit(2);
+    }
+    let executable = env::current_exe().unwrap_or_else(|error| {
+        eprintln!("INFRASTRUCTURE_FAILURE cannot locate current admission: {error}");
+        std::process::exit(2);
+    });
+    let managed = executable.with_file_name("managed").join("StrataLint.dll");
+    let error = Command::new("dotnet").arg(managed).args(arguments).exec();
+    eprintln!("INFRASTRUCTURE_FAILURE cannot start current admission: {error}");
+    std::process::exit(2);
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn check(args: &[&str]) -> bool {
+        accepts(&args.iter().map(OsString::from).collect::<Vec<_>>())
+    }
+
+    #[test]
+    fn accepts_required_and_optional_pairs_in_the_original_orderings() {
+        assert!(check(&["check-current", "--changed-paths-from", "changes"]));
+        assert!(check(&[
+            "check-current",
+            "--scoped-reports-from",
+            "reports",
+            "--scope-base",
+            "SHA",
+            "--changed-paths-from",
+            "changes"
+        ]));
+        assert!(check(&[
+            "check-current",
+            "--changed-paths-from",
+            "--scope-base"
+        ]));
+    }
+
+    #[test]
+    fn refuses_missing_duplicate_blank_or_delta_only_arguments() {
+        for args in [
+            vec![],
+            vec!["check-current"],
+            vec!["check-current", "--scope-base", "SHA"],
+            vec!["check-current", "--changed-paths-from"],
+            vec!["check-current", "--changed-paths-from", "\u{2003}"],
+            vec![
+                "check-current",
+                "--changed-paths-from",
+                "one",
+                "--changed-paths-from",
+                "two",
+            ],
+            vec![
+                "check-current",
+                "--protected-base",
+                "SHA",
+                "--changed-paths-from",
+                "changes",
+            ],
+            vec![
+                "check-current",
+                "--other",
+                "x",
+                "--changed-paths-from",
+                "changes",
+            ],
+            vec!["check-delta", "--changed-paths-from", "changes"],
+        ] {
+            assert!(!check(&args), "{args:?}");
+        }
+    }
+}
