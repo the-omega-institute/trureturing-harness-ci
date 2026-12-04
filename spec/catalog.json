@@ -30,6 +30,20 @@
       "evidence": [
         "https://github.com/the-omega-institute/trureturing-harness-ci/issues/92"
       ]
+    },
+    {
+      "id": "admission/scoped-report-dependency-sources",
+      "title": "独立安装的 admission 校验受保护报告",
+      "behavior": "主仓在干净检出上通过 Make 对 Fourier 的受保护变更执行 current 与 delta。admission 使用当前 Git 快照登记的 Inspector 源码身份、已发行的报告验证器和 Scribe SDK 规则。",
+      "acceptance": [
+        "使用相同的报告、来源证明和目标核对历史验证器与独立发行包，记录损坏或缺失输入的退出结果。",
+        "对已有源码保留仓库内容，对跟踪或改动后缺失的源码报错。按登记摘要补齐已退役源码和 SDK 规则。",
+        "固定其他 pin，分别退回 admission、Scribe 内容读取器和报告验证器，重跑相同 Fourier 变更。"
+      ],
+      "requires": [],
+      "evidence": [
+        "https://github.com/the-omega-institute/trureturing-harness-ci/issues/97"
+      ]
     }
   ],
   "deliveries": []
