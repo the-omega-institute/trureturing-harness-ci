@@ -70,6 +70,18 @@
       ],
       "requires": ["harness-ci/filemap-inspection-scope"],
       "evidence": ["https://github.com/the-omega-institute/trureturing-harness-ci/issues/41"]
+    },
+    {
+      "id": "harness-ci/registered-check-materials",
+      "title": "Select the materials for a snapshot admission check",
+      "behavior": "The capacity and formula checks select registered paths from the inventory of the snapshot being judged.",
+      "acceptance": [
+        "Expand the project's FILEMAP patterns, remove exclusions and return unique paths in ordinal order.",
+        "Refuse missing literal includes, excluded literal includes, repeated declarations and unsafe patterns.",
+        "Preserve the actual SL-003 and SL-015 input lists and refusals on installed and package-free host snapshots."
+      ],
+      "requires": [],
+      "evidence": ["https://github.com/the-omega-institute/trureturing-harness-ci/issues/65"]
     }
   ],
   "deliveries": []

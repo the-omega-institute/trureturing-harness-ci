@@ -379,6 +379,12 @@ pub fn filemap_data_dependency(data: bool, policy: bool, machine: bool) -> (insp
 }
 
 verus! {
+pub fn registered_material_selected(included: bool, excluded: bool) -> (selected: bool)
+    ensures selected == (included && !excluded),
+{
+    included && !excluded
+}
+
 pub fn filemap_exact_entry(root: bool, charter: bool, exact: bool) -> (finding: bool)
     ensures finding == ((root || charter) && !exact),
 {
