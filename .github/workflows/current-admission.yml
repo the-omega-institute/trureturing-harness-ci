@@ -133,6 +133,33 @@ jobs:
             cmp "$RUNNER_TEMP/original-$case.failure" "$RUNNER_TEMP/installed-$case.failure"
             cmp "$RUNNER_TEMP/original-$case.out" "$RUNNER_TEMP/installed-$case.out"
           done
+          mkdir Golden
+          cat > Golden/gate-authority-roots.toml <<'TOML'
+          schema = "gate-authority-roots-v1"
+          [[roots]]
+          root_id = "Makefile/gate"
+          entrypoint = "Makefile"
+          TOML
+          printf 'gate:\n' > Makefile
+          for state in valid stale invalid; do
+            case "$state" in
+              valid) expected=0 ;;
+              stale) rm Makefile; expected=1 ;;
+              invalid) echo 'schema = "unknown"' > Golden/gate-authority-roots.toml; expected=2 ;;
+            esac
+            for implementation in original installed; do
+              if test "$implementation" = original; then
+                command=(dotnet "$RUNNER_TEMP/admission-managed/StrataLint.dll")
+              else
+                command=("$RUNNER_TEMP/installed/trureturing-admission")
+              fi
+              rc=0
+              "${command[@]}" gate-authority --check > "$implementation.out" 2> "$implementation.err" || rc=$?
+              test "$rc" -eq "$expected"
+            done
+            cmp original.out installed.out
+            cmp original.err installed.err
+          done
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9
         with:
           name: trureturing-admission-${{ matrix.platform }}

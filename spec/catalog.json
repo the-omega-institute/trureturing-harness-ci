@@ -44,6 +44,19 @@
       "evidence": [
         "https://github.com/the-omega-institute/trureturing-harness-ci/issues/97"
       ]
+    },
+    {
+      "id": "admission/gate-authority-check",
+      "title": "Check the registered gate roots through installed admission",
+      "behavior": "The native command accepts gate-authority --check and passes the host checkout to the existing gate authority validator.",
+      "acceptance": [
+        "Compare the original and installed commands on identical valid, stale and invalid catalogs, including their exit codes, stdout and stderr.",
+        "Reject extra options. Reproduce the historical receipt after restoring the original entrypoint."
+      ],
+      "requires": [],
+      "evidence": [
+        "https://github.com/the-omega-institute/trureturing-harness-ci/issues/99"
+      ]
     }
   ],
   "deliveries": []
