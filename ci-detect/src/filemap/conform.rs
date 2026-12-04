@@ -59,6 +59,11 @@ impl Registry {
             .collect()
     }
 
+    pub(super) fn tracked_judge_program(&self, path: &str, row: Option<&WorktreeRow>) -> bool {
+        row.is_some_and(|row| row.kind == FileKind::Regular && row.index_mode == Some(Mode::Plain))
+            && self.registered_judge_program(path)
+    }
+
     pub(super) fn registered_judge_program(&self, path: &str) -> bool {
         matches!(self.matches(path).as_slice(), [entry]
             if entry.pattern() == path
@@ -152,10 +157,8 @@ impl<'a> Candidate<'a> {
     }
 
     fn tracked_judge_program(&self, path: &str) -> bool {
-        self.by_path
-            .get(path)
-            .is_some_and(|row| row.kind == FileKind::Regular && row.index_mode == Some(Mode::Plain))
-            && self.registry.registered_judge_program(path)
+        self.registry
+            .tracked_judge_program(path, self.by_path.get(path).copied())
     }
 
     fn declares_lean_report_verifier(&self) -> bool {
