@@ -15,18 +15,21 @@ pub(super) enum Observation {
     Verified,
 }
 
-/// Query only this binding's three actual registration inputs. The full protected
-/// source gate selects the complete rule build inputs for its own snapshot.
-pub(super) fn observe() -> Result<Observation> {
+pub(super) fn pinned() -> Result<bool> {
     let pins: toml::Table = toml::from_str(&facts::read_text(PROFILE)?)
         .map_err(|error| format!("{PROFILE}: {error}"))?;
-    if pins
+    Ok(pins
         .get("tools")
         .and_then(|tools| tools.get("http:trureturing-admission"))
         .and_then(|tool| tool.get("version"))
         .and_then(toml::Value::as_str)
-        .is_none_or(str::is_empty)
-    {
+        .is_some_and(|version| !version.is_empty()))
+}
+
+/// Query only this binding's three actual registration inputs. The full protected
+/// source gate selects the complete rule build inputs for its own snapshot.
+pub(super) fn observe() -> Result<Observation> {
+    if !pinned()? {
         return Ok(Observation::Absent);
     }
     let files = [dependencies::ENGINEERING, BINDING, PROFILE];

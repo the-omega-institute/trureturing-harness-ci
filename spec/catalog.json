@@ -113,6 +113,20 @@
       ],
       "requires": ["harness-ci/filemap-inspection-scope"],
       "evidence": ["https://github.com/the-omega-institute/trureturing-harness-ci/issues/75"]
+    },
+    {
+      "id": "harness-ci/filemap-gate-authority",
+      "title": "Check gate authority through the installed admission profile",
+      "behavior": "FILEMAP verifies the tracked gate authority catalog using the production validator selected by the host. A successful check supplies the catalog consumer and verifier roles.",
+      "acceptance": [
+        "Require the exact catalog and the tracked admission profile. The catalog names GateAuthorityRootCatalogLoader as consumer and trureturing-admission as verifier.",
+        "Report stale and invalid roots and reject unsuccessful or malformed command output. Preserve the legacy registration and its original source when present.",
+        "Exercise the host Make entries, an unrelated registration, and independent checker, runtime and catalog rollbacks."
+      ],
+      "requires": [],
+      "evidence": [
+        "https://github.com/the-omega-institute/trureturing-harness-ci/issues/99"
+      ]
     }
   ],
   "deliveries": []

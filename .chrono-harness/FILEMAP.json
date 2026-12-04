@@ -600,6 +600,18 @@
       ]
     },
     {
+      "path": "ci-detect/src/filemap/admission.rs",
+      "owner": "ci-detect",
+      "surface": "product",
+      "cost": "unmeasured",
+      "edges": [
+        {
+          "kind": "test-execution",
+          "to": "test:ci-detect-tests"
+        }
+      ]
+    },
+    {
       "path": "ci-detect/src/filemap/archive_paths.rs",
       "owner": "ci-detect",
       "surface": "product",
@@ -661,6 +673,18 @@
     },
     {
       "path": "ci-detect/src/filemap/facts.rs",
+      "owner": "ci-detect",
+      "surface": "product",
+      "cost": "unmeasured",
+      "edges": [
+        {
+          "kind": "test-execution",
+          "to": "test:ci-detect-tests"
+        }
+      ]
+    },
+    {
+      "path": "ci-detect/src/filemap/gate_authority.rs",
       "owner": "ci-detect",
       "surface": "product",
       "cost": "unmeasured",
