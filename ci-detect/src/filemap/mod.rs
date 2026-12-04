@@ -5,6 +5,7 @@ mod conform;
 mod dependencies;
 mod entry;
 mod facts;
+mod lean_report;
 mod paths;
 pub mod release;
 mod scope;

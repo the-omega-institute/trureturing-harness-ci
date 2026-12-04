@@ -538,6 +538,14 @@ pub(super) fn read_bytes(path: &str) -> Result<Vec<u8>> {
     fs::read(path).map_err(|error| read_error(Path::new(path), error))
 }
 
+pub(super) fn entry_exists(path: &Path) -> Result<bool> {
+    match fs::symlink_metadata(path) {
+        Ok(_) => Ok(true),
+        Err(error) if error.kind() == io::ErrorKind::NotFound => Ok(false),
+        Err(error) => Err(read_error(path, error)),
+    }
+}
+
 pub(super) fn read_error(path: &Path, error: io::Error) -> String {
     let absolute = std::path::absolute(path).unwrap_or_else(|_| path.to_owned());
     match error.kind() {

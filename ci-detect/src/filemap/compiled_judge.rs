@@ -1,21 +1,10 @@
 use super::{
-    Registry, Result,
-    entry::{Kind, Plane},
-    facts::read_error,
+    Result,
+    facts::{entry_exists, read_error},
     release,
 };
-use crate::{policy, sha256_hex};
-use rustix::{
-    fd::OwnedFd,
-    fs::{Mode, OFlags, openat},
-};
-use std::{
-    ffi::OsStr,
-    fs::{self, File},
-    io::{self, Read},
-    os::unix::fs::PermissionsExt,
-    path::Path,
-};
+use crate::policy;
+use std::{ffi::OsStr, fs, path::Path};
 
 pub(super) const LEAN_BUILD: &str = "lean-build";
 pub(super) const SOURCE: &str = "tools/scripts/worktree/lean-cache-run.sh";
@@ -54,42 +43,6 @@ fn selected_version(host: &Path, name: &str) -> Result<String> {
         .ok_or_else(|| format!("{}: missing {name} version", path.display()))
 }
 
-fn verify_member(package: &OwnedFd, path: &str, executable: bool, digest: &str) -> Result<()> {
-    let parent = path
-        .rsplit_once('/')
-        .map(|(directory, _)| {
-            release::open_directory(package, directory, path)?
-                .ok_or_else(|| format!("missing runtime package directory for {path}"))
-        })
-        .transpose()?;
-    let name = path.rsplit('/').next().unwrap();
-    let descriptor = openat(
-        parent.as_ref().unwrap_or(package),
-        name,
-        release::READ_FILE | OFlags::NOFOLLOW,
-        Mode::empty(),
-    )
-    .map_err(|error| format!("{path}: {error}"))?;
-    let mut file = File::from(descriptor);
-    let metadata = file
-        .metadata()
-        .map_err(|error| format!("{path}: {error}"))?;
-    if !metadata.is_file() || executable && metadata.permissions().mode() & 0o7777 != 0o755 {
-        return Err(format!(
-            "{path}: expected a regular runtime package file with its published mode"
-        ));
-    }
-    let mut bytes = Vec::new();
-    file.read_to_end(&mut bytes)
-        .map_err(|error| format!("{path}: {error}"))?;
-    if sha256_hex(&bytes) != digest {
-        return Err(format!(
-            "{path}: SHA-256 differs from the published #117 runtime"
-        ));
-    }
-    Ok(())
-}
-
 fn verify_provider(host: &Path, reference: &Path) -> Result<()> {
     if !reference.is_absolute() {
         return Err("expected an absolute executable path".into());
@@ -105,7 +58,7 @@ fn verify_provider(host: &Path, reference: &Path) -> Result<()> {
         return Err("host does not select the supported compiled-judge runtime".into());
     }
     let package = release::open_root(executable.parent().unwrap())?;
-    verify_member(&package, RUNTIME, true, launcher_digest()?)?;
+    release::verified_package_member(&package, RUNTIME, Some(0o755), launcher_digest()?)?;
     // These exact files bind the audited tools revision and the launcher's
     // staging manifest to the source bytes used through the host's Lean recipe.
     for (path, executable, digest) in [
@@ -125,25 +78,17 @@ fn verify_provider(host: &Path, reference: &Path) -> Result<()> {
             "0d2c772e13ebc3576fde8f9c49531f956d16f0027cd63b6757df58db270c254b",
         ),
     ] {
-        verify_member(&package, path, executable, digest)?;
+        release::verified_package_member(&package, path, executable.then_some(0o755), digest)?;
     }
     Ok(())
-}
-
-fn exists(path: &Path) -> Result<bool> {
-    match fs::symlink_metadata(path) {
-        Ok(_) => Ok(true),
-        Err(error) if error.kind() == io::ErrorKind::NotFound => Ok(false),
-        Err(error) => Err(read_error(path, error)),
-    }
 }
 
 fn observe(host: &Path, aggregate: bool, reference: Option<&OsStr>) -> Result<bool> {
     let Some(reference) = reference else {
         return Ok(false);
     };
-    let aggregate = aggregate || exists(&host.join(release::PIN))?;
-    let live = !aggregate && exists(&host.join(SOURCE))?;
+    let aggregate = aggregate || entry_exists(&host.join(release::PIN))?;
+    let live = !aggregate && entry_exists(&host.join(SOURCE))?;
     if !policy::filemap_scoped_lean_source_selected(aggregate, live) {
         return Ok(false);
     }
@@ -156,18 +101,11 @@ pub(super) fn selected_source(host: &Path, aggregate: bool) -> Result<bool> {
         .map_err(|error| format!("{PROVIDER}: {error}"))
 }
 
-pub(super) fn registered_program(registry: &Registry) -> bool {
-    matches!(registry.matches(SOURCE).as_slice(), [entry]
-        if entry.pattern() == SOURCE
-            && entry.kind == Kind::Program
-            && entry.plane == Plane::Judge
-            && entry.row.runtime_disposition == "committed-source"
-            && entry.link.is_none())
-}
-
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::sha256_hex;
+    use std::os::unix::fs::PermissionsExt;
     use std::os::unix::fs::symlink;
 
     #[test]
@@ -203,7 +141,7 @@ mod tests {
         let script = root.join(SOURCE);
         fs::create_dir_all(script.parent().unwrap()).unwrap();
         let digest = sha256_hex(b"observed bytes");
-        let verify = || verify_member(&package, SOURCE, true, &digest);
+        let verify = || release::verified_package_member(&package, SOURCE, Some(0o755), &digest);
         assert!(verify().is_err());
         fs::write(&script, b"observed bytes").unwrap();
         fs::set_permissions(&script, fs::Permissions::from_mode(0o644)).unwrap();
