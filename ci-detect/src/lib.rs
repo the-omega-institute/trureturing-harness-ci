@@ -1,5 +1,6 @@
 pub mod policy;
 pub mod rule_build_inputs;
+pub mod topology_projects;
 
 use serde::Deserialize;
 use serde::de::{self, MapAccess, Visitor};

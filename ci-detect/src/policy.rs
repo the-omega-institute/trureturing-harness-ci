@@ -35,6 +35,12 @@ pub fn rule_build_input_available(present: bool, inventoried: bool, released: bo
     present || (!inventoried && released)
 }
 
+pub fn use_published_project(observed: bool, tracked_on_other_side: bool) -> (use_digest: bool)
+    ensures use_digest == (!observed && !tracked_on_other_side),
+{
+    !observed && !tracked_on_other_side
+}
+
 // Both commands consume changed paths and optional scoped reports. Bit four
 // represents a scope base for current admission or the required protected base for delta.
 pub fn add_check_option(seen: u8, flag: u8, has_value: bool) -> (next: u8)
