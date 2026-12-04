@@ -1,0 +1,162 @@
+//! Authenticate source files supplied by the selected FILEMAP Scribe.
+use super::{Registry, Result, facts, release};
+use std::{os::fd::OwnedFd, path::Path};
+
+struct SourceSet {
+    description: &'static str,
+    digest_variable: &'static str,
+    paths: &'static [&'static str],
+}
+
+const FROZEN: SourceSet = SourceSet {
+    description: "frozen ledger",
+    digest_variable: "TRURETURING_FILEMAP_FROZEN_SOURCES_SHA256",
+    paths: &[
+        "tools/StrataLint.Engine/Authorization/HeartsAuthorizationLedger.cs",
+        "tools/StrataLint.Engine/FrozenState/FrozenStatePath.cs",
+        "tools/StrataLint.Engine/FrozenState/FrozenStateRecord.cs",
+        "tools/StrataLint.Engine/FrozenState/FrozenStateWriter.cs",
+        "tools/StrataLint.Engine/Ledger/Admission/FrozenLedgerDeltaPredicate.cs",
+        "tools/StrataLint.Engine/Ledger/Admission/LeanPropositionSourceExtractor.cs",
+        "tools/StrataLint.Engine/Ledger/Admission/LeanSourceTokenizer.cs",
+        "tools/StrataLint.Engine/Ledger/FrozenContentAddress.cs",
+        "tools/StrataLint.Engine/Ledger/FrozenContentModels.cs",
+        "tools/StrataLint.Engine/Ledger/FrozenStatementIndex.cs",
+    ],
+};
+
+const RENDERER: SourceSet = SourceSet {
+    description: "renderer",
+    digest_variable: "TRURETURING_FILEMAP_RENDERER_SOURCES_SHA256",
+    paths: &[
+        "tools/StrataLint.Scribe/Library/LibraryNoteCatalog.cs",
+        "tools/StrataLint.Scribe/Problems/ProblemCandidateCatalog.cs",
+        "tools/StrataLint.Scribe/Projection/StatementProjection.cs",
+        "tools/StrataLint.Scribe/Projection/StatementProjectionReconciliation.cs",
+        "tools/StrataLint.Scribe/Verification/DescribeRepositoryValidator.cs",
+    ],
+};
+
+impl SourceSet {
+    fn members(&self, package: &OwnedFd, expected: &str) -> Result<Vec<(String, Vec<u8>)>> {
+        if !crate::policy::tools_release_digest(expected.as_bytes()) {
+            return Err(format!(
+                "{}: expected a SHA-256 digest",
+                self.digest_variable
+            ));
+        }
+        let mut files = Vec::with_capacity(self.paths.len());
+        let mut records = Vec::new();
+        for &path in self.paths {
+            let bytes = release::read_plain_source(package, path)?;
+            records.extend_from_slice(path.as_bytes());
+            records.extend_from_slice(b"\x00100644\x00");
+            records.extend_from_slice(crate::sha256_hex(&bytes).as_bytes());
+            records.push(0);
+            files.push((path.to_owned(), bytes));
+        }
+        if crate::sha256_hex(&records) != expected {
+            return Err(format!(
+                "{} sources differ from the registered Scribe package",
+                self.description
+            ));
+        }
+        Ok(files)
+    }
+}
+
+pub(super) fn supply(
+    root: &Path,
+    registry: &Registry,
+    rows: &mut Vec<facts::WorktreeRow>,
+) -> Result<()> {
+    let selected: Vec<_> = [&FROZEN, &RENDERER]
+        .into_iter()
+        .filter_map(|set| std::env::var_os(set.digest_variable).map(|digest| (set, digest)))
+        .collect();
+    let profile = super::snapshot_decoder::PROFILE;
+    if selected.is_empty()
+        || !registry.tracked_judge_program(profile, rows.iter().find(|row| row.path == profile))
+    {
+        return Ok(());
+    }
+    let files = facts::with_filemap_scribe(|package| {
+        let directory = release::open_root(package)?;
+        let mut files = Vec::new();
+        for (set, digest) in &selected {
+            let expected = digest
+                .to_str()
+                .ok_or_else(|| format!("{}: invalid digest", set.digest_variable))?;
+            files.extend(set.members(&directory, expected)?);
+        }
+        Ok(files)
+    })?;
+    facts::supply_published(root, rows, files)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use std::{
+        fs,
+        os::unix::fs::{PermissionsExt, symlink},
+    };
+
+    #[test]
+    fn frozen_inputs_bind_paths_git_modes_and_content() {
+        let install = tempfile::tempdir().unwrap();
+        let directory = install.path();
+        let mut records = Vec::new();
+        let bytes = b"namespace StrataLint.Engine; public class Fixture {}";
+        for &name in FROZEN.paths {
+            let path = directory.join(name);
+            fs::create_dir_all(path.parent().unwrap()).unwrap();
+            fs::write(&path, bytes).unwrap();
+            fs::set_permissions(&path, fs::Permissions::from_mode(0o664)).unwrap();
+            records.extend(format!("{name}\x00100644\x00{}\x00", crate::sha256_hex(bytes)).bytes());
+        }
+        let root = release::open_root(directory).unwrap();
+        let expected = crate::sha256_hex(&records);
+        assert_eq!(
+            FROZEN.members(&root, &expected).unwrap().len(),
+            FROZEN.paths.len()
+        );
+        let path = directory.join(FROZEN.paths[0]);
+        fs::set_permissions(&path, fs::Permissions::from_mode(0o644)).unwrap();
+        assert!(FROZEN.members(&root, &expected).is_ok());
+        fs::set_permissions(&path, fs::Permissions::from_mode(0o755)).unwrap();
+        assert!(FROZEN.members(&root, &expected).is_err());
+        fs::set_permissions(&path, fs::Permissions::from_mode(0o644)).unwrap();
+        fs::write(&path, b"changed").unwrap();
+        assert!(FROZEN.members(&root, &expected).is_err());
+        fs::remove_file(&path).unwrap();
+        assert!(FROZEN.members(&root, &expected).is_err());
+        symlink(directory.join(FROZEN.paths[1]), &path).unwrap();
+        assert!(FROZEN.members(&root, &expected).is_err());
+    }
+    #[test]
+    fn renderer_inputs_are_bound_to_their_own_registered_set() {
+        let install = tempfile::tempdir().unwrap();
+        let mut records = Vec::new();
+        for &path in RENDERER.paths {
+            let file = install.path().join(path);
+            fs::create_dir_all(file.parent().unwrap()).unwrap();
+            fs::write(&file, path.as_bytes()).unwrap();
+            records.extend(
+                format!(
+                    "{path}\x00100644\x00{}\x00",
+                    crate::sha256_hex(path.as_bytes())
+                )
+                .bytes(),
+            );
+        }
+        let root = release::open_root(install.path()).unwrap();
+        let digest = crate::sha256_hex(&records);
+        let members = RENDERER.members(&root, &digest).unwrap();
+        assert_eq!(members.len(), RENDERER.paths.len());
+        assert!(members.iter().all(|(path, bytes)| path.as_bytes() == bytes));
+        assert!(FROZEN.members(&root, &digest).is_err());
+        fs::write(install.path().join(RENDERER.paths[0]), b"changed").unwrap();
+        assert!(RENDERER.members(&root, &digest).is_err());
+    }
+}
