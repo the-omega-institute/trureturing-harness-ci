@@ -1,7 +1,7 @@
 //! Read the Inspector interface inputs from the host's selected report workspace.
 use super::{Registry, Result, facts, lean_report, ordinal, release};
 use crate::{policy, sha256_hex};
-use std::{collections::BTreeSet, fs, io, os::fd::OwnedFd, path::Path, process::Command};
+use std::{collections::BTreeSet, os::fd::OwnedFd, path::Path};
 
 const DIRECTORY: &str = "tools/lean-inspector-interface";
 const DIGEST: &str = "TRURETURING_FILEMAP_INSPECTOR_INTERFACE_SHA256";
@@ -44,53 +44,6 @@ fn members(root: &OwnedFd, expected: &str) -> Result<Vec<(String, Vec<u8>)>> {
     Ok(files)
 }
 
-fn staged_deletions(root: &Path) -> Result<BTreeSet<String>> {
-    let output = Command::new("git")
-        .arg("-C")
-        .arg(root)
-        .args([
-            "diff",
-            "--cached",
-            "--no-renames",
-            "--name-only",
-            "--diff-filter=D",
-            "-z",
-            "--",
-            "tools",
-        ])
-        .output()
-        .map_err(|error| error.to_string())?;
-    if !output.status.success() {
-        return Err(format!(
-            "read staged Inspector interface deletions: {}",
-            String::from_utf8_lossy(&output.stderr)
-        ));
-    }
-    let names = std::str::from_utf8(&output.stdout).map_err(|error| error.to_string())?;
-    Ok(names.split_terminator('\0').map(str::to_owned).collect())
-}
-
-fn host_owns(root: &Path, name: &str, claimed: &BTreeSet<String>) -> Result<bool> {
-    let child_prefix = format!("{name}/");
-    if claimed.iter().any(|path| path.starts_with(&child_prefix)) {
-        return Ok(true);
-    }
-    let mut relative = std::path::PathBuf::new();
-    for part in name.split('/') {
-        relative.push(part);
-        if relative.to_str().is_some_and(|path| claimed.contains(path)) {
-            return Ok(true);
-        }
-        match fs::symlink_metadata(root.join(&relative)) {
-            Ok(info) if relative == Path::new(name) || !info.is_dir() => return Ok(true),
-            Ok(_) => {}
-            Err(error) if error.kind() == io::ErrorKind::NotFound => {}
-            Err(error) => return Err(format!("{}: {error}", relative.display())),
-        }
-    }
-    Ok(false)
-}
-
 pub(super) fn supply(
     root: &Path,
     registry: &Registry,
@@ -112,7 +65,7 @@ pub(super) fn supply(
         .ok_or("Inspector interface requires the host's registered report workspace executable")?;
     let package = release::open_root(executable.parent().unwrap())?;
     let published = members(&package, expected)?;
-    let mut claimed = staged_deletions(root)?;
+    let mut claimed = facts::staged_tools_deletions(root)?;
     claimed.extend(
         rows.iter()
             .filter(|row| {
@@ -125,7 +78,7 @@ pub(super) fn supply(
     );
     let original_len = rows.len();
     for (name, contents) in published {
-        if !host_owns(root, &name, &claimed)? {
+        if !facts::host_owns(root, &name, &claimed)? {
             rows.push(facts::WorktreeRow {
                 path: name,
                 index_mode: None,
@@ -146,6 +99,7 @@ pub(super) fn supply(
 mod tests {
     use super::*;
     use std::os::unix::fs::{PermissionsExt, symlink};
+    use std::{fs, process::Command};
 
     fn write_file(root: &Path, name: &str, contents: &[u8]) {
         let dest = root.join(name);
@@ -215,9 +169,9 @@ mod tests {
         };
         git(&["init", "--quiet"]);
         let claimed = BTreeSet::new();
-        assert!(!host_owns(root, &name, &claimed).unwrap());
+        assert!(!facts::host_owns(root, &name, &claimed).unwrap());
         write_file(root, &name, b"local change");
-        assert!(host_owns(root, &name, &claimed).unwrap());
+        assert!(facts::host_owns(root, &name, &claimed).unwrap());
         git(&["add", &name]);
         git(&[
             "-c",
@@ -230,11 +184,13 @@ mod tests {
             "interface",
         ]);
         fs::remove_file(root.join(&name)).unwrap();
-        assert!(host_owns(root, &name, &BTreeSet::from([name.clone()])).unwrap());
+        assert!(facts::host_owns(root, &name, &BTreeSet::from([name.clone()])).unwrap());
         git(&["add", "-u"]);
-        assert!(host_owns(root, &name, &staged_deletions(root).unwrap()).unwrap());
+        assert!(
+            facts::host_owns(root, &name, &facts::staged_tools_deletions(root).unwrap()).unwrap()
+        );
         fs::remove_dir(root.join(DIRECTORY)).unwrap();
         symlink(dir.path(), root.join(DIRECTORY)).unwrap();
-        assert!(host_owns(root, &name, &claimed).unwrap());
+        assert!(facts::host_owns(root, &name, &claimed).unwrap());
     }
 }

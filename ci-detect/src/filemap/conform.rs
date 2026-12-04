@@ -650,6 +650,14 @@ pub(super) fn inspect(
         report: report_binding,
     };
     let mut available = super::actors::available_verifiers(registry);
+    if release_members.is_empty()
+        && !available.contains(super::snapshot_decoder::VERIFIER)
+        && candidate.tracked_judge_program(super::snapshot_decoder::PROFILE)
+        && matches!(registry.matches(super::snapshot_decoder::SOURCE).as_slice(), [entry] if entry.kind == Kind::Program)
+        && super::snapshot_decoder::selected(worktree)?
+    {
+        available.insert(super::snapshot_decoder::VERIFIER);
+    }
     if scribe_bindings {
         available.extend(["ScribeEmitter", "ScribeCompiler"]);
     }

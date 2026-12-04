@@ -141,7 +141,7 @@ fn observe_sources(
     }
     let aggregate = aggregate || facts::entry_exists(&host.join(release::PIN))?;
     let live = !aggregate && facts::entry_exists(&host.join(SOURCE))?;
-    if !policy::filemap_scoped_lean_source_selected(aggregate, live) {
+    if !policy::filemap_package_source_selected(aggregate, live) {
         return Ok(Observation::Unselected);
     }
     if registered && let Some(observation) = workspace_validation(host)? {

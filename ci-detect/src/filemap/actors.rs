@@ -111,8 +111,8 @@ const DATA_VERIFIERS: &[(&str, &str)] = &[
         "tools/StrataLint.Scribe/Scripting/ScribeScriptHost.cs",
     ),
     (
-        "SnapshotDecoder",
-        "tools/StrataLint.Engine/Snapshot/RepositorySnapshot.cs",
+        super::snapshot_decoder::VERIFIER,
+        super::snapshot_decoder::SOURCE,
     ),
     (
         "StatementProjectionFixtureLoader",
@@ -130,6 +130,11 @@ static TYPES: LazyLock<Regex> = LazyLock::new(|| {
     )
     .unwrap()
 });
+pub(super) fn declares_type(bytes: &[u8], name: &str) -> Result<bool> {
+    let text = std::str::from_utf8(bytes).map_err(|error| error.to_string())?;
+    Ok(TYPES.captures_iter(text).any(|capture| &capture[1] == name))
+}
+
 static RULE: LazyLock<Regex> = LazyLock::new(|| Regex::new(r"\ASL-\d{3}\n?\z").unwrap());
 
 pub(super) fn available_verifiers(manifest: &super::Registry) -> HashSet<&'static str> {

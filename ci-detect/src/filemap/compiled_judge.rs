@@ -134,7 +134,7 @@ fn observe(host: &Path, aggregate: bool, reference: Option<&OsStr>) -> Result<bo
     };
     let aggregate = aggregate || entry_exists(&host.join(release::PIN))?;
     let live = !aggregate && entry_exists(&host.join(SOURCE))?;
-    if !policy::filemap_scoped_lean_source_selected(aggregate, live) {
+    if !policy::filemap_package_source_selected(aggregate, live) {
         return Ok(false);
     }
     verify_provider(host, Path::new(reference))?;

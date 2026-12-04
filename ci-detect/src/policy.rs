@@ -329,7 +329,7 @@ pub fn filemap_scoped_lean_runtime_pin(fixed: bool, layout: bool, canonical: boo
     fixed && layout && canonical && tools_release_digest(digest)
 }
 
-pub fn filemap_scoped_lean_source_selected(aggregate: bool, live: bool) -> (selected: bool)
+pub fn filemap_package_source_selected(aggregate: bool, live: bool) -> (selected: bool)
     ensures selected == (!aggregate && !live),
 {
     !aggregate && !live
