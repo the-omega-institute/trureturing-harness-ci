@@ -139,17 +139,21 @@ esac
         &std::env::var_os("PATH").unwrap_or_default(),
     ));
     let binary = env!("CARGO_BIN_EXE_trureturing-research-readouts");
-    for use_make_input in [false, true] {
+    let run_live = |use_make_input| {
         let mut cmd = Command::new(binary);
         cmd.args(["--as-of", AFTER])
             .env("READOUT_FIXTURE", root)
-            .env("PATH", std::env::join_paths(&paths).unwrap());
+            .env("PATH", std::env::join_paths(&paths).unwrap())
+            .env_remove("READOUT_ISSUES");
         if use_make_input {
             cmd.env("READOUT_ISSUES", "  7  ");
         } else {
             cmd.args(["--issue", "7"]);
         }
-        let output = cmd.output().unwrap();
+        cmd.output().unwrap()
+    };
+    for use_make_input in [false, true] {
+        let output = run_live(use_make_input);
         assert!(
             output.status.success(),
             "{}",
@@ -157,4 +161,32 @@ esac
         );
         assert_eq!(output.stdout, cli(&batch.to_string()).stdout);
     }
+
+    let mut missing_body = batch["issues"][0]["issue"].clone();
+    missing_body.as_object_mut().unwrap().remove("body");
+    fs::write(root.join("issue"), missing_body.to_string()).unwrap();
+    let output = run_live(false);
+    assert_eq!(output.status.code(), Some(2));
+    assert!(output.stdout.is_empty());
+    assert!(String::from_utf8_lossy(&output.stderr).starts_with("READOUT FIELDS:"));
+}
+
+#[test]
+fn consumer_reading_scenarios_run_through_the_command() {
+    let status = Command::new("python3")
+        .args(["-I", "-B"])
+        .arg(concat!(
+            env!("CARGO_MANIFEST_DIR"),
+            "/tests/consumer_contract.py"
+        ))
+        .env(
+            "READOUT_TEST_COMMAND",
+            env!("CARGO_BIN_EXE_trureturing-research-readouts"),
+        )
+        .status()
+        .expect("run Python consumer fixtures");
+    assert!(
+        status.success(),
+        "consumer contract fixtures returned {status}"
+    );
 }
