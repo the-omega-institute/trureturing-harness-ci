@@ -37,6 +37,8 @@ const PROJECT_DIGEST: &str = "8cc7d866273cc6ec17d6be7d5f5368ac416355aa94b8d79004
 pub struct Request {
     digest: String,
     change_count: usize,
+    #[serde(default)]
+    registration_removed: bool,
     pin_deleted: bool,
     candidate_has_release_paths: bool,
 }
@@ -87,6 +89,7 @@ impl Request {
             .find(|(digest, _)| *digest == self.digest);
         if !use_historical_delta(
             self.change_count,
+            self.registration_removed,
             self.pin_deleted,
             self.candidate_has_release_paths,
             registered.is_some(),
@@ -142,6 +145,7 @@ mod tests {
         Request {
             digest: MEMBER_DIGESTS[0].0.to_owned(),
             change_count: 1,
+            registration_removed: false,
             pin_deleted: true,
             candidate_has_release_paths: false,
         }
@@ -156,6 +160,11 @@ mod tests {
             },
             Request {
                 change_count: 2,
+                ..retirement()
+            },
+            Request {
+                change_count: 3,
+                registration_removed: true,
                 ..retirement()
             },
             Request {
@@ -187,6 +196,28 @@ mod tests {
                 .unwrap()
                 .is_none()
         );
+    }
+
+    #[test]
+    fn a_retired_lock_and_its_authenticated_registration_use_the_same_historical_inventory() {
+        let expected = retirement()
+            .resolve_with(Path::new("."), [PathBuf::from("unused")], "unused", |_| {
+                Ok(vec![])
+            })
+            .unwrap_err()
+            .to_string();
+        let observed = Request {
+            change_count: 2,
+            registration_removed: true,
+            ..retirement()
+        }
+        .resolve_with(Path::new("."), [PathBuf::from("unused")], "unused", |_| {
+            Ok(vec![])
+        })
+        .unwrap_err()
+        .to_string();
+        assert_eq!(observed, expected);
+        assert!(observed.contains("membership"));
     }
 
     #[test]
