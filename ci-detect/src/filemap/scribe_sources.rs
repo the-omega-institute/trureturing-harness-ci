@@ -37,6 +37,14 @@ const RENDERER: SourceSet = SourceSet {
     ],
 };
 
+pub(super) const REPORT_PRODUCER_SCOPE_PATH: &str =
+    "tools/StrataLint.Engine/RepositoryIo/ReportProducerScope.cs";
+const REPORT_PRODUCER: SourceSet = SourceSet {
+    description: "report producer",
+    digest_variable: "TRURETURING_FILEMAP_REPORT_PRODUCER_SHA256",
+    paths: &[REPORT_PRODUCER_SCOPE_PATH],
+};
+
 impl SourceSet {
     fn members(&self, package: &OwnedFd, expected: &str) -> Result<Vec<(String, Vec<u8>)>> {
         if !crate::policy::tools_release_digest(expected.as_bytes()) {
@@ -70,7 +78,7 @@ pub(super) fn supply(
     registry: &Registry,
     rows: &mut Vec<facts::WorktreeRow>,
 ) -> Result<()> {
-    let selected: Vec<_> = [&FROZEN, &RENDERER]
+    let selected: Vec<_> = [&FROZEN, &RENDERER, &REPORT_PRODUCER]
         .into_iter()
         .filter_map(|set| std::env::var_os(set.digest_variable).map(|digest| (set, digest)))
         .collect();

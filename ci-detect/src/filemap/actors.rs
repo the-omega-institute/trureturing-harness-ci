@@ -100,7 +100,7 @@ const DATA_VERIFIERS: &[(&str, &str)] = &[
     ),
     (
         "ReportProducerScope",
-        "tools/StrataLint.Engine/RepositoryIo/ReportProducerScope.cs",
+        super::scribe_sources::REPORT_PRODUCER_SCOPE_PATH,
     ),
     (
         "ScribeEmitter",
