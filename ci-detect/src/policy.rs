@@ -289,6 +289,19 @@ pub fn filemap_admission_roles(observed: bool, name: &str) -> (roles: RegistryRo
     }
 }
 
+pub fn filemap_admission_reader_roles(yaml: bool, materials: bool, path: &str, name: &str) -> (roles: RegistryRoles)
+    ensures roles.consumer == (materials && path.spec_bytes() == "Meta/ci-checks.json".spec_bytes()
+                && name.spec_bytes() == "RegisteredCheckMaterials".spec_bytes()),
+            roles.data_verifier == (roles.consumer || (yaml && path.spec_bytes() == "Library/queries.yaml".spec_bytes()
+                && name.spec_bytes() == "YamlSubsetParser".spec_bytes())),
+{
+    let registration = materials && same_bytes(path.as_bytes(), "Meta/ci-checks.json".as_bytes())
+        && same_bytes(name.as_bytes(), "RegisteredCheckMaterials".as_bytes());
+    let queries = yaml && same_bytes(path.as_bytes(), "Library/queries.yaml".as_bytes())
+        && same_bytes(name.as_bytes(), "YamlSubsetParser".as_bytes());
+    RegistryRoles { consumer: registration, data_verifier: registration || queries }
+}
+
 pub fn filemap_gate_authority_roles(observed: bool, name: &str) -> (roles: RegistryRoles)
     ensures roles.consumer == (observed && name.spec_bytes() == "GateAuthorityRootCatalogLoader".spec_bytes()),
             roles.data_verifier == (observed && name.spec_bytes() == "trureturing-admission".spec_bytes()),

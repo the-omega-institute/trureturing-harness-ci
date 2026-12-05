@@ -26,7 +26,8 @@
         "Explicit paths select coverage, modes, population, path policy, directory kinds and dependency findings. Actor and generated findings follow the scope flags, with related patterns expanding generated findings. Repository-wide inputs and global findings remain active.",
         "Compare scoped invocations with the fixed C# checker on real Chrono CI and Scribe inputs, including the historical 13-path review scope.",
         "Resolve the registered SnapshotDecoder verifier from the SHA-256-checked installed Scribe source when the checkout retires its tools release. Honor worktree entries and staged deletions.",
-        "Resolve the frozen-state data consumer DagLedgerAlignWriter from its registered, checksum-pinned deposit package. Verify its source type, digest and mode, prefer locally owned paths and deletions, and retain independent pattern population findings."
+        "Resolve the frozen-state data consumer DagLedgerAlignWriter from its registered, checksum-pinned deposit package. Verify its source type, digest and mode, prefer locally owned paths and deletions, and retain independent pattern population findings.",
+        "Resolve the query YAML verifier and the CI registration consumer and verifier from their independently bound source members in the selected admission release. Give the aggregate, local programs and Git deletions precedence, and qualify each reader only on its registered data path."
       ],
       "requires": ["ci/worktree-inventory"],
       "evidence": [

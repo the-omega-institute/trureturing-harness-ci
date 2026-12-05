@@ -163,10 +163,14 @@ pub(super) struct RegistryInputs<'a> {
     pub lean_report: bool,
     pub admission: bool,
     pub gate_authority: bool,
+    pub readers: super::admission_readers::Readers,
 }
 
 impl RegistryInputs<'_> {
     fn roles(&self, pattern: &str, name: &str) -> crate::policy::RegistryRoles {
+        if let Some(roles) = self.readers.roles(pattern, name) {
+            return roles;
+        }
         if pattern == super::admission::BINDING {
             return crate::policy::filemap_admission_roles(self.admission, name);
         }
