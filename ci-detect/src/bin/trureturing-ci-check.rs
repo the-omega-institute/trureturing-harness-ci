@@ -1,5 +1,6 @@
 #[path = "read_plan/mod.rs"]
 mod read_plan;
+mod test_history;
 
 use std::ffi::{OsStr, OsString};
 use std::fs::{self, File, OpenOptions};
@@ -675,7 +676,12 @@ fn run() -> Result<u8> {
     {
         return read_plan::run(&args[1..]);
     }
-    let usage = "usage: trureturing-ci-check current prepare|build-judge|prerequisite|check-delta or current lean-plan|pr-lean --scope-file FILE or unit NAME [--prepare] or local-unit NAME or local-plan|local-gate BASE PURPOSE or read-lean-plan CHANGED --read-plan PLAN [--base BASE] [--protected-base BASE]";
+    if let [command, base, scribe] = args.as_slice()
+        && command == "prefetch-test-history"
+    {
+        return test_history::run(base, Path::new(scribe));
+    }
+    let usage = "usage: trureturing-ci-check current prepare|build-judge|prerequisite|check-delta or current lean-plan|pr-lean --scope-file FILE or unit NAME [--prepare] or local-unit NAME or local-plan|local-gate BASE PURPOSE or read-lean-plan CHANGED --read-plan PLAN [--base BASE] [--protected-base BASE] or prefetch-test-history BASE SCRIBE";
     if let [command, base, purpose] = args.as_slice()
         && (command == "local-plan" || command == "local-gate")
     {
