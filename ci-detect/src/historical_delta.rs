@@ -8,7 +8,7 @@ use std::process::Command;
 
 // These archives have regular, strict UTF-8 members. They share the same
 // project identities and Reg interface sources, but their member sets differ.
-const MEMBER_DIGESTS: [(&str, &str); 5] = [
+const MEMBER_DIGESTS: [(&str, &str); 6] = [
     (
         "709acceae9da6094ba5b879b6d798a0df019de2552404c8f42ec778d6ceb6c12",
         "9dcce32f2cb17eca5ce4cc9fc7e893ea0368a12a549047aa3fd70cad7a55848b",
@@ -28,6 +28,10 @@ const MEMBER_DIGESTS: [(&str, &str); 5] = [
     (
         "d943e696746b3002d4e694dbdd9d0cfde3cefcb2317fd047cb8541323475a6c2",
         "656f06aa8cc27f260fe37fce55c1c6d4064103f9ed05cb8d6482dd2424973cdb",
+    ),
+    (
+        "17d5c556b6ec4a855bf2fbe719dfafe044c1335a073d87f05dfb82f207640c83",
+        "1d91e853a77834141fe522e8cf0c132279ba82d6c9749898ab43f318ebc8ef59",
     ),
 ];
 const PROJECT_DIGEST: &str = "8cc7d866273cc6ec17d6be7d5f5368ac416355aa94b8d790048414a1b1a1cecf";

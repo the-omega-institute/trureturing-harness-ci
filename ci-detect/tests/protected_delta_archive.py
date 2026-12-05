@@ -1,0 +1,52 @@
+"""Compare the installed protected delta command with the archived tools #133 files."""
+import hashlib
+import json
+import os
+from pathlib import Path
+import subprocess
+import sys
+import tarfile
+import tempfile
+
+ARCHIVE_SHA256 = "17d5c556b6ec4a855bf2fbe719dfafe044c1335a073d87f05dfb82f207640c83"
+CATALOG = Path(__file__).resolve().parents[1] / "historical-delta-sources.json"
+
+
+def digest(data):
+    return hashlib.sha256(data).hexdigest()
+
+
+def compare(binary, archive):
+    assert digest(archive.read_bytes()) == ARCHIVE_SHA256
+    projects = {}
+    sources = {}
+    catalog = json.loads(CATALOG.read_bytes())
+    with tarfile.open(archive) as original:
+        members = sorted((member for member in original if member.isfile()), key=lambda member: member.name)
+        paths = [member.name for member in members]
+        for member in members:
+            if member.name.endswith(".csproj"):
+                assert member.mode & 0o777 == 0o644
+                projects[member.name] = digest(original.extractfile(member).read())
+            if member.name in catalog:
+                raw = original.extractfile(member).read()
+                assert digest(raw) == catalog[member.name]["sha256"]
+                sources[member.name] = raw.decode()
+    assert len(paths) == len(set(paths)) == 1443 and len(projects) == 54 and sources.keys() == catalog.keys()
+    request = {"digest": ARCHIVE_SHA256, "change_count": 1, "pin_deleted": True, "candidate_has_release_paths": False}
+    with tempfile.TemporaryDirectory() as temporary:
+        inventory = Path(temporary) / "engineering-project-files.txt"
+        inventory.write_text("".join(f"100644\t{checksum}\t{path}\n" for path, checksum in projects.items()))
+        env = os.environ | {"TRURETURING_ENGINEERING_PROJECT_FILES": str(inventory)}
+        def select(query):
+            result = subprocess.run([binary, "protected-delta-inputs"], env=env, check=True,
+                                    input=json.dumps(query).encode(), capture_output=True)
+            assert not result.stderr
+            return json.loads(result.stdout)
+        assert select(request) == {"paths": paths, "projects": projects, "sources": sources}
+        assert select(request | {"candidate_has_release_paths": True}) is None
+    print(f"Matched {len(paths)} archived members, {len(projects)} project hashes and {len(sources)} interface sources.")
+
+
+if __name__ == "__main__":
+    compare(Path(sys.argv[1]).resolve(), Path(sys.argv[2]))
