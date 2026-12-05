@@ -318,6 +318,42 @@ impl Drop for ConsumerCheckout {
     }
 }
 
+/// The report verifier needs its own physical Lake checkout, including Git
+/// dependencies, compiled inputs and the prepared Inspector configuration.
+fn prepare_admission_cache(root: &Path, checkout: &Path, area: &Path) -> Result<()> {
+    let matches_pin = |name: &str| -> Result<bool> {
+        Ok(fs::read(root.join(name))? == fs::read(checkout.join(name))?)
+    };
+    require(
+        policy::admit_prepared_cache(
+            matches_pin("lake-manifest.json")?,
+            matches_pin("lean-toolchain")?,
+        ),
+        "paired admission manifest or toolchain differs from the prepared checkout",
+    )?;
+    let cache = Path::new(".lake");
+    let config = Path::new("tools/lean-inspector-reg/.lake/config");
+    for (source, destination) in [
+        (root.join(cache), checkout.join(cache)),
+        (area.join("prepared-lake-config"), checkout.join(config)),
+    ] {
+        require(
+            fs::symlink_metadata(&source)?.is_dir() && super::absent(&destination)?,
+            format!(
+                "invalid prepared cache handoff to {}",
+                destination.display()
+            ),
+        )?;
+        fs::create_dir_all(destination.parent().ok_or("missing cache parent")?)?;
+        let mut copy = Command::new("cp");
+        // GNU cp uses copy-on-write when the runner filesystem supports it.
+        #[cfg(target_os = "linux")]
+        copy.arg("--reflink=auto");
+        checked(copy.arg("-a").arg(&source).arg(&destination))?;
+    }
+    Ok(())
+}
+
 struct Round {
     root: PathBuf,
     area: PathBuf,
@@ -350,6 +386,7 @@ impl Round {
         )?;
         let pair = inputs::comparison(&root, &area, &scope)?;
         let checkout = ConsumerCheckout::open(&root, &area, scope.head, &pair)?;
+        prepare_admission_cache(&root, checkout.path(), &area)?;
         let reference = inputs::load_reference(&area, &scope)?;
         let compiler = inputs::compiler_hash(&root, &area)?;
         let preparation_bytes = fs::read(area.join("report-prepare.json"))?;
@@ -542,6 +579,42 @@ fn trial(run: &Round, scenario: usize, config: usize, parent: Option<&Path>) -> 
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn paired_cache_uses_matching_pins_and_preserves_the_prepared_inputs() -> Result<()> {
+        let root = tempfile::tempdir()?;
+        let paired = tempfile::tempdir()?;
+        let area = tempfile::tempdir()?;
+        for checkout in [root.path(), paired.path()] {
+            fs::write(checkout.join("lake-manifest.json"), b"manifest")?;
+            fs::write(checkout.join("lean-toolchain"), b"lean")?;
+        }
+        fs::create_dir_all(root.path().join(".lake/packages/omegamath"))?;
+        fs::create_dir_all(root.path().join(".lake/build/lean-inspector/producer/bin"))?;
+        let helper = ".lake/build/lean-inspector/producer/bin/reportWorkspace";
+        fs::write(root.path().join(helper), b"prepared")?;
+        fs::create_dir(area.path().join("prepared-lake-config"))?;
+        fs::write(area.path().join("prepared-lake-config/trace"), b"config")?;
+        fs::write(paired.path().join("lean-toolchain"), b"wrong")?;
+        assert!(prepare_admission_cache(root.path(), paired.path(), area.path()).is_err());
+        assert!(!paired.path().join(".lake").exists());
+        fs::write(paired.path().join("lean-toolchain"), b"lean")?;
+        prepare_admission_cache(root.path(), paired.path(), area.path())?;
+        assert!(paired.path().join(".lake/packages/omegamath").is_dir());
+        assert_eq!(fs::read(paired.path().join(helper))?, b"prepared");
+        assert_eq!(
+            fs::read(
+                paired
+                    .path()
+                    .join("tools/lean-inspector-reg/.lake/config/trace")
+            )?,
+            b"config"
+        );
+        fs::write(paired.path().join(helper), b"consumer")?;
+        assert_eq!(fs::read(root.path().join(helper))?, b"prepared");
+        assert!(prepare_admission_cache(root.path(), paired.path(), area.path()).is_err());
+        Ok(())
+    }
 
     #[test]
     fn admission_sees_the_paired_git_files_without_the_request_profile() -> Result<()> {

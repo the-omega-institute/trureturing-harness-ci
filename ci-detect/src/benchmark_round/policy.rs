@@ -67,6 +67,12 @@ pub fn consumer_release(locked: bool, present: bool, verified: bool) -> (install
     }
 }
 
+pub fn admit_prepared_cache(manifest_matches: bool, toolchain_matches: bool) -> (accepted: bool)
+    ensures accepted == (manifest_matches && toolchain_matches),
+{
+    manifest_matches && toolchain_matches
+}
+
 pub fn strictly_increasing(values: &[usize]) -> (ordered: bool)
     ensures ordered == (forall|i: int| 0 < i < values.len() ==> #[trigger] values@[i - 1] < values@[i]),
 {
