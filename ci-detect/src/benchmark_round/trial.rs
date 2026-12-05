@@ -284,6 +284,17 @@ impl ConsumerCheckout {
                         "--cache-from",
                     ])
                     .arg(root),
+            )?;
+            checked(
+                Command::new("make")
+                    .current_dir(checkout.path())
+                    .env("GITHUB_WORKSPACE", checkout.path())
+                    .args([
+                        "-C",
+                        "tools",
+                        "dotnet",
+                        "DOTNET_PROJECT=tools/StrataLint.Lean/StrataLint.Lean.csproj",
+                    ]),
             )
         })?;
         Ok(checkout)
