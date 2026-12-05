@@ -101,6 +101,9 @@ jobs:
           cmp "$archive" "$RUNNER_TEMP/repeat.tar.gz"
           mkdir "$RUNNER_TEMP/installed" "$RUNNER_TEMP/consumer"
           tar -xzf "$archive" -C "$RUNNER_TEMP/installed"
+          for reader in tools/StrataLint.Engine/RepositoryIo/RegisteredCheckMaterials.cs tools/Trureturing.Truth/YamlSubsetParser.cs; do
+            cmp "pinned-tools-source/$reader" "$RUNNER_TEMP/installed/sources/$reader"
+          done
           "$RUNNER_TEMP/installed/managed/tools-release-members" 709acceae9da6094ba5b879b6d798a0df019de2552404c8f42ec778d6ceb6c12 empty > "$RUNNER_TEMP/historical-paths"
           python3 -I -B - "$RUNNER_TEMP/historical-paths" <<'PYTHON'
           import hashlib, pathlib, sys

@@ -57,6 +57,18 @@
       "evidence": [
         "https://github.com/the-omega-institute/trureturing-harness-ci/issues/99"
       ]
+    },
+    {
+      "id": "admission/filemap-reader-sources",
+      "title": "Publish the admission readers used by host FILEMAP",
+      "behavior": "The selected admission package supplies the source of RegisteredCheckMaterials and YamlSubsetParser from the checkout compiled into its managed assemblies.",
+      "acceptance": [
+        "Compare the two installed source members and their Git modes with the pinned compiler inputs on all three platforms. Exercise both FILEMAP commands and roll back the admission and checker independently."
+      ],
+      "requires": [],
+      "evidence": [
+        "https://github.com/the-omega-institute/trureturing-harness-ci/issues/127"
+      ]
     }
   ],
   "deliveries": []
