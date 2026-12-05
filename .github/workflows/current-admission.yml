@@ -75,13 +75,13 @@ jobs:
           GH_TOKEN: ${{ github.token }}
           PLATFORM: ${{ matrix.platform }}
         run: |
-          gh release download scribe-lean-inputs-v0.1.0-alpha.22.pr.89 -R the-omega-institute/trureturing-harness-scribe \
+          gh release download scribe-lean-inputs-v0.1.0-alpha.23.pr.93 -R the-omega-institute/trureturing-harness-scribe \
             --pattern trureturing-scribe.tar.gz --dir "$RUNNER_TEMP"
           python3 -I -B - "$RUNNER_TEMP" "$PLATFORM" <<'PYTHON'
           import hashlib, pathlib, sys, tarfile
           tmp, platform = pathlib.Path(sys.argv[1]), sys.argv[2]
           archive = tmp / "trureturing-scribe.tar.gz"
-          assert hashlib.sha256(archive.read_bytes()).hexdigest() == "a3475d97863011b4c3bd2d2921bb809639e8d4d29e69d6755f0a95e0b74fd906"
+          assert hashlib.sha256(archive.read_bytes()).hexdigest() == "d1ae8c3f7d8dd9e14a92e2afc869613f88d4a3618efa197db831a6e539c78d44"
           with tarfile.open(archive) as package:
               member = package.getmember("trureturing-scribe/libexec/tools-release-members-" + platform)
               assert member.isfile() and member.mode & 0o111
@@ -163,6 +163,14 @@ jobs:
             cmp original.out installed.out
             cmp original.err installed.err
           done
+      - name: Compare the installed protected delta inputs with the ordinary historical archive
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          gh release download v0.1.1-pr.133.333.ga7985b1df1fd -R the-omega-institute/trureturing-tools \
+            --pattern trureturing-tools.tar.gz --dir "$RUNNER_TEMP"
+          python3 -I -B ci-detect/tests/protected_delta_archive.py "$RUNNER_TEMP/installed/trureturing-admission" \
+            "$RUNNER_TEMP/trureturing-tools.tar.gz"
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9
         with:
           name: trureturing-admission-${{ matrix.platform }}
