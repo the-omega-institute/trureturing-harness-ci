@@ -60,13 +60,12 @@ with open(Path.cwd() / 'zip/download.zip', 'rb') as stream:
     executable(restore, """
 import json, sys
 from pathlib import Path
-options = dict(zip(sys.argv[1::2], sys.argv[2::2], strict=True))
+op, repository, workspace, reference, directory, anchor, scenario, driver = sys.argv[1:]
 root = Path.cwd()
-scenario = options['--scenario']
-stage = Path(options.pop('--directory'))
-assert options == {'--repository': str(root), '--workspace': str(root / 'workspace'),
-    '--reference': str(root / 'area/reference.json'), '--anchor': str(root / f'area/{scenario}.sha256'),
-    '--scenario': scenario, '--driver': 'direct'}
+assert (op, repository, workspace, reference, anchor, driver) == (
+    'restore', str(root), str(root / 'workspace'), str(root / 'area/reference.json'),
+    str(root / f'area/{scenario}.sha256'), 'direct')
+stage = Path(directory)
 assert (stage / 'index.json').read_bytes() == b'fixture index'
 assert (stage / 'report.tar.gz').read_bytes() == b'fixture report archive'
 assert scenario in ('remote', 'partial')
@@ -82,6 +81,9 @@ print(json.dumps(['D5.First'] if scenario == 'partial' else ['D5.First', 'Reg.Se
         STRATALINT_NATIVE_REPORT_WORKERS="2",
         GITHUB_REPOSITORY="owner/repo",
     )
+    config = root / "tools/lean-inspector-reg/.lake/config"
+    config.mkdir(parents=True)
+    (config / "lakefile.olean").touch()
     for scenario in ("local", "remote", "partial", "cold"):
         remote = scenario in ("remote", "partial")
         dest = run(binary, root, scenario, dict(env, BENCH_ARTIFACT="19" if remote else ""))
@@ -96,6 +98,12 @@ print(json.dumps(['D5.First'] if scenario == 'partial' else ['D5.First', 'Reg.Se
     with zipfile.ZipFile(downloaded, "a") as archive:
         archive.writestr("../foreign", "")
     run(binary, root, "remote", dict(env, BENCH_ARTIFACT="19"), success=False)
+    aggregate = root / "tools/benchmarks/scoped_report.py"
+    aggregate.parent.mkdir()
+    aggregate.touch()
+    run(binary, root, "local", dict(env, BENCH_ARTIFACT=""), success=False)
+    aggregate.unlink()
+    run(binary, root, "local", dict(env, BENCH_ARTIFACT=""))
     (root / "Meta").mkdir()
     (root / "Meta/tools-release.json").symlink_to(root / "missing")
     run(binary, root, "cold", dict(env, BENCH_ARTIFACT=""), success=False)
@@ -104,4 +112,4 @@ print(json.dumps(['D5.First'] if scenario == 'partial' else ['D5.First', 'Reg.Se
 if __name__ == "__main__":
     with tempfile.TemporaryDirectory() as tmp:
         exercise(Path(sys.argv[1]).resolve(strict=True), Path(tmp).resolve())
-    print("four request scenarios and six rejection cases passed")
+    print("four request scenarios, activation, aggregate withdrawal and refusal cases passed")

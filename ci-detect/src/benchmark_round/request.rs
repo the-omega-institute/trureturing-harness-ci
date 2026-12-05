@@ -71,17 +71,13 @@ fn restore(
     fs::remove_file(archive)?;
     let result = output(
         Command::new(program("BENCH_ROUND_RESTORE")?)
-            .arg("--repository")
+            .arg("restore")
             .arg(root)
-            .arg("--workspace")
             .arg(program("BENCH_ROUND_WORKSPACE")?)
-            .arg("--reference")
             .arg(area.join("reference.json"))
-            .arg("--directory")
             .arg(directory)
-            .arg("--anchor")
             .arg(area.join(format!("{scenario}.sha256")))
-            .args(["--scenario", scenario, "--driver", driver]),
+            .args([scenario, driver]),
     )?;
     Ok(Restored {
         hits: serde_json::from_slice(&result)?,

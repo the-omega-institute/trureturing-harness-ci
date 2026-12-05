@@ -88,9 +88,15 @@ fn git(root: &Path, args: &[&str]) -> Result<String> {
 }
 
 pub(super) fn independent(root: &Path) -> Result<()> {
+    // The released workspace activates its own tools and keeps the Lake configuration
+    // across trials. The historical benchmark and its aggregate lock must stay fenced.
+    let tools = root.join("tools");
+    let workspace_tools = absent(&tools)? || fs::symlink_metadata(&tools)?.is_dir();
     require(
-        absent(&root.join(LOCK))? && absent(&root.join("tools"))?,
-        "request workspace must fence the aggregate lock and tools",
+        workspace_tools
+            && absent(&root.join(LOCK))?
+            && absent(&tools.join("benchmarks/scoped_report.py"))?,
+        "request workspace contains the aggregate tools or lock",
     )
 }
 
