@@ -200,6 +200,31 @@ struct Preparation {
     program_verification_seconds: f64,
 }
 
+fn prepare_consumer_lock(
+    checkout: &Path,
+    selected_hash: Option<&str>,
+    install: impl FnOnce() -> Result<()>,
+) -> Result<()> {
+    let lock = checkout.join(super::LOCK);
+    let file = match fs::symlink_metadata(&lock) {
+        Ok(meta) => Some(meta),
+        Err(error) if error.kind() == std::io::ErrorKind::NotFound => None,
+        Err(error) => return Err(error.into()),
+    };
+    let verified = match (selected_hash, &file) {
+        (Some(expected), Some(meta)) if meta.is_file() => super::digest(&lock)? == expected,
+        _ => false,
+    };
+    match policy::consumer_release(selected_hash.is_some(), file.is_some(), verified) {
+        Some(true) => install()?,
+        Some(false) => (),
+        None => {
+            return Err("consumer tools release differs from the selected candidate lock".into());
+        }
+    }
+    Ok(())
+}
+
 /// Consumers inspect the exact paired candidate, including its Git index and
 /// untracked files. Request-only installation files belong to the measurement checkout.
 struct ConsumerCheckout {
@@ -247,6 +272,20 @@ impl ConsumerCheckout {
             "-u",
             &pair.tree,
         ]))?;
+        prepare_consumer_lock(checkout.path(), pair.lock_sha256.as_deref(), || {
+            checked(
+                Command::new("python3")
+                    .current_dir(checkout.path())
+                    .env("GITHUB_WORKSPACE", checkout.path())
+                    .args([
+                        "-I",
+                        "-B",
+                        ".github/scripts/install-tools.py",
+                        "--cache-from",
+                    ])
+                    .arg(root),
+            )
+        })?;
         Ok(checkout)
     }
 
@@ -526,7 +565,11 @@ mod tests {
             "-m",
             "paired parent",
         ])?;
-        let pair = inputs::Pair { tree, base };
+        let pair = inputs::Pair {
+            tree,
+            base,
+            lock_sha256: None,
+        };
         fs::create_dir_all(root.join("Meta/lean-report-slot"))?;
         fs::write(root.join("Meta/lean-report-slot/mise.toml"), "runtime-only")?;
         let checkout = ConsumerCheckout::open(root, area.path(), &snapshot, &pair)?;
@@ -544,6 +587,7 @@ mod tests {
         let wrong = inputs::Pair {
             base: pair.base,
             tree: base_tree,
+            lock_sha256: None,
         };
         assert!(ConsumerCheckout::open(root, area.path(), &snapshot, &wrong).is_err());
         drop(checkout);
@@ -554,6 +598,31 @@ mod tests {
                 .count(),
             1
         );
+        Ok(())
+    }
+
+    #[test]
+    fn only_the_bound_tools_lock_runs_the_historical_installer() -> Result<()> {
+        let repo = tempfile::tempdir()?;
+        let lock = repo.path().join(super::super::LOCK);
+        let unexpected = || -> Result<()> { panic!("unexpected installer invocation") };
+        let expected = super::super::digest_bytes(b"selected release");
+        prepare_consumer_lock(repo.path(), None, unexpected)?;
+        assert!(prepare_consumer_lock(repo.path(), Some(&expected), unexpected).is_err());
+        fs::create_dir(repo.path().join("Meta"))?;
+        fs::write(&lock, b"selected release")?;
+        assert!(prepare_consumer_lock(repo.path(), None, unexpected).is_err());
+        assert!(prepare_consumer_lock(repo.path(), Some("wrong"), unexpected).is_err());
+        let mut installs = 0;
+        prepare_consumer_lock(repo.path(), Some(&expected), || {
+            installs += 1;
+            Ok(())
+        })?;
+        assert_eq!(installs, 1);
+        let failure = prepare_consumer_lock(repo.path(), Some(&expected), || {
+            Err("archive unavailable".into())
+        });
+        assert_eq!(failure.unwrap_err().to_string(), "archive unavailable");
         Ok(())
     }
 

@@ -52,6 +52,21 @@ pub fn comparison_mode(ordinary: bool, pinned: bool, retired: bool, lock_bound: 
     ordinary && (pinned && !retired && lock_bound || retired && !pinned && !lock_bound)
 }
 
+pub fn consumer_release(locked: bool, present: bool, verified: bool) -> (install: Option<bool>)
+    ensures
+        install == Some(true) <==> locked && present && verified,
+        install == Some(false) <==> !locked && !present,
+        install.is_some() == ((locked && present && verified) || (!locked && !present)),
+{
+    if locked && present && verified {
+        Some(true)
+    } else if !locked && !present {
+        Some(false)
+    } else {
+        None
+    }
+}
+
 pub fn strictly_increasing(values: &[usize]) -> (ordered: bool)
     ensures ordered == (forall|i: int| 0 < i < values.len() ==> #[trigger] values@[i - 1] < values@[i]),
 {

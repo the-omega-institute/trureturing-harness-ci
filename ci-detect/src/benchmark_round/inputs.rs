@@ -104,11 +104,12 @@ pub(super) fn independent(root: &Path) -> Result<()> {
 pub(super) struct Pair {
     pub base: String,
     pub tree: String,
+    pub lock_sha256: Option<String>,
 }
 
 pub(super) fn comparison(root: &Path, area: &Path, scope: &Scope) -> Result<Pair> {
     independent(root)?;
-    let bound: Comparison = read(&area.join("comparison.json"))?;
+    let mut bound: Comparison = read(&area.join("comparison.json"))?;
     let plan: Plan = read(&area.join("plan.json"))?;
     require(
         bound.comparison == "historical-content-with-candidate-tools"
@@ -172,6 +173,7 @@ pub(super) fn comparison(root: &Path, area: &Path, scope: &Scope) -> Result<Pair
     Ok(Pair {
         base: bound.paired_base,
         tree: bound.paired_head_tree,
+        lock_sha256: bound.candidate_files_sha256.remove(LOCK),
     })
 }
 
