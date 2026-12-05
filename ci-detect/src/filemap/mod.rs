@@ -4,6 +4,7 @@ mod archive_paths;
 mod compiled_judge;
 mod conform;
 mod dependencies;
+mod deposit;
 mod entry;
 mod facts;
 mod gate_authority;

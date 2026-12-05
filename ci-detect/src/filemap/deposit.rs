@@ -1,0 +1,258 @@
+//! Verify the frozen ledger consumer in the deposit package selected by this checkout.
+use super::{Registry, Result, actors, compiled_judge, facts, release};
+use crate::policy;
+use std::path::Path;
+
+const PROFILE: &str = "Meta/lean-deposit-standalone/mise.toml";
+const PROGRAM: &str = "trureturing-lean-deposit";
+const TOOL: &str = "http:trureturing-lean-deposit";
+const BINDING: &str = "filemap_dag_ledger_align_writer_sha256";
+const SOURCE: &str = "tools/StrataLint.Cli/Commands/Ledger/DagLedgerAlignWriter.cs";
+const MEMBER: &str = "sources/tools/StrataLint.Cli/Commands/Ledger/DagLedgerAlignWriter.cs";
+const WRITER: &str = "DagLedgerAlignWriter";
+
+fn binding(profile: &toml::Table) -> Result<Option<(&str, &str)>> {
+    let Some(value) = profile.get("vars").and_then(|vars| vars.get(BINDING)) else {
+        return Ok(None);
+    };
+    let digest = value
+        .as_str()
+        .filter(|s| policy::tools_release_digest(s.as_bytes()))
+        .ok_or_else(|| format!("{PROFILE}: invalid {BINDING}"))?;
+    let tool = profile.get("tools").and_then(|tools| tools.get(TOOL));
+    let version = tool
+        .and_then(|t| t.get("version"))
+        .and_then(toml::Value::as_str)
+        .ok_or_else(|| format!("{PROFILE}: missing deposit version"))?;
+    let fixed = version.starts_with(|c: char| c.is_ascii_digit())
+        && version
+            .bytes()
+            .all(|b| b.is_ascii_alphanumeric() || b".-+".contains(&b));
+    let (platform, asset, _) = compiled_judge::runtime_platform()?;
+    let release_url = format!(
+        "https://github.com/the-omega-institute/trureturing-harness-lean/releases/download/deposit-v{version}/trureturing-lean-deposit-{asset}.tar.gz"
+    );
+    let platform_pin = tool
+        .and_then(|t| t.get("platforms"))
+        .and_then(|t| t.get(platform));
+    let checksum = platform_pin
+        .and_then(|p| p.get("checksum"))
+        .and_then(toml::Value::as_str)
+        .and_then(|s| s.strip_prefix("sha256:"))
+        .unwrap_or("");
+    let canonical = platform_pin
+        .and_then(|p| p.get("url"))
+        .and_then(toml::Value::as_str)
+        == Some(release_url.as_str());
+    let layout = tool
+        .and_then(|t| t.get("strip_components"))
+        .and_then(toml::Value::as_integer)
+        == Some(0)
+        && tool
+            .and_then(|t| t.get("bin_path"))
+            .and_then(toml::Value::as_str)
+            == Some(".");
+    if !policy::filemap_scoped_lean_runtime_pin(fixed, layout, canonical, checksum.as_bytes()) {
+        return Err(format!(
+            "{PROFILE}: expected a checksum-pinned deposit release for {platform}"
+        ));
+    }
+    Ok(Some((version, digest)))
+}
+
+fn verify_writer(package: &Path, digest: &str) -> Result<()> {
+    if !package.is_absolute() {
+        return Err("expected an absolute deposit installation".into());
+    }
+    let root = release::open_root(package)?;
+    let bytes = release::verified_package_member(&root, MEMBER, Some(0o644), digest)?;
+    if !actors::declares_type(&bytes, WRITER)? {
+        return Err(format!("{MEMBER} does not declare {WRITER}"));
+    }
+    Ok(())
+}
+
+fn source_selected(root: &Path, rows: &[facts::WorktreeRow]) -> Result<bool> {
+    if facts::entry_exists(&root.join(release::PIN))? {
+        return Ok(false);
+    }
+    let mut claimed = facts::staged_tools_deletions(root)?;
+    claimed.extend(
+        rows.iter()
+            .filter(|r| {
+                r.index_mode.is_some() && (r.path == "tools" || r.path.starts_with("tools/"))
+            })
+            .map(|r| r.path.clone()),
+    );
+    Ok(policy::filemap_package_source_selected(
+        false,
+        facts::host_owns(root, SOURCE, &claimed)?,
+    ))
+}
+
+pub(super) fn selected(
+    root: &Path,
+    registry: &Registry,
+    rows: &[facts::WorktreeRow],
+) -> Result<bool> {
+    if !registry.tracked_judge_program(PROFILE, rows.iter().find(|row| row.path == PROFILE))
+        || !matches!(registry.matches(SOURCE).as_slice(), [entry] if entry.kind == super::entry::Kind::Program)
+        || !source_selected(root, rows)?
+    {
+        return Ok(false);
+    }
+    let directory = release::open_root(root)?;
+    let bytes = release::read_package_file(&directory, PROFILE, None)?
+        .ok_or_else(|| format!("missing {PROFILE}"))?;
+    let profile = std::str::from_utf8(&bytes)
+        .map_err(|error| format!("{PROFILE}: {error}"))?
+        .parse::<toml::Table>()
+        .map_err(|error| format!("{PROFILE}: {error}"))?;
+    let Some((version, digest)) = binding(&profile)? else {
+        return Ok(false);
+    };
+    let executable = super::lean_report::scoped_executable(
+        root,
+        PROFILE,
+        &format!("{TOOL}@{version}"),
+        PROGRAM,
+    )?;
+    let package = executable.parent().unwrap();
+    if package.file_name() != Some(std::ffi::OsStr::new(version)) {
+        return Err(format!(
+            "{PROFILE}: expected the selected deposit version {version}"
+        ));
+    }
+    verify_writer(package, digest)?;
+    Ok(true)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use std::{
+        fs,
+        os::unix::fs::{PermissionsExt, symlink},
+        process::Command,
+    };
+
+    #[test]
+    fn writer_requires_a_pinned_profile_for_this_platform() {
+        let (platform, asset, _) = compiled_judge::runtime_platform().unwrap();
+        let version = "0.1.0-alpha.4.pr.195";
+        let digest = "a".repeat(64);
+        let text = format!(
+            r#"[vars]
+{BINDING} = "{digest}"
+[tools."{TOOL}"]
+version = "{version}"
+strip_components = 0
+bin_path = "."
+[tools."{TOOL}".platforms.{platform}]
+url = "https://github.com/the-omega-institute/trureturing-harness-lean/releases/download/deposit-v{version}/trureturing-lean-deposit-{asset}.tar.gz"
+checksum = "sha256:{digest}"
+"#
+        );
+        assert_eq!(binding(&toml::Table::new()).unwrap(), None);
+        assert_eq!(
+            binding(&text.parse().unwrap()).unwrap(),
+            Some((version, digest.as_str()))
+        );
+        for invalid in [
+            text.replace(version, "latest"),
+            text.replace("strip_components = 0", "strip_components = 1"),
+            text.replace("releases/download/", "releases/other/"),
+            text.replace("sha256:", "sha512:"),
+            text.replacen(&digest, "invalid", 1),
+        ] {
+            assert!(binding(&invalid.parse().unwrap()).is_err());
+        }
+    }
+
+    #[test]
+    fn writer_requires_the_published_regular_source_bytes_mode_and_declaration() {
+        let install = tempfile::tempdir().unwrap();
+        let path = install.path().join(MEMBER);
+        let source = b"namespace StrataLint.Cli; public class DagLedgerAlignWriter {}";
+        let digest = crate::sha256_hex(source);
+        assert_eq!(
+            verify_writer(install.path(), &digest).unwrap_err(),
+            format!("missing package member {MEMBER}")
+        );
+        fs::create_dir_all(path.parent().unwrap()).unwrap();
+        fs::write(&path, source).unwrap();
+        fs::set_permissions(&path, fs::Permissions::from_mode(0o644)).unwrap();
+        verify_writer(install.path(), &digest).unwrap();
+        fs::set_permissions(&path, fs::Permissions::from_mode(0o755)).unwrap();
+        assert!(
+            verify_writer(install.path(), &digest)
+                .unwrap_err()
+                .contains("published mode")
+        );
+        fs::set_permissions(&path, fs::Permissions::from_mode(0o644)).unwrap();
+        let wrong = b"class OtherWriter {}";
+        fs::write(&path, wrong).unwrap();
+        assert!(
+            verify_writer(install.path(), &digest)
+                .unwrap_err()
+                .contains("SHA-256 differs")
+        );
+        assert!(
+            verify_writer(install.path(), &crate::sha256_hex(wrong))
+                .unwrap_err()
+                .contains("does not declare DagLedgerAlignWriter")
+        );
+        let outside = install.path().join("outside.cs");
+        fs::write(&outside, source).unwrap();
+        fs::remove_file(&path).unwrap();
+        symlink(outside, path).unwrap();
+        assert!(verify_writer(install.path(), &digest).is_err());
+    }
+
+    #[test]
+    fn aggregate_worktree_and_both_git_deletions_take_precedence() {
+        let repo = tempfile::tempdir().unwrap();
+        let root = repo.path();
+        let git = |args: &[&str]| {
+            assert!(
+                Command::new("git")
+                    .arg("-C")
+                    .arg(root)
+                    .args(args)
+                    .output()
+                    .unwrap()
+                    .status
+                    .success()
+            )
+        };
+        git(&["init", "--quiet"]);
+        assert!(source_selected(root, &[]).unwrap());
+        let aggregate = root.join(release::PIN);
+        fs::create_dir_all(aggregate.parent().unwrap()).unwrap();
+        fs::write(&aggregate, b"pin").unwrap();
+        assert!(!source_selected(root, &[]).unwrap());
+        fs::remove_file(aggregate).unwrap();
+        let path = root.join(SOURCE);
+        fs::create_dir_all(path.parent().unwrap()).unwrap();
+        fs::write(&path, b"class Local {}").unwrap();
+        assert!(!source_selected(root, &[]).unwrap());
+        git(&["add", SOURCE]);
+        git(&[
+            "-c",
+            "user.name=Fixture",
+            "-c",
+            "user.email=fixture@example.test",
+            "commit",
+            "--quiet",
+            "-m",
+            "source",
+        ]);
+        fs::remove_file(&path).unwrap();
+        let row: facts::WorktreeRow = serde_json::from_value(serde_json::json!({
+            "path": SOURCE, "index_mode": "100644", "kind":"absent", "effective_mode":null, "link_target":null
+        })).unwrap();
+        assert!(!source_selected(root, &[row]).unwrap());
+        git(&["add", "-u"]);
+        assert!(!source_selected(root, &[]).unwrap());
+    }
+}

@@ -208,7 +208,24 @@ pub(super) fn workspace_validator(
         .and_then(toml::Value::as_table)
         .ok_or_else(|| format!("missing runtime in {WORKSPACE_PROFILE}"))?;
     compiled_judge::verify_runtime_pin(tool, platform, asset)?;
-    let profile = host.join(WORKSPACE_PROFILE);
+    let executable = scoped_executable(
+        host,
+        WORKSPACE_PROFILE,
+        "http:trureturing-compiled-judge-runtime",
+        RUNTIME,
+    )?;
+    let package = release::open_root(executable.parent().unwrap())?;
+    release::verified_package_member(&package, RUNTIME, Some(0o755), digest)?;
+    Ok(Some(executable))
+}
+
+pub(super) fn scoped_executable(
+    host: &Path,
+    profile_path: &str,
+    tool: &str,
+    program: &str,
+) -> Result<std::path::PathBuf> {
+    let profile = host.join(profile_path);
     let output = Command::new("mise")
         .env("MISE_OVERRIDE_CONFIG_FILENAMES", "mise.toml")
         .env("MISE_CEILING_PATHS", host.join("Meta"))
@@ -216,29 +233,20 @@ pub(super) fn workspace_validator(
         .arg("-q")
         .arg("-C")
         .arg(profile.parent().unwrap())
-        .args([
-            "exec",
-            "http:trureturing-compiled-judge-runtime",
-            "--",
-            "/usr/bin/which",
-            RUNTIME,
-        ])
+        .args(["exec", tool, "--", "/usr/bin/which", program])
         .output()
-        .map_err(|error| format!("{WORKSPACE_PROFILE}: {error}"))?;
-    let executable = facts::decode_output(WORKSPACE_PROFILE, &output, |bytes| {
+        .map_err(|error| format!("{profile_path}: {error}"))?;
+    facts::decode_output(profile_path, &output, |bytes| {
         let line = bytes
             .strip_suffix(b"\n")
             .filter(|line| !line.contains(&b'\n'))
-            .ok_or_else(|| format!("expected one path for {RUNTIME}"))?;
+            .ok_or_else(|| format!("expected one path for {program}"))?;
         let path = Path::new(OsStr::from_bytes(line));
-        if !path.is_absolute() || path.file_name() != Some(OsStr::new(RUNTIME)) {
-            return Err(format!("expected an absolute path to {RUNTIME}"));
+        if !path.is_absolute() || path.file_name() != Some(OsStr::new(program)) {
+            return Err(format!("expected an absolute path to {program}"));
         }
         Ok(path.to_owned())
-    })?;
-    let package = release::open_root(executable.parent().unwrap())?;
-    release::verified_package_member(&package, RUNTIME, Some(0o755), digest)?;
-    Ok(Some(executable))
+    })
 }
 
 fn workspace_validation(host: &Path) -> Result<Option<Observation>> {
