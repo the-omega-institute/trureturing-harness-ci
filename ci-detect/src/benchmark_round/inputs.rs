@@ -100,7 +100,13 @@ pub(super) fn independent(root: &Path) -> Result<()> {
     )
 }
 
-pub(super) fn comparison(root: &Path, area: &Path, scope: &Scope) -> Result<String> {
+#[derive(PartialEq)]
+pub(super) struct Pair {
+    pub base: String,
+    pub tree: String,
+}
+
+pub(super) fn comparison(root: &Path, area: &Path, scope: &Scope) -> Result<Pair> {
     independent(root)?;
     let bound: Comparison = read(&area.join("comparison.json"))?;
     let plan: Plan = read(&area.join("plan.json"))?;
@@ -163,7 +169,10 @@ pub(super) fn comparison(root: &Path, area: &Path, scope: &Scope) -> Result<Stri
             format!("comparison input changed: {name}"),
         )?;
     }
-    Ok(bound.paired_base)
+    Ok(Pair {
+        base: bound.paired_base,
+        tree: bound.paired_head_tree,
+    })
 }
 
 #[derive(Deserialize)]

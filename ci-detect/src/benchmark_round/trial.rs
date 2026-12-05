@@ -48,7 +48,7 @@ fn verdicts(evidence: Consumers) -> Result<([i32; 3], [String; 3])> {
     ))
 }
 
-fn consumers(area: &Path, dir: &Path, paired_base: &str) -> Result<([i32; 3], [String; 3])> {
+fn consumers(run: &Round, dir: &Path) -> Result<([i32; 3], [String; 3])> {
     let result = dir.join("consumer-verdicts.json");
     let admission = program("BENCH_ROUND_ADMISSION")?;
     let scribe = PathBuf::from(
@@ -60,15 +60,17 @@ fn consumers(area: &Path, dir: &Path, paired_base: &str) -> Result<([i32; 3], [S
     )?;
     checked(
         Command::new(program("BENCH_ROUND_CONSUMERS")?)
+            .current_dir(run.checkout.path())
+            .env("GITHUB_WORKSPACE", run.checkout.path())
             .arg(program("BENCH_ROUND_DOTNET")?)
             .arg(scribe)
             .arg(&admission)
             .arg(&admission)
             .arg(dir.join(REPORT))
-            .arg(area.join("roots"))
-            .arg(area.join("documents"))
-            .arg(area.join("changed"))
-            .arg(paired_base)
+            .arg(run.area.join("roots"))
+            .arg(run.area.join("documents"))
+            .arg(run.area.join("changed"))
+            .arg(&run.pair.base)
             .arg(&result),
     )?;
     verdicts(read(&result)?)
@@ -198,13 +200,82 @@ struct Preparation {
     program_verification_seconds: f64,
 }
 
+/// Consumers inspect the exact paired candidate, including its Git index and
+/// untracked files. Request-only installation files belong to the measurement checkout.
+struct ConsumerCheckout {
+    root: PathBuf,
+    dir: tempfile::TempDir,
+}
+
+impl ConsumerCheckout {
+    fn open(root: &Path, area: &Path, snapshot: &str, pair: &inputs::Pair) -> Result<Self> {
+        let delta = |before: &str, after: &str| {
+            super::output(Command::new("git").current_dir(root).args([
+                "diff-tree",
+                "--no-commit-id",
+                "--no-renames",
+                "--no-abbrev",
+                "--raw",
+                "-r",
+                "-z",
+                before,
+                after,
+            ]))
+        };
+        let submitted = delta(&format!("{snapshot}^1"), snapshot)?;
+        require(
+            !submitted.is_empty() && submitted == delta(&pair.base, &pair.tree)?,
+            "paired consumer tree differs from the historical change",
+        )?;
+        let dir = tempfile::Builder::new()
+            .prefix("benchmark-consumers-")
+            .tempdir_in(area)?;
+        checked(
+            Command::new("git")
+                .current_dir(root)
+                .args(["worktree", "add", "--detach", "--no-checkout"])
+                .arg(dir.path())
+                .arg(snapshot),
+        )?;
+        let checkout = Self {
+            root: root.to_owned(),
+            dir,
+        };
+        checked(Command::new("git").current_dir(checkout.path()).args([
+            "read-tree",
+            "--reset",
+            "-u",
+            &pair.tree,
+        ]))?;
+        Ok(checkout)
+    }
+
+    fn path(&self) -> &Path {
+        self.dir.path()
+    }
+}
+
+impl Drop for ConsumerCheckout {
+    fn drop(&mut self) {
+        if let Err(error) = checked(
+            Command::new("git")
+                .current_dir(&self.root)
+                .args(["worktree", "remove", "--force"])
+                .arg(self.path()),
+        ) {
+            eprintln!("removing benchmark consumer checkout: {error}");
+        }
+    }
+}
+
 struct Round {
     root: PathBuf,
     area: PathBuf,
     evidence: PathBuf,
     scope: inputs::Scope,
     repeat: usize,
-    paired_base: String,
+    pair: inputs::Pair,
+    checkout: ConsumerCheckout,
     pin: Issuer,
     reference: inputs::Reference,
     compiler: String,
@@ -227,7 +298,8 @@ impl Round {
                 && (!flags.local_only || scope.size == 218),
             "invalid benchmark round or qualification selection",
         )?;
-        let paired_base = inputs::comparison(&root, &area, &scope)?;
+        let pair = inputs::comparison(&root, &area, &scope)?;
+        let checkout = ConsumerCheckout::open(&root, &area, scope.head, &pair)?;
         let reference = inputs::load_reference(&area, &scope)?;
         let compiler = inputs::compiler_hash(&root, &area)?;
         let preparation_bytes = fs::read(area.join("report-prepare.json"))?;
@@ -261,7 +333,8 @@ impl Round {
             evidence,
             scope,
             repeat,
-            paired_base,
+            pair,
+            checkout,
             pin,
             reference,
             compiler,
@@ -374,7 +447,7 @@ fn trial(run: &Round, scenario: usize, config: usize, parent: Option<&Path>) -> 
         peak,
     )?;
     let hashes = inputs::report_hashes(directory.path(), &run.reference)?;
-    let (codes, verdicts) = consumers(&run.area, directory.path(), &run.paired_base)?;
+    let (codes, verdicts) = consumers(run, directory.path())?;
     let through_consumers = start.elapsed().as_secs_f64();
     require(
         inputs::report_hashes(directory.path(), &run.reference)? == hashes,
@@ -385,7 +458,7 @@ fn trial(run: &Round, scenario: usize, config: usize, parent: Option<&Path>) -> 
         "compiler manifest changed",
     )?;
     require(
-        inputs::comparison(&run.root, &run.area, &run.scope)? == run.paired_base,
+        inputs::comparison(&run.root, &run.area, &run.scope)? == run.pair,
         "comparison changed during request",
     )?;
     let mut row = json!({
@@ -419,6 +492,70 @@ fn trial(run: &Round, scenario: usize, config: usize, parent: Option<&Path>) -> 
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn admission_sees_the_paired_git_files_without_the_request_profile() -> Result<()> {
+        let repo = tempfile::tempdir()?;
+        let area = tempfile::tempdir()?;
+        let root = repo.path();
+        let git = |args: &[&str]| -> Result<String> {
+            let bytes = super::super::output(Command::new("git").current_dir(root).args(args))?;
+            Ok(String::from_utf8(bytes)?.trim().to_owned())
+        };
+        git(&["init", "-q"])?;
+        git(&["config", "user.email", "test@example.invalid"])?;
+        git(&["config", "user.name", "Benchmark fixture"])?;
+        fs::write(root.join("content"), "before")?;
+        git(&["add", "content"])?;
+        git(&["commit", "-qm", "parent"])?;
+        let parent = git(&["rev-parse", "HEAD"])?;
+        fs::write(root.join("content"), "after")?;
+        git(&["commit", "-qam", "historical change"])?;
+        let snapshot = git(&["rev-parse", "HEAD"])?;
+        fs::write(root.join("component"), "same on both sides")?;
+        git(&["add", "component"])?;
+        let tree = git(&["write-tree"])?;
+        fs::write(root.join("content"), "before")?;
+        git(&["add", "content"])?;
+        let base_tree = git(&["write-tree"])?;
+        let base = git(&[
+            "commit-tree",
+            &base_tree,
+            "-p",
+            &parent,
+            "-m",
+            "paired parent",
+        ])?;
+        let pair = inputs::Pair { tree, base };
+        fs::create_dir_all(root.join("Meta/lean-report-slot"))?;
+        fs::write(root.join("Meta/lean-report-slot/mise.toml"), "runtime-only")?;
+        let checkout = ConsumerCheckout::open(root, area.path(), &snapshot, &pair)?;
+        assert_eq!(fs::read(checkout.path().join("content"))?, b"after");
+        assert_eq!(
+            fs::read(checkout.path().join("component"))?,
+            b"same on both sides"
+        );
+        assert!(
+            !checkout
+                .path()
+                .join("Meta/lean-report-slot/mise.toml")
+                .exists()
+        );
+        let wrong = inputs::Pair {
+            base: pair.base,
+            tree: base_tree,
+        };
+        assert!(ConsumerCheckout::open(root, area.path(), &snapshot, &wrong).is_err());
+        drop(checkout);
+        assert_eq!(
+            git(&["worktree", "list", "--porcelain"])?
+                .lines()
+                .filter(|s| s.starts_with("worktree "))
+                .count(),
+            1
+        );
+        Ok(())
+    }
 
     #[test]
     fn every_round_has_exactly_one_trial_per_configuration() {
