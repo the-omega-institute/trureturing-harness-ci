@@ -75,13 +75,13 @@ jobs:
           GH_TOKEN: ${{ github.token }}
           PLATFORM: ${{ matrix.platform }}
         run: |
-          gh release download scribe-lean-inputs-v0.1.0-alpha.22.pr.89 -R the-omega-institute/trureturing-harness-scribe \
+          gh release download scribe-lean-inputs-v0.1.0-alpha.23.pr.93 -R the-omega-institute/trureturing-harness-scribe \
             --pattern trureturing-scribe.tar.gz --dir "$RUNNER_TEMP"
           python3 -I -B - "$RUNNER_TEMP" "$PLATFORM" <<'PYTHON'
           import hashlib, pathlib, sys, tarfile
           tmp, platform = pathlib.Path(sys.argv[1]), sys.argv[2]
           archive = tmp / "trureturing-scribe.tar.gz"
-          assert hashlib.sha256(archive.read_bytes()).hexdigest() == "a3475d97863011b4c3bd2d2921bb809639e8d4d29e69d6755f0a95e0b74fd906"
+          assert hashlib.sha256(archive.read_bytes()).hexdigest() == "d1ae8c3f7d8dd9e14a92e2afc869613f88d4a3618efa197db831a6e539c78d44"
           with tarfile.open(archive) as package:
               member = package.getmember("trureturing-scribe/libexec/tools-release-members-" + platform)
               assert member.isfile() and member.mode & 0o111
@@ -101,12 +101,20 @@ jobs:
           cmp "$archive" "$RUNNER_TEMP/repeat.tar.gz"
           mkdir "$RUNNER_TEMP/installed" "$RUNNER_TEMP/consumer"
           tar -xzf "$archive" -C "$RUNNER_TEMP/installed"
-          "$RUNNER_TEMP/installed/managed/tools-release-members" 709acceae9da6094ba5b879b6d798a0df019de2552404c8f42ec778d6ceb6c12 empty > "$RUNNER_TEMP/historical-paths"
-          python3 -I -B - "$RUNNER_TEMP/historical-paths" <<'PYTHON'
-          import hashlib, pathlib, sys
-          paths = pathlib.Path(sys.argv[1]).read_bytes()
-          assert len(paths.splitlines()) == 1457
-          assert hashlib.sha256(paths).hexdigest() == "9dcce32f2cb17eca5ce4cc9fc7e893ea0368a12a549047aa3fd70cad7a55848b"
+          python3 -I -B - "$RUNNER_TEMP/installed/managed/tools-release-members" <<'PYTHON'
+          import hashlib, subprocess, sys
+          cases = [
+              ("709acceae9da6094ba5b879b6d798a0df019de2552404c8f42ec778d6ceb6c12", 1457,
+               "9dcce32f2cb17eca5ce4cc9fc7e893ea0368a12a549047aa3fd70cad7a55848b"),
+              ("17d5c556b6ec4a855bf2fbe719dfafe044c1335a073d87f05dfb82f207640c83", 1443,
+               "1d91e853a77834141fe522e8cf0c132279ba82d6c9749898ab43f318ebc8ef59"),
+          ]
+          for digest, count, expected in cases:
+              paths = subprocess.check_output([sys.argv[1], digest, "empty"])
+              assert len(paths.splitlines()) == count
+              assert hashlib.sha256(paths).hexdigest() == expected
+              present = subprocess.run([sys.argv[1], digest, "present"], capture_output=True)
+              assert (present.returncode, present.stdout, present.stderr) == (1, b"", b"")
           PYTHON
           cd "$RUNNER_TEMP/consumer"
           git init -q
