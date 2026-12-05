@@ -43,7 +43,12 @@ def compare(binary, archive):
                                     input=json.dumps(query).encode(), capture_output=True)
             assert not result.stderr
             return json.loads(result.stdout)
-        assert select(request) == {"paths": paths, "projects": projects, "sources": sources}
+        expected = {"paths": paths, "projects": projects, "sources": sources}
+        assert select(request) == expected
+        paired = request | {"change_count": 2, "registration_removed": True}
+        assert select(paired) == expected
+        assert select(paired | {"registration_removed": False}) is None
+        assert select(paired | {"change_count": 3}) is None
         assert select(request | {"candidate_has_release_paths": True}) is None
     print(f"Matched {len(paths)} archived members, {len(projects)} project hashes and {len(sources)} interface sources.")
 
