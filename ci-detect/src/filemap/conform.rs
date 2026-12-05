@@ -705,7 +705,19 @@ pub(super) fn inspect(
     } else {
         admission::Observation::Absent
     };
+    let reg_inspector = registry.entries.iter().any(|entry| {
+        crate::policy::filemap_scoped_lean_verifier(
+            false,
+            true,
+            entry.kind == Kind::Data && entry.plane == Plane::Content,
+            entry.row.runtime_disposition == "committed-source",
+            entry.consumers.iter().any(|name| name == "Lean"),
+            entry.pattern(),
+            "lean-inspector",
+        ) && entry.verifies("lean-inspector")
+    }) && lean_report::reg_inspector_selected(&candidate, worktree)?;
     let registry_inputs = super::actors::RegistryInputs {
+        reg_inspector,
         readers: super::admission_readers::selected(&candidate, worktree)?,
         gate_authority: matches!(gate_authority, admission::Observation::Verified),
         admission: matches!(admission, admission::Observation::Verified),

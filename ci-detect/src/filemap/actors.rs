@@ -161,6 +161,7 @@ pub(super) struct RegistryInputs<'a> {
     pub domains: bool,
     pub engineering: bool,
     pub lean_report: bool,
+    pub reg_inspector: bool,
     pub admission: bool,
     pub gate_authority: bool,
     pub readers: super::admission_readers::Readers,
@@ -379,6 +380,7 @@ pub(super) fn inspect_verifiers(
             available.contains(name)
                 || crate::policy::filemap_scoped_lean_verifier(
                     scoped_lean_program,
+                    registry_inputs.reg_inspector,
                     entry.kind == Kind::Data && entry.plane == Plane::Content,
                     entry.row.runtime_disposition == "committed-source",
                     entry.consumers.iter().any(|consumer| consumer == "Lean"),
