@@ -34,7 +34,7 @@ struct Binding {
 }
 
 #[derive(Deserialize)]
-struct Material {
+pub(crate) struct Material {
     member: String,
     sha256: String,
 }
@@ -82,7 +82,9 @@ impl RuleBuildInputs {
                     continue;
                 }
                 if let Some(material) = materials.get(path) {
-                    verify_material(path, material, installation)?;
+                    verify_material(material, installation).map_err(|error| {
+                        format!("invalid published rule build input: {path}: {error}")
+                    })?;
                     verified_replacements.insert(path.clone());
                 }
             }
@@ -135,37 +137,34 @@ impl Retirement {
     }
 }
 
-fn verify_material(logical: &str, material: &Material, installation: &Path) -> Result<(), String> {
+pub(crate) fn verify_material(material: &Material, installation: &Path) -> crate::Result<Vec<u8>> {
     let path = installation.join(&material.member);
-    let result = (|| {
-        let mut directory = installation.to_path_buf();
-        let parent = Path::new(&material.member)
-            .parent()
-            .ok_or("missing member directory")?;
-        for component in parent.components() {
-            directory.push(component);
-            if !fs::symlink_metadata(&directory)?.is_dir() {
-                return Err("invalid member directory".into());
-            }
+    let mut directory = installation.to_path_buf();
+    let parent = Path::new(&material.member)
+        .parent()
+        .ok_or("missing member directory")?;
+    for component in parent.components() {
+        directory.push(component);
+        if !fs::symlink_metadata(&directory)?.is_dir() {
+            return Err("invalid member directory".into());
         }
-        let metadata = fs::symlink_metadata(&path)?;
-        if !metadata.is_file() || metadata.len() == 0 || metadata.len() > 1024 * 1024 {
-            return Err("invalid member type or length".into());
-        }
-        let mut bytes = Vec::new();
-        File::open(path)?
-            .take(metadata.len() + 1)
-            .read_to_end(&mut bytes)?;
-        let digest: String = Sha256::digest(&bytes)
-            .iter()
-            .map(|byte| format!("{byte:02x}"))
-            .collect();
-        if digest != material.sha256 {
-            return Err("SHA-256 mismatch".into());
-        }
-        Ok::<_, Box<dyn std::error::Error>>(())
-    })();
-    result.map_err(|error| format!("invalid published rule build input: {logical}: {error}"))
+    }
+    let metadata = fs::symlink_metadata(&path)?;
+    if !metadata.is_file() || metadata.len() == 0 || metadata.len() > 1024 * 1024 {
+        return Err("invalid member type or length".into());
+    }
+    let mut bytes = Vec::new();
+    File::open(path)?
+        .take(metadata.len() + 1)
+        .read_to_end(&mut bytes)?;
+    let digest: String = Sha256::digest(&bytes)
+        .iter()
+        .map(|byte| format!("{byte:02x}"))
+        .collect();
+    if digest != material.sha256 {
+        return Err("SHA-256 mismatch".into());
+    }
+    Ok(bytes)
 }
 
 #[cfg(test)]

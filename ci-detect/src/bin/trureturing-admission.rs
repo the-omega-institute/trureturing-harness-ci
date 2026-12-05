@@ -72,6 +72,13 @@ fn main() {
             }
         }
     }
+    if arguments.len() == 1 && arguments[0] == "protected-delta-inputs" {
+        if let Err(error) = protected_delta_inputs() {
+            eprintln!("{error}");
+            std::process::exit(1);
+        }
+        return;
+    }
     if !accepts(&arguments) {
         let usage = match arguments.first().and_then(|arg| arg.to_str()) {
             Some("gate-authority") => "USAGE: StrataLint gate-authority --check",
@@ -120,6 +127,25 @@ fn select_rule_build_inputs() -> trureturing_ci_detect::Result<()> {
     let request: RuleBuildInputs = serde_json::from_reader(io::stdin().lock())?;
     let inputs = request.select(installation)?;
     serde_json::to_writer(io::stdout().lock(), &inputs)?;
+    Ok(())
+}
+
+fn protected_delta_inputs() -> trureturing_ci_detect::Result<()> {
+    let executable = env::current_exe()?;
+    let installation = executable
+        .parent()
+        .ok_or("admission installation has no directory")?;
+    let request: trureturing_ci_detect::historical_delta::Request =
+        serde_json::from_reader(io::stdin().lock())?;
+    let files =
+        env::var_os("TRURETURING_ENGINEERING_PROJECT_FILES").filter(|files| !files.is_empty());
+    serde_json::to_writer(
+        io::stdout().lock(),
+        &request.resolve(
+            installation,
+            files.iter().flat_map(|files| env::split_paths(files)),
+        )?,
+    )?;
     Ok(())
 }
 

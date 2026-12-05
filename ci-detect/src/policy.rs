@@ -41,6 +41,14 @@ pub fn use_published_project(observed: bool, tracked_on_other_side: bool) -> (us
     !observed && !tracked_on_other_side
 }
 
+pub fn use_historical_delta(
+    change_count: usize, pin_deleted: bool, candidate_has_release_paths: bool, registered: bool,
+) -> (project: bool)
+    ensures project == (change_count == 1 && pin_deleted && !candidate_has_release_paths && registered),
+{
+    change_count == 1 && pin_deleted && !candidate_has_release_paths && registered
+}
+
 // Both commands consume changed paths and optional scoped reports. Bit four
 // represents a scope base for current admission or the required protected base for delta.
 pub fn add_check_option(seen: u8, flag: u8, has_value: bool) -> (next: u8)
