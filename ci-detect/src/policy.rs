@@ -60,6 +60,12 @@ pub fn check_options_complete(seen: u8, delta: bool) -> (accepted: bool)
     seen <= 7 && (seen & 1) != 0 && (!delta || (seen & 4) != 0)
 }
 
+pub fn benchmark_consumer_statuses(scribe: i32, current: i32, delta: i32) -> (accepted: bool)
+    ensures accepted == (scribe == 0 && current == 0 && (delta == 0 || delta == 3)),
+{
+    scribe == 0 && current == 0 && (delta == 0 || delta == 3)
+}
+
 pub fn source_options_complete(count: usize, current: bool, protected: bool) -> (accepted: bool)
     ensures accepted == (current && (count == 1 || (count == 3 && protected))),
 {
