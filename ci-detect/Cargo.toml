@@ -16,3 +16,6 @@ verus_builtin_macros = "=0.0.0-2026-11-22-0344"
 name = "prepare"
 path = "tests/prepare.rs"
 harness = false
+
+[target.'cfg(target_os = "linux")'.dependencies]
+libc = "=0.2.191"

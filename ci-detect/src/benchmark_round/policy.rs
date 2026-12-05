@@ -1,0 +1,143 @@
+#![allow(unexpected_cfgs)]
+#[cfg(not(verus_keep_ghost))]
+use verus_builtin_macros::verus;
+#[cfg(verus_keep_ghost)]
+use vstd::prelude::*;
+
+verus! {
+
+pub fn omission_count(scope: usize) -> (count: Option<usize>)
+    ensures count == if scope == 218 || scope == 219 { Some(11usize) }
+        else if scope == 373 { Some(19usize) } else { None },
+{
+    match scope {
+        218 | 219 => Some(11),
+        373 => Some(19),
+        _ => None,
+    }
+}
+
+pub fn trial_slot(repeat: usize, slot: usize, local_only: bool) -> (trial: Option<(usize, usize)>)
+    ensures
+        trial.is_some() == (repeat < 5 && (if local_only { repeat == 0 && slot < 3 } else { slot < 12 })),
+        trial.is_some() ==> {
+            let pair = trial.unwrap();
+            pair.0 < 4 && pair.1 < 3 &&
+            (if local_only { pair.0 == 0 && pair.1 == slot }
+             else { pair.0 as int == (repeat as int + slot as int / 3) % 4 &&
+                    pair.1 as int == (repeat as int + slot as int / 3 + slot as int % 3) % 3 })
+        },
+{
+    if repeat >= 5 || (if local_only { repeat != 0 || slot >= 3 } else { slot >= 12 }) {
+        return None;
+    }
+    if local_only {
+        return Some((0, slot));
+    }
+    let row = slot / 3;
+    Some(((repeat + row) % 4, (repeat + row + slot % 3) % 3))
+}
+
+pub fn request_mode(scenario: usize, direct: bool, workers: usize, has_artifact: bool) -> (accepted: bool)
+    ensures accepted == (scenario < 4 && (workers == 1 || direct && workers == 2)
+        && has_artifact == (scenario == 1 || scenario == 2)),
+{
+    scenario < 4 && (workers == 1 || direct && workers == 2)
+        && has_artifact == (scenario == 1 || scenario == 2)
+}
+
+pub fn comparison_mode(ordinary: bool, pinned: bool, retired: bool, lock_bound: bool) -> (accepted: bool)
+    ensures accepted == (ordinary && (pinned && !retired && lock_bound || retired && !pinned && !lock_bound)),
+{
+    ordinary && (pinned && !retired && lock_bound || retired && !pinned && !lock_bound)
+}
+
+pub fn strictly_increasing(values: &[usize]) -> (ordered: bool)
+    ensures ordered == (forall|i: int| 0 < i < values.len() ==> #[trigger] values@[i - 1] < values@[i]),
+{
+    let mut i = 1;
+    while i < values.len()
+        invariant
+            1 <= i,
+            forall|j: int| 0 < j < i && j < values.len() ==> #[trigger] values@[j - 1] < values@[j],
+        decreases values.len() - i,
+    {
+        if values[i - 1] >= values[i] {
+            assert(!(forall|j: int| 0 < j < values.len() ==> #[trigger] values@[j - 1] < values@[j]));
+            return false;
+        }
+        i += 1;
+    }
+    true
+}
+
+pub open spec fn extraction(scenario: usize, omitted: bool) -> bool {
+    scenario == 3 || scenario == 2 && omitted
+}
+
+pub open spec fn restoration(scenario: usize, omitted: bool) -> bool {
+    scenario == 1 || scenario == 2 && !omitted
+}
+
+pub fn module_plan(scenario: usize, omitted: bool) -> (plan: (bool, bool))
+    ensures plan.0 == extraction(scenario, omitted), plan.1 == restoration(scenario, omitted),
+    !(plan.0 && plan.1),
+{
+    (scenario == 3 || scenario == 2 && omitted, scenario == 1 || scenario == 2 && !omitted)
+}
+
+pub struct ModuleWork {
+    pub omitted: bool,
+    pub extracted: usize,
+    pub recorded: bool,
+    pub restored: bool,
+}
+
+pub open spec fn matches_work(scenario: usize, work: ModuleWork) -> bool {
+    work.extracted == if extraction(scenario, work.omitted) { 1usize } else { 0usize }
+        && work.recorded == extraction(scenario, work.omitted)
+        && work.restored == restoration(scenario, work.omitted)
+}
+
+pub fn check_work(scenario: usize, rows: &[ModuleWork]) -> (accepted: bool)
+    ensures accepted == (forall|i: int| 0 <= i < rows.len() ==> matches_work(scenario, #[trigger] rows@[i])),
+{
+    let mut i = 0;
+    while i < rows.len()
+        invariant
+            i <= rows.len(),
+            forall|j: int| 0 <= j < i ==> matches_work(scenario, #[trigger] rows@[j]),
+        decreases rows.len() - i,
+    {
+        let row = &rows[i];
+        let (extract, restore) = module_plan(scenario, row.omitted);
+        let count = if extract { 1 } else { 0 };
+        if row.extracted != count || row.recorded != extract || row.restored != restore {
+            assert(!matches_work(scenario, rows@[i as int]));
+            return false;
+        }
+        i += 1;
+    }
+    true
+}
+
+pub fn request_complete(
+    scenario: usize, direct: bool, exit_ok: bool, compiled: usize, compiled_names: usize,
+    discovered: usize, transferred: bool, peak: u64,
+) -> (accepted: bool)
+    ensures accepted == (exit_ok && compiled == 0 && compiled_names == 0 && peak > 0
+        && (!direct || scenario >= 2 || discovered == 0)
+        && transferred == (scenario == 1 || scenario == 2)),
+{
+    exit_ok && compiled == 0 && compiled_names == 0 && peak > 0
+        && (!direct || scenario >= 2 || discovered == 0)
+        && transferred == (scenario == 1 || scenario == 2)
+}
+
+pub fn all_report_members(matches: &[bool]) -> (accepted: bool)
+    ensures accepted == (matches.len() == 5 && forall|i: int| 0 <= i < 5 ==> #[trigger] matches@[i]),
+{
+    matches.len() == 5 && matches[0] && matches[1] && matches[2] && matches[3] && matches[4]
+}
+
+}

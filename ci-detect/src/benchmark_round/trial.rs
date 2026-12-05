@@ -1,0 +1,525 @@
+use super::{
+    CONFIGS, Flags, Issuer, REPORT, Result, SCENARIOS, checked, env, hex, inputs, json, policy,
+    program, read, request, require, write_new,
+};
+use serde::Deserialize;
+use serde_json::{Value, json, value::RawValue};
+use std::{
+    fs,
+    path::{Path, PathBuf},
+    process::Command,
+    time::Instant,
+};
+use trureturing_ci_detect::policy::benchmark_consumer_statuses;
+
+#[derive(Deserialize)]
+struct Consumers {
+    codes: [i32; 3],
+    scribe_sha256: String,
+    current: Box<RawValue>,
+    delta: Box<RawValue>,
+}
+
+fn verdicts(evidence: Consumers) -> Result<([i32; 3], [String; 3])> {
+    let [scribe, current, delta] = evidence.codes;
+    require(
+        benchmark_consumer_statuses(scribe, current, delta),
+        format!("consumer verdicts: {:?}", evidence.codes),
+    )?;
+    require(hex(&evidence.scribe_sha256, 64), "invalid Scribe digest")?;
+    for verdict in [&evidence.current, &evidence.delta] {
+        #[derive(Deserialize)]
+        struct Verdict {
+            executed: Vec<String>,
+        }
+        let value: Verdict = json::object(verdict.get().as_bytes())?;
+        require(
+            value.executed.iter().all(|rule| !rule.is_empty()),
+            "invalid admission verdict",
+        )?;
+    }
+    Ok((
+        evidence.codes,
+        [
+            evidence.scribe_sha256,
+            json::semantic_digest(&evidence.current)?,
+            json::semantic_digest(&evidence.delta)?,
+        ],
+    ))
+}
+
+fn consumers(area: &Path, dir: &Path, paired_base: &str) -> Result<([i32; 3], [String; 3])> {
+    let result = dir.join("consumer-verdicts.json");
+    let admission = program("BENCH_ROUND_ADMISSION")?;
+    let scribe = PathBuf::from(
+        env::var_os("BENCH_ROUND_SCRIBE_DLL").ok_or("missing BENCH_ROUND_SCRIBE_DLL")?,
+    );
+    require(
+        scribe.is_absolute() && scribe.is_file(),
+        "missing installed Scribe",
+    )?;
+    checked(
+        Command::new(program("BENCH_ROUND_CONSUMERS")?)
+            .arg(program("BENCH_ROUND_DOTNET")?)
+            .arg(scribe)
+            .arg(&admission)
+            .arg(&admission)
+            .arg(dir.join(REPORT))
+            .arg(area.join("roots"))
+            .arg(area.join("documents"))
+            .arg(area.join("changed"))
+            .arg(paired_base)
+            .arg(&result),
+    )?;
+    verdicts(read(&result)?)
+}
+
+#[derive(Deserialize)]
+struct Selection {
+    modules: Vec<Module>,
+}
+
+#[derive(Deserialize)]
+struct Module {
+    module: String,
+}
+
+#[derive(Deserialize)]
+struct Work {
+    selected_modules: usize,
+    extracted_modules: usize,
+    compiled_modules: usize,
+    extracted_module_names: Vec<String>,
+    compiled_module_names: Vec<String>,
+}
+
+#[derive(Deserialize)]
+struct Action {
+    module: Option<String>,
+    operation: String,
+}
+
+struct Observation {
+    extracted: Vec<String>,
+    classified: Vec<String>,
+    restored: request::Restored,
+    compiled_modules: usize,
+}
+
+fn observations(
+    directory: &Path,
+    reference: &inputs::Reference,
+    scenario: usize,
+    direct: bool,
+    exit_ok: bool,
+    peak: u64,
+) -> Result<Observation> {
+    let logs = directory.join("logs");
+    let work: Work = read(&logs.join("work.json"))?;
+    let restored: request::Restored = read(&directory.join("restored.json"))?;
+    let selection: Selection = read(&logs.join("selected-modules.json"))?;
+    let mut selected: Vec<_> = selection
+        .modules
+        .into_iter()
+        .map(|row| row.module)
+        .collect();
+    selected.sort_unstable();
+    require(
+        selected == reference.names
+            && work.selected_modules == selected.len()
+            && work.extracted_modules == work.extracted_module_names.len(),
+        "unexpected selected coverage or work totals",
+    )?;
+    let mut rows = Vec::with_capacity(selected.len());
+    for _ in &selected {
+        rows.push(policy::ModuleWork {
+            omitted: false,
+            extracted: 0,
+            recorded: false,
+            restored: false,
+        });
+    }
+    for index in inputs::positions(&selected, &reference.omitted)? {
+        rows[index].omitted = true;
+    }
+    for index in inputs::positions(&selected, &work.extracted_module_names)? {
+        rows[index].recorded = true;
+    }
+    for index in inputs::positions(&selected, &restored.hits)? {
+        rows[index].restored = true;
+    }
+    let mut classified = Vec::new();
+    for line in fs::read_to_string(logs.join("module-work.jsonl"))?.lines() {
+        let action: Action = json::object(line.as_bytes())?;
+        match action.operation.as_str() {
+            "extract" | "discover" => {
+                let module = action.module.ok_or("missing work module")?;
+                let index = selected
+                    .binary_search(&module)
+                    .map_err(|_| format!("work outside selected scope: {module}"))?;
+                if action.operation == "extract" {
+                    rows[index].extracted += 1;
+                } else {
+                    classified.push(module);
+                }
+            }
+            "compile" | "compiled" => return Err("compiler action in module work log".into()),
+            _ => {}
+        }
+    }
+    require(
+        policy::check_work(scenario, &rows),
+        "unexpected extraction or remote restoration membership",
+    )?;
+    require(
+        policy::request_complete(
+            scenario,
+            direct,
+            exit_ok,
+            work.compiled_modules,
+            work.compiled_module_names.len(),
+            classified.len(),
+            restored.bytes > 0,
+            peak,
+        ),
+        "request exit, compiler work, classification, transfer or RSS differs from contract",
+    )?;
+    Ok(Observation {
+        extracted: work.extracted_module_names,
+        classified,
+        restored,
+        compiled_modules: work.compiled_modules,
+    })
+}
+
+#[derive(Deserialize)]
+struct Preparation {
+    extra_build_seconds: f64,
+    program_verification_seconds: f64,
+}
+
+struct Round {
+    root: PathBuf,
+    area: PathBuf,
+    evidence: PathBuf,
+    scope: inputs::Scope,
+    repeat: usize,
+    paired_base: String,
+    pin: Issuer,
+    reference: inputs::Reference,
+    compiler: String,
+    preparation: Value,
+    preparation_seconds: f64,
+    preparation_charge: f64,
+    run: String,
+    integration: String,
+    image: Option<String>,
+}
+
+impl Round {
+    fn new(flags: &Flags, pin: Issuer) -> Result<Self> {
+        let root = env::current_dir()?;
+        let area = flags.directory("--area")?;
+        let scope = inputs::Scope::select(flags.text("--scope")?.parse()?)?;
+        let repeat = flags.text("--repeat")?.parse()?;
+        require(
+            policy::trial_slot(repeat, 0, flags.local_only).is_some()
+                && (!flags.local_only || scope.size == 218),
+            "invalid benchmark round or qualification selection",
+        )?;
+        let paired_base = inputs::comparison(&root, &area, &scope)?;
+        let reference = inputs::load_reference(&area, &scope)?;
+        let compiler = inputs::compiler_hash(&root, &area)?;
+        let preparation_bytes = fs::read(area.join("report-prepare.json"))?;
+        let prep: Preparation = json::object(&preparation_bytes)?;
+        let preparation: Value = json::object(&preparation_bytes)?;
+        let time =
+            |name| -> Result<f64> { Ok(fs::read_to_string(area.join(name))?.trim().parse()?) };
+        let preparation_seconds = time("build-finish")? - time("build-start")?;
+        require(
+            [
+                preparation_seconds,
+                prep.extra_build_seconds,
+                prep.program_verification_seconds,
+            ]
+            .iter()
+            .all(|v| v.is_finite() && *v >= 0.0),
+            "invalid report preparation timing",
+        )?;
+        let preparation_charge = prep.extra_build_seconds + prep.program_verification_seconds;
+        require(
+            preparation_charge.is_finite(),
+            "invalid report preparation charge",
+        )?;
+        let evidence = PathBuf::from(flags.value("--evidence")?);
+        fs::create_dir_all(&evidence)?;
+        let run = env::var("GITHUB_RUN_ID")?;
+        require(request::artifact_id(&run), "invalid Actions run identity")?;
+        Ok(Self {
+            root,
+            area,
+            evidence,
+            scope,
+            repeat,
+            paired_base,
+            pin,
+            reference,
+            compiler,
+            preparation,
+            preparation_seconds,
+            preparation_charge,
+            run,
+            integration: env::var("GITHUB_SHA")?,
+            image: env::var("ImageVersion").ok(),
+        })
+    }
+}
+
+pub(super) fn round(flags: Flags, pin: Issuer) -> Result<()> {
+    require(
+        cfg!(all(target_os = "linux", target_arch = "aarch64"))
+            && env::var("RUNNER_ARCH").as_deref() == Ok("ARM64"),
+        "hosted Linux ARM64 runner required",
+    )?;
+    let run = Round::new(&flags, pin)?;
+    let parent = flags.values.get("--cgroup-parent").map(PathBuf::from);
+    require(
+        !flags.local_only || parent.is_some(),
+        "local-only qualification requires delegation",
+    )?;
+    for (scenario, config) in
+        (0..12).filter_map(|slot| policy::trial_slot(run.repeat, slot, flags.local_only))
+    {
+        #[cfg(target_os = "linux")]
+        trial(&run, scenario, config, parent.as_deref())?;
+        #[cfg(not(target_os = "linux"))]
+        let _ = (scenario, config);
+    }
+    Ok(())
+}
+
+#[cfg(target_os = "linux")]
+fn trial(run: &Round, scenario: usize, config: usize, parent: Option<&Path>) -> Result<()> {
+    use super::{absent, linux};
+    let scenario_name = SCENARIOS[scenario];
+    let (driver, workers) = CONFIGS[config];
+    let direct = driver == "direct";
+    let artifact = match scenario_name {
+        "remote" => env::var("BENCH_REMOTE_ID")?,
+        "partial" => env::var("BENCH_PARTIAL_ID")?,
+        _ => String::new(),
+    };
+    require(
+        policy::request_mode(scenario, direct, workers, !artifact.is_empty())
+            && (artifact.is_empty() || request::artifact_id(&artifact)),
+        "invalid scenario artifact",
+    )?;
+    let filename = format!(
+        "{}-{}-{scenario_name}-{driver}-{workers}.json",
+        run.scope.size, run.repeat
+    );
+    let target = run.evidence.join(filename);
+    require(absent(&target)?, "sample already exists")?;
+    request::prepare_state(&run.root, &run.area, &run.reference.names, scenario == 0)?;
+    let directory = tempfile::tempdir_in(&run.area)?;
+    let mut command = Command::new(env::current_exe()?);
+    command
+        .arg("request")
+        .arg("--area")
+        .arg(&run.area)
+        .arg("--output")
+        .arg(directory.path())
+        .args(["--scenario", scenario_name])
+        .env("STRATALINT_SCOPED_REPORT_DRIVER", driver)
+        .env("STRATALINT_NATIVE_REPORT_WORKERS", workers.to_string())
+        .env("BENCH_ARTIFACT", &artifact);
+    let guard = if direct {
+        let guard = request::LakeGuard::install(&run.area)?;
+        guard.apply(&mut command)?;
+        Some(guard)
+    } else {
+        None
+    };
+    let leaf = parent.map(linux::Leaf::open).transpose()?;
+    let before = linux::swap_pages()?;
+    let start_monotonic = linux::monotonic()?;
+    let start = Instant::now();
+    let (status, pid, peak) = linux::observe(&mut command, leaf.as_ref())?;
+    let elapsed = start.elapsed().as_secs_f64();
+    let after = linux::swap_pages()?;
+    let swap = linux::swap_delta(&before, &after)?;
+    let cgroup = leaf
+        .map(|leaf| {
+            leaf.finish(
+                pid,
+                status,
+                start_monotonic,
+                start,
+                elapsed,
+                &before,
+                &after,
+            )
+        })
+        .transpose()?;
+    if let Some(guard) = guard {
+        guard.finish()?;
+    }
+    require(status == 0, format!("scoped request failed: {status}"))?;
+    let observed = observations(
+        directory.path(),
+        &run.reference,
+        scenario,
+        direct,
+        status == 0,
+        peak,
+    )?;
+    let hashes = inputs::report_hashes(directory.path(), &run.reference)?;
+    let (codes, verdicts) = consumers(&run.area, directory.path(), &run.paired_base)?;
+    let through_consumers = start.elapsed().as_secs_f64();
+    require(
+        inputs::report_hashes(directory.path(), &run.reference)? == hashes,
+        "consumers changed report inputs",
+    )?;
+    require(
+        inputs::compiler_hash(&run.root, &run.area)? == run.compiler,
+        "compiler manifest changed",
+    )?;
+    require(
+        inputs::comparison(&run.root, &run.area, &run.scope)? == run.paired_base,
+        "comparison changed during request",
+    )?;
+    let mut row = json!({
+        "scope": run.scope.size, "snapshot": run.scope.head, "round": run.repeat, "scenario": scenario_name,
+        "driver": driver, "workers": workers, "seconds": elapsed, "through_consumers_seconds": through_consumers,
+        "added_report_preparation": run.preparation,
+        "charged_seconds": elapsed + if direct { run.preparation_charge } else { 0.0 },
+        "compiler_preparation_seconds": run.preparation_seconds,
+        "preparation_and_request_through_consumers_seconds": run.preparation_seconds + through_consumers,
+        "peak_tree_rss_bytes": peak, "memory_limit_bytes": linux::memory_limit()?, "rss_sampling_seconds": 0.2,
+        "swap_pages": swap, "restored": observed.restored.hits.len(), "download_bytes": observed.restored.bytes,
+        "artifact_id": artifact, "semantic_origins_sha256": run.reference.semantic_origins_sha256,
+        "source_inputs_sha256": run.reference.source_inputs_sha256, "production_origin": run.reference.production_origin,
+        "extracted": observed.extracted, "classified": observed.classified, "compiled_modules": observed.compiled_modules,
+        "outputs": hashes, "consumers": codes, "verdicts": verdicts, "input_scope_hash": run.scope.members,
+        "pin": run.pin, "compiled_sha256": run.compiler, "image": run.image, "run": run.run,
+        "integration": run.integration,
+    });
+    if let Some(cgroup) = cgroup {
+        row["request_cgroup"] = cgroup;
+    }
+    write_new(&target, &row)?;
+    println!(
+        "{}",
+        json!({"scope": run.scope.size, "round": run.repeat, "scenario": scenario_name,
+        "driver": driver, "workers": workers, "seconds": elapsed, "peak_tree_rss_bytes": peak})
+    );
+    Ok(())
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn every_round_has_exactly_one_trial_per_configuration() {
+        for repeat in 0..5 {
+            let slots: Vec<_> = (0..12)
+                .map(|slot| policy::trial_slot(repeat, slot, false).unwrap())
+                .collect();
+            assert_eq!(slots[0], (repeat % 4, repeat % 3));
+            assert_eq!(
+                slots
+                    .into_iter()
+                    .collect::<std::collections::BTreeSet<_>>()
+                    .len(),
+                12
+            );
+        }
+        assert_eq!(
+            (0..12)
+                .filter_map(|slot| policy::trial_slot(0, slot, true))
+                .collect::<Vec<_>>(),
+            vec![(0, 0), (0, 1), (0, 2)]
+        );
+        assert_eq!(policy::trial_slot(1, 0, true), None);
+        assert_eq!(policy::trial_slot(5, 0, false), None);
+    }
+
+    #[test]
+    fn both_ordinary_lock_states_require_matching_binder_receipt() {
+        assert!(policy::comparison_mode(true, true, false, true));
+        assert!(policy::comparison_mode(true, false, true, false));
+        assert!(!policy::comparison_mode(true, true, false, false));
+        assert!(!policy::comparison_mode(true, false, true, true));
+        assert!(!policy::comparison_mode(false, true, false, true));
+        assert!(!policy::comparison_mode(true, false, false, false));
+    }
+
+    #[test]
+    fn checks_physical_logs_and_restoration_for_each_scenario() {
+        let area = tempfile::tempdir().unwrap();
+        let dir = area.path();
+        fs::create_dir(dir.join("logs")).unwrap();
+        let reference: inputs::Reference = serde_json::from_value(json!({
+            "names": ["D5.One", "D5.Two"], "omitted": ["D5.Two"], "outputs": {},
+            "semantic_origins_sha256": "", "source_inputs_sha256": "", "production_origin": {},
+        }))
+        .unwrap();
+        let filenames = ["D5.One", "D5.Two"];
+        let set = |name: &str, value: Value| fs::write(dir.join(name), value.to_string()).unwrap();
+        set(
+            "logs/selected-modules.json",
+            json!({"modules": [{"module": "D5.Two"}, {"module": "D5.One"}]}),
+        );
+        let work = |extracted: &[&str], compiled: usize| {
+            json!({
+                "selected_modules": 2, "extracted_modules": extracted.len(), "extracted_module_names": extracted,
+                "compiled_modules": compiled, "compiled_module_names": [],
+            })
+        };
+        for (scenario, extracted, restored) in [
+            (0, &filenames[..0], &filenames[..0]),
+            (1, &filenames[..0], &filenames[..]),
+            (2, &filenames[1..], &filenames[..1]),
+            (3, &filenames[..], &filenames[..0]),
+        ] {
+            set("logs/work.json", work(extracted, 0));
+            set(
+                "restored.json",
+                json!({"hits": restored, "bytes": if restored.is_empty() { 0 } else { 64 }}),
+            );
+            let lines = extracted
+                .iter()
+                .map(|module| json!({"operation": "extract", "module": module}).to_string())
+                .collect::<Vec<_>>()
+                .join("\n");
+            fs::write(dir.join("logs/module-work.jsonl"), &lines).unwrap();
+            assert!(observations(dir, &reference, scenario, true, true, 1).is_ok());
+            assert!(observations(dir, &reference, scenario, true, false, 1).is_err());
+            set("logs/work.json", work(extracted, 1));
+            assert!(observations(dir, &reference, scenario, true, true, 1).is_err());
+            set("logs/work.json", work(extracted, 0));
+            fs::write(
+                dir.join("logs/module-work.jsonl"),
+                format!(
+                    "{lines}\n{}",
+                    json!({"operation": "extract", "module": "D5.Two"})
+                ),
+            )
+            .unwrap();
+            assert!(observations(dir, &reference, scenario, true, true, 1).is_err());
+        }
+    }
+
+    #[test]
+    fn later_ordinary_current_failure_does_not_produce_verdicts() {
+        let evidence = |codes| Consumers {
+            codes,
+            scribe_sha256: "a".repeat(64),
+            current: RawValue::from_string(r#"{"executed":["SL-001"]}"#.into()).unwrap(),
+            delta: RawValue::from_string(r#"{"executed":["SL-022"]}"#.into()).unwrap(),
+        };
+        assert!(verdicts(evidence([0, 0, 3])).is_ok());
+        assert!(verdicts(evidence([0, 1, 3])).is_err());
+    }
+}
