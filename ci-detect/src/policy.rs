@@ -42,11 +42,11 @@ pub fn use_published_project(observed: bool, tracked_on_other_side: bool) -> (us
 }
 
 pub fn use_historical_delta(
-    change_count: usize, pin_deleted: bool, candidate_has_release_paths: bool, registered: bool,
+    change_count: usize, registration_removed: bool, pin_deleted: bool, candidate_has_release_paths: bool, registered: bool,
 ) -> (project: bool)
-    ensures project == (change_count == 1 && pin_deleted && !candidate_has_release_paths && registered),
+    ensures project == ((change_count == 1 || (change_count == 2 && registration_removed)) && pin_deleted && !candidate_has_release_paths && registered),
 {
-    change_count == 1 && pin_deleted && !candidate_has_release_paths && registered
+    (change_count == 1 || (change_count == 2 && registration_removed)) && pin_deleted && !candidate_has_release_paths && registered
 }
 
 // Both commands consume changed paths and optional scoped reports. Bit four
