@@ -20,6 +20,9 @@ def package(command, managed, source, runtime, output):
                  "StrataLint.Engine.dll", "StrataLint.Scribe.dll", "Microsoft.CodeAnalysis.CSharp.dll"):
         if "managed/" + name not in files:
             raise ValueError(f"missing published admission dependency: {name}")
+    for logical in ("tools/StrataLint.Engine/RepositoryIo/RegisteredCheckMaterials.cs",
+                    "tools/Trureturing.Truth/YamlSubsetParser.cs"):
+        files["sources/" + logical] = source / logical
     materials = {}
     for catalog in ("rule-build-materials.json", "historical-delta-sources.json"):
         materials.update(json.loads(Path(__file__).with_name(catalog).read_bytes()))
