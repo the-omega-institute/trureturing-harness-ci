@@ -359,17 +359,19 @@ pub fn filemap_package_source_selected(aggregate: bool, live: bool) -> (selected
 }
 
 pub fn filemap_scoped_lean_verifier(
-    verified_program: bool, content_data: bool, committed: bool, lean_consumer: bool,
+    verified_program: bool, inspector: bool, content_data: bool, committed: bool, lean_consumer: bool,
     pattern: &str, verifier: &str,
 ) -> (resolved: bool)
-    ensures resolved == (verified_program && content_data && committed && lean_consumer
-        && verifier.spec_bytes() == "lean-build".spec_bytes()
+    ensures resolved == (content_data && committed && lean_consumer
+        && ((verified_program && verifier.spec_bytes() == "lean-build".spec_bytes())
+            || (inspector && verifier.spec_bytes() == "lean-inspector".spec_bytes()))
         && (pattern.spec_bytes() == "Reg/Catalogs/**/*.lean".spec_bytes()
             || pattern.spec_bytes() == "Reg/D5/**/*.lean".spec_bytes()
             || pattern.spec_bytes() == "Reg/Support/**/*.lean".spec_bytes())),
 {
-    verified_program && content_data && committed && lean_consumer
-        && same_bytes(verifier.as_bytes(), "lean-build".as_bytes())
+    content_data && committed && lean_consumer
+        && ((verified_program && same_bytes(verifier.as_bytes(), "lean-build".as_bytes()))
+            || (inspector && same_bytes(verifier.as_bytes(), "lean-inspector".as_bytes())))
         && (same_bytes(pattern.as_bytes(), "Reg/Catalogs/**/*.lean".as_bytes())
             || same_bytes(pattern.as_bytes(), "Reg/D5/**/*.lean".as_bytes())
             || same_bytes(pattern.as_bytes(), "Reg/Support/**/*.lean".as_bytes()))

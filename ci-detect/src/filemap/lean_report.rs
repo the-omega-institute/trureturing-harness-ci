@@ -18,9 +18,13 @@ pub(super) const WORKSPACE_PROFILE: &str = "Meta/scoped-report-workspace/mise.to
 const VALIDATOR_DIGEST: &str = "filemap_validate_inputs_sha256_";
 const RUNTIME: &str = "trureturing-compiled-judge-runtime";
 const PROVIDER: &str = "TRURETURING_FILEMAP_LEAN_REPORT_PACKAGE";
-const PIN: &str = ".config/mise/conf.d/lean-inspector.toml";
+pub(super) const PIN: &str = ".config/mise/conf.d/lean-inspector.toml";
 const TOOL: &str = "http:trureturing-lean-report";
 const LAUNCHER: &str = "tools/lean-inspector/trureturing-lean-report";
+const LAUNCHER_DIGEST: &str = "4ce6254ad9f670fa8a9cc606ec513a669526f7ee05eadf5bdea88e03966453ff";
+const SUPERVISOR: &str = "tools/scripts/report/report-supervisor.sh";
+const SCOPED_SCRIPT: &str = "tools/scripts/report/lean-report-scoped.sh";
+const INSPECTOR_SOURCE: &str = "tools/lean-inspector/scoped.py";
 const PUBLICATION: &str = "tools/lean-inspector/publication.py";
 
 #[derive(Debug, PartialEq, Eq)]
@@ -49,8 +53,17 @@ fn selected_pin(bytes: &[u8]) -> Result<bool> {
     };
     // Mise installs the host's selected transport. The three published source
     // files below authenticate the actual program that FILEMAP will run.
-    if tool.get("version").and_then(toml::Value::as_str) != Some("0.1.0-alpha.1")
-        || tool.get("bin_path").and_then(toml::Value::as_str) != Some("tools/lean-inspector")
+    if tool.get("version").and_then(toml::Value::as_str) != Some("0.1.0-alpha.1") {
+        return Err(format!(
+            "{PIN}: expected the selected Lean Inspector alpha.1 package for {TOOL}"
+        ));
+    }
+    check_inspector_layout(tool)?;
+    Ok(true)
+}
+
+fn check_inspector_layout(tool: &toml::Value) -> Result<()> {
+    if tool.get("bin_path").and_then(toml::Value::as_str) != Some("tools/lean-inspector")
         || tool
             .get("strip_components")
             .and_then(toml::Value::as_integer)
@@ -60,7 +73,7 @@ fn selected_pin(bytes: &[u8]) -> Result<bool> {
             "{PIN}: expected the selected Lean Inspector alpha.1 package for {TOOL}"
         ));
     }
-    Ok(true)
+    Ok(())
 }
 
 fn verified_reader(package: &Path) -> Result<Vec<u8>> {
@@ -69,12 +82,7 @@ fn verified_reader(package: &Path) -> Result<Vec<u8>> {
     }
     let root = release::open_root(package)?;
     // The published launcher imports publication.py, which loads SOURCE relative to itself.
-    release::verified_package_member(
-        &root,
-        LAUNCHER,
-        Some(0o755),
-        "4ce6254ad9f670fa8a9cc606ec513a669526f7ee05eadf5bdea88e03966453ff",
-    )?;
+    release::verified_package_member(&root, LAUNCHER, Some(0o755), LAUNCHER_DIGEST)?;
     release::verified_package_member(
         &root,
         PUBLICATION,
@@ -87,6 +95,117 @@ fn verified_reader(package: &Path) -> Result<Vec<u8>> {
         Some(0o644),
         "a5bc4643b993c14ca4b29adbec86d3d6e960558fc4ce55f2079bd75f6e700c12",
     )
+}
+
+/// The scoped workspace invokes its supervisor and the Inspector launcher selected by Make.
+pub(super) fn reg_inspector_selected(
+    candidate: &super::conform::Candidate,
+    rows: &[facts::WorktreeRow],
+) -> Result<bool> {
+    let Some(package) = std::env::var_os(PROVIDER) else {
+        return Ok(false);
+    };
+    let host = std::env::current_dir().map_err(|e| e.to_string())?;
+    if !candidate.tracked_judge_program(PIN)
+        || !candidate.tracked_judge_program(WORKSPACE_PROFILE)
+        || facts::entry_exists(&host.join(release::PIN))?
+        || std::env::var_os("STRATALINT_REPORT_FACT_SELECTION")
+            .is_some_and(|s| !s.as_os_str().as_bytes().trim_ascii().is_empty())
+    {
+        return Ok(false);
+    }
+    let claimed = facts::indexed_tools_paths(&host, rows)?;
+    for path in [SCOPED_SCRIPT, SUPERVISOR, INSPECTOR_SOURCE] {
+        if !matches!(candidate.registry.matches(path).as_slice(), [entry]
+            if entry.kind == Kind::Program && entry.plane == Plane::Judge
+            && entry.row.runtime_disposition == "committed-source" && entry.link.is_none())
+            || facts::host_owns(&host, path, &claimed)?
+        {
+            return Ok(false);
+        }
+    }
+    let host_dir = release::open_root(&host)?;
+    let Some(pin) = release::read_package_file(&host_dir, PIN, None)? else {
+        return Ok(false);
+    };
+    if !pinned_reg_inspector(&pin)? {
+        return Ok(false);
+    }
+    let pins = workspace_profile(&host)?;
+    let (platform, _, _) = compiled_judge::runtime_platform()?;
+    // These report executables invoke SUPERVISOR and the installed Inspector's produce command.
+    let dispatcher = match platform {
+        "linux-arm64" => "cdb13fdff3674e7e90e71f1174d24d85cf0914bbacd42a332f30f6c5f5cc40b0",
+        "linux-x64" => "f499d7a94633ae4b78d1b999e012cafa9296c2e6295cc9965d9abf6a63246a91",
+        "macos-arm64" => "66cebb7a47ee352ebd68cb42bcc0600603239e3fcaf516aacdb86a6ce08df954",
+        _ => return Ok(false),
+    };
+    if validator_digest(&pins, platform)? != Some(dispatcher) {
+        return Ok(false);
+    }
+    let Some(workspace) = workspace_validator(&host, &pins)? else {
+        return Ok(false);
+    };
+    let workspace_root = release::open_root(workspace.parent().unwrap())?;
+    release::verified_package_member(
+        &workspace_root,
+        SUPERVISOR,
+        Some(0o755),
+        "d47fce2f3144531859d3a620228eb58ae4608f2aee97d49583b7102b0f9c0f01",
+    )?;
+    verify_reg_inspector(Path::new(&package))?;
+    Ok(true)
+}
+
+fn pinned_reg_inspector(bytes: &[u8]) -> Result<bool> {
+    let profile: toml::Table =
+        toml::from_str(std::str::from_utf8(bytes).map_err(|e| e.to_string())?)
+            .map_err(|e| format!("{PIN}: {e}"))?;
+    let Some(tool) = profile.get("tools").and_then(|tools| tools.get(TOOL)) else {
+        return Ok(false);
+    };
+    if tool.get("version").and_then(toml::Value::as_str) != Some("0.1.0-alpha.1") {
+        return Ok(false);
+    }
+    check_inspector_layout(tool)?;
+    let (platform, asset, _) = compiled_judge::runtime_platform()?;
+    let checksum = match platform {
+        "linux-arm64" => "sha256:3cd04fce82e39ebd6cf18726b31381bb13596a5a6bc3edf7f365ac4a38367080",
+        "linux-x64" => "sha256:aae063ee4cac71cee578bc137ed66d39fd662f4ff04b03e407e3ae84dcd68a91",
+        "macos-arm64" => "sha256:1b6e0f9de8ab14ce33c46af709ed3bb3ebb71b5afb7d1bc33b9d349995dab57d",
+        _ => return Err(format!("{PIN}: unsupported platform {platform}")),
+    };
+    let transport = tool.get("platforms").and_then(|v| v.get(platform));
+    let url = transport
+        .and_then(|t| t.get("url"))
+        .and_then(toml::Value::as_str)
+        .unwrap_or("");
+    let canonical = format!(
+        "https://github.com/the-omega-institute/trureturing-harness-lean/releases/download/inspector-v0.1.0-alpha.1/trureturing-lean-report-{asset}.tar.gz"
+    );
+    let unrefreshed = url
+        .strip_suffix("?chrono_refresh={{ now() | date(format='%s') }}")
+        .unwrap_or(url);
+    if unrefreshed != canonical
+        || transport
+            .and_then(|t| t.get("checksum"))
+            .and_then(toml::Value::as_str)
+            != Some(checksum)
+    {
+        return Err(format!(
+            "{PIN}: expected the published Inspector transport for {platform}"
+        ));
+    }
+    Ok(true)
+}
+
+fn verify_reg_inspector(package: &Path) -> Result<()> {
+    if !package.is_absolute() {
+        return Err("expected an absolute Inspector installation".into());
+    }
+    let root = release::open_root(package)?;
+    release::verified_package_member(&root, LAUNCHER, Some(0o755), LAUNCHER_DIGEST)?;
+    Ok(())
 }
 
 fn validation_command(host: &Path, reader: &[u8]) -> Command {
@@ -288,6 +407,128 @@ strip_components = 1
 bin_path = "tools/lean-inspector"
 "#
         )
+    }
+
+    #[test]
+    fn reg_inspector_requires_the_selected_platform_archive() {
+        let (platform, asset, _) = compiled_judge::runtime_platform().unwrap();
+        let checksum = match platform {
+            "linux-arm64" => "3cd04fce82e39ebd6cf18726b31381bb13596a5a6bc3edf7f365ac4a38367080",
+            "linux-x64" => "aae063ee4cac71cee578bc137ed66d39fd662f4ff04b03e407e3ae84dcd68a91",
+            "macos-arm64" => "1b6e0f9de8ab14ce33c46af709ed3bb3ebb71b5afb7d1bc33b9d349995dab57d",
+            _ => unreachable!(),
+        };
+        let url = format!(
+            "https://github.com/the-omega-institute/trureturing-harness-lean/releases/download/inspector-v0.1.0-alpha.1/trureturing-lean-report-{asset}.tar.gz"
+        );
+        let text = format!(
+            r#"[tools."{TOOL}"]
+version = "0.1.0-alpha.1"
+strip_components = 1
+bin_path = "tools/lean-inspector"
+[tools."{TOOL}".platforms.{platform}]
+url = "{url}"
+checksum = "sha256:{checksum}"
+"#
+        );
+        assert!(pinned_reg_inspector(text.as_bytes()).unwrap());
+        assert!(
+            pinned_reg_inspector(
+                text.replace(
+                    &url,
+                    &(url.clone() + "?chrono_refresh={{ now() | date(format='%s') }}")
+                )
+                .as_bytes()
+            )
+            .unwrap()
+        );
+        assert!(!pinned_reg_inspector(b"").unwrap());
+        assert!(
+            !pinned_reg_inspector(text.replace("0.1.0-alpha.1", "0.1.0-alpha.0").as_bytes())
+                .unwrap()
+        );
+        for bad in [
+            text.replace(checksum, &"f".repeat(64)),
+            text.replace(&url, "https://example.test/"),
+            text.replace("strip_components = 1", "strip_components = 0"),
+        ] {
+            assert!(pinned_reg_inspector(bad.as_bytes()).is_err());
+        }
+    }
+
+    #[test]
+    fn reg_inspector_requires_the_report_producer_itself() {
+        let temp = tempfile::tempdir().unwrap();
+        assert!(
+            verify_reg_inspector(temp.path())
+                .unwrap_err()
+                .contains(LAUNCHER)
+        );
+        let path = temp.path().join(LAUNCHER);
+        fs::create_dir_all(path.parent().unwrap()).unwrap();
+        fs::write(&path, b"SCHEMA = 'stratalint-scoped-lean-report-v2'").unwrap();
+        fs::set_permissions(&path, Permissions::from_mode(0o755)).unwrap();
+        assert!(
+            verify_reg_inspector(temp.path())
+                .unwrap_err()
+                .contains("SHA-256 differs")
+        );
+        fs::set_permissions(&path, Permissions::from_mode(0o644)).unwrap();
+        assert!(
+            verify_reg_inspector(temp.path())
+                .unwrap_err()
+                .contains("published mode")
+        );
+    }
+
+    #[test]
+    fn reg_inspector_resolves_only_three_lean_verifier_declarations() {
+        for path in [
+            "Reg/Catalogs/**/*.lean",
+            "Reg/D5/**/*.lean",
+            "Reg/Support/**/*.lean",
+            "Reg/Other/**/*.lean",
+        ] {
+            for selected in [false, true] {
+                let allowed = selected && !path.contains("Other");
+                assert_eq!(
+                    policy::filemap_scoped_lean_verifier(
+                        false,
+                        selected,
+                        true,
+                        true,
+                        true,
+                        path,
+                        "lean-inspector"
+                    ),
+                    allowed
+                );
+                assert!(!policy::filemap_scoped_lean_verifier(
+                    false,
+                    selected,
+                    true,
+                    true,
+                    true,
+                    path,
+                    "lean-build"
+                ));
+                for (data, committed, lean) in [
+                    (false, true, true),
+                    (true, false, true),
+                    (true, true, false),
+                ] {
+                    assert!(!policy::filemap_scoped_lean_verifier(
+                        true,
+                        selected,
+                        data,
+                        committed,
+                        lean,
+                        path,
+                        "lean-inspector"
+                    ));
+                }
+            }
+        }
     }
 
     #[test]
