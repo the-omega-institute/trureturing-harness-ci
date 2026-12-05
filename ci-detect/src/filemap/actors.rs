@@ -234,6 +234,7 @@ fn scribe_report_role(observed: bool, entry: &Entry, name: &str, field: &str) ->
 pub(super) fn inspect(
     candidate: &Candidate,
     scribe: ScribeRoles,
+    deposit_writer: bool,
     generated: &[super::facts::GeneratedRow],
     registry_inputs: &RegistryInputs<'_>,
     findings: &mut Vec<Finding>,
@@ -277,6 +278,15 @@ pub(super) fn inspect(
             let fallback = crate::policy::filemap_actor_resolves(
                 WORDS.contains(&name),
                 declared.contains(name)
+                    || crate::policy::filemap_deposit_consumer(
+                        deposit_writer,
+                        entry.kind == Kind::Data
+                            && entry.plane == Plane::Content
+                            && entry.row.runtime_disposition == "committed-source",
+                        path.starts_with("Golden/Frozen/state/") && path.ends_with(".json"),
+                        name,
+                        field,
+                    )
                     || scribe_report_role(scribe.report, entry, name, field)
                     || field == "consumed_by" && registry_inputs.roles(path, name).consumer
                     || crate::policy::filemap_projection_role(

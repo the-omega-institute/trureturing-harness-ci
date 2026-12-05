@@ -329,6 +329,16 @@ pub fn filemap_scoped_lean_runtime_pin(fixed: bool, layout: bool, canonical: boo
     fixed && layout && canonical && tools_release_digest(digest)
 }
 
+pub fn filemap_deposit_consumer(observed: bool, content_data: bool, frozen_state: bool, name: &str, field: &str) -> (selected: bool)
+    ensures selected == (observed && content_data && frozen_state
+        && name.spec_bytes() == "DagLedgerAlignWriter".spec_bytes()
+        && field.spec_bytes() == "consumed_by".spec_bytes()),
+{
+    observed && content_data && frozen_state
+        && same_bytes(name.as_bytes(), "DagLedgerAlignWriter".as_bytes())
+        && same_bytes(field.as_bytes(), "consumed_by".as_bytes())
+}
+
 pub fn filemap_package_source_selected(aggregate: bool, live: bool) -> (selected: bool)
     ensures selected == (!aggregate && !live),
 {

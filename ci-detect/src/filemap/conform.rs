@@ -756,6 +756,11 @@ pub(super) fn inspect(
         super::actors::inspect(
             &candidate,
             scribe,
+            super::deposit::selected(
+                &std::env::current_dir().map_err(|error| error.to_string())?,
+                registry,
+                worktree,
+            )?,
             &generated,
             &registry_inputs,
             &mut findings,
@@ -876,6 +881,7 @@ mod tests {
                     sdk: false,
                     report: false,
                 },
+                false,
                 &[],
                 &super::super::actors::RegistryInputs::default(),
                 &mut findings,
@@ -1108,6 +1114,7 @@ mod tests {
                     sdk: false,
                     report: false,
                 },
+                false,
                 &[],
                 &super::super::actors::RegistryInputs::default(),
                 &mut findings,
@@ -1118,6 +1125,75 @@ mod tests {
                     && f.message.contains("FrozenStateCatalog")),
                 !expected
             );
+        }
+    }
+
+    #[test]
+    fn deposit_writer_resolves_only_the_frozen_consumer_and_preserves_empty_patterns() {
+        let name = "DagLedgerAlignWriter";
+        let mut entries: Vec<_> = [
+            "Golden/Frozen/state/**/*.json",
+            "Golden/Frozen/state/Example.lean.json",
+            "Golden/Other.json",
+        ]
+        .into_iter()
+        .map(|path| {
+            let mut entry = data(path);
+            entry.plane = Plane::Content;
+            entry.consumers = vec![name.to_owned()];
+            entry.row.produced_by = name.to_owned();
+            entry
+        })
+        .collect();
+        let mut source = data("tools/StrataLint.Cli/Commands/Ledger/DagLedgerAlignWriter.cs");
+        source.kind = Kind::Program;
+        entries.push(source);
+        let registry = Registry {
+            entries,
+            residence_violations: 0,
+            evidence: vec![],
+            documents: vec![],
+        };
+        let scope = Scope::WHOLE_TREE;
+        let candidate = Candidate::new(&registry, &[], &scope);
+        for selected in [false, true] {
+            let mut findings = vec![];
+            super::super::actors::inspect(
+                &candidate,
+                super::super::actors::ScribeRoles {
+                    emitter_and_compiler: false,
+                    release: false,
+                    fetch: false,
+                    sdk: false,
+                    report: false,
+                },
+                selected,
+                &[],
+                &super::super::actors::RegistryInputs::default(),
+                &mut findings,
+            )
+            .unwrap();
+            candidate.population(&registry.entries.iter().collect::<Vec<_>>(), &mut findings);
+            assert_eq!(
+                findings
+                    .iter()
+                    .filter(|f| f
+                        .message
+                        .starts_with("consumed_by names DagLedgerAlignWriter"))
+                    .count(),
+                if selected { 1 } else { 3 }
+            );
+            assert_eq!(
+                findings
+                    .iter()
+                    .filter(|f| f
+                        .message
+                        .starts_with("produced_by names DagLedgerAlignWriter"))
+                    .count(),
+                3
+            );
+            assert!(findings.iter().any(|f| f.code == "FILEMAP-PATTERN-EMPTY"
+                && f.path.ends_with("DagLedgerAlignWriter.cs")));
         }
     }
 
