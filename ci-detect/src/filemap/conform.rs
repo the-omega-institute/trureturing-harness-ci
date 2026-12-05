@@ -160,7 +160,7 @@ impl<'a> Candidate<'a> {
             .is_some_and(|entry| entry.verifies(verifier))
     }
 
-    fn tracked_judge_program(&self, path: &str) -> bool {
+    pub(super) fn tracked_judge_program(&self, path: &str) -> bool {
         self.registry
             .tracked_judge_program(path, self.by_path.get(path).copied())
     }
@@ -706,6 +706,7 @@ pub(super) fn inspect(
         admission::Observation::Absent
     };
     let registry_inputs = super::actors::RegistryInputs {
+        readers: super::admission_readers::selected(&candidate, worktree)?,
         gate_authority: matches!(gate_authority, admission::Observation::Verified),
         admission: matches!(admission, admission::Observation::Verified),
         filemap: candidate.registry_input_patterns(),

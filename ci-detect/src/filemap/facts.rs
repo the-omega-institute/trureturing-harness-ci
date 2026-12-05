@@ -171,6 +171,18 @@ pub(super) fn staged_tools_deletions(root: &Path) -> Result<BTreeSet<String>> {
     Ok(names.split_terminator('\0').map(str::to_owned).collect())
 }
 
+pub(super) fn indexed_tools_paths(root: &Path, rows: &[WorktreeRow]) -> Result<BTreeSet<String>> {
+    let mut claimed = staged_tools_deletions(root)?;
+    claimed.extend(
+        rows.iter()
+            .filter(|r| {
+                r.index_mode.is_some() && (r.path == "tools" || r.path.starts_with("tools/"))
+            })
+            .map(|r| r.path.clone()),
+    );
+    Ok(claimed)
+}
+
 pub(super) fn host_owns(root: &Path, name: &str, claimed: &BTreeSet<String>) -> Result<bool> {
     let child_prefix = format!("{name}/");
     if claimed.iter().any(|path| path.starts_with(&child_prefix)) {

@@ -76,14 +76,7 @@ fn source_selected(root: &Path, rows: &[facts::WorktreeRow]) -> Result<bool> {
     if facts::entry_exists(&root.join(release::PIN))? {
         return Ok(false);
     }
-    let mut claimed = facts::staged_tools_deletions(root)?;
-    claimed.extend(
-        rows.iter()
-            .filter(|r| {
-                r.index_mode.is_some() && (r.path == "tools" || r.path.starts_with("tools/"))
-            })
-            .map(|r| r.path.clone()),
-    );
+    let claimed = facts::indexed_tools_paths(root, rows)?;
     Ok(policy::filemap_package_source_selected(
         false,
         facts::host_owns(root, SOURCE, &claimed)?,
