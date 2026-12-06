@@ -301,6 +301,7 @@ dependencies = [
 name = "trureturing-ci-detect"
 version = "0.1.0-alpha.3"
 dependencies = [
+ "libc",
  "serde",
  "serde_json",
  "sha2",
