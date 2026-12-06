@@ -1,5 +1,6 @@
 #![cfg_attr(not(target_os = "linux"), allow(dead_code, unused_imports))]
 
+mod build_servers;
 mod inputs;
 mod json;
 mod policy;
@@ -37,6 +38,7 @@ const CONFIGS: [(&str, usize); 3] = [("lake", 1), ("direct", 1), ("direct", 2)];
 
 const USAGE: &str = "usage:
   trureturing-benchmark-round identity
+  trureturing-benchmark-round shutdown-build-servers {candidate|historical}
   trureturing-benchmark-round service {probe|qualify|start|stop|test-attachment|measure|measure-native} [ARG ...]
   trureturing-benchmark-round check-smoke {original|paired} EVIDENCE
   trureturing-benchmark-round round --area DIR --scope 218|219|373 --repeat 0..4 --evidence DIR [--local-only] [--cgroup-parent DIR]
@@ -209,6 +211,21 @@ pub(super) fn run() -> Result<()> {
         Some("--help" | "-h") if args.next().is_none() => println!("{USAGE}"),
         Some("identity") if args.next().is_none() => {
             println!("{}", serde_json::to_string(&identity()?)?);
+        }
+        Some("shutdown-build-servers") => {
+            let label = args.next().ok_or(USAGE)?;
+            require(
+                (label == "candidate" || label == "historical") && args.next().is_none(),
+                USAGE,
+            )?;
+            match build_servers::shutdown(label.to_str().unwrap()) {
+                Ok(0) => (),
+                Ok(code) => std::process::exit(code),
+                Err(error) => {
+                    eprintln!("benchmark shutdown: {error}");
+                    std::process::exit(1);
+                }
+            }
         }
         Some("check-smoke") => {
             let mode = args.next().ok_or(USAGE)?;
