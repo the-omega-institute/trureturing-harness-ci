@@ -6,6 +6,18 @@ use vstd::prelude::*;
 
 verus! {
 
+pub fn smoke_paths(original: bool, count: usize, single: bool, all_four: bool) -> (accept: bool)
+    ensures accept == if original { count == 1 && single } else { count == 4 && all_four },
+{
+    if original { count == 1 && single } else { count == 4 && all_four }
+}
+
+pub fn observer_admitted(user: bool, saved_identity: bool, expected_domain: bool, same_affinity: bool, same_controls: bool) -> (admit: bool)
+    ensures admit == (user && saved_identity && expected_domain && same_affinity && same_controls),
+{
+    user && saved_identity && expected_domain && same_affinity && same_controls
+}
+
 /// Restore the saved directory entry, remove a temporary entry, or keep the
 /// original where it is if its atomic rename has not happened (or was restored).
 pub fn restore_workspace_path(original: bool, saved: bool) -> (action: Option<bool>)
