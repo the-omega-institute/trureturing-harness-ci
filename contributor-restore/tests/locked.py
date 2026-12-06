@@ -55,4 +55,14 @@ with tempfile.TemporaryDirectory() as folder:
     envelope={"event":"worktree_init","validation":facts,"preparation":{"dotnet_restore":"restored"},"base_revision":"HEAD"}
     view=run([binary,"present"],input=json.dumps(envelope),text=True,capture_output=True,check=True)
     assert json.loads(view.stdout)["halfbuilt_recovered"] is False and view.stderr==facts["warning"]
+    previous_head = run(["git","rev-parse","HEAD"],check=True,capture_output=True,text=True).stdout.strip()
+    claimed = {"event":"worktree_init","status":"claimed","branch":"lane/governance/selected",
+               "path":str(target),"base_revision":previous_head,"previous_branch":"lane/governance/old",
+               "previous_head":previous_head,"reuse_reason":"stale","removed_worktrees":[],
+               "candidate_refusals":[],"maintenance":{"status":"queued","service_installed":False}}
+    for validation in ({}, {"validation":{}}, {"validation":facts}):
+        payload = {**claimed, **validation, "preparation":{"dotnet_restore":"restored"}}
+        view=run([binary,"present"],input=json.dumps(payload),text=True,capture_output=True,check=True)
+        assert json.loads(view.stdout) == {**claimed,"dotnet_restore":"restored"} and view.stderr==""
+    print("Claimed receipt preserves Git identity and restore with optional donor validation",flush=True)
     print("52 original assets match after a refused preparation and retry",flush=True)
