@@ -46,3 +46,19 @@ pub fn oid(code: &[u8]) -> bool {
     }
     true
 }
+
+/// A claimed checkout carries the historical allocation facts supplied by Worktree.
+#[cfg_attr(verus_keep_ghost, verus_spec(fresh => ensures fresh ==
+    !(status.len() == 7 && status@[0] == 99 && status@[1] == 108 && status@[2] == 97 &&
+      status@[3] == 105 && status@[4] == 109 && status@[5] == 101 && status@[6] == 100)))]
+pub fn present_donor(status: &[u8]) -> bool {
+    // ASCII bytes of the protocol status "claimed".
+    status.len() != 7
+        || !(status[0] == 99
+            && status[1] == 108
+            && status[2] == 97
+            && status[3] == 105
+            && status[4] == 109
+            && status[5] == 101
+            && status[6] == 100)
+}
