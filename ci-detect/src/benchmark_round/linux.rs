@@ -409,8 +409,8 @@ impl Leaf {
         )?;
         let row = json!({
             "schema": 1, "uid": self.uid, "kernel": kernel.trim(), "boot": boot.trim(),
-            "parent": relative(&self.parent)?, "observer": self.observer.file_name(),
-            "name": self.group.0.file_name(), "inode": self.group.0.metadata()?.ino(),
+            "parent": relative(&self.parent)?, "observer": super::json::cgroup_name(&self.observer)?,
+            "name": super::json::cgroup_name(&self.group.0)?, "inode": self.group.0.metadata()?.ino(),
             "controls": self.settings, "ancestors": self.ancestors, "before": self.before,
             "pid": pid, "status": status, "start_monotonic": clock, "command_seconds": elapsed,
             "after": after, "lifetime_seconds": lifetime, "vm_before": vm_before,

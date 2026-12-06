@@ -3,6 +3,14 @@ use serde::de::{Deserialize, Deserializer, Error, MapAccess, Visitor};
 use serde_json::value::RawValue;
 use std::{collections::BTreeMap, fmt, io::Write};
 
+/// Cgroup paths must cross the report boundary as text, including on Unix.
+#[cfg(any(target_os = "linux", test))]
+pub(super) fn cgroup_name(path: &std::path::Path) -> Result<&str> {
+    path.file_name()
+        .and_then(std::ffi::OsStr::to_str)
+        .ok_or_else(|| "cgroup has no UTF-8 leaf name".into())
+}
+
 // Preserve every JSON number token until its Python-compatible representation
 // is chosen. This also keeps arbitrary-length integers out of float conversion.
 pub(super) fn semantic_digest(value: &RawValue) -> Result<String> {
@@ -135,6 +143,31 @@ fn python_float(value: f64, output: &mut Vec<u8>) -> Result<()> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn request_cgroup_names_are_json_strings() {
+        use std::{ffi::OsStr, os::unix::ffi::OsStrExt, path::Path};
+        // Original observer and request leaves from the four 218-module samples.
+        let parent = Path::new("/sys/fs/cgroup/delegated");
+        for name in [
+            "report-bd766d5ec23b40bd92752a42048f4660",
+            "report-2ee5d33a607341aeb4bb67db1e046877",
+            "report-1d7aef5a4c9249bea5db45e5ccbc820b",
+            "report-5b987ff4ce5741c1b5b7d844e652998e",
+        ] {
+            let request = parent.join(name);
+            let observer = parent.join("observer");
+            assert_eq!(
+                serde_json::json!([
+                    cgroup_name(&request).unwrap(),
+                    cgroup_name(&observer).unwrap()
+                ]),
+                serde_json::json!([name, "observer"])
+            );
+        }
+        assert!(cgroup_name(Path::new("/")).is_err());
+        assert!(cgroup_name(Path::new(OsStr::from_bytes(&[0xff]))).is_err());
+    }
 
     #[test]
     fn canonical_python_json() {
