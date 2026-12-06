@@ -1,4 +1,4 @@
-"""Compare the installed protected delta command with the archived tools #133 files."""
+"""Compare the installed protected delta command with the registered historical tools archives."""
 import hashlib
 import json
 import os
@@ -16,8 +16,8 @@ def digest(data):
     return hashlib.sha256(data).hexdigest()
 
 
-def compare(binary, archive):
-    assert digest(archive.read_bytes()) == ARCHIVE_SHA256
+def compare(binary, archive, expected_sha256=ARCHIVE_SHA256):
+    assert digest(archive.read_bytes()) == expected_sha256
     projects = {}
     sources = {}
     catalog = json.loads(CATALOG.read_bytes())
@@ -33,7 +33,7 @@ def compare(binary, archive):
                 assert digest(raw) == catalog[member.name]["sha256"]
                 sources[member.name] = raw.decode()
     assert len(paths) == len(set(paths)) == 1443 and len(projects) == 54 and sources.keys() == catalog.keys()
-    request = {"digest": ARCHIVE_SHA256, "change_count": 1, "pin_deleted": True, "candidate_has_release_paths": False}
+    request = {"digest": expected_sha256, "change_count": 1, "pin_deleted": True, "candidate_has_release_paths": False}
     with tempfile.TemporaryDirectory() as temporary:
         inventory = Path(temporary) / "engineering-project-files.txt"
         inventory.write_text("".join(f"100644\t{checksum}\t{path}\n" for path, checksum in projects.items()))
@@ -54,4 +54,5 @@ def compare(binary, archive):
 
 
 if __name__ == "__main__":
-    compare(Path(sys.argv[1]).resolve(), Path(sys.argv[2]))
+    binary, archive, *checksums = sys.argv[1:]
+    compare(Path(binary).resolve(), Path(archive), *checksums)
