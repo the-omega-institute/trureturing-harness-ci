@@ -4,9 +4,9 @@ mod inputs;
 mod json;
 mod policy;
 mod request;
-mod smoke;
 #[cfg(target_os = "linux")]
 mod service;
+mod smoke;
 mod trial;
 mod workspace;
 
