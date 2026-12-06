@@ -5,6 +5,7 @@ mod json;
 mod policy;
 mod request;
 mod trial;
+mod workspace;
 
 #[cfg(target_os = "linux")]
 mod linux;

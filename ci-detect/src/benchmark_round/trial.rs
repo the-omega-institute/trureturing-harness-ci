@@ -441,6 +441,18 @@ pub(super) fn round(flags: Flags, pin: Issuer) -> Result<()> {
             && env::var("RUNNER_ARCH").as_deref() == Ok("ARM64"),
         "hosted Linux ARM64 runner required",
     )?;
+    if let Some(profile) = env::var_os("BENCH_ROUND_SLOT_PROFILE") {
+        return super::workspace::with_request_workspace(
+            &env::current_dir()?,
+            &flags.directory("--area")?,
+            Path::new(&profile),
+            || measured_round(flags, pin),
+        );
+    }
+    measured_round(flags, pin)
+}
+
+fn measured_round(flags: Flags, pin: Issuer) -> Result<()> {
     let run = Round::new(&flags, pin)?;
     let parent = flags.values.get("--cgroup-parent").map(PathBuf::from);
     require(

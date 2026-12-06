@@ -6,6 +6,14 @@ use vstd::prelude::*;
 
 verus! {
 
+/// Restore the saved directory entry, remove a temporary entry, or keep the
+/// original where it is if its atomic rename has not happened (or was restored).
+pub fn restore_workspace_path(original: bool, saved: bool) -> (action: Option<bool>)
+    ensures action == if saved { Some(true) } else if original { None } else { Some(false) },
+{
+    if saved { Some(true) } else if original { None } else { Some(false) }
+}
+
 pub fn omission_count(scope: usize) -> (count: Option<usize>)
     ensures count == if scope == 218 || scope == 219 { Some(11usize) }
         else if scope == 373 { Some(19usize) } else { None },
