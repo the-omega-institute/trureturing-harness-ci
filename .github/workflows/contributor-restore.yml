@@ -32,7 +32,6 @@ jobs:
           ref: ${{ github.event.pull_request.head.sha || github.sha }}
           persist-credentials: false
       - uses: jdx/mise-action@3277a0f272901982804abc53abd93520db809be4
-        if: matrix.platform != 'linux-aarch64'
         with:
           version: 2026.11.12
           install: false
