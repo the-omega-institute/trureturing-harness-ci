@@ -16,6 +16,7 @@ permissions:
 jobs:
   command:
     strategy:
+      fail-fast: false
       matrix:
         include:
           - runner: ubuntu-24.04

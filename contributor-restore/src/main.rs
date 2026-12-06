@@ -1,3 +1,4 @@
+#![cfg_attr(verus_keep_ghost, feature(proc_macro_hygiene))]
 #[cfg(not(verus_keep_ghost))]
 mod command;
 #[cfg(not(verus_keep_ghost))]
