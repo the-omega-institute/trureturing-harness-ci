@@ -451,6 +451,13 @@
       ]
     },
     {
+      "path": ".github/workflows/contributor-restore.yml",
+      "owner": "host",
+      "surface": "product",
+      "cost": "unmeasured",
+      "edges": []
+    },
+    {
       "path": ".github/workflows/dependabot-auto-merge.yml",
       "owner": "host",
       "surface": "product",
@@ -648,6 +655,102 @@
       ]
     },
     {
+      "path": "contributor-restore/Cargo.lock",
+      "owner": "contributor-restore",
+      "surface": "product",
+      "cost": "unmeasured",
+      "edges": [
+        {
+          "kind": "test-execution",
+          "to": "test:contributor-restore-tests"
+        }
+      ]
+    },
+    {
+      "path": "contributor-restore/Cargo.toml",
+      "owner": "contributor-restore",
+      "surface": "product",
+      "cost": "unmeasured",
+      "edges": [
+        {
+          "kind": "test-execution",
+          "to": "test:contributor-restore-tests"
+        }
+      ]
+    },
+    {
+      "path": "contributor-restore/rust-toolchain.toml",
+      "owner": "contributor-restore",
+      "surface": "product",
+      "cost": "unmeasured",
+      "edges": [
+        {
+          "kind": "test-execution",
+          "to": "test:contributor-restore-tests"
+        }
+      ]
+    },
+    {
+      "path": "contributor-restore/src/command.rs",
+      "owner": "contributor-restore",
+      "surface": "product",
+      "cost": "unmeasured",
+      "edges": [
+        {
+          "kind": "test-execution",
+          "to": "test:contributor-restore-tests"
+        }
+      ]
+    },
+    {
+      "path": "contributor-restore/src/input.rs",
+      "owner": "contributor-restore",
+      "surface": "product",
+      "cost": "unmeasured",
+      "edges": [
+        {
+          "kind": "test-execution",
+          "to": "test:contributor-restore-tests"
+        }
+      ]
+    },
+    {
+      "path": "contributor-restore/src/main.rs",
+      "owner": "contributor-restore",
+      "surface": "product",
+      "cost": "unmeasured",
+      "edges": [
+        {
+          "kind": "test-execution",
+          "to": "test:contributor-restore-tests"
+        }
+      ]
+    },
+    {
+      "path": "contributor-restore/src/policy.rs",
+      "owner": "contributor-restore",
+      "surface": "product",
+      "cost": "unmeasured",
+      "edges": [
+        {
+          "kind": "test-execution",
+          "to": "test:contributor-restore-tests"
+        }
+      ]
+    },
+    {
+      "path": "contributor-restore/tests/locked.py",
+      "owner": "contributor-restore",
+      "surface": "product",
+      "cost": "unmeasured",
+      "edges": [
+        {
+          "kind": "test-execution",
+          "to": "test:contributor-restore-tests"
+        }
+      ]
+    },
+    {
       "path": "oeis-readings/.gitignore",
       "owner": "host",
       "surface": "product",
@@ -788,6 +891,13 @@
       ],
       "timeout_seconds": 600,
       "output_limit_bytes": 2097152
+    },
+    "test:contributor-restore-tests": {
+      "operations": [
+        "test.contributor-restore"
+      ],
+      "timeout_seconds": 600,
+      "output_limit_bytes": 2097152
     }
   },
   "cost_models": {
@@ -810,6 +920,10 @@
     },
     {
       "test": "ci-detect-tests",
+      "cost": "unmeasured"
+    },
+    {
+      "test": "contributor-restore-tests",
       "cost": "unmeasured"
     }
   ]

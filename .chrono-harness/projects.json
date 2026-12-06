@@ -8,7 +8,9 @@
     "readings",
     "readings-tests",
     "ci-detect",
-    "ci-detect-tests"
+    "ci-detect-tests",
+    "contributor-restore",
+    "contributor-restore-tests"
   ],
   "projects": [
     {
@@ -81,6 +83,43 @@
           "argv": [
             "-c",
             "cd ci-detect && MISE_TRUSTED_CONFIG_PATHS=\"$PWD\" MISE_ACTIVATE_AGGRESSIVE=1 exec mise exec http:chrono-ci -- cargo test --locked"
+          ]
+        }
+      }
+    },
+    {
+      "id": "contributor-restore",
+      "kind": "production",
+      "language": "rust",
+      "root": "contributor-restore",
+      "test_project": "contributor-restore-tests",
+      "actions": {
+        "build": {
+          "operation": "build.contributor-restore",
+          "tool": "sh",
+          "argv": [
+            "-c",
+            "cd contributor-restore && exec cargo build --release --locked"
+          ]
+        }
+      }
+    },
+    {
+      "id": "contributor-restore-tests",
+      "kind": "test",
+      "language": "rust",
+      "root": "contributor-restore/src",
+      "tests_for": "contributor-restore",
+      "test_groups": {
+        "contributor-restore-tests": "execute"
+      },
+      "actions": {
+        "execute": {
+          "operation": "test.contributor-restore",
+          "tool": "sh",
+          "argv": [
+            "-c",
+            "cd contributor-restore && exec cargo test --locked"
           ]
         }
       }

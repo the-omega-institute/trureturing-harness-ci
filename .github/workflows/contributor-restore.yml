@@ -1,0 +1,72 @@
+name: Contributor locked restore
+on:
+  pull_request:
+    paths:
+      - 'contributor-restore/**'
+      - '.github/workflows/contributor-restore.yml'
+      - '.config/mise/conf.d/chrono-harness.toml'
+  push:
+    branches: [dev]
+    paths:
+      - 'contributor-restore/**'
+      - '.github/workflows/contributor-restore.yml'
+      - '.config/mise/conf.d/chrono-harness.toml'
+permissions:
+  contents: read
+jobs:
+  command:
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - runner: ubuntu-24.04
+            platform: linux-x86_64
+          - runner: ubuntu-24.04-arm
+            platform: linux-aarch64
+          - runner: macos-15
+            platform: macos-aarch64
+    runs-on: ${{ matrix.runner }}
+    steps:
+      - uses: jdx/mise-action@924e7c586e33d7d4bae9c14e26c5d22e2beb6e78
+        with:
+          version: 2026.11.12
+          install: false
+          env: false
+          cache: false
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+        with:
+          ref: ${{ github.event.pull_request.head.sha || github.sha }}
+          persist-credentials: false
+      - name: Build and test the command
+        working-directory: contributor-restore
+        run: |
+          cargo fmt --check
+          cargo test --locked
+          cargo build --release --locked
+      - name: Verify the production checkout and restore policy
+        if: matrix.platform != 'linux-aarch64'
+        run: |
+          rustup toolchain install 1.95.0 --profile minimal
+          mise trust
+          mise install http:verus
+          verifier=$(mise which verus)
+          "$verifier" --crate-type=lib --no-cheating --no-external-by-default contributor-restore/src/main.rs -o "$RUNNER_TEMP/contributor-policy.rlib"
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+        with:
+          repository: the-omega-institute/trureturing-tools
+          ref: c4639332001b6d53595511941f7016acf013b176
+          path: locked-source
+          persist-credentials: false
+      - uses: actions/setup-dotnet@v5
+        with:
+          global-json-file: locked-source/global.json
+      - name: Compare the original solution and repaired worktree at the same paths
+        run: python3 contributor-restore/tests/locked.py contributor-restore/target/release/trureturing-contributor-restore locked-source
+      - name: Package the tested binary
+        working-directory: contributor-restore
+        run: cp target/release/trureturing-contributor-restore "$RUNNER_TEMP/trureturing-contributor-restore-${{ matrix.platform }}"
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9
+        with:
+          name: trureturing-contributor-restore-${{ matrix.platform }}
+          path: ${{ runner.temp }}/trureturing-contributor-restore-${{ matrix.platform }}
+          if-no-files-found: error
