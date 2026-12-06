@@ -133,14 +133,12 @@ pub(super) fn reg_inspector_selected(
     }
     let pins = workspace_profile(&host)?;
     let (platform, _, _) = compiled_judge::runtime_platform()?;
-    // These report executables invoke SUPERVISOR and the installed Inspector's produce command.
-    let dispatcher = match platform {
-        "linux-arm64" => "cdb13fdff3674e7e90e71f1174d24d85cf0914bbacd42a332f30f6c5f5cc40b0",
-        "linux-x64" => "f499d7a94633ae4b78d1b999e012cafa9296c2e6295cc9965d9abf6a63246a91",
-        "macos-arm64" => "66cebb7a47ee352ebd68cb42bcc0600603239e3fcaf516aacdb86a6ce08df954",
-        _ => return Ok(false),
-    };
-    if validator_digest(&pins, platform)? != Some(dispatcher) {
+    let digest = validator_digest(&pins, platform)?;
+    if !dispatches_to_installed_inspector(
+        platform,
+        digest,
+        std::env::var_os("STRATALINT_SCOPED_REPORT_DRIVER").is_some(),
+    ) {
         return Ok(false);
     }
     let Some(workspace) = workspace_validator(&host, &pins)? else {
@@ -155,6 +153,34 @@ pub(super) fn reg_inspector_selected(
     )?;
     verify_reg_inspector(Path::new(&package))?;
     Ok(true)
+}
+
+// The PR 181 and PR 211 report workspaces always dispatch through the installed launcher.
+// The PR 236 workspace uses its staged Python producer when a driver is configured.
+fn dispatches_to_installed_inspector(
+    platform: &str,
+    digest: Option<&str>,
+    driver_configured: bool,
+) -> bool {
+    let (pr181, pr211, pr236) = match platform {
+        "linux-arm64" => (
+            "cdb13fdff3674e7e90e71f1174d24d85cf0914bbacd42a332f30f6c5f5cc40b0",
+            "bcd24a9207c6e13caf64b453c6c2b8cad32b5e2a7ba4345ca75d51876799020d",
+            "93291ec196da106113dcd3b69a8fa037b2ad7092ebab43bf59688ff9adc745bb",
+        ),
+        "linux-x64" => (
+            "f499d7a94633ae4b78d1b999e012cafa9296c2e6295cc9965d9abf6a63246a91",
+            "a46a10da99b51e4446fdd2aac2186b669938e62a636e8272bd7ef7c120dca2d4",
+            "f67dc9606d570fb7c9a5f43da24b77e25c8d7ec9023eb59fe1fbf1d8620fe6ec",
+        ),
+        "macos-arm64" => (
+            "66cebb7a47ee352ebd68cb42bcc0600603239e3fcaf516aacdb86a6ce08df954",
+            "0f67a1a1ec07f54d9fdd8fd5f09552dce17adcc4538118982241462073cf2f86",
+            "e2cafa191ba1cf6658eb9af4b66d40d4a860e545ee938859191c47b94dd8ff87",
+        ),
+        _ => return false,
+    };
+    digest == Some(pr181) || digest == Some(pr211) || (digest == Some(pr236) && !driver_configured)
 }
 
 fn pinned_reg_inspector(bytes: &[u8]) -> Result<bool> {
@@ -407,6 +433,34 @@ strip_components = 1
 bin_path = "tools/lean-inspector"
 "#
         )
+    }
+
+    #[test]
+    fn dispatcher_follows_the_report_producer_selected_by_each_workspace() {
+        let platform = "linux-arm64";
+        let fixed = Some("cdb13fdff3674e7e90e71f1174d24d85cf0914bbacd42a332f30f6c5f5cc40b0");
+        let ordinary = Some("bcd24a9207c6e13caf64b453c6c2b8cad32b5e2a7ba4345ca75d51876799020d");
+        let selectable = Some("93291ec196da106113dcd3b69a8fa037b2ad7092ebab43bf59688ff9adc745bb");
+        for configured in [false, true] {
+            assert!(dispatches_to_installed_inspector(
+                platform, fixed, configured
+            ));
+            assert!(dispatches_to_installed_inspector(
+                platform, ordinary, configured
+            ));
+            assert_eq!(
+                dispatches_to_installed_inspector(platform, selectable, configured),
+                !configured
+            );
+            assert!(!dispatches_to_installed_inspector(
+                "macos-arm64",
+                ordinary,
+                configured
+            ));
+            assert!(!dispatches_to_installed_inspector(
+                platform, None, configured
+            ));
+        }
     }
 
     #[test]
