@@ -72,6 +72,7 @@ jobs:
           "$binary" --help
           test "$("$binary" identity | jq -r .source_sha)" = "$(git rev-parse HEAD)"
           python3 -I -B ci-detect/benchmark-round/test_request.py "$binary"
+          python3 -I -B ci-detect/benchmark-round/test_service.py "$binary"
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9
         with:
           name: trureturing-benchmark-round-${{ matrix.platform }}

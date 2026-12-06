@@ -624,6 +624,18 @@
       ]
     },
     {
+      "path": "ci-detect/benchmark-round/test_service.py",
+      "owner": "ci-detect-tests",
+      "surface": "test",
+      "cost": "unmeasured",
+      "edges": [
+        {
+          "kind": "test-execution",
+          "to": "test:ci-detect-tests"
+        }
+      ]
+    },
+    {
       "path": "ci-detect/mise.toml",
       "owner": "ci-detect",
       "surface": "product",
@@ -733,6 +745,30 @@
     },
     {
       "path": "ci-detect/src/benchmark_round/request.rs",
+      "owner": "ci-detect",
+      "surface": "product",
+      "cost": "unmeasured",
+      "edges": [
+        {
+          "kind": "test-execution",
+          "to": "test:ci-detect-tests"
+        }
+      ]
+    },
+    {
+      "path": "ci-detect/src/benchmark_round/service.rs",
+      "owner": "ci-detect",
+      "surface": "product",
+      "cost": "unmeasured",
+      "edges": [
+        {
+          "kind": "test-execution",
+          "to": "test:ci-detect-tests"
+        }
+      ]
+    },
+    {
+      "path": "ci-detect/src/benchmark_round/smoke.rs",
       "owner": "ci-detect",
       "surface": "product",
       "cost": "unmeasured",
