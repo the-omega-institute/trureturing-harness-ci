@@ -6,6 +6,21 @@ use vstd::prelude::*;
 
 verus! {
 
+pub fn build_server_class(eligible: bool, compiler: bool, msbuild: bool, node_mode: bool) -> (kind: u8)
+    ensures
+        kind == 1 <==> eligible && compiler,
+        kind == 2 <==> eligible && !compiler && msbuild && node_mode,
+        kind == 0 <==> !eligible || (!compiler && (!msbuild || !node_mode)),
+{
+    if !eligible { 0 } else if compiler { 1 } else if msbuild && node_mode { 2 } else { 0 }
+}
+
+pub fn shutdown_exit(sdk: i32, survivors: bool) -> (exit: i32)
+    ensures exit == if sdk != 0 { sdk } else if survivors { 1i32 } else { 0i32 },
+{
+    if sdk != 0 { sdk } else if survivors { 1 } else { 0 }
+}
+
 pub fn smoke_paths(original: bool, count: usize, single: bool, all_four: bool) -> (accept: bool)
     ensures accept == if original { count == 1 && single } else { count == 4 && all_four },
 {

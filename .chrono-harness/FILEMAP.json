@@ -612,6 +612,18 @@
       ]
     },
     {
+      "path": "ci-detect/benchmark-round/test_build_servers.py",
+      "owner": "ci-detect-tests",
+      "surface": "test",
+      "cost": "unmeasured",
+      "edges": [
+        {
+          "kind": "test-execution",
+          "to": "test:ci-detect-tests"
+        }
+      ]
+    },
+    {
       "path": "ci-detect/benchmark-round/test_request.py",
       "owner": "ci-detect-tests",
       "surface": "test",
@@ -673,6 +685,18 @@
     },
     {
       "path": "ci-detect/rust-toolchain.toml",
+      "owner": "ci-detect",
+      "surface": "product",
+      "cost": "unmeasured",
+      "edges": [
+        {
+          "kind": "test-execution",
+          "to": "test:ci-detect-tests"
+        }
+      ]
+    },
+    {
+      "path": "ci-detect/src/benchmark_round/build_servers.rs",
       "owner": "ci-detect",
       "surface": "product",
       "cost": "unmeasured",
