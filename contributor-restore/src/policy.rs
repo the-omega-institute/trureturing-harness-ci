@@ -4,9 +4,9 @@ use vstd::prelude::*;
 
 /// Only absent files and byte-identical regular files may receive the pinned input.
 #[cfg_attr(verus_keep_ghost, verus_spec(accepted => ensures
-    accepted == (!exists || (regular && identical))))]
-pub fn input_admitted(exists: bool, regular: bool, identical: bool) -> bool {
-    !exists || (regular && identical)
+    accepted == (!present || (regular && identical))))]
+pub fn input_admitted(present: bool, regular: bool, identical: bool) -> bool {
+    !present || (regular && identical)
 }
 
 /// Preserve every modified regular lock before replacing it on a failed locked restore.
