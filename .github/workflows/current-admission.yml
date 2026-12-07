@@ -75,13 +75,13 @@ jobs:
           GH_TOKEN: ${{ github.token }}
           PLATFORM: ${{ matrix.platform }}
         run: |
-          gh release download scribe-lean-inputs-v0.1.0-alpha.27.pr.97 -R the-omega-institute/trureturing-harness-scribe \
+          gh release download scribe-lean-inputs-v0.1.0-alpha.28.pr.98 -R the-omega-institute/trureturing-harness-scribe \
             --pattern trureturing-scribe.tar.gz --dir "$RUNNER_TEMP"
           python3 -I -B - "$RUNNER_TEMP" "$PLATFORM" <<'PYTHON'
           import hashlib, pathlib, sys, tarfile
           tmp, platform = pathlib.Path(sys.argv[1]), sys.argv[2]
           archive = tmp / "trureturing-scribe.tar.gz"
-          assert hashlib.sha256(archive.read_bytes()).hexdigest() == "7f89977f94d12c71731ab0300c6e6d75bb266e6bfe1421653df0545ff3e0ddfe"
+          assert hashlib.sha256(archive.read_bytes()).hexdigest() == "0c843cbf76523f0bc13fc19c43442f545a5a3bc90bcb562ee7b29a07d69b4367"
           with tarfile.open(archive) as package:
               member = package.getmember("trureturing-scribe/libexec/tools-release-members-" + platform)
               assert member.isfile() and member.mode & 0o111
@@ -187,6 +187,10 @@ jobs:
             --pattern trureturing-tools.tar.gz --dir "$RUNNER_TEMP/tools-149"
           python3 -I -B ci-detect/tests/protected_delta_archive.py "$RUNNER_TEMP/installed/trureturing-admission" \
             "$RUNNER_TEMP/tools-149/trureturing-tools.tar.gz" 1f5548524d5ee52f12e121bbbfaab5d1d4f8f148177d4de885956f9402ac32b8
+          gh release download v0.1.1-pr.215.343.ge5453eca3f5f -R the-omega-institute/trureturing-tools \
+            --pattern trureturing-tools.tar.gz --dir "$RUNNER_TEMP/tools-215"
+          python3 -I -B ci-detect/tests/protected_delta_archive.py "$RUNNER_TEMP/installed/trureturing-admission" \
+            "$RUNNER_TEMP/tools-215/trureturing-tools.tar.gz" f5f854442867e8a20e32c9bbbfd3b8e85d5ca08fd6ce70185e95cd881db2b0df --members 1442
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9
         with:
           name: trureturing-admission-${{ matrix.platform }}

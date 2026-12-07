@@ -1,10 +1,10 @@
 """Compare the installed protected delta command with the registered historical tools archives."""
+import argparse
 import hashlib
 import json
 import os
 from pathlib import Path
 import subprocess
-import sys
 import tarfile
 import tempfile
 
@@ -16,7 +16,7 @@ def digest(data):
     return hashlib.sha256(data).hexdigest()
 
 
-def compare(binary, archive, expected_sha256=ARCHIVE_SHA256):
+def compare(binary, archive, expected_sha256=ARCHIVE_SHA256, expected_count=1443):
     assert digest(archive.read_bytes()) == expected_sha256
     projects = {}
     sources = {}
@@ -32,7 +32,7 @@ def compare(binary, archive, expected_sha256=ARCHIVE_SHA256):
                 raw = original.extractfile(member).read()
                 assert digest(raw) == catalog[member.name]["sha256"]
                 sources[member.name] = raw.decode()
-    assert len(paths) == len(set(paths)) == 1443 and len(projects) == 54 and sources.keys() == catalog.keys()
+    assert len(paths) == len(set(paths)) == expected_count and len(projects) == 54 and sources.keys() == catalog.keys()
     request = {"digest": expected_sha256, "change_count": 1, "pin_deleted": True, "candidate_has_release_paths": False}
     with tempfile.TemporaryDirectory() as temporary:
         inventory = Path(temporary) / "engineering-project-files.txt"
@@ -54,5 +54,10 @@ def compare(binary, archive, expected_sha256=ARCHIVE_SHA256):
 
 
 if __name__ == "__main__":
-    binary, archive, *checksums = sys.argv[1:]
-    compare(Path(binary).resolve(), Path(archive), *checksums)
+    parser = argparse.ArgumentParser(description=__doc__)
+    parser.add_argument("binary", type=Path)
+    parser.add_argument("archive", type=Path)
+    parser.add_argument("sha256", nargs="?", default=ARCHIVE_SHA256)
+    parser.add_argument("--members", type=int, default=1443)
+    args = parser.parse_args()
+    compare(args.binary.resolve(), args.archive, args.sha256, args.members)
