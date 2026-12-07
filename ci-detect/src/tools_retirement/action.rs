@@ -95,7 +95,9 @@ fn protected_profile(base: &str) -> Result<Vec<u8>> {
 }
 
 fn install(profile: &Path) -> Result<PathBuf> {
-    let ceiling = profile.parent().ok_or("missing isolated runner directory")?;
+    let ceiling = profile
+        .parent()
+        .ok_or("missing isolated runner directory")?;
     let data = profile.join("data");
     let mise = || {
         let mut command = Command::new("mise");
