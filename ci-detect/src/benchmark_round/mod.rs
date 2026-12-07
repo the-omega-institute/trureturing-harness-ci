@@ -39,7 +39,7 @@ const USAGE: &str = "usage:
   trureturing-benchmark-round identity
   trureturing-benchmark-round service {probe|qualify|start|stop|test-attachment|measure|measure-native} [ARG ...]
   trureturing-benchmark-round check-smoke {original|paired} EVIDENCE
-  trureturing-benchmark-round reviewed-round --area DIR --scope 218 --repeat 0 --evidence DIR --local-only --cgroup-parent DIR
+  trureturing-benchmark-round reviewed-round --area DIR --scope 218|219|373 --repeat 0..4 --evidence DIR [--local-only] [--cgroup-parent DIR]
   trureturing-benchmark-round round --area DIR --scope 218|219|373 --repeat 0..4 --evidence DIR [--local-only] [--cgroup-parent DIR]
   trureturing-benchmark-round request --area DIR --output DIR --scenario local|remote|partial|cold";
 
@@ -220,19 +220,24 @@ pub(super) fn run() -> Result<()> {
         }
         #[cfg(target_os = "linux")]
         Some("service") => service::run(args.collect())?,
-        Some(operation @ ("request" | "reviewed-local-request")) => {
+        Some(operation @ ("request" | "reviewed-request" | "reviewed-local-request")) => {
             identity()?;
             let flags = Flags::parse(args, &["--area", "--output", "--scenario"], false)?;
-            let execute = if operation == "reviewed-local-request" {
-                request::reviewed_local
-            } else {
+            let scenario = scenario(flags.text("--scenario")?)?;
+            require(
+                operation != "reviewed-local-request" || scenario == 0,
+                "invalid reviewed local request",
+            )?;
+            let execute = if operation == "request" {
                 request::run
+            } else {
+                request::reviewed
             };
             execute(
                 &env::current_dir()?,
                 &flags.directory("--area")?,
                 &flags.directory("--output")?,
-                scenario(flags.text("--scenario")?)?,
+                scenario,
             )?;
         }
         Some(operation @ ("round" | "reviewed-round")) => {
