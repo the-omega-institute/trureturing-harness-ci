@@ -1,0 +1,75 @@
+name: Tools pin action
+on:
+  pull_request:
+    paths:
+      - 'actions/classify-tools-pin/**'
+      - '.github/workflows/classify-tools-pin.yml'
+  push:
+    branches: [dev]
+    paths:
+      - 'actions/classify-tools-pin/**'
+      - '.github/workflows/classify-tools-pin.yml'
+permissions:
+  contents: read
+jobs:
+  classify:
+    name: Install and replay the released action entry
+    runs-on: ubuntu-24.04-arm
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+        with:
+          persist-credentials: false
+      - name: Check out the consumer with its prior pin
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+        with:
+          repository: the-omega-institute/trureturing
+          ref: d687a7451daa793c04835287f7ae4c3b4f696d31
+          path: consumer
+          persist-credentials: false
+          sparse-checkout-cone-mode: false
+          sparse-checkout: |
+            /Meta/tools-release.json
+            /Meta/tools-retirement/mise.toml
+      - name: Install mise
+        uses: jdx/mise-action@924e7c586e33d7d4bae9c14e26c5d22e2beb6e78
+        with:
+          version: 2026.11.12
+          working_directory: actions/classify-tools-pin/bootstrap
+          install: false
+          add_shims_to_path: false
+          cache: false
+          env: false
+      - name: Run the action command with protected consumer commits
+        shell: bash
+        working-directory: ${{ runner.temp }}
+        env:
+          GH_TOKEN: ${{ github.token }}
+          ACTION_SOURCE: ${{ github.workspace }}/actions/classify-tools-pin
+          CONSUMER: ${{ github.workspace }}/consumer
+          PRIOR: d687a7451daa793c04835287f7ae4c3b4f696d31
+          SELECTED: 1182411f2f7bff4e9ca8f6a43417c0988cc63795
+        run: |
+          set -euo pipefail
+          export GITHUB_ACTION_PATH="$ACTION_SOURCE"
+          export GITHUB_REPOSITORY=the-omega-institute/trureturing
+          export GITHUB_WORKSPACE="$CONSUMER"
+          export GITHUB_SHA="$PRIOR"
+          export GITHUB_EVENT_PATH="$RUNNER_TEMP/consumer-event.json"
+          export GITHUB_OUTPUT="$RUNNER_TEMP/consumer-action-output"
+          jq -n --arg selected "$SELECTED" --arg prior "$PRIOR" \
+            '{pull_request:{base:{sha:$selected}},before:$prior}' > "$GITHUB_EVENT_PATH"
+          touch "$GITHUB_OUTPUT"
+          GITHUB_EVENT_NAME=pull_request bash "$ACTION_SOURCE/classify.sh"
+          mapfile -t outputs < "$GITHUB_OUTPUT"
+          [[ ${#outputs[@]} == 2 && ${outputs[0]} == retired=false && ${outputs[1]} == checker=/* ]]
+          checker=${outputs[1]#checker=}
+          test -x "$checker"
+          echo "Protected classifier $(sha256sum "$checker")"
+          test "$(cd "$CONSUMER" && "$checker" current classify-tools-pin)" == retired=false
+          : > "$GITHUB_OUTPUT"
+          code=0
+          GITHUB_EVENT_NAME=push bash "$ACTION_SOURCE/classify.sh" 2> "$RUNNER_TEMP/prior-stderr" || code=$?
+          cat "$RUNNER_TEMP/prior-stderr"
+          test "$code" = 2
+          test ! -s "$GITHUB_OUTPUT"
+          grep -F 'usage: trureturing-ci-check' "$RUNNER_TEMP/prior-stderr"

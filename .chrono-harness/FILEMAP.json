@@ -451,6 +451,18 @@
       ]
     },
     {
+      "path": ".github/workflows/classify-tools-pin.yml",
+      "owner": "host",
+      "surface": "judge-policy",
+      "cost": "unmeasured",
+      "edges": [
+        {
+          "kind": "test-execution",
+          "to": "test:ci-detect-tests"
+        }
+      ]
+    },
+    {
       "path": ".github/workflows/dependabot-auto-merge.yml",
       "owner": "host",
       "surface": "product",
@@ -512,6 +524,42 @@
         "role": "data",
         "roots": []
       }
+    },
+    {
+      "path": "actions/classify-tools-pin/action.yml",
+      "owner": "ci-detect",
+      "surface": "product",
+      "cost": "unmeasured",
+      "edges": [
+        {
+          "kind": "test-execution",
+          "to": "test:ci-detect-tests"
+        }
+      ]
+    },
+    {
+      "path": "actions/classify-tools-pin/bootstrap/mise.toml",
+      "owner": "ci-detect",
+      "surface": "product",
+      "cost": "unmeasured",
+      "edges": [
+        {
+          "kind": "test-execution",
+          "to": "test:ci-detect-tests"
+        }
+      ]
+    },
+    {
+      "path": "actions/classify-tools-pin/classify.sh",
+      "owner": "ci-detect",
+      "surface": "product",
+      "cost": "unmeasured",
+      "edges": [
+        {
+          "kind": "test-execution",
+          "to": "test:ci-detect-tests"
+        }
+      ]
     },
     {
       "path": "ci-detect/.gitignore",
