@@ -55,6 +55,29 @@ jobs:
           test "$(git rev-parse HEAD)" = "$REVISION"
           dotnet publish "$PROJECT" -c Release --self-contained false -p:UseAppHost=false \
             -p:RestoreLockedMode=true "-p:PathMap=$PWD=/trureturing-tools" --output "$RUNNER_TEMP/admission-managed"
+      - name: Compare current admission materials with the released selector and the original reader
+        working-directory: pinned-tools-source
+        env:
+          GH_TOKEN: ${{ github.token }}
+          PLATFORM: ${{ matrix.platform }}
+        run: |
+          archive="trureturing-ci-check-$PLATFORM.tar.gz"
+          case "$PLATFORM" in
+            linux-aarch64) digest=9500e6c7af62dbdbcfce84d863d94dad10c9db1b1b08c7ce955e8dd27d8ea08c ;;
+            linux-x86_64) digest=6c0f781ea32d82e5b63f185c74dd2ddc085e20d8c31d5ab9b966bdfd956edb25 ;;
+            macos-aarch64) digest=13f1f948f3a105b640e44c5668157ac2dd8e69cacee8336e55d0d95a8b1f2a3b ;;
+            *) exit 2 ;;
+          esac
+          gh release download ci-check-v0.1.0-alpha.26.pr.66 -R the-omega-institute/trureturing-harness-ci \
+            --pattern "$archive" --dir "$RUNNER_TEMP"
+          printf '%s  %s\n' "$digest" "$RUNNER_TEMP/$archive" | shasum -a 256 -c -
+          selector="$RUNNER_TEMP/registered-material-selector"
+          tar -xzOf "$RUNNER_TEMP/$archive" trureturing-ci-check > "$selector"
+          chmod +x "$selector"
+          tests=tools/tests/StrataLint.Engine.Tests/StrataLint.Engine.Tests.csproj
+          cases='FullyQualifiedName~RegisteredCheckMaterialsTests|FullyQualifiedName~PublishedCheckMaterialsTests'
+          dotnet test "$tests" -c Release -p:RestoreLockedMode=true --filter "$cases"
+          TRURETURING_CHECK_MATERIALS="$selector" dotnet test "$tests" -c Release --no-build --filter "$cases"
       - uses: jdx/mise-action@3277a0f272901982804abc53abd93520db809be4
         if: matrix.platform != 'linux-aarch64'
         with:
@@ -75,13 +98,13 @@ jobs:
           GH_TOKEN: ${{ github.token }}
           PLATFORM: ${{ matrix.platform }}
         run: |
-          gh release download scribe-lean-inputs-v0.1.0-alpha.34.pr.102 -R the-omega-institute/trureturing-harness-scribe \
+          gh release download scribe-lean-inputs-v0.1.0-alpha.35.pr.102 -R the-omega-institute/trureturing-harness-scribe \
             --pattern trureturing-scribe.tar.gz --dir "$RUNNER_TEMP"
           python3 -I -B - "$RUNNER_TEMP" "$PLATFORM" <<'PYTHON'
           import hashlib, pathlib, sys, tarfile
           tmp, platform = pathlib.Path(sys.argv[1]), sys.argv[2]
           archive = tmp / "trureturing-scribe.tar.gz"
-          assert hashlib.sha256(archive.read_bytes()).hexdigest() == "e2fbc180e4d2fc6530addedf74fe9bb6a187bb45b81c605304634661792b7f6c"
+          assert hashlib.sha256(archive.read_bytes()).hexdigest() == "59a6294f3385666369499813241d4102cac3a228804da717dabdea544e0b28bf"
           with tarfile.open(archive) as package:
               member = package.getmember("trureturing-scribe/libexec/tools-release-members-" + platform)
               assert member.isfile() and member.mode & 0o111
@@ -178,6 +201,9 @@ jobs:
           "$RUNNER_TEMP/installed/managed/tools-release-members" 6b6e33a039e1e3bfd35a9003b2932cb3295c27254fd8851309d33158c3b146b0 empty > "$RUNNER_TEMP/members-213"
           test "$(wc -l < "$RUNNER_TEMP/members-213" | tr -d ' ')" = 1430
           python3 -c 'import hashlib,sys; assert hashlib.sha256(open(sys.argv[1],"rb").read()).hexdigest() == sys.argv[2]' "$RUNNER_TEMP/members-213" ba8d0b62f3a368a71d6dc04b0202b150c98e2df1c9adf7714bb3681506949e65
+          "$RUNNER_TEMP/installed/managed/tools-release-members" c329d93098e252c95cc2014c9c08b43ad32c74737283a3c8dbd84c01c08a4065 empty > "$RUNNER_TEMP/members-164"
+          test "$(wc -l < "$RUNNER_TEMP/members-164" | tr -d ' ')" = 1430
+          python3 -c 'import hashlib,sys; assert hashlib.sha256(open(sys.argv[1],"rb").read()).hexdigest() == sys.argv[2]' "$RUNNER_TEMP/members-164" ba8d0b62f3a368a71d6dc04b0202b150c98e2df1c9adf7714bb3681506949e65
       - name: Compare the installed protected delta inputs with the ordinary historical archive
         env:
           GH_TOKEN: ${{ github.token }}

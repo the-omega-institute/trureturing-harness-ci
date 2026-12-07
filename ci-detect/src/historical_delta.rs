@@ -8,7 +8,11 @@ use std::process::Command;
 
 // Each archive authenticates its member paths. Their project contents come from
 // the installed engineering inventory and their Reg sources from the material catalog.
-const MEMBER_DIGESTS: [(&str, &str); 21] = [
+const MEMBER_DIGESTS: [(&str, &str); 22] = [
+    (
+        "c329d93098e252c95cc2014c9c08b43ad32c74737283a3c8dbd84c01c08a4065",
+        "ba8d0b62f3a368a71d6dc04b0202b150c98e2df1c9adf7714bb3681506949e65",
+    ),
     (
         "dcc168c34529be43682e40cd08e3387b1c7d7ca0e52c65044676e2f790d7b85b",
         "b8139d8db910c0f9854460b303ef78e3263ba7cc10a38926d9ec1943599f5af8",
