@@ -1,0 +1,16 @@
+# Source b25ed7b91527a18381cec252a94c309dae09193a
+[tools."http:trureturing-ci-check"]
+version = "0.1.0-alpha.52.pr.173"
+bin = "trureturing-ci-check"
+
+[tools."http:trureturing-ci-check".platforms.linux-x64]
+url = "https://github.com/the-omega-institute/trureturing-harness-ci/releases/download/ci-check-v0.1.0-alpha.52.pr.173/trureturing-ci-check-linux-x86_64.tar.gz"
+checksum = "sha256:73f9cfec26029c142b096577d39828c2063b82e4077ec3ee46a53df20e7f1e12"
+
+[tools."http:trureturing-ci-check".platforms.linux-arm64]
+url = "https://github.com/the-omega-institute/trureturing-harness-ci/releases/download/ci-check-v0.1.0-alpha.52.pr.173/trureturing-ci-check-linux-aarch64.tar.gz"
+checksum = "sha256:e540ffb2f3d04e97848b104907b24125a21d0cf0f335430bf507add5d414aa38"
+
+[tools."http:trureturing-ci-check".platforms.macos-arm64]
+url = "https://github.com/the-omega-institute/trureturing-harness-ci/releases/download/ci-check-v0.1.0-alpha.52.pr.173/trureturing-ci-check-macos-aarch64.tar.gz"
+checksum = "sha256:bdcc2412f7c38f692c11b2d779d0d7519fb61c75d0759fd86d54b9f34b935cdc"

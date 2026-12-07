@@ -1,0 +1,31 @@
+name: Classify the checked-out tools pin
+description: Install the protected release and report the checked-out consumer pin state.
+outputs:
+  retired:
+    description: Whether the tools pin is absent from the commit and checkout.
+    value: ${{ steps.classify.outputs.retired }}
+  checker:
+    description: Absolute executable path of the release selected by the event's protected profile.
+    value: ${{ steps.classify.outputs.checker }}
+runs:
+  using: composite
+  steps:
+    - name: Set up mise
+      uses: jdx/mise-action@924e7c586e33d7d4bae9c14e26c5d22e2beb6e78
+      env:
+        MISE_CEILING_PATHS: ${{ github.action_path }}
+        MISE_TRUSTED_CONFIG_PATHS: ${{ github.action_path }}/bootstrap
+      with:
+        version: 2026.11.12
+        working_directory: ${{ github.action_path }}/bootstrap
+        install: false
+        add_shims_to_path: false
+        cache: false
+        env: false
+    - name: Run the protected tools classifier
+      id: classify
+      shell: bash
+      working-directory: ${{ runner.temp }}
+      env:
+        GH_TOKEN: ${{ github.token }}
+      run: bash "$GITHUB_ACTION_PATH/classify.sh"
