@@ -5,6 +5,7 @@ use std::io::{self, Write};
 use std::os::unix::process::ExitStatusExt;
 use std::path::{Path, PathBuf};
 use std::process::{Command, ExitCode, Stdio};
+use trureturing_ci_detect::tools_retirement::{self, Event as RetirementEvent};
 use trureturing_ci_detect::{Result, ValidatedRegistry, policy, read_registry};
 
 fn run_command<S: AsRef<OsStr>>(check: &str, argv: &[S], budgeted: bool) -> Result<u8> {
@@ -362,7 +363,27 @@ fn pr_lean(scope: Option<&Path>) -> Result<u8> {
 
 fn run() -> Result<u8> {
     let args: Vec<_> = env::args_os().skip(1).collect();
-    let usage = "usage: trureturing-ci-check current prepare|build-judge|prerequisite|check-delta or current lean-plan|pr-lean --scope-file FILE or unit NAME [--prepare] or local-unit NAME";
+    let usage = "usage: trureturing-ci-check current prepare|build-judge|prerequisite|check-delta or current lean-plan|pr-lean --scope-file FILE or current verify-tools-retirement --event pull_request|push or unit NAME [--prepare] or local-unit NAME";
+    if let [command, phase, flag, event] = args.as_slice()
+        && command == "current"
+        && phase == "verify-tools-retirement"
+        && flag == "--event"
+    {
+        event
+            .to_str()
+            .and_then(RetirementEvent::parse)
+            .ok_or(usage)?;
+        return match tools_retirement::verify() {
+            Ok(head) => {
+                println!("Verified fixed tools pin retirement at {head}");
+                Ok(0)
+            }
+            Err(error) => {
+                eprintln!("CI_CHECK_ERROR tools retirement: {error}");
+                Ok(1)
+            }
+        };
+    }
     if let [command, phase, flag, file] = args.as_slice()
         && command == "current"
         && flag == "--scope-file"

@@ -7,6 +7,9 @@ use std::os::unix::fs::symlink;
 use std::path::Path;
 use std::process::{Command, exit};
 
+#[path = "prepare/tools_retirement.rs"]
+mod tools_retirement;
+
 fn main() {
     let program = env::args_os().next().unwrap();
     match Path::new(&program).file_name().and_then(OsStr::to_str) {
@@ -69,7 +72,11 @@ fn main() {
             eprintln!("restore stderr");
             exit(env::var("MOCK_EXIT").unwrap().parse().unwrap());
         }
-        _ => exercise(),
+        Some("git" | "gh") => tools_retirement::mock(),
+        _ => {
+            exercise();
+            tools_retirement::exercise();
+        }
     }
 }
 
