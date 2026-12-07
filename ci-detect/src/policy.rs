@@ -101,6 +101,47 @@ pub fn builds_lean(targets: usize, programs: usize) -> (builds: bool)
     targets != 0 || programs != 0
 }
 
+fn same_retirement_oid(actual: &[u8], expected: &[u8]) -> (same: bool)
+    ensures same == (actual@ =~= expected@),
+{
+    if actual.len() != expected.len() {
+        return false;
+    }
+    let mut i = 0;
+    while i < actual.len()
+        invariant
+            i <= actual.len(),
+            actual@.len() == expected@.len(),
+            forall |j: int| 0 <= j < i ==> actual@[j] == expected@[j],
+        decreases actual.len() - i,
+    {
+        if actual[i] != expected[i] {
+            return false;
+        }
+        i += 1;
+    }
+    true
+}
+
+// The caller reads commit metadata from GitHub and supplies full Git object IDs.
+pub fn reviewed_retirement_merge(
+    parents: usize,
+    second_parent: &[u8],
+    head: &[u8],
+    first_parent_tree: &[u8],
+    base_tree: &[u8],
+    merge_tree: &[u8],
+    result_tree: &[u8],
+) -> (matches: bool)
+    ensures
+        matches == (parents == 2 && second_parent@ =~= head@
+            && first_parent_tree@ =~= base_tree@ && merge_tree@ =~= result_tree@),
+{
+    parents == 2 && same_retirement_oid(second_parent, head)
+        && same_retirement_oid(first_parent_tree, base_tree)
+        && same_retirement_oid(merge_tree, result_tree)
+}
+
 pub fn current_work(current: bool, report_scope: bool, delta_scope: bool) -> (plan: (bool, bool, bool))
     ensures
         plan.0 == (current && report_scope),
