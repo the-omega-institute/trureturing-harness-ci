@@ -41,6 +41,34 @@ pub fn use_published_project(observed: bool, tracked_on_other_side: bool) -> (us
     !observed && !tracked_on_other_side
 }
 
+// The caller authenticates both inventories before looking up each archived
+// project. Every selected lookup must succeed, with its original value and order.
+pub fn historical_project_rows<T: Copy>(lookups: &[Option<T>]) -> (rows: Option<Vec<T>>)
+    ensures
+        match rows {
+            Some(values) => values.len() == lookups.len()
+                && forall|i: int| 0 <= i < lookups.len() ==> #[trigger] lookups@[i] == Some(values@[i]),
+            None => exists|i: int| 0 <= i < lookups.len() && #[trigger] lookups@[i] == None::<T>,
+        },
+{
+    let mut values = Vec::new();
+    let mut index = 0;
+    while index < lookups.len()
+        invariant
+            index <= lookups.len(),
+            values.len() == index,
+            forall|i: int| 0 <= i < index ==> #[trigger] lookups@[i] == Some(values@[i]),
+        decreases lookups.len() - index,
+    {
+        match lookups[index] {
+            Some(value) => values.push(value),
+            None => return None,
+        }
+        index += 1;
+    }
+    Some(values)
+}
+
 pub fn use_historical_delta(
     change_count: usize, registration_removed: bool, pin_deleted: bool, candidate_has_release_paths: bool, registered: bool,
 ) -> (project: bool)

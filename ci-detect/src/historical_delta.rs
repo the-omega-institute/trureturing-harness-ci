@@ -1,14 +1,30 @@
-use crate::policy::use_historical_delta;
+use crate::policy::{historical_project_rows, use_historical_delta};
 use crate::rule_build_inputs::{Material, verify_material};
 use crate::topology_projects::{ProjectInventoryRequest, hash};
 use serde::{Deserialize, Serialize};
-use std::collections::{BTreeMap, BTreeSet};
+use std::collections::BTreeMap;
 use std::path::{Path, PathBuf};
 use std::process::Command;
 
-// These archives have regular, strict UTF-8 members. They share the same
-// project identities and Reg interface sources, but their member sets differ.
-const MEMBER_DIGESTS: [(&str, &str); 12] = [
+// Each archive authenticates its member paths. Their project contents come from
+// the installed engineering inventory and their Reg sources from the material catalog.
+const MEMBER_DIGESTS: [(&str, &str); 17] = [
+    (
+        "da5362a2b40e32bc0ae498a0d399ee49e3849474f9c988e880f0b5b54036917c",
+        "1d91e853a77834141fe522e8cf0c132279ba82d6c9749898ab43f318ebc8ef59",
+    ),
+    (
+        "9f875e4dc5273a854675d540369971c5d0e575d84ce2e38a73e1766e3b021cf0",
+        "f678868c61ef8f3bc2488f2e53bbdb3d455b8026a6a0a300f8a4909763db8d7c",
+    ),
+    (
+        "52225403dac10bdc180239ddd139fea5f1e82e6efff4ef2bf6fef929096b8a40",
+        "4362b8ca556f34ceb6fed58c0524a6604320c37bd874d486d4ce109d1189a352",
+    ),
+    (
+        "0e9dee83bcc8a134be601e34d3eb8ad2df94bbf68c206de55a52f442e4205b52",
+        "602a05e2c859cc4b5ff03c6f430624bcf1e198f5288b07deabe2cbc59ae5b822",
+    ),
     (
         "cee5ad9a3e5187f45687fc29a0d8305b6cf224834409c1202ca2b305270bde72",
         "1d91e853a77834141fe522e8cf0c132279ba82d6c9749898ab43f318ebc8ef59",
@@ -28,6 +44,10 @@ const MEMBER_DIGESTS: [(&str, &str); 12] = [
     (
         "c28e025fb3a89371616cc0e381c2c062c5b6b7b316f6c4d5e47890c3b4826246",
         "4362b8ca556f34ceb6fed58c0524a6604320c37bd874d486d4ce109d1189a352",
+    ),
+    (
+        "e518315fdd2c47b93a3946b738b84b17e6c3fc96c4a87cfbb7559119b68132c8",
+        "602a05e2c859cc4b5ff03c6f430624bcf1e198f5288b07deabe2cbc59ae5b822",
     ),
     (
         "72572ffdde1c1f92555d601bc591533015893ae2c35a798b6abce8cea8759250",
@@ -135,16 +155,18 @@ impl Request {
         }
         let text = std::str::from_utf8(&members)?;
         let paths: Vec<_> = text.lines().map(str::to_owned).collect();
-        let project_files = ProjectInventoryRequest::resolve_historical(PROJECT_DIGEST, projects)?;
-        let project_paths: BTreeSet<_> = paths
+        let inventory = ProjectInventoryRequest::resolve_historical(PROJECT_DIGEST, projects)?;
+        let lookups: Vec<_> = paths
             .iter()
             .filter(|path| path.ends_with(".csproj"))
+            .map(|path| inventory.get_key_value(path))
             .collect();
-        if project_paths != project_files.keys().collect() {
-            return Err(
-                "historical engineering project inventory does not match tool membership".into(),
-            );
-        }
+        let selected = historical_project_rows(&lookups)
+            .ok_or("historical engineering project inventory does not match tool membership")?;
+        let project_files = selected
+            .into_iter()
+            .map(|(path, digest)| (path.clone(), digest.clone()))
+            .collect();
         let materials: BTreeMap<String, Material> = serde_json::from_str(catalog)?;
         let mut sources = BTreeMap::new();
         for (path, material) in materials {
@@ -168,6 +190,16 @@ impl Request {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn historical_project_lookups_require_every_archived_row() {
+        assert_eq!(historical_project_rows::<u8>(&[]), Some(vec![]));
+        assert_eq!(
+            historical_project_rows(&[Some(3), Some(1)]),
+            Some(vec![3, 1])
+        );
+        assert_eq!(historical_project_rows(&[Some(3), None, Some(1)]), None);
+    }
 
     fn retirement() -> Request {
         Request {
