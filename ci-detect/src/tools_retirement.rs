@@ -1,10 +1,12 @@
 use crate::{Result, object, policy};
 use serde::{Deserialize, Deserializer, de::DeserializeOwned};
 use std::collections::{BTreeSet, HashSet};
-use std::env;
 use std::fmt::Write as _;
+use std::io::ErrorKind;
 use std::io::Write;
+use std::path::Path;
 use std::process::{Command, Stdio};
+use std::{env, fs};
 
 const CONSUMER: &str = "the-omega-institute/trureturing";
 const TOOLS: &str = "the-omega-institute/trureturing-tools";
@@ -182,6 +184,62 @@ fn single_candidate(base: &str, head: &str) -> Result<bool> {
             .flat_map(|page| &page.commits)
             .map(|commit| commit.sha.as_str())
             .eq([head]))
+}
+
+fn file_type(path: &str) -> Result<Option<fs::FileType>> {
+    match fs::symlink_metadata(path) {
+        Ok(metadata) => Ok(Some(metadata.file_type())),
+        Err(error) if matches!(error.kind(), ErrorKind::NotFound | ErrorKind::NotADirectory) => {
+            Ok(None)
+        }
+        Err(error) => Err(error.into()),
+    }
+}
+
+pub fn classify_pin() -> Result<policy::CheckedPin> {
+    let workspace = env::var_os("GITHUB_WORKSPACE").ok_or("missing GITHUB_WORKSPACE")?;
+    let root = git(&["rev-parse", "--show-toplevel"])?;
+    if root.strip_suffix(b"\n") != Some(workspace.as_encoded_bytes())
+        || env::current_dir()? != Path::new(&workspace)
+    {
+        return Err("tools pin requires the checked-out workspace root".into());
+    }
+    let head = git(&["rev-parse", "--verify", "HEAD"])?;
+    let head = std::str::from_utf8(&head)?.trim_end();
+    if head != env::var("GITHUB_SHA")? {
+        return Err("tools pin checkout differs from GITHUB_SHA".into());
+    }
+    if file_type("Meta")?.is_some_and(|kind| kind.is_symlink()) {
+        return Err("symlinked Meta directory".into());
+    }
+
+    let entry = git(&[
+        "ls-tree",
+        "--format=%(objectmode) %(objecttype) %(objectname)",
+        head,
+        "--",
+        PIN,
+    ])?;
+    let entry = std::str::from_utf8(&entry)?.trim_end();
+    let working = file_type(PIN)?;
+    let blob = entry
+        .strip_prefix("100644 blob ")
+        .or_else(|| entry.strip_prefix("100755 blob "));
+    let matching = if let Some(expected) = blob
+        && working.is_some_and(|kind| kind.is_file())
+    {
+        let hash = git(&["hash-object", "--", PIN])?;
+        std::str::from_utf8(&hash)?.trim_end() == expected
+    } else {
+        false
+    };
+    Ok(policy::checked_pin(
+        entry.is_empty(),
+        blob.is_some(),
+        working.is_none(),
+        working.is_some_and(|kind| kind.is_file()),
+        matching,
+    ))
 }
 
 fn local_merge() -> Result<(String, String, String)> {
