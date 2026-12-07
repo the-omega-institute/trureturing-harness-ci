@@ -5,6 +5,29 @@ use verus_builtin_macros::verus;
 use vstd::prelude::*;
 
 verus! {
+pub enum CheckedPin { Present, Retired, Mismatch, InvalidFile }
+
+pub fn checked_pin(tree_absent: bool, regular_blob: bool, file_absent: bool, file_regular: bool, matching: bool)
+    -> (outcome: CheckedPin)
+    ensures
+        (outcome is Retired) == (tree_absent && file_absent),
+        (outcome is Present) == (!tree_absent && regular_blob && file_regular && matching),
+        (outcome is InvalidFile) == ((tree_absent && !file_absent) || (!tree_absent && regular_blob && !file_regular)),
+        (outcome is Mismatch) == (!tree_absent && (!regular_blob || (file_regular && !matching))),
+{
+    if tree_absent {
+        if file_absent { CheckedPin::Retired } else { CheckedPin::InvalidFile }
+    } else if !regular_blob {
+        CheckedPin::Mismatch
+    } else if !file_regular {
+        CheckedPin::InvalidFile
+    } else if matching {
+        CheckedPin::Present
+    } else {
+        CheckedPin::Mismatch
+    }
+}
+
 pub enum CheckOutcome { Success, Timeout, Cancelled, Failure }
 
 pub fn check_outcome(code: u8) -> (outcome: CheckOutcome)
