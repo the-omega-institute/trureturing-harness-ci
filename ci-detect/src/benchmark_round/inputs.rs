@@ -107,18 +107,42 @@ pub(super) struct Pair {
     pub lock_sha256: Option<String>,
 }
 
-pub(super) fn comparison(root: &Path, area: &Path, scope: &Scope) -> Result<Pair> {
-    independent(root)?;
+pub(super) fn reviewed_pin(root: &Path) -> Result<Value> {
+    let pin: Value = read(&root.join(LOCK))?;
+    let archive = pin["sha256"]
+        .as_str()
+        .ok_or("missing reviewed archive digest")?;
+    let source = pin["source_sha"]
+        .as_str()
+        .ok_or("missing reviewed source")?;
+    let marker = fs::read_to_string(root.join("tools/.release-sha256"))?;
+    require(
+        hex(archive, 64) && hex(source, 40) && archive == marker.trim(),
+        "installed tools differ from reviewed pin",
+    )?;
+    Ok(pin)
+}
+
+pub(super) fn comparison(root: &Path, area: &Path, scope: &Scope, reviewed: bool) -> Result<Pair> {
     let mut bound: Comparison = read(&area.join("comparison.json"))?;
     let plan: Plan = read(&area.join("plan.json"))?;
+    let selection_matches = if reviewed {
+        reviewed_pin(root)?;
+        bound.candidate_selection == "reviewed"
+            && bound.candidate_lock == "pinned"
+            && bound.candidate_files_sha256.get(LOCK) == Some(&digest(&root.join(LOCK))?)
+    } else {
+        independent(root)?;
+        policy::comparison_mode(
+            bound.candidate_selection == "ordinary",
+            bound.candidate_lock == "pinned",
+            bound.candidate_lock == "retired",
+            bound.candidate_files_sha256.contains_key(LOCK),
+        )
+    };
     require(
         bound.comparison == "historical-content-with-candidate-tools"
-            && policy::comparison_mode(
-                bound.candidate_selection == "ordinary",
-                bound.candidate_lock == "pinned",
-                bound.candidate_lock == "retired",
-                bound.candidate_files_sha256.contains_key(LOCK),
-            )
+            && selection_matches
             && bound.candidate_sha == env::var("CANDIDATE_SHA")?
             && bound.integration == env::var("GITHUB_SHA")?
             && bound.integration == bound.controller_sha

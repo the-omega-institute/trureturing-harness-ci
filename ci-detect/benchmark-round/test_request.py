@@ -109,7 +109,45 @@ print(json.dumps(['D5.First'] if scenario == 'partial' else ['D5.First', 'Reg.Se
     run(binary, root, "cold", dict(env, BENCH_ARTIFACT=""), success=False)
 
 
+def reviewed(binary, root):
+    area = root / "area"
+    area.mkdir()
+    (area / "targets").write_text("D5.First Reg.Second\n")
+    (area / "reference.json").write_text("{}")
+    (root / "Meta").mkdir()
+    (root / "tools").mkdir()
+    marker = root / "tools/.release-sha256"
+    pin = {"source_sha": "a" * 40, "sha256": "b" * 64}
+    (root / "Meta/tools-release.json").write_text(json.dumps(pin))
+    (root / "Makefile").write_text(
+        "lean-report-scoped:\n"
+        "\t@test \"$(LEAN_TARGETS)\" = \"D5.First Reg.Second\"\n"
+        "\t@echo selected-report > \"$(LEAN_REPORT)\"\n"
+    )
+    env = dict(os.environ, STRATALINT_SCOPED_REPORT_DRIVER="direct",
+               STRATALINT_NATIVE_REPORT_WORKERS="2", BENCH_ARTIFACT="")
+    def request(scenario):
+        destination = Path(tempfile.mkdtemp(dir=root))
+        result = subprocess.run([binary, "reviewed-local-request", "--area", area,
+            "--output", destination, "--scenario", scenario], cwd=root, env=env, capture_output=True)
+        return result, destination
+
+    marker.write_text("c" * 64)
+    result, dest = request("local")
+    assert result.returncode == 2 and b"installed tools differ from reviewed pin" in result.stderr
+    assert list(dest.iterdir()) == []
+    marker.write_text(pin["sha256"] + "\n")
+    result, dest = request("partial")
+    assert result.returncode == 2 and list(dest.iterdir()) == []
+    result, dest = request("local")
+    assert result.returncode == 0, result.stderr
+    assert json.loads((dest / "restored.json").read_bytes()) == {"hits": [], "bytes": 0}
+    assert (dest / "scoped-lean-report.json").read_text() == "selected-report\n"
+
+
 if __name__ == "__main__":
     with tempfile.TemporaryDirectory() as tmp:
         exercise(Path(sys.argv[1]).resolve(strict=True), Path(tmp).resolve())
+    with tempfile.TemporaryDirectory() as tmp:
+        reviewed(Path(sys.argv[1]).resolve(strict=True), Path(tmp).resolve())
     print("four request scenarios, activation, aggregate withdrawal and refusal cases passed")

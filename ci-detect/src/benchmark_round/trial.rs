@@ -49,6 +49,11 @@ fn verdicts(evidence: Consumers) -> Result<([i32; 3], [String; 3])> {
 }
 
 fn consumers(run: &Round, dir: &Path) -> Result<([i32; 3], [String; 3])> {
+    let checkout = run
+        .checkout
+        .as_ref()
+        .map(ConsumerCheckout::path)
+        .unwrap_or(&run.root);
     let result = dir.join("consumer-verdicts.json");
     let admission = program("BENCH_ROUND_ADMISSION")?;
     let scribe = PathBuf::from(
@@ -60,8 +65,8 @@ fn consumers(run: &Round, dir: &Path) -> Result<([i32; 3], [String; 3])> {
     )?;
     checked(
         Command::new(program("BENCH_ROUND_CONSUMERS")?)
-            .current_dir(run.checkout.path())
-            .env("GITHUB_WORKSPACE", run.checkout.path())
+            .current_dir(checkout)
+            .env("GITHUB_WORKSPACE", checkout)
             .arg(program("BENCH_ROUND_DOTNET")?)
             .arg(scribe)
             .arg(&admission)
@@ -361,8 +366,8 @@ struct Round {
     scope: inputs::Scope,
     repeat: usize,
     pair: inputs::Pair,
-    checkout: ConsumerCheckout,
-    pin: Issuer,
+    checkout: Option<ConsumerCheckout>,
+    pin: Value,
     reference: inputs::Reference,
     compiler: String,
     preparation: Value,
@@ -374,7 +379,7 @@ struct Round {
 }
 
 impl Round {
-    fn new(flags: &Flags, pin: Issuer) -> Result<Self> {
+    fn new(flags: &Flags, issuer: Issuer, reviewed: bool) -> Result<Self> {
         let root = env::current_dir()?;
         let area = flags.directory("--area")?;
         let scope = inputs::Scope::select(flags.text("--scope")?.parse()?)?;
@@ -384,9 +389,23 @@ impl Round {
                 && (!flags.local_only || scope.size == 218),
             "invalid benchmark round or qualification selection",
         )?;
-        let pair = inputs::comparison(&root, &area, &scope)?;
-        let checkout = ConsumerCheckout::open(&root, &area, scope.head, &pair)?;
-        prepare_admission_cache(&root, checkout.path(), &area)?;
+        let pair = inputs::comparison(&root, &area, &scope, reviewed)?;
+        let (checkout, pin) = if reviewed {
+            require(
+                policy::reviewed_local(
+                    flags.local_only,
+                    flags.values.contains_key("--cgroup-parent"),
+                    scope.size,
+                    repeat,
+                ),
+                "reviewed round requires the delegated 218 local smoke",
+            )?;
+            (None, inputs::reviewed_pin(&root)?)
+        } else {
+            let checkout = ConsumerCheckout::open(&root, &area, scope.head, &pair)?;
+            prepare_admission_cache(&root, checkout.path(), &area)?;
+            (Some(checkout), serde_json::to_value(issuer)?)
+        };
         let reference = inputs::load_reference(&area, &scope)?;
         let compiler = inputs::compiler_hash(&root, &area)?;
         let preparation_bytes = fs::read(area.join("report-prepare.json"))?;
@@ -435,25 +454,28 @@ impl Round {
     }
 }
 
-pub(super) fn round(flags: Flags, pin: Issuer) -> Result<()> {
+pub(super) fn round(flags: Flags, pin: Issuer, reviewed: bool) -> Result<()> {
     require(
         cfg!(all(target_os = "linux", target_arch = "aarch64"))
             && env::var("RUNNER_ARCH").as_deref() == Ok("ARM64"),
         "hosted Linux ARM64 runner required",
     )?;
+    if reviewed {
+        return measured_round(flags, pin, true);
+    }
     if let Some(profile) = env::var_os("BENCH_ROUND_SLOT_PROFILE") {
         return super::workspace::with_request_workspace(
             &env::current_dir()?,
             &flags.directory("--area")?,
             Path::new(&profile),
-            || measured_round(flags, pin),
+            || measured_round(flags, pin, false),
         );
     }
-    measured_round(flags, pin)
+    measured_round(flags, pin, false)
 }
 
-fn measured_round(flags: Flags, pin: Issuer) -> Result<()> {
-    let run = Round::new(&flags, pin)?;
+fn measured_round(flags: Flags, pin: Issuer, reviewed: bool) -> Result<()> {
+    let run = Round::new(&flags, pin, reviewed)?;
     let parent = flags.values.get("--cgroup-parent").map(PathBuf::from);
     require(
         !flags.local_only || parent.is_some(),
@@ -494,9 +516,14 @@ fn trial(run: &Round, scenario: usize, config: usize, parent: Option<&Path>) -> 
     require(absent(&target)?, "sample already exists")?;
     request::prepare_state(&run.root, &run.area, &run.reference.names, scenario == 0)?;
     let directory = tempfile::tempdir_in(&run.area)?;
+    let reviewed = run.checkout.is_none();
     let mut command = Command::new(env::current_exe()?);
     command
-        .arg("request")
+        .arg(if reviewed {
+            "reviewed-local-request"
+        } else {
+            "request"
+        })
         .arg("--area")
         .arg(&run.area)
         .arg("--output")
@@ -557,7 +584,7 @@ fn trial(run: &Round, scenario: usize, config: usize, parent: Option<&Path>) -> 
         "compiler manifest changed",
     )?;
     require(
-        inputs::comparison(&run.root, &run.area, &run.scope)? == run.pair,
+        inputs::comparison(&run.root, &run.area, &run.scope, reviewed)? == run.pair,
         "comparison changed during request",
     )?;
     let mut row = json!({

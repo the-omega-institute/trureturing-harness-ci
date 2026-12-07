@@ -72,6 +72,12 @@ pub fn comparison_mode(ordinary: bool, pinned: bool, retired: bool, lock_bound: 
     ordinary && (pinned && !retired && lock_bound || retired && !pinned && !lock_bound)
 }
 
+pub fn reviewed_local(local_only: bool, delegated: bool, scope: usize, repeat: usize) -> (accepted: bool)
+    ensures accepted == (local_only && delegated && scope == 218 && repeat == 0),
+{
+    local_only && delegated && scope == 218 && repeat == 0
+}
+
 pub fn consumer_release(locked: bool, present: bool, verified: bool) -> (install: Option<bool>)
     ensures
         install == Some(true) <==> locked && present && verified,

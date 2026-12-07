@@ -39,6 +39,7 @@ const USAGE: &str = "usage:
   trureturing-benchmark-round identity
   trureturing-benchmark-round service {probe|qualify|start|stop|test-attachment|measure|measure-native} [ARG ...]
   trureturing-benchmark-round check-smoke {original|paired} EVIDENCE
+  trureturing-benchmark-round reviewed-round --area DIR --scope 218 --repeat 0 --evidence DIR --local-only --cgroup-parent DIR
   trureturing-benchmark-round round --area DIR --scope 218|219|373 --repeat 0..4 --evidence DIR [--local-only] [--cgroup-parent DIR]
   trureturing-benchmark-round request --area DIR --output DIR --scenario local|remote|partial|cold";
 
@@ -219,17 +220,22 @@ pub(super) fn run() -> Result<()> {
         }
         #[cfg(target_os = "linux")]
         Some("service") => service::run(args.collect())?,
-        Some("request") => {
+        Some(operation @ ("request" | "reviewed-local-request")) => {
             identity()?;
             let flags = Flags::parse(args, &["--area", "--output", "--scenario"], false)?;
-            request::run(
+            let execute = if operation == "reviewed-local-request" {
+                request::reviewed_local
+            } else {
+                request::run
+            };
+            execute(
                 &env::current_dir()?,
                 &flags.directory("--area")?,
                 &flags.directory("--output")?,
                 scenario(flags.text("--scenario")?)?,
             )?;
         }
-        Some("round") => {
+        Some(operation @ ("round" | "reviewed-round")) => {
             let flags = Flags::parse(
                 args,
                 &[
@@ -241,7 +247,7 @@ pub(super) fn run() -> Result<()> {
                 ],
                 true,
             )?;
-            trial::round(flags, identity()?)?;
+            trial::round(flags, identity()?, operation == "reviewed-round")?;
         }
         _ => return Err(USAGE.into()),
     }

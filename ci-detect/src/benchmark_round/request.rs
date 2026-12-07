@@ -144,6 +144,52 @@ pub(super) fn run(root: &Path, area: &Path, directory: &Path, scenario: usize) -
     )
 }
 
+/// The selected historical Makefile owns the report producer and its registered inputs.
+pub(super) fn reviewed_local(
+    root: &Path,
+    area: &Path,
+    directory: &Path,
+    scenario: usize,
+) -> Result<()> {
+    inputs::reviewed_pin(root)?;
+    let driver = env::var("STRATALINT_SCOPED_REPORT_DRIVER")?;
+    let workers = env::var("STRATALINT_NATIVE_REPORT_WORKERS")?.parse()?;
+    require(
+        scenario == 0
+            && matches!(driver.as_str(), "direct" | "lake")
+            && policy::request_mode(
+                scenario,
+                driver == "direct",
+                workers,
+                !env::var("BENCH_ARTIFACT")?.is_empty(),
+            ),
+        "invalid reviewed local request",
+    )?;
+    let targets = fs::read_to_string(area.join("targets"))?;
+    require(
+        !targets.trim().is_empty()
+            && absent(&directory.join(REPORT))?
+            && absent(&directory.join("logs"))?,
+        "empty targets or reused reviewed output",
+    )?;
+    let _: serde_json::Value = super::read(&area.join("reference.json"))?;
+    write_new(
+        &directory.join("restored.json"),
+        &Restored {
+            hits: Vec::new(),
+            bytes: 0,
+        },
+    )?;
+    checked(
+        Command::new("make")
+            .current_dir(root)
+            .arg("lean-report-scoped")
+            .arg(format!("LEAN_TARGETS={}", targets.trim()))
+            .env("LEAN_REPORT", directory.join(REPORT))
+            .env("STRATALINT_LEAN_REPORT_LOG_DIR", directory.join("logs")),
+    )
+}
+
 pub(super) fn prepare_state(root: &Path, area: &Path, names: &[String], local: bool) -> Result<()> {
     let state = root.join(inputs::STATE);
     for name in [
