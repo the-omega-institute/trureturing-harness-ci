@@ -124,7 +124,7 @@ pub fn builds_lean(targets: usize, programs: usize) -> (builds: bool)
     targets != 0 || programs != 0
 }
 
-fn same_retirement_oid(actual: &[u8], expected: &[u8]) -> (same: bool)
+fn same_bytes(actual: &[u8], expected: &[u8]) -> (same: bool)
     ensures same == (actual@ =~= expected@),
 {
     if actual.len() != expected.len() {
@@ -146,6 +146,18 @@ fn same_retirement_oid(actual: &[u8], expected: &[u8]) -> (same: bool)
     true
 }
 
+// The action passes the two exact records of the checker stdout protocol.
+pub fn classification_output(bytes: &[u8], present: &[u8], retired: &[u8]) -> (result: Option<bool>)
+    ensures
+        (result == Some(false)) == (bytes@ =~= present@),
+        (result == Some(true)) == (!(bytes@ =~= present@) && bytes@ =~= retired@),
+        (result is None) == (!(bytes@ =~= present@) && !(bytes@ =~= retired@)),
+{
+    if same_bytes(bytes, present) { Some(false) }
+    else if same_bytes(bytes, retired) { Some(true) }
+    else { None }
+}
+
 // The caller reads commit metadata from GitHub and supplies full Git object IDs.
 pub fn reviewed_retirement_merge(
     parents: usize,
@@ -160,9 +172,9 @@ pub fn reviewed_retirement_merge(
         matches == (parents == 2 && second_parent@ =~= head@
             && first_parent_tree@ =~= base_tree@ && merge_tree@ =~= result_tree@),
 {
-    parents == 2 && same_retirement_oid(second_parent, head)
-        && same_retirement_oid(first_parent_tree, base_tree)
-        && same_retirement_oid(merge_tree, result_tree)
+    parents == 2 && same_bytes(second_parent, head)
+        && same_bytes(first_parent_tree, base_tree)
+        && same_bytes(merge_tree, result_tree)
 }
 
 pub fn current_work(current: bool, report_scope: bool, delta_scope: bool) -> (plan: (bool, bool, bool))
