@@ -363,7 +363,7 @@ fn pr_lean(scope: Option<&Path>) -> Result<u8> {
 
 fn run() -> Result<u8> {
     let args: Vec<_> = env::args_os().skip(1).collect();
-    let usage = "usage: trureturing-ci-check current prepare|build-judge|prerequisite|check-delta or current lean-plan|pr-lean --scope-file FILE or current classify-tools-pin or current verify-tools-retirement --event pull_request|push or unit NAME [--prepare] or local-unit NAME";
+    let usage = "usage: trureturing-ci-check current prepare|build-judge|prerequisite|check-delta or current lean-plan|pr-lean --scope-file FILE or current classify-tools-pin|classify-tools-pin-action or current verify-tools-retirement --event pull_request|push or unit NAME [--prepare] or local-unit NAME";
     if let [command, phase, flag, event] = args.as_slice()
         && command == "current"
         && phase == "verify-tools-retirement"
@@ -430,6 +430,7 @@ fn run() -> Result<u8> {
                 prepare_judge(&registry)
             }
         }
+        Some("classify-tools-pin-action") => tools_retirement::classify_action(),
         Some("classify-tools-pin") => {
             let retired = match tools_retirement::classify_pin() {
                 Ok(policy::CheckedPin::Retired) => true,
