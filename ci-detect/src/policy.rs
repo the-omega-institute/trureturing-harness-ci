@@ -137,6 +137,12 @@ pub fn unit_sections_agree(current_is_executable: bool, sections: usize, units: 
     !current_is_executable && sections > 0 && sections - 1 == units && all_present
 }
 
+pub fn use_pinned_report_batches(target_count: usize, configured: bool) -> (selected: bool)
+    ensures selected == (target_count > 0 && configured),
+{
+    target_count > 0 && configured
+}
+
 pub fn split_lean_report_batch(has_targets: bool, size: usize, added: usize, limit: usize) -> (split: bool)
     ensures split == (has_targets && size as int + added as int > limit as int),
 {

@@ -3,6 +3,7 @@ use serde_json::{Value, json};
 use std::collections::{BTreeMap, BTreeSet};
 use std::ffi::{OsStr, OsString};
 use std::fs;
+use std::io::Seek;
 use std::path::Path;
 use std::process::{Command, Stdio};
 use std::time::Instant;
@@ -32,12 +33,41 @@ fn module_name(name: &str) -> bool {
     })
 }
 
+#[derive(Deserialize)]
 struct Batch {
     targets: Vec<String>,
     documents: Vec<String>,
 }
 
 impl Plan {
+    fn report_batches(&self, mut input: fs::File) -> Result<Vec<Batch>> {
+        if !policy::use_pinned_report_batches(
+            self.targets.len(),
+            Path::new("Meta/scoped-report-batches/mise.toml").is_file(),
+        ) {
+            return self.batches(REPORT_LIMIT);
+        }
+        input.rewind()?;
+        let output = Command::new("mise")
+            .args([
+                "-C",
+                "Meta/scoped-report-batches",
+                "exec",
+                "http:trureturing-scoped-report",
+                "--",
+                "trureturing-scoped-report",
+                "--report-batches",
+            ])
+            .env("MISE_ACTIVATE_AGGRESSIVE", "1")
+            .stdin(input)
+            .stderr(Stdio::inherit())
+            .output()?;
+        if !output.status.success() {
+            return Err(Box::new(ChildFailure(super::shell_exit(output.status))));
+        }
+        Ok(serde_json::from_slice(&output.stdout)?)
+    }
+
     fn batches(&self, limit: usize) -> Result<Vec<Batch>> {
         if self.targets.is_empty() {
             return Ok(Vec::new());
@@ -238,7 +268,8 @@ fn execute(
     {
         return Err("invalid changed path".into());
     }
-    let plan: Plan = serde_json::from_reader(fs::File::open(scope)?)?;
+    let input = fs::File::open(scope)?;
+    let plan: Plan = serde_json::from_reader(&input)?;
     if plan
         .programs
         .iter()
@@ -316,7 +347,7 @@ fn execute(
     }
     let temp = tempfile::Builder::new().prefix("ci-pr-lean-").tempdir()?;
     let mut reports = Vec::new();
-    for (index, batch) in plan.batches(REPORT_LIMIT)?.into_iter().enumerate() {
+    for (index, batch) in plan.report_batches(input)?.into_iter().enumerate() {
         let dir = temp.path().join(index.to_string());
         fs::create_dir(&dir)?;
         let report = dir.join("scoped-lean-report.json");

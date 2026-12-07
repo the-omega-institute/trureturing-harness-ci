@@ -852,3 +852,95 @@ case "$3" in build-programs) exit "$BUILD_EXIT" ;; test-programs) exit "$TEST_EX
     );
     assert_eq!(invoke(bound, &[], 0, 0), (0, checks.into()));
 }
+
+#[test]
+fn configured_report_batches_receive_the_complete_plan_and_drive_scribe() {
+    use std::os::unix::fs::PermissionsExt;
+    let directory = tempfile::tempdir().unwrap();
+    let root = directory.path();
+    let installer = root.join("Meta/scoped-report-batches/mise.toml");
+    fs::create_dir_all(installer.parent().unwrap()).unwrap();
+    let write_command = |name: &str, body: &str| {
+        let path = root.join(name);
+        fs::write(&path, format!("#!/bin/sh\nset -eu\n{body}\n")).unwrap();
+        fs::set_permissions(&path, fs::Permissions::from_mode(0o755)).unwrap();
+    };
+    write_command(
+        "mise",
+        r#"
+        printf '%s\n' "$MISE_ACTIVATE_AGGRESSIVE" "$@" > invoked
+        cat > received
+        cat batches
+        echo 'batch diagnostics' >&2
+        exit "$BATCH_STATUS"
+    "#,
+    );
+    write_command("make", "printf '%s\\n' \"$1 $2\" >> calls");
+    write_command(
+        "content",
+        r#"
+        printf '%s\n' "$1" >> calls
+        cat "$6" >> roots
+        cat "$8" >> documents
+    "#,
+    );
+    write_command("admit", "printf '%s\\n' \"$1\" >> calls");
+    let plan = br#"{ "targets": ["X","Y"], "programs": [], "paths": ["x","y"], "definitions": {"x":["X"],"y":["Y"]}, "extra":true }"#;
+    fs::write(root.join("changed"), b"file\0").unwrap();
+    fs::write(root.join("batches"), r#"[[["Y"],["y"]],[["X"],["x"]]]"#).unwrap();
+    let invoke = |plan: &[u8], status: &str| {
+        fs::write(root.join("plan"), plan).unwrap();
+        for name in ["invoked", "received", "calls", "roots", "documents"] {
+            fs::write(root.join(name), []).unwrap();
+        }
+        Command::new(env!("CARGO_BIN_EXE_trureturing-ci-check"))
+            .current_dir(root)
+            .args(["read-lean-plan", "changed", "--read-plan", "plan"])
+            .env(
+                "PATH",
+                std::env::join_paths([
+                    root,
+                    std::path::Path::new("/usr/bin"),
+                    std::path::Path::new("/bin"),
+                ])
+                .unwrap(),
+            )
+            .env_remove("GITHUB_EVENT_NAME")
+            .env("TRURETURING_ADMISSION", root.join("admit"))
+            .env("TRURETURING_SCRIBE_CONTENT", root.join("content"))
+            .env("BATCH_STATUS", status)
+            .output()
+            .unwrap()
+    };
+    let file = |name| fs::read(root.join(name)).unwrap();
+    fs::write(&installer, []).unwrap();
+    let selected = invoke(plan, "0");
+    assert!(
+        selected.status.success(),
+        "{}",
+        String::from_utf8_lossy(&selected.stderr)
+    );
+    assert_eq!(file("received"), plan);
+    assert_eq!(file("invoked"), b"1\n-C\nMeta/scoped-report-batches\nexec\nhttp:trureturing-scoped-report\n--\ntrureturing-scoped-report\n--report-batches\n");
+    assert_eq!(file("roots"), b"Y.lean\0X.lean\0");
+    assert_eq!(file("documents"), b"y\0x\0");
+    assert_eq!(file("calls"), b"lean-report-prepare LEAN_TARGETS=Y\nlean-report-scoped LEAN_TARGETS=Y\ncontent-check\nlean-report-prepare LEAN_TARGETS=X\nlean-report-scoped LEAN_TARGETS=X\ncontent-check\ncheck-current\n");
+    let rejected = invoke(plan, "73");
+    assert_eq!(rejected.status.code(), Some(73));
+    assert!(String::from_utf8_lossy(&rejected.stderr).contains("batch diagnostics"));
+    assert!(file("calls").is_empty());
+    fs::write(root.join("batches"), b"[[]]").unwrap();
+    assert_eq!(invoke(plan, "0").status.code(), Some(2));
+    assert!(file("calls").is_empty());
+    assert!(
+        invoke(br#"{"targets":[],"programs":[]}"#, "73")
+            .status
+            .success()
+    );
+    assert!(file("invoked").is_empty());
+    fs::remove_file(installer).unwrap();
+    assert!(invoke(plan, "73").status.success());
+    assert!(file("invoked").is_empty());
+    assert_eq!(file("roots"), b"X.lean\0Y.lean\0");
+    assert_eq!(file("documents"), b"x\0y\0");
+}
