@@ -69,9 +69,17 @@ jobs:
           test "$(git rev-parse HEAD)" = "$REVISION"
           dotnet publish "$PROJECT" -c Release --self-contained false -p:UseAppHost=false \
             -p:RestoreLockedMode=true "-p:PathMap=$PWD=/trureturing-tools" --output "$RUNNER_TEMP/admission-managed"
+      - name: Build the three fast test assemblies from the pinned release source
+        working-directory: pinned-tools-source
+        run: |
+          for assembly in StrataLint.Tests StrataLint.ArchitectureTests StrataLint.WorkflowScript.Tests; do
+            dotnet build "tools/tests/$assembly/$assembly.csproj" -c Release -p:RestoreLockedMode=true \
+              -p:UseAppHost=false -p:SatelliteResourceLanguages=en "-p:PathMap=$PWD=/trureturing-tools" \
+              "-p:OutDir=$RUNNER_TEMP/fast-tests/" -nr:false
+          done
       - uses: jdx/mise-action@3277a0f272901982804abc53abd93520db809be4
-        if: matrix.platform != 'linux-aarch64'
         with:
+          working_directory: ${{ runner.temp }}
           env: false
           install: false
           cache: false
@@ -114,8 +122,8 @@ jobs:
         run: |
           driver="$RUNNER_TEMP/admission-target/release/trureturing-admission"
           archive="$RUNNER_TEMP/trureturing-admission-$PLATFORM.tar.gz"
-          python3 -I -B ci-detect/package_admission.py "$driver" "$RUNNER_TEMP/admission-managed" pinned-tools-source "$RUNTIME" "$archive" --selftest-source selftest-source-226 --selftest-source selftest-source-229
-          python3 -I -B ci-detect/package_admission.py "$driver" "$RUNNER_TEMP/admission-managed" pinned-tools-source "$RUNTIME" "$RUNNER_TEMP/repeat.tar.gz" --selftest-source selftest-source-226 --selftest-source selftest-source-229
+          python3 -I -B ci-detect/package_admission.py "$driver" "$RUNNER_TEMP/admission-managed" pinned-tools-source "$RUNTIME" "$archive" --check-fast "$RUNNER_TEMP/fast-tests" --selftest-source selftest-source-226 --selftest-source selftest-source-229
+          python3 -I -B ci-detect/package_admission.py "$driver" "$RUNNER_TEMP/admission-managed" pinned-tools-source "$RUNTIME" "$RUNNER_TEMP/repeat.tar.gz" --check-fast "$RUNNER_TEMP/fast-tests" --selftest-source selftest-source-226 --selftest-source selftest-source-229
           cmp "$archive" "$RUNNER_TEMP/repeat.tar.gz"
           mkdir "$RUNNER_TEMP/installed" "$RUNNER_TEMP/consumer"
           tar -xzf "$archive" -C "$RUNNER_TEMP/installed"
@@ -201,6 +209,10 @@ jobs:
             --pattern trureturing-tools.tar.gz --dir "$RUNNER_TEMP/tools-162"
           python3 -I -B ci-detect/tests/protected_delta_archive.py "$RUNNER_TEMP/installed/trureturing-admission" \
             "$RUNNER_TEMP/tools-162/trureturing-tools.tar.gz" 95440bcf8ca4ee5fb9fb17035ccd89cd8b065a20f256b17f10474f884032c822
+      - name: Compare the installed fast structure checks with the original test assemblies
+        run: |
+          python3 -I -B ci-detect/tests/installed_check_fast.py "$RUNNER_TEMP/installed/trureturing-admission" \
+            pinned-tools-source "$RUNNER_TEMP/fast-tests" "$RUNNER_TEMP/trureturing-admission-${{ matrix.platform }}.tar.gz"
       - name: Compare both installed negative compilation proofs with the original commands
         run: |
           python3 -I -B ci-detect/tests/installed_compile_proof.py "$RUNNER_TEMP/installed/trureturing-admission" \

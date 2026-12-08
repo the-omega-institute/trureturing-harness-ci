@@ -49,6 +49,17 @@ fn accepts(arguments: &[OsString]) -> bool {
 
 fn main() {
     let arguments: Vec<_> = env::args_os().skip(1).collect();
+    if arguments.first().is_some_and(|arg| arg == "check-fast") {
+        if arguments.len() != 1 {
+            eprintln!("USAGE: trureturing-admission check-fast");
+            std::process::exit(2);
+        }
+        let code = trureturing_ci_detect::check_fast::run().unwrap_or_else(|error| {
+            eprintln!("INFRASTRUCTURE_FAILURE check-fast: {error}");
+            2
+        });
+        std::process::exit(code);
+    }
     if arguments.first().is_some_and(|arg| arg == "compile-proof") {
         let name = arguments.get(1).and_then(|arg| arg.to_str());
         if arguments.len() != 2 || !matches!(name, Some("capability-proof" | "banned-api-proof")) {
