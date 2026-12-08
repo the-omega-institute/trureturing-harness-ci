@@ -1,0 +1,26 @@
+{
+  "StrataLint.TestEvidence.Tests": {
+    "new_cases": [
+      "StrataLint.TestEvidence.Tests.TestEvidenceCommandTests.ExternalOwnerRequiresItsOwnEvidenceAndKeepsTheExactLogicalSelector"
+    ],
+    "evidence": [
+      "TEST_ASSEMBLY_EVIDENCE_ACCEPTED assembly=StrataLint.TestEvidence.Tests evidence=trx executed=9"
+    ]
+  },
+  "StrataLint.Engineering.Tests": {
+    "new_cases": [
+      "StrataLint.Engineering.Tests.EngineeringProjectSchemaTests.ExternalIdentityRequiresAUniqueRegistrationAndMatchingCurrentOwner(defect: \"duplicate-assembly\")",
+      "StrataLint.Engineering.Tests.EngineeringProjectSchemaTests.ExternalIdentityRequiresAUniqueRegistrationAndMatchingCurrentOwner(defect: \"duplicate-external\")",
+      "StrataLint.Engineering.Tests.EngineeringProjectSchemaTests.ExternalIdentityRequiresAUniqueRegistrationAndMatchingCurrentOwner(defect: \"duplicate-partition\")",
+      "StrataLint.Engineering.Tests.EngineeringProjectSchemaTests.ExternalIdentityRequiresAUniqueRegistrationAndMatchingCurrentOwner(defect: \"duplicate-path\")",
+      "StrataLint.Engineering.Tests.EngineeringProjectSchemaTests.ExternalIdentityRequiresAUniqueRegistrationAndMatchingCurrentOwner(defect: \"historical-owner\")",
+      "StrataLint.Engineering.Tests.EngineeringProjectSchemaTests.ExternalIdentityRequiresAUniqueRegistrationAndMatchingCurrentOwner(defect: \"missing-partition\")",
+      "StrataLint.Engineering.Tests.EngineeringProjectSchemaTests.ExternalIdentityRequiresAUniqueRegistrationAndMatchingCurrentOwner(defect: \"wrong-owner-assembly\")",
+      "StrataLint.Engineering.Tests.EngineeringProjectSchemaTests.ExternalIdentityRequiresAUniqueRegistrationAndMatchingCurrentOwner(defect: \"wrong-owner-path\")",
+      "StrataLint.Engineering.Tests.EngineeringProjectSchemaTests.ExternalIdentityRequiresAUniqueRegistrationAndMatchingCurrentOwner(defect: \"wrong-test-assembly\")"
+    ],
+    "evidence": [
+      "TEST_ASSEMBLY_EVIDENCE_ACCEPTED assembly=StrataLint.Engineering.Tests evidence=trx executed=6"
+    ]
+  }
+}

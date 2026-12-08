@@ -60,14 +60,23 @@ fn main() {
         });
         std::process::exit(code);
     }
-    if let Some((command, options)) = arguments.split_first()
-        && command == "project-test"
-    {
-        let code = trureturing_ci_detect::project_test::run(options).unwrap_or_else(|error| {
-            eprintln!("INFRASTRUCTURE_FAILURE project-test: {error}");
-            2
-        });
-        std::process::exit(code);
+    if let Some((command, options)) = arguments.split_first() {
+        let result = match command.to_str() {
+            Some("project-test") => Some(trureturing_ci_detect::project_test::run(options)),
+            Some("solution-project-tests") => {
+                Some(trureturing_ci_detect::project_test::run_solution(options))
+            }
+            _ => None,
+        };
+        if let Some(result) = result {
+            std::process::exit(result.unwrap_or_else(|error| {
+                eprintln!(
+                    "INFRASTRUCTURE_FAILURE {}: {error}",
+                    command.to_string_lossy()
+                );
+                2
+            }));
+        }
     }
     if arguments.first().is_some_and(|arg| arg == "compile-proof") {
         let name = arguments.get(1).and_then(|arg| arg.to_str());

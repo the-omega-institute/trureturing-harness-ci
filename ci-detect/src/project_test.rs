@@ -1,14 +1,34 @@
 use crate::{
     Result,
-    policy::{prepared_project_path, project_test_assembly},
+    policy::{
+        ENGINEERING_DLL, TEST_EVIDENCE_DLL, add_check_option, check_options_complete,
+        prepared_project_path, project_test_assembly, solution_project_tests_accepted,
+    },
 };
-use std::{env, ffi::OsString, fs, path::Path, process::Command};
+use std::{
+    env,
+    ffi::{OsStr, OsString},
+    fs,
+    io::{self, Write},
+    path::{Path, PathBuf},
+    process::Command,
+};
+
+const ISSUED_ASSEMBLIES: &str = "project-tests/assemblies";
+const VERIFIER: &str = "managed/StrataLint.TestEvidence.dll";
+const TRX: &str = "canonical.trx";
+const CANDIDATE_PRODUCTS: [&str; 3] = [
+    "StrataLint.Engineering.dll",
+    "StrataLint.TestEvidence.dll",
+    "StrataLint.Runtime.dll",
+];
+
+fn filter_value(value: &OsStr) -> Option<&str> {
+    value.to_str().filter(|value| !value.trim().is_empty())
+}
 
 fn select<'a>(project: &[u8], options: &'a [OsString]) -> Result<(&'static str, Option<&'a str>)> {
-    let filter = options
-        .get(2)
-        .and_then(|value| value.to_str())
-        .filter(|value| !value.trim().is_empty());
+    let filter = options.get(2).and_then(|value| filter_value(value));
     let assembly = project_test_assembly(
         project,
         options.len(),
@@ -17,6 +37,70 @@ fn select<'a>(project: &[u8], options: &'a [OsString]) -> Result<(&'static str, 
     )
     .ok_or("USAGE: trureturing-admission project-test PROJECT [--filter FILTER] (select a published canonical project)")?;
     Ok((assembly, filter))
+}
+
+fn installed_file(path: &Path) -> Result<()> {
+    if !fs::symlink_metadata(path).is_ok_and(|entry| entry.is_file()) {
+        return Err(format!("missing installed project-test file: {}", path.display()).into());
+    }
+    Ok(())
+}
+
+fn test_assembly_files(assembly: &Path) -> Result<()> {
+    installed_file(assembly)?;
+    installed_file(&assembly.with_extension("deps.json"))?;
+    installed_file(&assembly.with_extension("runtimeconfig.json"))
+}
+
+fn dotnet(consumer: &Path) -> Command {
+    // The outer CI unit's restore flags describe only the projects it prepared.
+    let mut command = Command::new("dotnet");
+    command
+        .current_dir(consumer)
+        .env_remove("CI_DOTNET_PREPARED")
+        .env_remove("CI_DOTNET_EVIDENCE_PREPARED");
+    command
+}
+
+fn vstest(
+    consumer: &Path,
+    assemblies: &[PathBuf],
+    results: &Path,
+    filter: Option<&str>,
+) -> Command {
+    let mut results_option = OsString::from("--ResultsDirectory:");
+    results_option.push(results);
+    let mut tests = dotnet(consumer);
+    tests.arg("vstest").args(assemblies);
+    if let Some(filter) = filter {
+        tests.arg(format!("--TestCaseFilter:{filter}"));
+    }
+    tests
+        .arg("--logger:console;verbosity=normal")
+        .arg(format!("--logger:trx;LogFileName={TRX}"))
+        .arg(results_option);
+    tests
+}
+
+fn verifier_command(
+    consumer: &Path,
+    verifier: &Path,
+    results: &Path,
+    required: &[PathBuf],
+) -> Result<Command> {
+    let mut command = dotnet(consumer);
+    command
+        .arg(verifier)
+        .args(["verify-trx", "--results-directory"])
+        .arg(results);
+    for assembly in required {
+        command.arg("--required-assembly").arg(
+            assembly
+                .file_stem()
+                .ok_or("installed test assembly has no filename stem")?,
+        );
+    }
+    Ok(command)
 }
 
 pub fn run(options: &[OsString]) -> Result<i32> {
@@ -46,23 +130,12 @@ pub fn run(options: &[OsString]) -> Result<i32> {
     let assembly = if prepared {
         consumer.join(input)
     } else {
-        install.join("project-tests/assemblies").join(filename)
+        install.join(ISSUED_ASSEMBLIES).join(filename)
     };
-    let owner = assembly
-        .file_stem()
-        .ok_or("installed test assembly has no filename stem")?;
-    let verifier = install.join("managed/StrataLint.TestEvidence.dll");
-    for path in [
-        assembly.clone(),
-        assembly.with_extension("deps.json"),
-        assembly.with_extension("runtimeconfig.json"),
-        verifier.clone(),
-        verifier.with_extension("runtimeconfig.json"),
-    ] {
-        if !fs::symlink_metadata(&path).is_ok_and(|entry| entry.is_file()) {
-            return Err(format!("missing installed project-test file: {}", path.display()).into());
-        }
-    }
+    let verifier = install.join(VERIFIER);
+    test_assembly_files(&assembly)?;
+    installed_file(&verifier)?;
+    installed_file(&verifier.with_extension("runtimeconfig.json"))?;
 
     let scratch;
     let results =
@@ -77,42 +150,181 @@ pub fn run(options: &[OsString]) -> Result<i32> {
             scratch = tempfile::tempdir()?;
             scratch.path().to_owned()
         };
-    let mut results_option = OsString::from("--ResultsDirectory:");
-    results_option.push(&results);
-
-    // Run VSTest and the verifier from the consumer. The outer CI unit's
-    // restore flags describe only the projects prepared by that unit.
-    let dotnet = || {
-        let mut command = Command::new("dotnet");
-        command
-            .current_dir(&consumer)
-            .env_remove("CI_DOTNET_PREPARED")
-            .env_remove("CI_DOTNET_EVIDENCE_PREPARED");
-        command
-    };
-    let mut tests = dotnet();
-    tests.arg("vstest").arg(&assembly);
-    if let Some(filter) = filter {
-        tests.arg(format!("--TestCaseFilter:{filter}"));
-    }
-    let status = tests
-        .args([
-            "--logger:console;verbosity=normal",
-            "--logger:trx;LogFileName=canonical.trx",
-        ])
-        .arg(results_option)
-        .status()?;
+    let assemblies = [assembly];
+    let status = vstest(&consumer, &assemblies, &results, filter).status()?;
     if !status.success() {
         return Ok(status.code().unwrap_or(2));
     }
-    let verified = dotnet()
-        .arg(verifier)
-        .args(["verify-trx", "--results-directory"])
-        .arg(results)
-        .arg("--required-assembly")
-        .arg(owner)
-        .status()?;
+    let verified = verifier_command(&consumer, &verifier, &results, &assemblies)?.status()?;
     Ok(verified.code().unwrap_or(2))
+}
+
+struct SolutionOptions<'a> {
+    results: &'a Path,
+    filter: Option<&'a str>,
+    products: Option<&'a Path>,
+}
+
+fn solution_options(options: &[OsString]) -> Result<SolutionOptions<'_>> {
+    let usage = "USAGE: trureturing-admission solution-project-tests --results-directory DIRECTORY [--filter FILTER] [--candidate-products DIRECTORY]";
+    let mut selected = SolutionOptions {
+        results: Path::new(""),
+        filter: None,
+        products: None,
+    };
+    let mut seen = 0;
+    for pair in options.chunks(2) {
+        let Some(value) = pair.get(1) else {
+            return Err(usage.into());
+        };
+        let path = !value.to_string_lossy().trim().is_empty();
+        let (flag, supplied) = match pair[0].to_str() {
+            Some("--results-directory") => {
+                selected.results = Path::new(value);
+                (1, path)
+            }
+            Some("--filter") => {
+                selected.filter = filter_value(value);
+                (2, selected.filter.is_some())
+            }
+            Some("--candidate-products") => {
+                selected.products = Some(Path::new(value));
+                (4, path)
+            }
+            _ => (0, false),
+        };
+        seen = add_check_option(seen, flag, supplied);
+    }
+    if !check_options_complete(seen, false) {
+        return Err(usage.into());
+    }
+    Ok(selected)
+}
+
+fn stage_assemblies(source: &Path, destination: &Path) -> Result<()> {
+    fs::create_dir(destination)?;
+    for entry in fs::read_dir(source)? {
+        let entry = entry?;
+        let name = entry.file_name();
+        let target = destination.join(&name);
+        let kind = entry.file_type()?;
+        if kind.is_dir() {
+            stage_assemblies(&entry.path(), &target)?;
+        } else if kind.is_file() {
+            fs::copy(entry.path(), target)?;
+        } else {
+            return Err(format!(
+                "invalid installed project-test file: {}",
+                entry.path().display()
+            )
+            .into());
+        }
+    }
+    Ok(())
+}
+
+pub fn run_solution(options: &[OsString]) -> Result<i32> {
+    let options = solution_options(options)?;
+    let consumer = env::current_dir()?;
+    let executable = env::current_exe()?;
+    let install = executable
+        .parent()
+        .ok_or("missing admission installation")?;
+    let issued = install.join(ISSUED_ASSEMBLIES);
+    let verifier = install.join(VERIFIER);
+    let names = [TEST_EVIDENCE_DLL, ENGINEERING_DLL];
+    for name in names {
+        test_assembly_files(&issued.join(name))?;
+    }
+    for name in ["testhost.dll", "xunit.runner.visualstudio.testadapter.dll"] {
+        installed_file(&issued.join(name))?;
+    }
+    installed_file(&verifier)?;
+    installed_file(&verifier.with_extension("runtimeconfig.json"))?;
+
+    let destination = consumer.join(options.results);
+    let scratch = tempfile::Builder::new()
+        .prefix(".admission-project-tests-")
+        .tempdir_in(&destination)?;
+    let results = scratch.path().join("results");
+    fs::create_dir(&results)?;
+    let assembly_dir = if let Some(products) = options.products {
+        let products = consumer.join(products);
+        for name in CANDIDATE_PRODUCTS {
+            let product = products.join(name);
+            if !fs::symlink_metadata(&product).is_ok_and(|entry| entry.is_file()) {
+                return Err(
+                    format!("missing candidate product file: {}", product.display()).into(),
+                );
+            }
+        }
+        let staged = scratch.path().join("assemblies");
+        stage_assemblies(&issued, &staged)?;
+        for name in CANDIDATE_PRODUCTS {
+            fs::copy(products.join(name), staged.join(name))?;
+        }
+        staged
+    } else {
+        issued
+    };
+    let assemblies = names.map(|name| assembly_dir.join(name));
+    let status = vstest(&consumer, &assemblies, &results, options.filter).status()?;
+    if status.success() {
+        for entry in fs::read_dir(&results)? {
+            let path = entry?.path();
+            if path.extension() == Some(OsStr::new("trx"))
+                && path.file_name() != Some(OsStr::new(TRX))
+            {
+                return Err(format!("unexpected project-test result: {}", path.display()).into());
+            }
+        }
+        let required = if options.filter.is_some() {
+            &[][..]
+        } else {
+            &assemblies[..]
+        };
+        let verified = verifier_command(&consumer, &verifier, &results, required)?.output()?;
+        let code = verified.status.code().unwrap_or(-1);
+        let accepted = solution_project_tests_accepted(
+            options.filter.is_some(),
+            code,
+            &verified.stdout,
+            &verified.stderr,
+        );
+        // A successful filtered contribution may have no matches. The host
+        // still verifies the whole directory and requires a combined result.
+        if code == 0 || !accepted {
+            io::stdout().write_all(&verified.stdout)?;
+            io::stderr().write_all(&verified.stderr)?;
+        }
+        if !accepted {
+            return Ok(verified.status.code().unwrap_or(2));
+        }
+    }
+    let trx = results.join(TRX);
+    if !status.success() && !trx.try_exists()? {
+        return Ok(status.code().unwrap_or(2));
+    }
+    installed_file(&trx)?;
+    let name = scratch
+        .path()
+        .file_name()
+        .and_then(OsStr::to_str)
+        .ok_or("missing work directory name")?;
+    let published = destination.join(format!("{}.trx", name.trim_start_matches('.')));
+    let temporary = tempfile::TempPath::try_from_path(trx)?;
+    if let Err(mut error) = temporary.persist_noclobber(&published) {
+        error.path.disable_cleanup(true);
+        let retained = scratch.keep().join("results").join(TRX);
+        return Err(format!(
+            "cannot publish {}: {}; kept {}",
+            published.display(),
+            error,
+            retained.display()
+        )
+        .into());
+    }
+    Ok(status.code().unwrap_or(2))
 }
 
 #[cfg(test)]
@@ -169,6 +381,43 @@ mod tests {
             ],
         ] {
             assert_eq!(selection(options), None, "{options:?}");
+        }
+    }
+
+    #[test]
+    fn solution_options_require_one_output_and_accept_a_filter_as_one_value() {
+        let compound = "(FullyQualifiedName=A | FullyQualifiedName~B) & Name!~Two Words";
+        let args = [
+            "--candidate-products",
+            "candidate products",
+            "--filter",
+            compound,
+            "--results-directory",
+            "combined results",
+        ]
+        .map(OsString::from);
+        let selected = solution_options(&args).unwrap();
+        assert_eq!(selected.results, Path::new("combined results"));
+        assert_eq!(selected.filter, Some(compound));
+        assert_eq!(selected.products, Some(Path::new("candidate products")));
+
+        for args in [
+            &[][..],
+            &["--filter", "Name~A"],
+            &["--results-directory"],
+            &["--results-directory", " "],
+            &["--results-directory", "result", "--filter", "\u{2003}"],
+            &[
+                "--results-directory",
+                "result",
+                "--results-directory",
+                "other",
+            ],
+            &["--results-directory", "result", "--built-assembly", "other"],
+            &["--results-directory", "result", "--candidate-products"],
+        ] {
+            let options: Vec<_> = args.iter().map(OsString::from).collect();
+            assert!(solution_options(&options).is_err(), "{args:?}");
         }
     }
 }

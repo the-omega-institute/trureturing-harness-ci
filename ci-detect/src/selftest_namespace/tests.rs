@@ -134,3 +134,146 @@ fn linked_owners_agree_on_exceptions_and_namespaces_before_source_findings() {
         ])
     );
 }
+
+fn external_registry() -> Value {
+    let mut product = project("src/Product.csproj", "Product", "Product");
+    product["role"] = json!("production");
+    product["owned_test_assembly"] = json!("Product.Tests");
+    let mut local = project("tests/Local.csproj", "Local.Tests", "Local");
+    local["role"] = json!("cross-cutting-test");
+    local["test_partition"] = json!("tests/local");
+    let mut manifest = registry(vec![product, local]);
+    manifest["external_owned_tests"] = json!([{
+        "path": "tests/External.csproj",
+        "assembly": "product.tests",
+        "test_partition": "tests/external",
+        "owner": {"path": "src/Product.csproj", "assembly": "PRODUCT"}
+    }]);
+    manifest
+}
+
+#[test]
+fn external_tests_bind_current_production_without_claiming_physical_sources() {
+    let manifest = external_registry();
+    let mut paths = BTreeSet::from(["src/Product.csproj".into(), "tests/Local.csproj".into()]);
+    let mut sources = BTreeMap::new();
+    let check =
+        |manifest: &Value, paths: &BTreeSet<String>, sources: &BTreeMap<String, Vec<String>>| {
+            inspect(&manifest.to_string(), paths, sources)
+        };
+    assert_eq!(check(&manifest, &paths, &sources), Ok(vec![]));
+    paths.insert("tests/External.csproj".into());
+    assert_eq!(
+        check(&manifest, &paths, &sources),
+        Err("unregistered engineering project: tests/External.csproj".into())
+    );
+    paths.remove("tests/External.csproj");
+    sources.insert("tests/External.cs".into(), vec!["Product.Tests".into()]);
+    assert_eq!(
+        check(&manifest, &paths, &sources),
+        Err("unregistered engineering source: tests/External.cs".into())
+    );
+    sources.clear();
+    assert_eq!(check(&manifest, &paths, &sources), Ok(vec![]));
+
+    let mut historical = manifest.clone();
+    let row = historical
+        .as_object_mut()
+        .unwrap()
+        .remove("external_owned_tests")
+        .unwrap();
+    let mut test = project("tests/External.csproj", "Product.Tests", "Product.Tests");
+    test["role"] = json!("owned-test");
+    test["owner"] = row[0]["owner"].clone();
+    test["test_partition"] = row[0]["test_partition"].clone();
+    test["include"] = json!(["tests/External.cs"]);
+    historical["projects"].as_array_mut().unwrap().push(test);
+    paths.insert("tests/External.csproj".into());
+    sources.insert("tests/External.cs".into(), vec!["Product.Tests".into()]);
+    assert_eq!(check(&historical, &paths, &sources), Ok(vec![]));
+}
+
+#[test]
+fn external_registration_refuses_missing_wrong_or_duplicate_identities_and_recovers() {
+    let manifest = external_registry();
+    let paths = BTreeSet::from(["src/Product.csproj".into(), "tests/Local.csproj".into()]);
+    let check = |input: &Value| inspect(&input.to_string(), &paths, &BTreeMap::new());
+    for (field, value) in [
+        ("path", json!("../External.csproj")),
+        ("path", json!("tests/Local.csproj")),
+        ("path", json!("tests/External.cs")),
+        ("assembly", json!("LOCAL.TESTS")),
+        ("assembly", json!("Unowned.Tests")),
+        ("test_partition", json!("tests/local")),
+        ("test_partition", json!(" ")),
+        (
+            "owner",
+            json!({"path":"missing.csproj","assembly":"Product"}),
+        ),
+        (
+            "owner",
+            json!({"path":"src/Product.csproj","assembly":"Other"}),
+        ),
+        (
+            "owner",
+            json!({"path":"tests/Local.csproj","assembly":"Local.Tests"}),
+        ),
+        ("owner", Value::Null),
+        ("owner", json!(["src/Product.csproj", "Product"])),
+        (
+            "owner",
+            json!({"path":"src/Product.csproj","assembly":"Product","extra":true}),
+        ),
+        ("extra", json!(true)),
+    ] {
+        let mut changed = manifest.clone();
+        changed["external_owned_tests"][0][field] = value;
+        assert!(check(&changed).is_err(), "{changed}");
+        assert_eq!(check(&manifest), Ok(vec![]));
+    }
+    for field in ["path", "assembly", "test_partition", "owner"] {
+        let mut changed = manifest.clone();
+        changed["external_owned_tests"][0]
+            .as_object_mut()
+            .unwrap()
+            .remove(field);
+        assert!(check(&changed).is_err(), "{changed}");
+    }
+    for value in [
+        Value::Null,
+        json!([null]),
+        json!([["a.csproj", "A", "tests", {}]]),
+        json!({}),
+    ] {
+        let mut changed = manifest.clone();
+        changed["external_owned_tests"] = value;
+        assert!(check(&changed).is_err(), "{changed}");
+    }
+    let mut duplicate = manifest.clone();
+    duplicate["external_owned_tests"]
+        .as_array_mut()
+        .unwrap()
+        .push(manifest["external_owned_tests"][0].clone());
+    assert!(check(&duplicate).is_err());
+    let mut historical_only = manifest.clone();
+    let product = historical_only["projects"]
+        .as_array_mut()
+        .unwrap()
+        .remove(0);
+    historical_only["historical_projects"] = json!([product]);
+    assert!(
+        check(&historical_only)
+            .unwrap_err()
+            .contains("invalid production owner")
+    );
+    assert_eq!(check(&manifest), Ok(vec![]));
+    let duplicate_key = manifest.to_string().replace(
+        "\"external_owned_tests\":",
+        "\"external_owned_tests\":[],\"external_owned_tests\":",
+    );
+    assert!(
+        inspect(&duplicate_key, &paths, &BTreeMap::new())
+            .unwrap_err()
+            .contains("duplicate field")
+    );
+}
