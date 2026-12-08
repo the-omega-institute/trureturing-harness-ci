@@ -2,20 +2,46 @@ use super::{Result, admission::Observation, conform::Candidate, facts};
 use std::{env, path::Path, process::Command};
 
 pub(super) const DECLARATION: &str = "Meta/headroom-input.json";
-pub(super) const COUNTS: &str = "Meta/headroom-input.json.gz";
+const HISTORICAL_COUNTS: &str = "Meta/headroom-input.json.gz";
+const COUNTS: &str = "Meta/headroom-input.rows.json";
 const PROFILE: &str = "Meta/tool-source-headroom/mise.toml";
 pub(super) const READER: &str = "trureturing-tool-headroom";
 
-pub(super) fn observe(candidate: &Candidate<'_>) -> Result<Observation> {
-    let registered = [DECLARATION, COUNTS].iter().all(|path| {
+pub(super) fn observe(candidate: &Candidate<'_>) -> Result<(Option<&'static str>, Observation)> {
+    let registered = |path| {
         candidate.registered_judge_data(path).is_some_and(|entry| {
             entry.row.runtime_disposition == "committed-source"
                 && entry.link.is_none()
                 && entry.verifies(READER)
         })
-    });
-    if !registered || !candidate.tracked_judge_program(PROFILE) {
-        return Ok(Observation::Absent);
+    };
+    if !registered(DECLARATION) || !candidate.tracked_judge_program(PROFILE) {
+        return Ok((None, Observation::Absent));
+    }
+    let declaration: serde_json::Value = match serde_json::from_str(&facts::read_text(DECLARATION)?)
+    {
+        Ok(value) => value,
+        Err(error) => {
+            return Ok((
+                None,
+                Observation::Rejected(format!("{DECLARATION}: {error}")),
+            ));
+        }
+    };
+    let counts = match declaration.get("path").and_then(|path| path.as_str()) {
+        Some(COUNTS) => COUNTS,
+        Some(HISTORICAL_COUNTS) => HISTORICAL_COUNTS,
+        _ => {
+            return Ok((
+                None,
+                Observation::Rejected(
+                    "capacity declaration must select a registered census".into(),
+                ),
+            ));
+        }
+    };
+    if !registered(counts) {
+        return Ok((None, Observation::Absent));
     }
     let profile: toml::Table = toml::from_str(&facts::read_text(PROFILE)?)
         .map_err(|error| format!("{PROFILE}: {error}"))?;
@@ -26,12 +52,13 @@ pub(super) fn observe(candidate: &Candidate<'_>) -> Result<Observation> {
         .and_then(toml::Value::as_str)
         .is_some_and(|version| !version.is_empty())
     {
-        return Ok(Observation::Absent);
+        return Ok((None, Observation::Absent));
     }
-    verify_revision(&env::current_dir().map_err(|error| error.to_string())?)
+    let root = env::current_dir().map_err(|error| error.to_string())?;
+    Ok((Some(counts), verify_revision(&root, counts)?))
 }
 
-fn verify_revision(repository: &Path) -> Result<Observation> {
+fn verify_revision(repository: &Path, counts: &str) -> Result<Observation> {
     let clean = Command::new("git")
         .current_dir(repository)
         .args([
@@ -41,7 +68,7 @@ fn verify_revision(repository: &Path) -> Result<Observation> {
             "HEAD",
             "--",
             DECLARATION,
-            COUNTS,
+            counts,
             PROFILE,
             "Meta/tools-release.json",
         ])
@@ -93,11 +120,18 @@ mod tests {
 
     #[test]
     fn only_verified_capacity_material_has_the_reader_role() {
-        for path in [DECLARATION, COUNTS, "Meta/unrelated.json"] {
+        for path in [
+            DECLARATION,
+            COUNTS,
+            HISTORICAL_COUNTS,
+            "Meta/unrelated.json",
+        ] {
             for name in [READER, "reader"] {
-                for observed in [false, true] {
-                    let result = crate::policy::filemap_headroom_roles(observed, path, name);
-                    let wanted = observed && matches!(path, DECLARATION | COUNTS) && name == READER;
+                for verified_census in ["", COUNTS, HISTORICAL_COUNTS, "Meta/unrelated.json"] {
+                    let result = crate::policy::filemap_headroom_roles(verified_census, path, name);
+                    let wanted = matches!(verified_census, COUNTS | HISTORICAL_COUNTS)
+                        && (path == DECLARATION || path == verified_census)
+                        && name == READER;
                     assert_eq!(result.consumer, wanted);
                     assert_eq!(result.data_verifier, wanted);
                 }
@@ -169,17 +203,17 @@ mod tests {
         fs::remove_dir_all(root.join("tools")).unwrap();
         commit("Use only the committed capacity data");
         assert!(matches!(
-            verify_revision(root).unwrap(),
+            verify_revision(root, COUNTS).unwrap(),
             Observation::Verified
         ));
         fs::write(root.join(COUNTS), "corrupt").unwrap();
         assert!(matches!(
-            verify_revision(root).unwrap(),
+            verify_revision(root, COUNTS).unwrap(),
             Observation::Rejected(_)
         ));
         commit("Commit data with the wrong digest");
         assert!(matches!(
-            verify_revision(root).unwrap(),
+            verify_revision(root, COUNTS).unwrap(),
             Observation::Rejected(_)
         ));
     }
