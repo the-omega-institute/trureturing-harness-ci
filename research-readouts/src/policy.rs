@@ -5,6 +5,31 @@ use verus_builtin_macros::verus;
 use vstd::prelude::*;
 
 verus! {
+/// Return the first marked source line at or after the requested offset.
+pub fn first_marked_line(marked: &Vec<bool>, start: usize) -> (found: Option<usize>)
+    requires start <= marked.len(),
+    ensures
+        match found {
+            Some(i) => start <= i < marked.len() && marked@[i as int]
+                && forall|k: int| start <= k < i ==> !marked@[k],
+            None => forall|k: int| start <= k < marked.len() ==> !marked@[k],
+        },
+{
+    let mut i = start;
+    while i < marked.len()
+        invariant
+            start <= i <= marked.len(),
+            forall|k: int| start <= k < i ==> !marked@[k],
+        decreases marked.len() - i,
+    {
+        if marked[i] {
+            return Some(i);
+        }
+        i += 1;
+    }
+    None
+}
+
 /// v1 five-mode exponent. A missing observation stays outside the measured modes.
 pub fn mode(x: Option<bool>, y: bool, z: bool) -> (result: Option<u8>)
     ensures result == match x {

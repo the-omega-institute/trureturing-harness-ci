@@ -41,6 +41,10 @@ jobs:
           cargo fmt --check
           cargo test --locked
           cargo build --release --locked
+      - name: Compare source review sections with the released Tools reader
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: python3 -I -B research-readouts/tests/section_context.py research-readouts/target/release/trureturing-research-readouts
       - name: Verify the production research classification and settlement functions
         if: matrix.platform != 'linux-aarch64'
         run: |
