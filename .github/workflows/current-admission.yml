@@ -79,6 +79,7 @@ jobs:
           done
       - uses: jdx/mise-action@3277a0f272901982804abc53abd93520db809be4
         with:
+          working_directory: ${{ runner.temp }}
           env: false
           install: false
           cache: false
