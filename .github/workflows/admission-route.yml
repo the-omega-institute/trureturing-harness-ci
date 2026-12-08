@@ -1,0 +1,119 @@
+name: Admission manifest route
+on:
+  pull_request:
+    paths:
+      - 'ci-detect/Cargo.*'
+      - 'ci-detect/rust-toolchain.toml'
+      - 'ci-detect/src/lib.rs'
+      - 'ci-detect/src/bin/trureturing-admission.rs'
+      - 'ci-detect/src/route.rs'
+      - 'ci-detect/src/route/**'
+      - 'ci-detect/src/selftest_namespace/glob.rs'
+      - 'ci-detect/tests/route/**'
+      - 'ci-detect/package_route.py'
+      - 'ci-detect/qualify_route.sh'
+      - '.chrono-harness/licenses/trureturing-Apache-2.0.txt'
+      - '.config/mise/conf.d/chrono-harness.toml'
+      - '.github/workflows/admission-route.yml'
+  push:
+    branches: [dev]
+    paths:
+      - 'ci-detect/Cargo.*'
+      - 'ci-detect/rust-toolchain.toml'
+      - 'ci-detect/src/lib.rs'
+      - 'ci-detect/src/bin/trureturing-admission.rs'
+      - 'ci-detect/src/route.rs'
+      - 'ci-detect/src/route/**'
+      - 'ci-detect/src/selftest_namespace/glob.rs'
+      - 'ci-detect/tests/route/**'
+      - 'ci-detect/package_route.py'
+      - 'ci-detect/qualify_route.sh'
+      - '.chrono-harness/licenses/trureturing-Apache-2.0.txt'
+      - '.config/mise/conf.d/chrono-harness.toml'
+      - '.github/workflows/admission-route.yml'
+  workflow_dispatch:
+permissions:
+  contents: read
+defaults:
+  run:
+    shell: bash
+jobs:
+  proof:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+        with:
+          persist-credentials: false
+      - uses: jdx/mise-action@3277a0f272901982804abc53abd93520db809be4
+        with:
+          working_directory: ${{ runner.temp }}
+          env: false
+          install: false
+          cache: false
+          version: 2026.11.12
+      - name: Verify the production route decisions
+        run: |
+          rustup toolchain install 1.95.0 --profile minimal
+          mise trust
+          mise install http:verus
+          mise exec http:verus -- verus --crate-type=lib --no-cheating --no-external-by-default \
+            ci-detect/src/route/decision.rs -o "$RUNNER_TEMP/manifest-route-policy.rlib"
+      - name: Bind SL-003 to the pinned original enforcement source
+        run: |
+          source="https://raw.githubusercontent.com/the-omega-institute/trureturing-tools/2135d2cca4cccfeaee8f9901f84974b74722714e/tools/StrataLint.Engine/Rules/RepositoryRules.Structure.cs"
+          curl --fail --silent --show-error --location "$source" --output "$RUNNER_TEMP/RouteStructure.cs"
+          printf '%s  %s\n' 4c74003357ae6f60eacfbf40fa8904373a4dfa5ea3629d045d9b9ac06d787ce2 "$RUNNER_TEMP/RouteStructure.cs" | sha256sum --check
+          historical=$(sed -n 's/^    internal const int DirectoryFileLimit = \([0-9][0-9]*\);$/\1/p' "$RUNNER_TEMP/RouteStructure.cs")
+          production=$(sed -n 's/^pub const DIRECTORY_FILE_LIMIT: usize = \([0-9][0-9]*\);$/\1/p' ci-detect/src/route/decision.rs)
+          test -n "$historical"
+          test "$historical" = "$production"
+  package:
+    needs: proof
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - { runner: ubuntu-24.04, platform: linux-x86_64, machine: x86_64 }
+          - { runner: ubuntu-24.04-arm, platform: linux-aarch64, machine: aarch64 }
+          - { runner: macos-15, platform: macos-aarch64, machine: arm64 }
+    runs-on: ${{ matrix.runner }}
+    timeout-minutes: 20
+    env:
+      PLATFORM: ${{ matrix.platform }}
+      MACHINE: ${{ matrix.machine }}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+        with:
+          persist-credentials: false
+      - name: Test and build the locked native Admission
+        working-directory: ci-detect
+        env:
+          CARGO_TARGET_DIR: ${{ runner.temp }}/route-target
+        run: |
+          test "$(uname -m)" = "$MACHINE"
+          cargo fmt --check
+          cargo test --locked --lib --bin trureturing-admission
+          cargo build --locked --release --bin trureturing-admission
+      - name: Package and exercise the installed route
+        env:
+          CARGO_TARGET_DIR: ${{ runner.temp }}/route-target
+        run: |
+          source=$(git rev-parse HEAD)
+          test "$source" = "$GITHUB_SHA"
+          tree=$(git rev-parse 'HEAD^{tree}')
+          output="$RUNNER_TEMP/route-assets"
+          stem="trureturing-admission-route-$PLATFORM"
+          python3 -I -B ci-detect/package_route.py "$CARGO_TARGET_DIR/release/trureturing-admission" \
+            .chrono-harness/licenses/trureturing-Apache-2.0.txt "$output" "$PLATFORM" "$source" "$tree"
+          mkdir "$RUNNER_TEMP/installed"
+          tar -xzf "$output/$stem.tar.gz" -C "$RUNNER_TEMP/installed"
+          sh ci-detect/qualify_route.sh "$RUNNER_TEMP/installed/trureturing-admission" \
+            "$PWD/ci-detect/tests/route" "$RUNNER_TEMP/route-consumer"
+          cat "$output/$stem.json"
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9
+        with:
+          name: trureturing-admission-route-${{ matrix.platform }}
+          path: ${{ runner.temp }}/route-assets/
+          if-no-files-found: error
+          retention-days: 5

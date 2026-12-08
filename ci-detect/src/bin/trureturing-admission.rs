@@ -61,6 +61,9 @@ fn main() {
         std::process::exit(code);
     }
     if let Some((command, options)) = arguments.split_first() {
+        if command == "route" {
+            std::process::exit(trureturing_ci_detect::route::run(options));
+        }
         let result = match command.to_str() {
             Some("project-test") => Some(trureturing_ci_detect::project_test::run(options)),
             Some("solution-project-tests") => {
