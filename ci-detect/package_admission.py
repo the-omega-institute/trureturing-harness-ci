@@ -3,6 +3,7 @@ import argparse
 import gzip
 import hashlib
 import io
+from itertools import chain
 import json
 import subprocess
 import tarfile
@@ -25,7 +26,7 @@ def selftest_materials(command, checkouts):
             yield prefix + name, contents
 
 
-def package(command, managed, source, runtime, output, selftest_checkouts=()):
+def package(command, managed, source, runtime, output, check_fast, selftest_checkouts=()):
     files = {"trureturing-admission": command}
     for path in sorted(managed.rglob("*")):
         if not path.is_file():
@@ -49,6 +50,25 @@ def package(command, managed, source, runtime, output, selftest_checkouts=()):
                     "tools/tests/BannedApiCompileFailProof/BannedApiViolations.cs",
                     "tools/tests/BannedApiCompileFailProof/packages.lock.json"):
         files["compile-proof/" + logical] = source / logical
+    prefix = "CHECK_FAST_FILTER :="
+    selection, = [line.removeprefix(prefix).strip() for line in (source / "tools/Makefile").read_text().splitlines()
+                  if line.startswith(prefix)]
+    if not selection:
+        raise ValueError("empty fast test selection")
+    io_policy = "tools/TestSupport/StrataLint.TestSupport/TemporaryFileSystem.cs"
+    files["check-fast/" + io_policy] = source / io_policy
+    owners = ("StrataLint.Tests", "StrataLint.ArchitectureTests", "StrataLint.WorkflowScript.Tests")
+    metadata = {a + ext for a in owners for ext in (".deps.json", ".runtimeconfig.json")}
+    required = metadata | {a + ".dll" for a in owners} | {"testhost.dll", "xunit.runner.visualstudio.testadapter.dll"}
+    for name in required:
+        if not (check_fast / name).is_file():
+            raise ValueError(f"missing fast test dependency: {name}")
+    for path in sorted(check_fast.iterdir()):
+        if path.suffix != ".dll" and path.name not in metadata:
+            continue
+        shared = files.get("managed/" + path.name)
+        if shared is None or shared.read_bytes() != path.read_bytes():
+            files["check-fast/bin/" + path.name] = path
     materials = {}
     for catalog in ("rule-build-materials.json", "historical-delta-sources.json"):
         materials.update(json.loads(Path(__file__).with_name(catalog).read_bytes()))
@@ -68,7 +88,8 @@ def package(command, managed, source, runtime, output, selftest_checkouts=()):
                 member.mode = 0o755 if name in ("trureturing-admission", "managed/tools-release-members") else 0o644
                 with path.open("rb") as contents:
                     archive.addfile(member, contents)
-            for name, data in selftest_materials(command.resolve(), selftest_checkouts):
+            for name, data in chain([("check-fast/filter", selection.encode())],
+                                    selftest_materials(command.resolve(), selftest_checkouts)):
                 member = tarfile.TarInfo(name)
                 member.size = len(data)
                 member.mode = 0o644
@@ -82,6 +103,7 @@ if __name__ == "__main__":
     parser.add_argument("source", type=Path)
     parser.add_argument("runtime", choices=("linux-x64", "linux-arm64", "osx-arm64"))
     parser.add_argument("output", type=Path)
+    parser.add_argument("--check-fast", type=Path, required=True)
     parser.add_argument("--selftest-source", type=Path, action="append", default=[])
     args = parser.parse_args()
-    package(args.command, args.managed, args.source, args.runtime, args.output, args.selftest_source)
+    package(args.command, args.managed, args.source, args.runtime, args.output, args.check_fast, args.selftest_source)
