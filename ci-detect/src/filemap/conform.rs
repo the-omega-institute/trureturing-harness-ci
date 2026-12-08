@@ -716,7 +716,9 @@ pub(super) fn inspect(
             "lean-inspector",
         ) && entry.verifies("lean-inspector")
     }) && lean_report::reg_inspector_selected(&candidate, worktree)?;
+    let (counts, headroom) = super::headroom::observe(&candidate)?;
     let registry_inputs = super::actors::RegistryInputs {
+        headroom: counts.filter(|_| matches!(headroom, admission::Observation::Verified)),
         reg_inspector,
         readers: super::admission_readers::selected(&candidate, worktree)?,
         gate_authority: matches!(gate_authority, admission::Observation::Verified),
@@ -731,6 +733,18 @@ pub(super) fn inspect(
     };
 
     let mut findings = Vec::new();
+    if let admission::Observation::Rejected(reason) = headroom {
+        for path in std::iter::once(super::headroom::DECLARATION).chain(counts) {
+            if scope.includes(path) {
+                add(
+                    &mut findings,
+                    "FILEMAP-HEADROOM-INPUT",
+                    path,
+                    reason.clone(),
+                );
+            }
+        }
+    }
     if let admission::Observation::Rejected(reason) = gate_authority
         && scope.includes(gate_authority::CATALOG)
     {

@@ -9,6 +9,7 @@ mod deposit;
 mod entry;
 mod facts;
 mod gate_authority;
+mod headroom;
 mod inspector_interface;
 mod lean_report;
 mod paths;
