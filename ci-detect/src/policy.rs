@@ -66,6 +66,25 @@ pub fn project_test_assembly(project: &[u8], count: usize, option: &[u8], has_fi
     }
 }
 
+/// The native producer supplies a built test assembly and retains ownership of its path.
+pub fn prepared_project_path(filename: &[u8]) -> (project: Option<&'static str>)
+    ensures project == if filename@ == TEST_EVIDENCE_DLL.spec_bytes() {
+        Some(TEST_EVIDENCE_PROJECT)
+    } else if filename@ == ENGINEERING_DLL.spec_bytes() {
+        Some(ENGINEERING_PROJECT)
+    } else {
+        None
+    },
+{
+    if selftest_bytes_equal(filename, TEST_EVIDENCE_DLL.as_bytes()) {
+        Some(TEST_EVIDENCE_PROJECT)
+    } else if selftest_bytes_equal(filename, ENGINEERING_DLL.as_bytes()) {
+        Some(ENGINEERING_PROJECT)
+    } else {
+        None
+    }
+}
+
 pub fn selftest_probe_matches(gid: &[u8], path: &[u8], expected_gid: &[u8], expected_path: &[u8]) -> (matches: bool)
     ensures matches == (gid@ == expected_gid@ && path@ == expected_path@),
 {

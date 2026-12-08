@@ -226,7 +226,7 @@ jobs:
       - name: Qualify the installed documented test projects
         run: |
           python3 -I -B ci-detect/tests/installed_project_test.py \
-            "$RUNNER_TEMP/trureturing-admission-${{ matrix.platform }}.tar.gz"
+            "$RUNNER_TEMP/trureturing-admission-${{ matrix.platform }}.tar.gz" "$RUNNER_TEMP/project-tests" pinned-tools-source
       - name: Compare both installed negative compilation proofs with the original commands
         run: |
           python3 -I -B ci-detect/tests/installed_compile_proof.py "$RUNNER_TEMP/installed/trureturing-admission" \
