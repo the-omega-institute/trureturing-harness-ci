@@ -1,0 +1,54 @@
+{
+  "archives": {
+    "226": {
+      "revision": "a8ae5a8cdd44d337585b0df1b9cb5a1ac9107413",
+      "source": "0a658f91eff9817229c49edb17493205a8c4a109",
+      "archive_sha256": "2e335c53dbbbaeb4a7f8055fdc275728c483de1a9536cf9b5144513ea5fc5f56"
+    },
+    "229": {
+      "revision": "85857ce8e90e3141aac4f78b7af74303c9209a1c",
+      "source": "ae0a5e284599a346f13c5322746dcb4fe832145b",
+      "archive_sha256": "fd04f27200754820838f1ac1fb01e7e7129749ad44699621a5535d385ad9a607"
+    }
+  },
+  "cases": {
+    "StrataLint.TestEvidence.Tests": {
+      "exit": 0,
+      "rows": 45,
+      "rows_sha256": "823c4c8b6a528df0fee1e8a01dfd7e0a5c90fe989733153b5bf3574fa123a129",
+      "evidence": [
+        "TEST_ASSEMBLY_EVIDENCE_ACCEPTED assembly=StrataLint.TestEvidence.Tests evidence=trx executed=8"
+      ]
+    },
+    "StrataLint.Engineering.Tests": {
+      "exit": 0,
+      "rows": 13,
+      "rows_sha256": "3e6630e82bda6c283477a103195cc8c9ee0c0b55d92945181c69dffefe760613",
+      "evidence": [
+        "TEST_ASSEMBLY_EVIDENCE_ACCEPTED assembly=StrataLint.Engineering.Tests evidence=trx executed=5"
+      ]
+    },
+    "filtered": {
+      "exit": 0,
+      "rows": 1,
+      "rows_sha256": "a8400bf2adc6d1302cd89e909817a926cf3d3d1aa696ee71a6b8dd474cf40b1d",
+      "evidence": [
+        "TEST_ASSEMBLY_EVIDENCE_ACCEPTED assembly=StrataLint.TestEvidence.Tests evidence=trx executed=1"
+      ]
+    },
+    "no-match": {
+      "exit": 2,
+      "rows": 0,
+      "rows_sha256": "4f53cda18c2baa0c0354bb5f9a3ecbe5ed12ab4d8e11ba873c2f11161202b945",
+      "evidence": [
+        "TEST_EVIDENCE_FAILED dotnet test executed zero tests"
+      ]
+    },
+    "missing": {
+      "exit": 2,
+      "rows": 0,
+      "rows_sha256": "4f53cda18c2baa0c0354bb5f9a3ecbe5ed12ab4d8e11ba873c2f11161202b945",
+      "evidence": []
+    }
+  }
+}

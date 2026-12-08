@@ -10,6 +10,9 @@ import tarfile
 from pathlib import Path
 
 
+PROJECT_TEST_OWNERS = ("StrataLint.TestEvidence.Tests", "StrataLint.Engineering.Tests")
+
+
 def selftest_materials(command, checkouts):
     for checkout in checkouts:
         inventory = subprocess.check_output([command, "selftest-source-inventory", checkout])
@@ -26,7 +29,7 @@ def selftest_materials(command, checkouts):
             yield prefix + name, contents
 
 
-def package(command, managed, source, runtime, output, check_fast, selftest_checkouts=()):
+def package(command, managed, source, runtime, output, check_fast, project_tests, selftest_checkouts=()):
     files = {"trureturing-admission": command}
     for path in sorted(managed.rglob("*")):
         if not path.is_file():
@@ -36,7 +39,8 @@ def package(command, managed, source, runtime, output, check_fast, selftest_chec
             continue
         files["managed/" + relative.as_posix()] = path
     for name in ("tools-release-members", "StrataLint.dll", "StrataLint.deps.json", "StrataLint.runtimeconfig.json",
-                 "StrataLint.Engine.dll", "StrataLint.Scribe.dll", "Microsoft.CodeAnalysis.CSharp.dll"):
+                 "StrataLint.Engine.dll", "StrataLint.Scribe.dll", "Microsoft.CodeAnalysis.CSharp.dll",
+                 "StrataLint.TestEvidence.dll", "StrataLint.TestEvidence.runtimeconfig.json"):
         if "managed/" + name not in files:
             raise ValueError(f"missing published admission dependency: {name}")
     for logical in ("tools/StrataLint.Engine/RepositoryIo/RegisteredCheckMaterials.cs",
@@ -69,6 +73,21 @@ def package(command, managed, source, runtime, output, check_fast, selftest_chec
         shared = files.get("managed/" + path.name)
         if shared is None or shared.read_bytes() != path.read_bytes():
             files["check-fast/assemblies/" + path.name] = path
+    project_metadata = {owner + ext for owner in PROJECT_TEST_OWNERS for ext in (".deps.json", ".runtimeconfig.json")}
+    project_required = project_metadata | {owner + ".dll" for owner in PROJECT_TEST_OWNERS} | {
+        "testhost.dll", "xunit.runner.visualstudio.testadapter.dll",
+    }
+    for name in sorted(project_required):
+        if not (project_tests / name).is_file():
+            raise ValueError(f"missing published project-test dependency: {name}")
+    for path in sorted(project_tests.rglob("*")):
+        if not path.is_file():
+            continue
+        relative = path.relative_to(project_tests)
+        if relative.parts[0] == "runtimes" and relative.parts[1] != runtime:
+            continue
+        if path.suffix == ".dll" or relative.as_posix() in project_metadata:
+            files["project-tests/assemblies/" + relative.as_posix()] = path
     materials = {}
     for catalog in ("rule-build-materials.json", "historical-delta-sources.json"):
         materials.update(json.loads(Path(__file__).with_name(catalog).read_bytes()))
@@ -104,6 +123,8 @@ if __name__ == "__main__":
     parser.add_argument("runtime", choices=("linux-x64", "linux-arm64", "osx-arm64"))
     parser.add_argument("output", type=Path)
     parser.add_argument("--check-fast", type=Path, required=True)
+    parser.add_argument("--project-tests", type=Path, required=True)
     parser.add_argument("--selftest-source", type=Path, action="append", default=[])
     args = parser.parse_args()
-    package(args.command, args.managed, args.source, args.runtime, args.output, args.check_fast, args.selftest_source)
+    package(args.command, args.managed, args.source, args.runtime, args.output,
+            args.check_fast, args.project_tests, args.selftest_source)

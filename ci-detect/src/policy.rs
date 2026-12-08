@@ -3,6 +3,8 @@
 use verus_builtin_macros::verus;
 #[cfg(verus_keep_ghost)]
 use vstd::prelude::*;
+#[cfg(verus_keep_ghost)]
+use vstd::string::StringSliceAdditionalSpecFns;
 
 verus! {
 
@@ -28,6 +30,40 @@ pub fn selftest_bytes_equal(left: &[u8], right: &[u8]) -> (equal: bool)
     }
     assert(left@ =~= right@);
     true
+}
+
+pub const TEST_EVIDENCE_PROJECT: &'static str =
+    "tools/tests/StrataLint.TestEvidence.Tests/StrataLint.TestEvidence.Tests.csproj";
+pub const ENGINEERING_PROJECT: &'static str =
+    "tools/tests/StrataLint.Engineering.Tests/StrataLint.Engineering.Tests.csproj";
+pub const TEST_EVIDENCE_DLL: &'static str = "StrataLint.TestEvidence.Tests.dll";
+pub const ENGINEERING_DLL: &'static str = "StrataLint.Engineering.Tests.dll";
+
+pub fn project_test_assembly(project: &[u8], count: usize, option: &[u8], has_filter: bool)
+    -> (assembly: Option<&'static str>)
+    ensures
+        assembly == if count == 1 || (count == 3 && option@ == "--filter".spec_bytes() && has_filter) {
+            if project@ == TEST_EVIDENCE_PROJECT.spec_bytes() {
+                Some(TEST_EVIDENCE_DLL)
+            } else if project@ == ENGINEERING_PROJECT.spec_bytes() {
+                Some(ENGINEERING_DLL)
+            } else {
+                None
+            }
+        } else {
+            None
+        },
+{
+    if count != 1 && !(count == 3 && selftest_bytes_equal(option, "--filter".as_bytes()) && has_filter) {
+        return None;
+    }
+    if selftest_bytes_equal(project, TEST_EVIDENCE_PROJECT.as_bytes()) {
+        Some(TEST_EVIDENCE_DLL)
+    } else if selftest_bytes_equal(project, ENGINEERING_PROJECT.as_bytes()) {
+        Some(ENGINEERING_DLL)
+    } else {
+        None
+    }
 }
 
 pub fn selftest_probe_matches(gid: &[u8], path: &[u8], expected_gid: &[u8], expected_path: &[u8]) -> (matches: bool)

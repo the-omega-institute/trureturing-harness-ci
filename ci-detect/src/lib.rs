@@ -2,6 +2,7 @@ pub mod check_fast;
 pub mod compile_proof;
 pub mod historical_delta;
 pub mod policy;
+pub mod project_test;
 pub mod report_sources;
 pub mod rule_build_inputs;
 pub mod selftest;
