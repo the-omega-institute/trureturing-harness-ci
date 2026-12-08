@@ -4,6 +4,7 @@ pub mod historical_delta;
 pub mod policy;
 pub mod project_test;
 pub mod report_sources;
+pub mod route;
 pub mod rule_build_inputs;
 pub mod selftest;
 pub mod selftest_governance;

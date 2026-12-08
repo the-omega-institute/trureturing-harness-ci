@@ -1,0 +1,15 @@
+schema_version = 6
+files = [
+  { pattern = "D5/**/*.lean", kind = "truth", admission_plane = "content", produced_by = "none", consumed_by = ["lake"], verified_by = ["Admission"], artifact_id = "none", runtime_disposition = "committed-source" },
+]
+
+[residence_policy]
+case_id = "RESIDENCE-EPOCH"
+desired = "data-must-live-outside-tools"
+known_violation_count = 0
+status = "closed"
+
+[evidence.artifact_kinds.json]
+profile = "structured-json"
+selectors = ["result"]
+path_selectors = ["experiments", "formal", "kernels", "special"]

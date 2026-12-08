@@ -1,0 +1,10 @@
+domains:
+  Carrier:
+    stratum: S0
+    definition: Carrier structures.
+  ArithmeticFunctions:
+    stratum: S0
+    definition: Arithmetic functions.
+  Arith:
+    stratum: S3
+    definition: Arithmetic.
