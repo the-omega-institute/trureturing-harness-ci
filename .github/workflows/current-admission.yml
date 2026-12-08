@@ -78,7 +78,6 @@ jobs:
               "-p:OutDir=$RUNNER_TEMP/fast-tests/" -nr:false
           done
       - uses: jdx/mise-action@3277a0f272901982804abc53abd93520db809be4
-        if: matrix.platform != 'linux-aarch64'
         with:
           env: false
           install: false
@@ -212,7 +211,7 @@ jobs:
       - name: Compare the installed fast structure checks with the original test assemblies
         run: |
           python3 -I -B ci-detect/tests/installed_check_fast.py "$RUNNER_TEMP/installed/trureturing-admission" \
-            pinned-tools-source "$RUNNER_TEMP/fast-tests"
+            pinned-tools-source "$RUNNER_TEMP/fast-tests" "$RUNNER_TEMP/trureturing-admission-${{ matrix.platform }}.tar.gz"
       - name: Compare both installed negative compilation proofs with the original commands
         run: |
           python3 -I -B ci-detect/tests/installed_compile_proof.py "$RUNNER_TEMP/installed/trureturing-admission" \

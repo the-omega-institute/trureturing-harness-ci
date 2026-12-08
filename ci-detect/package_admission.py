@@ -68,7 +68,7 @@ def package(command, managed, source, runtime, output, check_fast, selftest_chec
             continue
         shared = files.get("managed/" + path.name)
         if shared is None or shared.read_bytes() != path.read_bytes():
-            files["check-fast/bin/" + path.name] = path
+            files["check-fast/assemblies/" + path.name] = path
     materials = {}
     for catalog in ("rule-build-materials.json", "historical-delta-sources.json"):
         materials.update(json.loads(Path(__file__).with_name(catalog).read_bytes()))

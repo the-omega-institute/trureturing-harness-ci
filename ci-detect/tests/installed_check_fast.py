@@ -1,6 +1,7 @@
 """Compare the published structural checks to the three original VSTest assemblies."""
 from pathlib import Path
 import collections
+import hashlib
 import os
 import shutil
 import subprocess
@@ -30,7 +31,7 @@ def results(directory):
     return sorted(cases)
 
 
-def qualify(driver, source, binaries, work):
+def qualify(driver, source, binaries, archive, work):
     reference = work / "reference"
     reference.mkdir()
     makefile = (source / "tools/Makefile").read_text()
@@ -63,6 +64,20 @@ def qualify(driver, source, binaries, work):
         command, cases = run(name)
         assert command.returncode == 0 and cases == expected, (command.stdout, command.stderr, cases)
         assert b"TEST_EVIDENCE_ACCEPTED evidence=trx executed=26" in command.stdout
+    # The HTTP backend discovers executable directories from the real archive layout.
+    workspace = work / "mise"
+    workspace.mkdir()
+    (workspace / "mise.toml").write_text(
+        '[tools."http:trureturing-admission"]\nversion = "0.0.1"\n'
+        f'url = "{archive.as_uri()}"\nchecksum = "sha256:{hashlib.sha256(archive.read_bytes()).hexdigest()}"\n')
+    env = os.environ | {key: str(work / key) for key in ("MISE_DATA_DIR", "MISE_STATE_DIR", "MISE_CACHE_DIR")}
+    env.update(MISE_TRUSTED_CONFIG_PATHS=str(workspace), MISE_YES="1", TEST_RESULTS_DIRECTORY=str(work / "mise-results"))
+    invocation = ["mise", "--quiet", "-C", workspace]
+    subprocess.run([*invocation, "install", "http:trureturing-admission"], env=env, check=True)
+    subprocess.run([*invocation, "exec", "http:trureturing-admission", "--", "/usr/bin/env", "-C", consumer,
+                    "trureturing-admission", "check-fast"], env=env, check=True)
+    assert results(work / "mise-results") == expected
+    print("Mise HTTP installation ran the public check-fast entry and matched every original test identity", flush=True)
     passing("installed")
     for name, before, after, failure in MUTATIONS:
         path = consumer / name

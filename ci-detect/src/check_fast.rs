@@ -70,7 +70,7 @@ pub fn run() -> Result<i32> {
         fs::create_dir_all(destination.parent().unwrap())?;
         fs::copy(source, destination)?;
     }
-    for root in [published.join("bin"), managed.clone()] {
+    for root in [published.join("assemblies"), managed.clone()] {
         for entry in fs::read_dir(&root)? {
             let path = entry?.path();
             let destination = assemblies.join(path.file_name().unwrap());
