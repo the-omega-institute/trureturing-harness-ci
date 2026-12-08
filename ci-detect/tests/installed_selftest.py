@@ -75,6 +75,8 @@ def exercise(host, driver, original, archive, temp):
         ("tools/Architecture/BannedSymbols.Guid.txt", lambda b: b + b"\nT:System.Decimal\n", 2),
         ("tools/StrataLint.Engine/StrataLint.Engine.csproj",
          lambda b: b.replace(b'PrivateAssets="all"', b'PrivateAssets="none"'), 2),
+        ("tools/StrataLint.Engine/StrataLint.Engine.csproj",
+         lambda b: b.replace(b'PrivateAssets="all"', b'xmlns:other="urn:other" other:PrivateAssets="all"'), 2),
     ):
         path = host / rel
         data = change(path.read_bytes())

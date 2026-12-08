@@ -25,6 +25,12 @@ fn xml(text: &str) -> Result<Document<'_>, Failure> {
     )?)
 }
 
+fn attribute<'doc, 'input>(node: Node<'doc, 'input>, name: &str) -> Option<&'doc str> {
+    node.attributes()
+        .find(|attr| attr.namespace().is_none() && attr.name() == name)
+        .map(|attr| attr.value())
+}
+
 fn includes<'doc, 'input: 'doc>(
     document: &'doc Document<'input>,
     element: &'static str,
@@ -34,7 +40,7 @@ fn includes<'doc, 'input: 'doc>(
         node.is_element()
             && node.tag_name().namespace().is_none()
             && node.tag_name().name() == element
-            && node.attribute("Include") == Some(include)
+            && attribute(*node, "Include") == Some(include)
     })
 }
 
@@ -43,7 +49,7 @@ pub(super) fn version(text: &str) -> Result<String, Failure> {
     let mut versions = includes(&doc, "PackageVersion", PACKAGE);
     let first = versions
         .next()
-        .and_then(|node| node.attribute("Version"))
+        .and_then(|node| attribute(node, "Version"))
         .filter(|v| !v.is_empty());
     match (first, versions.next()) {
         (Some(version), None) => Ok(version.to_owned()),
@@ -56,7 +62,7 @@ pub(super) fn project(text: &str, require_guid: bool) -> Result<Vec<String>, Fai
     let refs: Vec<_> = includes(&doc, "PackageReference", PACKAGE).collect();
     let private = refs
         .first()
-        .and_then(|node| node.attribute("PrivateAssets"))
+        .and_then(|node| attribute(*node, "PrivateAssets"))
         == Some("all");
     let mut findings = match analyzer_reference(refs.len(), private) {
         Reference::WrongCount => vec![format!("expected exactly one {PACKAGE} PackageReference")],
