@@ -1,3 +1,4 @@
+pub mod compile_proof;
 pub mod historical_delta;
 pub mod policy;
 pub mod report_sources;

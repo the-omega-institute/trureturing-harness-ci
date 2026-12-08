@@ -36,6 +36,30 @@ pub fn selftest_probe_matches(gid: &[u8], path: &[u8], expected_gid: &[u8], expe
     selftest_bytes_equal(gid, expected_gid) && selftest_bytes_equal(path, expected_path)
 }
 
+pub fn proof_rows_match(expected: &[usize], actual: &[usize]) -> (matched: bool)
+    ensures matched == (expected@ == actual@),
+{
+    if expected.len() != actual.len() { return false; }
+    let mut i = 0;
+    while i < expected.len()
+        invariant
+            i <= expected.len(), expected.len() == actual.len(),
+            forall|j: int| 0 <= j < i ==> #[trigger] expected@[j] == actual@[j],
+        decreases expected.len() - i,
+    {
+        if expected[i] != actual[i] { return false; }
+        i += 1;
+    }
+    assert(expected@ =~= actual@);
+    true
+}
+
+pub fn compilation_proof_matches(compiler_rejected: bool, expected: bool, all_errors_match: bool, marked_lines_match: bool) -> (accepted: bool)
+    ensures accepted == (compiler_rejected && expected && all_errors_match && marked_lines_match),
+{
+    compiler_rejected && expected && all_errors_match && marked_lines_match
+}
+
 pub fn first_missing_input(present: &[bool]) -> (missing: Option<usize>)
     ensures
         match missing {

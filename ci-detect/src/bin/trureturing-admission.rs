@@ -49,6 +49,21 @@ fn accepts(arguments: &[OsString]) -> bool {
 
 fn main() {
     let arguments: Vec<_> = env::args_os().skip(1).collect();
+    if arguments.first().is_some_and(|arg| arg == "compile-proof") {
+        let name = arguments.get(1).and_then(|arg| arg.to_str());
+        if arguments.len() != 2 || !matches!(name, Some("capability-proof" | "banned-api-proof")) {
+            eprintln!(
+                "INFRASTRUCTURE_FAILURE compile-proof: USAGE: StrataLint compile-proof capability-proof|banned-api-proof"
+            );
+            std::process::exit(2);
+        }
+        let result =
+            trureturing_ci_detect::compile_proof::run(name.unwrap()).unwrap_or_else(|error| {
+                eprintln!("INFRASTRUCTURE_FAILURE compile-proof: {error}");
+                2
+            });
+        std::process::exit(result);
+    }
     if let [command, source] = arguments.as_slice()
         && command == "selftest-source-inventory"
     {

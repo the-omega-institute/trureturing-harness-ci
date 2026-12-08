@@ -41,6 +41,14 @@ def package(command, managed, source, runtime, output, selftest_checkouts=()):
     for logical in ("tools/StrataLint.Engine/RepositoryIo/RegisteredCheckMaterials.cs",
                     "tools/Trureturing.Truth/YamlSubsetParser.cs"):
         files["sources/" + logical] = source / logical
+    for logical in ("global.json", "Directory.Build.props", "Directory.Packages.props",
+                    "tools/tests/Directory.Build.props", "tools/Architecture/BannedSymbols.Determinism.txt",
+                    "tools/Architecture/BannedSymbols.txt", "tools/Architecture/BannedSymbols.Guid.txt",
+                    "tools/tests/CompileFailProof/CompileFailProof.csproj", "tools/tests/CompileFailProof/MissingCapability.cs",
+                    "tools/tests/BannedApiCompileFailProof/BannedApiCompileFailProof.csproj",
+                    "tools/tests/BannedApiCompileFailProof/BannedApiViolations.cs",
+                    "tools/tests/BannedApiCompileFailProof/packages.lock.json"):
+        files["compile-proof/" + logical] = source / logical
     materials = {}
     for catalog in ("rule-build-materials.json", "historical-delta-sources.json"):
         materials.update(json.loads(Path(__file__).with_name(catalog).read_bytes()))

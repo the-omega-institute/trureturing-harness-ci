@@ -201,6 +201,10 @@ jobs:
             --pattern trureturing-tools.tar.gz --dir "$RUNNER_TEMP/tools-162"
           python3 -I -B ci-detect/tests/protected_delta_archive.py "$RUNNER_TEMP/installed/trureturing-admission" \
             "$RUNNER_TEMP/tools-162/trureturing-tools.tar.gz" 95440bcf8ca4ee5fb9fb17035ccd89cd8b065a20f256b17f10474f884032c822
+      - name: Compare both installed negative compilation proofs with the original commands
+        run: |
+          python3 -I -B ci-detect/tests/installed_compile_proof.py "$RUNNER_TEMP/installed/trureturing-admission" \
+            "$RUNNER_TEMP/admission-managed/StrataLint.dll" pinned-tools-source
       - name: Compare installed selftest on the historical hosts with Tools 226 and 229
         env:
           GH_TOKEN: ${{ github.token }}
