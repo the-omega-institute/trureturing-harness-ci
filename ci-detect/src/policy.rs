@@ -279,6 +279,18 @@ pub fn filemap_registry_roles(loaded: bool, loader: bool, checker: bool) -> (rol
     RegistryRoles { consumer: loaded && (loader || checker), data_verifier: loaded && loader }
 }
 
+pub fn filemap_headroom_roles(observed: bool, path: &str, name: &str) -> (roles: RegistryRoles)
+    ensures roles.consumer == (observed && name.spec_bytes() == "trureturing-tool-headroom".spec_bytes()
+                && (path.spec_bytes() == "Meta/headroom-input.json".spec_bytes()
+                     || path.spec_bytes() == "Meta/headroom-input.json.gz".spec_bytes())),
+            roles.data_verifier == roles.consumer,
+{
+    let accepted = observed && same_bytes(name.as_bytes(), "trureturing-tool-headroom".as_bytes())
+        && (same_bytes(path.as_bytes(), "Meta/headroom-input.json".as_bytes())
+            || same_bytes(path.as_bytes(), "Meta/headroom-input.json.gz".as_bytes()));
+    RegistryRoles { consumer: accepted, data_verifier: accepted }
+}
+
 pub fn filemap_admission_roles(observed: bool, name: &str) -> (roles: RegistryRoles)
     ensures roles.consumer == (observed && name.spec_bytes() == "ProtectedSourceRuleBuildInputs".spec_bytes()),
             roles.data_verifier == (observed && name.spec_bytes() == "trureturing-admission".spec_bytes()),

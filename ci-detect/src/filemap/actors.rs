@@ -164,11 +164,15 @@ pub(super) struct RegistryInputs<'a> {
     pub reg_inspector: bool,
     pub admission: bool,
     pub gate_authority: bool,
+    pub headroom: bool,
     pub readers: super::admission_readers::Readers,
 }
 
 impl RegistryInputs<'_> {
     fn roles(&self, pattern: &str, name: &str) -> crate::policy::RegistryRoles {
+        if name == super::headroom::READER {
+            return crate::policy::filemap_headroom_roles(self.headroom, pattern, name);
+        }
         if let Some(roles) = self.readers.roles(pattern, name) {
             return roles;
         }

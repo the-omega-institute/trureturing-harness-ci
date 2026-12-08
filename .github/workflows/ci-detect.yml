@@ -50,6 +50,7 @@ jobs:
           mise trust
           MISE_ACTIVATE_AGGRESSIVE=1 mise exec http:chrono-ci -- cargo test --locked
           cargo build --release --locked
+          cargo test --locked --lib released_reader_accepts_its_projection_and_rejects_a_bad_digest -- --ignored --nocapture
       - name: Verify the production selection policy
         if: matrix.platform != 'linux-aarch64'
         run: |

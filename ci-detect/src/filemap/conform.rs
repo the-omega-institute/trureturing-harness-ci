@@ -716,7 +716,9 @@ pub(super) fn inspect(
             "lean-inspector",
         ) && entry.verifies("lean-inspector")
     }) && lean_report::reg_inspector_selected(&candidate, worktree)?;
+    let headroom = super::headroom::observe(&candidate)?;
     let registry_inputs = super::actors::RegistryInputs {
+        headroom: matches!(headroom, admission::Observation::Verified),
         reg_inspector,
         readers: super::admission_readers::selected(&candidate, worktree)?,
         gate_authority: matches!(gate_authority, admission::Observation::Verified),
@@ -731,6 +733,18 @@ pub(super) fn inspect(
     };
 
     let mut findings = Vec::new();
+    if let admission::Observation::Rejected(reason) = headroom {
+        for path in [super::headroom::DECLARATION, super::headroom::COUNTS] {
+            if scope.includes(path) {
+                add(
+                    &mut findings,
+                    "FILEMAP-HEADROOM-INPUT",
+                    path,
+                    reason.clone(),
+                );
+            }
+        }
+    }
     if let admission::Observation::Rejected(reason) = gate_authority
         && scope.includes(gate_authority::CATALOG)
     {
