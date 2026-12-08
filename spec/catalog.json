@@ -16,6 +16,19 @@
       "evidence": [
         "https://github.com/chrono-harness/chrono-harness-template/issues/65"
       ]
+    },
+    {
+      "id": "harness-ci/formalization-directory-capacity",
+      "title": "Check capacity before adding a Lean module and its Blueprint mirror",
+      "behavior": "The installed admission command counts the direct regular files from the current Git inventory in a D5 directory and its mirror. It excludes generated Blueprint Markdown and reads the directory limit packaged from the pinned enforcement source.",
+      "acceptance": [
+        "Verus proves that one additional file fits each directory exactly when both counts are below the limit.",
+        "Installed package tests compare nested and new buckets, generated projections, untracked and deleted files, both capacity boundaries, and invalid inputs."
+      ],
+      "requires": [],
+      "evidence": [
+        "https://github.com/the-omega-institute/trureturing-harness-ci/issues/104"
+      ]
     }
   ],
   "deliveries": []
