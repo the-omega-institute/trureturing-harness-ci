@@ -1,0 +1,20 @@
+[package]
+name = "trureturing-research-readouts"
+version = "0.1.0-alpha.1"
+edition = "2024"
+publish = false
+license = "Apache-2.0"
+
+[dependencies]
+clap = { version = "4", features = ["derive"] }
+chrono = { version = "0.4", default-features = false, features = ["std"] }
+num-bigint = "0.4"
+num-rational = "0.4"
+num-traits = "0.2"
+regex = "1"
+serde = { version = "1", features = ["derive"] }
+serde_json = { version = "1", features = ["arbitrary_precision","raw_value"] }
+verus_builtin_macros = "=0.0.0-2026-11-22-0344"
+
+[dev-dependencies]
+tempfile = "3"

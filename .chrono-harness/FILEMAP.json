@@ -329,6 +329,18 @@
       "edges": []
     },
     {
+      "path": ".github/workflows/research-readouts.yml",
+      "owner": "host",
+      "surface": "judge-policy",
+      "cost": "unmeasured",
+      "edges": [
+        {
+          "kind": "test-execution",
+          "to": "test:research-readouts-tests"
+        }
+      ]
+    },
+    {
       "path": "AGENTS.md",
       "owner": "host",
       "surface": "instruction-policy",
@@ -340,6 +352,13 @@
       "path": "CLAUDE.md",
       "owner": "host",
       "surface": "instruction-policy",
+      "cost": "unmeasured",
+      "edges": []
+    },
+    {
+      "path": "LICENSE",
+      "owner": "host",
+      "surface": "documentation",
       "cost": "unmeasured",
       "edges": []
     },
@@ -594,6 +613,140 @@
       ]
     },
     {
+      "path": "research-readouts/.gitignore",
+      "owner": "host",
+      "surface": "product",
+      "cost": "unmeasured",
+      "edges": []
+    },
+    {
+      "path": "research-readouts/Cargo.lock",
+      "owner": "research-readouts",
+      "surface": "product",
+      "cost": "unmeasured",
+      "edges": [
+        {
+          "kind": "test-execution",
+          "to": "test:research-readouts-tests"
+        }
+      ]
+    },
+    {
+      "path": "research-readouts/Cargo.toml",
+      "owner": "research-readouts",
+      "surface": "product",
+      "cost": "unmeasured",
+      "edges": [
+        {
+          "kind": "test-execution",
+          "to": "test:research-readouts-tests"
+        }
+      ]
+    },
+    {
+      "path": "research-readouts/README.md",
+      "owner": "host",
+      "surface": "documentation",
+      "cost": "unmeasured",
+      "edges": []
+    },
+    {
+      "path": "research-readouts/rust-toolchain.toml",
+      "owner": "research-readouts",
+      "surface": "product",
+      "cost": "unmeasured",
+      "edges": [
+        {
+          "kind": "test-execution",
+          "to": "test:research-readouts-tests"
+        }
+      ]
+    },
+    {
+      "path": "research-readouts/src/github.rs",
+      "owner": "research-readouts",
+      "surface": "product",
+      "cost": "unmeasured",
+      "edges": [
+        {
+          "kind": "test-execution",
+          "to": "test:research-readouts-tests"
+        }
+      ]
+    },
+    {
+      "path": "research-readouts/src/input.rs",
+      "owner": "research-readouts",
+      "surface": "product",
+      "cost": "unmeasured",
+      "edges": [
+        {
+          "kind": "test-execution",
+          "to": "test:research-readouts-tests"
+        }
+      ]
+    },
+    {
+      "path": "research-readouts/src/main.rs",
+      "owner": "research-readouts",
+      "surface": "product",
+      "cost": "unmeasured",
+      "edges": [
+        {
+          "kind": "test-execution",
+          "to": "test:research-readouts-tests"
+        }
+      ]
+    },
+    {
+      "path": "research-readouts/src/policy.rs",
+      "owner": "research-readouts",
+      "surface": "product",
+      "cost": "unmeasured",
+      "edges": [
+        {
+          "kind": "test-execution",
+          "to": "test:research-readouts-tests"
+        }
+      ]
+    },
+    {
+      "path": "research-readouts/src/reading.rs",
+      "owner": "research-readouts",
+      "surface": "product",
+      "cost": "unmeasured",
+      "edges": [
+        {
+          "kind": "test-execution",
+          "to": "test:research-readouts-tests"
+        }
+      ]
+    },
+    {
+      "path": "research-readouts/tests/command.rs",
+      "owner": "research-readouts-tests",
+      "surface": "product",
+      "cost": "unmeasured",
+      "edges": [
+        {
+          "kind": "test-execution",
+          "to": "test:research-readouts-tests"
+        }
+      ]
+    },
+    {
+      "path": "research-readouts/tests/consumer_contract.py",
+      "owner": "research-readouts-tests",
+      "surface": "product",
+      "cost": "unmeasured",
+      "edges": [
+        {
+          "kind": "test-execution",
+          "to": "test:research-readouts-tests"
+        }
+      ]
+    },
+    {
       "path": "spec/catalog.json",
       "owner": "host",
       "surface": "documentation",
@@ -620,6 +773,13 @@
       ],
       "timeout_seconds": 600,
       "output_limit_bytes": 2097152
+    },
+    "test:research-readouts-tests": {
+      "operations": [
+        "test.research-readouts"
+      ],
+      "timeout_seconds": 600,
+      "output_limit_bytes": 2097152
     }
   },
   "cost_models": {
@@ -638,6 +798,10 @@
     },
     {
       "test": "ci-detect-tests",
+      "cost": "unmeasured"
+    },
+    {
+      "test": "research-readouts-tests",
       "cost": "unmeasured"
     }
   ]
