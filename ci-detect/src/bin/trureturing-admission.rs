@@ -49,6 +49,28 @@ fn accepts(arguments: &[OsString]) -> bool {
 
 fn main() {
     let arguments: Vec<_> = env::args_os().skip(1).collect();
+    if let [command, source] = arguments.as_slice()
+        && command == "selftest-source-inventory"
+    {
+        if let Err(error) = trureturing_ci_detect::selftest_governance::write_inventory(
+            std::path::Path::new(source),
+            io::stdout().lock(),
+        ) {
+            eprintln!("{error}");
+            std::process::exit(2);
+        }
+        return;
+    }
+    if arguments
+        .first()
+        .is_some_and(|command| command == "selftest")
+    {
+        if arguments.len() != 1 {
+            eprintln!("USAGE: StrataLint selftest");
+            std::process::exit(2);
+        }
+        std::process::exit(trureturing_ci_detect::selftest::run());
+    }
     if arguments.len() == 1 && arguments[0] == "report-dependency-sources" {
         if let Err(error) = report_dependency_sources() {
             eprintln!("{error}");

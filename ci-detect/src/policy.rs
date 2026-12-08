@@ -6,6 +6,36 @@ use vstd::prelude::*;
 
 verus! {
 
+/// Equality of the actual bytes observed by the admission command. Used for both
+/// routed values and the two independently computed selftest transcripts.
+pub fn selftest_bytes_equal(left: &[u8], right: &[u8]) -> (equal: bool)
+    ensures equal == (left@ == right@),
+{
+    if left.len() != right.len() {
+        return false;
+    }
+    let mut i = 0;
+    while i < left.len()
+        invariant
+            i <= left.len(), left.len() == right.len(),
+            forall|j: int| 0 <= j < i ==> #[trigger] left@[j] == right@[j],
+        decreases left.len() - i,
+    {
+        if left[i] != right[i] {
+            return false;
+        }
+        i += 1;
+    }
+    assert(left@ =~= right@);
+    true
+}
+
+pub fn selftest_probe_matches(gid: &[u8], path: &[u8], expected_gid: &[u8], expected_path: &[u8]) -> (matches: bool)
+    ensures matches == (gid@ == expected_gid@ && path@ == expected_path@),
+{
+    selftest_bytes_equal(gid, expected_gid) && selftest_bytes_equal(path, expected_path)
+}
+
 pub fn first_missing_input(present: &[bool]) -> (missing: Option<usize>)
     ensures
         match missing {

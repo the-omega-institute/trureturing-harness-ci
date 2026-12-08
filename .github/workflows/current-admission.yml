@@ -33,6 +33,20 @@ jobs:
           ref: ${{ steps.managed.outputs.source }}
           path: pinned-tools-source
           persist-credentials: false
+      - name: Check out the selftest governance source used by Tools #226
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+        with:
+          repository: the-omega-institute/trureturing-tools
+          ref: 0a658f91eff9817229c49edb17493205a8c4a109
+          path: selftest-source-226
+          persist-credentials: false
+      - name: Check out the selftest governance source used by Tools #229
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+        with:
+          repository: the-omega-institute/trureturing-tools
+          ref: ae0a5e284599a346f13c5322746dcb4fe832145b
+          path: selftest-source-229
+          persist-credentials: false
       - uses: actions/setup-dotnet@26b0ec14cb23fa6904739307f278c14f94c95bf1
         env:
           DOTNET_INSTALL_DIR: ${{ runner.temp }}/admission-dotnet
@@ -70,6 +84,10 @@ jobs:
           mise install http:verus
           mise exec http:verus -- verus --crate-type=lib --no-cheating --no-external-by-default \
             ci-detect/src/policy.rs -o "$RUNNER_TEMP/current-admission-policy.rlib"
+          for decision in selftest_namespace/policy selftest_governance_policy/decision; do
+            mise exec http:verus -- verus --crate-type=lib --no-cheating --no-external-by-default \
+              "ci-detect/src/$decision.rs" -o "$RUNNER_TEMP/${decision%/*}.rlib"
+          done
       - name: Install the Scribe member inventory for this platform
         env:
           GH_TOKEN: ${{ github.token }}
@@ -96,8 +114,8 @@ jobs:
         run: |
           driver="$RUNNER_TEMP/admission-target/release/trureturing-admission"
           archive="$RUNNER_TEMP/trureturing-admission-$PLATFORM.tar.gz"
-          python3 -I -B ci-detect/package_admission.py "$driver" "$RUNNER_TEMP/admission-managed" pinned-tools-source "$RUNTIME" "$archive"
-          python3 -I -B ci-detect/package_admission.py "$driver" "$RUNNER_TEMP/admission-managed" pinned-tools-source "$RUNTIME" "$RUNNER_TEMP/repeat.tar.gz"
+          python3 -I -B ci-detect/package_admission.py "$driver" "$RUNNER_TEMP/admission-managed" pinned-tools-source "$RUNTIME" "$archive" --selftest-source selftest-source-226 --selftest-source selftest-source-229
+          python3 -I -B ci-detect/package_admission.py "$driver" "$RUNNER_TEMP/admission-managed" pinned-tools-source "$RUNTIME" "$RUNNER_TEMP/repeat.tar.gz" --selftest-source selftest-source-226 --selftest-source selftest-source-229
           cmp "$archive" "$RUNNER_TEMP/repeat.tar.gz"
           mkdir "$RUNNER_TEMP/installed" "$RUNNER_TEMP/consumer"
           tar -xzf "$archive" -C "$RUNNER_TEMP/installed"
@@ -183,6 +201,23 @@ jobs:
             --pattern trureturing-tools.tar.gz --dir "$RUNNER_TEMP/tools-162"
           python3 -I -B ci-detect/tests/protected_delta_archive.py "$RUNNER_TEMP/installed/trureturing-admission" \
             "$RUNNER_TEMP/tools-162/trureturing-tools.tar.gz" 95440bcf8ca4ee5fb9fb17035ccd89cd8b065a20f256b17f10474f884032c822
+      - name: Compare installed selftest on the historical hosts with Tools 226 and 229
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          for revision in a8ae5a8cdd44d337585b0df1b9cb5a1ac9107413 85857ce8e90e3141aac4f78b7af74303c9209a1c; do
+            host="$RUNNER_TEMP/selftest-$revision"
+            git init --quiet "$host"
+            git -C "$host" remote add origin https://github.com/the-omega-institute/trureturing.git
+            git -C "$host" sparse-checkout set --no-cone /Meta/ /global.json '/Directory.*' /.gitignore
+            git -C "$host" fetch --quiet --no-tags --depth=1 --filter=blob:none origin "$revision"
+            git -C "$host" checkout --quiet --detach "$revision"
+            archive_dir="$RUNNER_TEMP/archive-$revision"
+            gh release download "$(jq -r .version "$host/Meta/tools-release.json")" -R the-omega-institute/trureturing-tools \
+              --pattern trureturing-tools.tar.gz --dir "$archive_dir"
+            python3 -I -B ci-detect/tests/installed_selftest.py "$RUNNER_TEMP/installed/trureturing-admission" \
+              "$RUNNER_TEMP/admission-managed/StrataLint.dll" "$host" "$archive_dir/trureturing-tools.tar.gz"
+          done
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9
         with:
           name: trureturing-admission-${{ matrix.platform }}

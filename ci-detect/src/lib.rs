@@ -2,6 +2,10 @@ pub mod historical_delta;
 pub mod policy;
 pub mod report_sources;
 pub mod rule_build_inputs;
+pub mod selftest;
+pub mod selftest_governance;
+pub mod selftest_governance_policy;
+pub mod selftest_namespace;
 pub mod topology_projects;
 
 use serde::Deserialize;
