@@ -33,6 +33,14 @@ pub fn namespace_conflict(
     !roots_agree || previous_global != current_global
 }
 
+pub fn external_owner_matches(
+    production: bool, path_matches: bool, assembly_matches: bool, owned_test_matches: bool,
+) -> (matches: bool)
+    ensures matches == (production && path_matches && assembly_matches && owned_test_matches),
+{
+    production && path_matches && assembly_matches && owned_test_matches
+}
+
 pub enum NamespaceCheck { Accepted, DeclarationCount, WrongNamespace }
 
 pub fn namespace_check(count: usize, global: bool, matches_expected: bool) -> (check: NamespaceCheck)

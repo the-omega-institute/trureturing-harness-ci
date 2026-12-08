@@ -77,11 +77,11 @@ jobs:
               -p:UseAppHost=false -p:SatelliteResourceLanguages=en "-p:PathMap=$PWD=/trureturing-tools" \
               "-p:OutDir=$RUNNER_TEMP/fast-tests/" -nr:false
           done
-      - name: Build the two documented test projects from the pinned release source
+      - name: Build the two standalone test projects from the pinned producer source
         working-directory: pinned-tools-source
         run: |
           for assembly in StrataLint.TestEvidence.Tests StrataLint.Engineering.Tests; do
-            dotnet build "tools/tests/$assembly/$assembly.csproj" -c Release -p:RestoreLockedMode=true \
+            dotnet build ".github/standalone-projects/$assembly/$assembly.csproj" -c Release -p:RestoreLockedMode=true \
               -p:UseAppHost=false -p:SatelliteResourceLanguages=en "-p:PathMap=$PWD=/trureturing-tools" \
               "-p:OutDir=$RUNNER_TEMP/project-tests/" -nr:false
           done
@@ -223,7 +223,7 @@ jobs:
         run: |
           python3 -I -B ci-detect/tests/installed_check_fast.py "$RUNNER_TEMP/installed/trureturing-admission" \
             pinned-tools-source "$RUNNER_TEMP/fast-tests" "$RUNNER_TEMP/trureturing-admission-${{ matrix.platform }}.tar.gz"
-      - name: Qualify the installed documented test projects
+      - name: Qualify installed project tests and solution evidence through mise HTTP
         run: |
           python3 -I -B ci-detect/tests/installed_project_test.py \
             "$RUNNER_TEMP/trureturing-admission-${{ matrix.platform }}.tar.gz" "$RUNNER_TEMP/project-tests" pinned-tools-source

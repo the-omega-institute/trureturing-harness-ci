@@ -1,6 +1,6 @@
 // SPDX-License-Identifier: Apache-2.0
 
-use super::FileMapGlob;
+use super::{FileMapGlob, policy::external_owner_matches};
 use serde::Deserialize;
 use serde::de::{MapAccess, Visitor, value::MapAccessDeserializer};
 use std::collections::HashSet;
@@ -44,6 +44,17 @@ pub(super) struct Manifest {
     historical_projects: Option<Vec<Option<Object<Registration>>>>,
     #[serde(deserialize_with = "Deserialize::deserialize")]
     rule_build_inputs: Option<Vec<Option<String>>>,
+    #[serde(default)]
+    external_owned_tests: Vec<Option<Object<ExternalOwnedTest>>>,
+}
+
+#[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
+struct ExternalOwnedTest {
+    path: String,
+    assembly: String,
+    test_partition: String,
+    owner: Object<Owner>,
 }
 
 #[derive(Deserialize)]
@@ -146,8 +157,85 @@ impl Manifest {
                 registered.push(project);
             }
         }
+        self.validate_external_owned_tests(projects)?;
         Ok(registered)
     }
+
+    fn validate_external_owned_tests(
+        &self,
+        projects: &[Option<Object<Registration>>],
+    ) -> Result<(), String> {
+        if self.external_owned_tests.is_empty() {
+            return Ok(());
+        }
+        // The physical declarations have already passed identity validation.
+        // Historical declarations may retain a retired selector, but cannot
+        // supply an owner or participate in the current test plan.
+        let current: Vec<_> = projects.iter().flatten().map(|p| &p.0).collect();
+        let mut paths: HashSet<_> = current.iter().filter_map(|p| p.path.as_deref()).collect();
+        let mut assemblies: HashSet<_> = current
+            .iter()
+            .filter_map(|p| p.assembly.as_deref())
+            .map(assembly_key)
+            .collect();
+        let mut partitions: HashSet<_> = current
+            .iter()
+            .filter_map(|p| p.test_partition.as_deref())
+            .collect();
+        for row in &self.external_owned_tests {
+            let Some(Object(test)) = row else {
+                return Err("invalid or duplicate external owned test identity: ".into());
+            };
+            let path = test.path.as_str();
+            if !valid_project_path(path)
+                || !valid_assembly(&test.assembly)
+                || !trimmed_nonempty(&test.test_partition)
+                || !paths.insert(path)
+                || !assemblies.insert(assembly_key(&test.assembly))
+                || !partitions.insert(&test.test_partition)
+            {
+                return Err(format!(
+                    "invalid or duplicate external owned test identity: {path}"
+                ));
+            }
+            let owner = &test.owner.0;
+            if !owner.path.as_deref().is_some_and(valid_project_path)
+                || !owner.assembly.as_deref().is_some_and(valid_assembly)
+                || !current.iter().any(|product| {
+                    external_owner_matches(
+                        product.role.as_deref() == Some("production"),
+                        product.path == owner.path,
+                        product.assembly.as_deref().map(assembly_key)
+                            == owner.assembly.as_deref().map(assembly_key),
+                        product.owned_test_assembly.as_deref().map(assembly_key)
+                            == Some(assembly_key(&test.assembly)),
+                    )
+                })
+            {
+                return Err(format!(
+                    "invalid production owner for external owned test: {path}"
+                ));
+            }
+        }
+        Ok(())
+    }
+}
+
+fn assembly_key(assembly: &str) -> String {
+    // Ordinal assembly identity ignores case without expanding one character
+    // into several (for example, sharp s is distinct from SS).
+    assembly
+        .chars()
+        .map(|ch| {
+            let mut uppercase = ch.to_uppercase();
+            let first = uppercase.next().unwrap();
+            if uppercase.next().is_none() && (ch.is_ascii() || !first.is_ascii()) {
+                first
+            } else {
+                ch
+            }
+        })
+        .collect()
 }
 
 impl Registration {

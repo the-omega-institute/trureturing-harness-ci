@@ -39,6 +39,15 @@ pub const ENGINEERING_PROJECT: &'static str =
 pub const TEST_EVIDENCE_DLL: &'static str = "StrataLint.TestEvidence.Tests.dll";
 pub const ENGINEERING_DLL: &'static str = "StrataLint.Engineering.Tests.dll";
 
+pub fn solution_project_tests_accepted(filtered: bool, code: i32, stdout: &[u8], stderr: &[u8])
+    -> (accepted: bool)
+    ensures accepted == (code == 0 || (filtered && code == 2 && stdout@.len() == 0
+        && stderr@ == "TEST_EVIDENCE_FAILED dotnet test executed zero tests\n".spec_bytes())),
+{
+    code == 0 || (filtered && code == 2 && stdout.len() == 0
+        && selftest_bytes_equal(stderr, "TEST_EVIDENCE_FAILED dotnet test executed zero tests\n".as_bytes()))
+}
+
 pub fn project_test_assembly(project: &[u8], count: usize, option: &[u8], has_filter: bool)
     -> (assembly: Option<&'static str>)
     ensures

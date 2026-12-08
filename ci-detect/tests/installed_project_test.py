@@ -1,4 +1,5 @@
 """Qualify the selected projects through the installed Admission HTTP tool."""
+from concurrent.futures import ThreadPoolExecutor
 import hashlib
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 import json
@@ -42,7 +43,8 @@ def trx_rows(trx, assemblies):
     for entry in doc.findall(".//{*}UnitTest"):
         method = entry.find("{*}TestMethod")
         assembly = Path(method.attrib["codeBase"])
-        assert assembly == assemblies / assembly.name, method.attrib
+        if assemblies is not None:
+            assert assembly == assemblies / assembly.name, method.attrib
         assert Path(entry.attrib["storage"]).name.casefold() == assembly.name.casefold(), entry.attrib
         definitions[entry.attrib["id"]] = assembly.name
     return sorted([definitions[row.attrib["testId"]], row.attrib["testName"], row.attrib["outcome"]]
@@ -52,6 +54,8 @@ def trx_rows(trx, assemblies):
 def qualify(archive, url, work, prepared, managed):
     historical = Path(__file__).with_name("documented_project_tests.json")
     cases = json.loads(historical.read_bytes())["cases"]
+    additions = json.loads(Path(__file__).with_name("independent_project_regressions.json").read_bytes())
+    full_evidence = sorted(additions[EVIDENCE]["evidence"] + additions[ENGINEERING]["evidence"])
     current_platform = PLATFORMS[platform.system(), platform.machine()]
     with archive.open("rb") as contents:
         checksum = hashlib.file_digest(contents, "sha256").hexdigest()
@@ -119,19 +123,26 @@ def qualify(archive, url, work, prepared, managed):
     def compare(name, *args, assembly_dir=assemblies):
         original = cases[name]
         result, trx, rows = invocation(*args, expects_trx=name != "missing", assembly_dir=assembly_dir)
+        expected_evidence = original["evidence"]
+        if name in additions:
+            extra = [[name + ".dll", method, "Passed"] for method in additions[name]["new_cases"]]
+            for observed in extra:
+                rows.remove(observed)
+            expected_evidence = additions[name]["evidence"]
         digest = hashlib.sha256(json.dumps(rows, separators=(",", ":")).encode()).hexdigest()
         assert result.returncode == original["exit"], (name, result.returncode, result.stdout, result.stderr)
         assert (len(rows), digest) == (original["rows"], original["rows_sha256"]), (name, rows)
-        assert evidence_lines(result) == original["evidence"], (name, result.stdout, result.stderr)
+        assert evidence_lines(result) == expected_evidence, (name, result.stdout, result.stderr)
         return trx
 
-    compare(EVIDENCE, project(EVIDENCE))
+    evidence_trx = compare(EVIDENCE, project(EVIDENCE))
     engineering_trx = compare(ENGINEERING, project(ENGINEERING))
     compare("filtered", project(EVIDENCE), "--filter", FILTER)
     compare("no-match", project(EVIDENCE), "--filter", NO_MATCH)
     compare("missing", MISSING)
     print(f"{current_platform}: mise HTTP project-test matched Tools #226 and #229 (45 TestEvidence, 13 Engineering, 1 filtered, 0 no-match)", flush=True)
 
+    print(f"{current_platform}: the current producer added 1 TestEvidence and 9 Engineering registration cases to the two historical suites", flush=True)
     for owner in (EVIDENCE, ENGINEERING):
         compare(owner, "--built-assembly", prepared / (owner + ".dll"), assembly_dir=prepared)
     compare("filtered", "--built-assembly", prepared / (EVIDENCE + ".dll"), "--filter", FILTER, assembly_dir=prepared)
@@ -148,7 +159,7 @@ def qualify(archive, url, work, prepared, managed):
     assert original.count(marker) == 1
     schema.write_text(original.replace(marker, marker.replace("!= 1", "!= 2")))
     changed_output = work / "candidate assemblies"
-    checked(command("dotnet", "build", changed / project(ENGINEERING), "-c", "Release",
+    checked(command("dotnet", "build", changed / ".github/standalone-projects" / ENGINEERING / (ENGINEERING + ".csproj"), "-c", "Release",
                     "-p:RestoreLockedMode=true", "-p:UseAppHost=false", f"-p:OutDir={changed_output}/", "-nr:false"))
     assert (changed_output / "StrataLint.Engineering.dll").read_bytes() != (prepared / "StrataLint.Engineering.dll").read_bytes()
     one = "StrataLint.Engineering.Tests.EngineeringProjectSchemaTests.IdentityDecodeRequiresNoSourceInventoryOrDependencyGraph"
@@ -161,6 +172,138 @@ def qualify(archive, url, work, prepared, managed):
     checked(result)
     assert passing == [[ENGINEERING + ".dll", one, "Passed"]], passing
     print(f"{current_platform}: prepared project tests ran 45 and 13 original cases and caught the candidate schema regression", flush=True)
+
+    combined = consumer / "full solution results"
+    combined.mkdir()
+
+    def solution(*args, directory=combined.name, **override):
+        return mise("exec", "--", "trureturing-admission", "solution-project-tests",
+                    "--results-directory", directory, *args, **override)
+
+    def contribution(*args, exit_code=0, produces=True, assembly_dir=assemblies, **override):
+        before = set(combined.iterdir())
+        result = solution(*args, **override)
+        assert result.returncode == exit_code, (result.args, result.returncode, result.stdout, result.stderr)
+        fresh = set(combined.iterdir()) - before
+        if not produces:
+            assert not fresh, (result, fresh)
+            return result, None, []
+        trx, = fresh
+        assert trx.name.startswith("admission-project-tests-") and trx.suffix == ".trx", trx
+        return result, trx, trx_rows(trx, assembly_dir)
+
+    # The contribution must validate its own output even when another
+    # solution result in the destination cannot be parsed.
+    unrelated = combined / "unrelated.trx"
+    unrelated.write_text("unrelated result")
+    result, all_trx, rows = contribution()
+    assert rows == sorted(trx_rows(evidence_trx, assemblies) + trx_rows(engineering_trx, assemblies)), rows
+    assert evidence_lines(result) == full_evidence, result
+    assert unrelated.read_text() == "unrelated result"
+    unrelated.unlink()
+
+    compound = f"({FILTER} | {NO_MATCH}) & FullyQualifiedName!~Two Words"
+    _, external_only, rows = contribution("--filter", compound, directory=combined)
+    assert len(rows) == 1 and rows[0][0] == f"{EVIDENCE}.dll" and rows[0][2] == "Passed", rows
+    external_only_dir = work / "external-only evidence"
+    external_only_dir.mkdir()
+    shutil.copyfile(external_only, external_only_dir / external_only.name)
+    checked(command("dotnet", verifier, "verify-trx", "--results-directory", external_only_dir))
+
+    _, empty, rows = contribution("--filter", NO_MATCH)
+    assert not rows, rows
+    empty_dir = work / "empty selection evidence"
+    empty_dir.mkdir()
+    shutil.copyfile(empty, empty_dir / empty.name)
+    result = command("dotnet", verifier, "verify-trx", "--results-directory", empty_dir)
+    assert result.returncode == 2 and evidence_lines(result) == ["TEST_EVIDENCE_FAILED dotnet test executed zero tests"], result
+    shutil.copyfile(external_only, empty_dir / external_only.name)
+    checked(command("dotnet", verifier, "verify-trx", "--results-directory", empty_dir))
+
+    before = set(combined.iterdir())
+    with ThreadPoolExecutor(max_workers=2) as executor:
+        parallel = [executor.submit(solution, "--filter", compound) for _ in range(2)]
+        for invocation_result in parallel:
+            checked(invocation_result.result())
+    concurrent = set(combined.iterdir()) - before
+    assert len(concurrent) == 2, concurrent
+    assert all(trx_rows(trx, assemblies) == trx_rows(external_only, assemblies) for trx in concurrent)
+    print(f"{current_platform}: HTTP solution contribution matched both historical owners (45+13), validated external-only and zero matches, and published distinct concurrent TRXs", flush=True)
+
+    candidate_products = work / "candidate products"
+    candidate_products.mkdir()
+    for product in ("StrataLint.Engineering.dll", "StrataLint.TestEvidence.dll", "StrataLint.Runtime.dll"):
+        shutil.copyfile(prepared / product, candidate_products / product)
+    (candidate_products / f"{ENGINEERING}.dll").write_text("invalid candidate test assembly")
+    result, _, candidate_rows = contribution("--candidate-products", candidate_products, assembly_dir=None)
+    assert candidate_rows == trx_rows(all_trx, assemblies), candidate_rows
+    assert evidence_lines(result) == full_evidence, result
+    _, _, rows = contribution("--candidate-products", candidate_products, "--filter", selector,
+                              assembly_dir=None)
+    assert rows == passing, rows
+    shutil.copyfile(changed_output / "StrataLint.Engineering.dll", candidate_products / "StrataLint.Engineering.dll")
+    result, failure_trx, rows = contribution("--candidate-products", candidate_products, "--filter", selector,
+                                            exit_code=1, assembly_dir=None)
+    assert rows == failing and not evidence_lines(result), (result, rows)
+    method, = ET.parse(failure_trx).findall(".//{*}TestMethod")
+    staged = Path(method.attrib["codeBase"])
+    assert staged.is_relative_to(combined) and staged.name == f"{ENGINEERING}.dll", staged
+    (candidate_products / "StrataLint.Runtime.dll").unlink()
+    result, _, _ = contribution("--candidate-products", candidate_products, "--filter", selector,
+                                exit_code=2, produces=False)
+    assert "missing candidate product file:" in result.stderr, result
+    print(f"{current_platform}: issued suite caught a compiled candidate Engineering regression and retained its failed TRX", flush=True)
+
+    # Substitute only the result of the VSTest process for these controls.
+    # The command still uses the checksum-installed, real verifier.
+    mock_bin = work / "mock vstest"
+    mock_bin.mkdir()
+    mock_dotnet = mock_bin / "dotnet"
+    mock_dotnet.write_text("""#!/usr/bin/env python3
+import os
+from pathlib import Path
+import shutil
+import sys
+
+if sys.argv[1] != "vstest":
+    os.execv(os.environ["REAL_DOTNET"], [os.environ["REAL_DOTNET"], *sys.argv[1:]])
+result = os.environ["VSTEST_TRX"]
+extra = os.environ.get("VSTEST_EXTRA_TRX")
+if result or extra:
+    directory, = (arg.split(":", 1)[1] for arg in sys.argv[1:] if arg.startswith("--ResultsDirectory:"))
+    if result:
+        shutil.copyfile(result, Path(directory) / "canonical.trx")
+    if extra:
+        shutil.copyfile(extra, Path(directory) / "unexpected.trx")
+""")
+    mock_dotnet.chmod(0o755)
+    real_dotnet = shutil.which("dotnet")
+    assert real_dotnet is not None
+    mock_env = dict(PATH=os.pathsep.join((str(mock_bin), os.environ["PATH"])), REAL_DOTNET=real_dotnet)
+    corrupt = work / "corrupt.trx"
+    doc = ET.parse(all_trx)
+    doc.find(".//{*}Counters").set("executed", "0")
+    doc.write(corrupt)
+    for result_input, message in (
+        ("", "dotnet test produced no TRX evidence"),
+        (str(corrupt), "TRX executed count disagrees"),
+        (str(engineering_trx), f"TRX has no executed identity from required assembly {EVIDENCE}"),
+        (str(empty), "dotnet test executed zero tests"),
+    ):
+        # The directory already holds both owners' good results.
+        result, _, _ = contribution(exit_code=2, produces=False, VSTEST_TRX=result_input, **mock_env)
+        assert any(message in line for line in evidence_lines(result)), result
+    for result_input, message in (("", "produced no TRX"), (str(corrupt), "executed count disagrees")):
+        result, _, _ = contribution("--filter", NO_MATCH, exit_code=2, produces=False,
+                                    VSTEST_TRX=result_input, **mock_env)
+        assert any(message in line for line in evidence_lines(result)), result
+    result, _, _ = contribution(exit_code=2, produces=False, VSTEST_TRX=str(engineering_trx),
+                                VSTEST_EXTRA_TRX=str(evidence_trx), **mock_env)
+    assert "unexpected project-test result:" in result.stderr, result
+
+    missing_directory = consumer / "missing solution results"
+    result = solution(directory=missing_directory)
+    assert result.returncode == 2 and not missing_directory.exists(), result
 
     result, _, rows = invocation(project(EVIDENCE), "--filter", NESTED_FILTER, directory=work / "absolute results")
     checked(result)
@@ -177,9 +320,13 @@ def qualify(archive, url, work, prepared, managed):
     sdk_pin = consumer / "global.json"
     sdk_pin.write_text('{"sdk":{"version":"999.0.100","rollForward":"disable"}}')
     cwd_failure = run(project(ENGINEERING), directory="")
+    before = set(combined.iterdir())
+    solution_cwd_failure = solution("--filter", NO_MATCH)
     sdk_pin.unlink()
     assert cwd_failure.returncode != 0 and not evidence_lines(cwd_failure), cwd_failure
     assert str(sdk_pin) in cwd_failure.stdout + cwd_failure.stderr, cwd_failure
+    assert solution_cwd_failure.returncode != 0 and set(combined.iterdir()) == before, solution_cwd_failure
+    assert str(sdk_pin) in solution_cwd_failure.stdout + solution_cwd_failure.stderr, solution_cwd_failure
     checked(run(project(EVIDENCE), "--filter", FILTER, directory=""))
     assert not list(scratch.rglob("canonical.trx"))
 
@@ -203,19 +350,27 @@ def qualify(archive, url, work, prepared, managed):
         result, _, _ = invocation(project(EVIDENCE), expects_trx=False)
         assert result.returncode == 2 and "missing installed project-test file:" in result.stderr, result
         compare(ENGINEERING, project(ENGINEERING))
+        result, _, _ = contribution("--filter", NO_MATCH, exit_code=2, produces=False)
+        assert "missing installed project-test file:" in result.stderr, result
     finally:
         withheld.rename(binary)
 
     profile.unlink()
     assert mise("which", "trureturing-admission").returncode != 0
+    before = set(combined.iterdir())
+    assert solution().returncode != 0 and set(combined.iterdir()) == before
     profile.write_text(selected_profile("0.0.2", "partial.tar.gz"))
     failed = mise("install", "http:trureturing-admission")
     assert failed.returncode != 0 and "checksum" in failed.stderr.lower(), failed
     assert mise("which", "trureturing-admission").returncode != 0
+    assert solution().returncode != 0 and set(combined.iterdir()) == before
     profile.write_text(selected)
     assert Path(checked(mise("which", "trureturing-admission"))).resolve() == driver
     compare("filtered", project(EVIDENCE), "--filter", FILTER)
+    _, _, recovered = contribution()
+    assert recovered == trx_rows(all_trx, assemblies), recovered
     print(f"{current_platform}: project-test verified consumer CWD, nested fixtures, off-owner rejection, partial installation, profile withdrawal and restoration", flush=True)
+    print(f"{current_platform}: solution contribution refused corrupt, missing and off-owner evidence, missing installation and profiles, then recovered both owners", flush=True)
 
 
 def serve_archive(archive, work, prepared, managed):
