@@ -49,7 +49,7 @@ def trx_rows(trx, assemblies):
                   for row in doc.findall(".//{*}UnitTestResult"))
 
 
-def qualify(archive, url, work):
+def qualify(archive, url, work, prepared, managed):
     historical = Path(__file__).with_name("documented_project_tests.json")
     cases = json.loads(historical.read_bytes())["cases"]
     current_platform = PLATFORMS[platform.system(), platform.machine()]
@@ -105,20 +105,20 @@ def qualify(archive, url, work):
 
     results = consumer / env["TEST_RESULTS_DIRECTORY"]
 
-    def invocation(*args, directory=results, expects_trx=True):
+    def invocation(*args, directory=results, expects_trx=True, assembly_dir=assemblies):
         before = set(directory.glob("invocation.*"))
         result = run(*args, directory=directory if directory != results else directory.name)
         fresh = set(directory.glob("invocation.*")) - before
         if expects_trx:
             folder, = fresh
             trx, = folder.glob("*.trx")
-            return result, trx, trx_rows(trx, assemblies)
+            return result, trx, trx_rows(trx, assembly_dir)
         assert not fresh, (args, fresh)
         return result, None, []
 
-    def compare(name, *args):
+    def compare(name, *args, assembly_dir=assemblies):
         original = cases[name]
-        result, trx, rows = invocation(*args, expects_trx=name != "missing")
+        result, trx, rows = invocation(*args, expects_trx=name != "missing", assembly_dir=assembly_dir)
         digest = hashlib.sha256(json.dumps(rows, separators=(",", ":")).encode()).hexdigest()
         assert result.returncode == original["exit"], (name, result.returncode, result.stdout, result.stderr)
         assert (len(rows), digest) == (original["rows"], original["rows_sha256"]), (name, rows)
@@ -131,6 +131,36 @@ def qualify(archive, url, work):
     compare("no-match", project(EVIDENCE), "--filter", NO_MATCH)
     compare("missing", MISSING)
     print(f"{current_platform}: mise HTTP project-test matched Tools #226 and #229 (45 TestEvidence, 13 Engineering, 1 filtered, 0 no-match)", flush=True)
+
+    for owner in (EVIDENCE, ENGINEERING):
+        compare(owner, "--built-assembly", prepared / (owner + ".dll"), assembly_dir=prepared)
+    compare("filtered", "--built-assembly", prepared / (EVIDENCE + ".dll"), "--filter", FILTER, assembly_dir=prepared)
+    for invalid in (prepared / "Unknown.Tests.dll", consumer / EVIDENCE / (EVIDENCE + ".dll")):
+        result, _, _ = invocation("--built-assembly", invalid, expects_trx=False)
+        assert result.returncode == 2 and not evidence_lines(result), result
+
+    # Introduce a real regression in a disposable copy of the implementation under test.
+    changed = work / "candidate source"
+    shutil.copytree(managed, changed, ignore=shutil.ignore_patterns(".git", "bin", "obj", "build"))
+    schema = changed / "tools/StrataLint.Engineering/EngineeringProjectSchema.cs"
+    original = schema.read_text()
+    marker = "manifest.Version != 1 || manifest.Projects is null || manifest.HistoricalProjects is null"
+    assert original.count(marker) == 1
+    schema.write_text(original.replace(marker, marker.replace("!= 1", "!= 2")))
+    changed_output = work / "candidate assemblies"
+    checked(command("dotnet", "build", changed / project(ENGINEERING), "-c", "Release",
+                    "-p:RestoreLockedMode=true", "-p:UseAppHost=false", f"-p:OutDir={changed_output}/", "-nr:false"))
+    assert (changed_output / "StrataLint.Engineering.dll").read_bytes() != (prepared / "StrataLint.Engineering.dll").read_bytes()
+    one = "StrataLint.Engineering.Tests.EngineeringProjectSchemaTests.IdentityDecodeRequiresNoSourceInventoryOrDependencyGraph"
+    selector = "FullyQualifiedName=" + one
+    result, _, failing = invocation("--built-assembly", changed_output / (ENGINEERING + ".dll"),
+                                    "--filter", selector, assembly_dir=changed_output)
+    assert result.returncode == 1 and failing == [[ENGINEERING + ".dll", one, "Failed"]], (result, failing)
+    assert not evidence_lines(result)
+    result, _, passing = invocation(project(ENGINEERING), "--filter", selector)
+    checked(result)
+    assert passing == [[ENGINEERING + ".dll", one, "Passed"]], passing
+    print(f"{current_platform}: prepared project tests ran 45 and 13 original cases and caught the candidate schema regression", flush=True)
 
     result, _, rows = invocation(project(EVIDENCE), "--filter", NESTED_FILTER, directory=work / "absolute results")
     checked(result)
@@ -188,7 +218,7 @@ def qualify(archive, url, work):
     print(f"{current_platform}: project-test verified consumer CWD, nested fixtures, off-owner rejection, partial installation, profile withdrawal and restoration", flush=True)
 
 
-def serve_archive(archive, work):
+def serve_archive(archive, work, prepared, managed):
     requests = []
 
     class Handler(BaseHTTPRequestHandler):
@@ -215,7 +245,7 @@ def serve_archive(archive, work):
         thread = threading.Thread(target=server.serve_forever)
         thread.start()
         try:
-            qualify(archive, f"http://127.0.0.1:{server.server_port}", work)
+            qualify(archive, f"http://127.0.0.1:{server.server_port}", work, prepared, managed)
         finally:
             server.shutdown()
             thread.join()
@@ -224,4 +254,5 @@ def serve_archive(archive, work):
 
 if __name__ == "__main__":
     with tempfile.TemporaryDirectory() as scratch:
-        serve_archive(Path(sys.argv[1]).resolve(), Path(scratch).resolve())
+        archive, prepared, managed = (Path(arg).resolve() for arg in sys.argv[1:])
+        serve_archive(archive, Path(scratch).resolve(), prepared, managed)

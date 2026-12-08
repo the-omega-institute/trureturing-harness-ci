@@ -1,13 +1,16 @@
-use crate::{Result, policy::project_test_assembly};
-use std::{env, ffi::OsString, fs, process::Command};
+use crate::{
+    Result,
+    policy::{prepared_project_path, project_test_assembly},
+};
+use std::{env, ffi::OsString, fs, path::Path, process::Command};
 
-fn select(options: &[OsString]) -> Result<(&'static str, Option<&str>)> {
+fn select<'a>(project: &[u8], options: &'a [OsString]) -> Result<(&'static str, Option<&'a str>)> {
     let filter = options
         .get(2)
         .and_then(|value| value.to_str())
         .filter(|value| !value.trim().is_empty());
     let assembly = project_test_assembly(
-        options.first().map_or(b"", |value| value.as_encoded_bytes()),
+        project,
         options.len(),
         options.get(1).map_or(b"", |value| value.as_encoded_bytes()),
         filter.is_some(),
@@ -17,13 +20,34 @@ fn select(options: &[OsString]) -> Result<(&'static str, Option<&str>)> {
 }
 
 pub fn run(options: &[OsString]) -> Result<i32> {
-    let (filename, filter) = select(options)?;
+    let (prepared, options) = match options.split_first() {
+        Some((flag, rest)) if flag == "--built-assembly" => (true, rest),
+        _ => (false, options),
+    };
+    let input = options
+        .first()
+        .ok_or("USAGE: trureturing-admission project-test PROJECT or --built-assembly DLL")?;
+    let logical = if prepared {
+        let filename = Path::new(input)
+            .file_name()
+            .ok_or("missing prepared test assembly filename")?;
+        prepared_project_path(filename.as_encoded_bytes())
+            .ok_or("unsupported prepared project test assembly")?
+            .as_bytes()
+    } else {
+        input.as_encoded_bytes()
+    };
+    let (filename, filter) = select(logical, options)?;
     let consumer = env::current_dir()?;
     let executable = env::current_exe()?;
     let install = executable
         .parent()
         .ok_or("missing admission installation")?;
-    let assembly = install.join("project-tests/assemblies").join(filename);
+    let assembly = if prepared {
+        consumer.join(input)
+    } else {
+        install.join("project-tests/assemblies").join(filename)
+    };
     let owner = assembly
         .file_stem()
         .ok_or("installed test assembly has no filename stem")?;
@@ -98,7 +122,7 @@ mod tests {
 
     fn selection(args: &[&str]) -> Option<(&'static str, Option<String>)> {
         let args: Vec<_> = args.iter().map(OsString::from).collect();
-        select(&args)
+        select(args.first().map_or(b"", |v| v.as_encoded_bytes()), &args)
             .ok()
             .map(|(file, filter)| (file, filter.map(str::to_owned)))
     }

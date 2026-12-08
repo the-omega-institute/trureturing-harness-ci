@@ -35,6 +35,8 @@ Verus checks the option mask transition and the required changed-paths option. T
 - `tools/tests/StrataLint.TestEvidence.Tests/StrataLint.TestEvidence.Tests.csproj`
 - `tools/tests/StrataLint.Engineering.Tests/StrataLint.Engineering.Tests.csproj`
 
+Producer CI can run its own compiled test project with `trureturing-admission project-test --built-assembly PATH [--filter FILTER]`. The basename must match one of these two test assemblies. VSTest loads it and its dependencies from the supplied build directory. The installed, owner-specific TRX validator checks the resulting test run.
+
 The package builds both projects in Release with locked restore from `admission-source.json`. From the consumer's working directory, the command starts the .NET SDK's VSTest runner on the installed assembly. It passes a supplied filter as one argument. The installed TestEvidence verifier checks the TRX count and requires an executed identity from the selected assembly. Invalid selections, missing installation files and empty test runs exit 2. When set, `TEST_RESULTS_DIRECTORY` retains each invocation's TRX in its own subdirectory. A relative path is resolved in the consumer's working directory. Other projects use the host's legacy test entry.
 
 Verus checks which installed DLL filename the command can select from the project path and option shape. The Admission archive workflow qualifies the public command through a checksum-pinned mise HTTP installation on each of its three platforms. The test compares TRX test identities and outcomes with the observed Tools #226 and #229 runs.
