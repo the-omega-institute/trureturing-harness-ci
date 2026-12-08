@@ -30,6 +30,15 @@ Run `trureturing-ci-check local-unit NAME` from the consumer checkout to run one
 
 Verus checks the option mask transition and the required changed-paths option. The command trusts OS argument and process handling, the published managed assemblies and the .NET runtime. The registered repository rules and rendering behavior are exercised by their own tests and by comparing the actual host.
 
+`trureturing-admission project-test PROJECT [--filter FILTER]` accepts these exact repository-relative paths.
+
+- `tools/tests/StrataLint.TestEvidence.Tests/StrataLint.TestEvidence.Tests.csproj`
+- `tools/tests/StrataLint.Engineering.Tests/StrataLint.Engineering.Tests.csproj`
+
+The package builds both projects in Release with locked restore from `admission-source.json`. From the consumer's working directory, the command starts the .NET SDK's VSTest runner on the installed assembly. It passes a supplied filter as one argument. The installed TestEvidence verifier checks the TRX count and requires an executed identity from the selected assembly. Invalid selections, missing installation files and empty test runs exit 2. When set, `TEST_RESULTS_DIRECTORY` retains each invocation's TRX in its own subdirectory. A relative path is resolved in the consumer's working directory. Other projects use the host's legacy test entry.
+
+Verus checks which installed DLL filename the command can select from the project path and option shape. The Admission archive workflow qualifies the public command through a checksum-pinned mise HTTP installation on each of its three platforms. The test compares TRX test identities and outcomes with the observed Tools #226 and #229 runs.
+
 `trureturing-admission check-source --current [--protected-base SHA]` runs the source prerequisite used by the local gate. Verus checks the accepted argument forms. The managed repository reader validates the protected base and runs the registered source rules with the caller's working directory.
 
 An aggregate-free host selects released rule build inputs for the protected source prerequisite by declaring `Meta/ReportProducers/source-rule-build-inputs.json` in FILEMAP and supplying `{"schema":"source-rule-build-inputs-v1"}` at that path. The host installs admission through `Meta/current-admission/mise.toml`, whose pinned checksum authenticates the archive. The protected prerequisite requires this profile as a tracked regular file and validates the materials from the running installation.

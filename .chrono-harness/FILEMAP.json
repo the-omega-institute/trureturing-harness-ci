@@ -732,6 +732,18 @@
       ]
     },
     {
+      "path": "ci-detect/src/project_test.rs",
+      "owner": "ci-detect",
+      "surface": "product",
+      "cost": "unmeasured",
+      "edges": [
+        {
+          "kind": "test-execution",
+          "to": "test:ci-detect-tests"
+        }
+      ]
+    },
+    {
       "path": "ci-detect/src/report_sources.rs",
       "owner": "ci-detect",
       "surface": "product",
@@ -936,6 +948,18 @@
       ]
     },
     {
+      "path": "ci-detect/tests/documented_project_tests.json",
+      "owner": "ci-detect",
+      "surface": "product",
+      "cost": "unmeasured",
+      "edges": [
+        {
+          "kind": "test-execution",
+          "to": "test:ci-detect-tests"
+        }
+      ]
+    },
+    {
       "path": "ci-detect/tests/installed_check_fast.py",
       "owner": "ci-detect",
       "surface": "product",
@@ -949,6 +973,18 @@
     },
     {
       "path": "ci-detect/tests/installed_compile_proof.py",
+      "owner": "ci-detect",
+      "surface": "product",
+      "cost": "unmeasured",
+      "edges": [
+        {
+          "kind": "test-execution",
+          "to": "test:ci-detect-tests"
+        }
+      ]
+    },
+    {
+      "path": "ci-detect/tests/installed_project_test.py",
       "owner": "ci-detect",
       "surface": "product",
       "cost": "unmeasured",
