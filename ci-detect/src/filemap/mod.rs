@@ -381,8 +381,9 @@ pub fn check_repository(scope_file: Option<&str>, mut output: impl std::io::Writ
                     });
                 }
                 worktree.sort_unstable_by(|left, right| ordinal(&left.path, &right.path));
-            } else {
-                admission_materials::supply(root, &registry, &mut worktree)?;
+            }
+            admission_materials::supply(root, &registry, &release_paths, &mut worktree)?;
+            if release.is_none() {
                 compile_proof::supply(root, &registry, &mut worktree)?;
                 cache_ensure::supply(root, &registry, &mut worktree, inspection)?;
                 lean_report::supply_materials(root, &registry, &mut worktree, inspection)?;

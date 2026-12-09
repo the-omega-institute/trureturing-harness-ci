@@ -1,7 +1,11 @@
 //! Resolve registered source-check materials from the host-selected Admission package.
 use super::{Registry, Result, admission, admission_readers, facts, release};
 use serde::Deserialize;
-use std::{collections::BTreeMap, os::fd::OwnedFd, path::Path};
+use std::{
+    collections::{BTreeMap, HashSet},
+    os::fd::OwnedFd,
+    path::Path,
+};
 
 const REGISTRATION: &str = "Meta/ci-checks.json";
 const CLI_LOCK: &str = "tools/StrataLint.Cli/packages.lock.json";
@@ -54,10 +58,14 @@ fn material_bytes(
 pub(super) fn supply(
     root: &Path,
     registry: &Registry,
+    release_paths: &HashSet<&str>,
     rows: &mut Vec<facts::WorktreeRow>,
 ) -> Result<()> {
     let mut enabled = Vec::new();
     for &(path, variable) in MATERIALS {
+        if release_paths.contains(path) {
+            continue;
+        }
         if let Some(value) = std::env::var_os(variable) {
             let digest = value
                 .into_string()
