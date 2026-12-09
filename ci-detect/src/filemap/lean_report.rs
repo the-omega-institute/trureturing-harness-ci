@@ -99,15 +99,22 @@ fn verified_reader(package: &Path) -> Result<Vec<u8>> {
 
 /// The scoped workspace invokes its supervisor and the Inspector launcher selected by Make.
 pub(super) fn reg_inspector_selected(
-    candidate: &super::conform::Candidate,
+    registry: &super::Registry,
     rows: &[facts::WorktreeRow],
 ) -> Result<bool> {
     let Some(package) = std::env::var_os(PROVIDER) else {
         return Ok(false);
     };
     let host = std::env::current_dir().map_err(|e| e.to_string())?;
-    if !candidate.tracked_judge_program(PIN)
-        || !candidate.tracked_judge_program(WORKSPACE_PROFILE)
+    let tracked = |path: &str| {
+        registry.tracked_judge_program(
+            path,
+            rows.iter()
+                .find(|row| row.path == path && row.effective_mode.is_some()),
+        )
+    };
+    if !tracked(PIN)
+        || !tracked(WORKSPACE_PROFILE)
         || facts::entry_exists(&host.join(release::PIN))?
         || std::env::var_os("STRATALINT_REPORT_FACT_SELECTION")
             .is_some_and(|s| !s.as_os_str().as_bytes().trim_ascii().is_empty())
@@ -116,7 +123,7 @@ pub(super) fn reg_inspector_selected(
     }
     let claimed = facts::indexed_tools_paths(&host, rows)?;
     for path in [SCOPED_SCRIPT, SUPERVISOR, INSPECTOR_SOURCE] {
-        if !matches!(candidate.registry.matches(path).as_slice(), [entry]
+        if !matches!(registry.matches(path).as_slice(), [entry]
             if entry.kind == Kind::Program && entry.plane == Plane::Judge
             && entry.row.runtime_disposition == "committed-source" && entry.link.is_none())
             || facts::host_owns(&host, path, &claimed)?
@@ -228,22 +235,45 @@ fn pinned_reg_inspector(bytes: &[u8]) -> Result<bool> {
 const MATERIALS: &str = "tools/lean-inspector/materials.py";
 const MATERIALS_DIGEST: &str = "TRURETURING_FILEMAP_INSPECTOR_MATERIALS_SHA256";
 
+const BUILD_WORK: &str = "tools/lean-inspector/build_work.py";
+const BUILD_WORK_DIGEST: &str = "TRURETURING_FILEMAP_INSPECTOR_BUILD_WORK_SHA256";
+
 /// Make installs the root Inspector and exports its resolved directory before invoking FILEMAP.
-pub(super) fn supply_materials(
+pub(super) fn supply_inspector_sources(
     host: &Path,
     registry: &super::Registry,
     rows: &mut Vec<facts::WorktreeRow>,
     scope: &super::scope::Scope,
 ) -> Result<()> {
-    if !scope.includes(MATERIALS) || !registry.registered_judge_program(MATERIALS) {
+    if !registry.tracked_judge_program(PIN, rows.iter().find(|row| row.path == PIN)) {
         return Ok(());
     }
-    let Some(selected) = std::env::var_os(MATERIALS_DIGEST) else {
+    let mut selected = Vec::new();
+    for (path, variable) in [
+        (MATERIALS, MATERIALS_DIGEST),
+        (BUILD_WORK, BUILD_WORK_DIGEST),
+    ] {
+        if scope.includes(path)
+            && registry.registered_judge_program(path)
+            && let Some(digest) = std::env::var_os(variable)
+        {
+            selected.push((path, variable, digest));
+        }
+    }
+    if selected.is_empty() {
         return Ok(());
-    };
-    if !registry.tracked_judge_program(PIN, rows.iter().find(|row| row.path == PIN))
-        || facts::host_owns(host, MATERIALS, &facts::indexed_tools_paths(host, rows)?)?
-    {
+    }
+    let claimed = facts::indexed_tools_paths(host, rows)?;
+    let mut needed = Vec::new();
+    for selection in selected {
+        let (path, _, _) = selection;
+        if !facts::host_owns(host, path, &claimed)?
+            && (path != BUILD_WORK || reg_inspector_selected(registry, rows)?)
+        {
+            needed.push(selection);
+        }
+    }
+    if needed.is_empty() {
         return Ok(());
     }
     let host_directory = release::open_root(host)?;
@@ -256,18 +286,20 @@ pub(super) fn supply_materials(
     let package = std::env::var_os(PROVIDER).ok_or_else(|| {
         format!("{PROVIDER}: missing Inspector directory from the Make installation")
     })?;
-    let expected = selected
-        .to_str()
-        .filter(|v| policy::tools_release_digest(v.as_bytes()))
-        .ok_or_else(|| format!("{MATERIALS_DIGEST}: expected a SHA-256 digest"))?;
-    let package = Path::new(&package);
-    let root = verify_reg_inspector(package)?;
-    let source = material_source(&root, expected)?;
-    facts::supply_published(host, rows, vec![(MATERIALS.to_owned(), source)])
+    let root = verify_reg_inspector(Path::new(&package))?;
+    let mut files = Vec::new();
+    for (path, variable, digest) in needed {
+        let expected = digest
+            .to_str()
+            .filter(|v| policy::tools_release_digest(v.as_bytes()))
+            .ok_or_else(|| format!("{variable}: expected a SHA-256 digest"))?;
+        files.push((path.to_owned(), inspector_source(&root, path, expected)?));
+    }
+    facts::supply_published(host, rows, files)
 }
 
-fn material_source(root: &std::os::fd::OwnedFd, digest: &str) -> Result<Vec<u8>> {
-    release::verified_package_member(root, MATERIALS, Some(0o644), digest)
+fn inspector_source(root: &std::os::fd::OwnedFd, path: &str, digest: &str) -> Result<Vec<u8>> {
+    release::verified_package_member(root, path, Some(0o644), digest)
 }
 
 fn verify_reg_inspector(package: &Path) -> Result<std::os::fd::OwnedFd> {
@@ -560,23 +592,25 @@ checksum = "sha256:{checksum}"
         use std::os::unix::fs::{PermissionsExt, symlink};
         let temp = tempfile::tempdir().unwrap();
         let root = release::open_root(temp.path()).unwrap();
-        let path = temp.path().join(MATERIALS);
-        let source = b"issued Inspector material";
-        let digest = crate::sha256_hex(source);
-        std::fs::create_dir_all(path.parent().unwrap()).unwrap();
-        assert!(material_source(&root, &digest).is_err());
-        std::fs::write(&path, source).unwrap();
-        assert_eq!(material_source(&root, &digest).unwrap(), source);
-        std::fs::write(&path, b"other").unwrap();
-        assert!(material_source(&root, &digest).is_err());
-        std::fs::write(&path, source).unwrap();
-        std::fs::set_permissions(&path, std::fs::Permissions::from_mode(0o755)).unwrap();
-        assert!(material_source(&root, &digest).is_err());
-        std::fs::remove_file(&path).unwrap();
-        let target = temp.path().join("actual");
-        std::fs::write(&target, source).unwrap();
-        symlink(target, path).unwrap();
-        assert!(material_source(&root, &digest).is_err());
+        for name in [MATERIALS, BUILD_WORK] {
+            let path = temp.path().join(name);
+            let source = b"issued Inspector material";
+            let digest = crate::sha256_hex(source);
+            std::fs::create_dir_all(path.parent().unwrap()).unwrap();
+            assert!(inspector_source(&root, name, &digest).is_err());
+            std::fs::write(&path, source).unwrap();
+            assert_eq!(inspector_source(&root, name, &digest).unwrap(), source);
+            std::fs::write(&path, b"other").unwrap();
+            assert!(inspector_source(&root, name, &digest).is_err());
+            std::fs::write(&path, source).unwrap();
+            std::fs::set_permissions(&path, std::fs::Permissions::from_mode(0o755)).unwrap();
+            assert!(inspector_source(&root, name, &digest).is_err());
+            std::fs::remove_file(&path).unwrap();
+            let target = temp.path().join(name.replace('/', "_"));
+            std::fs::write(&target, source).unwrap();
+            symlink(target, path).unwrap();
+            assert!(inspector_source(&root, name, &digest).is_err());
+        }
     }
 
     #[test]

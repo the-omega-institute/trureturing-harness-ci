@@ -719,7 +719,7 @@ pub(super) fn inspect(
             entry.pattern(),
             "lean-inspector",
         ) && entry.verifies("lean-inspector")
-    }) && lean_report::reg_inspector_selected(&candidate, worktree)?;
+    }) && lean_report::reg_inspector_selected(candidate.registry, worktree)?;
     let (counts, headroom) = super::headroom::observe(&candidate)?;
     let registry_inputs = super::actors::RegistryInputs {
         headroom: counts.filter(|_| matches!(headroom, admission::Observation::Verified)),

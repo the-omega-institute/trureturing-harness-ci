@@ -386,7 +386,7 @@ pub fn check_repository(scope_file: Option<&str>, mut output: impl std::io::Writ
             if release.is_none() {
                 compile_proof::supply(root, &registry, &mut worktree)?;
                 cache_ensure::supply(root, &registry, &mut worktree, inspection)?;
-                lean_report::supply_materials(root, &registry, &mut worktree, inspection)?;
+                lean_report::supply_inspector_sources(root, &registry, &mut worktree, inspection)?;
                 report_workspace::supply(root, &registry, &mut worktree, inspection)?;
                 inspector_interface::supply(root, &registry, &mut worktree)?;
                 inspector_manifests::supply(root, &registry, &mut worktree)?;
