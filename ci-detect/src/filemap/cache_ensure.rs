@@ -56,26 +56,45 @@ fn package(root: &Path) -> Result<std::os::fd::OwnedFd> {
         .ok_or_else(|| format!("{PROFILE}: missing {TOOL}"))?;
     let (platform, asset, _) = compiled_judge::runtime_platform()?;
     compiled_judge::verify_runtime_pin(tool, platform, asset)?;
-    let (archive, executable) = match platform {
-        "linux-arm64" => (
+    let version = tool
+        .get("version")
+        .and_then(toml::Value::as_str)
+        .unwrap_or("");
+    let (archive, executable) = match (version, platform) {
+        ("0.1.0-beta.1.pr.205", "linux-arm64") => (
             "sha256:897eebbd08fd7aa822b539e7b954f8ef756e098b670fad88106f892b5af3938d",
             "15f438a2ef46baaab666d13950f53b0736d9e09861b2fc945f4f538221dc50c2",
         ),
-        "linux-x64" => (
+        ("0.1.0-beta.1.pr.205", "linux-x64") => (
             "sha256:09ee7faa929f1ee574ae06f891a693490fea2484506546f26bf00be7c8e9e846",
             "fa94c99cd7d0d8df1fe035d8e0a19bce11a450d1606102737d3370d5710d2f7b",
         ),
-        "macos-arm64" => (
+        ("0.1.0-beta.1.pr.205", "macos-arm64") => (
             "sha256:bc2a3db3666c6f70941d395f0a387d71ba608208e9d6909da91714136652bb91",
             "8912641e988c512bb1943adb54c8a1a7fb9de1f30d3ef2ada8dfe8dbf2b56c9f",
         ),
-        _ => return Err("unsupported cache-ensure runtime platform".into()),
+        ("0.1.0-beta.1.pr.289", "linux-arm64") => (
+            "sha256:9dc46ca26dfa8b24604ef106dd79fc4626597600d568762285f982085b3dd8ab",
+            "6dad5c0b5f9aa69978bda86c8495e443abb6a23edc81f2062517aba15a4f92b7",
+        ),
+        ("0.1.0-beta.1.pr.289", "linux-x64") => (
+            "sha256:24bb5f0e2d4241fe71c6780d31ef29be8ae1ac184824d8962b9195b0bf264263",
+            "072e1a79eb7c48f60ef584ed8c6bb6b4625ad03a18fd66f16fdf2a7f2bb66d9a",
+        ),
+        ("0.1.0-beta.1.pr.289", "macos-arm64") => (
+            "sha256:03759c8bc20353d6c0ace97255884ab43780b618a6f296857cbcaa110710dbc4",
+            "1c01d9ec5888940467596b8de1a214ef145675d2db325ab7e5d8a2576b4f8c45",
+        ),
+        _ => {
+            return Err(format!(
+                "{PROFILE}: expected an issued cache-ensure runtime for {platform}"
+            ));
+        }
     };
-    if tool.get("version").and_then(toml::Value::as_str) != Some("0.1.0-beta.1.pr.205")
-        || tool["platforms"][platform]
-            .get("checksum")
-            .and_then(toml::Value::as_str)
-            != Some(archive)
+    if tool["platforms"][platform]
+        .get("checksum")
+        .and_then(toml::Value::as_str)
+        != Some(archive)
     {
         return Err(format!(
             "{PROFILE}: expected the issued cache-ensure runtime for {platform}"
