@@ -6,7 +6,7 @@ use super::{
     facts, lean_report, release,
 };
 use crate::policy::{self, RegistryRoles};
-use std::{ffi::OsStr, os::fd::OwnedFd};
+use std::{ffi::OsStr, os::fd::OwnedFd, path::Path};
 
 const TOOL: &str = "http:trureturing-admission";
 struct Reader {
@@ -110,6 +110,24 @@ fn pinned_version(profile: &toml::Table) -> Result<&str> {
     Ok(version)
 }
 
+pub(super) fn selected_package(root: &Path, profile: &toml::Table) -> Result<OwnedFd> {
+    let version = pinned_version(profile)?;
+    let executable = lean_report::scoped_executable(
+        root,
+        admission::PROFILE,
+        &format!("{TOOL}@{version}"),
+        admission::VERIFIER,
+    )?;
+    let package = executable.parent().unwrap();
+    if package.file_name() != Some(OsStr::new(version)) {
+        return Err(format!(
+            "{}: expected the selected admission version {version}",
+            admission::PROFILE
+        ));
+    }
+    release::open_root(package)
+}
+
 pub(super) fn selected(candidate: &Candidate, rows: &[facts::WorktreeRow]) -> Result<Readers> {
     let mut readers = Readers::default();
     let root = std::env::current_dir().map_err(|e| e.to_string())?;
@@ -151,21 +169,7 @@ pub(super) fn selected(candidate: &Candidate, rows: &[facts::WorktreeRow]) -> Re
     if sources.is_empty() {
         return Ok(readers);
     }
-    let version = pinned_version(&profile)?;
-    let executable = lean_report::scoped_executable(
-        &root,
-        admission::PROFILE,
-        &format!("{TOOL}@{version}"),
-        admission::VERIFIER,
-    )?;
-    let package = executable.parent().unwrap();
-    if package.file_name() != Some(OsStr::new(version)) {
-        return Err(format!(
-            "{}: expected the selected admission version {version}",
-            admission::PROFILE
-        ));
-    }
-    let directory = release::open_root(package)?;
+    let directory = selected_package(&root, &profile)?;
     for (reader, digest, observed) in sources {
         reader.verify(&directory, digest)?;
         *observed = true;
