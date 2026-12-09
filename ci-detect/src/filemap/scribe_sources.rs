@@ -45,6 +45,15 @@ const REPORT_PRODUCER: SourceSet = SourceSet {
     paths: &[REPORT_PRODUCER_SCOPE_PATH],
 };
 
+const EMBEDDED_INPUTS: SourceSet = SourceSet {
+    description: "embedded Scribe input",
+    digest_variable: "TRURETURING_FILEMAP_SCRIBE_EMBEDDED_INPUTS_SHA256",
+    paths: &[
+        "tools/StrataLint.Scribe/Vendor/Katex/katex.min.js",
+        "tools/StrataLint.Scribe/packages.lock.json",
+    ],
+};
+
 impl SourceSet {
     fn members(&self, package: &OwnedFd, expected: &str) -> Result<Vec<(String, Vec<u8>)>> {
         if !crate::policy::tools_release_digest(expected.as_bytes()) {
@@ -78,7 +87,7 @@ pub(super) fn supply(
     registry: &Registry,
     rows: &mut Vec<facts::WorktreeRow>,
 ) -> Result<()> {
-    let selected: Vec<_> = [&FROZEN, &RENDERER, &REPORT_PRODUCER]
+    let selected: Vec<_> = [&FROZEN, &RENDERER, &REPORT_PRODUCER, &EMBEDDED_INPUTS]
         .into_iter()
         .filter_map(|set| std::env::var_os(set.digest_variable).map(|digest| (set, digest)))
         .collect();
@@ -109,6 +118,42 @@ mod tests {
         fs,
         os::unix::fs::{PermissionsExt, symlink},
     };
+
+    #[test]
+    fn embedded_inputs_require_both_registered_resources() {
+        let install = tempfile::tempdir().unwrap();
+        let mut records = Vec::new();
+        for &path in EMBEDDED_INPUTS.paths {
+            let source = install.path().join(path);
+            fs::create_dir_all(source.parent().unwrap()).unwrap();
+            fs::write(source, path).unwrap();
+            records.extend(
+                format!(
+                    "{path}\x00100644\x00{}\x00",
+                    crate::sha256_hex(path.as_bytes())
+                )
+                .bytes(),
+            );
+        }
+        let directory = release::open_root(install.path()).unwrap();
+        let digest = crate::sha256_hex(&records);
+        let rows = EMBEDDED_INPUTS.members(&directory, &digest).unwrap();
+        assert_eq!(
+            rows.iter()
+                .map(|(path, _)| path.as_str())
+                .collect::<Vec<_>>(),
+            EMBEDDED_INPUTS.paths
+        );
+        for &path in EMBEDDED_INPUTS.paths {
+            let source = install.path().join(path);
+            fs::write(&source, b"changed").unwrap();
+            assert!(EMBEDDED_INPUTS.members(&directory, &digest).is_err());
+            fs::remove_file(&source).unwrap();
+            assert!(EMBEDDED_INPUTS.members(&directory, &digest).is_err());
+            fs::write(source, path).unwrap();
+        }
+        assert_eq!(EMBEDDED_INPUTS.members(&directory, &digest).unwrap(), rows);
+    }
 
     #[test]
     fn frozen_inputs_bind_paths_git_modes_and_content() {
