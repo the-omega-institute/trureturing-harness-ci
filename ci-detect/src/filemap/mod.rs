@@ -19,6 +19,7 @@ mod scribe_project;
 mod scribe_sources;
 mod snapshot_decoder;
 mod source;
+mod truth_sources;
 
 use std::collections::{BTreeSet, HashSet};
 use toml::{Table, Value};
@@ -379,6 +380,7 @@ pub fn check_repository(scope_file: Option<&str>, mut output: impl std::io::Writ
                 inspector_interface::supply(root, &registry, &mut worktree)?;
                 scribe_sources::supply(root, &registry, &mut worktree)?;
                 scribe_project::supply(root, &registry, &mut worktree)?;
+                truth_sources::supply(root, &registry, &mut worktree)?;
             }
             conform::inspect(
                 &registry,
