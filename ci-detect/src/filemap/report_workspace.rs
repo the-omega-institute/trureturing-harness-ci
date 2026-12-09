@@ -1,5 +1,5 @@
 //! Source modules staged by the scoped-report workspace before invoking the Inspector.
-use super::{Registry, Result, facts, lean_report, release, scope::Scope};
+use super::{Registry, Result, compiled_judge, facts, lean_report, release, scope::Scope};
 use facts::{Mode, WorktreeRow};
 use std::{collections::BTreeSet, os::fd::OwnedFd, path::Path};
 
@@ -234,6 +234,94 @@ pub(super) fn supply(
     facts::supply_published_with_modes(root, rows, files)
 }
 
+const PREPARE_PROFILE: &str = "Meta/report-prepare-workspace/mise.toml";
+const PREPARE_SELECTOR: &str = "Meta/report-prepare/mise.toml";
+const PREPARE_SCRIPT: &str = "tools/lean-inspector/build_inputs.py";
+const PREPARE_DIGEST: &str = "TRURETURING_FILEMAP_REPORT_PREPARE_SOURCE_SHA256";
+
+fn prepare_package(host: &Path) -> Result<OwnedFd> {
+    let directory = release::open_root(host)?;
+    let source = release::read_plain_source(&directory, PREPARE_PROFILE)?;
+    let profile: toml::Table = std::str::from_utf8(&source)
+        .map_err(|e| e.to_string())?
+        .parse()
+        .map_err(|e| format!("{PREPARE_PROFILE}: {e}"))?;
+    const TOOL: &str = "http:trureturing-compiled-judge-runtime";
+    const PROGRAM: &str = "trureturing-compiled-judge-runtime";
+    let tool = profile
+        .get("tools")
+        .and_then(|v| v.get(TOOL))
+        .and_then(toml::Value::as_table)
+        .ok_or_else(|| format!("{PREPARE_PROFILE}: missing {TOOL}"))?;
+    let (platform, asset, _) = compiled_judge::runtime_platform()?;
+    compiled_judge::verify_runtime_pin(tool, platform, asset)?;
+    let (checksum, native) = match platform {
+        "linux-arm64" => (
+            "sha256:15aedc835b0c5458eb3c63226c09a01188ea7b59a32968953ac8df91a93608f4",
+            "d5e9de12b7c61ed013e5ed0408a3dcafe2722902b0fbd873deca3442f9faa11f",
+        ),
+        "linux-x64" => (
+            "sha256:f3cf2aad4e7766d03ad4d7b9214f0ef187942a1d692476db0e4788babe90cf2d",
+            "852a5dc479564784816a67b8d495ef68aab616c5baf4fa25509f75ef4f7693ed",
+        ),
+        "macos-arm64" => (
+            "sha256:fd2488379b9ca2c785d33b75998935030156288ee708a7d7b7eb5ef29148bcca",
+            "1af5d55cdf00254e570ff79016f6ce8a737d3aab3d55a84043db02c6d162291a",
+        ),
+        _ => {
+            return Err(format!(
+                "{PREPARE_PROFILE}: unsupported platform {platform}"
+            ));
+        }
+    };
+    if tool.get("version").and_then(toml::Value::as_str) != Some("0.1.0-alpha.5.pr.186")
+        || tool["platforms"][platform]
+            .get("checksum")
+            .and_then(toml::Value::as_str)
+            != Some(checksum)
+    {
+        return Err(format!(
+            "{PREPARE_PROFILE}: expected the issued report preparation workspace"
+        ));
+    }
+    let executable = lean_report::scoped_executable(host, PREPARE_PROFILE, TOOL, PROGRAM)?;
+    let package = release::open_root(executable.parent().unwrap())?;
+    release::verified_package_member(&package, PROGRAM, Some(0o755), native)?;
+    Ok(package)
+}
+
+/// Make executes this workspace's staged Python source when both preparation profiles are tracked.
+pub(super) fn supply_prepare(
+    host: &Path,
+    registry: &Registry,
+    rows: &mut Vec<WorktreeRow>,
+    scope: &Scope,
+) -> Result<()> {
+    let Some(digest) = std::env::var_os(PREPARE_DIGEST) else {
+        return Ok(());
+    };
+    if !scope.includes(PREPARE_SCRIPT)
+        || !registry.registered_judge_program(PREPARE_SCRIPT)
+        || [PREPARE_PROFILE, PREPARE_SELECTOR].iter().any(|&path| {
+            !registry.tracked_judge_program(path, rows.iter().find(|row| row.path == path))
+        })
+        || facts::host_owns(
+            host,
+            PREPARE_SCRIPT,
+            &facts::indexed_tools_paths(host, rows)?,
+        )?
+    {
+        return Ok(());
+    }
+    let host = std::path::absolute(host).map_err(|e| e.to_string())?;
+    let package = prepare_package(&host)?;
+    let digest = digest
+        .to_str()
+        .ok_or_else(|| format!("{PREPARE_DIGEST}: expected a SHA-256 digest"))?;
+    let sources = members(&package, digest, PREPARE_DIGEST, &[(PREPARE_SCRIPT, 0o644)])?;
+    facts::supply_published_with_modes(&host, rows, sources)
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -255,6 +343,11 @@ mod tests {
     #[test]
     fn report_supervisor_requires_its_launcher_and_resource_observer() {
         exercise(SUPERVISOR_DIGEST, SUPERVISOR_SOURCES);
+    }
+
+    #[test]
+    fn prepare_workspace_requires_its_registered_python_entry() {
+        exercise(PREPARE_DIGEST, &[(PREPARE_SCRIPT, 0o644)]);
     }
 
     #[test]
@@ -346,8 +439,9 @@ mod tests {
         .unwrap();
         assert!(members(&package, &digest, variable, sources).is_err());
         fs::write(directory.join("runtime-files.txt"), registered).unwrap();
-        fs::remove_file(&file).unwrap();
-        symlink(directory.join(sources[0].0), file).unwrap();
+        let sibling = directory.join("matching-source");
+        fs::rename(&file, &sibling).unwrap();
+        symlink(sibling, file).unwrap();
         assert!(members(&package, &digest, variable, sources).is_err());
     }
 }
