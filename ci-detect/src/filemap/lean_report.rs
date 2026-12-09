@@ -225,13 +225,58 @@ fn pinned_reg_inspector(bytes: &[u8]) -> Result<bool> {
     Ok(true)
 }
 
-fn verify_reg_inspector(package: &Path) -> Result<()> {
+const MATERIALS: &str = "tools/lean-inspector/materials.py";
+const MATERIALS_DIGEST: &str = "TRURETURING_FILEMAP_INSPECTOR_MATERIALS_SHA256";
+
+/// Make installs the root Inspector and exports its resolved directory before invoking FILEMAP.
+pub(super) fn supply_materials(
+    host: &Path,
+    registry: &super::Registry,
+    rows: &mut Vec<facts::WorktreeRow>,
+    scope: &super::scope::Scope,
+) -> Result<()> {
+    if !scope.includes(MATERIALS) || !registry.registered_judge_program(MATERIALS) {
+        return Ok(());
+    }
+    let Some(selected) = std::env::var_os(MATERIALS_DIGEST) else {
+        return Ok(());
+    };
+    if !registry.tracked_judge_program(PIN, rows.iter().find(|row| row.path == PIN))
+        || facts::host_owns(host, MATERIALS, &facts::indexed_tools_paths(host, rows)?)?
+    {
+        return Ok(());
+    }
+    let host_directory = release::open_root(host)?;
+    let pin = release::read_plain_source(&host_directory, PIN)?;
+    if !pinned_reg_inspector(&pin)? {
+        return Err(format!(
+            "{PIN}: expected the selected Inspector source package"
+        ));
+    }
+    let package = std::env::var_os(PROVIDER).ok_or_else(|| {
+        format!("{PROVIDER}: missing Inspector directory from the Make installation")
+    })?;
+    let expected = selected
+        .to_str()
+        .filter(|v| policy::tools_release_digest(v.as_bytes()))
+        .ok_or_else(|| format!("{MATERIALS_DIGEST}: expected a SHA-256 digest"))?;
+    let package = Path::new(&package);
+    let root = verify_reg_inspector(package)?;
+    let source = material_source(&root, expected)?;
+    facts::supply_published(host, rows, vec![(MATERIALS.to_owned(), source)])
+}
+
+fn material_source(root: &std::os::fd::OwnedFd, digest: &str) -> Result<Vec<u8>> {
+    release::verified_package_member(root, MATERIALS, Some(0o644), digest)
+}
+
+fn verify_reg_inspector(package: &Path) -> Result<std::os::fd::OwnedFd> {
     if !package.is_absolute() {
         return Err("expected an absolute Inspector installation".into());
     }
     let root = release::open_root(package)?;
     release::verified_package_member(&root, LAUNCHER, Some(0o755), LAUNCHER_DIGEST)?;
-    Ok(())
+    Ok(root)
 }
 
 fn validation_command(host: &Path, reader: &[u8]) -> Command {
@@ -508,6 +553,30 @@ checksum = "sha256:{checksum}"
         ] {
             assert!(pinned_reg_inspector(bad.as_bytes()).is_err());
         }
+    }
+
+    #[test]
+    fn inspector_material_requires_the_selected_regular_source() {
+        use std::os::unix::fs::{PermissionsExt, symlink};
+        let temp = tempfile::tempdir().unwrap();
+        let root = release::open_root(temp.path()).unwrap();
+        let path = temp.path().join(MATERIALS);
+        let source = b"issued Inspector material";
+        let digest = crate::sha256_hex(source);
+        std::fs::create_dir_all(path.parent().unwrap()).unwrap();
+        assert!(material_source(&root, &digest).is_err());
+        std::fs::write(&path, source).unwrap();
+        assert_eq!(material_source(&root, &digest).unwrap(), source);
+        std::fs::write(&path, b"other").unwrap();
+        assert!(material_source(&root, &digest).is_err());
+        std::fs::write(&path, source).unwrap();
+        std::fs::set_permissions(&path, std::fs::Permissions::from_mode(0o755)).unwrap();
+        assert!(material_source(&root, &digest).is_err());
+        std::fs::remove_file(&path).unwrap();
+        let target = temp.path().join("actual");
+        std::fs::write(&target, source).unwrap();
+        symlink(target, path).unwrap();
+        assert!(material_source(&root, &digest).is_err());
     }
 
     #[test]
