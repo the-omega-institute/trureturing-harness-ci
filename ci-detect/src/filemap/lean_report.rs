@@ -455,13 +455,19 @@ pub(super) fn scoped_executable(
     program: &str,
 ) -> Result<std::path::PathBuf> {
     let profile = host.join(profile_path);
+    let root_profile = Path::new(profile_path).parent() == Some(Path::new(".config/mise/conf.d"));
+    let (directory, filename, ceiling) = if root_profile {
+        (host, profile_path, host.parent().unwrap_or(host).to_owned())
+    } else {
+        (profile.parent().unwrap(), "mise.toml", host.join("Meta"))
+    };
     let output = Command::new("mise")
-        .env("MISE_OVERRIDE_CONFIG_FILENAMES", "mise.toml")
-        .env("MISE_CEILING_PATHS", host.join("Meta"))
+        .env("MISE_OVERRIDE_CONFIG_FILENAMES", filename)
+        .env("MISE_CEILING_PATHS", ceiling)
         .env("MISE_ACTIVATE_AGGRESSIVE", "1")
         .arg("-q")
         .arg("-C")
-        .arg(profile.parent().unwrap())
+        .arg(directory)
         .args(["exec", tool, "--", "/usr/bin/which", program])
         .output()
         .map_err(|error| format!("{profile_path}: {error}"))?;
