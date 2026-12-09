@@ -128,7 +128,11 @@ pub(super) fn selected_package(root: &Path, name: &str, profile: &toml::Table) -
     release::open_root(package)
 }
 
-const RULE_SOURCES: [(&str, &str); 2] = [
+const ADMISSION_SOURCES: [(&str, &str); 3] = [
+    (
+        "tools/StrataLint.Cli/StrataLint.Cli.csproj",
+        "filemap_admission_project_sha256",
+    ),
     (
         "tools/StrataLint.Engine/Rules/RepositoryRules.RegManifest.cs",
         "filemap_reg_manifest_rule_sha256",
@@ -139,16 +143,16 @@ const RULE_SOURCES: [(&str, &str); 2] = [
     ),
 ];
 
-pub(super) fn supply_rule_sources(
+pub(super) fn supply_sources(
     root: &Path,
     registry: &Registry,
     rows: &mut Vec<facts::WorktreeRow>,
 ) -> Result<()> {
-    let mut rules = RULE_SOURCES
+    let mut sources = ADMISSION_SOURCES
         .into_iter()
         .filter(|(path, _)| registry.registered_judge_program(path))
         .peekable();
-    if rules.peek().is_none()
+    if sources.peek().is_none()
         || !registry.tracked_judge_program(
             admission::PROFILE,
             rows.iter().find(|row| row.path == admission::PROFILE),
@@ -162,7 +166,7 @@ pub(super) fn supply_rule_sources(
         .map_err(|error| error.to_string())?
         .parse()
         .map_err(|error| format!("{}: {error}", admission::PROFILE))?;
-    let mut bound = rules
+    let mut bound = sources
         .filter_map(|(path, key)| {
             let binding = profile.get("vars")?.get(key)?;
             Some((path, key, binding))
