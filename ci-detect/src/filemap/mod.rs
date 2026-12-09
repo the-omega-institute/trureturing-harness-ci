@@ -1,5 +1,6 @@
 mod actors;
 mod admission;
+mod admission_materials;
 mod admission_readers;
 mod archive_paths;
 mod compiled_judge;
@@ -377,6 +378,7 @@ pub fn check_repository(scope_file: Option<&str>, mut output: impl std::io::Writ
                 }
                 worktree.sort_unstable_by(|left, right| ordinal(&left.path, &right.path));
             } else {
+                admission_materials::supply_cli_lock(root, &registry, &mut worktree)?;
                 inspector_interface::supply(root, &registry, &mut worktree)?;
                 scribe_sources::supply(root, &registry, &mut worktree)?;
                 scribe_project::supply(root, &registry, &mut worktree)?;
