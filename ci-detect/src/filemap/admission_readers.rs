@@ -128,15 +128,27 @@ pub(super) fn selected_package(root: &Path, name: &str, profile: &toml::Table) -
     release::open_root(package)
 }
 
-const REG_RULE: &str = "tools/StrataLint.Engine/Rules/RepositoryRules.RegManifest.cs";
-const REG_DIGEST: &str = "filemap_reg_manifest_rule_sha256";
+const RULE_SOURCES: [(&str, &str); 2] = [
+    (
+        "tools/StrataLint.Engine/Rules/RepositoryRules.RegManifest.cs",
+        "filemap_reg_manifest_rule_sha256",
+    ),
+    (
+        "tools/StrataLint.Engine/Rules/RuleCatalog.Source.cs",
+        "filemap_source_prerequisite_sha256",
+    ),
+];
 
-pub(super) fn supply_reg_rule(
+pub(super) fn supply_rule_sources(
     root: &Path,
     registry: &Registry,
     rows: &mut Vec<facts::WorktreeRow>,
 ) -> Result<()> {
-    if !registry.registered_judge_program(REG_RULE)
+    let mut rules = RULE_SOURCES
+        .into_iter()
+        .filter(|(path, _)| registry.registered_judge_program(path))
+        .peekable();
+    if rules.peek().is_none()
         || !registry.tracked_judge_program(
             admission::PROFILE,
             rows.iter().find(|row| row.path == admission::PROFILE),
@@ -150,20 +162,37 @@ pub(super) fn supply_reg_rule(
         .map_err(|error| error.to_string())?
         .parse()
         .map_err(|error| format!("{}: {error}", admission::PROFILE))?;
-    let Some(binding) = profile.get("vars").and_then(|vars| vars.get(REG_DIGEST)) else {
-        return Ok(());
-    };
-    if facts::host_owns(root, REG_RULE, &facts::indexed_tools_paths(root, rows)?)? {
+    let mut bound = rules
+        .filter_map(|(path, key)| {
+            let binding = profile.get("vars")?.get(key)?;
+            Some((path, key, binding))
+        })
+        .peekable();
+    if bound.peek().is_none() {
         return Ok(());
     }
-    let expected = binding
-        .as_str()
-        .filter(|value| policy::tools_release_digest(value.as_bytes()))
-        .ok_or_else(|| format!("{}: invalid {REG_DIGEST}", admission::PROFILE))?;
+    let claimed = facts::indexed_tools_paths(root, rows)?;
+    let mut published = Vec::new();
+    for (path, key, binding) in bound {
+        if !facts::host_owns(root, path, &claimed)? {
+            let digest = binding
+                .as_str()
+                .filter(|value| policy::tools_release_digest(value.as_bytes()))
+                .ok_or_else(|| format!("{}: invalid {key}", admission::PROFILE))?;
+            published.push((path, digest));
+        }
+    }
+    if published.is_empty() {
+        return Ok(());
+    }
     let package = selected_package(root, admission::PROFILE, &profile)?;
-    let member = format!("sources/{REG_RULE}");
-    let bytes = release::verified_package_member(&package, &member, Some(0o644), expected)?;
-    facts::supply_published(root, rows, vec![(REG_RULE.to_owned(), bytes)])
+    let mut documents = Vec::new();
+    for (path, digest) in published {
+        let member = format!("sources/{path}");
+        let bytes = release::verified_package_member(&package, &member, Some(0o644), digest)?;
+        documents.push((path.to_owned(), bytes));
+    }
+    facts::supply_published(root, rows, documents)
 }
 
 pub(super) fn selected(candidate: &Candidate, rows: &[facts::WorktreeRow]) -> Result<Readers> {
