@@ -116,6 +116,7 @@ jobs:
         env:
           PLATFORM: ${{ matrix.platform }}
           RUNTIME: ${{ matrix.runtime }}
+          PROJECT: ${{ steps.managed.outputs.project }}
         run: |
           driver="$RUNNER_TEMP/admission-target/release/trureturing-admission"
           archive="$RUNNER_TEMP/trureturing-admission-$PLATFORM.tar.gz"
@@ -125,6 +126,7 @@ jobs:
           mkdir "$RUNNER_TEMP/installed" "$RUNNER_TEMP/consumer"
           tar -xzf "$archive" -C "$RUNNER_TEMP/installed"
           for source in \
+            "$PROJECT" \
             tools/StrataLint.Engine/RepositoryIo/RegisteredCheckMaterials.cs \
             tools/StrataLint.Engine/Rules/RepositoryRules.RegManifest.cs \
             tools/StrataLint.Engine/Rules/RuleCatalog.Source.cs \

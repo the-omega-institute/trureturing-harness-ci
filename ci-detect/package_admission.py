@@ -20,7 +20,11 @@ def package(command, managed, source, runtime, output):
                  "StrataLint.Engine.dll", "StrataLint.Scribe.dll", "Microsoft.CodeAnalysis.CSharp.dll"):
         if "managed/" + name not in files:
             raise ValueError(f"missing published admission dependency: {name}")
-    for logical in ("tools/StrataLint.Engine/RepositoryIo/RegisteredCheckMaterials.cs",
+    project = Path(json.loads(Path(__file__).with_name("admission-source.json").read_bytes())["project"])
+    if project.is_absolute() or ".." in project.parts:
+        raise ValueError(f"expected a project inside the selected source checkout: {project}")
+    for logical in (project.as_posix(),
+                    "tools/StrataLint.Engine/RepositoryIo/RegisteredCheckMaterials.cs",
                     "tools/StrataLint.Engine/Rules/RepositoryRules.RegManifest.cs",
                     "tools/StrataLint.Engine/Rules/RuleCatalog.Source.cs",
                     "tools/Trureturing.Truth/YamlSubsetParser.cs"):
