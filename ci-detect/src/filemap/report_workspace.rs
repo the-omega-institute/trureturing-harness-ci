@@ -140,6 +140,13 @@ const SUPERVISOR_SOURCES: &[(&str, u32)] = &[
     ("tools/scripts/report/report-supervisor.sh", 0o755),
 ];
 
+const LAKE_DIGEST: &str = "TRURETURING_FILEMAP_REPORT_WORKSPACE_LAKE_SHA256";
+const LAKE_MANIFEST: &str = "tools/lean-inspector/lake-manifest.json";
+const LAKE_SOURCES: &[(&str, u32)] = &[
+    (LAKE_MANIFEST, 0o644),
+    ("tools/lean-inspector/lakefile.lean", 0o644),
+];
+
 fn members(
     package: &OwnedFd,
     expected: &str,
@@ -172,6 +179,7 @@ pub(super) fn supply(
         (DIGEST, SOURCES),
         (LEAN_DIGEST, LEAN_SOURCES),
         (SUPERVISOR_DIGEST, SUPERVISOR_SOURCES),
+        (LAKE_DIGEST, LAKE_SOURCES),
     ]
     .into_iter()
     .filter_map(|(variable, sources)| {
@@ -189,8 +197,12 @@ pub(super) fn supply(
     for (variable, sources, value) in enabled {
         let mut needed = BTreeSet::new();
         for &(path, _) in sources {
+            let registration = match path {
+                LAKE_MANIFEST => "tools/lean-inspector/**/*.json",
+                _ => path,
+            };
             if scope.includes(path)
-                && registry.registered_judge_program(path)
+                && registry.registered_judge_program_pattern(path, registration)
                 && !facts::host_owns(root, path, &claimed)?
             {
                 needed.insert(path);
@@ -243,6 +255,44 @@ mod tests {
     #[test]
     fn report_supervisor_requires_its_launcher_and_resource_observer() {
         exercise(SUPERVISOR_DIGEST, SUPERVISOR_SOURCES);
+    }
+
+    #[test]
+    fn report_workspace_requires_its_lake_project_and_manifest() {
+        exercise(LAKE_DIGEST, LAKE_SOURCES);
+    }
+
+    #[test]
+    fn lake_manifest_requires_its_unique_json_registration() {
+        let pattern = "tools/lean-inspector/**/*.json";
+        let entry = |selector: &str, extra: &str| {
+            let table = format!(
+                r#"pattern = "{selector}"
+                kind = "program"
+                admission_plane = "judge"
+                produced_by = "none"
+                consumed_by = ["Lean"]
+                verified_by = ["lean-inspector"]
+                artifact_id = "none"
+                runtime_disposition = "committed-source"
+                {extra}"#
+            );
+            super::super::entry::parse(&table.parse().unwrap(), "manifest registration")
+                .ok()
+                .unwrap()
+        };
+        let mut registry = Registry {
+            entries: vec![entry(pattern, "")],
+            evidence: Vec::new(),
+            residence_violations: 0,
+            documents: Vec::new(),
+        };
+        assert!(registry.registered_judge_program_pattern(LAKE_MANIFEST, pattern));
+        assert!(!registry.registered_judge_program(LAKE_MANIFEST));
+        registry.entries.push(entry(LAKE_MANIFEST, ""));
+        assert!(!registry.registered_judge_program_pattern(LAKE_MANIFEST, pattern));
+        registry.entries = vec![entry(pattern, &format!("exclude = [\"{LAKE_MANIFEST}\"]"))];
+        assert!(!registry.registered_judge_program_pattern(LAKE_MANIFEST, pattern));
     }
 
     fn exercise(variable: &str, sources: &[(&str, u32)]) {

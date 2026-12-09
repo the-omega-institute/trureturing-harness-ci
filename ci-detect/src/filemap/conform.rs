@@ -65,8 +65,12 @@ impl Registry {
     }
 
     pub(super) fn registered_judge_program(&self, path: &str) -> bool {
+        self.registered_judge_program_pattern(path, path)
+    }
+
+    pub(super) fn registered_judge_program_pattern(&self, path: &str, pattern: &str) -> bool {
         matches!(self.matches(path).as_slice(), [entry]
-            if entry.pattern() == path
+            if entry.pattern() == pattern
                 && entry.kind == Kind::Program
                 && entry.plane == Plane::Judge
                 && entry.row.runtime_disposition == "committed-source"
