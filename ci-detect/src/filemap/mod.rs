@@ -16,6 +16,7 @@ mod inspector_interface;
 mod lean_report;
 mod paths;
 pub mod release;
+mod report_workspace;
 mod scope;
 mod scribe_project;
 mod scribe_sources;
@@ -382,6 +383,7 @@ pub fn check_repository(scope_file: Option<&str>, mut output: impl std::io::Writ
                 admission_materials::supply(root, &registry, &mut worktree)?;
                 compile_proof::supply(root, &registry, &mut worktree)?;
                 lean_report::supply_materials(root, &registry, &mut worktree, inspection)?;
+                report_workspace::supply(root, &registry, &mut worktree, inspection)?;
                 inspector_interface::supply(root, &registry, &mut worktree)?;
                 scribe_sources::supply(root, &registry, &mut worktree)?;
                 scribe_project::supply(root, &registry, &mut worktree)?;
