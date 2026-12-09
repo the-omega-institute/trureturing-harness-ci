@@ -134,6 +134,12 @@ const LEAN_SOURCES: &[(&str, u32)] = &[
     ("tools/lean-inspector/ReportWorkspace.lean", 0o644),
 ];
 
+const SUPERVISOR_DIGEST: &str = "TRURETURING_FILEMAP_REPORT_SUPERVISOR_SHA256";
+const SUPERVISOR_SOURCES: &[(&str, u32)] = &[
+    ("tools/scripts/lib/resource-observation-lib.sh", 0o644),
+    ("tools/scripts/report/report-supervisor.sh", 0o755),
+];
+
 fn members(
     package: &OwnedFd,
     expected: &str,
@@ -181,12 +187,16 @@ pub(super) fn supply(
     rows: &mut Vec<WorktreeRow>,
     scope: &Scope,
 ) -> Result<()> {
-    let enabled: Vec<_> = [(DIGEST, SOURCES), (LEAN_DIGEST, LEAN_SOURCES)]
-        .into_iter()
-        .filter_map(|(variable, sources)| {
-            std::env::var_os(variable).map(|value| (variable, sources, value))
-        })
-        .collect();
+    let enabled: Vec<_> = [
+        (DIGEST, SOURCES),
+        (LEAN_DIGEST, LEAN_SOURCES),
+        (SUPERVISOR_DIGEST, SUPERVISOR_SOURCES),
+    ]
+    .into_iter()
+    .filter_map(|(variable, sources)| {
+        std::env::var_os(variable).map(|value| (variable, sources, value))
+    })
+    .collect();
     let profile = lean_report::WORKSPACE_PROFILE;
     if enabled.is_empty()
         || !registry.tracked_judge_program(profile, rows.iter().find(|row| row.path == profile))
@@ -247,6 +257,11 @@ mod tests {
     #[test]
     fn report_workspace_requires_the_sources_compiled_by_the_lean_programs() {
         exercise(LEAN_DIGEST, LEAN_SOURCES);
+    }
+
+    #[test]
+    fn report_supervisor_requires_its_launcher_and_resource_observer() {
+        exercise(SUPERVISOR_DIGEST, SUPERVISOR_SOURCES);
     }
 
     fn exercise(variable: &str, sources: &[(&str, u32)]) {
