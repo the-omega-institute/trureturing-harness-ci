@@ -154,31 +154,12 @@ fn members(
         .map_err(|error| format!("runtime-files.txt: {error}"))?
         .lines()
         .collect();
-    let mut records = Vec::new();
-    let mut files = Vec::new();
-    for &(path, permissions) in sources {
-        if !paths.contains(path) {
-            return Err(format!(
-                "runtime-files.txt: missing scoped-report source {path}"
-            ));
-        }
-        let bytes = release::read_package_file(package, path, Some(permissions))?
-            .ok_or_else(|| format!("missing scoped-report workspace source {path}"))?;
-        let mode = if permissions == 0o755 {
-            Mode::Executable
-        } else {
-            Mode::Plain
-        };
-        for field in [path, mode.name(), &crate::sha256_hex(&bytes)] {
-            records.extend_from_slice(field.as_bytes());
-            records.push(0);
-        }
-        files.push((path.to_owned(), mode, bytes));
+    if let Some((path, _)) = sources.iter().find(|(path, _)| !paths.contains(path)) {
+        return Err(format!(
+            "runtime-files.txt: missing scoped-report source {path}"
+        ));
     }
-    if crate::sha256_hex(&records) != expected {
-        return Err("scoped-report workspace sources differ from their registered digest".into());
-    }
-    Ok(files)
+    release::registered_source_files(package, sources, expected, "scoped-report workspace")
 }
 
 pub(super) fn supply(
