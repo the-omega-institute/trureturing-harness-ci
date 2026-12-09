@@ -1,6 +1,6 @@
 //! Resolve FILEMAP's two managed readers from the same admission package as the rules.
 use super::{
-    Result, actors, admission, compiled_judge,
+    Registry, Result, actors, admission, compiled_judge,
     conform::Candidate,
     entry::{Kind, Plane},
     facts, lean_report, release,
@@ -126,6 +126,44 @@ pub(super) fn selected_package(root: &Path, name: &str, profile: &toml::Table) -
         ));
     }
     release::open_root(package)
+}
+
+const REG_RULE: &str = "tools/StrataLint.Engine/Rules/RepositoryRules.RegManifest.cs";
+const REG_DIGEST: &str = "filemap_reg_manifest_rule_sha256";
+
+pub(super) fn supply_reg_rule(
+    root: &Path,
+    registry: &Registry,
+    rows: &mut Vec<facts::WorktreeRow>,
+) -> Result<()> {
+    if !registry.registered_judge_program(REG_RULE)
+        || !registry.tracked_judge_program(
+            admission::PROFILE,
+            rows.iter().find(|row| row.path == admission::PROFILE),
+        )
+    {
+        return Ok(());
+    }
+    let directory = release::open_root(root)?;
+    let contents = release::read_plain_source(&directory, admission::PROFILE)?;
+    let profile: toml::Table = std::str::from_utf8(&contents)
+        .map_err(|error| error.to_string())?
+        .parse()
+        .map_err(|error| format!("{}: {error}", admission::PROFILE))?;
+    let Some(binding) = profile.get("vars").and_then(|vars| vars.get(REG_DIGEST)) else {
+        return Ok(());
+    };
+    if facts::host_owns(root, REG_RULE, &facts::indexed_tools_paths(root, rows)?)? {
+        return Ok(());
+    }
+    let expected = binding
+        .as_str()
+        .filter(|value| policy::tools_release_digest(value.as_bytes()))
+        .ok_or_else(|| format!("{}: invalid {REG_DIGEST}", admission::PROFILE))?;
+    let package = selected_package(root, admission::PROFILE, &profile)?;
+    let member = format!("sources/{REG_RULE}");
+    let bytes = release::verified_package_member(&package, &member, Some(0o644), expected)?;
+    facts::supply_published(root, rows, vec![(REG_RULE.to_owned(), bytes)])
 }
 
 pub(super) fn selected(candidate: &Candidate, rows: &[facts::WorktreeRow]) -> Result<Readers> {

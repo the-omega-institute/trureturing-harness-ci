@@ -388,6 +388,7 @@ pub fn check_repository(scope_file: Option<&str>, mut output: impl std::io::Writ
             }
             admission_materials::supply(root, &registry, &release_paths, &mut worktree)?;
             if release.is_none() {
+                admission_readers::supply_reg_rule(root, &registry, &mut worktree)?;
                 compile_proof::supply(root, &registry, &mut worktree)?;
                 cache_ensure::supply(root, &registry, &mut worktree, inspection)?;
                 lean_report::supply_inspector_sources(root, &registry, &mut worktree, inspection)?;
