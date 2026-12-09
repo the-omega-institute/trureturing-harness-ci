@@ -102,6 +102,15 @@ const ENGINE_PROJECT: SourceSet = SourceSet {
     ],
 };
 
+const ENGINEERING_PROJECT: SourceSet = SourceSet {
+    description: "Scribe Engineering project",
+    digest_variable: "TRURETURING_FILEMAP_SCRIBE_ENGINEERING_PROJECT_SHA256",
+    paths: &[
+        "tools/StrataLint.Engineering/StrataLint.Engineering.csproj",
+        "tools/StrataLint.Engineering/packages.lock.json",
+    ],
+};
+
 impl SourceSet {
     fn members(&self, package: &OwnedFd, expected: &str) -> Result<Vec<(String, Vec<u8>)>> {
         if !crate::policy::tools_release_digest(expected.as_bytes()) {
@@ -145,6 +154,7 @@ pub(super) fn supply(
         &SNAPSHOT_RUNTIME,
         &GENERATED_INVENTORY,
         &ENGINE_PROJECT,
+        &ENGINEERING_PROJECT,
     ]
     .into_iter()
     .filter_map(|set| std::env::var_os(set.digest_variable).map(|digest| (set, digest)))
@@ -206,6 +216,11 @@ mod tests {
     #[test]
     fn engine_project_requires_the_assembly_declarations_project_and_lock() {
         check_required_members(&ENGINE_PROJECT);
+    }
+
+    #[test]
+    fn engineering_project_requires_its_selected_project_and_lock() {
+        check_required_members(&ENGINEERING_PROJECT);
     }
 
     fn check_required_members(set: &SourceSet) {
