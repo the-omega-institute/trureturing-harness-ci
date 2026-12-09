@@ -33,7 +33,7 @@ pub(super) fn runtime_platform() -> Result<(&'static str, &'static str, &'static
     }
 }
 
-fn selected_tool(host: &Path, name: &str) -> Result<toml::Table> {
+pub(super) fn selected_tool(host: &Path, name: &str) -> Result<toml::Table> {
     let config = name.strip_prefix("trureturing-").unwrap();
     let path = host.join(format!(".config/mise/conf.d/{config}.toml"));
     let text = fs::read_to_string(&path).map_err(|error| read_error(&path, error))?;
