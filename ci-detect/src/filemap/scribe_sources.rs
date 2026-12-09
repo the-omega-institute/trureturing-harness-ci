@@ -54,6 +54,17 @@ const EMBEDDED_INPUTS: SourceSet = SourceSet {
     ],
 };
 
+const SCRIPT_COMPILER: SourceSet = SourceSet {
+    description: "Scribe script compiler",
+    digest_variable: "TRURETURING_FILEMAP_SCRIBE_COMPILER_INPUTS_SHA256",
+    paths: &[
+        "tools/Architecture/BannedSymbols.Determinism.txt",
+        "tools/Architecture/BannedSymbols.Guid.txt",
+        "tools/Architecture/BannedSymbols.txt",
+        "tools/Architecture/ScribeScriptAllowlist.txt",
+    ],
+};
+
 impl SourceSet {
     fn members(&self, package: &OwnedFd, expected: &str) -> Result<Vec<(String, Vec<u8>)>> {
         if !crate::policy::tools_release_digest(expected.as_bytes()) {
@@ -87,10 +98,16 @@ pub(super) fn supply(
     registry: &Registry,
     rows: &mut Vec<facts::WorktreeRow>,
 ) -> Result<()> {
-    let selected: Vec<_> = [&FROZEN, &RENDERER, &REPORT_PRODUCER, &EMBEDDED_INPUTS]
-        .into_iter()
-        .filter_map(|set| std::env::var_os(set.digest_variable).map(|digest| (set, digest)))
-        .collect();
+    let selected: Vec<_> = [
+        &FROZEN,
+        &RENDERER,
+        &REPORT_PRODUCER,
+        &EMBEDDED_INPUTS,
+        &SCRIPT_COMPILER,
+    ]
+    .into_iter()
+    .filter_map(|set| std::env::var_os(set.digest_variable).map(|digest| (set, digest)))
+    .collect();
     let profile = super::snapshot_decoder::PROFILE;
     if selected.is_empty()
         || !registry.tracked_judge_program(profile, rows.iter().find(|row| row.path == profile))
@@ -121,9 +138,19 @@ mod tests {
 
     #[test]
     fn embedded_inputs_require_both_registered_resources() {
+        check_required_members(&EMBEDDED_INPUTS);
+    }
+
+    #[test]
+    fn script_compiler_requires_all_four_deployed_inputs() {
+        assert_eq!(SCRIPT_COMPILER.paths.len(), 4);
+        check_required_members(&SCRIPT_COMPILER);
+    }
+
+    fn check_required_members(set: &SourceSet) {
         let install = tempfile::tempdir().unwrap();
         let mut records = Vec::new();
-        for &path in EMBEDDED_INPUTS.paths {
+        for &path in set.paths {
             let source = install.path().join(path);
             fs::create_dir_all(source.parent().unwrap()).unwrap();
             fs::write(source, path).unwrap();
@@ -137,22 +164,22 @@ mod tests {
         }
         let directory = release::open_root(install.path()).unwrap();
         let digest = crate::sha256_hex(&records);
-        let rows = EMBEDDED_INPUTS.members(&directory, &digest).unwrap();
+        let rows = set.members(&directory, &digest).unwrap();
         assert_eq!(
             rows.iter()
                 .map(|(path, _)| path.as_str())
                 .collect::<Vec<_>>(),
-            EMBEDDED_INPUTS.paths
+            set.paths
         );
-        for &path in EMBEDDED_INPUTS.paths {
+        for &path in set.paths {
             let source = install.path().join(path);
             fs::write(&source, b"changed").unwrap();
-            assert!(EMBEDDED_INPUTS.members(&directory, &digest).is_err());
+            assert!(set.members(&directory, &digest).is_err());
             fs::remove_file(&source).unwrap();
-            assert!(EMBEDDED_INPUTS.members(&directory, &digest).is_err());
+            assert!(set.members(&directory, &digest).is_err());
             fs::write(source, path).unwrap();
         }
-        assert_eq!(EMBEDDED_INPUTS.members(&directory, &digest).unwrap(), rows);
+        assert_eq!(set.members(&directory, &digest).unwrap(), rows);
     }
 
     #[test]
