@@ -94,7 +94,7 @@ pub(super) fn supply(
         .map_err(|e| e.to_string())?
         .parse()
         .map_err(|e| format!("{}: {e}", admission::PROFILE))?;
-    let directory = admission_readers::selected_package(root, &profile)?;
+    let directory = admission_readers::selected_package(root, admission::PROFILE, &profile)?;
     let mut published = Vec::new();
     for (path, digest) in needed {
         published.push((

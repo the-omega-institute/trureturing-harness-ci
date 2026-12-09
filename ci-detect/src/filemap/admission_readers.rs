@@ -71,11 +71,11 @@ impl Reader {
     }
 }
 
-fn pinned_version(profile: &toml::Table) -> Result<&str> {
+fn pinned_version<'a>(name: &str, profile: &'a toml::Table) -> Result<&'a str> {
     let tool = profile
         .get("tools")
         .and_then(|tools| tools.get(TOOL))
-        .ok_or_else(|| format!("{}: missing {TOOL}", admission::PROFILE))?;
+        .ok_or_else(|| format!("{}: missing {TOOL}", name))?;
     let version = tool
         .get("version")
         .and_then(toml::Value::as_str)
@@ -104,17 +104,17 @@ fn pinned_version(profile: &toml::Table) -> Result<&str> {
     if !policy::filemap_scoped_lean_runtime_pin(fixed, layout, canonical, checksum.as_bytes()) {
         return Err(format!(
             "{}: expected a checksum-pinned admission release for {platform}",
-            admission::PROFILE
+            name
         ));
     }
     Ok(version)
 }
 
-pub(super) fn selected_package(root: &Path, profile: &toml::Table) -> Result<OwnedFd> {
-    let version = pinned_version(profile)?;
+pub(super) fn selected_package(root: &Path, name: &str, profile: &toml::Table) -> Result<OwnedFd> {
+    let version = pinned_version(name, profile)?;
     let executable = lean_report::scoped_executable(
         root,
-        admission::PROFILE,
+        name,
         &format!("{TOOL}@{version}"),
         admission::VERIFIER,
     )?;
@@ -122,7 +122,7 @@ pub(super) fn selected_package(root: &Path, profile: &toml::Table) -> Result<Own
     if package.file_name() != Some(OsStr::new(version)) {
         return Err(format!(
             "{}: expected the selected admission version {version}",
-            admission::PROFILE
+            name
         ));
     }
     release::open_root(package)
@@ -169,7 +169,7 @@ pub(super) fn selected(candidate: &Candidate, rows: &[facts::WorktreeRow]) -> Re
     if sources.is_empty() {
         return Ok(readers);
     }
-    let directory = selected_package(&root, &profile)?;
+    let directory = selected_package(&root, admission::PROFILE, &profile)?;
     for (reader, digest, observed) in sources {
         reader.verify(&directory, digest)?;
         *observed = true;
@@ -196,7 +196,10 @@ url = "https://github.com/the-omega-institute/trureturing-harness-ci/releases/do
 checksum = "sha256:{digest}"
 "#
         );
-        assert_eq!(pinned_version(&pin.parse().unwrap()).unwrap(), version);
+        assert_eq!(
+            pinned_version(admission::PROFILE, &pin.parse().unwrap()).unwrap(),
+            version
+        );
         for bad in [
             pin.replace(version, "latest"),
             pin.replace("releases/download/", "releases/other/"),
@@ -206,7 +209,7 @@ checksum = "sha256:{digest}"
             pin.replace("version =", "bin_path = 'scripts'\nversion ="),
             pin.replace(&format!("platforms.{platform}"), "platforms.unsupported"),
         ] {
-            assert!(pinned_version(&bad.parse().unwrap()).is_err());
+            assert!(pinned_version(admission::PROFILE, &bad.parse().unwrap()).is_err());
         }
     }
 
