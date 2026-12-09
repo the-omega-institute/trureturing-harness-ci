@@ -82,23 +82,47 @@ const CONTRACT_SOURCES: &[(&str, u32)] = &[
 const PACKAGE: workspace_package::Package = workspace_package::Package {
     profile: PROFILE,
     label: "public Lean build",
-    version: "0.1.0-alpha.10.pr.229",
-    assets: &[
-        (
-            "linux-arm64",
-            "sha256:0ae161fa8e0f8ad48ba0c234b1fb22eaa6407c27b964a75dfd9988b68f072c5b",
-            "67cfc9da341fcb72c764dd4f1da5231581bebf814447e9efb895add2dc43f91f",
-        ),
-        (
-            "linux-x64",
-            "sha256:02696032cde25a33de9dc27af9dcadb9c965ce7de574dfd4e404f24c54570f25",
-            "557426471749656106f29f4b7d3823085230bcfc03b1736876216991c6522710",
-        ),
-        (
-            "macos-arm64",
-            "sha256:7f5767eaf98ca3ae0c4f6e95265c3657716b60e560d8f15161d7559d35611c12",
-            "a04fb0ad87dadb8dc31d73112fcab6eb451bdd7566c1666cfb40d57b73d4990d",
-        ),
+    releases: &[
+        workspace_package::Release {
+            version: "0.1.0-alpha.10.pr.229",
+            assets: &[
+                (
+                    "linux-arm64",
+                    "sha256:0ae161fa8e0f8ad48ba0c234b1fb22eaa6407c27b964a75dfd9988b68f072c5b",
+                    "67cfc9da341fcb72c764dd4f1da5231581bebf814447e9efb895add2dc43f91f",
+                ),
+                (
+                    "linux-x64",
+                    "sha256:02696032cde25a33de9dc27af9dcadb9c965ce7de574dfd4e404f24c54570f25",
+                    "557426471749656106f29f4b7d3823085230bcfc03b1736876216991c6522710",
+                ),
+                (
+                    "macos-arm64",
+                    "sha256:7f5767eaf98ca3ae0c4f6e95265c3657716b60e560d8f15161d7559d35611c12",
+                    "a04fb0ad87dadb8dc31d73112fcab6eb451bdd7566c1666cfb40d57b73d4990d",
+                ),
+            ],
+        },
+        workspace_package::Release {
+            version: "0.1.0-alpha.11.pr.300",
+            assets: &[
+                (
+                    "linux-arm64",
+                    "sha256:5c1b6f229b45ffdfd17e1f85f94521b7ffa6a72d71bb2672e3d677ddc98e3a1f",
+                    "ba0d100c5d89cc0ebb20c36a6c673812dfe14d2342e9806f16471176b443ebcc",
+                ),
+                (
+                    "linux-x64",
+                    "sha256:f519859baf7c6c5d2667cee2732eab5cbb8d8e062c981bac8cb24eee49f79731",
+                    "6b4f1aea3ecda2827ee358e3dc52735d92473979d1a7ffab1315f1fd9b55c36f",
+                ),
+                (
+                    "macos-arm64",
+                    "sha256:2224fd9b926611cd483228abb2b4c7537b79d68086b702a2b94c7cf21a62c22d",
+                    "cfefeb28ac67630ac385bcd0450236dc40f32ecc0c66aeeeefb9665d55ce0906",
+                ),
+            ],
+        },
     ],
 };
 
@@ -238,6 +262,47 @@ mod tests {
         fs,
         os::unix::fs::{PermissionsExt, symlink},
     };
+    #[test]
+    fn public_build_checks_version_platform_and_checksum_together() {
+        let [old, current] = PACKAGE.releases else {
+            panic!("expected both issued public builds")
+        };
+        for (release, other) in [(old, current), (current, old)] {
+            for &(platform, checksum, native) in release.assets {
+                assert_eq!(
+                    PACKAGE
+                        .native_digest(release.version, platform, checksum)
+                        .unwrap(),
+                    native
+                );
+                assert!(
+                    PACKAGE
+                        .native_digest(other.version, platform, checksum)
+                        .is_err()
+                );
+                assert!(
+                    PACKAGE
+                        .native_digest("unissued", platform, checksum)
+                        .is_err()
+                );
+                assert!(
+                    PACKAGE
+                        .native_digest(release.version, "unknown", checksum)
+                        .is_err()
+                );
+                for &(different_platform, _, _) in release.assets {
+                    if different_platform != platform {
+                        assert!(
+                            PACKAGE
+                                .native_digest(release.version, different_platform, checksum)
+                                .is_err()
+                        );
+                    }
+                }
+            }
+        }
+    }
+
     #[test]
     fn readout_requires_both_registered_modules_with_their_bound_bytes() {
         exercise_sources(READOUT_SOURCES, "compiled dependency readout");
