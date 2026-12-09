@@ -128,15 +128,8 @@ pub(super) fn ordinary_report_packages(
     {
         return Ok(None);
     }
-    let claimed = facts::indexed_tools_paths(&host, rows)?;
-    for path in [SCOPED_SCRIPT, SUPERVISOR, INSPECTOR_SOURCE] {
-        if !matches!(registry.matches(path).as_slice(), [entry]
-            if entry.kind == Kind::Program && entry.plane == Plane::Judge
-            && entry.row.runtime_disposition == "committed-source" && entry.link.is_none())
-            || facts::host_owns(&host, path, &claimed)?
-        {
-            return Ok(None);
-        }
+    if !workspace_report_sources(&host, registry, &facts::indexed_tools_paths(&host, rows)?)? {
+        return Ok(None);
     }
     let host_dir = release::open_root(&host)?;
     let Some(pin) = release::read_package_file(&host_dir, PIN, None)? else {
@@ -167,6 +160,28 @@ pub(super) fn ordinary_report_packages(
     )?;
     let inspector = verify_reg_inspector(Path::new(&package))?;
     Ok(Some((workspace_root, inspector)))
+}
+
+fn workspace_report_sources(
+    host: &Path,
+    registry: &super::Registry,
+    claimed: &std::collections::BTreeSet<String>,
+) -> Result<bool> {
+    // A checkout can supply the legacy Make entry. The installed workspace
+    // invokes its own supervisor and Inspector without running that script.
+    if facts::host_owns(host, SCOPED_SCRIPT, claimed)? {
+        return Ok(false);
+    }
+    for path in [SUPERVISOR, INSPECTOR_SOURCE] {
+        if !matches!(registry.matches(path).as_slice(), [entry]
+            if entry.kind == Kind::Program && entry.plane == Plane::Judge
+            && entry.row.runtime_disposition == "committed-source" && entry.link.is_none())
+            || facts::host_owns(host, path, claimed)?
+        {
+            return Ok(false);
+        }
+    }
+    Ok(true)
 }
 
 // The PR 181 and PR 211 report workspaces always dispatch through the installed launcher.
@@ -523,6 +538,51 @@ strip_components = 1
 bin_path = "tools/lean-inspector"
 "#
         )
+    }
+
+    #[test]
+    fn workspace_report_accepts_retired_wrapper_and_requires_its_actual_sources() {
+        let host = tempfile::tempdir().unwrap();
+        let mut registry = super::super::Registry {
+            entries: Vec::new(),
+            residence_violations: 0,
+            evidence: Vec::new(),
+            documents: Vec::new(),
+        };
+        let program = |path: &str| {
+            let row = format!(
+                r#"pattern = "{path}"
+                kind = "program"
+                admission_plane = "judge"
+                produced_by = "none"
+                consumed_by = ["automation"]
+                verified_by = ["make-gate"]
+                artifact_id = "none"
+                runtime_disposition = "committed-source""#
+            );
+            super::super::entry::parse(&row.parse().unwrap(), "fixture")
+                .ok()
+                .unwrap()
+        };
+        let claimed = Default::default();
+        for source in [SUPERVISOR, INSPECTOR_SOURCE] {
+            registry.entries = vec![program(source)];
+            assert!(!workspace_report_sources(host.path(), &registry, &claimed).unwrap());
+        }
+        registry.entries.push(program(SUPERVISOR));
+        assert!(workspace_report_sources(host.path(), &registry, &claimed).unwrap());
+        registry.entries.push(program(SCOPED_SCRIPT));
+        assert!(workspace_report_sources(host.path(), &registry, &claimed).unwrap());
+
+        for path in [SCOPED_SCRIPT, SUPERVISOR, INSPECTOR_SOURCE] {
+            let indexed = [path.to_owned()].into_iter().collect();
+            assert!(!workspace_report_sources(host.path(), &registry, &indexed).unwrap());
+            let file = host.path().join(path);
+            fs::create_dir_all(file.parent().unwrap()).unwrap();
+            fs::write(&file, b"host source").unwrap();
+            assert!(!workspace_report_sources(host.path(), &registry, &claimed).unwrap());
+            fs::remove_file(file).unwrap();
+        }
     }
 
     #[test]
