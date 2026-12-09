@@ -381,6 +381,7 @@ pub fn check_repository(scope_file: Option<&str>, mut output: impl std::io::Writ
             } else {
                 admission_materials::supply(root, &registry, &mut worktree)?;
                 compile_proof::supply(root, &registry, &mut worktree)?;
+                lean_report::supply_materials(root, &registry, &mut worktree, inspection)?;
                 inspector_interface::supply(root, &registry, &mut worktree)?;
                 scribe_sources::supply(root, &registry, &mut worktree)?;
                 scribe_project::supply(root, &registry, &mut worktree)?;
