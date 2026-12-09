@@ -86,6 +86,12 @@ const SNAPSHOT_RUNTIME: SourceSet = SourceSet {
     ],
 };
 
+const GENERATED_INVENTORY: SourceSet = SourceSet {
+    description: "Scribe generated artifact inventory",
+    digest_variable: "TRURETURING_FILEMAP_SCRIBE_GENERATED_INVENTORY_SHA256",
+    paths: &["tools/StrataLint.Engine/Metadata/GeneratedArtifactInventory.cs"],
+};
+
 impl SourceSet {
     fn members(&self, package: &OwnedFd, expected: &str) -> Result<Vec<(String, Vec<u8>)>> {
         if !crate::policy::tools_release_digest(expected.as_bytes()) {
@@ -127,6 +133,7 @@ pub(super) fn supply(
         &SCRIPT_COMPILER,
         &KATEX_NOTICES,
         &SNAPSHOT_RUNTIME,
+        &GENERATED_INVENTORY,
     ]
     .into_iter()
     .filter_map(|set| std::env::var_os(set.digest_variable).map(|digest| (set, digest)))
@@ -178,6 +185,11 @@ mod tests {
     #[test]
     fn snapshot_runtime_requires_its_compiled_sources_project_and_lock() {
         check_required_members(&SNAPSHOT_RUNTIME);
+    }
+
+    #[test]
+    fn generated_inventory_requires_the_registered_engine_document() {
+        check_required_members(&GENERATED_INVENTORY);
     }
 
     fn check_required_members(set: &SourceSet) {
