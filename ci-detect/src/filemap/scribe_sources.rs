@@ -135,6 +135,52 @@ const ENGINE_DAG: SourceSet = SourceSet {
     ],
 };
 
+const ENGINE_COMPILED_RULES: SourceSet = SourceSet {
+    description: "Scribe engine rule and anchor",
+    digest_variable: "TRURETURING_FILEMAP_SCRIBE_ENGINE_COMPILED_RULES_SHA256",
+    paths: &[
+        "tools/StrataLint.Engine/Anchors/Anchor.cs",
+        "tools/StrataLint.Engine/Anchors/AnchorSchemes.cs",
+        "tools/StrataLint.Engine/Anchors/LeanImportClosure.cs",
+        "tools/StrataLint.Engine/Rules/Anchors/AnchorReferenceRule.cs",
+        "tools/StrataLint.Engine/Rules/CurrentCapacity.cs",
+        "tools/StrataLint.Engine/Rules/ModuleStateGateRule.cs",
+        "tools/StrataLint.Engine/Rules/RegImplementationBoundary.cs",
+        "tools/StrataLint.Engine/Rules/RepositoryRules.Admission.cs",
+        "tools/StrataLint.Engine/Rules/RepositoryRules.Applicability.cs",
+        "tools/StrataLint.Engine/Rules/RepositoryRules.Content.cs",
+        "tools/StrataLint.Engine/Rules/RepositoryRules.Formulas.cs",
+        "tools/StrataLint.Engine/Rules/RepositoryRules.FrozenState.cs",
+        "tools/StrataLint.Engine/Rules/RepositoryRules.Helpers.cs",
+        "tools/StrataLint.Engine/Rules/RepositoryRules.Ledger.cs",
+        "tools/StrataLint.Engine/Rules/RepositoryRules.Projections.cs",
+        "tools/StrataLint.Engine/Rules/RepositoryRules.Structure.cs",
+        "tools/StrataLint.Engine/Rules/RepositoryRules.StructuredScan.cs",
+        "tools/StrataLint.Engine/Rules/RepositoryRules.cs",
+        "tools/StrataLint.Engine/Rules/RuleCatalog.cs",
+        "tools/StrataLint.Engine/Rules/RuleEngine.cs",
+        "tools/StrataLint.Engine/Rules/Scoping/RepositoryRules.Affected.cs",
+        "tools/StrataLint.Engine/Rules/Scoping/StrataLintEngineBuildInputs.cs",
+        "tools/StrataLint.Engine/Rules/ScribeBudget/RepositoryRules.ScribeBudget.cs",
+        "tools/StrataLint.Engine/Rules/ScribeBudget/ScribeLegacyConstructorScanner.cs",
+        "tools/StrataLint.Engine/Rules/ScribeNarrative/RepositoryRules.ScribeNarrative.cs",
+        "tools/StrataLint.Engine/Rules/ScribeNarrative/ScribeEmissionAttestation.cs",
+        "tools/StrataLint.Engine/Rules/ScribeNarrative/ScribeNarrativeScanner.cs",
+        "tools/StrataLint.Engine/Rules/TheoryGeneration/DeclaredTemplateBindingRule.cs",
+        "tools/StrataLint.Engine/Rules/TheoryGeneration/DuplicateStatementAdvisory.cs",
+        "tools/StrataLint.Engine/Rules/TheoryGeneration/LeanDeclarationSourceNames.cs",
+        "tools/StrataLint.Engine/Rules/TheoryGeneration/UtilityAdmissionRule.cs",
+        "tools/StrataLint.Engine/Rules/TheoryGeneration/UtilityDeclarationValidator.cs",
+        "tools/StrataLint.Engine/Rules/TheoryGeneration/UtilitySyntax.cs",
+        "tools/StrataLint.Engine/Rules/Trust/JudgeSurfaceGitArguments.cs",
+        "tools/StrataLint.Engine/Rules/Trust/JudgeSurfaceGitOptionTables.cs",
+        "tools/StrataLint.Engine/Rules/Trust/JudgeSurfaceGitOptions.cs",
+        "tools/StrataLint.Engine/Rules/Trust/JudgeSurfaceRevisionScanner.cs",
+        "tools/StrataLint.Engine/Rules/Trust/JudgeSurfaceShellLexer.cs",
+        "tools/StrataLint.Engine/Rules/Trust/RepositoryRules.JudgeSurface.cs",
+    ],
+};
+
 impl SourceSet {
     fn members(&self, package: &OwnedFd, expected: &str) -> Result<Vec<(String, Vec<u8>)>> {
         if !crate::policy::tools_release_digest(expected.as_bytes()) {
@@ -181,6 +227,7 @@ pub(super) fn supply(
         &ENGINEERING_PROJECT,
         &ENGINE_SNAPSHOT,
         &ENGINE_DAG,
+        &ENGINE_COMPILED_RULES,
     ]
     .into_iter()
     .filter_map(|set| std::env::var_os(set.digest_variable).map(|digest| (set, digest)))
@@ -257,6 +304,11 @@ mod tests {
     #[test]
     fn engine_dag_requires_both_compiled_sources() {
         check_required_members(&ENGINE_DAG);
+    }
+
+    #[test]
+    fn engine_rules_require_each_compiler_document() {
+        check_required_members(&ENGINE_COMPILED_RULES);
     }
 
     fn check_required_members(set: &SourceSet) {
