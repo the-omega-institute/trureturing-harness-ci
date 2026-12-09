@@ -1,9 +1,18 @@
 use super::{Registry, Result, facts, release, scope::Scope, workspace_package};
+use std::collections::BTreeSet;
 use std::path::Path;
 
 const PROFILE: &str = "Meta/lean-build-workspace/mise.toml";
 const GIT_READER: &str = "tools/scripts/worktree/lean-git/git";
 const DIGEST: &str = "TRURETURING_FILEMAP_LEAN_BUILD_GIT_SHA256";
+const READOUT_DIGEST: &str = "TRURETURING_FILEMAP_DEPENDENCY_READOUT_SHA256";
+const READOUT_SOURCES: &[(&str, u32)] = &[
+    ("tools/lean-inspector/DependencyReadoutMain.lean", 0o644),
+    (
+        "tools/lean-inspector/LeanInformationAudit/DependencyReadout.lean",
+        0o644,
+    ),
+];
 const PACKAGE: workspace_package::Package = workspace_package::Package {
     profile: PROFILE,
     label: "public Lean build",
@@ -34,6 +43,66 @@ fn reader(package: &std::os::fd::OwnedFd, expected: &str) -> Result<Vec<u8>> {
         "public Lean build",
     )?;
     release::verified_package_member(package, GIT_READER, Some(0o755), expected)
+}
+
+fn readout_sources(
+    package: &std::os::fd::OwnedFd,
+    expected: &str,
+) -> Result<Vec<(String, facts::Mode, Vec<u8>)>> {
+    workspace_package::require_registered_sources(
+        package,
+        READOUT_SOURCES,
+        "compiled dependency readout",
+    )?;
+    release::registered_source_files(
+        package,
+        READOUT_SOURCES,
+        expected,
+        "compiled dependency readout",
+    )
+}
+
+/// The compiled-dependencies command builds the Lake entry and its readout module
+/// from the workspace selected by the public Lean build profile.
+pub(super) fn supply_readout(
+    host: &Path,
+    registry: &Registry,
+    rows: &mut Vec<facts::WorktreeRow>,
+    scope: &Scope,
+) -> Result<()> {
+    let Some(expected) = std::env::var_os(READOUT_DIGEST) else {
+        return Ok(());
+    };
+    if !registry.tracked_judge_program(PROFILE, rows.iter().find(|row| row.path == PROFILE)) {
+        return Ok(());
+    }
+    let claimed = facts::indexed_tools_paths(host, rows)?;
+    let mut needed = BTreeSet::new();
+    for &(path, _) in READOUT_SOURCES {
+        if scope.includes(path)
+            && registry.registered_judge_program(path)
+            && !facts::host_owns(host, path, &claimed)?
+        {
+            needed.insert(path);
+        }
+    }
+    if needed.is_empty() {
+        return Ok(());
+    }
+    let host = std::path::absolute(host).map_err(|error| error.to_string())?;
+    let package = PACKAGE.open(&host)?;
+    let expected = expected
+        .to_str()
+        .filter(|value| crate::policy::tools_release_digest(value.as_bytes()))
+        .ok_or_else(|| format!("{READOUT_DIGEST}: expected a SHA-256 digest"))?;
+    let files = readout_sources(&package, expected)?;
+    facts::supply_published_with_modes(
+        &host,
+        rows,
+        files
+            .into_iter()
+            .filter(|(path, _, _)| needed.contains(path.as_str())),
+    )
 }
 
 /// The public build workspace stages this executable for the Lake subprocess.
@@ -74,6 +143,40 @@ mod tests {
         fs,
         os::unix::fs::{PermissionsExt, symlink},
     };
+    #[test]
+    fn readout_requires_both_registered_modules_with_their_bound_bytes() {
+        let fixture = tempfile::tempdir().unwrap();
+        let package = release::open_root(fixture.path()).unwrap();
+        let mut record = Vec::new();
+        let mut registration = String::new();
+        for &(path, mode) in READOUT_SOURCES {
+            let file = fixture.path().join(path);
+            fs::create_dir_all(file.parent().unwrap()).unwrap();
+            fs::write(&file, path).unwrap();
+            fs::set_permissions(file, fs::Permissions::from_mode(mode)).unwrap();
+            registration.push_str(path);
+            registration.push('\n');
+            for field in [path, "100644", &crate::sha256_hex(path.as_bytes())] {
+                record.extend_from_slice(field.as_bytes());
+                record.push(0);
+            }
+        }
+        let manifest = fixture.path().join("runtime-files.txt");
+        fs::write(&manifest, &registration).unwrap();
+        let expected = crate::sha256_hex(&record);
+        let files = readout_sources(&package, &expected).unwrap();
+        assert_eq!(files.len(), 2);
+        for (name, mode, contents) in files {
+            assert_eq!(mode.name(), "100644");
+            assert_eq!(contents, name.as_bytes());
+        }
+        fs::write(&manifest, READOUT_SOURCES[0].0).unwrap();
+        assert!(readout_sources(&package, &expected).is_err());
+        fs::write(manifest, registration).unwrap();
+        fs::write(fixture.path().join(READOUT_SOURCES[1].0), "changed").unwrap();
+        assert!(readout_sources(&package, &expected).is_err());
+    }
+
     #[test]
     fn public_lean_build_requires_the_registered_executable_git_reader() {
         let root = tempfile::tempdir().unwrap();
