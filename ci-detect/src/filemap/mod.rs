@@ -13,6 +13,7 @@ mod facts;
 mod gate_authority;
 mod headroom;
 mod inspector_interface;
+mod inspector_manifests;
 mod lean_report;
 mod paths;
 pub mod release;
@@ -385,6 +386,7 @@ pub fn check_repository(scope_file: Option<&str>, mut output: impl std::io::Writ
                 lean_report::supply_materials(root, &registry, &mut worktree, inspection)?;
                 report_workspace::supply(root, &registry, &mut worktree, inspection)?;
                 inspector_interface::supply(root, &registry, &mut worktree)?;
+                inspector_manifests::supply(root, &registry, &mut worktree)?;
                 scribe_sources::supply(root, &registry, &mut worktree)?;
                 scribe_project::supply(root, &registry, &mut worktree)?;
                 truth_sources::supply(root, &registry, &mut worktree)?;
