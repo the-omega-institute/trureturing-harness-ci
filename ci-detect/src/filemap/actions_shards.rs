@@ -6,9 +6,15 @@ const PROFILE: &str = "Meta/actions-shard-identity/mise.toml";
 const TOOL: &str = "http:trureturing-compiler-cache";
 const COMMAND: &str = "trureturing-compiler-cache";
 const VERSION: &str = "0.1.0-alpha.38.pr.294";
-const DIGEST: &str = "TRURETURING_FILEMAP_ACTIONS_SHARDS_SHA256";
-const PATTERN: &str = "tools/scripts/worktree/lean_actions_shards.py";
-const MEMBER: &str = "lib/checkpoint/tools/scripts/worktree/lean_actions_shards.py";
+const CODEC: &str = "tools/scripts/worktree/lean_actions_shards.py";
+const MATERIAL: &str = "tools/scripts/worktree/cache_material.py";
+const MODULES: &[(&str, &str)] = &[
+    (CODEC, "TRURETURING_FILEMAP_ACTIONS_SHARDS_SHA256"),
+    (
+        MATERIAL,
+        "TRURETURING_FILEMAP_ACTIONS_CACHE_MATERIAL_SHA256",
+    ),
+];
 
 // Checksums of the release tarball and bin/trureturing-compiler-cache for each platform.
 const ISSUED: &[(&str, &str, &str)] = &[
@@ -73,14 +79,24 @@ fn pin(profile: &toml::Table, platform: &str, arch: &str) -> Result<&'static str
     Ok(native)
 }
 
-fn read_module(package: &OwnedFd, native: &str, expected: &str) -> Result<Vec<u8>> {
+fn read_modules(
+    package: &OwnedFd,
+    native: &str,
+    modules: &[(&str, String)],
+) -> Result<Vec<(String, facts::Mode, Vec<u8>)>> {
     release::verified_package_member(
         package,
         "bin/trureturing-compiler-cache",
         Some(0o755),
         native,
     )?;
-    release::verified_package_member(package, MEMBER, Some(0o644), expected)
+    let mut files = Vec::with_capacity(modules.len());
+    for (path, digest) in modules {
+        let member = format!("lib/checkpoint/{path}");
+        let bytes = release::verified_package_member(package, &member, Some(0o644), digest)?;
+        files.push((path.to_string(), facts::Mode::Plain, bytes));
+    }
+    Ok(files)
 }
 
 pub(super) fn supply(
@@ -89,20 +105,35 @@ pub(super) fn supply(
     rows: &mut Vec<facts::WorktreeRow>,
     scope: &Scope,
 ) -> Result<()> {
-    let Some(expected) = std::env::var_os(DIGEST) else {
-        return Ok(());
-    };
-    if !scope.includes(PATTERN)
-        || !registry.registered_judge_program(PATTERN)
-        || !registry.tracked_judge_program(PROFILE, rows.iter().find(|row| row.path == PROFILE))
-        || facts::host_owns(host, PATTERN, &facts::indexed_tools_paths(host, rows)?)?
-    {
+    if !registry.tracked_judge_program(PROFILE, rows.iter().find(|row| row.path == PROFILE)) {
         return Ok(());
     }
-    let expected = expected
-        .to_str()
-        .filter(|v| policy::tools_release_digest(v.as_bytes()))
-        .ok_or_else(|| format!("{DIGEST}: expected a SHA-256 digest"))?;
+    let selected: Vec<_> = MODULES
+        .iter()
+        .filter_map(|&(path, variable)| {
+            let digest = std::env::var_os(variable)?;
+            (scope.includes(path) && registry.registered_judge_program(path))
+                .then_some((path, variable, digest))
+        })
+        .collect();
+    if selected.is_empty() {
+        return Ok(());
+    }
+    let indexed = facts::indexed_tools_paths(host, rows)?;
+    let mut needed = Vec::new();
+    for (path, variable, digest) in selected {
+        if !facts::host_owns(host, path, &indexed)? {
+            let value = digest
+                .into_string()
+                .ok()
+                .filter(|v| policy::tools_release_digest(v.as_bytes()))
+                .ok_or_else(|| format!("{variable}: expected a SHA-256 digest"))?;
+            needed.push((path, value));
+        }
+    }
+    if needed.is_empty() {
+        return Ok(());
+    }
     let host = std::path::absolute(host).map_err(|error| error.to_string())?;
     let source = release::read_plain_source(&release::open_root(&host)?, PROFILE)?;
     let profile = std::str::from_utf8(&source)
@@ -116,12 +147,8 @@ pub(super) fn supply(
         .parent()
         .and_then(|bin| bin.parent().filter(|_| bin.ends_with("bin")))
         .ok_or_else(|| format!("{PROFILE}: expected bin/{COMMAND}"))?;
-    let contents = read_module(&release::open_root(package)?, native, expected)?;
-    facts::supply_published_with_modes(
-        &host,
-        rows,
-        [(PATTERN.to_owned(), facts::Mode::Plain, contents)],
-    )
+    let modules = read_modules(&release::open_root(package)?, native, &needed)?;
+    facts::supply_published_with_modes(&host, rows, modules)
 }
 
 #[cfg(test)]
@@ -163,29 +190,36 @@ checksum = "sha256:{archive}"
 
     #[test]
     fn actions_shard_identity_requires_its_native_binary_and_packaged_module() {
+        for &(path, _) in MODULES {
+            exercise_module(path);
+        }
+    }
+
+    fn exercise_module(path: &str) {
         let root = tempfile::tempdir().unwrap();
         let package = release::open_root(root.path()).unwrap();
         let binary = root.path().join("bin").join(COMMAND);
-        let module = root.path().join(MEMBER);
+        let module = root.path().join("lib/checkpoint").join(path);
         fs::create_dir_all(binary.parent().unwrap()).unwrap();
         fs::create_dir_all(module.parent().unwrap()).unwrap();
         let native = crate::sha256_hex(b"compiler cache");
         let expected = crate::sha256_hex(b"identity module");
+        let selected = [(path, expected.clone())];
         fs::write(&binary, b"compiler cache").unwrap();
         fs::set_permissions(&binary, fs::Permissions::from_mode(0o755)).unwrap();
-        assert!(read_module(&package, &native, &expected).is_err());
+        assert!(read_modules(&package, &native, &selected).is_err());
         fs::write(&module, b"identity module").unwrap();
         fs::set_permissions(&module, fs::Permissions::from_mode(0o644)).unwrap();
         assert_eq!(
-            read_module(&package, &native, &expected).unwrap(),
+            read_modules(&package, &native, &selected).unwrap()[0].2,
             b"identity module"
         );
-        assert!(read_module(&package, &expected, &expected).is_err());
-        assert!(read_module(&package, &native, &native).is_err());
+        assert!(read_modules(&package, &expected, &selected).is_err());
+        assert!(read_modules(&package, &native, &[(path, native.clone())]).is_err());
         fs::set_permissions(&module, fs::Permissions::from_mode(0o755)).unwrap();
-        assert!(read_module(&package, &native, &expected).is_err());
+        assert!(read_modules(&package, &native, &selected).is_err());
         fs::remove_file(&module).unwrap();
         symlink(&binary, &module).unwrap();
-        assert!(read_module(&package, &native, &native).is_err());
+        assert!(read_modules(&package, &native, &[(path, native.clone())]).is_err());
     }
 }
