@@ -47,6 +47,16 @@ const INVENTORY_BINDING: &str = "TRURETURING_FILEMAP_CACHE_ARTIFACT_INVENTORY_SH
 const INVENTORY_INPUTS: &[(&str, u32)] =
     &[("tools/scripts/worktree/lean_artifact_inventory.py", 0o644)];
 
+// The cache fetch resolves the project release, restores compiler shards and validates reports.
+const SHARD_BINDING: &str = "TRURETURING_FILEMAP_CACHE_PROJECT_SHARD_SOURCES_SHA256";
+const SHARD_INPUTS: &[(&str, u32)] = &[
+    ("tools/lean-inspector/publication.py", 0o644),
+    ("tools/scripts/worktree/lean_compile_layers.py", 0o644),
+    ("tools/scripts/worktree/lean_module_remote.py", 0o644),
+    ("tools/scripts/worktree/lean_module_shards.py", 0o644),
+    ("tools/scripts/worktree/lean_release_index.py", 0o644),
+];
+
 fn package(root: &Path) -> Result<std::os::fd::OwnedFd> {
     let host = release::open_root(root)?;
     let manifest = release::read_plain_source(&host, PROFILE)?;
@@ -121,6 +131,7 @@ pub(super) fn supply(
         (BINDING, INPUTS),
         (FETCH_BINDING, FETCH_INPUTS),
         (INVENTORY_BINDING, INVENTORY_INPUTS),
+        (SHARD_BINDING, SHARD_INPUTS),
     ];
     if !registry.tracked_judge_program(PROFILE, rows.iter().find(|row| row.path == PROFILE))
         || groups
@@ -189,6 +200,10 @@ mod tests {
     #[test]
     fn archive_inventory_requires_the_private_project_module_reader() {
         check_group(INVENTORY_INPUTS, 1);
+    }
+    #[test]
+    fn project_shard_restore_requires_its_five_executed_sources() {
+        check_group(SHARD_INPUTS, 5);
     }
     fn check_group(group: &[(&str, u32)], count: usize) {
         let install = tempfile::tempdir().unwrap();
