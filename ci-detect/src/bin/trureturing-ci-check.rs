@@ -360,9 +360,45 @@ fn pr_lean(scope: Option<&Path>) -> Result<u8> {
     execute("pr-lean", &argv, true, delta)
 }
 
+fn producer_write_set(requested: &str) -> Result<u8> {
+    #[derive(serde::Deserialize)]
+    #[serde(deny_unknown_fields)]
+    struct Entry {
+        produced_by: String,
+        runtime_disposition: String,
+        pattern: String,
+    }
+    let rows: Vec<Entry> = serde_json::from_reader(io::stdin().lock())?;
+    let mut patterns: Vec<_> = rows
+        .into_iter()
+        .filter(|row| {
+            policy::selected_producer(
+                row.produced_by.as_bytes(),
+                requested.as_bytes(),
+                row.runtime_disposition.as_bytes(),
+                b"committed-",
+            )
+        })
+        .map(|row| row.pattern)
+        .collect();
+    if patterns.is_empty() {
+        eprintln!(
+            "INFRASTRUCTURE_FAILURE filemap-conform: producer {requested} has no committed write set"
+        );
+        return Ok(2);
+    }
+    patterns.sort_unstable_by(|left, right| left.encode_utf16().cmp(right.encode_utf16()));
+    let mut output = io::BufWriter::new(io::stdout().lock());
+    for pattern in patterns {
+        writeln!(output, "{pattern}")?;
+    }
+    output.flush()?;
+    Ok(0)
+}
+
 fn run() -> Result<u8> {
     let args: Vec<_> = env::args_os().skip(1).collect();
-    let usage = "usage: trureturing-ci-check current prepare|build-judge|prerequisite|check-delta or current lean-plan|pr-lean --scope-file FILE or unit NAME [--prepare] or local-unit NAME";
+    let usage = "usage: trureturing-ci-check current prepare|build-judge|prerequisite|check-delta or current lean-plan|pr-lean --scope-file FILE or unit NAME [--prepare] or local-unit NAME or filemap-producer-write-set PRODUCER";
     if let [command, phase, flag, file] = args.as_slice()
         && command == "current"
         && flag == "--scope-file"
@@ -391,6 +427,9 @@ fn run() -> Result<u8> {
     let [command, name] = args.as_slice() else {
         return Err(usage.into());
     };
+    if command == "filemap-producer-write-set" {
+        return producer_write_set(name.to_str().ok_or("invalid producer name")?);
+    }
     if command == "local-unit" {
         return local_unit(name.to_str().ok_or("invalid unit name")?);
     }
