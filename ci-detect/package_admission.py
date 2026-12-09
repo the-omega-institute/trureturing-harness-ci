@@ -22,6 +22,7 @@ def package(command, managed, source, runtime, output):
             raise ValueError(f"missing published admission dependency: {name}")
     for logical in ("tools/StrataLint.Engine/RepositoryIo/RegisteredCheckMaterials.cs",
                     "tools/StrataLint.Engine/Rules/RepositoryRules.RegManifest.cs",
+                    "tools/StrataLint.Engine/Rules/RuleCatalog.Source.cs",
                     "tools/Trureturing.Truth/YamlSubsetParser.cs"):
         files["sources/" + logical] = source / logical
     materials = {}

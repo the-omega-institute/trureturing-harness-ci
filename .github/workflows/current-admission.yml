@@ -127,6 +127,7 @@ jobs:
           for source in \
             tools/StrataLint.Engine/RepositoryIo/RegisteredCheckMaterials.cs \
             tools/StrataLint.Engine/Rules/RepositoryRules.RegManifest.cs \
+            tools/StrataLint.Engine/Rules/RuleCatalog.Source.cs \
             tools/Trureturing.Truth/YamlSubsetParser.cs; do
             cmp "pinned-tools-source/$source" "$RUNNER_TEMP/installed/sources/$source"
           done
