@@ -4,12 +4,40 @@ use std::{os::fd::OwnedFd, path::Path};
 pub(super) struct Package {
     pub profile: &'static str,
     pub label: &'static str,
+    pub releases: &'static [Release],
+}
+
+pub(super) struct Release {
     pub version: &'static str,
     /// Mise platform, release archive checksum and extracted command SHA-256.
     pub assets: &'static [(&'static str, &'static str, &'static str)],
 }
 
 impl Package {
+    pub(super) fn native_digest(
+        &self,
+        version: &str,
+        platform: &str,
+        checksum: &str,
+    ) -> Result<&'static str> {
+        self.releases
+            .iter()
+            .find(|release| release.version == version)
+            .and_then(|release| {
+                release
+                    .assets
+                    .iter()
+                    .find(|&&(name, digest, _)| name == platform && digest == checksum)
+            })
+            .map(|&(_, _, native)| native)
+            .ok_or_else(|| {
+                format!(
+                    "{}: expected the issued {} workspace",
+                    self.profile, self.label
+                )
+            })
+    }
+
     pub fn open(&self, host: &Path) -> Result<OwnedFd> {
         const TOOL: &str = "http:trureturing-compiled-judge-runtime";
         const PROGRAM: &str = "trureturing-compiled-judge-runtime";
@@ -27,22 +55,11 @@ impl Package {
             .ok_or_else(|| format!("{profile}: missing {TOOL}"))?;
         let (platform, asset, _) = compiled_judge::runtime_platform()?;
         compiled_judge::verify_runtime_pin(tool, platform, asset)?;
-        let &(_, checksum, native) = self
-            .assets
-            .iter()
-            .find(|entry| entry.0 == platform)
-            .ok_or_else(|| format!("{profile}: unsupported platform {platform}"))?;
-        if tool.get("version").and_then(toml::Value::as_str) != Some(self.version)
-            || tool["platforms"][platform]
-                .get("checksum")
-                .and_then(toml::Value::as_str)
-                != Some(checksum)
-        {
-            return Err(format!(
-                "{profile}: expected the issued {} workspace",
-                self.label
-            ));
-        }
+        let version = tool["version"].as_str().unwrap_or_default();
+        let checksum = tool["platforms"][platform]["checksum"]
+            .as_str()
+            .unwrap_or_default();
+        let native = self.native_digest(version, platform, checksum)?;
         let executable = lean_report::scoped_executable(host, profile, TOOL, PROGRAM)?;
         let package = release::open_root(executable.parent().unwrap())?;
         release::verified_package_member(&package, PROGRAM, Some(0o755), native)?;

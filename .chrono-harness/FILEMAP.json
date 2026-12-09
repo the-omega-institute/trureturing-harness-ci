@@ -624,7 +624,55 @@
       ]
     },
     {
+      "path": "ci-detect/src/filemap/admission_materials.rs",
+      "owner": "ci-detect",
+      "surface": "product",
+      "cost": "unmeasured",
+      "edges": [
+        {
+          "kind": "test-execution",
+          "to": "test:ci-detect-tests"
+        }
+      ]
+    },
+    {
+      "path": "ci-detect/src/filemap/admission_readers.rs",
+      "owner": "ci-detect",
+      "surface": "product",
+      "cost": "unmeasured",
+      "edges": [
+        {
+          "kind": "test-execution",
+          "to": "test:ci-detect-tests"
+        }
+      ]
+    },
+    {
       "path": "ci-detect/src/filemap/archive_paths.rs",
+      "owner": "ci-detect",
+      "surface": "product",
+      "cost": "unmeasured",
+      "edges": [
+        {
+          "kind": "test-execution",
+          "to": "test:ci-detect-tests"
+        }
+      ]
+    },
+    {
+      "path": "ci-detect/src/filemap/cache_ensure.rs",
+      "owner": "ci-detect",
+      "surface": "product",
+      "cost": "unmeasured",
+      "edges": [
+        {
+          "kind": "test-execution",
+          "to": "test:ci-detect-tests"
+        }
+      ]
+    },
+    {
+      "path": "ci-detect/src/filemap/compile_proof.rs",
       "owner": "ci-detect",
       "surface": "product",
       "cost": "unmeasured",
@@ -720,6 +768,18 @@
       ]
     },
     {
+      "path": "ci-detect/src/filemap/headroom.rs",
+      "owner": "ci-detect",
+      "surface": "product",
+      "cost": "unmeasured",
+      "edges": [
+        {
+          "kind": "test-execution",
+          "to": "test:ci-detect-tests"
+        }
+      ]
+    },
+    {
       "path": "ci-detect/src/filemap/inspector_interface.rs",
       "owner": "ci-detect",
       "surface": "product",
@@ -733,6 +793,30 @@
     },
     {
       "path": "ci-detect/src/filemap/inspector_manifests.rs",
+      "owner": "ci-detect",
+      "surface": "product",
+      "cost": "unmeasured",
+      "edges": [
+        {
+          "kind": "test-execution",
+          "to": "test:ci-detect-tests"
+        }
+      ]
+    },
+    {
+      "path": "ci-detect/src/filemap/inspector_planning.rs",
+      "owner": "ci-detect",
+      "surface": "product",
+      "cost": "unmeasured",
+      "edges": [
+        {
+          "kind": "test-execution",
+          "to": "test:ci-detect-tests"
+        }
+      ]
+    },
+    {
+      "path": "ci-detect/src/filemap/lean_build.rs",
       "owner": "ci-detect",
       "surface": "product",
       "cost": "unmeasured",
@@ -792,6 +876,18 @@
       ]
     },
     {
+      "path": "ci-detect/src/filemap/report_workspace.rs",
+      "owner": "ci-detect",
+      "surface": "product",
+      "cost": "unmeasured",
+      "edges": [
+        {
+          "kind": "test-execution",
+          "to": "test:ci-detect-tests"
+        }
+      ]
+    },
+    {
       "path": "ci-detect/src/filemap/scope.rs",
       "owner": "ci-detect",
       "surface": "product",
@@ -816,6 +912,18 @@
       ]
     },
     {
+      "path": "ci-detect/src/filemap/scribe_sources.rs",
+      "owner": "ci-detect",
+      "surface": "product",
+      "cost": "unmeasured",
+      "edges": [
+        {
+          "kind": "test-execution",
+          "to": "test:ci-detect-tests"
+        }
+      ]
+    },
+    {
       "path": "ci-detect/src/filemap/snapshot_decoder.rs",
       "owner": "ci-detect",
       "surface": "product",
@@ -829,6 +937,30 @@
     },
     {
       "path": "ci-detect/src/filemap/source.rs",
+      "owner": "ci-detect",
+      "surface": "product",
+      "cost": "unmeasured",
+      "edges": [
+        {
+          "kind": "test-execution",
+          "to": "test:ci-detect-tests"
+        }
+      ]
+    },
+    {
+      "path": "ci-detect/src/filemap/truth_sources.rs",
+      "owner": "ci-detect",
+      "surface": "product",
+      "cost": "unmeasured",
+      "edges": [
+        {
+          "kind": "test-execution",
+          "to": "test:ci-detect-tests"
+        }
+      ]
+    },
+    {
+      "path": "ci-detect/src/filemap/workspace_package.rs",
       "owner": "ci-detect",
       "surface": "product",
       "cost": "unmeasured",
@@ -889,6 +1021,18 @@
     },
     {
       "path": "ci-detect/tests/filemap.rs",
+      "owner": "ci-detect-tests",
+      "surface": "product",
+      "cost": "unmeasured",
+      "edges": [
+        {
+          "kind": "test-execution",
+          "to": "test:ci-detect-tests"
+        }
+      ]
+    },
+    {
+      "path": "ci-detect/tests/fixtures/tool-headroom/mise.toml",
       "owner": "ci-detect-tests",
       "surface": "product",
       "cost": "unmeasured",

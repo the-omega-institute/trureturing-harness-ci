@@ -233,24 +233,26 @@ const PREPARE_DIGEST: &str = "TRURETURING_FILEMAP_REPORT_PREPARE_SOURCE_SHA256";
 const PREPARE_PACKAGE: workspace_package::Package = workspace_package::Package {
     profile: PREPARE_PROFILE,
     label: "report preparation",
-    version: "0.1.0-alpha.5.pr.186",
-    assets: &[
-        (
-            "linux-arm64",
-            "sha256:15aedc835b0c5458eb3c63226c09a01188ea7b59a32968953ac8df91a93608f4",
-            "d5e9de12b7c61ed013e5ed0408a3dcafe2722902b0fbd873deca3442f9faa11f",
-        ),
-        (
-            "linux-x64",
-            "sha256:f3cf2aad4e7766d03ad4d7b9214f0ef187942a1d692476db0e4788babe90cf2d",
-            "852a5dc479564784816a67b8d495ef68aab616c5baf4fa25509f75ef4f7693ed",
-        ),
-        (
-            "macos-arm64",
-            "sha256:fd2488379b9ca2c785d33b75998935030156288ee708a7d7b7eb5ef29148bcca",
-            "1af5d55cdf00254e570ff79016f6ce8a737d3aab3d55a84043db02c6d162291a",
-        ),
-    ],
+    releases: &[workspace_package::Release {
+        version: "0.1.0-alpha.5.pr.186",
+        assets: &[
+            (
+                "linux-arm64",
+                "sha256:15aedc835b0c5458eb3c63226c09a01188ea7b59a32968953ac8df91a93608f4",
+                "d5e9de12b7c61ed013e5ed0408a3dcafe2722902b0fbd873deca3442f9faa11f",
+            ),
+            (
+                "linux-x64",
+                "sha256:f3cf2aad4e7766d03ad4d7b9214f0ef187942a1d692476db0e4788babe90cf2d",
+                "852a5dc479564784816a67b8d495ef68aab616c5baf4fa25509f75ef4f7693ed",
+            ),
+            (
+                "macos-arm64",
+                "sha256:fd2488379b9ca2c785d33b75998935030156288ee708a7d7b7eb5ef29148bcca",
+                "1af5d55cdf00254e570ff79016f6ce8a737d3aab3d55a84043db02c6d162291a",
+            ),
+        ],
+    }],
 };
 
 fn preparation_registered(registry: &Registry, rows: &[WorktreeRow]) -> bool {
