@@ -31,6 +31,17 @@ const INPUTS: &[(&str, u32)] = &[
     ("tools/scripts/worktree/lean_release_volumes.py", 0o644),
 ];
 
+// Cache ensure starts the Release fetcher when a main checkout has a cold project cache.
+const FETCH_BINDING: &str = "TRURETURING_FILEMAP_CACHE_ARCHIVE_READER_SHA256";
+const FETCH_INPUTS: &[(&str, u32)] = &[
+    ("tools/scripts/report/lean-report-selection.py", 0o644),
+    ("tools/scripts/worktree/lean-cache-publish.sh", 0o755),
+    ("tools/scripts/worktree/lean_cache.py", 0o644),
+    ("tools/scripts/worktree/lean_cache_release.py", 0o644),
+    ("tools/scripts/worktree/lean_cache_release_io.py", 0o644),
+    ("tools/scripts/worktree/lean_cache_topology.py", 0o644),
+];
+
 fn package(root: &Path) -> Result<std::os::fd::OwnedFd> {
     let host = release::open_root(root)?;
     let manifest = release::read_plain_source(&host, PROFILE)?;
@@ -82,43 +93,54 @@ pub(super) fn supply(
     rows: &mut Vec<facts::WorktreeRow>,
     scope: &Scope,
 ) -> Result<()> {
-    let Some(binding) = std::env::var_os(BINDING) else {
-        return Ok(());
-    };
-    if !registry.tracked_judge_program(PROFILE, rows.iter().find(|row| row.path == PROFILE)) {
+    let groups = [(BINDING, INPUTS), (FETCH_BINDING, FETCH_INPUTS)];
+    if !registry.tracked_judge_program(PROFILE, rows.iter().find(|row| row.path == PROFILE))
+        || groups
+            .iter()
+            .all(|(variable, _)| std::env::var_os(variable).is_none())
+    {
         return Ok(());
     }
     let claimed = facts::indexed_tools_paths(root, rows)?;
-    let mut needed = BTreeSet::new();
-    for &(path, _) in INPUTS {
-        if scope.includes(path)
-            && registry.registered_judge_program(path)
-            && !facts::host_owns(root, path, &claimed)?
-        {
-            needed.insert(path);
+    let root = std::path::absolute(root).map_err(|e| e.to_string())?;
+    let mut selected_package = None;
+    let mut files = Vec::new();
+    for (variable, sources) in groups {
+        let Some(binding) = std::env::var_os(variable) else {
+            continue;
+        };
+        let mut needed = BTreeSet::new();
+        for &(path, _) in sources {
+            if scope.includes(path)
+                && registry.registered_judge_program(path)
+                && !facts::host_owns(&root, path, &claimed)?
+            {
+                needed.insert(path);
+            }
         }
+        if needed.is_empty() {
+            continue;
+        }
+        let expected = binding
+            .to_str()
+            .filter(|s| crate::policy::tools_release_digest(s.as_bytes()))
+            .ok_or_else(|| format!("{variable}: expected a SHA-256 digest"))?;
+        let dir = match &selected_package {
+            Some(dir) => dir,
+            None => selected_package.insert(package(&root)?),
+        };
+        let sources =
+            release::registered_source_files(dir, sources, expected, "cache-ensure workspace")?;
+        files.extend(
+            sources
+                .into_iter()
+                .filter(|(path, _, _)| needed.contains(path.as_str())),
+        );
     }
-    if needed.is_empty() {
+    if files.is_empty() {
         return Ok(());
     }
-    let expected = binding
-        .to_str()
-        .filter(|s| crate::policy::tools_release_digest(s.as_bytes()))
-        .ok_or_else(|| format!("{BINDING}: expected a SHA-256 digest"))?;
-    let root = std::path::absolute(root).map_err(|e| e.to_string())?;
-    let files = release::registered_source_files(
-        &package(&root)?,
-        INPUTS,
-        expected,
-        "cache-ensure workspace",
-    )?;
-    facts::supply_published_with_modes(
-        &root,
-        rows,
-        files
-            .into_iter()
-            .filter(|(p, _, _)| needed.contains(p.as_str())),
-    )
+    facts::supply_published_with_modes(&root, rows, files)
 }
 
 #[cfg(test)]
@@ -130,9 +152,16 @@ mod tests {
     };
     #[test]
     fn cache_ensure_requires_all_sixteen_staged_inputs() {
+        check_group(INPUTS, 16);
+    }
+    #[test]
+    fn cache_archive_reader_requires_its_launcher_and_five_python_sources() {
+        check_group(FETCH_INPUTS, 6);
+    }
+    fn check_group(group: &[(&str, u32)], count: usize) {
         let install = tempfile::tempdir().unwrap();
         let mut records = Vec::new();
-        for &(path, mode) in INPUTS {
+        for &(path, mode) in group {
             let f = install.path().join(path);
             fs::create_dir_all(f.parent().unwrap()).unwrap();
             fs::write(&f, path).unwrap();
@@ -148,9 +177,9 @@ mod tests {
         let dir = release::open_root(install.path()).unwrap();
         let digest = crate::sha256_hex(&records);
         let verify =
-            || release::registered_source_files(&dir, INPUTS, &digest, "cache-ensure workspace");
-        assert_eq!(verify().unwrap().len(), 16);
-        for &(path, mode) in INPUTS {
+            || release::registered_source_files(&dir, group, &digest, "cache-ensure workspace");
+        assert_eq!(verify().unwrap().len(), count);
+        for &(path, mode) in group {
             let f = install.path().join(path);
             fs::remove_file(&f).unwrap();
             assert!(verify().is_err());
@@ -160,11 +189,11 @@ mod tests {
             fs::write(&f, path).unwrap();
             assert!(verify().is_ok());
         }
-        let f = install.path().join(INPUTS[0].0);
+        let f = install.path().join(group[0].0);
         fs::set_permissions(&f, fs::Permissions::from_mode(0o600)).unwrap();
         assert!(verify().is_err());
         fs::remove_file(&f).unwrap();
-        symlink(install.path().join(INPUTS[1].0), f).unwrap();
+        symlink(install.path().join(group[1].0), f).unwrap();
         assert!(verify().is_err());
     }
 }
