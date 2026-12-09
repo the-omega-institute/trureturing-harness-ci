@@ -48,6 +48,37 @@ const PROVENANCE_SOURCES: &[(&str, u32)] = &[
         0o644,
     ),
 ];
+const CONTRACT_DIGEST: &str = "TRURETURING_FILEMAP_INSPECTOR_CONTRACT_SHA256";
+const CONTRACT_SOURCES: &[(&str, u32)] = &[
+    (
+        "tools/lean-inspector/LeanInformationAudit/Contract/CompiledExpressions.lean",
+        0o644,
+    ),
+    (
+        "tools/lean-inspector/LeanInformationAudit/Contract/Decoder.lean",
+        0o644,
+    ),
+    (
+        "tools/lean-inspector/LeanInformationAudit/Contract/Discovery.lean",
+        0o644,
+    ),
+    (
+        "tools/lean-inspector/LeanInformationAudit/Contract/InputDiscovery.lean",
+        0o644,
+    ),
+    (
+        "tools/lean-inspector/LeanInformationAudit/Contract/Literal.lean",
+        0o644,
+    ),
+    (
+        "tools/lean-inspector/LeanInformationAudit/Contract/RootStructure.lean",
+        0o644,
+    ),
+    (
+        "tools/lean-inspector/LeanInformationAudit/Contract/SourceAudit.lean",
+        0o644,
+    ),
+];
 const PACKAGE: workspace_package::Package = workspace_package::Package {
     profile: PROFILE,
     label: "public Lean build",
@@ -91,7 +122,9 @@ fn source_files(
 }
 
 fn registration(path: &str) -> &str {
-    if path.starts_with("tools/lean-inspector/LeanInformationAudit/ReadoutProvenance/") {
+    if path.starts_with("tools/lean-inspector/LeanInformationAudit/Contract/") {
+        "tools/lean-inspector/LeanInformationAudit/Contract/**/*.lean"
+    } else if path.starts_with("tools/lean-inspector/LeanInformationAudit/ReadoutProvenance/") {
         "tools/lean-inspector/LeanInformationAudit/ReadoutProvenance/**/*.lean"
     } else if path.starts_with("tools/lean-inspector/LeanInformationAudit/Registry/") {
         "tools/lean-inspector/LeanInformationAudit/Registry/**/*.lean"
@@ -109,6 +142,7 @@ pub(super) fn supply_sources(
     scope: &Scope,
 ) -> Result<()> {
     let groups = [
+        (CONTRACT_DIGEST, CONTRACT_SOURCES, "Inspector contract"),
         (
             READOUT_DIGEST,
             READOUT_SOURCES,
@@ -213,6 +247,18 @@ mod tests {
     fn inspector_provenance_requires_all_eight_registered_compiler_inputs() {
         assert_eq!(PROVENANCE_SOURCES.len(), 8);
         exercise_sources(PROVENANCE_SOURCES, "Inspector provenance and registry");
+    }
+
+    #[test]
+    fn inspector_contract_requires_all_seven_registered_compiler_inputs() {
+        for &(path, _) in CONTRACT_SOURCES {
+            assert_eq!(
+                registration(path),
+                "tools/lean-inspector/LeanInformationAudit/Contract/**/*.lean"
+            );
+        }
+        assert_eq!(CONTRACT_SOURCES.len(), 7);
+        exercise_sources(CONTRACT_SOURCES, "Inspector contract");
     }
 
     fn exercise_sources(sources: &[(&str, u32)], label: &str) {
