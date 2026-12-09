@@ -1,5 +1,5 @@
 //! Source modules staged by the scoped-report workspace before invoking the Inspector.
-use super::{Registry, Result, compiled_judge, facts, lean_report, release, scope::Scope};
+use super::{Registry, Result, facts, lean_report, release, scope::Scope, workspace_package};
 use facts::{Mode, WorktreeRow};
 use std::{collections::BTreeSet, os::fd::OwnedFd, path::Path};
 
@@ -156,22 +156,8 @@ fn members(
     if !crate::policy::tools_release_digest(expected.as_bytes()) {
         return Err(format!("{variable}: expected a SHA-256 digest"));
     }
-    require_registered_sources(package, sources)?;
+    workspace_package::require_registered_sources(package, sources, "scoped-report")?;
     release::registered_source_files(package, sources, expected, "scoped-report workspace")
-}
-
-fn require_registered_sources(package: &OwnedFd, sources: &[(&str, u32)]) -> Result<()> {
-    let registration = release::read_plain_source(package, "runtime-files.txt")?;
-    let paths: BTreeSet<_> = std::str::from_utf8(&registration)
-        .map_err(|error| format!("runtime-files.txt: {error}"))?
-        .lines()
-        .collect();
-    if let Some((path, _)) = sources.iter().find(|(path, _)| !paths.contains(path)) {
-        return Err(format!(
-            "runtime-files.txt: missing scoped-report source {path}"
-        ));
-    }
-    Ok(())
 }
 
 pub(super) fn supply(
@@ -244,56 +230,28 @@ const PREPARE_SELECTOR: &str = "Meta/report-prepare/mise.toml";
 const PREPARE_SCRIPT: &str = "tools/lean-inspector/build_inputs.py";
 const PREPARE_DIGEST: &str = "TRURETURING_FILEMAP_REPORT_PREPARE_SOURCE_SHA256";
 
-fn prepare_package(host: &Path) -> Result<OwnedFd> {
-    let directory = release::open_root(host)?;
-    let source = release::read_plain_source(&directory, PREPARE_PROFILE)?;
-    let profile: toml::Table = std::str::from_utf8(&source)
-        .map_err(|e| e.to_string())?
-        .parse()
-        .map_err(|e| format!("{PREPARE_PROFILE}: {e}"))?;
-    const TOOL: &str = "http:trureturing-compiled-judge-runtime";
-    const PROGRAM: &str = "trureturing-compiled-judge-runtime";
-    let tool = profile
-        .get("tools")
-        .and_then(|v| v.get(TOOL))
-        .and_then(toml::Value::as_table)
-        .ok_or_else(|| format!("{PREPARE_PROFILE}: missing {TOOL}"))?;
-    let (platform, asset, _) = compiled_judge::runtime_platform()?;
-    compiled_judge::verify_runtime_pin(tool, platform, asset)?;
-    let (checksum, native) = match platform {
-        "linux-arm64" => (
+const PREPARE_PACKAGE: workspace_package::Package = workspace_package::Package {
+    profile: PREPARE_PROFILE,
+    label: "report preparation",
+    version: "0.1.0-alpha.5.pr.186",
+    assets: &[
+        (
+            "linux-arm64",
             "sha256:15aedc835b0c5458eb3c63226c09a01188ea7b59a32968953ac8df91a93608f4",
             "d5e9de12b7c61ed013e5ed0408a3dcafe2722902b0fbd873deca3442f9faa11f",
         ),
-        "linux-x64" => (
+        (
+            "linux-x64",
             "sha256:f3cf2aad4e7766d03ad4d7b9214f0ef187942a1d692476db0e4788babe90cf2d",
             "852a5dc479564784816a67b8d495ef68aab616c5baf4fa25509f75ef4f7693ed",
         ),
-        "macos-arm64" => (
+        (
+            "macos-arm64",
             "sha256:fd2488379b9ca2c785d33b75998935030156288ee708a7d7b7eb5ef29148bcca",
             "1af5d55cdf00254e570ff79016f6ce8a737d3aab3d55a84043db02c6d162291a",
         ),
-        _ => {
-            return Err(format!(
-                "{PREPARE_PROFILE}: unsupported platform {platform}"
-            ));
-        }
-    };
-    if tool.get("version").and_then(toml::Value::as_str) != Some("0.1.0-alpha.5.pr.186")
-        || tool["platforms"][platform]
-            .get("checksum")
-            .and_then(toml::Value::as_str)
-            != Some(checksum)
-    {
-        return Err(format!(
-            "{PREPARE_PROFILE}: expected the issued report preparation workspace"
-        ));
-    }
-    let executable = lean_report::scoped_executable(host, PREPARE_PROFILE, TOOL, PROGRAM)?;
-    let package = release::open_root(executable.parent().unwrap())?;
-    release::verified_package_member(&package, PROGRAM, Some(0o755), native)?;
-    Ok(package)
-}
+    ],
+};
 
 fn preparation_registered(registry: &Registry, rows: &[WorktreeRow]) -> bool {
     [PREPARE_PROFILE, PREPARE_SELECTOR]
@@ -323,7 +281,7 @@ pub(super) fn supply_prepare(
         return Ok(());
     }
     let host = std::path::absolute(host).map_err(|e| e.to_string())?;
-    let package = prepare_package(&host)?;
+    let package = PREPARE_PACKAGE.open(&host)?;
     let digest = digest
         .to_str()
         .ok_or_else(|| format!("{PREPARE_DIGEST}: expected a SHA-256 digest"))?;
@@ -354,7 +312,11 @@ fn native_program(
             0o644
         };
         if mode == Mode::Executable {
-            require_registered_sources(package, &[(NATIVE, permissions)])?;
+            workspace_package::require_registered_sources(
+                package,
+                &[(NATIVE, permissions)],
+                "scoped-report",
+            )?;
         }
         let source = release::read_package_file(package, NATIVE, Some(permissions))?
             .ok_or_else(|| format!("{profile}: missing {NATIVE} at mode {permissions:o}"))?;
@@ -395,7 +357,7 @@ pub(super) fn supply_native(
         return Ok(());
     };
     let host = std::path::absolute(host).map_err(|error| error.to_string())?;
-    let prepare = prepare_package(&host)?;
+    let prepare = PREPARE_PACKAGE.open(&host)?;
     let expected = digest
         .to_str()
         .filter(|value| crate::policy::tools_release_digest(value.as_bytes()))

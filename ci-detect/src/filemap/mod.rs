@@ -15,6 +15,7 @@ mod gate_authority;
 mod headroom;
 mod inspector_interface;
 mod inspector_manifests;
+mod lean_build;
 mod lean_report;
 mod paths;
 pub mod release;
@@ -25,6 +26,7 @@ mod scribe_sources;
 mod snapshot_decoder;
 mod source;
 mod truth_sources;
+mod workspace_package;
 
 use std::collections::{BTreeSet, HashSet};
 use toml::{Table, Value};
@@ -390,6 +392,7 @@ pub fn check_repository(scope_file: Option<&str>, mut output: impl std::io::Writ
                 report_workspace::supply(root, &registry, &mut worktree, inspection)?;
                 report_workspace::supply_prepare(root, &registry, &mut worktree, inspection)?;
                 report_workspace::supply_native(root, &registry, &mut worktree, inspection)?;
+                lean_build::supply(root, &registry, &mut worktree, inspection)?;
                 inspector_interface::supply(root, &registry, &mut worktree)?;
                 inspector_manifests::supply(root, &registry, &mut worktree)?;
                 scribe_sources::supply(root, &registry, &mut worktree)?;
