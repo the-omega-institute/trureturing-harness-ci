@@ -156,6 +156,11 @@ fn members(
     if !crate::policy::tools_release_digest(expected.as_bytes()) {
         return Err(format!("{variable}: expected a SHA-256 digest"));
     }
+    require_registered_sources(package, sources)?;
+    release::registered_source_files(package, sources, expected, "scoped-report workspace")
+}
+
+fn require_registered_sources(package: &OwnedFd, sources: &[(&str, u32)]) -> Result<()> {
     let registration = release::read_plain_source(package, "runtime-files.txt")?;
     let paths: BTreeSet<_> = std::str::from_utf8(&registration)
         .map_err(|error| format!("runtime-files.txt: {error}"))?
@@ -166,7 +171,7 @@ fn members(
             "runtime-files.txt: missing scoped-report source {path}"
         ));
     }
-    release::registered_source_files(package, sources, expected, "scoped-report workspace")
+    Ok(())
 }
 
 pub(super) fn supply(
@@ -290,6 +295,12 @@ fn prepare_package(host: &Path) -> Result<OwnedFd> {
     Ok(package)
 }
 
+fn preparation_registered(registry: &Registry, rows: &[WorktreeRow]) -> bool {
+    [PREPARE_PROFILE, PREPARE_SELECTOR]
+        .iter()
+        .all(|&path| registry.tracked_judge_program(path, rows.iter().find(|row| row.path == path)))
+}
+
 /// Make executes this workspace's staged Python source when both preparation profiles are tracked.
 pub(super) fn supply_prepare(
     host: &Path,
@@ -302,9 +313,7 @@ pub(super) fn supply_prepare(
     };
     if !scope.includes(PREPARE_SCRIPT)
         || !registry.registered_judge_program(PREPARE_SCRIPT)
-        || [PREPARE_PROFILE, PREPARE_SELECTOR].iter().any(|&path| {
-            !registry.tracked_judge_program(path, rows.iter().find(|row| row.path == path))
-        })
+        || !preparation_registered(registry, rows)
         || facts::host_owns(
             host,
             PREPARE_SCRIPT,
@@ -320,6 +329,79 @@ pub(super) fn supply_prepare(
         .ok_or_else(|| format!("{PREPARE_DIGEST}: expected a SHA-256 digest"))?;
     let sources = members(&package, digest, PREPARE_DIGEST, &[(PREPARE_SCRIPT, 0o644)])?;
     facts::supply_published_with_modes(&host, rows, sources)
+}
+
+const NATIVE: &str = "tools/lean-inspector/native.py";
+const NATIVE_DIGEST: &str = "TRURETURING_FILEMAP_REPORT_NATIVE_SHA256";
+
+/// Both workspaces stage an executable. The Inspector imports its own module to aggregate reports.
+fn native_program(
+    prepare: &OwnedFd,
+    workspace: &OwnedFd,
+    inspector: &OwnedFd,
+    expected: &str,
+) -> Result<Vec<u8>> {
+    let mut records = Vec::new();
+    let mut staged = Vec::new();
+    for (profile, package, mode) in [
+        (PREPARE_PROFILE, prepare, Mode::Executable),
+        (lean_report::WORKSPACE_PROFILE, workspace, Mode::Executable),
+        (lean_report::PIN, inspector, Mode::Plain),
+    ] {
+        let permissions = if mode == Mode::Executable {
+            0o755
+        } else {
+            0o644
+        };
+        if mode == Mode::Executable {
+            require_registered_sources(package, &[(NATIVE, permissions)])?;
+        }
+        let source = release::read_package_file(package, NATIVE, Some(permissions))?
+            .ok_or_else(|| format!("{profile}: missing {NATIVE} at mode {permissions:o}"))?;
+        for field in [profile, NATIVE, mode.name(), &crate::sha256_hex(&source)] {
+            records.extend_from_slice(field.as_bytes());
+            records.push(0);
+        }
+        if profile == lean_report::WORKSPACE_PROFILE {
+            staged = source;
+        }
+    }
+    if crate::sha256_hex(&records) != expected {
+        return Err(format!(
+            "{NATIVE}: report package sources differ from their registered digest"
+        ));
+    }
+    Ok(staged)
+}
+
+pub(super) fn supply_native(
+    host: &Path,
+    registry: &Registry,
+    rows: &mut Vec<WorktreeRow>,
+    scope: &Scope,
+) -> Result<()> {
+    let Some(digest) = std::env::var_os(NATIVE_DIGEST) else {
+        return Ok(());
+    };
+    if !scope.includes(NATIVE)
+        || !registry.registered_judge_program(NATIVE)
+        || !preparation_registered(registry, rows)
+        || facts::host_owns(host, NATIVE, &facts::indexed_tools_paths(host, rows)?)?
+    {
+        return Ok(());
+    }
+    let Some((workspace, inspector)) = lean_report::ordinary_report_packages(registry, rows)?
+    else {
+        return Ok(());
+    };
+    let host = std::path::absolute(host).map_err(|error| error.to_string())?;
+    let prepare = prepare_package(&host)?;
+    let expected = digest
+        .to_str()
+        .filter(|value| crate::policy::tools_release_digest(value.as_bytes()))
+        .ok_or_else(|| format!("{NATIVE_DIGEST}: expected a SHA-256 digest"))?;
+    let source = native_program(&prepare, &workspace, &inspector, expected)?;
+    facts::supply_published_with_modes(&host, rows, [(NATIVE.to_owned(), Mode::Executable, source)])
 }
 
 #[cfg(test)]
@@ -343,6 +425,67 @@ mod tests {
     #[test]
     fn report_supervisor_requires_its_launcher_and_resource_observer() {
         exercise(SUPERVISOR_DIGEST, SUPERVISOR_SOURCES);
+    }
+
+    #[test]
+    fn native_report_validates_each_issued_copy_at_its_own_mode() {
+        let dirs = [(); 3].map(|()| tempfile::tempdir().unwrap());
+        let mut records = Vec::new();
+        let mut roots = Vec::new();
+        for (dir, (profile, mode, bytes)) in dirs.iter().zip([
+            (PREPARE_PROFILE, 0o755, "prepared"),
+            (lean_report::WORKSPACE_PROFILE, 0o755, "staged"),
+            (lean_report::PIN, 0o644, "imported"),
+        ]) {
+            let path = dir.path().join(NATIVE);
+            fs::create_dir_all(path.parent().unwrap()).unwrap();
+            fs::write(&path, bytes).unwrap();
+            fs::set_permissions(&path, fs::Permissions::from_mode(mode)).unwrap();
+            if mode == 0o755 {
+                fs::write(dir.path().join("runtime-files.txt"), NATIVE).unwrap();
+            }
+            records.extend_from_slice(
+                format!(
+                    "{profile}\x00{NATIVE}\x00100{mode:o}\x00{}\x00",
+                    crate::sha256_hex(bytes.as_bytes())
+                )
+                .as_bytes(),
+            );
+            roots.push(release::open_root(dir.path()).unwrap());
+        }
+        let expected = crate::sha256_hex(&records);
+        let read = || native_program(&roots[0], &roots[1], &roots[2], &expected);
+        assert_eq!(read().unwrap(), b"staged");
+        for dir in &dirs {
+            let path = dir.path().join(NATIVE);
+            let source = fs::read(&path).unwrap();
+            fs::write(&path, "changed").unwrap();
+            assert!(read().is_err());
+            fs::write(&path, source).unwrap();
+            let backup = dir.path().join("same-content");
+            fs::rename(&path, &backup).unwrap();
+            assert!(read().is_err());
+            symlink(&backup, &path).unwrap();
+            assert!(read().is_err());
+            fs::remove_file(&path).unwrap();
+            fs::rename(&backup, &path).unwrap();
+            let permissions = fs::metadata(&path).unwrap().permissions();
+            let wrong = if permissions.mode() & 0o111 == 0 {
+                0o755
+            } else {
+                0o644
+            };
+            fs::set_permissions(&path, fs::Permissions::from_mode(wrong)).unwrap();
+            assert!(read().is_err());
+            fs::set_permissions(&path, permissions).unwrap();
+            assert_eq!(read().unwrap(), b"staged");
+        }
+        for dir in &dirs[..2] {
+            let registration = dir.path().join("runtime-files.txt");
+            fs::write(&registration, "").unwrap();
+            assert!(read().is_err());
+            fs::write(&registration, NATIVE).unwrap();
+        }
     }
 
     #[test]

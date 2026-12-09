@@ -102,8 +102,15 @@ pub(super) fn reg_inspector_selected(
     registry: &super::Registry,
     rows: &[facts::WorktreeRow],
 ) -> Result<bool> {
+    Ok(ordinary_report_packages(registry, rows)?.is_some())
+}
+
+pub(super) fn ordinary_report_packages(
+    registry: &super::Registry,
+    rows: &[facts::WorktreeRow],
+) -> Result<Option<(std::os::fd::OwnedFd, std::os::fd::OwnedFd)>> {
     let Some(package) = std::env::var_os(PROVIDER) else {
-        return Ok(false);
+        return Ok(None);
     };
     let host = std::env::current_dir().map_err(|e| e.to_string())?;
     let tracked = |path: &str| {
@@ -119,7 +126,7 @@ pub(super) fn reg_inspector_selected(
         || std::env::var_os("STRATALINT_REPORT_FACT_SELECTION")
             .is_some_and(|s| !s.as_os_str().as_bytes().trim_ascii().is_empty())
     {
-        return Ok(false);
+        return Ok(None);
     }
     let claimed = facts::indexed_tools_paths(&host, rows)?;
     for path in [SCOPED_SCRIPT, SUPERVISOR, INSPECTOR_SOURCE] {
@@ -128,15 +135,15 @@ pub(super) fn reg_inspector_selected(
             && entry.row.runtime_disposition == "committed-source" && entry.link.is_none())
             || facts::host_owns(&host, path, &claimed)?
         {
-            return Ok(false);
+            return Ok(None);
         }
     }
     let host_dir = release::open_root(&host)?;
     let Some(pin) = release::read_package_file(&host_dir, PIN, None)? else {
-        return Ok(false);
+        return Ok(None);
     };
     if !pinned_reg_inspector(&pin)? {
-        return Ok(false);
+        return Ok(None);
     }
     let pins = workspace_profile(&host)?;
     let (platform, _, _) = compiled_judge::runtime_platform()?;
@@ -146,10 +153,10 @@ pub(super) fn reg_inspector_selected(
         digest,
         std::env::var_os("STRATALINT_SCOPED_REPORT_DRIVER").is_some(),
     ) {
-        return Ok(false);
+        return Ok(None);
     }
     let Some(workspace) = workspace_validator(&host, &pins)? else {
-        return Ok(false);
+        return Ok(None);
     };
     let workspace_root = release::open_root(workspace.parent().unwrap())?;
     release::verified_package_member(
@@ -158,8 +165,8 @@ pub(super) fn reg_inspector_selected(
         Some(0o755),
         "d47fce2f3144531859d3a620228eb58ae4608f2aee97d49583b7102b0f9c0f01",
     )?;
-    verify_reg_inspector(Path::new(&package))?;
-    Ok(true)
+    let inspector = verify_reg_inspector(Path::new(&package))?;
+    Ok(Some((workspace_root, inspector)))
 }
 
 // The PR 181 and PR 211 report workspaces always dispatch through the installed launcher.
