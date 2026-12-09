@@ -359,6 +359,15 @@ pub fn filemap_scoped_lean_runtime_pin(fixed: bool, layout: bool, canonical: boo
     fixed && layout && canonical && tools_release_digest(digest)
 }
 
+/// The transport facts come from the selected mise profile and the release archive receipt.
+pub fn filemap_issued_runtime_pin(fixed: bool, layout: bool, canonical: bool, digest: &[u8], issued: &[u8]) -> (valid: bool)
+    ensures valid == (fixed && layout && canonical && digest@ == issued@ && digest@.len() == 64 &&
+        (forall|i: int| 0 <= i < digest@.len() ==>
+            (48 <= #[trigger] digest@[i] <= 57 || 97 <= digest@[i] <= 102))),
+{
+    filemap_scoped_lean_runtime_pin(fixed, layout, canonical, digest) && same_bytes(digest, issued)
+}
+
 pub fn filemap_deposit_consumer(observed: bool, content_data: bool, frozen_state: bool, name: &str, field: &str) -> (selected: bool)
     ensures selected == (observed && content_data && frozen_state
         && name.spec_bytes() == "DagLedgerAlignWriter".spec_bytes()
