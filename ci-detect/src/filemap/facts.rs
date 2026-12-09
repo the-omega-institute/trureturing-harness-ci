@@ -235,6 +235,20 @@ pub(super) fn supply_published(
     rows: &mut Vec<WorktreeRow>,
     published: Vec<(String, Vec<u8>)>,
 ) -> Result<()> {
+    supply_published_with_modes(
+        root,
+        rows,
+        published
+            .into_iter()
+            .map(|(path, bytes)| (path, Mode::Plain, bytes)),
+    )
+}
+
+pub(super) fn supply_published_with_modes(
+    root: &Path,
+    rows: &mut Vec<WorktreeRow>,
+    published: impl IntoIterator<Item = (String, Mode, Vec<u8>)>,
+) -> Result<()> {
     let mut claimed = staged_tools_deletions(root)?;
     claimed.extend(
         rows.iter()
@@ -242,14 +256,14 @@ pub(super) fn supply_published(
             .map(|row| row.path.clone()),
     );
     let original_len = rows.len();
-    for (name, contents) in published {
+    for (name, mode, contents) in published {
         if crate::policy::filemap_package_source_selected(false, host_owns(root, &name, &claimed)?)
         {
             rows.push(WorktreeRow {
                 path: name,
                 index_mode: None,
                 kind: FileKind::Regular,
-                effective_mode: Some(Mode::Plain),
+                effective_mode: Some(mode),
                 link_target: None,
                 published_contents: Some(contents),
             });
