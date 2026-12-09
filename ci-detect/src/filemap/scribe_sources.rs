@@ -126,6 +126,15 @@ const ENGINE_SNAPSHOT: SourceSet = SourceSet {
     ],
 };
 
+const ENGINE_DAG: SourceSet = SourceSet {
+    description: "Scribe engine DAG",
+    digest_variable: "TRURETURING_FILEMAP_SCRIBE_ENGINE_DAG_SHA256",
+    paths: &[
+        "tools/StrataLint.Engine/Dag/LeanImportAdjacency.cs",
+        "tools/StrataLint.Engine/Dag/LeanTruthStates.cs",
+    ],
+};
+
 impl SourceSet {
     fn members(&self, package: &OwnedFd, expected: &str) -> Result<Vec<(String, Vec<u8>)>> {
         if !crate::policy::tools_release_digest(expected.as_bytes()) {
@@ -171,6 +180,7 @@ pub(super) fn supply(
         &ENGINE_PROJECT,
         &ENGINEERING_PROJECT,
         &ENGINE_SNAPSHOT,
+        &ENGINE_DAG,
     ]
     .into_iter()
     .filter_map(|set| std::env::var_os(set.digest_variable).map(|digest| (set, digest)))
@@ -242,6 +252,11 @@ mod tests {
     #[test]
     fn engine_snapshot_requires_all_eight_compiled_sources() {
         check_required_members(&ENGINE_SNAPSHOT);
+    }
+
+    #[test]
+    fn engine_dag_requires_both_compiled_sources() {
+        check_required_members(&ENGINE_DAG);
     }
 
     fn check_required_members(set: &SourceSet) {
