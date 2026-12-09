@@ -111,6 +111,21 @@ const ENGINEERING_PROJECT: SourceSet = SourceSet {
     ],
 };
 
+const ENGINE_SNAPSHOT: SourceSet = SourceSet {
+    description: "Scribe engine snapshot",
+    digest_variable: "TRURETURING_FILEMAP_SCRIBE_ENGINE_SNAPSHOT_SHA256",
+    paths: &[
+        "tools/StrataLint.Engine/Snapshot/CanonicalSnapshot.cs",
+        "tools/StrataLint.Engine/Snapshot/CanonicalStatementWriter.cs",
+        "tools/StrataLint.Engine/Snapshot/GitIndexRepositoryFiles.cs",
+        "tools/StrataLint.Engine/Snapshot/HistoricalTheoryPaths.cs",
+        "tools/StrataLint.Engine/Snapshot/LeanReportScope.cs",
+        "tools/StrataLint.Engine/Snapshot/RawLeanReportArtifact.cs",
+        "tools/StrataLint.Engine/Snapshot/RepositorySnapshot.cs",
+        "tools/StrataLint.Engine/Snapshot/ToolsRelease.cs",
+    ],
+};
+
 impl SourceSet {
     fn members(&self, package: &OwnedFd, expected: &str) -> Result<Vec<(String, Vec<u8>)>> {
         if !crate::policy::tools_release_digest(expected.as_bytes()) {
@@ -155,6 +170,7 @@ pub(super) fn supply(
         &GENERATED_INVENTORY,
         &ENGINE_PROJECT,
         &ENGINEERING_PROJECT,
+        &ENGINE_SNAPSHOT,
     ]
     .into_iter()
     .filter_map(|set| std::env::var_os(set.digest_variable).map(|digest| (set, digest)))
@@ -221,6 +237,11 @@ mod tests {
     #[test]
     fn engineering_project_requires_its_selected_project_and_lock() {
         check_required_members(&ENGINEERING_PROJECT);
+    }
+
+    #[test]
+    fn engine_snapshot_requires_all_eight_compiled_sources() {
+        check_required_members(&ENGINE_SNAPSHOT);
     }
 
     fn check_required_members(set: &SourceSet) {
