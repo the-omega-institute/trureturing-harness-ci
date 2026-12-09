@@ -54,6 +54,15 @@ const EMBEDDED_INPUTS: SourceSet = SourceSet {
     ],
 };
 
+const KATEX_NOTICES: SourceSet = SourceSet {
+    description: "KaTeX distribution notice",
+    digest_variable: "TRURETURING_FILEMAP_KATEX_NOTICES_SHA256",
+    paths: &[
+        "tools/StrataLint.Scribe/Vendor/Katex/LICENSE",
+        "tools/StrataLint.Scribe/Vendor/Katex/README.md",
+    ],
+};
+
 const SCRIPT_COMPILER: SourceSet = SourceSet {
     description: "Scribe script compiler",
     digest_variable: "TRURETURING_FILEMAP_SCRIBE_COMPILER_INPUTS_SHA256",
@@ -104,6 +113,7 @@ pub(super) fn supply(
         &REPORT_PRODUCER,
         &EMBEDDED_INPUTS,
         &SCRIPT_COMPILER,
+        &KATEX_NOTICES,
     ]
     .into_iter()
     .filter_map(|set| std::env::var_os(set.digest_variable).map(|digest| (set, digest)))
@@ -139,6 +149,11 @@ mod tests {
     #[test]
     fn embedded_inputs_require_both_registered_resources() {
         check_required_members(&EMBEDDED_INPUTS);
+    }
+
+    #[test]
+    fn katex_distribution_requires_the_license_and_source_notice() {
+        check_required_members(&KATEX_NOTICES);
     }
 
     #[test]
