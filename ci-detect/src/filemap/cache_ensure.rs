@@ -1,0 +1,170 @@
+//! Resolve the launcher and archive inputs staged by the issued cache-ensure runtime.
+use super::{Registry, Result, compiled_judge, facts, lean_report, release, scope::Scope};
+use std::{collections::BTreeSet, path::Path};
+
+const PROFILE: &str = "Meta/lean-cache-ensure/mise.toml";
+const PROGRAM: &str = "trureturing-compiled-judge-runtime";
+const TOOL: &str = "http:trureturing-compiled-judge-runtime";
+const BINDING: &str = "TRURETURING_FILEMAP_CACHE_ENSURE_INPUTS_SHA256";
+const INPUTS: &[(&str, u32)] = &[
+    ("tools/scripts/maintenance_log.py", 0o644),
+    ("tools/scripts/worktree/lean-cache-ensure.sh", 0o644),
+    ("tools/scripts/worktree/lean_actions.py", 0o644),
+    ("tools/scripts/worktree/lean_cache_generation.py", 0o644),
+    (
+        "tools/scripts/worktree/lean_generation_checkpoints.py",
+        0o644,
+    ),
+    ("tools/scripts/worktree/lean_generation_facets.py", 0o644),
+    ("tools/scripts/worktree/lean_generation_index.py", 0o644),
+    ("tools/scripts/worktree/lean_generation_objects.py", 0o644),
+    ("tools/scripts/worktree/lean_generation_plan.py", 0o644),
+    ("tools/scripts/worktree/lean_generation_remote.py", 0o644),
+    ("tools/scripts/worktree/lean_module_cache.py", 0o644),
+    ("tools/scripts/worktree/lean_module_dag.py", 0o644),
+    ("tools/scripts/worktree/lean_release_sparse.py", 0o644),
+    ("tools/scripts/worktree/lean_release_sparse_pack.py", 0o644),
+    (
+        "tools/scripts/worktree/lean_release_volume_remote.py",
+        0o644,
+    ),
+    ("tools/scripts/worktree/lean_release_volumes.py", 0o644),
+];
+
+fn package(root: &Path) -> Result<std::os::fd::OwnedFd> {
+    let host = release::open_root(root)?;
+    let manifest = release::read_plain_source(&host, PROFILE)?;
+    let profile: toml::Table = std::str::from_utf8(&manifest)
+        .map_err(|e| e.to_string())?
+        .parse()
+        .map_err(|e| format!("{PROFILE}: {e}"))?;
+    let tool = profile
+        .get("tools")
+        .and_then(|t| t.get(TOOL))
+        .and_then(toml::Value::as_table)
+        .ok_or_else(|| format!("{PROFILE}: missing {TOOL}"))?;
+    let (platform, asset, _) = compiled_judge::runtime_platform()?;
+    compiled_judge::verify_runtime_pin(tool, platform, asset)?;
+    let (archive, executable) = match platform {
+        "linux-arm64" => (
+            "sha256:897eebbd08fd7aa822b539e7b954f8ef756e098b670fad88106f892b5af3938d",
+            "15f438a2ef46baaab666d13950f53b0736d9e09861b2fc945f4f538221dc50c2",
+        ),
+        "linux-x64" => (
+            "sha256:09ee7faa929f1ee574ae06f891a693490fea2484506546f26bf00be7c8e9e846",
+            "fa94c99cd7d0d8df1fe035d8e0a19bce11a450d1606102737d3370d5710d2f7b",
+        ),
+        "macos-arm64" => (
+            "sha256:bc2a3db3666c6f70941d395f0a387d71ba608208e9d6909da91714136652bb91",
+            "8912641e988c512bb1943adb54c8a1a7fb9de1f30d3ef2ada8dfe8dbf2b56c9f",
+        ),
+        _ => return Err("unsupported cache-ensure runtime platform".into()),
+    };
+    if tool.get("version").and_then(toml::Value::as_str) != Some("0.1.0-beta.1.pr.205")
+        || tool["platforms"][platform]
+            .get("checksum")
+            .and_then(toml::Value::as_str)
+            != Some(archive)
+    {
+        return Err(format!(
+            "{PROFILE}: expected the issued cache-ensure runtime for {platform}"
+        ));
+    }
+    let selected = lean_report::scoped_executable(root, PROFILE, TOOL, PROGRAM)?;
+    let dir = release::open_root(selected.parent().unwrap())?;
+    release::verified_package_member(&dir, PROGRAM, Some(0o755), executable)?;
+    Ok(dir)
+}
+
+pub(super) fn supply(
+    root: &Path,
+    registry: &Registry,
+    rows: &mut Vec<facts::WorktreeRow>,
+    scope: &Scope,
+) -> Result<()> {
+    let Some(binding) = std::env::var_os(BINDING) else {
+        return Ok(());
+    };
+    if !registry.tracked_judge_program(PROFILE, rows.iter().find(|row| row.path == PROFILE)) {
+        return Ok(());
+    }
+    let claimed = facts::indexed_tools_paths(root, rows)?;
+    let mut needed = BTreeSet::new();
+    for &(path, _) in INPUTS {
+        if scope.includes(path)
+            && registry.registered_judge_program(path)
+            && !facts::host_owns(root, path, &claimed)?
+        {
+            needed.insert(path);
+        }
+    }
+    if needed.is_empty() {
+        return Ok(());
+    }
+    let expected = binding
+        .to_str()
+        .filter(|s| crate::policy::tools_release_digest(s.as_bytes()))
+        .ok_or_else(|| format!("{BINDING}: expected a SHA-256 digest"))?;
+    let root = std::path::absolute(root).map_err(|e| e.to_string())?;
+    let files = release::registered_source_files(
+        &package(&root)?,
+        INPUTS,
+        expected,
+        "cache-ensure workspace",
+    )?;
+    facts::supply_published_with_modes(
+        &root,
+        rows,
+        files
+            .into_iter()
+            .filter(|(p, _, _)| needed.contains(p.as_str())),
+    )
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use std::{
+        fs,
+        os::unix::fs::{PermissionsExt, symlink},
+    };
+    #[test]
+    fn cache_ensure_requires_all_sixteen_staged_inputs() {
+        let install = tempfile::tempdir().unwrap();
+        let mut records = Vec::new();
+        for &(path, mode) in INPUTS {
+            let f = install.path().join(path);
+            fs::create_dir_all(f.parent().unwrap()).unwrap();
+            fs::write(&f, path).unwrap();
+            fs::set_permissions(&f, fs::Permissions::from_mode(mode)).unwrap();
+            records.extend_from_slice(
+                format!(
+                    "{path}\x00100{mode:o}\x00{}\x00",
+                    crate::sha256_hex(path.as_bytes())
+                )
+                .as_bytes(),
+            );
+        }
+        let dir = release::open_root(install.path()).unwrap();
+        let digest = crate::sha256_hex(&records);
+        let verify =
+            || release::registered_source_files(&dir, INPUTS, &digest, "cache-ensure workspace");
+        assert_eq!(verify().unwrap().len(), 16);
+        for &(path, mode) in INPUTS {
+            let f = install.path().join(path);
+            fs::remove_file(&f).unwrap();
+            assert!(verify().is_err());
+            fs::write(&f, "changed").unwrap();
+            fs::set_permissions(&f, fs::Permissions::from_mode(mode)).unwrap();
+            assert!(verify().is_err());
+            fs::write(&f, path).unwrap();
+            assert!(verify().is_ok());
+        }
+        let f = install.path().join(INPUTS[0].0);
+        fs::set_permissions(&f, fs::Permissions::from_mode(0o600)).unwrap();
+        assert!(verify().is_err());
+        fs::remove_file(&f).unwrap();
+        symlink(install.path().join(INPUTS[1].0), f).unwrap();
+        assert!(verify().is_err());
+    }
+}

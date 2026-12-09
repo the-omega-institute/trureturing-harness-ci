@@ -245,6 +245,37 @@ pub(super) fn read_package_file(
     })
 }
 
+/// Read regular files at their registered Git modes and authenticate the complete set.
+pub(super) fn registered_source_files(
+    package: &OwnedFd,
+    sources: &[(&str, u32)],
+    expected: &str,
+    label: &str,
+) -> Result<Vec<(String, super::facts::Mode, Vec<u8>)>> {
+    let mut records = Vec::new();
+    let mut files = Vec::new();
+    for &(path, permissions) in sources {
+        let bytes = read_package_file(package, path, Some(permissions))?
+            .ok_or_else(|| format!("missing {label} source {path}"))?;
+        let mode = if permissions == 0o755 {
+            super::facts::Mode::Executable
+        } else {
+            super::facts::Mode::Plain
+        };
+        for field in [path, mode.name(), &crate::sha256_hex(&bytes)] {
+            records.extend_from_slice(field.as_bytes());
+            records.push(0);
+        }
+        files.push((path.to_owned(), mode, bytes));
+    }
+    if crate::sha256_hex(&records) != expected {
+        return Err(format!(
+            "{label} sources differ from their registered digest"
+        ));
+    }
+    Ok(files)
+}
+
 pub(super) fn read_plain_source(root: &OwnedFd, path: &str) -> Result<Vec<u8>> {
     read_package_member(root, path, |mode| !tools_install_executable(mode))?
         .ok_or_else(|| format!("missing package member {path}"))
