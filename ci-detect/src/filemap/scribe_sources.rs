@@ -92,6 +92,16 @@ const GENERATED_INVENTORY: SourceSet = SourceSet {
     paths: &["tools/StrataLint.Engine/Metadata/GeneratedArtifactInventory.cs"],
 };
 
+const ENGINE_PROJECT: SourceSet = SourceSet {
+    description: "Scribe engine project",
+    digest_variable: "TRURETURING_FILEMAP_SCRIBE_ENGINE_PROJECT_SHA256",
+    paths: &[
+        "tools/StrataLint.Engine/AssemblyInfo.cs",
+        "tools/StrataLint.Engine/StrataLint.Engine.csproj",
+        "tools/StrataLint.Engine/packages.lock.json",
+    ],
+};
+
 impl SourceSet {
     fn members(&self, package: &OwnedFd, expected: &str) -> Result<Vec<(String, Vec<u8>)>> {
         if !crate::policy::tools_release_digest(expected.as_bytes()) {
@@ -134,6 +144,7 @@ pub(super) fn supply(
         &KATEX_NOTICES,
         &SNAPSHOT_RUNTIME,
         &GENERATED_INVENTORY,
+        &ENGINE_PROJECT,
     ]
     .into_iter()
     .filter_map(|set| std::env::var_os(set.digest_variable).map(|digest| (set, digest)))
@@ -190,6 +201,11 @@ mod tests {
     #[test]
     fn generated_inventory_requires_the_registered_engine_document() {
         check_required_members(&GENERATED_INVENTORY);
+    }
+
+    #[test]
+    fn engine_project_requires_the_assembly_declarations_project_and_lock() {
+        check_required_members(&ENGINE_PROJECT);
     }
 
     fn check_required_members(set: &SourceSet) {
