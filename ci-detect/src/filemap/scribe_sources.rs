@@ -74,6 +74,18 @@ const SCRIPT_COMPILER: SourceSet = SourceSet {
     ],
 };
 
+const SNAPSHOT_RUNTIME: SourceSet = SourceSet {
+    description: "Scribe Git snapshot runtime",
+    digest_variable: "TRURETURING_FILEMAP_SCRIBE_SNAPSHOT_RUNTIME_SHA256",
+    paths: &[
+        "tools/StrataLint.Runtime/AssemblyInfo.cs",
+        "tools/StrataLint.Runtime/BoundedProcessRunner.cs",
+        "tools/StrataLint.Runtime/InfrastructureHangGuard.cs",
+        "tools/StrataLint.Runtime/StrataLint.Runtime.csproj",
+        "tools/StrataLint.Runtime/packages.lock.json",
+    ],
+};
+
 impl SourceSet {
     fn members(&self, package: &OwnedFd, expected: &str) -> Result<Vec<(String, Vec<u8>)>> {
         if !crate::policy::tools_release_digest(expected.as_bytes()) {
@@ -114,6 +126,7 @@ pub(super) fn supply(
         &EMBEDDED_INPUTS,
         &SCRIPT_COMPILER,
         &KATEX_NOTICES,
+        &SNAPSHOT_RUNTIME,
     ]
     .into_iter()
     .filter_map(|set| std::env::var_os(set.digest_variable).map(|digest| (set, digest)))
@@ -160,6 +173,11 @@ mod tests {
     fn script_compiler_requires_all_four_deployed_inputs() {
         assert_eq!(SCRIPT_COMPILER.paths.len(), 4);
         check_required_members(&SCRIPT_COMPILER);
+    }
+
+    #[test]
+    fn snapshot_runtime_requires_its_compiled_sources_project_and_lock() {
+        check_required_members(&SNAPSHOT_RUNTIME);
     }
 
     fn check_required_members(set: &SourceSet) {
