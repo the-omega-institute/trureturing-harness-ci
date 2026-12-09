@@ -1,0 +1,365 @@
+use super::{
+    Result,
+    conform::{Candidate, Finding, add},
+    entry::Kind,
+    facts::read_text,
+};
+use regex::Regex;
+use std::{collections::HashSet, path::Path, sync::LazyLock};
+
+const PATH_POLICY: &str = "tools/StrataLint.Engine/Coordinates/RepositoryPathPolicy.cs";
+
+const WORDS: &[&str] = &[
+    "GitHub-Actions",
+    "Lean",
+    "Scribe",
+    "StrataLint",
+    "agent",
+    "architecture-tests",
+    "automation",
+    "BannedApiAnalyzers",
+    "developer",
+    "dotnet",
+    "git",
+    "make-gate",
+    "repository-policy",
+    "dotnet-build",
+    "dotnet-test",
+    "lean-build",
+    "lean-inspector",
+    "reader",
+    "harness-gate",
+    "none",
+];
+
+// RepositoryRules.CreateRegistrations at the fixed FILEMAP reference. RuleId's
+// syntax alone also admits IDs that have no descriptor.
+const DESCRIPTORS: &[&str] = &[
+    "SL-001", "SL-002", "SL-003", "SL-004", "SL-006", "SL-007", "SL-008", "SL-009", "SL-010",
+    "SL-011", "SL-012", "SL-013", "SL-014", "SL-015", "SL-017", "SL-019", "SL-020", "SL-021",
+    "SL-022", "SL-023", "SL-025", "SL-026", "SL-028", "SL-030", "SL-031", "SL-032", "SL-034",
+];
+
+pub(super) const CI_UNIT_CONTRACT: &str = "CiUnitContract";
+
+const DATA_VERIFIERS: &[(&str, &str)] = &[
+    (
+        "RegisteredCheckMaterials",
+        "tools/StrataLint.Engine/RepositoryIo/RegisteredCheckMaterials.cs",
+    ),
+    (
+        "EngineeringProjectRegistry",
+        "tools/StrataLint.Engine/RepositoryIo/EngineeringProjectRegistry.cs",
+    ),
+    (
+        "BackfillInventoryLoader",
+        "tools/StrataLint.Engine/Rules/Backfill/BackfillInventoryLoader.cs",
+    ),
+    (CI_UNIT_CONTRACT, "tools/scripts/workflow/ci_contract.py"),
+    (
+        "FileMapLoader",
+        "tools/StrataLint.Engine/RepositoryIo/FileMapManifest.cs",
+    ),
+    (
+        "FrozenStateRecordLoader",
+        "tools/StrataLint.Engine/FrozenState/FrozenStateRecord.cs",
+    ),
+    (
+        "GateAuthorityRootCatalogLoader",
+        "tools/StrataLint.Cli/GateAuthority/GateAuthorityRootCatalogLoader.cs",
+    ),
+    (
+        "LibraryNoteCatalog",
+        "tools/StrataLint.Scribe/Library/LibraryNoteCatalog.cs",
+    ),
+    (
+        "LeanReportSelection",
+        "tools/scripts/report/lean-report-selection.py",
+    ),
+    ("lean-build", "tools/scripts/worktree/lean-cache-run.sh"),
+    (
+        "lean-inspector",
+        "tools/scripts/report/lean-report-scoped.sh",
+    ),
+    (
+        "ToolsRelease",
+        "tools/StrataLint.Engine/Snapshot/ToolsRelease.cs",
+    ),
+    (
+        "OmegaMathRelease",
+        ".github/scripts/verify-omegamath-release.py",
+    ),
+    (
+        "NativeArchivePaths",
+        "tools/scripts/worktree/lean_actions.py",
+    ),
+    (
+        "ProblemCandidateCatalog",
+        "tools/StrataLint.Scribe/Problems/ProblemCandidateCatalog.cs",
+    ),
+    (
+        "DomainsLoader",
+        "tools/StrataLint.Configuration/DomainsLoader.cs",
+    ),
+    (
+        "ReportProducerScope",
+        "tools/StrataLint.Engine/RepositoryIo/ReportProducerScope.cs",
+    ),
+    (
+        "ScribeEmitter",
+        "tools/StrataLint.Scribe/Emission/ScribeEmitter.cs",
+    ),
+    (
+        "ScribeCompiler",
+        "tools/StrataLint.Scribe/Scripting/ScribeScriptHost.cs",
+    ),
+    (
+        "SnapshotDecoder",
+        "tools/StrataLint.Engine/Snapshot/RepositorySnapshot.cs",
+    ),
+    (
+        "StatementProjectionFixtureLoader",
+        "tools/StrataLint.Scribe/Projection/StatementProjection.cs",
+    ),
+    (
+        "YamlSubsetParser",
+        "tools/Trureturing.Truth/YamlSubsetParser.cs",
+    ),
+];
+
+static TYPES: LazyLock<Regex> = LazyLock::new(|| {
+    Regex::new(
+        r"\b(?:class|record|interface|struct)[\p{Z}\t\n\v\f\r\u{85}]+([A-Za-z_][A-Za-z0-9_]*)",
+    )
+    .unwrap()
+});
+static RULE: LazyLock<Regex> = LazyLock::new(|| Regex::new(r"\ASL-\d{3}\n?\z").unwrap());
+
+pub(super) fn available_verifiers(manifest: &super::Registry) -> HashSet<&'static str> {
+    DATA_VERIFIERS.iter().filter_map(|&(name, path)| {
+        (Path::new(path).is_file() && matches!(manifest.matches(path).as_slice(), [entry] if entry.kind == Kind::Program))
+            .then_some(name)
+    }).collect()
+}
+
+fn registry_roles(
+    inputs: &HashSet<&str>,
+    pattern: &str,
+    name: &str,
+) -> crate::policy::RegistryRoles {
+    crate::policy::filemap_registry_roles(
+        inputs.contains(pattern),
+        name == "FileMapLoader",
+        name == "FileMapPolicy",
+    )
+}
+
+const FILEMAP_PROJECTION: &str = "Generated/FILEMAP.md";
+const FILEMAP_ARTIFACT: &str = "A-FILEMAP";
+const FILEMAP_EMITTER: &str = "FileMapEmitter";
+
+fn projection_registered(
+    registry: &super::Registry,
+    generated: &[super::facts::GeneratedRow],
+) -> bool {
+    let entries = registry.matches(FILEMAP_PROJECTION);
+    let [entry] = entries.as_slice() else {
+        return false;
+    };
+    entry.pattern() == FILEMAP_PROJECTION
+        && entry.kind == Kind::Generated
+        && entry.local()
+        && entry.artifact == FILEMAP_ARTIFACT
+        && entry.producer() == FILEMAP_EMITTER
+        && generated.iter().any(|row| {
+            row.path == FILEMAP_PROJECTION
+                && row.artifact_id == FILEMAP_ARTIFACT
+                && row.producer == FILEMAP_EMITTER
+        })
+}
+
+pub(super) fn inspect(
+    candidate: &Candidate,
+    scribe_bindings: bool,
+    generated: &[super::facts::GeneratedRow],
+    registry_inputs: &HashSet<&str>,
+    findings: &mut Vec<Finding>,
+) -> Result<()> {
+    let manifest = candidate.registry;
+    let scribe_projection = scribe_bindings && projection_registered(manifest, generated);
+    let mut declared = HashSet::new();
+    if scribe_bindings {
+        declared.insert("ScribeEmitter".to_owned());
+    }
+    for row in &candidate.present {
+        if row.path.ends_with(".cs") {
+            let text = read_text(&row.path)?;
+            declared.extend(
+                TYPES
+                    .captures_iter(&text)
+                    .map(|capture| capture[1].to_owned()),
+            );
+        }
+    }
+
+    let mut composition = None;
+    for entry in &manifest.entries {
+        let path = entry.pattern();
+        let fields = std::iter::once(("produced_by", entry.producer()))
+            .chain(
+                entry
+                    .consumers
+                    .iter()
+                    .map(|name| ("consumed_by", name.as_str())),
+            )
+            .chain(
+                entry
+                    .verifiers
+                    .iter()
+                    .filter(|_| entry.kind != Kind::Data)
+                    .map(|name| ("verified_by", name.as_str())),
+            );
+        for (field, name) in fields {
+            if !crate::policy::filemap_actor_resolves(
+                WORDS.contains(&name),
+                declared.contains(name)
+                    || field == "consumed_by"
+                        && registry_roles(registry_inputs, path, name).consumer
+                    || crate::policy::filemap_projection_role(
+                        scribe_projection && name == FILEMAP_EMITTER,
+                        registry_inputs.contains(path),
+                        field == "consumed_by",
+                        path == FILEMAP_PROJECTION,
+                        matches!(field, "produced_by" | "verified_by"),
+                    ),
+                entry.kind == Kind::Data && DESCRIPTORS.contains(&name),
+                entry.kind == Kind::Ledger && field == "verified_by" && RULE.is_match(name),
+            ) {
+                add(
+                    findings,
+                    "FILEMAP-ACTOR-DANGLING",
+                    path,
+                    format!(
+                        "{field} names {name}, which is neither a declared type nor a deliberate word"
+                    ),
+                );
+            }
+            if entry.kind == Kind::Program && name == "RepositoryPathPolicy" {
+                let live = match composition {
+                    Some(live) => live,
+                    None => {
+                        let live = Path::new(PATH_POLICY).is_file()
+                            && read_text(PATH_POLICY)?
+                                .contains("IsBlueprintContentCompositionBuildFile");
+                        composition = Some(live);
+                        live
+                    }
+                };
+                if !live {
+                    add(
+                        findings,
+                        "FILEMAP-PROGRAM-ACTOR",
+                        path,
+                        format!(
+                            "program actor {name} has no live Blueprint composition consumer: {PATH_POLICY}"
+                        ),
+                    );
+                }
+            }
+        }
+    }
+    Ok(())
+}
+
+pub(super) fn inspect_verifiers(
+    manifest: &super::Registry,
+    available: &HashSet<&str>,
+    registry_inputs: &HashSet<&str>,
+    native_unit_registry: bool,
+    findings: &mut Vec<Finding>,
+) {
+    for entry in manifest
+        .entries
+        .iter()
+        .filter(|entry| entry.kind == Kind::Data)
+    {
+        let path = entry.pattern();
+        let resolves = |name: &str| {
+            available.contains(name)
+                || registry_roles(registry_inputs, path, name).data_verifier
+                || crate::policy::filemap_ci_unit_verifier(
+                    native_unit_registry,
+                    path == crate::CI_UNIT_REGISTRY,
+                    name == CI_UNIT_CONTRACT,
+                )
+        };
+        if !entry.verifiers.iter().any(|name| resolves(name)) {
+            add(
+                findings,
+                "FILEMAP-DATA-VERIFIER",
+                path,
+                "data pattern names no existing loader/schema verifier",
+            );
+        }
+        for name in &entry.verifiers {
+            if !resolves(name) && !RULE.is_match(name) {
+                add(
+                    findings,
+                    "FILEMAP-DATA-VERIFIER-DANGLING",
+                    path,
+                    format!(
+                        "verified_by names {name}, which is neither a known loader/schema verifier nor a rule id"
+                    ),
+                );
+            }
+        }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::filemap::{Registry, entry, facts::GeneratedRow};
+
+    #[test]
+    fn projection_needs_a_unique_literal_declaration_and_matching_scribe_identity() {
+        let declaration = r#"
+            pattern = "Generated/FILEMAP.md"
+            artifact_id = "A-FILEMAP"
+            mode = "100644"
+            history_requirement = "not-required"
+            kind = "generated"
+            admission_plane = "content"
+            produced_by = "FileMapEmitter"
+            consumed_by = ["reader"]
+            verified_by = ["FileMapEmitter"]
+            runtime_disposition = "run-local"
+        "#;
+        let entry = |source: &str| {
+            entry::parse(&source.parse().unwrap(), "fixture")
+                .ok()
+                .unwrap()
+        };
+        let mut registry = Registry {
+            entries: vec![entry(declaration)],
+            residence_violations: 0,
+            evidence: vec![],
+            documents: vec![],
+        };
+        let mut inventory = vec![GeneratedRow {
+            path: FILEMAP_PROJECTION.into(),
+            producer: FILEMAP_EMITTER.into(),
+            artifact_id: FILEMAP_ARTIFACT.into(),
+        }];
+        assert!(projection_registered(&registry, &inventory));
+        assert!(!projection_registered(&registry, &[]));
+        inventory[0].artifact_id = "A-OTHER".into();
+        assert!(!projection_registered(&registry, &inventory));
+        inventory[0].artifact_id = FILEMAP_ARTIFACT.into();
+        inventory[0].producer = "OtherProducer".into();
+        assert!(!projection_registered(&registry, &inventory));
+        inventory[0].producer = FILEMAP_EMITTER.into();
+        registry.entries.push(entry(declaration));
+        assert!(!projection_registered(&registry, &inventory));
+    }
+}
