@@ -16,9 +16,132 @@ const SOURCES: &[(&str, u32)] = &[
     ("tools/lean-inspector/scoped.py", 0o755),
 ];
 
-fn members(package: &OwnedFd, expected: &str) -> Result<Vec<(String, Mode, Vec<u8>)>> {
+const LEAN_DIGEST: &str = "TRURETURING_FILEMAP_REPORT_WORKSPACE_LEAN_SHA256";
+const LEAN_SOURCES: &[(&str, u32)] = &[
+    ("tools/lean-inspector/Inspector.lean", 0o644),
+    (
+        "tools/lean-inspector/LeanInformationAudit/ArtifactAssessment.lean",
+        0o644,
+    ),
+    (
+        "tools/lean-inspector/LeanInformationAudit/ArtifactRegistration.lean",
+        0o644,
+    ),
+    (
+        "tools/lean-inspector/LeanInformationAudit/BindingRecords.lean",
+        0o644,
+    ),
+    (
+        "tools/lean-inspector/LeanInformationAudit/BindingWire.lean",
+        0o644,
+    ),
+    (
+        "tools/lean-inspector/LeanInformationAudit/CatalogData.lean",
+        0o644,
+    ),
+    (
+        "tools/lean-inspector/LeanInformationAudit/CompiledAssessment.lean",
+        0o644,
+    ),
+    (
+        "tools/lean-inspector/LeanInformationAudit/CompiledAxioms.lean",
+        0o644,
+    ),
+    (
+        "tools/lean-inspector/LeanInformationAudit/CompiledEvidence.lean",
+        0o644,
+    ),
+    (
+        "tools/lean-inspector/LeanInformationAudit/CompiledMetadata.lean",
+        0o644,
+    ),
+    (
+        "tools/lean-inspector/LeanInformationAudit/CompiledRegistration.lean",
+        0o644,
+    ),
+    (
+        "tools/lean-inspector/LeanInformationAudit/CompiledSeal.lean",
+        0o644,
+    ),
+    (
+        "tools/lean-inspector/LeanInformationAudit/CompiledSnapshots.lean",
+        0o644,
+    ),
+    (
+        "tools/lean-inspector/LeanInformationAudit/CompiledSourceContract.lean",
+        0o644,
+    ),
+    (
+        "tools/lean-inspector/LeanInformationAudit/CompiledSourceOperands.lean",
+        0o644,
+    ),
+    (
+        "tools/lean-inspector/LeanInformationAudit/CompiledSourceScope.lean",
+        0o644,
+    ),
+    (
+        "tools/lean-inspector/LeanInformationAudit/EscapeEvidence.lean",
+        0o644,
+    ),
+    (
+        "tools/lean-inspector/LeanInformationAudit/FrozenDependencies.lean",
+        0o644,
+    ),
+    (
+        "tools/lean-inspector/LeanInformationAudit/InputTypes.lean",
+        0o644,
+    ),
+    (
+        "tools/lean-inspector/LeanInformationAudit/RawArtifacts.lean",
+        0o644,
+    ),
+    (
+        "tools/lean-inspector/LeanInformationAudit/ReadoutProvenance.lean",
+        0o644,
+    ),
+    (
+        "tools/lean-inspector/LeanInformationAudit/RegistrationData.lean",
+        0o644,
+    ),
+    (
+        "tools/lean-inspector/LeanInformationAudit/RegistrationRelations.lean",
+        0o644,
+    ),
+    (
+        "tools/lean-inspector/LeanInformationAudit/Sha256.lean",
+        0o644,
+    ),
+    (
+        "tools/lean-inspector/LeanInformationAudit/SnapshotTypes.lean",
+        0o644,
+    ),
+    (
+        "tools/lean-inspector/LeanInformationAudit/SourceSelection.lean",
+        0o644,
+    ),
+    (
+        "tools/lean-inspector/LeanInformationAudit/TemplateData.lean",
+        0o644,
+    ),
+    (
+        "tools/lean-inspector/LeanInformationAudit/TemplateEnrollment.lean",
+        0o644,
+    ),
+    (
+        "tools/lean-inspector/LeanInformationAudit/TemplateWire.lean",
+        0o644,
+    ),
+    ("tools/lean-inspector/ReportWorkspace.lean", 0o644),
+];
+
+fn members(
+    package: &OwnedFd,
+    expected: &str,
+    variable: &str,
+    sources: &[(&str, u32)],
+) -> Result<Vec<(String, Mode, Vec<u8>)>> {
     if !crate::policy::tools_release_digest(expected.as_bytes()) {
-        return Err(format!("{DIGEST}: expected a SHA-256 digest"));
+        return Err(format!("{variable}: expected a SHA-256 digest"));
     }
     let registration = release::read_plain_source(package, "runtime-files.txt")?;
     let paths: BTreeSet<_> = std::str::from_utf8(&registration)
@@ -27,7 +150,7 @@ fn members(package: &OwnedFd, expected: &str) -> Result<Vec<(String, Mode, Vec<u
         .collect();
     let mut records = Vec::new();
     let mut files = Vec::new();
-    for &(path, permissions) in SOURCES {
+    for &(path, permissions) in sources {
         if !paths.contains(path) {
             return Err(format!(
                 "runtime-files.txt: missing scoped-report source {path}"
@@ -58,24 +181,35 @@ pub(super) fn supply(
     rows: &mut Vec<WorktreeRow>,
     scope: &Scope,
 ) -> Result<()> {
-    let Some(digest) = std::env::var_os(DIGEST) else {
-        return Ok(());
-    };
+    let enabled: Vec<_> = [(DIGEST, SOURCES), (LEAN_DIGEST, LEAN_SOURCES)]
+        .into_iter()
+        .filter_map(|(variable, sources)| {
+            std::env::var_os(variable).map(|value| (variable, sources, value))
+        })
+        .collect();
     let profile = lean_report::WORKSPACE_PROFILE;
-    if !registry.tracked_judge_program(profile, rows.iter().find(|row| row.path == profile)) {
+    if enabled.is_empty()
+        || !registry.tracked_judge_program(profile, rows.iter().find(|row| row.path == profile))
+    {
         return Ok(());
     }
     let claimed = facts::indexed_tools_paths(root, rows)?;
-    let mut needed = BTreeSet::new();
-    for &(path, _) in SOURCES {
-        if scope.includes(path)
-            && registry.registered_judge_program(path)
-            && !facts::host_owns(root, path, &claimed)?
-        {
-            needed.insert(path);
+    let mut selected = Vec::new();
+    for (variable, sources, value) in enabled {
+        let mut needed = BTreeSet::new();
+        for &(path, _) in sources {
+            if scope.includes(path)
+                && registry.registered_judge_program(path)
+                && !facts::host_owns(root, path, &claimed)?
+            {
+                needed.insert(path);
+            }
+        }
+        if !needed.is_empty() {
+            selected.push((variable, sources, value, needed));
         }
     }
-    if needed.is_empty() {
+    if selected.is_empty() {
         return Ok(());
     }
     let host = std::path::absolute(root).map_err(|e| e.to_string())?;
@@ -83,17 +217,18 @@ pub(super) fn supply(
     let executable = lean_report::workspace_validator(&host, &pins)?
         .ok_or("missing registered scoped-report workspace executable")?;
     let package = release::open_root(executable.parent().unwrap())?;
-    let expected = digest
-        .to_str()
-        .ok_or_else(|| format!("{DIGEST}: expected a SHA-256 digest"))?;
-    let files = members(&package, expected)?;
-    facts::supply_published_with_modes(
-        root,
-        rows,
-        files
-            .into_iter()
-            .filter(|(path, _, _)| needed.contains(path.as_str())),
-    )
+    let mut files = Vec::new();
+    for (variable, sources, digest, needed) in selected {
+        let expected = digest
+            .to_str()
+            .ok_or_else(|| format!("{variable}: expected a SHA-256 digest"))?;
+        files.extend(
+            members(&package, expected, variable, sources)?
+                .into_iter()
+                .filter(|(path, _, _)| needed.contains(path.as_str())),
+        );
+    }
+    facts::supply_published_with_modes(root, rows, files)
 }
 
 #[cfg(test)]
@@ -106,13 +241,23 @@ mod tests {
 
     #[test]
     fn report_workspace_requires_all_nine_staged_inspector_sources_and_modes() {
+        exercise(DIGEST, SOURCES);
+    }
+
+    #[test]
+    fn report_workspace_requires_the_sources_compiled_by_the_lean_programs() {
+        exercise(LEAN_DIGEST, LEAN_SOURCES);
+    }
+
+    fn exercise(variable: &str, sources: &[(&str, u32)]) {
         let install = tempfile::tempdir().unwrap();
         let directory = install.path();
         fs::create_dir_all(directory.join("tools/lean-inspector")).unwrap();
         let mut records = Vec::new();
         let mut registered = String::new();
-        for &(path, mode) in SOURCES {
+        for &(path, mode) in sources {
             let file = directory.join(path);
+            fs::create_dir_all(file.parent().unwrap()).unwrap();
             fs::write(&file, path).unwrap();
             fs::set_permissions(&file, fs::Permissions::from_mode(mode)).unwrap();
             registered.push_str(&format!("{path}\n"));
@@ -127,33 +272,36 @@ mod tests {
         fs::write(directory.join("runtime-files.txt"), &registered).unwrap();
         let package = release::open_root(directory).unwrap();
         let digest = crate::sha256_hex(&records);
-        let files = members(&package, &digest).unwrap();
-        assert_eq!(files.len(), SOURCES.len());
-        assert!(files.last().unwrap().1 == Mode::Executable);
-        for &(path, mode) in SOURCES {
+        let files = members(&package, &digest, variable, sources).unwrap();
+        assert_eq!(files.len(), sources.len());
+        for ((_, mode, _), (_, permissions)) in files.iter().zip(sources) {
+            assert_eq!(mode.name(), format!("100{permissions:o}"));
+        }
+        for &(path, mode) in sources {
             let file = directory.join(path);
             fs::remove_file(&file).unwrap();
-            assert!(members(&package, &digest).is_err());
+            assert!(members(&package, &digest, variable, sources).is_err());
             fs::write(&file, "altered").unwrap();
             fs::set_permissions(&file, fs::Permissions::from_mode(mode)).unwrap();
-            assert!(members(&package, &digest).is_err());
+            assert!(members(&package, &digest, variable, sources).is_err());
             fs::write(&file, path).unwrap();
-            assert!(members(&package, &digest).is_ok());
+            assert!(members(&package, &digest, variable, sources).is_ok());
         }
-        let (path, _) = SOURCES.last().unwrap();
+        let (path, permissions) = sources.last().unwrap();
+        let other = if *permissions == 0o755 { 0o644 } else { 0o755 };
         let file = directory.join(path);
-        fs::set_permissions(&file, fs::Permissions::from_mode(0o644)).unwrap();
-        assert!(members(&package, &digest).is_err());
-        fs::set_permissions(&file, fs::Permissions::from_mode(0o755)).unwrap();
+        fs::set_permissions(&file, fs::Permissions::from_mode(other)).unwrap();
+        assert!(members(&package, &digest, variable, sources).is_err());
+        fs::set_permissions(&file, fs::Permissions::from_mode(*permissions)).unwrap();
         fs::write(
             directory.join("runtime-files.txt"),
             registered.replace(path, "unregistered"),
         )
         .unwrap();
-        assert!(members(&package, &digest).is_err());
+        assert!(members(&package, &digest, variable, sources).is_err());
         fs::write(directory.join("runtime-files.txt"), registered).unwrap();
         fs::remove_file(&file).unwrap();
-        symlink(directory.join(SOURCES[0].0), file).unwrap();
-        assert!(members(&package, &digest).is_err());
+        symlink(directory.join(sources[0].0), file).unwrap();
+        assert!(members(&package, &digest, variable, sources).is_err());
     }
 }
