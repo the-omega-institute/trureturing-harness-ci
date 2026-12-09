@@ -393,7 +393,7 @@ pub fn check_repository(scope_file: Option<&str>, mut output: impl std::io::Writ
                 report_workspace::supply_prepare(root, &registry, &mut worktree, inspection)?;
                 report_workspace::supply_native(root, &registry, &mut worktree, inspection)?;
                 lean_build::supply(root, &registry, &mut worktree, inspection)?;
-                lean_build::supply_readout(root, &registry, &mut worktree, inspection)?;
+                lean_build::supply_sources(root, &registry, &mut worktree, inspection)?;
                 inspector_interface::supply(root, &registry, &mut worktree)?;
                 inspector_manifests::supply(root, &registry, &mut worktree)?;
                 scribe_sources::supply(root, &registry, &mut worktree)?;
