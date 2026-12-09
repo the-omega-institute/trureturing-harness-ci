@@ -15,6 +15,7 @@ mod lean_report;
 mod paths;
 pub mod release;
 mod scope;
+mod scribe_project;
 mod scribe_sources;
 mod snapshot_decoder;
 mod source;
@@ -377,6 +378,7 @@ pub fn check_repository(scope_file: Option<&str>, mut output: impl std::io::Writ
             } else {
                 inspector_interface::supply(root, &registry, &mut worktree)?;
                 scribe_sources::supply(root, &registry, &mut worktree)?;
+                scribe_project::supply(root, &registry, &mut worktree)?;
             }
             conform::inspect(
                 &registry,

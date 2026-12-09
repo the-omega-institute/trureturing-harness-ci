@@ -205,17 +205,22 @@ pub(super) fn host_owns(root: &Path, name: &str, claimed: &BTreeSet<String>) -> 
 }
 
 pub(super) fn with_filemap_scribe<T>(read: impl FnOnce(&Path) -> Result<T>) -> Result<T> {
-    let label = "resolve the installed FILEMAP Scribe";
-    let output = Command::new("mise")
-        .args([
+    with_scribe_installation(
+        &[
             "-C",
             "Meta/filemap-producer",
             "where",
             "http:trureturing-scribe-filemap",
-        ])
-        .output()
-        .map_err(|error| format!("{label}: {error}"))?;
-    decode_output(label, &output, |bytes| {
+        ],
+        read,
+    )
+}
+
+pub(super) fn with_scribe_installation<T>(
+    args: &[&str],
+    read: impl FnOnce(&Path) -> Result<T>,
+) -> Result<T> {
+    read_output("mise", args, |bytes| {
         let text = std::str::from_utf8(bytes).map_err(|error| error.to_string())?;
         let path = Path::new(text.trim_end_matches(['\r', '\n']));
         if !path.is_absolute() {
