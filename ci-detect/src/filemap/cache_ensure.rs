@@ -42,6 +42,11 @@ const FETCH_INPUTS: &[(&str, u32)] = &[
     ("tools/scripts/worktree/lean_cache_topology.py", 0o644),
 ];
 
+// The cold project fetch imports this module from the selected package's private reader.
+const INVENTORY_BINDING: &str = "TRURETURING_FILEMAP_CACHE_ARTIFACT_INVENTORY_SHA256";
+const INVENTORY_INPUTS: &[(&str, u32)] =
+    &[("tools/scripts/worktree/lean_artifact_inventory.py", 0o644)];
+
 fn package(root: &Path) -> Result<std::os::fd::OwnedFd> {
     let host = release::open_root(root)?;
     let manifest = release::read_plain_source(&host, PROFILE)?;
@@ -112,7 +117,11 @@ pub(super) fn supply(
     rows: &mut Vec<facts::WorktreeRow>,
     scope: &Scope,
 ) -> Result<()> {
-    let groups = [(BINDING, INPUTS), (FETCH_BINDING, FETCH_INPUTS)];
+    let groups = [
+        (BINDING, INPUTS),
+        (FETCH_BINDING, FETCH_INPUTS),
+        (INVENTORY_BINDING, INVENTORY_INPUTS),
+    ];
     if !registry.tracked_judge_program(PROFILE, rows.iter().find(|row| row.path == PROFILE))
         || groups
             .iter()
@@ -177,6 +186,10 @@ mod tests {
     fn cache_archive_reader_requires_its_launcher_and_five_python_sources() {
         check_group(FETCH_INPUTS, 6);
     }
+    #[test]
+    fn archive_inventory_requires_the_private_project_module_reader() {
+        check_group(INVENTORY_INPUTS, 1);
+    }
     fn check_group(group: &[(&str, u32)], count: usize) {
         let install = tempfile::tempdir().unwrap();
         let mut records = Vec::new();
@@ -212,7 +225,9 @@ mod tests {
         fs::set_permissions(&f, fs::Permissions::from_mode(0o600)).unwrap();
         assert!(verify().is_err());
         fs::remove_file(&f).unwrap();
-        symlink(install.path().join(group[1].0), f).unwrap();
+        let other = install.path().join("other-source");
+        fs::write(&other, group[0].0).unwrap();
+        symlink(other, f).unwrap();
         assert!(verify().is_err());
     }
 }
