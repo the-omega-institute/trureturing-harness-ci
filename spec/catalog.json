@@ -116,6 +116,7 @@
         "Read the selected component version and layout. Authenticate the installed launcher, publication module and reader against their published paths, modes and digests. Run the verified reader bytes in isolated Python with validate --repository.",
         "When the caller selects the registered scoped report workspace, require its tracked profile, published platform archive and authenticated native program. Run validate-inputs on the live host and classify its output under the same declaration contract.",
         "When FILEMAP selects the issued Inspector interface source-set digest, authenticate the report workspace and its complete interface membership, file modes and bytes. Apply normal conformance to its eligible files, preserving existing host paths, deletions and the historical aggregate.",
+        "When the host selects the scoped-report Lake inputs, supply the required lakefile and manifest from that installed workspace. The historical Inspector JSON registration must match the manifest unambiguously and honor its exclusions.",
         "Resolve verifier availability on successful validation or a documented named rejection. Report the rejection as FILEMAP-LEAN-REPORT-INPUTS when the declaration is in scope. Report unsupported provenance and abnormal execution as infrastructure errors."
       ],
       "requires": ["harness-ci/filemap-inspection-scope"],
