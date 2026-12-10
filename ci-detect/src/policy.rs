@@ -5,6 +5,19 @@ use verus_builtin_macros::verus;
 use vstd::prelude::*;
 
 verus! {
+pub enum FilingAction { Keep, Changed, Create }
+
+pub fn filing_action(mapped: bool, snapshot_matches: bool) -> (action: FilingAction)
+    ensures
+        (action is Keep) == mapped,
+        (action is Changed) == (!mapped && !snapshot_matches),
+        (action is Create) == (!mapped && snapshot_matches),
+{
+    if mapped { FilingAction::Keep }
+    else if snapshot_matches { FilingAction::Create }
+    else { FilingAction::Changed }
+}
+
 pub enum CheckOutcome { Success, Timeout, Cancelled, Failure }
 
 pub fn check_outcome(code: u8) -> (outcome: CheckOutcome)
