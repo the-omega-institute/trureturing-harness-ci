@@ -50,9 +50,12 @@ Verus checks the option mask transition and the required changed-paths option. T
 - `tools/tests/StrataLint.PlaybookScript.Tests/StrataLint.PlaybookScript.Tests.csproj`
 - `tools/tests/StrataLint.DeclaredTemplate.Tests/StrataLint.DeclaredTemplate.Tests.csproj`
 - `tools/tests/StrataLint.CliIntegration.Tests/StrataLint.CliIntegration.Tests.csproj`
+- `tools/tests/StrataLint.LeanReportScript.Tests/StrataLint.LeanReportScript.Tests.csproj`
 - `tools/tests/StrataLint.ResourceObservation.Tests/StrataLint.ResourceObservation.Tests.csproj`
 - `tools/tests/StrataLint.RepositoryTopology.Tests/StrataLint.RepositoryTopology.Tests.csproj`
 - `tools/tests/StrataLint.ReportSupervisor.Tests/StrataLint.ReportSupervisor.Tests.csproj`
+
+The LeanReportScript project exercises the issued report input and pair scripts and the cache contract commands for judge-producer reuse and invocation-local build records.
 
 The CliIntegration project executes the platform's StrataLint apphost beside the selected assembly. Its SDK fixture reads the four SDK configuration files from the consuming checkout and the three analyzer lists from the installed Admission package.
 

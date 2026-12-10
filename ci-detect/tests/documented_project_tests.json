@@ -356,6 +356,10 @@
     "cli-integration-project": {
       "rows": 83,
       "test_ids_sha256": "1607c0c497b9cdafb16c4092f6639d394da276a388c00e87b4860d23e9737cbd"
+    },
+    "lean-report-script-project": {
+      "rows": 39,
+      "test_ids_sha256": "1db3931678ee41cba99cde2bc22461b0bad335c9d1a3f866cade4afe74e038a7"
     }
   }
 }

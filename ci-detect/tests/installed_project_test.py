@@ -726,6 +726,54 @@ def verify_cli_integration(driver, prepared, historical_host, work, cases):
     print("Installed CliIntegration passed 83 bound cases, exact selection, missing SDK configuration and restoration", flush=True)
 
 
+def verify_lean_report_script(driver, prepared, work, cases):
+    owner = "StrataLint.LeanReportScript.Tests"
+    logical = project(owner)
+    assembly = owner + ".dll"
+    installed = driver.parent / "project-tests/assemblies"
+    expected = cases["lean-report-script-project"]
+    checkout = work / "lean report script consumer"
+    checkout.mkdir()
+
+    def run(label, args, binaries=installed):
+        folder = work / ("lean-report-script-" + label)
+        trial = subprocess.run([driver, "project-test", *args], cwd=checkout, text=True, capture_output=True,
+                               env=os.environ | {"TEST_RESULTS_DIRECTORY": str(folder)}, timeout=300)
+        trx, = folder.glob("invocation.*/*.trx")
+        rows = trx_rows(trx, binaries)
+        return trial, rows, ET.parse(trx).findall(".//{*}UnitTestResult")
+
+    for label, args, binaries in (("installed", [logical], installed),
+                                  ("prepared", ["--built-assembly", prepared / assembly], prepared)):
+        trial, rows, results = run(label, args, binaries)
+        assert trial.returncode == 0, (trial.stdout, trial.stderr)
+        ids = sorted([r.attrib["testId"], r.attrib["testName"], r.attrib["outcome"]] for r in results)
+        assert len(rows) == expected["rows"] and all(row[0] == assembly for row in rows)
+        assert hashlib.sha256(json.dumps(ids, separators=(",", ":")).encode()).hexdigest() == expected["test_ids_sha256"]
+        assert evidence_lines(trial) == [f"TEST_ASSEMBLY_EVIDENCE_ACCEPTED assembly={owner} evidence=trx executed={len(rows)}"]
+
+    for method, relative in (("RecordsInvocationLocalBuildWork", "tools/lean-inspector/build_work.py"),
+                             ("JudgeProducerReuseRequiresARunnableBundleAndPreservesFallback",
+                              "tools/scripts/workflow/judge-lean-producer.sh")):
+        case = owner + ".LeanInspectorScriptTests." + method
+        exact = [logical, "--filter", "FullyQualifiedName=" + case]
+        trial, rows, _ = run(method + "-selected", exact)
+        assert trial.returncode == 0 and rows == [[assembly, case, "Passed"]], (trial, rows)
+        selected = driver.parent / "project-tests/cache" / relative
+        withheld = selected.with_suffix(".withheld")
+        selected.rename(withheld)
+        try:
+            trial, rows, _ = run(method + "-missing", exact)
+            assert trial.returncode == 1 and rows == [[assembly, case, "Failed"]], (trial, rows)
+        finally:
+            withheld.rename(selected)
+        trial, rows, _ = run(method + "-restored", exact)
+        assert trial.returncode == 0 and rows == [[assembly, case, "Passed"]], (trial, rows)
+    trial, rows, _ = run("empty", [logical, "--filter", NO_MATCH])
+    assert trial.returncode == 2 and rows == [] and evidence_lines(trial) == ["TEST_EVIDENCE_FAILED dotnet test executed zero tests"]
+    print("Installed LeanReportScript passed 39 historical cases, both inspector refusals and restorations", flush=True)
+
+
 def qualify(archive, url, work, prepared, managed, historical_host):
     historical = Path(__file__).with_name("documented_project_tests.json")
     cases = json.loads(historical.read_bytes())["cases"]
@@ -790,6 +838,7 @@ def qualify(archive, url, work, prepared, managed, historical_host):
     verify_playbook_script(driver, prepared, historical_host, work, cases)
     verify_declared_template(driver, prepared, historical_host, work, cases)
     verify_cli_integration(driver, prepared, historical_host, work, cases)
+    verify_lean_report_script(driver, prepared, work, cases)
 
     # Bad host sources and a host-local assembly must have no effect.
     for owner in (EVIDENCE, ENGINEERING, CONFIGURATION, RUNTIME, FILEMAP, REPOSITORY_CONFIGURATION, RULES, ENGINE):

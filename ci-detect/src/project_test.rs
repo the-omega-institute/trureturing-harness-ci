@@ -218,6 +218,11 @@ pub fn run(options: &[OsString]) -> Result<i32> {
     if filename == crate::policy::NATIVE_CACHE_DLL {
         command.env("TRURETURING_NATIVE_CACHE_TEST_CHECKOUT", &consumer);
     }
+    if filename == crate::policy::LEAN_REPORT_SCRIPT_DLL {
+        command
+            .env("TRURETURING_LEAN_REPORT_TEST_INPUTS", install.join("project-tests/cache"))
+            .env("TRURETURING_CACHE_TEST_CONTRACTS", install.join("project-tests/report-supervisor/contracts/bin/trureturing-cache-publish-contracts"));
+    }
     if filename == crate::policy::CLI_INTEGRATION_DLL {
         command.env("TRURETURING_CLI_TEST_CHECKOUT", &consumer).env(
             "TRURETURING_CLI_TEST_ANALYZERS",
