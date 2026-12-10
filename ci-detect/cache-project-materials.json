@@ -20,10 +20,14 @@
     }
   },
   "runtime_files": [
+    "tools/lean-inspector/materials.py",
+    "tools/lean-inspector/publication.py",
     "tools/scripts/maintenance_log.py",
+    "tools/scripts/report/lean-report-input.sh",
     "tools/scripts/report/lean-report-selection.py",
     "tools/scripts/worktree/cache_material.py",
     "tools/scripts/worktree/lean-cache-input.sh",
+    "tools/scripts/worktree/lean-cache-publish.sh",
     "tools/scripts/worktree/lean_actions.py",
     "tools/scripts/worktree/lean_artifact_inventory.py",
     "tools/scripts/worktree/lean_cache.py",

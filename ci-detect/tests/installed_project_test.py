@@ -532,6 +532,56 @@ def verify_native_cache(driver, prepared, historical_host, work, cases):
     print("Installed native Cache reproduced the historical Lake no-build test and detected the missing consumer pin", flush=True)
 
 
+def verify_cache_release(driver, prepared, historical_host, work, cases):
+    owner = "StrataLint.Cache.Release.Tests"
+    assembly = owner + ".dll"
+    logical = project(owner)
+    installed = driver.parent / "project-tests/assemblies"
+    checkout = work / "cache release consumer"
+    for name in ("Makefile", ".config/mise/conf.d/reg-interface.toml", "Meta/ci-cache-paths.json"):
+        path = checkout / name
+        path.parent.mkdir(parents=True, exist_ok=True)
+        shutil.copyfile(historical_host / name, path)
+
+    def run(label, args, binaries, consumer=checkout):
+        folder = work / ("cache-release-" + label)
+        result = subprocess.run([driver, "project-test", *args], cwd=consumer, text=True, capture_output=True,
+                                env=os.environ | {"TEST_RESULTS_DIRECTORY": str(folder), "MISE_TRUSTED_CONFIG_PATHS": str(checkout)})
+        trx, = folder.glob("invocation.*/*.trx")
+        return result, trx_rows(trx, binaries)
+
+    def compare(label, args, binaries, historical):
+        result, rows = run(label, args, binaries)
+        expected = cases[historical]
+        digest = hashlib.sha256(json.dumps(rows, separators=(",", ":")).encode()).hexdigest()
+        assert (result.returncode, len(rows), digest) == (expected["exit"], expected["rows"], expected["rows_sha256"]), (label, rows)
+        assert evidence_lines(result) == expected["evidence"], (label, evidence_lines(result))
+
+    if platform.machine().lower() in ("aarch64", "arm64"):
+        family = platform.system().lower()
+        historical = cases[owner + "-history-" + family]
+        replay, rows = run("archive", [logical], installed, historical_host)
+        digest = hashlib.sha256(json.dumps(rows, separators=(",", ":")).encode()).hexdigest()
+        assert historical["exit"] == 2 and replay.returncode == 1, (replay.stdout, replay.stderr)
+        assert (len(rows), digest) == (historical["rows"], historical["rows_sha256"]), rows
+        assert evidence_lines(replay) == historical["evidence"], evidence_lines(replay)
+    compare("installed", [logical], installed, owner)
+    compare("prepared", ["--built-assembly", prepared / assembly], prepared, owner)
+    filtered = [logical, "--filter", "DisplayName~test_local_assets_still_validate"]
+    compare("filtered", filtered, installed, "cache-release-filtered")
+    compare("empty", [logical, "--filter", NO_MATCH], installed, "no-match")
+    makefile = checkout / "Makefile"
+    original = makefile.read_bytes()
+    try:
+        makefile.write_bytes(b"all:\n\t@false\n")
+        result, rows = run("damaged-makefile", [logical, "--filter", "DisplayName~test_candidate_make_publish_only_an"], installed)
+        assert result.returncode == 1 and len(rows) == 1 and rows[0][2] == "Failed", (result, rows)
+    finally:
+        makefile.write_bytes(original)
+    compare("restored", [logical], installed, owner)
+    print("Installed Cache.Release reproduced the 135 transport cases and detected the damaged consumer Makefile", flush=True)
+
+
 def qualify(archive, url, work, prepared, managed, historical_host):
     historical = Path(__file__).with_name("documented_project_tests.json")
     cases = json.loads(historical.read_bytes())["cases"]
@@ -592,6 +642,7 @@ def qualify(archive, url, work, prepared, managed, historical_host):
     verify_instruction_contract(driver, prepared, historical_host, work, cases)
     verify_cache_project(driver, prepared, historical_host, work, cases)
     verify_native_cache(driver, prepared, historical_host, work, cases)
+    verify_cache_release(driver, prepared, historical_host, work, cases)
 
     # Bad host sources and a host-local assembly must have no effect.
     for owner in (EVIDENCE, ENGINEERING, CONFIGURATION, RUNTIME, FILEMAP, REPOSITORY_CONFIGURATION, RULES, ENGINE):

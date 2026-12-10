@@ -17,7 +17,7 @@ PROJECT_TEST_OWNERS = (
     "StrataLint.RepositoryConfiguration.Tests", "StrataLint.Rules.Tests", "StrataLint.Engine.Tests",
     "StrataLint.RepositoryContract.Tests", "StrataLint.ResourceObservation.Tests", "StrataLint.RepositoryTopology.Tests",
     "StrataLint.ReportSupervisor.Tests", "StrataLint.HeaderScript.Tests", "StrataLint.InstructionContract.Tests",
-    "StrataLint.Cache.Tests", "StrataLint.Cache.Native.Tests",
+    "StrataLint.Cache.Tests", "StrataLint.Cache.Native.Tests", "StrataLint.Cache.Release.Tests",
 )
 
 
@@ -38,14 +38,16 @@ def selftest_materials(command, checkouts):
 
 
 def diagnostics_contract(archive):
-    # Tools #291 supplies the driver and the one suite ReportSupervisor invokes.
+    # Tools #291 supplies the driver and the suites used by ReportSupervisor and the Cache projects.
     expected = "690cd509b1abc839230cea1c466c5a404c4b8c2e6b84d57b88877a5fbf3b87a2"
     if hashlib.sha256(archive.read_bytes()).hexdigest() != expected:
         raise ValueError("wrong released cache diagnostics contract archive")
     with tarfile.open(archive) as contracts:
         for name in ("LICENSE", "bin/trureturing-cache-publish-contracts", "lib/runner_diagnostics_contract.py",
                      "lib/pr_cache_contract.py", "lib/cache_snapshot_contract.py", "lib/cache_fixture.py",
-                     "lib/cache_publication_contract.py", "lib/lean_input_contract.py", "lib/lean_seed_support.py"):
+                     "lib/cache_publication_contract.py", "lib/lean_input_contract.py", "lib/lean_seed_support.py",
+                     "lib/lean_seed_contract.py", "lib/lean_seed_transport.py", "lib/lean_seed_transport_fake.py",
+                     "lib/lean_release_legacy.py", "lib/lean_release_verification.py"):
             entry = contracts.getmember(name)
             if not entry.isfile():
                 raise ValueError(f"missing regular cache contract member: {name}")

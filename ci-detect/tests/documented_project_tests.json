@@ -290,6 +290,38 @@
       "evidence": [
         "TEST_ASSEMBLY_EVIDENCE_ACCEPTED assembly=StrataLint.Cache.Native.Tests evidence=trx executed=1"
       ]
+    },
+    "StrataLint.Cache.Release.Tests-history-darwin": {
+      "original_run": "https://github.com/the-omega-institute/trureturing/actions/runs/48588365321",
+      "exit": 2,
+      "rows": 135,
+      "rows_sha256": "b8da03ed4697ff81fb0610272fda1cd01c0b73b760eb1ac34de0f33cf833f2ff",
+      "evidence": []
+    },
+    "cache-release-filtered": {
+      "original_run": "https://github.com/the-omega-institute/trureturing/actions/runs/48588365321",
+      "exit": 0,
+      "rows": 1,
+      "rows_sha256": "ebfa7633f5247a16e8879a46e0c91da132951fab68422965dfe29c7b3a927712",
+      "evidence": [
+        "TEST_ASSEMBLY_EVIDENCE_ACCEPTED assembly=StrataLint.Cache.Release.Tests evidence=trx executed=1"
+      ]
+    },
+    "StrataLint.Cache.Release.Tests-history-linux": {
+      "original_run": "https://github.com/the-omega-institute/trureturing/actions/runs/48588365321",
+      "exit": 2,
+      "rows": 135,
+      "rows_sha256": "c9c1f0d559552afd40b06714b97b9f43a833838785493461477b603410241b14",
+      "evidence": []
+    },
+    "StrataLint.Cache.Release.Tests": {
+      "issued_contract": "https://github.com/the-omega-institute/trureturing-tools/pull/291",
+      "exit": 0,
+      "rows": 135,
+      "rows_sha256": "3228bf8c29a5f2ca9375e6fd6c1650eb42dbc26b9a47aa33622c82f067a0be6a",
+      "evidence": [
+        "TEST_ASSEMBLY_EVIDENCE_ACCEPTED assembly=StrataLint.Cache.Release.Tests evidence=trx executed=1"
+      ]
     }
   }
 }
