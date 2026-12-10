@@ -389,7 +389,8 @@
       "original_run": "https://github.com/the-omega-institute/trureturing/actions/runs/48634505121",
       "rows": 53,
       "sha256": "b68baab19acbf421ec6bebab20b40fccd157f4c128916f684a93c81bb8ecfdd2",
-      "selected": "ffab3fc8-c00f-df72-953e-dcc68031a305"
+      "selected": "ffab3fc8-c00f-df72-953e-dcc68031a305",
+      "inventory_sha256": "2379fb67406b5363688b835435ea00461ec21b2a4a3d667deeac886eb56f1529"
     }
   }
 }

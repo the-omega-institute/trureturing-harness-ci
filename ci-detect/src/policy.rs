@@ -32,6 +32,28 @@ pub fn selftest_bytes_equal(left: &[u8], right: &[u8]) -> (equal: bool)
     true
 }
 
+#[derive(Debug, PartialEq, Eq)]
+pub enum ArchitectureInput {
+    Candidate,
+    CheckoutFile,
+    Issued,
+}
+
+pub fn architecture_input(candidate: bool, checkout_file: bool) -> (input: ArchitectureInput)
+    ensures
+        (input is Candidate) == candidate,
+        (input is CheckoutFile) == (!candidate && checkout_file),
+        (input is Issued) == (!candidate && !checkout_file),
+{
+    if candidate {
+        ArchitectureInput::Candidate
+    } else if checkout_file {
+        ArchitectureInput::CheckoutFile
+    } else {
+        ArchitectureInput::Issued
+    }
+}
+
 pub const TEST_EVIDENCE_PROJECT: &'static str =
     "tools/tests/StrataLint.TestEvidence.Tests/StrataLint.TestEvidence.Tests.csproj";
 pub const ENGINEERING_PROJECT: &'static str =

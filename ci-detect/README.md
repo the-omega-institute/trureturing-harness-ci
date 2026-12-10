@@ -83,7 +83,7 @@ The ResourceObservation suite exercises the resource sampling library in the ins
 
 `trureturing-admission header-check FILE...` checks module headers and their line counts using the Engine capacity rules in the same release. Use `--dirs DIR...` for immediate directory occupancy or `--selftest` to run the directory fixtures. Run the command from the checkout containing the modules.
 
-The ArchitectureTests suite checks the invoking checkout's Git index, working sources, project registry and solution. The installed and prepared assembly selectors both inspect that checkout.
+The ArchitectureTests suite checks the invoking checkout's Git index, working sources, project registry and solution. The installed and prepared selectors both inspect that checkout. After aggregate withdrawal, the source revision in `Meta/admission-selftest/source.json` selects the project and analysis files supplied by Admission. Tracked changes and deletions take precedence over issued sources.
 
 The RepositoryConfiguration suite reads the invoking checkout’s FILEMAP and domain policy to verify the canonical policy snapshot and the Chronicle and Papers routes.
 

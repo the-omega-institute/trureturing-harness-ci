@@ -327,8 +327,16 @@ pub fn run(options: &[OsString]) -> Result<i32> {
     if filename == crate::policy::NATIVE_CACHE_DLL {
         command.env("TRURETURING_NATIVE_CACHE_TEST_CHECKOUT", &consumer);
     }
+    let architecture_sources;
     if filename == crate::policy::ARCHITECTURE_DLL {
-        command.env("TRURETURING_ARCHITECTURE_TEST_CHECKOUT", &consumer);
+        command
+            .env("TRURETURING_ARCHITECTURE_TEST_CHECKOUT", &consumer)
+            .env_remove("TRURETURING_ARCHITECTURE_TEST_SOURCES");
+        architecture_sources =
+            crate::selftest_governance::architecture_sources(&consumer, install)?;
+        if let Some(ref sources) = architecture_sources {
+            command.env("TRURETURING_ARCHITECTURE_TEST_SOURCES", sources.path());
+        }
     }
     let lean_cache_inputs;
     if filename == crate::policy::LEAN_CACHE_SCRIPT_DLL {

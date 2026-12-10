@@ -922,7 +922,7 @@ def verify_truth_project(driver, historical_host, work, env):
     print("Installed Scribe Truth assembly reproduced 140 historical tests, one exact match and the empty selection", flush=True)
 
 
-def verify_architecture(driver, prepared, historical_host, registered_source, work, reference):
+def verify_architecture(driver, prepared, historical_host, work, reference):
     owner = "StrataLint.ArchitectureTests"
     host = work / "architecture consumer"
     subprocess.run(["git", "clone", "--quiet", "--no-checkout", "--shared", historical_host, host], check=True)
@@ -931,14 +931,14 @@ def verify_architecture(driver, prepared, historical_host, registered_source, wo
 
     pin = host / "Meta/tools-release.json"
     source = json.loads(pin.read_bytes())["source_sha"]
-    assert subprocess.check_output(["git", "-C", registered_source, "rev-parse", "HEAD"], text=True).strip() == source
     pin.unlink()
     assert not (host / "tools").exists()
-    # Supply just the registered project and analysis sources to this historical consumer.
-    subprocess.run(["git", "fetch", "--quiet", "--no-tags", "--depth=1", registered_source, source], cwd=host, check=True)
-    subprocess.run(["git", "restore", "--source=" + source, "--staged", "--worktree", "--",
-                    ":(glob)tools/**/*.cs", ":(glob)tools/**/*.csproj", "tools/StrataLint.sln",
-                    "tools/Architecture/BannedSymbols.Determinism.txt"], cwd=host, check=True)
+    inputs = driver.parent / "selftest-sources" / source
+    selection = {"source": source, "inventory_sha256": reference["inventory_sha256"]}
+    assert hashlib.sha256((inputs / "inventory.json").read_bytes()).hexdigest() == selection["inventory_sha256"]
+    profile = host / "Meta/admission-selftest/source.json"
+    profile.parent.mkdir(exist_ok=True)
+    profile.write_text(json.dumps(selection))
     installed = driver.parent / "project-tests/assemblies"
 
     def run(label, args, binaries=installed):
@@ -965,13 +965,21 @@ def verify_architecture(driver, prepared, historical_host, registered_source, wo
     result, cases = run("empty", [*logical, "--filter", NO_MATCH])
     assert result.returncode == 2 and cases == [], result
     solution = host / "tools/StrataLint.sln"
-    contents = solution.read_bytes()
+    assert not solution.parent.exists()
+    solution.parent.mkdir()
+    digest = json.loads((inputs / "architecture.json").read_bytes())["tools/StrataLint.sln"]
+    contents = (driver.parent / "architecture-sources" / digest).read_bytes()
+    solution.write_text("invalid candidate solution\n")
+    subprocess.run(["git", "add", "-f", "--", "tools/StrataLint.sln"], cwd=host, check=True)
+    result, cases = run("candidate-solution", [*logical, *condition])
+    assert result.returncode == 1 and cases == [(*selected[:2], "Failed")], (result, cases)
     solution.unlink()
     result, cases = run("missing-solution", [*logical, *condition])
     assert result.returncode == 1 and cases == [(*selected[:2], "Failed")], (result, cases)
     solution.write_bytes(contents)
     result, cases = run("restored", [*logical, *condition])
     assert result.returncode == 0 and cases == [selected], result
+    print("Installed ArchitectureTests matched 53 historical cases, checkout overrides and recovery", flush=True)
 
 
 def qualify(archive, url, work, prepared, managed, historical_host):
@@ -1041,8 +1049,7 @@ def qualify(archive, url, work, prepared, managed, historical_host):
     verify_lean_report_script(driver, prepared, work, cases)
     verify_worktree_contract(driver, prepared, historical_host, work, cases)
     verify_lean_cache_script(driver, prepared, historical_host, work, cases)
-    verify_architecture(driver, prepared, historical_host, managed.parent / "selftest-source-229",
-                        work, cases["architecture-project"])
+    verify_architecture(driver, prepared, historical_host, work, cases["architecture-project"])
     verify_truth_project(driver, historical_host, work, env)
 
     # Bad host sources and a host-local assembly must have no effect.
