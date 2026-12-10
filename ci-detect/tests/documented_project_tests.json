@@ -362,6 +362,22 @@
       "evidence_methods": 24,
       "rows": 39,
       "test_ids_sha256": "1db3931678ee41cba99cde2bc22461b0bad335c9d1a3f866cade4afe74e038a7"
+    },
+    "worktree-contract-project": {
+      "original_run": "https://github.com/the-omega-institute/trureturing/actions/runs/48591672456",
+      "selected": "66e5a28f-c7e5-1628-9837-398dfd837822",
+      "platforms": {
+        "macos": {
+          "rows": 47,
+          "passed": 29,
+          "sha256": "bf3360fc7a0193fd03e3be2eec4fa19afd42e23e3964158f91931812827e5b21"
+        },
+        "linux": {
+          "rows": 47,
+          "passed": 31,
+          "sha256": "c437c86fb9dca53211bca67e4024ff5ea737eba288b59b3d60f636cfbe6b706d"
+        }
+      }
     }
   }
 }
