@@ -98,13 +98,13 @@ jobs:
           GH_TOKEN: ${{ github.token }}
           PLATFORM: ${{ matrix.platform }}
         run: |
-          gh release download scribe-lean-inputs-v0.1.0-alpha.36.pr.164 -R the-omega-institute/trureturing-harness-scribe \
+          gh release download scribe-lean-inputs-v0.1.0-alpha.38.pr.166 -R the-omega-institute/trureturing-harness-scribe \
             --pattern trureturing-scribe.tar.gz --dir "$RUNNER_TEMP"
           python3 -I -B - "$RUNNER_TEMP" "$PLATFORM" <<'PYTHON'
           import hashlib, pathlib, sys, tarfile
           tmp, platform = pathlib.Path(sys.argv[1]), sys.argv[2]
           archive = tmp / "trureturing-scribe.tar.gz"
-          assert hashlib.sha256(archive.read_bytes()).hexdigest() == "513516bc989e045c4808d81aa7c77bf10ecaaa43697445fee3ee802e22937b94"
+          assert hashlib.sha256(archive.read_bytes()).hexdigest() == "9dd65d51f9b8d9d75835fc718667254f1ddd3f048f405a4ebb9662f1d0010399"
           with tarfile.open(archive) as package:
               member = package.getmember("trureturing-scribe/libexec/tools-release-members-" + platform)
               assert member.isfile() and member.mode & 0o111
@@ -207,6 +207,9 @@ jobs:
           "$RUNNER_TEMP/installed/managed/tools-release-members" 42a9ac3efe865630feee89869a55fd5441621462fc9451ad08f0bfc0d1192bee empty > "$RUNNER_TEMP/members-rebound-164"
           test "$(wc -l < "$RUNNER_TEMP/members-rebound-164" | tr -d ' ')" = 1430
           python3 -c 'import hashlib,sys; assert hashlib.sha256(open(sys.argv[1],"rb").read()).hexdigest() == sys.argv[2]' "$RUNNER_TEMP/members-rebound-164" ba8d0b62f3a368a71d6dc04b0202b150c98e2df1c9adf7714bb3681506949e65
+          "$RUNNER_TEMP/installed/managed/tools-release-members" c11368ef8ac46a73a0f98a72e84e35a8f3561ae8451c3841fe86dfddc13d9191 empty > "$RUNNER_TEMP/members-checkpoint-164"
+          test "$(wc -l < "$RUNNER_TEMP/members-checkpoint-164" | tr -d ' ')" = 1430
+          python3 -c 'import hashlib,sys; assert hashlib.sha256(open(sys.argv[1],"rb").read()).hexdigest() == sys.argv[2]' "$RUNNER_TEMP/members-checkpoint-164" ba8d0b62f3a368a71d6dc04b0202b150c98e2df1c9adf7714bb3681506949e65
       - name: Compare the installed protected delta inputs with the ordinary historical archive
         env:
           GH_TOKEN: ${{ github.token }}
