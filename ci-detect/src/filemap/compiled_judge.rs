@@ -1,13 +1,16 @@
 use super::{
-    Result,
-    facts::{entry_exists, read_error},
+    Registry, Result,
+    facts::{self, entry_exists, read_error},
     release,
+    scope::Scope,
 };
 use crate::policy;
+use rustix::fd::OwnedFd;
 use std::{ffi::OsStr, fs, path::Path};
 
 pub(super) const LEAN_BUILD: &str = "lean-build";
 pub(super) const SOURCE: &str = "tools/scripts/worktree/lean-cache-run.sh";
+const PARTITION: &str = "tools/scripts/worktree/lean-cache-input.sh";
 const PROVIDER: &str = "TRURETURING_FILEMAP_COMPILED_JUDGE_RUNTIME";
 const RUNTIME: &str = "trureturing-compiled-judge-runtime";
 const DRIVER: &str = "trureturing-compiled-judge";
@@ -89,7 +92,7 @@ pub(super) fn verify_runtime_pin(tool: &toml::Table, platform: &str, asset: &str
     Ok(())
 }
 
-fn verify_provider(host: &Path, reference: &Path) -> Result<Vec<u8>> {
+fn verified_package(host: &Path, reference: &Path) -> Result<OwnedFd> {
     if !reference.is_absolute() {
         return Err("expected an absolute executable path".into());
     }
@@ -120,15 +123,15 @@ fn verify_provider(host: &Path, reference: &Path) -> Result<Vec<u8>> {
     ] {
         release::verified_package_member(&package, path, Some(mode), digest)?;
     }
-    release::verified_package_member(
-        &package,
-        SOURCE,
-        Some(0o755),
-        "0d2c772e13ebc3576fde8f9c49531f956d16f0027cd63b6757df58db270c254b",
-    )
+    Ok(package)
 }
 
-fn observe(host: &Path, aggregate: bool, reference: Option<&OsStr>) -> Result<Option<Vec<u8>>> {
+pub(super) struct Launcher {
+    package: OwnedFd,
+    contents: Vec<u8>,
+}
+
+fn observe(host: &Path, aggregate: bool, reference: Option<&OsStr>) -> Result<Option<Launcher>> {
     let Some(reference) = reference else {
         return Ok(None);
     };
@@ -137,12 +140,78 @@ fn observe(host: &Path, aggregate: bool, reference: Option<&OsStr>) -> Result<Op
     if !policy::filemap_package_source_selected(aggregate, live) {
         return Ok(None);
     }
-    verify_provider(host, Path::new(reference)).map(Some)
+    let package = verified_package(host, Path::new(reference))?;
+    let contents = release::verified_package_member(
+        &package,
+        SOURCE,
+        Some(0o755),
+        "0d2c772e13ebc3576fde8f9c49531f956d16f0027cd63b6757df58db270c254b",
+    )?;
+    Ok(Some(Launcher { package, contents }))
 }
 
-pub(super) fn selected_source(host: &Path, aggregate: bool) -> Result<Option<Vec<u8>>> {
+pub(super) fn selected_launcher(host: &Path, aggregate: bool) -> Result<Option<Launcher>> {
     observe(host, aggregate, std::env::var_os(PROVIDER).as_deref())
         .map_err(|error| format!("{PROVIDER}: {error}"))
+}
+
+fn partition_source(package: &OwnedFd) -> Result<Vec<u8>> {
+    // The shell entry delegates partition and partition-path to this sibling.
+    release::verified_package_member(
+        package,
+        "tools/scripts/worktree/lean_cache.py",
+        Some(0o644),
+        "f6b1c5a77b8ed75c7348c90051302677c676b0c326c39aeacbb4d8a9c2b1a5ac",
+    )?;
+    release::verified_package_member(
+        package,
+        PARTITION,
+        Some(0o755),
+        "04c0587304c61849c8e7d5ca7e94fb3928018d1ff009d7ca9aa22165d998225f",
+    )
+}
+
+pub(super) fn supply(
+    root: &Path,
+    registry: &Registry,
+    inspection: &Scope,
+    rows: &mut Vec<facts::WorktreeRow>,
+    launcher: Option<Launcher>,
+) -> Result<()> {
+    let in_scope = |name| {
+        policy::filemap_issued_program_in_scope(
+            registry.registered_judge_program(name),
+            inspection.includes(name),
+        )
+    };
+    let mut members = Vec::new();
+    if in_scope(PARTITION)
+        && let Some(reference) = std::env::var_os(PROVIDER)
+        && !entry_exists(&root.join(release::PIN))?
+        && !facts::host_owns(root, PARTITION, &facts::indexed_tools_paths(root, rows)?)?
+    {
+        let contents = match launcher.as_ref() {
+            Some(selected) => partition_source(&selected.package),
+            None => {
+                verified_package(root, Path::new(&reference)).and_then(|p| partition_source(&p))
+            }
+        }
+        .map_err(|error| format!("{PROVIDER}: {error}"))?;
+        members.push((PARTITION.to_owned(), facts::Mode::Executable, contents));
+    }
+    if in_scope(SOURCE)
+        && let Some(selected) = launcher
+    {
+        members.push((
+            SOURCE.to_owned(),
+            facts::Mode::Executable,
+            selected.contents,
+        ));
+    }
+    if !members.is_empty() {
+        facts::supply_published_with_modes(root, rows, members)?;
+    }
+    Ok(())
 }
 
 #[cfg(test)]

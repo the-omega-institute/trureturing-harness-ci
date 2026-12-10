@@ -359,8 +359,8 @@ pub fn check_repository(scope_file: Option<&str>, mut output: impl std::io::Writ
             facts::require_git_root()?;
             let root = std::path::Path::new(".");
             let release = release::ReleaseMembers::current(root)?;
-            let lean_launcher = compiled_judge::selected_source(root, release.is_some())?;
-            let scoped_lean_source = lean_launcher.is_some();
+            let launcher = compiled_judge::selected_launcher(root, release.is_some())?;
+            let scoped_lean_source = launcher.is_some();
             let mut worktree = facts::read_worktree()?;
             let mut release_paths = HashSet::new();
             if let Some(release) = &release {
@@ -389,22 +389,7 @@ pub fn check_repository(scope_file: Option<&str>, mut output: impl std::io::Writ
             }
             admission_materials::supply(root, &registry, &release_paths, &mut worktree)?;
             if release.is_none() {
-                if let Some(contents) = lean_launcher
-                    && crate::policy::filemap_issued_program_in_scope(
-                        registry.registered_judge_program(compiled_judge::SOURCE),
-                        inspection.includes(compiled_judge::SOURCE),
-                    )
-                {
-                    facts::supply_published_with_modes(
-                        root,
-                        &mut worktree,
-                        [(
-                            compiled_judge::SOURCE.to_string(),
-                            facts::Mode::Executable,
-                            contents,
-                        )],
-                    )?;
-                }
+                compiled_judge::supply(root, &registry, inspection, &mut worktree, launcher)?;
                 admission_readers::supply_sources(root, &registry, &mut worktree)?;
                 compile_proof::supply(root, &registry, &mut worktree)?;
                 cache_ensure::supply(root, &registry, &mut worktree, inspection)?;
