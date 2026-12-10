@@ -126,44 +126,33 @@ fn verified_package(host: &Path, reference: &Path) -> Result<OwnedFd> {
     Ok(package)
 }
 
-fn observe(
-    host: &Path,
-    aggregate: bool,
-    reference: Option<&OsStr>,
-    need_partition: bool,
-) -> Result<Option<PublishedSources>> {
+pub(super) struct Launcher {
+    package: OwnedFd,
+    contents: Vec<u8>,
+}
+
+fn observe(host: &Path, aggregate: bool, reference: Option<&OsStr>) -> Result<Option<Launcher>> {
     let Some(reference) = reference else {
         return Ok(None);
     };
     let aggregate = aggregate || entry_exists(&host.join(release::PIN))?;
     let live = !aggregate && entry_exists(&host.join(SOURCE))?;
-    let need_launcher = policy::filemap_package_source_selected(aggregate, live);
-    if aggregate || (!need_launcher && !need_partition) {
+    if !policy::filemap_package_source_selected(aggregate, live) {
         return Ok(None);
     }
     let package = verified_package(host, Path::new(reference))?;
-    let launcher = need_launcher
-        .then(|| {
-            release::verified_package_member(
-                &package,
-                SOURCE,
-                Some(0o755),
-                "0d2c772e13ebc3576fde8f9c49531f956d16f0027cd63b6757df58db270c254b",
-            )
-        })
-        .transpose()?;
-    let partition = need_partition
-        .then(|| partition_source(&package))
-        .transpose()?;
-    Ok(Some(PublishedSources {
-        launcher,
-        partition,
-    }))
+    let contents = release::verified_package_member(
+        &package,
+        SOURCE,
+        Some(0o755),
+        "0d2c772e13ebc3576fde8f9c49531f956d16f0027cd63b6757df58db270c254b",
+    )?;
+    Ok(Some(Launcher { package, contents }))
 }
 
-struct PublishedSources {
-    launcher: Option<Vec<u8>>,
-    partition: Option<Vec<u8>>,
+pub(super) fn selected_launcher(host: &Path, aggregate: bool) -> Result<Option<Launcher>> {
+    observe(host, aggregate, std::env::var_os(PROVIDER).as_deref())
+        .map_err(|error| format!("{PROVIDER}: {error}"))
 }
 
 fn partition_source(package: &OwnedFd) -> Result<Vec<u8>> {
@@ -187,34 +176,42 @@ pub(super) fn supply(
     registry: &Registry,
     inspection: &Scope,
     rows: &mut Vec<facts::WorktreeRow>,
-) -> Result<bool> {
-    let reference = std::env::var_os(PROVIDER);
-    if reference.is_none() || entry_exists(&root.join(release::PIN))? {
-        return Ok(false);
-    }
+    launcher: Option<Launcher>,
+) -> Result<()> {
     let in_scope = |name| {
         policy::filemap_issued_program_in_scope(
             registry.registered_judge_program(name),
             inspection.includes(name),
         )
     };
-    let need_partition = in_scope(PARTITION)
-        && !facts::host_owns(root, PARTITION, &facts::indexed_tools_paths(root, rows)?)?;
-    let Some(sources) = observe(root, false, reference.as_deref(), need_partition)
-        .map_err(|error| format!("{PROVIDER}: {error}"))?
-    else {
-        return Ok(false);
-    };
-    let verified_launcher = sources.launcher.is_some();
-    let members = [
-        (SOURCE, sources.launcher.filter(|_| in_scope(SOURCE))),
-        (PARTITION, sources.partition),
-    ];
-    let selected = members.into_iter().filter_map(|(name, bytes)| {
-        bytes.map(|bytes| (name.to_owned(), facts::Mode::Executable, bytes))
-    });
-    facts::supply_published_with_modes(root, rows, selected)?;
-    Ok(verified_launcher)
+    let mut members = Vec::new();
+    if in_scope(PARTITION)
+        && let Some(reference) = std::env::var_os(PROVIDER)
+        && !entry_exists(&root.join(release::PIN))?
+        && !facts::host_owns(root, PARTITION, &facts::indexed_tools_paths(root, rows)?)?
+    {
+        let contents = match launcher.as_ref() {
+            Some(selected) => partition_source(&selected.package),
+            None => {
+                verified_package(root, Path::new(&reference)).and_then(|p| partition_source(&p))
+            }
+        }
+        .map_err(|error| format!("{PROVIDER}: {error}"))?;
+        members.push((PARTITION.to_owned(), facts::Mode::Executable, contents));
+    }
+    if in_scope(SOURCE)
+        && let Some(selected) = launcher
+    {
+        members.push((
+            SOURCE.to_owned(),
+            facts::Mode::Executable,
+            selected.contents,
+        ));
+    }
+    if !members.is_empty() {
+        facts::supply_published_with_modes(root, rows, members)?;
+    }
+    Ok(())
 }
 
 #[cfg(test)]
@@ -269,25 +266,23 @@ mod tests {
         let root = host.path();
         let invalid = Some(OsStr::new("relative"));
 
-        assert!(observe(root, false, None, false).unwrap().is_none());
-        assert!(observe(root, false, invalid, false).is_err());
-        assert!(observe(root, true, invalid, false).unwrap().is_none());
+        assert!(observe(root, false, None).unwrap().is_none());
+        assert!(observe(root, false, invalid).is_err());
+        assert!(observe(root, true, invalid).unwrap().is_none());
 
         let pin = root.join(release::PIN);
         fs::create_dir(pin.parent().unwrap()).unwrap();
         symlink("missing", &pin).unwrap();
-        assert!(observe(root, false, invalid, false).unwrap().is_none());
+        assert!(observe(root, false, invalid).unwrap().is_none());
         fs::remove_file(pin).unwrap();
 
         let live = root.join(SOURCE);
         fs::create_dir_all(live.parent().unwrap()).unwrap();
         fs::write(&live, b"existing source").unwrap();
-        assert!(observe(root, false, invalid, false).unwrap().is_none());
-        assert!(observe(root, false, invalid, true).is_err());
-        assert!(observe(root, true, invalid, true).unwrap().is_none());
+        assert!(observe(root, false, invalid).unwrap().is_none());
         assert_eq!(fs::read(&live).unwrap(), b"existing source");
         fs::remove_file(&live).unwrap();
-        assert!(observe(root, false, invalid, false).is_err());
+        assert!(observe(root, false, invalid).is_err());
     }
 
     #[test]
