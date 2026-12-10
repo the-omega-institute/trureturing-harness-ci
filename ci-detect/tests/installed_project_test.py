@@ -17,6 +17,8 @@ import xml.etree.ElementTree as ET
 EVIDENCE = "StrataLint.TestEvidence.Tests"
 ENGINEERING = "StrataLint.Engineering.Tests"
 CONFIGURATION = "StrataLint.Configuration.Tests"
+ENGINE = "StrataLint.Engine.Tests"
+ENGINE_FILTER = "FullyQualifiedName~CapacityExcludesOnlyCanonicalProblemPoolPaths"
 RULES = "StrataLint.Rules.Tests"
 RULES_FILTER = "FullyQualifiedName~Sl017AddedModuleWithUnreachableAnchorIsReported"
 RUNTIME = "StrataLint.Runtime.Tests"
@@ -148,7 +150,7 @@ def qualify(archive, url, work, prepared, managed, historical_host):
     verify_repository_filemap(driver, prepared, historical_host, work, cases[REPOSITORY_FILEMAP])
 
     # Bad host sources and a host-local assembly must have no effect.
-    for owner in (EVIDENCE, ENGINEERING, CONFIGURATION, RUNTIME, FILEMAP, REPOSITORY_CONFIGURATION, RULES):
+    for owner in (EVIDENCE, ENGINEERING, CONFIGURATION, RUNTIME, FILEMAP, REPOSITORY_CONFIGURATION, RULES, ENGINE):
         declaration = consumer / project(owner)
         declaration.parent.mkdir(parents=True)
         declaration.write_text("invalid consumer project")
@@ -217,6 +219,19 @@ def qualify(archive, url, work, prepared, managed, historical_host):
     compare("rules-filtered", project(RULES), "--filter", RULES_FILTER)
     compare("no-match", project(RULES), "--filter", NO_MATCH)
     print(f"{current_platform}: installed Rules preserved the historical cases, added producer cases and filter results", flush=True)
+    engine_trx = compare(ENGINE, project(ENGINE))
+    identities = sorted([row.attrib["testId"], row.attrib["testName"], row.attrib["outcome"]]
+                        for row in ET.parse(engine_trx).findall(".//{*}UnitTestResult"))
+    assert hashlib.sha256(json.dumps(identities, separators=(",", ":")).encode()).hexdigest() == additions[ENGINE]["identities_sha256"]
+    compare("engine-filtered", project(ENGINE), "--filter", ENGINE_FILTER)
+    compare("no-match", project(ENGINE), "--filter", NO_MATCH)
+    manifest.unlink()
+    governance = ENGINE + ".SelfTestGovernancePolicyTests.RegisteredDataSourceIsOutsideProgramNamespaceOwnership"
+    failed, _, failed_rows = invocation(project(ENGINE), "--filter", "FullyQualifiedName=" + governance)
+    assert failed.returncode == 1 and failed_rows == [[ENGINE + ".dll", governance, "Failed"]]
+    manifest.write_bytes(original_manifest)
+    compare(ENGINE, project(ENGINE))
+    print(f"{current_platform}: installed Engine matched the historical case IDs and detected the missing consumer FILEMAP", flush=True)
     compare(RUNTIME, project(RUNTIME))
     compare("runtime-filtered", project(RUNTIME), "--filter", RUNTIME_FILTER)
     compare("no-match", project(RUNTIME), "--filter", NO_MATCH)
@@ -231,7 +246,7 @@ def qualify(archive, url, work, prepared, managed, historical_host):
     print(f"{current_platform}: mise HTTP project-test matched Tools #226 and #229 (45 TestEvidence, 13 Engineering, 1 filtered, 0 no-match)", flush=True)
 
     print(f"{current_platform}: the current producer added 1 TestEvidence and 9 Engineering registration cases to the two historical suites", flush=True)
-    for owner in (EVIDENCE, ENGINEERING, CONFIGURATION, RUNTIME, FILEMAP, REPOSITORY_CONFIGURATION, RULES):
+    for owner in (EVIDENCE, ENGINEERING, CONFIGURATION, RUNTIME, FILEMAP, REPOSITORY_CONFIGURATION, RULES, ENGINE):
         compare(owner, "--built-assembly", prepared / (owner + ".dll"), assembly_dir=prepared)
     compare("filtered", "--built-assembly", prepared / (EVIDENCE + ".dll"), "--filter", FILTER, assembly_dir=prepared)
     for invalid in (prepared / "Unknown.Tests.dll", consumer / EVIDENCE / (EVIDENCE + ".dll")):
