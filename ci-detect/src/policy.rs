@@ -5,6 +5,21 @@ use verus_builtin_macros::verus;
 use vstd::prelude::*;
 
 verus! {
+pub enum SearchRetry { Stop, EmptyEof, Quota(u8) }
+
+// The EOF retry belongs only to the first attempt. Quota waits can follow it.
+pub fn search_retry(code: i32, first: bool, empty_eof: bool, quota: bool, used: u8) -> (next: SearchRetry)
+    ensures
+        (next is EmptyEof) == (code == 1 && first && empty_eof),
+        (next is Quota) == (code == 1 && !(first && empty_eof) && quota && used < 6),
+        match next { SearchRetry::Quota(n) => n as int == used as int + 1 && 1 <= n <= 6, _ => true },
+{
+    if code != 1 { SearchRetry::Stop }
+    else if first && empty_eof { SearchRetry::EmptyEof }
+    else if quota && used < 6 { SearchRetry::Quota(used + 1) }
+    else { SearchRetry::Stop }
+}
+
 // Return the first unclaimed attempt at or after start, or the end of the supplied range.
 pub fn first_free_attempt(occupied: &[bool], start: usize) -> (selected: usize)
     ensures
