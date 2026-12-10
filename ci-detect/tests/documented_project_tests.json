@@ -263,6 +263,24 @@
       "evidence": [
         "TEST_ASSEMBLY_EVIDENCE_ACCEPTED assembly=StrataLint.InstructionContract.Tests evidence=trx executed=1"
       ]
+    },
+    "StrataLint.Cache.Tests": {
+      "original_run": "https://github.com/the-omega-institute/trureturing/actions/runs/48578353808",
+      "exit": 0,
+      "rows": 27,
+      "rows_sha256": "b10aa0eeff71b62b61d75d24db5e1159ea62d8ac2415319435c1e547ce4dc513",
+      "evidence": [
+        "TEST_ASSEMBLY_EVIDENCE_ACCEPTED assembly=StrataLint.Cache.Tests evidence=trx executed=10"
+      ]
+    },
+    "cache-project-filtered": {
+      "original_run": "https://github.com/the-omega-institute/trureturing/actions/runs/48578353808",
+      "exit": 0,
+      "rows": 1,
+      "rows_sha256": "149068c5e08c0604a1220e16b392929aedc18c4119ebd99dc86edc2ab4e9801a",
+      "evidence": [
+        "TEST_ASSEMBLY_EVIDENCE_ACCEPTED assembly=StrataLint.Cache.Tests evidence=trx executed=1"
+      ]
     }
   }
 }

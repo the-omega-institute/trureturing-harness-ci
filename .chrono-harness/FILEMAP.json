@@ -588,6 +588,18 @@
       ]
     },
     {
+      "path": "ci-detect/cache-project-materials.json",
+      "owner": "ci-detect",
+      "surface": "product",
+      "cost": "unmeasured",
+      "edges": [
+        {
+          "kind": "test-execution",
+          "to": "test:ci-detect-tests"
+        }
+      ]
+    },
+    {
       "path": "ci-detect/historical-delta-sources.json",
       "owner": "ci-detect",
       "surface": "product",

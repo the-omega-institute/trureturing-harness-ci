@@ -17,6 +17,7 @@ PROJECT_TEST_OWNERS = (
     "StrataLint.RepositoryConfiguration.Tests", "StrataLint.Rules.Tests", "StrataLint.Engine.Tests",
     "StrataLint.RepositoryContract.Tests", "StrataLint.ResourceObservation.Tests", "StrataLint.RepositoryTopology.Tests",
     "StrataLint.ReportSupervisor.Tests", "StrataLint.HeaderScript.Tests", "StrataLint.InstructionContract.Tests",
+    "StrataLint.Cache.Tests",
 )
 
 
@@ -42,14 +43,40 @@ def diagnostics_contract(archive):
     if hashlib.sha256(archive.read_bytes()).hexdigest() != expected:
         raise ValueError("wrong released cache diagnostics contract archive")
     with tarfile.open(archive) as contracts:
-        for name in ("LICENSE", "bin/trureturing-cache-publish-contracts", "lib/runner_diagnostics_contract.py"):
+        for name in ("LICENSE", "bin/trureturing-cache-publish-contracts", "lib/runner_diagnostics_contract.py",
+                     "lib/pr_cache_contract.py", "lib/cache_snapshot_contract.py", "lib/cache_fixture.py",
+                     "lib/cache_publication_contract.py", "lib/lean_input_contract.py", "lib/lean_seed_support.py"):
             entry = contracts.getmember(name)
             if not entry.isfile():
                 raise ValueError(f"missing regular cache contract member: {name}")
             yield "project-tests/report-supervisor/contracts/" + name, contracts.extractfile(entry).read()
 
 
-def package(command, managed, source, runtime, output, check_fast, project_tests, runner_contract, selftest_checkouts=()):
+def cache_inputs(assets, source, runtime):
+    catalog = json.loads(Path(__file__).with_name("cache-project-materials.json").read_bytes())
+    pin = catalog["platforms"][runtime]
+    platform = pin["platform"]
+    program = "trureturing-dependency-cache"
+    for name, digest in [(program, pin["keys"]), ("chrono-cache", pin["chrono_cache"])]:
+        data = (assets / f"{name}-{platform}").read_bytes()
+        if hashlib.sha256(data).hexdigest() != digest:
+            raise ValueError(f"wrong Cache test executable: {name}")
+        yield "project-tests/cache/bin/" + name, data
+    runtime_archive = assets / f"trureturing-compiled-judge-runtime-{platform}.tar.gz"
+    if hashlib.sha256(runtime_archive.read_bytes()).hexdigest() != pin["runtime"]:
+        raise ValueError("wrong Lean runtime for the Cache test inputs")
+    with tarfile.open(runtime_archive) as archive:
+        entries = {m.name.removeprefix("./"): m for m in archive.getmembers()}
+        for name in catalog["runtime_files"]:
+            entry = entries[name]
+            if not entry.isfile():
+                raise ValueError(f"expected a regular Lean runtime input: {name}")
+            yield "project-tests/cache/" + name, archive.extractfile(entry).read()
+    for name in catalog["tools_files"]:
+        yield "project-tests/cache/" + name, (source / name).read_bytes()
+
+
+def package(command, managed, source, runtime, output, check_fast, project_tests, runner_contract, cache_assets, selftest_checkouts=()):
     files = {"trureturing-admission": command}
     for path in sorted(managed.rglob("*")):
         if not path.is_file():
@@ -137,10 +164,13 @@ def package(command, managed, source, runtime, output, check_fast, project_tests
                 with path.open("rb") as contents:
                     archive.addfile(member, contents)
             for name, data in chain([("check-fast/filter", selection.encode())],
-                                    selftest_materials(command.resolve(), selftest_checkouts), diagnostics_contract(runner_contract)):
+                                    selftest_materials(command.resolve(), selftest_checkouts), diagnostics_contract(runner_contract),
+                                    cache_inputs(cache_assets, source, runtime)):
                 member = tarfile.TarInfo(name)
                 member.size = len(data)
-                member.mode = 0o755 if name == "project-tests/report-supervisor/contracts/bin/trureturing-cache-publish-contracts" else 0o644
+                executable = (name == "project-tests/report-supervisor/contracts/bin/trureturing-cache-publish-contracts"
+                              or name.startswith("project-tests/cache/bin/") or name.startswith("project-tests/cache/") and name.endswith(".sh"))
+                member.mode = 0o755 if executable else 0o644
                 archive.addfile(member, io.BytesIO(data))
 
 
@@ -154,7 +184,8 @@ if __name__ == "__main__":
     parser.add_argument("--check-fast", type=Path, required=True)
     parser.add_argument("--project-tests", type=Path, required=True)
     parser.add_argument("--runner-contract", type=Path, required=True)
+    parser.add_argument("--cache-assets", type=Path, required=True)
     parser.add_argument("--selftest-source", type=Path, action="append", default=[])
     args = parser.parse_args()
     package(args.command, args.managed, args.source, args.runtime, args.output,
-            args.check_fast, args.project_tests, args.runner_contract, args.selftest_source)
+            args.check_fast, args.project_tests, args.runner_contract, args.cache_assets, args.selftest_source)
