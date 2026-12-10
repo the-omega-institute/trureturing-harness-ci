@@ -36,6 +36,9 @@ Verus checks the option mask transition and the required changed-paths option. T
 - `tools/tests/StrataLint.Engineering.Tests/StrataLint.Engineering.Tests.csproj`
 - `tools/tests/StrataLint.Configuration.Tests/StrataLint.Configuration.Tests.csproj`
 - `tools/tests/StrataLint.Runtime.Tests/StrataLint.Runtime.Tests.csproj`
+- `tools/tests/StrataLint.FileMap.Tests/StrataLint.FileMap.Tests.csproj`
+
+Run the FileMap suite from the consumer repository root. Its canonical coverage test reads that checkout's `Meta/FILEMAP.toml` and the files it includes.
 
 Producer CI can run its own compiled test project with `trureturing-admission project-test --built-assembly PATH [--filter FILTER]`. The basename must match a listed test assembly. VSTest loads it and its dependencies from the supplied build directory. The installed, owner-specific TRX validator checks the resulting test run.
 

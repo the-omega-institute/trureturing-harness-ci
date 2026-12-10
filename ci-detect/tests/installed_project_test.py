@@ -18,6 +18,8 @@ EVIDENCE = "StrataLint.TestEvidence.Tests"
 ENGINEERING = "StrataLint.Engineering.Tests"
 CONFIGURATION = "StrataLint.Configuration.Tests"
 RUNTIME = "StrataLint.Runtime.Tests"
+FILEMAP = "StrataLint.FileMap.Tests"
+FILEMAP_FILTER = "FullyQualifiedName~ExactProtectedResidenceCountIsAccepted"
 RUNTIME_FILTER = "FullyQualifiedName~SuccessfulProcessOutputIsReturnedWithoutReplacement"
 CONFIGURATION_FILTER = "FullyQualifiedName~RouteSkeletonEmitsEditMe"
 FILTER = "FullyQualifiedName~RequiredIdentityCannotBeReplacedByTrxSelfReporting"
@@ -55,7 +57,7 @@ def trx_rows(trx, assemblies):
                   for row in doc.findall(".//{*}UnitTestResult"))
 
 
-def qualify(archive, url, work, prepared, managed):
+def qualify(archive, url, work, prepared, managed, historical_host):
     historical = Path(__file__).with_name("documented_project_tests.json")
     cases = json.loads(historical.read_bytes())["cases"]
     additions = json.loads(Path(__file__).with_name("independent_project_regressions.json").read_bytes())
@@ -65,6 +67,11 @@ def qualify(archive, url, work, prepared, managed):
         checksum = hashlib.file_digest(contents, "sha256").hexdigest()
     consumer = work / "consumer & tests"
     consumer.mkdir()
+    manifest = consumer / "Meta/FILEMAP.toml"
+    manifest.parent.mkdir()
+    for path in (historical_host / "Meta").glob("FILEMAP*.toml"):
+        shutil.copyfile(path, manifest.parent / path.name)
+    original_manifest = manifest.read_bytes()
     profile = consumer / "mise.toml"
 
     def selected_profile(version, asset):
@@ -101,7 +108,7 @@ def qualify(archive, url, work, prepared, managed):
     verifier = driver.parent / "managed/StrataLint.TestEvidence.dll"
 
     # Bad host sources and a host-local assembly must have no effect.
-    for owner in (EVIDENCE, ENGINEERING, CONFIGURATION, RUNTIME):
+    for owner in (EVIDENCE, ENGINEERING, CONFIGURATION, RUNTIME, FILEMAP):
         declaration = consumer / project(owner)
         declaration.parent.mkdir(parents=True)
         declaration.write_text("invalid consumer project")
@@ -141,6 +148,17 @@ def qualify(archive, url, work, prepared, managed):
 
     evidence_trx = compare(EVIDENCE, project(EVIDENCE))
     engineering_trx = compare(ENGINEERING, project(ENGINEERING))
+    compare(FILEMAP, project(FILEMAP))
+    compare("filemap-filtered", project(FILEMAP), "--filter", FILEMAP_FILTER)
+    compare("no-match", project(FILEMAP), "--filter", NO_MATCH)
+    method = FILEMAP + ".FileMapPolicyTests.AcceptedPathIsRejectedByCanonicalFileMapCoverage"
+    manifest.write_bytes(b"include = [\n")
+    failed, _, rows = invocation(project(FILEMAP), "--filter", "FullyQualifiedName=" + method)
+    assert failed.returncode != 0 and rows == [[FILEMAP + ".dll", method, "Failed"]]
+    manifest.write_bytes(original_manifest)
+    recovered_policy, _, rows = invocation(project(FILEMAP), "--filter", "FullyQualifiedName=" + method)
+    assert recovered_policy.returncode == 0 and rows == [[FILEMAP + ".dll", method, "Passed"]]
+    print(f"{current_platform}: installed FileMap matched 154 historical cases and detected the damaged consumer manifest", flush=True)
     compare(RUNTIME, project(RUNTIME))
     compare("runtime-filtered", project(RUNTIME), "--filter", RUNTIME_FILTER)
     compare("no-match", project(RUNTIME), "--filter", NO_MATCH)
@@ -155,7 +173,7 @@ def qualify(archive, url, work, prepared, managed):
     print(f"{current_platform}: mise HTTP project-test matched Tools #226 and #229 (45 TestEvidence, 13 Engineering, 1 filtered, 0 no-match)", flush=True)
 
     print(f"{current_platform}: the current producer added 1 TestEvidence and 9 Engineering registration cases to the two historical suites", flush=True)
-    for owner in (EVIDENCE, ENGINEERING, CONFIGURATION, RUNTIME):
+    for owner in (EVIDENCE, ENGINEERING, CONFIGURATION, RUNTIME, FILEMAP):
         compare(owner, "--built-assembly", prepared / (owner + ".dll"), assembly_dir=prepared)
     compare("filtered", "--built-assembly", prepared / (EVIDENCE + ".dll"), "--filter", FILTER, assembly_dir=prepared)
     for invalid in (prepared / "Unknown.Tests.dll", consumer / EVIDENCE / (EVIDENCE + ".dll")):
@@ -387,7 +405,7 @@ if result or extra:
     print(f"{current_platform}: solution contribution refused corrupt, missing and off-owner evidence, missing installation and profiles, then recovered both owners", flush=True)
 
 
-def serve_archive(archive, work, prepared, managed):
+def serve_archive(archive, work, prepared, managed, historical_host):
     requests = []
 
     class Handler(BaseHTTPRequestHandler):
@@ -414,7 +432,7 @@ def serve_archive(archive, work, prepared, managed):
         thread = threading.Thread(target=server.serve_forever)
         thread.start()
         try:
-            qualify(archive, f"http://127.0.0.1:{server.server_port}", work, prepared, managed)
+            qualify(archive, f"http://127.0.0.1:{server.server_port}", work, prepared, managed, historical_host)
         finally:
             server.shutdown()
             thread.join()
@@ -423,5 +441,5 @@ def serve_archive(archive, work, prepared, managed):
 
 if __name__ == "__main__":
     with tempfile.TemporaryDirectory() as scratch:
-        archive, prepared, managed = (Path(arg).resolve() for arg in sys.argv[1:])
-        serve_archive(archive, Path(scratch).resolve(), prepared, managed)
+        archive, prepared, managed, historical_host = (Path(arg).resolve() for arg in sys.argv[1:])
+        serve_archive(archive, Path(scratch).resolve(), prepared, managed, historical_host)
