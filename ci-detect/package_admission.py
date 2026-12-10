@@ -19,7 +19,7 @@ PROJECT_TEST_OWNERS = (
     "StrataLint.ReportSupervisor.Tests", "StrataLint.HeaderScript.Tests", "StrataLint.InstructionContract.Tests",
     "StrataLint.Cache.Tests", "StrataLint.Cache.Native.Tests", "StrataLint.Cache.Release.Tests",
     "StrataLint.PlaybookScript.Tests", "StrataLint.DeclaredTemplate.Tests", "StrataLint.CliIntegration.Tests",
-    "StrataLint.LeanReportScript.Tests",
+    "StrataLint.LeanReportScript.Tests", "StrataLint.WorktreeContract.Tests",
 )
 
 
@@ -157,6 +157,19 @@ def package(command, managed, source, runtime, output, check_fast, project_tests
             continue
         if path.suffix == ".dll" or relative.as_posix() in project_metadata:
             files["project-tests/assemblies/" + relative.as_posix()] = path
+    # WorktreeContract replays these original CLI and Make fixtures in disposable Git repositories.
+    worktree_materials = (
+        "Makefile", "lean-inspector-reg/lakefile.toml", "lean-inspector-reg/lake-manifest.json",
+        "scripts/agent/land.sh", "scripts/host-cleanup.py", "scripts/worktree-init.sh", "scripts/clean-lanes.sh",
+        "scripts/worktree/worktree_agent_state.py", "scripts/worktree/worktree_maintenance.py",
+        "scripts/worktree/worktree_pool.py", "scripts/worktree/worktree_preservation.py",
+        "scripts/worktree/worktree_protocol.py", "scripts/worktree/worktree_publication.py",
+        "tests/StrataLint.WorktreeContract.Tests/Fixtures/stale_lifecycle_cases.py",
+        "tests/StrataLint.WorktreeContract.Tests/Fixtures/agent_state_cases.py",
+        "tests/StrataLint.WorktreeContract.Tests/Fixtures/agent_state_entrance_cases.py",
+    )
+    for relative in worktree_materials:
+        files["project-tests/worktree/" + relative] = source / "tools" / relative
     # Inputs imported by the historical runner diagnostics suite after Tools withdrawal.
     for path in ("report/runner-diagnostics.py", "worktree/lean_pr_cache.py", "worktree/lean_actions.py",
                  "worktree/cache_material.py", "worktree/lean_artifact_inventory.py", "worktree/lean_cache.py"):
@@ -180,7 +193,8 @@ def package(command, managed, source, runtime, output, check_fast, project_tests
                 member.size = path.stat().st_size
                 member.mode = 0o755 if name in ("trureturing-admission", "managed/tools-release-members",
                                                "project-tests/playbook/trureturing-lean-deposit",
-                                               "project-tests/assemblies/StrataLint") else 0o644
+                                               "project-tests/assemblies/StrataLint") or (
+                    name.startswith("project-tests/worktree/scripts/") and name.endswith(".sh")) else 0o644
                 with path.open("rb") as contents:
                     archive.addfile(member, contents)
             for name, data in chain([("check-fast/filter", selection.encode())],

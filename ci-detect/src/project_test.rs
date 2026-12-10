@@ -56,6 +56,54 @@ fn has_installed_tools(consumer: &Path) -> bool {
     consumer.join("Meta/tools-release.json").is_file() && consumer.join("tools/Makefile").is_file()
 }
 
+fn worktree_fixture(consumer: &Path, install: &Path) -> Result<tempfile::TempDir> {
+    use std::os::unix::fs::symlink;
+
+    let workspace = tempfile::tempdir()?;
+    let root = workspace.path();
+    let suite = install.join("project-tests/worktree");
+    let cache = install.join("project-tests/cache/tools");
+    fs::create_dir_all(root.join("tools/scripts"))?;
+    fs::create_dir(root.join("Reg"))?;
+    for path in [
+        "Makefile",
+        "lean-toolchain",
+        "lake-manifest.json",
+        "Reg/lakefile.toml",
+        "Reg/lake-manifest.json",
+        "lean-report-inputs.json",
+    ] {
+        symlink(consumer.join(path), root.join(path))?;
+    }
+    let tools = root.join("tools");
+    for path in [
+        "Makefile",
+        "lean-inspector-reg",
+        "tests",
+        "scripts/agent",
+        "scripts/worktree-init.sh",
+        "scripts/clean-lanes.sh",
+        "scripts/host-cleanup.py",
+    ] {
+        symlink(suite.join(path), tools.join(path))?;
+    }
+    // The fixture resolves its module directory before loading the neighboring maintenance logger.
+    let modules = tools.join("scripts/worktree");
+    fs::create_dir(&modules)?;
+    for entry in fs::read_dir(suite.join("scripts/worktree"))? {
+        let entry = entry?;
+        fs::copy(entry.path(), modules.join(entry.file_name()))?;
+    }
+    for path in [
+        "lean-inspector",
+        "scripts/report",
+        "scripts/maintenance_log.py",
+    ] {
+        symlink(cache.join(path), tools.join(path))?;
+    }
+    Ok(workspace)
+}
+
 fn report_workspace(consumer: &Path) -> Result<PathBuf> {
     if has_installed_tools(consumer) {
         return Ok(consumer.to_path_buf());
@@ -217,6 +265,17 @@ pub fn run(options: &[OsString]) -> Result<i32> {
     }
     if filename == crate::policy::NATIVE_CACHE_DLL {
         command.env("TRURETURING_NATIVE_CACHE_TEST_CHECKOUT", &consumer);
+    }
+    let worktree_inputs;
+    if filename == crate::policy::WORKTREE_CONTRACT_DLL {
+        worktree_inputs = worktree_fixture(&consumer, install)?;
+        command
+            .env("PYTHONDONTWRITEBYTECODE", "1")
+            .env("TRURETURING_WORKTREE_TEST_INPUTS", worktree_inputs.path())
+            .env(
+                "TRURETURING_WORKTREE_TEST_CLI",
+                install.join("managed/StrataLint.dll"),
+            );
     }
     if filename == crate::policy::LEAN_REPORT_SCRIPT_DLL {
         command

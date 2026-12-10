@@ -89,6 +89,9 @@ pub const CLI_INTEGRATION_DLL: &'static str = "StrataLint.CliIntegration.Tests.d
 pub const LEAN_REPORT_SCRIPT_PROJECT: &'static str =
     "tools/tests/StrataLint.LeanReportScript.Tests/StrataLint.LeanReportScript.Tests.csproj";
 pub const LEAN_REPORT_SCRIPT_DLL: &'static str = "StrataLint.LeanReportScript.Tests.dll";
+pub const WORKTREE_CONTRACT_PROJECT: &'static str =
+    "tools/tests/StrataLint.WorktreeContract.Tests/StrataLint.WorktreeContract.Tests.csproj";
+pub const WORKTREE_CONTRACT_DLL: &'static str = "StrataLint.WorktreeContract.Tests.dll";
 pub const ENGINE_PROJECT: &'static str =
     "tools/tests/StrataLint.Engine.Tests/StrataLint.Engine.Tests.csproj";
 pub const ENGINE_DLL: &'static str = "StrataLint.Engine.Tests.dll";
@@ -152,6 +155,8 @@ pub fn project_test_assembly(project: &[u8], count: usize, option: &[u8], has_fi
                 Some(CLI_INTEGRATION_DLL)
             } else if project@ == LEAN_REPORT_SCRIPT_PROJECT.spec_bytes() {
                 Some(LEAN_REPORT_SCRIPT_DLL)
+            } else if project@ == WORKTREE_CONTRACT_PROJECT.spec_bytes() {
+                Some(WORKTREE_CONTRACT_DLL)
             } else if project@ == ENGINE_PROJECT.spec_bytes() {
                 Some(ENGINE_DLL)
             } else if project@ == REPOSITORY_CONFIGURATION_PROJECT.spec_bytes() {
@@ -206,6 +211,8 @@ pub fn project_test_assembly(project: &[u8], count: usize, option: &[u8], has_fi
         Some(CLI_INTEGRATION_DLL)
     } else if selftest_bytes_equal(project, LEAN_REPORT_SCRIPT_PROJECT.as_bytes()) {
         Some(LEAN_REPORT_SCRIPT_DLL)
+    } else if selftest_bytes_equal(project, WORKTREE_CONTRACT_PROJECT.as_bytes()) {
+        Some(WORKTREE_CONTRACT_DLL)
     } else if selftest_bytes_equal(project, ENGINE_PROJECT.as_bytes()) {
         Some(ENGINE_DLL)
     } else if selftest_bytes_equal(project, REPOSITORY_CONFIGURATION_PROJECT.as_bytes()) {
@@ -257,6 +264,8 @@ pub fn prepared_project_path(filename: &[u8]) -> (project: Option<&'static str>)
         Some(CLI_INTEGRATION_PROJECT)
     } else if filename@ == LEAN_REPORT_SCRIPT_DLL.spec_bytes() {
         Some(LEAN_REPORT_SCRIPT_PROJECT)
+    } else if filename@ == WORKTREE_CONTRACT_DLL.spec_bytes() {
+        Some(WORKTREE_CONTRACT_PROJECT)
     } else if filename@ == ENGINE_DLL.spec_bytes() {
         Some(ENGINE_PROJECT)
     } else if filename@ == REPOSITORY_CONFIGURATION_DLL.spec_bytes() {
@@ -305,6 +314,8 @@ pub fn prepared_project_path(filename: &[u8]) -> (project: Option<&'static str>)
         Some(CLI_INTEGRATION_PROJECT)
     } else if selftest_bytes_equal(filename, LEAN_REPORT_SCRIPT_DLL.as_bytes()) {
         Some(LEAN_REPORT_SCRIPT_PROJECT)
+    } else if selftest_bytes_equal(filename, WORKTREE_CONTRACT_DLL.as_bytes()) {
+        Some(WORKTREE_CONTRACT_PROJECT)
     } else if selftest_bytes_equal(filename, ENGINE_DLL.as_bytes()) {
         Some(ENGINE_PROJECT)
     } else if selftest_bytes_equal(filename, REPOSITORY_CONFIGURATION_DLL.as_bytes()) {

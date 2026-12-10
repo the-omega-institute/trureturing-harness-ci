@@ -776,6 +776,60 @@ def verify_lean_report_script(driver, prepared, work, cases):
     print("Installed LeanReportScript passed 39 historical cases, both inspector refusals and restorations", flush=True)
 
 
+def verify_worktree_contract(driver, prepared, historical_host, work, cases):
+    owner = "StrataLint.WorktreeContract.Tests"
+    assembly = owner + ".dll"
+    installed = driver.parent / "project-tests/assemblies"
+    logical = project(owner)
+    reference = cases["worktree-contract-project"]
+    expected = reference["platforms"]["macos" if platform.system() == "Darwin" else "linux"]
+    checkout = work / "worktree contract consumer"
+    checkout.mkdir()
+    for name in ("Makefile", "lean-toolchain", "lake-manifest.json", "Reg/lakefile.toml",
+                 "Reg/lake-manifest.json", "lean-report-inputs.json"):
+        dest = checkout / name
+        dest.parent.mkdir(parents=True, exist_ok=True)
+        shutil.copyfile(historical_host / name, dest)
+
+    def run(label, args, binaries):
+        folder = work / ("worktree-contract-" + label)
+        command = subprocess.run([driver, "project-test", *args], cwd=checkout, capture_output=True, text=True,
+                                 env=os.environ | {"TEST_RESULTS_DIRECTORY": str(folder)}, timeout=900)
+        trx, = folder.glob("invocation.*/*.trx")
+        rows = trx_rows(trx, binaries)
+        assert all(row[0] == assembly for row in rows)
+        results = ET.parse(trx).findall(".//{*}UnitTestResult")
+        ids = sorted([r.attrib["testId"], r.attrib["testName"], r.attrib["outcome"]] for r in results)
+        assert len(rows) == len(ids)
+        return command, ids, results
+
+    for label, args, binaries in (("installed", [logical], installed),
+                                  ("prepared", ["--built-assembly", prepared / assembly], prepared)):
+        command, ids, _ = run(label, args, binaries)
+        assert command.returncode == 1 and len(ids) == expected["rows"], (label, command, ids)
+        assert sum(outcome == "Passed" for _, _, outcome in ids) == expected["passed"], (label, ids)
+        assert hashlib.sha256(json.dumps(ids, separators=(",", ":")).encode()).hexdigest() == expected["sha256"], ids
+
+    args = [logical, "--filter", "DisplayName~test_stale_reuse_is_immediate"]
+    command, selected, _ = run("selected", args, installed)
+    assert command.returncode == 0 and len(selected) == 1
+    assert selected[0][0] == reference["selected"] and selected[0][2] == "Passed"
+    command, empty, _ = run("empty", [logical, "--filter", NO_MATCH], installed)
+    assert command.returncode == 2 and empty == [] and evidence_lines(command) == ["TEST_EVIDENCE_FAILED dotnet test executed zero tests"]
+    toolchain = checkout / "lean-toolchain"
+    original = toolchain.read_bytes()
+    try:
+        toolchain.unlink()
+        command, broken, results = run("missing", args, installed)
+        assert command.returncode == 1 and broken == [[*selected[0][:2], "Failed"]], (command, broken)
+        assert "lean-toolchain" in results[0].findtext(".//{*}Message", "")
+    finally:
+        toolchain.write_bytes(original)
+    command, restored, _ = run("restored", args, installed)
+    assert command.returncode == 0 and restored == selected
+    print("Installed WorktreeContract reproduced 47 platform-specific results, the original selection and the missing toolchain", flush=True)
+
+
 def qualify(archive, url, work, prepared, managed, historical_host):
     historical = Path(__file__).with_name("documented_project_tests.json")
     cases = json.loads(historical.read_bytes())["cases"]
@@ -841,6 +895,7 @@ def qualify(archive, url, work, prepared, managed, historical_host):
     verify_declared_template(driver, prepared, historical_host, work, cases)
     verify_cli_integration(driver, prepared, historical_host, work, cases)
     verify_lean_report_script(driver, prepared, work, cases)
+    verify_worktree_contract(driver, prepared, historical_host, work, cases)
 
     # Bad host sources and a host-local assembly must have no effect.
     for owner in (EVIDENCE, ENGINEERING, CONFIGURATION, RUNTIME, FILEMAP, REPOSITORY_CONFIGURATION, RULES, ENGINE):
