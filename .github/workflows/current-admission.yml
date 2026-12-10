@@ -84,7 +84,8 @@ jobs:
             .github/standalone-projects/StrataLint.TestEvidence.Tests/StrataLint.TestEvidence.Tests.csproj \
             .github/standalone-projects/StrataLint.Engineering.Tests/StrataLint.Engineering.Tests.csproj \
             tools/tests/StrataLint.Configuration.Tests/StrataLint.Configuration.Tests.csproj \
-            tools/tests/StrataLint.Runtime.Tests/StrataLint.Runtime.Tests.csproj; do
+            tools/tests/StrataLint.Runtime.Tests/StrataLint.Runtime.Tests.csproj \
+            tools/tests/StrataLint.FileMap.Tests/StrataLint.FileMap.Tests.csproj; do
             dotnet build "$project" -c Release -p:RestoreLockedMode=true \
               -p:UseAppHost=false -p:SatelliteResourceLanguages=en "-p:PathMap=$PWD=/trureturing-tools" \
               "-p:OutDir=$RUNNER_TEMP/project-tests/" -nr:false
@@ -227,10 +228,6 @@ jobs:
         run: |
           python3 -I -B ci-detect/tests/installed_check_fast.py "$RUNNER_TEMP/installed/trureturing-admission" \
             pinned-tools-source "$RUNNER_TEMP/fast-tests" "$RUNNER_TEMP/trureturing-admission-${{ matrix.platform }}.tar.gz"
-      - name: Qualify installed project tests and solution evidence through mise HTTP
-        run: |
-          python3 -I -B ci-detect/tests/installed_project_test.py \
-            "$RUNNER_TEMP/trureturing-admission-${{ matrix.platform }}.tar.gz" "$RUNNER_TEMP/project-tests" pinned-tools-source
       - name: Compare both installed negative compilation proofs with the original commands
         run: |
           python3 -I -B ci-detect/tests/installed_compile_proof.py "$RUNNER_TEMP/installed/trureturing-admission" \
@@ -252,6 +249,11 @@ jobs:
             python3 -I -B ci-detect/tests/installed_selftest.py "$RUNNER_TEMP/installed/trureturing-admission" \
               "$RUNNER_TEMP/admission-managed/StrataLint.dll" "$host" "$archive_dir/trureturing-tools.tar.gz"
           done
+      - name: Qualify installed project tests and solution evidence through mise HTTP
+        run: |
+          python3 -I -B ci-detect/tests/installed_project_test.py \
+            "$RUNNER_TEMP/trureturing-admission-${{ matrix.platform }}.tar.gz" "$RUNNER_TEMP/project-tests" pinned-tools-source \
+            "$RUNNER_TEMP/selftest-85857ce8e90e3141aac4f78b7af74303c9209a1c"
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9
         with:
           name: trureturing-admission-${{ matrix.platform }}

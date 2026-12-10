@@ -81,6 +81,22 @@
       "evidence": [
         "TEST_ASSEMBLY_EVIDENCE_ACCEPTED assembly=StrataLint.Runtime.Tests evidence=trx executed=1"
       ]
+    },
+    "StrataLint.FileMap.Tests": {
+      "exit": 0,
+      "rows": 154,
+      "rows_sha256": "8c03eaaccc676b6a319da123de78b557f9f17af18c601d60de2ca5c321f17831",
+      "evidence": [
+        "TEST_ASSEMBLY_EVIDENCE_ACCEPTED assembly=StrataLint.FileMap.Tests evidence=trx executed=100"
+      ]
+    },
+    "filemap-filtered": {
+      "exit": 0,
+      "rows": 1,
+      "rows_sha256": "879d082187c68f13282303d1b5fc2d4d2edc29f42506720f55a42da3e74a6d18",
+      "evidence": [
+        "TEST_ASSEMBLY_EVIDENCE_ACCEPTED assembly=StrataLint.FileMap.Tests evidence=trx executed=1"
+      ]
     }
   }
 }

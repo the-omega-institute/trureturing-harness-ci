@@ -41,6 +41,9 @@ pub const CONFIGURATION_PROJECT: &'static str =
 pub const RUNTIME_PROJECT: &'static str =
     "tools/tests/StrataLint.Runtime.Tests/StrataLint.Runtime.Tests.csproj";
 pub const RUNTIME_DLL: &'static str = "StrataLint.Runtime.Tests.dll";
+pub const FILEMAP_PROJECT: &'static str =
+    "tools/tests/StrataLint.FileMap.Tests/StrataLint.FileMap.Tests.csproj";
+pub const FILEMAP_DLL: &'static str = "StrataLint.FileMap.Tests.dll";
 pub const CONFIGURATION_DLL: &'static str = "StrataLint.Configuration.Tests.dll";
 pub const TEST_EVIDENCE_DLL: &'static str = "StrataLint.TestEvidence.Tests.dll";
 pub const ENGINEERING_DLL: &'static str = "StrataLint.Engineering.Tests.dll";
@@ -66,6 +69,8 @@ pub fn project_test_assembly(project: &[u8], count: usize, option: &[u8], has_fi
                 Some(CONFIGURATION_DLL)
             } else if project@ == RUNTIME_PROJECT.spec_bytes() {
                 Some(RUNTIME_DLL)
+            } else if project@ == FILEMAP_PROJECT.spec_bytes() {
+                Some(FILEMAP_DLL)
             } else {
                 None
             }
@@ -84,6 +89,8 @@ pub fn project_test_assembly(project: &[u8], count: usize, option: &[u8], has_fi
         Some(CONFIGURATION_DLL)
     } else if selftest_bytes_equal(project, RUNTIME_PROJECT.as_bytes()) {
         Some(RUNTIME_DLL)
+    } else if selftest_bytes_equal(project, FILEMAP_PROJECT.as_bytes()) {
+        Some(FILEMAP_DLL)
     } else {
         None
     }
@@ -99,6 +106,8 @@ pub fn prepared_project_path(filename: &[u8]) -> (project: Option<&'static str>)
         Some(CONFIGURATION_PROJECT)
     } else if filename@ == RUNTIME_DLL.spec_bytes() {
         Some(RUNTIME_PROJECT)
+    } else if filename@ == FILEMAP_DLL.spec_bytes() {
+        Some(FILEMAP_PROJECT)
     } else {
         None
     },
@@ -111,6 +120,8 @@ pub fn prepared_project_path(filename: &[u8]) -> (project: Option<&'static str>)
         Some(CONFIGURATION_PROJECT)
     } else if selftest_bytes_equal(filename, RUNTIME_DLL.as_bytes()) {
         Some(RUNTIME_PROJECT)
+    } else if selftest_bytes_equal(filename, FILEMAP_DLL.as_bytes()) {
+        Some(FILEMAP_PROJECT)
     } else {
         None
     }

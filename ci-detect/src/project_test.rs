@@ -151,7 +151,11 @@ pub fn run(options: &[OsString]) -> Result<i32> {
             scratch.path().to_owned()
         };
     let assemblies = [assembly];
-    let status = vstest(&consumer, &assemblies, &results, filter).status()?;
+    let mut command = vstest(&consumer, &assemblies, &results, filter);
+    if filename == crate::policy::FILEMAP_DLL {
+        command.env("TRURETURING_FILEMAP_TEST_CHECKOUT", &consumer);
+    }
+    let status = command.status()?;
     if !status.success() {
         return Ok(status.code().unwrap_or(2));
     }
@@ -331,7 +335,8 @@ pub fn run_solution(options: &[OsString]) -> Result<i32> {
 mod tests {
     use super::*;
     use crate::policy::{
-        CONFIGURATION_PROJECT, ENGINEERING_PROJECT, RUNTIME_PROJECT, TEST_EVIDENCE_PROJECT,
+        CONFIGURATION_PROJECT, ENGINEERING_PROJECT, FILEMAP_PROJECT, RUNTIME_PROJECT,
+        TEST_EVIDENCE_PROJECT,
     };
 
     fn selection(args: &[&str]) -> Option<(&'static str, Option<String>)> {
@@ -349,6 +354,7 @@ mod tests {
             (ENGINEERING_PROJECT, "StrataLint.Engineering.Tests.dll"),
             (CONFIGURATION_PROJECT, "StrataLint.Configuration.Tests.dll"),
             (RUNTIME_PROJECT, "StrataLint.Runtime.Tests.dll"),
+            (FILEMAP_PROJECT, "StrataLint.FileMap.Tests.dll"),
         ] {
             assert_eq!(selection(&[project]), Some((file, None)));
             assert_eq!(
