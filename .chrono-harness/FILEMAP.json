@@ -756,7 +756,31 @@
       ]
     },
     {
+      "path": "ci-detect/tests/paired-tools-materials.json",
+      "owner": "ci-detect-tests",
+      "surface": "product",
+      "cost": "unmeasured",
+      "edges": [
+        {
+          "kind": "test-execution",
+          "to": "test:ci-detect-tests"
+        }
+      ]
+    },
+    {
       "path": "ci-detect/tests/prepare.rs",
+      "owner": "ci-detect-tests",
+      "surface": "product",
+      "cost": "unmeasured",
+      "edges": [
+        {
+          "kind": "test-execution",
+          "to": "test:ci-detect-tests"
+        }
+      ]
+    },
+    {
+      "path": "ci-detect/tests/released_archive.py",
       "owner": "ci-detect-tests",
       "surface": "product",
       "cost": "unmeasured",
