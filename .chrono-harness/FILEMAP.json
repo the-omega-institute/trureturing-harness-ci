@@ -417,30 +417,6 @@
       ]
     },
     {
-      "path": "ci-detect/src/bin/research_search/carriers.rs",
-      "owner": "ci-detect",
-      "surface": "product",
-      "cost": "unmeasured",
-      "edges": [
-        {
-          "kind": "test-execution",
-          "to": "test:ci-detect-tests"
-        }
-      ]
-    },
-    {
-      "path": "ci-detect/src/bin/research_search/events.rs",
-      "owner": "ci-detect",
-      "surface": "product",
-      "cost": "unmeasured",
-      "edges": [
-        {
-          "kind": "test-execution",
-          "to": "test:ci-detect-tests"
-        }
-      ]
-    },
-    {
       "path": "ci-detect/src/bin/trureturing-ci-check.rs",
       "owner": "ci-detect",
       "surface": "product",
@@ -466,6 +442,18 @@
     },
     {
       "path": "ci-detect/src/bin/trureturing-research-search.rs",
+      "owner": "ci-detect",
+      "surface": "product",
+      "cost": "unmeasured",
+      "edges": [
+        {
+          "kind": "test-execution",
+          "to": "test:ci-detect-tests"
+        }
+      ]
+    },
+    {
+      "path": "ci-detect/src/bin/trureturing-review-queue.rs",
       "owner": "ci-detect",
       "surface": "product",
       "cost": "unmeasured",
@@ -525,6 +513,42 @@
       ]
     },
     {
+      "path": "ci-detect/src/research_broker/carriers.rs",
+      "owner": "ci-detect",
+      "surface": "product",
+      "cost": "unmeasured",
+      "edges": [
+        {
+          "kind": "test-execution",
+          "to": "test:ci-detect-tests"
+        }
+      ]
+    },
+    {
+      "path": "ci-detect/src/research_broker/events.rs",
+      "owner": "ci-detect",
+      "surface": "product",
+      "cost": "unmeasured",
+      "edges": [
+        {
+          "kind": "test-execution",
+          "to": "test:ci-detect-tests"
+        }
+      ]
+    },
+    {
+      "path": "ci-detect/src/research_broker/mod.rs",
+      "owner": "ci-detect",
+      "surface": "product",
+      "cost": "unmeasured",
+      "edges": [
+        {
+          "kind": "test-execution",
+          "to": "test:ci-detect-tests"
+        }
+      ]
+    },
+    {
       "path": "ci-detect/tests/detect.rs",
       "owner": "ci-detect-tests",
       "surface": "product",
@@ -550,6 +574,18 @@
     },
     {
       "path": "ci-detect/tests/research_search.rs",
+      "owner": "ci-detect-tests",
+      "surface": "product",
+      "cost": "unmeasured",
+      "edges": [
+        {
+          "kind": "test-execution",
+          "to": "test:ci-detect-tests"
+        }
+      ]
+    },
+    {
+      "path": "ci-detect/tests/review_queue.rs",
       "owner": "ci-detect-tests",
       "surface": "product",
       "cost": "unmeasured",

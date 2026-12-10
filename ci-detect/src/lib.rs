@@ -1,4 +1,5 @@
 pub mod policy;
+pub mod research_broker;
 
 use serde::Deserialize;
 use serde::de::{self, MapAccess, Visitor};
