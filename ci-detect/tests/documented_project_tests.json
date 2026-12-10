@@ -105,6 +105,24 @@
       "rows_sha256": "571e8378128f930c88e6fa4309a076269f5097c7897c85511e2fafbf847b20a4",
       "failure": "StrataLint.RepositoryFileMap.Tests.FileMapPolicyTests.EmptyRegPackagePassesRepositoryFileMapConformance",
       "message_sha256": "2b425f8032e29f0db5d8bd314e825ae789114c9e87a4cc48ce83a31071363be7"
+    },
+    "StrataLint.RepositoryConfiguration.Tests": {
+      "original_run": "https://github.com/the-omega-institute/trureturing/actions/runs/48534086444",
+      "exit": 0,
+      "rows": 4,
+      "rows_sha256": "bb5de87c8920d33c2bd9d85d62eb7173c46a842c3753662be34ee86cace59135",
+      "evidence": [
+        "TEST_ASSEMBLY_EVIDENCE_ACCEPTED assembly=StrataLint.RepositoryConfiguration.Tests evidence=trx executed=2"
+      ]
+    },
+    "repository-configuration-filtered": {
+      "original_run": "https://github.com/the-omega-institute/trureturing/actions/runs/48534086444",
+      "exit": 0,
+      "rows": 1,
+      "rows_sha256": "967e35f76cd02736ba0921d364086816a0a477b8c8022e2b5256ec745faa0cfb",
+      "evidence": [
+        "TEST_ASSEMBLY_EVIDENCE_ACCEPTED assembly=StrataLint.RepositoryConfiguration.Tests evidence=trx executed=1"
+      ]
     }
   }
 }

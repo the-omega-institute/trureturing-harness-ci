@@ -154,7 +154,9 @@ pub fn run(options: &[OsString]) -> Result<i32> {
     let mut command = vstest(&consumer, &assemblies, &results, filter);
     if matches!(
         filename,
-        crate::policy::FILEMAP_DLL | crate::policy::REPOSITORY_FILEMAP_DLL
+        crate::policy::FILEMAP_DLL
+            | crate::policy::REPOSITORY_FILEMAP_DLL
+            | crate::policy::REPOSITORY_CONFIGURATION_DLL
     ) {
         command.env("TRURETURING_FILEMAP_TEST_CHECKOUT", &consumer);
     }
@@ -338,8 +340,9 @@ pub fn run_solution(options: &[OsString]) -> Result<i32> {
 mod tests {
     use super::*;
     use crate::policy::{
-        CONFIGURATION_PROJECT, ENGINEERING_PROJECT, FILEMAP_PROJECT, REPOSITORY_FILEMAP_PROJECT,
-        RUNTIME_PROJECT, TEST_EVIDENCE_PROJECT,
+        CONFIGURATION_PROJECT, ENGINEERING_PROJECT, FILEMAP_PROJECT,
+        REPOSITORY_CONFIGURATION_PROJECT, REPOSITORY_FILEMAP_PROJECT, RUNTIME_PROJECT,
+        TEST_EVIDENCE_PROJECT,
     };
 
     fn selection(args: &[&str]) -> Option<(&'static str, Option<String>)> {
@@ -361,6 +364,10 @@ mod tests {
             (
                 REPOSITORY_FILEMAP_PROJECT,
                 "StrataLint.RepositoryFileMap.Tests.dll",
+            ),
+            (
+                REPOSITORY_CONFIGURATION_PROJECT,
+                "StrataLint.RepositoryConfiguration.Tests.dll",
             ),
         ] {
             assert_eq!(selection(&[project]), Some((file, None)));

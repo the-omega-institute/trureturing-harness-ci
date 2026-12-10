@@ -38,6 +38,9 @@ Verus checks the option mask transition and the required changed-paths option. T
 - `tools/tests/StrataLint.Runtime.Tests/StrataLint.Runtime.Tests.csproj`
 - `tools/tests/StrataLint.FileMap.Tests/StrataLint.FileMap.Tests.csproj`
 - `tools/tests/StrataLint.RepositoryFileMap.Tests/StrataLint.RepositoryFileMap.Tests.csproj`
+- `tools/tests/StrataLint.RepositoryConfiguration.Tests/StrataLint.RepositoryConfiguration.Tests.csproj`
+
+The RepositoryConfiguration suite reads the invoking checkout’s FILEMAP and domain policy to verify the canonical policy snapshot and the Chronicle and Papers routes.
 
 Run the RepositoryFileMap suite from the consumer repository root to check its registered files, Reg paths and CI manifests.
 
