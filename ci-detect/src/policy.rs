@@ -5,6 +5,31 @@ use verus_builtin_macros::verus;
 use vstd::prelude::*;
 
 verus! {
+// Return the first unclaimed attempt at or after start, or the end of the supplied range.
+pub fn first_free_attempt(occupied: &[bool], start: usize) -> (selected: usize)
+    ensures
+        selected <= occupied.len(),
+        selected < occupied.len() ==> start <= selected && !occupied@[selected as int],
+        forall|i: int| start <= i < selected ==> #[trigger] occupied@[i],
+{
+    if start >= occupied.len() {
+        return occupied.len();
+    }
+    let mut attempt = start;
+    while attempt < occupied.len()
+        invariant
+            start <= attempt <= occupied.len(),
+            forall|i: int| start <= i < attempt ==> #[trigger] occupied@[i],
+        decreases occupied.len() - attempt,
+    {
+        if !occupied[attempt] {
+            return attempt;
+        }
+        attempt += 1;
+    }
+    attempt
+}
+
 pub fn review_brief_ready(bytes: u64) -> (ready: bool)
     ensures ready == (bytes > 5000),
 {
