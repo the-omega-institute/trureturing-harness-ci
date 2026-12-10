@@ -25,6 +25,18 @@ pub fn mine_exit(any_query_failed: bool, any_candidate: bool) -> (code: u8)
     if any_query_failed && !any_candidate { 3 } else { 0 }
 }
 
+pub fn prior_art_coverage(observed: u64, expected: u32) -> (admitted: bool)
+    ensures admitted == (observed as int * 5 >= expected as int * 4),
+{
+    observed >= (expected as u64 * 4 + 4) / 5
+}
+
+pub fn prior_art_exit(found: bool) -> (code: u8)
+    ensures (code == 3) == found, (code == 0) == !found,
+{
+    if found { 3 } else { 0 }
+}
+
 pub fn arxiv_readable(transport_ok: bool, http_status: u16, total_present: bool) -> (readable: bool)
     ensures readable == (transport_ok && http_status == 200 && total_present),
 {

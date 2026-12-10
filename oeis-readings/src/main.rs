@@ -1,5 +1,6 @@
 mod mine;
 mod policy;
+mod prior_art;
 mod scanner;
 
 use chrono::Utc;
@@ -292,6 +293,12 @@ fn run() -> Result<u8, String> {
     let id = args
         .next()
         .ok_or("usage: trureturing-prereg-readings A123456 [extra-grep-pattern ...]")?;
+    if id == "prior-art" {
+        return Ok(prior_art::run(args).unwrap_or_else(|reason| {
+            eprintln!("oeis-prior-art: {reason}");
+            2
+        }));
+    }
     if id == "mine" {
         return mine::run(args);
     }
