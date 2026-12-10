@@ -594,6 +594,18 @@
       ]
     },
     {
+      "path": "oeis-readings/src/mine.rs",
+      "owner": "readings",
+      "surface": "product",
+      "cost": "unmeasured",
+      "edges": [
+        {
+          "kind": "test-execution",
+          "to": "test:readings-tests"
+        }
+      ]
+    },
+    {
       "path": "oeis-readings/src/policy.rs",
       "owner": "readings",
       "surface": "product",
