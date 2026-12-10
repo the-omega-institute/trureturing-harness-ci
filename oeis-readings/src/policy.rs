@@ -11,6 +11,20 @@ pub fn starts_statement(mentions_conjecture: bool, explicit: bool, marker: bool)
     mentions_conjecture && (!marker || explicit)
 }
 
+pub fn mine_candidate(has_unsettled: bool, already_known: bool, already_emitted: bool) -> (emit: bool)
+    ensures emit == (has_unsettled && !already_known && !already_emitted),
+{
+    has_unsettled && !already_known && !already_emitted
+}
+
+pub fn mine_exit(any_query_failed: bool, any_candidate: bool) -> (code: u8)
+    ensures
+        (code == 3) == (any_query_failed && !any_candidate),
+        code == 0 || code == 3,
+{
+    if any_query_failed && !any_candidate { 3 } else { 0 }
+}
+
 pub fn arxiv_readable(transport_ok: bool, http_status: u16, total_present: bool) -> (readable: bool)
     ensures readable == (transport_ok && http_status == 200 && total_present),
 {
