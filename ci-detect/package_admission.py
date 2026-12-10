@@ -11,7 +11,7 @@ from pathlib import Path
 
 
 PROJECT_TEST_OWNERS = (
-    "StrataLint.ArchitectureTests",
+    "StrataLint.ArchitectureTests", "StrataLint.WorkflowScript.Tests",
     "StrataLint.TestEvidence.Tests", "StrataLint.Engineering.Tests",
     "StrataLint.Configuration.Tests", "StrataLint.Runtime.Tests", "StrataLint.FileMap.Tests",
     "StrataLint.RepositoryFileMap.Tests",
@@ -210,6 +210,13 @@ def package(command, managed, source, runtime, output, check_fast, project_tests
             if hashlib.sha256(path.read_bytes()).hexdigest() != material["sha256"]:
                 raise ValueError(f"wrong registered rule build material: {path}")
         files[member] = published
+    for logical in Path(__file__).with_name("workflow-project-inputs.txt").read_text().splitlines():
+        if not logical.startswith("tools/") or any(part in ("", ".", "..") for part in logical.split("/")):
+            raise ValueError(f"invalid workflow test input: {logical}")
+        material = source / logical
+        if not material.is_file() or material.is_symlink():
+            raise ValueError(f"missing regular workflow test input: {logical}")
+        files["project-tests/workflow/" + logical] = material
     with output.open("wb") as raw, gzip.GzipFile(filename="", fileobj=raw, mode="wb", mtime=0) as compressed:
         with tarfile.open(fileobj=compressed, mode="w") as archive:
             for name, path in files.items():
@@ -218,7 +225,8 @@ def package(command, managed, source, runtime, output, check_fast, project_tests
                 member.mode = 0o755 if name in ("trureturing-admission", "managed/tools-release-members",
                                                "project-tests/playbook/trureturing-lean-deposit",
                                                "project-tests/assemblies/StrataLint") or (
-                    name.startswith("project-tests/worktree/scripts/") and name.endswith(".sh")) else 0o644
+                    name.startswith("project-tests/worktree/scripts/") and name.endswith(".sh")) or (
+                    name.startswith("project-tests/workflow/") and path.stat().st_mode & 0o111) else 0o644
                 with path.open("rb") as contents:
                     archive.addfile(member, contents)
             for name, data in chain([("check-fast/filter", selection.encode())],

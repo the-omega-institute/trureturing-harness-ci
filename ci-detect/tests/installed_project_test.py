@@ -922,6 +922,49 @@ def verify_truth_project(driver, historical_host, work, env):
     print("Installed Scribe Truth assembly reproduced 140 historical tests, one exact match and the empty selection", flush=True)
 
 
+def verify_workflow_script(driver, prepared, historical_host, work, reference):
+    owner = "StrataLint.WorkflowScript.Tests"
+    installed = driver.parent / "project-tests/assemblies"
+    checkout = work / "workflow script consumer"
+    subprocess.run(["git", "clone", "--quiet", "--shared", "--no-checkout", historical_host, checkout], check=True)
+    revision = subprocess.check_output(["git", "-C", historical_host, "rev-parse", "HEAD"], text=True).strip()
+    subprocess.run(["git", "checkout", "--quiet", "--detach", revision], cwd=checkout, check=True)
+    (checkout / "Meta/tools-release.json").unlink()
+    assert not (checkout / "tools").exists()
+
+    def run(label, args, binaries):
+        folder = work / ("workflow-script-" + label)
+        command = subprocess.run([driver, "project-test", *args], cwd=checkout, capture_output=True, text=True,
+                                 env=os.environ | {"TEST_RESULTS_DIRECTORY": str(folder),
+                                                   "TRURETURING_WORKFLOW_SCRIPT_TEST_CHECKOUT": str(work / "wrong checkout")})
+        trx, = folder.glob("invocation.*/*.trx")
+        assert all(r[0] == owner + ".dll" for r in trx_rows(trx, binaries))
+        rows = sorted([r.attrib["testId"], r.attrib["testName"], r.attrib["outcome"]]
+                      for r in ET.parse(trx).findall(".//{*}UnitTestResult"))
+        return command.returncode, rows
+
+    logical = [project(owner)]
+    status, full = run("installed", logical, installed)
+    assert status == 1 and len(full) == 169 and sum(row[2] == "Passed" for row in full) == 146, full
+    assert hashlib.sha256(json.dumps(full, separators=(",", ":")).encode()).hexdigest() == reference["sha256"]
+    selected, = [row for row in full if row[0] == reference["selected"]]
+    condition = ["--filter", "FullyQualifiedName=" + selected[1]]
+    assert run("prepared", ["--built-assembly", prepared / (owner + ".dll"), *condition], prepared) == (0, [selected])
+    assert run("empty", [*logical, "--filter", NO_MATCH], installed) == (2, [])
+    relative = "tools/scripts/agent/test_xi_quantization.py"
+    candidate = checkout / relative
+    candidate.parent.mkdir(parents=True)
+    issued = (driver.parent / "project-tests/workflow" / relative).read_bytes()
+    candidate.write_bytes(issued)
+    subprocess.run(["git", "add", "-f", "--", relative], cwd=checkout, check=True)
+    assert run("live", [*logical, *condition], installed) == (0, [selected])
+    candidate.unlink()
+    assert run("missing", [*logical, *condition], installed) == (1, [[*selected[:2], "Failed"]])
+    candidate.write_bytes(issued)
+    assert run("restored", [*logical, *condition], installed) == (0, [selected])
+    print("Installed WorkflowScript matched 169 historical cases, a tracked deletion and recovery", flush=True)
+
+
 def verify_architecture(driver, prepared, historical_host, work, reference):
     owner = "StrataLint.ArchitectureTests"
     host = work / "architecture consumer"
@@ -1050,6 +1093,7 @@ def qualify(archive, url, work, prepared, managed, historical_host):
     verify_worktree_contract(driver, prepared, historical_host, work, cases)
     verify_lean_cache_script(driver, prepared, historical_host, work, cases)
     verify_architecture(driver, prepared, historical_host, work, cases["architecture-project"])
+    verify_workflow_script(driver, prepared, historical_host, work, cases["workflow-script-project"])
     verify_truth_project(driver, historical_host, work, env)
 
     # Bad host sources and a host-local assembly must have no effect.
