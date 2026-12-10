@@ -98,13 +98,13 @@ jobs:
           GH_TOKEN: ${{ github.token }}
           PLATFORM: ${{ matrix.platform }}
         run: |
-          gh release download scribe-lean-inputs-v0.1.0-alpha.39.pr.167 -R the-omega-institute/trureturing-harness-scribe \
+          gh release download scribe-lean-inputs-v0.1.0-alpha.40.pr.168 -R the-omega-institute/trureturing-harness-scribe \
             --pattern trureturing-scribe.tar.gz --dir "$RUNNER_TEMP"
           python3 -I -B - "$RUNNER_TEMP" "$PLATFORM" <<'PYTHON'
           import hashlib, pathlib, sys, tarfile
           tmp, platform = pathlib.Path(sys.argv[1]), sys.argv[2]
           archive = tmp / "trureturing-scribe.tar.gz"
-          assert hashlib.sha256(archive.read_bytes()).hexdigest() == "9e6ea79bf3f107321efa144ed89901822aef898deefe53c00f2951e371f6a6e5"
+          assert hashlib.sha256(archive.read_bytes()).hexdigest() == "b8365ca84022dae3b815718f0c3f77324d5ef58d096671cf03771cce29197a33"
           with tarfile.open(archive) as package:
               member = package.getmember("trureturing-scribe/libexec/tools-release-members-" + platform)
               assert member.isfile() and member.mode & 0o111
@@ -219,6 +219,13 @@ jobs:
           "$RUNNER_TEMP/installed/managed/tools-release-members" f042b99e88d4ed423cd18c9e55248ff31401d72b03043ceb9ae66b05b0a3acf9 empty > "$RUNNER_TEMP/members-checkpoint-219"
           test "$(wc -l < "$RUNNER_TEMP/members-checkpoint-219" | tr -d ' ')" = 1425
           python3 -c 'import hashlib,sys; assert hashlib.sha256(open(sys.argv[1],"rb").read()).hexdigest() == sys.argv[2]' "$RUNNER_TEMP/members-checkpoint-219" ca9f64ea66d0c17a7c9da4deeec6a471d215f5e7ffe49c1c92dfcc675d7e1f1b
+          while read -r archive count expected; do
+            "$RUNNER_TEMP/installed/managed/tools-release-members" "$archive" empty > "$RUNNER_TEMP/queue-members"
+            test "$(wc -l < "$RUNNER_TEMP/queue-members")" -eq "$count"
+            python3 -c 'import hashlib, sys; assert hashlib.sha256(open(sys.argv[1], "rb").read()).hexdigest() == sys.argv[2]' "$RUNNER_TEMP/queue-members" "$expected"
+          done <<'QUEUE_ARCHIVES'
+          7f97473032b0c0d73b34f24ef0f1a9ab4a6460fe57af580beece52e51827d0bd 1423 db033a22184fde665e0e89135e0187d6ec2f95df02ae1554e6d8579aab58a73c
+          QUEUE_ARCHIVES
       - name: Compare the installed protected delta inputs with the ordinary historical archive
         env:
           GH_TOKEN: ${{ github.token }}
