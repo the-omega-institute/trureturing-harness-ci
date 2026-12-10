@@ -30,6 +30,34 @@ pub fn first_free_attempt(occupied: &[bool], start: usize) -> (selected: usize)
     attempt
 }
 
+// Digits arrive most-significant first with leading zeroes removed. Ties use the original path.
+pub fn prefer_attempt_result(candidate: &[u8], current: &[u8], later_path: bool) -> (prefer: bool)
+    ensures
+        candidate.len() != current.len() ==> prefer == (candidate.len() > current.len()),
+        candidate@ == current@ ==> prefer == later_path,
+        forall|i: int| candidate.len() == current.len() && 0 <= i < candidate.len()
+            && (forall|j: int| 0 <= j < i ==> #[trigger] candidate@[j] == current@[j])
+            && #[trigger] candidate@[i] != current@[i] ==> prefer == (candidate@[i] > current@[i]),
+{
+    if candidate.len() != current.len() {
+        return candidate.len() > current.len();
+    }
+    let mut i = 0;
+    while i < candidate.len()
+        invariant
+            candidate.len() == current.len(),
+            i <= candidate.len(),
+            forall|j: int| 0 <= j < i ==> #[trigger] candidate@[j] == current@[j],
+        decreases candidate.len() - i,
+    {
+        if candidate[i] != current[i] {
+            return candidate[i] > current[i];
+        }
+        i += 1;
+    }
+    later_path
+}
+
 pub fn review_brief_ready(bytes: u64) -> (ready: bool)
     ensures ready == (bytes > 5000),
 {
