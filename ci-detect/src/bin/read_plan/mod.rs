@@ -252,6 +252,30 @@ fn execute(
         plan.targets.len(),
         plan.programs.len()
     );
+    // Removing the aggregate selects its registered program closure. On a fresh
+    // hosted Make checkout the shared Mathlib dependencies can come from the
+    // same preparation used by the protected compiler, before Lake builds it.
+    if !plan.programs.is_empty()
+        && paths.contains(&"Meta/tools-release.json")
+        && !Path::new("Meta/tools-release.json").exists()
+        && env::var_os("GITHUB_ACTIONS").as_deref() == Some(OsStr::new("true"))
+        && env::var_os("RUNNER_TEMP").is_some_and(|path| !path.is_empty())
+        && env::var_os("TRURETURING_PROGRAM_WORKSPACE").is_some_and(|path| !path.is_empty())
+    {
+        let preparation = Path::new(".github/actions/lean-compile-layer/prepare-dependencies.sh");
+        if preparation.is_file() {
+            let status = Command::new("bash").arg(preparation).status()?;
+            let code = super::shell_exit(status);
+            // GNU Make reports a failed recipe as 2, including when its child
+            // was signalled. Starting Lake after that would hide termination.
+            if code == 2 || code >= 128 {
+                return Ok(code);
+            }
+            if code != 0 {
+                eprintln!("CI_PR_LEAN dependency preparation exited {code}, continuing with Lake");
+            }
+        }
+    }
     let mut producer = env::var_os("STRATALINT_LEAN_PRODUCER_DLL");
     if (!plan.programs.is_empty() || !plan.targets.is_empty())
         && matches!(
@@ -272,7 +296,7 @@ fn execute(
         }
         producer = Some(String::from_utf8(output.stdout)?.trim().into());
     }
-    let scoped = |program: &str| {
+    let scoped = |program: &OsStr| {
         let mut c = Command::new(program);
         c.env("FULL_BUILD", "0");
         if let Some(v) = &producer {
@@ -281,11 +305,19 @@ fn execute(
         c
     };
     if !plan.programs.is_empty() {
-        checked(
-            scoped("bash")
+        let workspace = env::var_os("TRURETURING_PROGRAM_WORKSPACE").filter(|s| !s.is_empty());
+        let executable = workspace.as_deref().unwrap_or(OsStr::new("bash"));
+        let mut build = scoped(executable);
+        if workspace.is_some() {
+            build
+                .args(["--host-root", ".", "build-programs"])
+                .args(&plan.programs);
+        } else {
+            build
                 .args([CACHE, "lake", "-d", "tools/lean-inspector-reg", "build"])
-                .args(plan.programs.iter().map(|m| format!("+{m}"))),
-        )?;
+                .args(plan.programs.iter().map(|m| format!("+{m}")));
+        }
+        checked(&mut build)?;
         let internal: Vec<_> = plan
             .programs
             .iter()
@@ -297,11 +329,13 @@ fn execute(
             })
             .collect();
         if !internal.is_empty() && test_driver()? {
-            checked(
-                scoped("bash")
-                    .args([CACHE, "lake", "test", "--"])
-                    .args(internal),
-            )?;
+            let mut test = scoped(executable);
+            if workspace.is_some() {
+                test.args(["--host-root", ".", "test-programs"]);
+            } else {
+                test.args([CACHE, "lake", "test", "--"]);
+            }
+            checked(test.args(internal))?;
         }
     }
     let temp = tempfile::Builder::new().prefix("ci-pr-lean-").tempdir()?;
@@ -315,13 +349,13 @@ fn execute(
             "prepare",
             index,
             &report,
-            scoped("make").args(["lean-report-prepare", &targets]),
+            scoped("make".as_ref()).args(["lean-report-prepare", &targets]),
         )?;
         report_stage(
             "report",
             index,
             &report,
-            scoped("make")
+            scoped("make".as_ref())
                 .args(["lean-report-scoped", &targets])
                 .env("LEAN_REPORT", &report)
                 .env("LEAN_NUM_THREADS", "1"),
