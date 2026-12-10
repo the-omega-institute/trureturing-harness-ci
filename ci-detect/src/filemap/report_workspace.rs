@@ -274,6 +274,26 @@ const PREPARE_PACKAGE: workspace_package::Package = workspace_package::Package {
                 ),
             ],
         },
+        workspace_package::Release {
+            version: "0.1.0-alpha.7.pr.301",
+            assets: &[
+                (
+                    "linux-arm64",
+                    "sha256:b0632ed4717bd2c380ce4f0ffa3fa1dac77a272675420cf492daa15fe2434f40",
+                    "de072da2d250b1cb12498be42cec645e21856673b9fad6dab0a129aeaa293ea7",
+                ),
+                (
+                    "linux-x64",
+                    "sha256:5437e4b4369c7e9b86603081af8d0ec90313d0094aca83b6dcbf9e75adef307d",
+                    "406b02e7b9bfaba9fd5d38ac1ac340b588987224187c30faf50a6080789c39a8",
+                ),
+                (
+                    "macos-arm64",
+                    "sha256:be449a6de6a527b63b940370ff4364c88602add190ad01c8b5139be8fa197172",
+                    "886ebe2ab0013ad755b58b69ab8d3d707c0355f42a09d861e391832433af98d7",
+                ),
+            ],
+        },
     ],
 };
 
@@ -476,31 +496,38 @@ mod tests {
 
     #[test]
     fn prepare_workspace_accepts_only_the_matching_issued_asset() {
-        let previous = "0.1.0-alpha.5.pr.186";
-        let current = "0.1.0-alpha.6.pr.298";
-        let release = PREPARE_PACKAGE
-            .releases
-            .iter()
-            .find(|r| r.version == current)
-            .unwrap();
-        assert_eq!(release.assets.len(), 3);
-        for &(platform, checksum, executable) in release.assets {
-            assert_eq!(
-                PREPARE_PACKAGE
-                    .native_digest(current, platform, checksum)
-                    .unwrap(),
-                executable
-            );
-            assert!(
-                PREPARE_PACKAGE
-                    .native_digest(previous, platform, checksum)
-                    .is_err()
-            );
-            assert!(
-                PREPARE_PACKAGE
-                    .native_digest(current, platform, "sha256:invalid")
-                    .is_err()
-            );
+        let versions = [
+            "0.1.0-alpha.5.pr.186",
+            "0.1.0-alpha.6.pr.298",
+            "0.1.0-alpha.7.pr.301",
+        ];
+        for version in versions {
+            let release = PREPARE_PACKAGE
+                .releases
+                .iter()
+                .find(|r| r.version == version)
+                .unwrap();
+            assert_eq!(release.assets.len(), 3);
+            for &(platform, checksum, executable) in release.assets {
+                assert_eq!(
+                    PREPARE_PACKAGE
+                        .native_digest(version, platform, checksum)
+                        .unwrap(),
+                    executable
+                );
+                for other in versions.into_iter().filter(|other| *other != version) {
+                    assert!(
+                        PREPARE_PACKAGE
+                            .native_digest(other, platform, checksum)
+                            .is_err()
+                    );
+                }
+                assert!(
+                    PREPARE_PACKAGE
+                        .native_digest(version, platform, "sha256:invalid")
+                        .is_err()
+                );
+            }
         }
     }
 
