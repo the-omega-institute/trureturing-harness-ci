@@ -630,6 +630,18 @@
       ]
     },
     {
+      "path": "oeis-readings/src/repository_prior_art.rs",
+      "owner": "readings",
+      "surface": "product",
+      "cost": "unmeasured",
+      "edges": [
+        {
+          "kind": "test-execution",
+          "to": "test:readings-tests"
+        }
+      ]
+    },
+    {
       "path": "oeis-readings/src/scanner.rs",
       "owner": "readings",
       "surface": "product",

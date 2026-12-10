@@ -1,6 +1,7 @@
 mod mine;
 mod policy;
 mod prior_art;
+mod repository_prior_art;
 mod scanner;
 
 use chrono::Utc;
@@ -288,6 +289,17 @@ fn show_mathlib(root: &Path, patterns: &[String]) -> bool {
     ready
 }
 
+fn tool_available(tool: &str) -> bool {
+    use std::os::unix::fs::PermissionsExt;
+    env::var_os("PATH").is_some_and(|paths| {
+        env::split_paths(&paths).any(|dir| {
+            dir.join(tool)
+                .metadata()
+                .is_ok_and(|m| m.is_file() && m.permissions().mode() & 0o111 != 0)
+        })
+    })
+}
+
 fn run() -> Result<u8, String> {
     let mut args = env::args().skip(1);
     let id = args
@@ -296,6 +308,12 @@ fn run() -> Result<u8, String> {
     if id == "prior-art" {
         return Ok(prior_art::run(args).unwrap_or_else(|reason| {
             eprintln!("oeis-prior-art: {reason}");
+            2
+        }));
+    }
+    if id == "repository-prior-art" {
+        return Ok(repository_prior_art::run(args).unwrap_or_else(|reason| {
+            eprintln!("prior-art: {reason}");
             2
         }));
     }
@@ -309,15 +327,7 @@ fn run() -> Result<u8, String> {
         return Err(format!("first argument must look like A123456, got '{id}'"));
     }
     for tool in ["curl", "git", "grep"] {
-        use std::os::unix::fs::PermissionsExt;
-        let available = env::var_os("PATH").is_some_and(|paths| {
-            env::split_paths(&paths).any(|dir| {
-                dir.join(tool)
-                    .metadata()
-                    .is_ok_and(|m| m.is_file() && m.permissions().mode() & 0o111 != 0)
-            })
-        });
-        if !available {
+        if !tool_available(tool) {
             return Err(format!("required tool not found: {tool}"));
         }
     }

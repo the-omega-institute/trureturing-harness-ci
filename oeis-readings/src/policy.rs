@@ -31,6 +31,14 @@ pub fn prior_art_coverage(observed: u64, expected: u32) -> (admitted: bool)
     observed >= (expected as u64 * 4 + 4) / 5
 }
 
+pub fn prior_art_surfaces(tree: bool, pulls: bool, branches: bool) -> (count: u8)
+    ensures
+        count as int == (if tree { 1int } else { 0int }) + (if pulls { 1int } else { 0int }) + (if branches { 1int } else { 0int }),
+        (count == 0) == (!tree && !pulls && !branches),
+{
+    (if tree { 1u8 } else { 0u8 }) + (if pulls { 1u8 } else { 0u8 }) + (if branches { 1u8 } else { 0u8 })
+}
+
 pub fn prior_art_exit(found: bool) -> (code: u8)
     ensures (code == 3) == found, (code == 0) == !found,
 {
