@@ -92,7 +92,8 @@ jobs:
             tools/tests/StrataLint.Engine.Tests/StrataLint.Engine.Tests.csproj \
             tools/tests/StrataLint.RepositoryContract.Tests/StrataLint.RepositoryContract.Tests.csproj \
             tools/tests/StrataLint.ResourceObservation.Tests/StrataLint.ResourceObservation.Tests.csproj \
-            tools/tests/StrataLint.RepositoryTopology.Tests/StrataLint.RepositoryTopology.Tests.csproj; do
+            tools/tests/StrataLint.RepositoryTopology.Tests/StrataLint.RepositoryTopology.Tests.csproj \
+            tools/tests/StrataLint.ReportSupervisor.Tests/StrataLint.ReportSupervisor.Tests.csproj; do
             dotnet build "$project" -c Release -p:RestoreLockedMode=true \
               -p:UseAppHost=false -p:SatelliteResourceLanguages=en "-p:PathMap=$PWD=/trureturing-tools" \
               "-p:OutDir=$RUNNER_TEMP/project-tests/" -nr:false
@@ -135,6 +136,12 @@ jobs:
               executable.write_bytes(package.extractfile(member).read())
               executable.chmod(0o755)
           PYTHON
+      - name: Download the released runner diagnostics contract
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          gh release download cache-publish-contracts-v0.1.0-alpha.8.pr.291 -R the-omega-institute/trureturing-tools \
+            --pattern trureturing-cache-publish-contracts.tar.gz --dir "$RUNNER_TEMP"
       - name: Exercise the installed platform archive
         env:
           PLATFORM: ${{ matrix.platform }}
@@ -143,7 +150,7 @@ jobs:
           driver="$RUNNER_TEMP/admission-target/release/trureturing-admission"
           archive="$RUNNER_TEMP/trureturing-admission-$PLATFORM.tar.gz"
           package=(python3 -I -B ci-detect/package_admission.py "$driver" "$RUNNER_TEMP/admission-managed" pinned-tools-source "$RUNTIME")
-          inputs=(--check-fast "$RUNNER_TEMP/fast-tests" --project-tests "$RUNNER_TEMP/project-tests" --selftest-source selftest-source-226 --selftest-source selftest-source-229)
+          inputs=(--runner-contract "$RUNNER_TEMP/trureturing-cache-publish-contracts.tar.gz" --check-fast "$RUNNER_TEMP/fast-tests" --project-tests "$RUNNER_TEMP/project-tests" --selftest-source selftest-source-226 --selftest-source selftest-source-229)
           "${package[@]}" "$archive" "${inputs[@]}"
           "${package[@]}" "$RUNNER_TEMP/repeat.tar.gz" "${inputs[@]}"
           cmp "$archive" "$RUNNER_TEMP/repeat.tar.gz"
