@@ -19,6 +19,7 @@ ENGINEERING = "StrataLint.Engineering.Tests"
 CONFIGURATION = "StrataLint.Configuration.Tests"
 ENGINE = "StrataLint.Engine.Tests"
 ENGINE_FILTER = "FullyQualifiedName~CapacityExcludesOnlyCanonicalProblemPoolPaths"
+REPOSITORY_CONTRACT = "StrataLint.RepositoryContract.Tests"
 RULES = "StrataLint.Rules.Tests"
 RULES_FILTER = "FullyQualifiedName~Sl017AddedModuleWithUnreachableAnchorIsReported"
 RUNTIME = "StrataLint.Runtime.Tests"
@@ -96,6 +97,53 @@ def verify_repository_filemap(driver, prepared, historical_host, work, expected)
     print("Installed RepositoryFileMap matched 50 historical outcomes and the original FILEMAP diagnostic", flush=True)
 
 
+def verify_repository_contract(driver, prepared, historical_host, work, cases):
+    host = work / "repository contract consumer"
+    host.mkdir()
+    for relative in ("Makefile", ".config/mise/conf.d/reg-interface.toml", ".config/mise/conf.d/scribe.toml",
+                     "Meta/lean-deposit-standalone/mise.toml", "Meta/scribe-emit/mise.toml",
+                     "Meta/report-prepare-workspace/mise.toml", "Meta/report-prepare/mise.toml",
+                     "Meta/scoped-report-workspace/mise.toml", "Meta/frozen-membership/mise.toml"):
+        destination = host / relative
+        destination.parent.mkdir(parents=True, exist_ok=True)
+        shutil.copyfile(historical_host / relative, destination)
+
+    def run(label, args, assemblies):
+        output = work / ("contract-" + label)
+        result = subprocess.run([driver, "project-test", *args], cwd=host, text=True, capture_output=True,
+                                env=os.environ | {"TEST_RESULTS_DIRECTORY": str(output),
+                                    "TRURETURING_REPOSITORY_CONTRACT_CHECKOUT": str(work / "unselected checkout")})
+        trx, = output.glob("invocation.*/*.trx")
+        return result, trx_rows(trx, assemblies)
+
+    def compare(label, args, assemblies, expected):
+        result, rows = run(label, args, assemblies)
+        digest = hashlib.sha256(json.dumps(rows, separators=(",", ":")).encode()).hexdigest()
+        assert result.returncode == expected["exit"], (result.stdout, result.stderr)
+        assert (len(rows), digest) == (expected["rows"], expected["rows_sha256"]), rows
+        assert evidence_lines(result) == expected["evidence"], result
+
+    project_path = project(REPOSITORY_CONTRACT)
+    installed = driver.parent / "project-tests/assemblies"
+    assembly = REPOSITORY_CONTRACT + ".dll"
+    compare("installed", [project_path], installed, cases[REPOSITORY_CONTRACT])
+    compare("prepared", ["--built-assembly", prepared / assembly], prepared, cases[REPOSITORY_CONTRACT])
+    compare("filtered", [project_path, "--filter", "FullyQualifiedName~DepositWorkflowInvokesRegisteredFreezeCommands"],
+            installed, cases["repository-contract-filtered"])
+    compare("empty", [project_path, "--filter", NO_MATCH], installed, cases["no-match"])
+    profile = host / "Meta/scribe-emit/mise.toml"
+    issuer = profile.read_bytes()
+    profile.unlink()
+    try:
+        method = REPOSITORY_CONTRACT + ".CliVerbLinkageTests.ScribeEmissionRemainsVisibleToTheExtractor"
+        result, rows = run("missing-profile", [project_path, "--filter", "FullyQualifiedName=" + method], installed)
+        assert result.returncode == 1 and rows == [[assembly, method, "Failed"]], result
+    finally:
+        profile.write_bytes(issuer)
+    compare("restored", [project_path], installed, cases[REPOSITORY_CONTRACT])
+    print("Installed RepositoryContract matched four historical cases and detected the missing consumer emit profile", flush=True)
+
+
 def qualify(archive, url, work, prepared, managed, historical_host):
     historical = Path(__file__).with_name("documented_project_tests.json")
     cases = json.loads(historical.read_bytes())["cases"]
@@ -148,6 +196,7 @@ def qualify(archive, url, work, prepared, managed, historical_host):
     assemblies = driver.parent / "project-tests/assemblies"
     verifier = driver.parent / "managed/StrataLint.TestEvidence.dll"
     verify_repository_filemap(driver, prepared, historical_host, work, cases[REPOSITORY_FILEMAP])
+    verify_repository_contract(driver, prepared, historical_host, work, cases)
 
     # Bad host sources and a host-local assembly must have no effect.
     for owner in (EVIDENCE, ENGINEERING, CONFIGURATION, RUNTIME, FILEMAP, REPOSITORY_CONFIGURATION, RULES, ENGINE):
