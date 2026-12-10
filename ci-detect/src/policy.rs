@@ -5,6 +5,12 @@ use verus_builtin_macros::verus;
 use vstd::prelude::*;
 
 verus! {
+pub fn review_brief_ready(bytes: u64) -> (ready: bool)
+    ensures ready == (bytes > 5000),
+{
+    bytes > 5000
+}
+
 pub enum CheckOutcome { Success, Timeout, Cancelled, Failure }
 
 pub fn check_outcome(code: u8) -> (outcome: CheckOutcome)
