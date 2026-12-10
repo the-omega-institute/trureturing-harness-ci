@@ -322,6 +322,31 @@
       "evidence": [
         "TEST_ASSEMBLY_EVIDENCE_ACCEPTED assembly=StrataLint.Cache.Release.Tests evidence=trx executed=1"
       ]
+    },
+    "StrataLint.PlaybookScript.Tests-history": {
+      "original_run": "https://github.com/the-omega-institute/trureturing/actions/runs/48597642032",
+      "exit": 2,
+      "rows": 32,
+      "evidence": [],
+      "rows_sha256": "1415ecda1518a9720c10c37a83a33fe66d484ff339df7d9aeb667e799a1e6420"
+    },
+    "playbook-filtered": {
+      "original_run": "https://github.com/the-omega-institute/trureturing/actions/runs/48597642032",
+      "exit": 0,
+      "rows": 1,
+      "evidence": [
+        "TEST_ASSEMBLY_EVIDENCE_ACCEPTED assembly=StrataLint.PlaybookScript.Tests evidence=trx executed=1"
+      ],
+      "rows_sha256": "d071ee4ef8622237017b9343cd1e86fe98766a43c005967a2167a17cf95a2411"
+    },
+    "StrataLint.PlaybookScript.Tests": {
+      "deposit_release": "https://github.com/the-omega-institute/trureturing-harness-lean/releases/tag/deposit-v0.1.0-alpha.4.pr.195",
+      "exit": 0,
+      "rows": 32,
+      "evidence": [
+        "TEST_ASSEMBLY_EVIDENCE_ACCEPTED assembly=StrataLint.PlaybookScript.Tests evidence=trx executed=16"
+      ],
+      "rows_sha256": "080cedb92360b43dcb61289370bd1016aaae8602591ffc2525c62dc9c80df498"
     }
   }
 }
