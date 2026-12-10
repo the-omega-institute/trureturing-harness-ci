@@ -94,6 +94,18 @@ fn worktree_fixture(consumer: &Path, install: &Path) -> Result<tempfile::TempDir
         let entry = entry?;
         fs::copy(entry.path(), modules.join(entry.file_name()))?;
     }
+    // The cleanup fixture acquires its artifact lock through the released Lean cache modules.
+    for name in [
+        "lean_cache.py",
+        "lean_cache_release.py",
+        "lean_cache_release_io.py",
+        "lean_cache_topology.py",
+    ] {
+        fs::copy(
+            cache.join("scripts/worktree").join(name),
+            modules.join(name),
+        )?;
+    }
     for path in [
         "lean-inspector",
         "scripts/report",
