@@ -852,3 +852,66 @@ case "$3" in build-programs) exit "$BUILD_EXIT" ;; test-programs) exit "$TEST_EX
     );
     assert_eq!(invoke(bound, &[], 0, 0), (0, checks.into()));
 }
+
+#[test]
+fn retired_host_prepares_dependencies_before_its_programs() {
+    use std::os::unix::fs::PermissionsExt;
+    let directory = tempfile::tempdir().unwrap();
+    let root = directory.path();
+    let workspace = root.join("workspace");
+    let runner = root.join("admission");
+    for (bin, contents) in [
+        (&workspace, "#!/bin/sh\necho program >> calls\n"),
+        (&runner, "#!/bin/sh\necho admission >> calls\n"),
+    ] {
+        fs::write(bin, contents).unwrap();
+        fs::set_permissions(bin, fs::Permissions::from_mode(0o755)).unwrap();
+    }
+    let preparation = root.join(".github/actions/lean-compile-layer/prepare-dependencies.sh");
+    fs::create_dir_all(preparation.parent().unwrap()).unwrap();
+    fs::write(
+        &preparation,
+        "echo prepare >> calls\nexit \"$PREPARE_EXIT\"\n",
+    )
+    .unwrap();
+    fs::create_dir(root.join("Meta")).unwrap();
+    let invoke = |path: &str, programs: &[&str], hosted: bool, prep_exit: u8| {
+        fs::write(root.join("changed"), [path.as_bytes(), &[0]].concat()).unwrap();
+        fs::write(root.join("calls"), "").unwrap();
+        fs::write(
+            root.join("plan"),
+            json!({"programs":programs, "targets":[]}).to_string(),
+        )
+        .unwrap();
+        let code = Command::new(env!("CARGO_BIN_EXE_trureturing-ci-check"))
+            .current_dir(root)
+            .args(["read-lean-plan", "changed", "--read-plan", "plan"])
+            .env("TRURETURING_ADMISSION", &runner)
+            .env("TRURETURING_PROGRAM_WORKSPACE", &workspace)
+            .env("STRATALINT_LEAN_PRODUCER_DLL", "issued-reader")
+            .env("GITHUB_ACTIONS", if hosted { "true" } else { "false" })
+            .env("RUNNER_TEMP", root)
+            .env("PREPARE_EXIT", prep_exit.to_string())
+            .output()
+            .unwrap()
+            .status
+            .code()
+            .unwrap();
+        (code, fs::read_to_string(root.join("calls")).unwrap())
+    };
+    let retired = "Meta/tools-release.json";
+    let program = ["Outside.Only"];
+    let normal = (0, "program\nadmission\n".to_string());
+    let prepared = (0, "prepare\nprogram\nadmission\n".to_string());
+    assert_eq!(invoke(retired, &program, true, 0), prepared);
+    assert_eq!(invoke(retired, &program, true, 3), prepared);
+    assert_eq!(
+        invoke(retired, &program, true, 143),
+        (143, "prepare\n".into())
+    );
+    assert_eq!(invoke("other", &program, true, 0), normal);
+    assert_eq!(invoke(retired, &program, false, 0), normal);
+    assert_eq!(invoke(retired, &[], true, 0), (0, "admission\n".into()));
+    fs::write(root.join(retired), "{}").unwrap();
+    assert_eq!(invoke(retired, &program, true, 0), normal);
+}
