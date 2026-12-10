@@ -352,6 +352,11 @@
       "rows": 278,
       "test_ids_sha256": "daa870ac0ab8bb7007ccd83442e4805a9d1bb58edf228561fcf57ac74ba692a3",
       "original_run": "https://github.com/the-omega-institute/trureturing/actions/runs/48597640605"
+    },
+    "cli-integration-project": {
+      "evidence_methods": 24,
+      "rows": 83,
+      "test_ids_sha256": "1607c0c497b9cdafb16c4092f6639d394da276a388c00e87b4860d23e9737cbd"
     }
   }
 }

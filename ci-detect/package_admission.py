@@ -18,7 +18,7 @@ PROJECT_TEST_OWNERS = (
     "StrataLint.RepositoryContract.Tests", "StrataLint.ResourceObservation.Tests", "StrataLint.RepositoryTopology.Tests",
     "StrataLint.ReportSupervisor.Tests", "StrataLint.HeaderScript.Tests", "StrataLint.InstructionContract.Tests",
     "StrataLint.Cache.Tests", "StrataLint.Cache.Native.Tests", "StrataLint.Cache.Release.Tests",
-    "StrataLint.PlaybookScript.Tests", "StrataLint.DeclaredTemplate.Tests",
+    "StrataLint.PlaybookScript.Tests", "StrataLint.DeclaredTemplate.Tests", "StrataLint.CliIntegration.Tests",
 )
 
 
@@ -139,6 +139,8 @@ def package(command, managed, source, runtime, output, check_fast, project_tests
         if shared is None or shared.read_bytes() != path.read_bytes():
             files["check-fast/assemblies/" + path.name] = path
     project_metadata = {owner + ext for owner in PROJECT_TEST_OWNERS for ext in (".deps.json", ".runtimeconfig.json")}
+    # The CLI integration project executes the CLI apphost beside its test assembly.
+    project_metadata.update(("StrataLint.deps.json", "StrataLint.runtimeconfig.json", "StrataLint"))
     project_required = project_metadata | {owner + ".dll" for owner in PROJECT_TEST_OWNERS} | {
         "testhost.dll", "xunit.runner.visualstudio.testadapter.dll",
     }
@@ -175,7 +177,8 @@ def package(command, managed, source, runtime, output, check_fast, project_tests
                 member = tarfile.TarInfo(name)
                 member.size = path.stat().st_size
                 member.mode = 0o755 if name in ("trureturing-admission", "managed/tools-release-members",
-                                               "project-tests/playbook/trureturing-lean-deposit") else 0o644
+                                               "project-tests/playbook/trureturing-lean-deposit",
+                                               "project-tests/assemblies/StrataLint") else 0o644
                 with path.open("rb") as contents:
                     archive.addfile(member, contents)
             for name, data in chain([("check-fast/filter", selection.encode())],

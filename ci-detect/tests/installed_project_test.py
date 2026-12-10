@@ -680,6 +680,53 @@ def verify_declared_template(driver, prepared, historical_host, work, cases):
     print("Installed DeclaredTemplate verified 278 historical IDs with missing reports, the selected input refusal and restoration", flush=True)
 
 
+def verify_cli_integration(driver, prepared, historical_host, work, cases):
+    owner = "StrataLint.CliIntegration.Tests"
+    assembly = owner + ".dll"
+    logical = project(owner)
+    installed = driver.parent / "project-tests/assemblies"
+    expected = cases["cli-integration-project"]
+    checkout = work / "cli integration consumer"
+    checkout.mkdir()
+    for name in ("global.json", ".editorconfig", "Directory.Build.props", "Directory.Packages.props"):
+        shutil.copyfile(historical_host / name, checkout / name)
+
+    def run(label, args, binaries):
+        folder = work / ("cli-integration-" + label)
+        trial = subprocess.run([driver, "project-test", *args], cwd=checkout, text=True, capture_output=True,
+                               env=os.environ | {"TEST_RESULTS_DIRECTORY": str(folder)}, timeout=300)
+        trx, = folder.glob("invocation.*/*.trx")
+        rows = trx_rows(trx, binaries)
+        return trial, rows, ET.parse(trx).findall(".//{*}UnitTestResult")
+
+    for label, args, binaries in (("installed", [logical], installed),
+                                  ("prepared", ["--built-assembly", prepared / assembly], prepared)):
+        trial, rows, results = run(label, args, binaries)
+        assert trial.returncode == 0, (trial.stdout, trial.stderr)
+        ids = sorted([r.attrib["testId"], r.attrib["testName"], r.attrib["outcome"]] for r in results)
+        assert len(rows) == expected["rows"] and all(row[0] == assembly for row in rows)
+        assert hashlib.sha256(json.dumps(ids, separators=(",", ":")).encode()).hexdigest() == expected["test_ids_sha256"]
+        marker = f"TEST_ASSEMBLY_EVIDENCE_ACCEPTED assembly={owner} evidence=trx executed={expected['evidence_methods']}"
+        assert evidence_lines(trial) == [marker], (label, evidence_lines(trial), marker)
+
+    case = owner + ".ScribeSdkAdmissionVerifierTests.MaterializedCandidateReportsSdkDiagnosticBeforeExecutingDefinitions"
+    exact = [logical, "--filter", "FullyQualifiedName=" + case]
+    trial, rows, _ = run("filtered", exact, installed)
+    assert trial.returncode == 0 and rows == [[assembly, case, "Passed"]], (trial, rows)
+    trial, rows, _ = run("empty", [logical, "--filter", NO_MATCH], installed)
+    assert trial.returncode == 2 and rows == [] and evidence_lines(trial) == ["TEST_EVIDENCE_FAILED dotnet test executed zero tests"]
+
+    config = checkout / ".editorconfig"
+    config.unlink()
+    trial, rows, results = run("missing", exact, installed)
+    assert trial.returncode == 1 and rows == [[assembly, case, "Failed"]], (trial, rows)
+    assert str(config) in results[0].findtext(".//{*}Message", "")
+    shutil.copyfile(historical_host / config.name, config)
+    trial, rows, _ = run("restored", exact, installed)
+    assert trial.returncode == 0 and rows == [[assembly, case, "Passed"]], (trial, rows)
+    print("Installed CliIntegration passed 83 bound cases, exact selection, missing SDK configuration and restoration", flush=True)
+
+
 def qualify(archive, url, work, prepared, managed, historical_host):
     historical = Path(__file__).with_name("documented_project_tests.json")
     cases = json.loads(historical.read_bytes())["cases"]
@@ -743,6 +790,7 @@ def qualify(archive, url, work, prepared, managed, historical_host):
     verify_cache_release(driver, prepared, historical_host, work, cases)
     verify_playbook_script(driver, prepared, historical_host, work, cases)
     verify_declared_template(driver, prepared, historical_host, work, cases)
+    verify_cli_integration(driver, prepared, historical_host, work, cases)
 
     # Bad host sources and a host-local assembly must have no effect.
     for owner in (EVIDENCE, ENGINEERING, CONFIGURATION, RUNTIME, FILEMAP, REPOSITORY_CONFIGURATION, RULES, ENGINE):

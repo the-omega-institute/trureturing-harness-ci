@@ -49,9 +49,12 @@ Verus checks the option mask transition and the required changed-paths option. T
 - `tools/tests/StrataLint.Cache.Release.Tests/StrataLint.Cache.Release.Tests.csproj`
 - `tools/tests/StrataLint.PlaybookScript.Tests/StrataLint.PlaybookScript.Tests.csproj`
 - `tools/tests/StrataLint.DeclaredTemplate.Tests/StrataLint.DeclaredTemplate.Tests.csproj`
+- `tools/tests/StrataLint.CliIntegration.Tests/StrataLint.CliIntegration.Tests.csproj`
 - `tools/tests/StrataLint.ResourceObservation.Tests/StrataLint.ResourceObservation.Tests.csproj`
 - `tools/tests/StrataLint.RepositoryTopology.Tests/StrataLint.RepositoryTopology.Tests.csproj`
 - `tools/tests/StrataLint.ReportSupervisor.Tests/StrataLint.ReportSupervisor.Tests.csproj`
+
+The CliIntegration project executes the platform's StrataLint apphost beside the selected assembly. Its SDK fixture reads the four SDK configuration files from the consuming checkout and the three analyzer lists from the installed Admission package.
 
 The DeclaredTemplate project reads source and registrations from the consuming checkout. Its Fourier tests prepare the source and Reg mirror with `make lean-report-prepare` and `make lean-report-scoped`. The checkout supplies the corresponding workspace pins and Lean toolchain. Set `FOURIER_BRIDGE_SOURCE_ARTIFACTS` to consume existing native module archives.
 
