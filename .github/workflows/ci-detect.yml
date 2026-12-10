@@ -82,3 +82,11 @@ jobs:
           name: trureturing-postb-ready-${{ matrix.platform }}
           path: ${{ runner.temp }}/trureturing-postb-ready-${{ matrix.platform }}.tar.gz
           if-no-files-found: error
+      - name: Package the research seat attempt selector
+        working-directory: ci-detect
+        run: tar -czf "$RUNNER_TEMP/trureturing-seat-attempt-${{ matrix.platform }}.tar.gz" -C target/release trureturing-seat-attempt
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9
+        with:
+          name: trureturing-seat-attempt-${{ matrix.platform }}
+          path: ${{ runner.temp }}/trureturing-seat-attempt-${{ matrix.platform }}.tar.gz
+          if-no-files-found: error
