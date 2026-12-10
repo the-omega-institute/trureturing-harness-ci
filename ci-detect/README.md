@@ -45,9 +45,12 @@ Verus checks the option mask transition and the required changed-paths option. T
 - `tools/tests/StrataLint.HeaderScript.Tests/StrataLint.HeaderScript.Tests.csproj`
 - `tools/tests/StrataLint.InstructionContract.Tests/StrataLint.InstructionContract.Tests.csproj`
 - `tools/tests/StrataLint.Cache.Tests/StrataLint.Cache.Tests.csproj`
+- `tools/tests/StrataLint.Cache.Native.Tests/StrataLint.Cache.Native.Tests.csproj`
 - `tools/tests/StrataLint.ResourceObservation.Tests/StrataLint.ResourceObservation.Tests.csproj`
 - `tools/tests/StrataLint.RepositoryTopology.Tests/StrataLint.RepositoryTopology.Tests.csproj`
 - `tools/tests/StrataLint.ReportSupervisor.Tests/StrataLint.ReportSupervisor.Tests.csproj`
+
+The native Cache test uses Elan and the toolchain in the consuming checkout’s `lean-toolchain` file. It builds a two-module Lean library, removes its transient setup files and verifies that Lake reuses the compiled modules.
 
 Cache runs its registered-path checks with the issued Lean key reader. Its three publication suites use the installed Tools checkout when present. In a clean checkout they use the consumer’s cache registration and the pinned test inputs from the Lean runtime and Tools.
 

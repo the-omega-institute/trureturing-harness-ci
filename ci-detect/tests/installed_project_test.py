@@ -490,6 +490,48 @@ def verify_cache_project(driver, prepared, historical_host, work, cases):
     print("Installed Cache matched 27 historical cases, the project-only key selection and the consuming cache registration", flush=True)
 
 
+def verify_native_cache(driver, prepared, historical_host, work, cases):
+    owner = "StrataLint.Cache.Native.Tests"
+    assembly = owner + ".dll"
+    logical = project(owner)
+    installed = driver.parent / "project-tests/assemblies"
+    checkout = work / "native cache consumer"
+    checkout.mkdir()
+    pin = checkout / "lean-toolchain"
+    source_pin = historical_host / "lean-toolchain"
+    shutil.copyfile(source_pin, pin)
+    case = owner + ".NativeCacheReuseTests.MissingTransientSetupFilesDoNotInvalidateCompiledModules"
+
+    def invoke(label, args, assemblies):
+        output = work / ("native-cache-" + label)
+        env = os.environ | {"TEST_RESULTS_DIRECTORY": str(output)}
+        result = subprocess.run([driver, "project-test", *args], cwd=checkout, env=env, text=True, capture_output=True)
+        trx, = output.glob("invocation.*/*.trx")
+        return result, trx, trx_rows(trx, assemblies)
+
+    def verify(label, args, assemblies, historical):
+        result, _, rows = invoke(label, args, assemblies)
+        expected = cases[historical]
+        digest = hashlib.sha256(json.dumps(rows, separators=(",", ":")).encode()).hexdigest()
+        assert (result.returncode, len(rows), digest) == (expected["exit"], expected["rows"], expected["rows_sha256"]), (label, rows)
+        assert evidence_lines(result) == expected["evidence"], result.stdout
+
+    verify("installed", [logical], installed, owner)
+    verify("prepared", ["--built-assembly", prepared / assembly], prepared, owner)
+    verify("filtered", [logical, "--filter", "FullyQualifiedName=" + case], installed, owner)
+    verify("empty", [logical, "--filter", NO_MATCH], installed, "no-match")
+    pin.unlink()
+    try:
+        result, trx, rows = invoke("missing", [logical], installed)
+        assert result.returncode == 1 and rows == [[assembly, case, "Failed"]]
+        failure, = ET.parse(trx).findall(".//{*}UnitTestResult")
+        assert str(pin) in failure.findtext(".//{*}Message", "")
+    finally:
+        shutil.copyfile(source_pin, pin)
+    verify("restored", [logical], installed, owner)
+    print("Installed native Cache reproduced the historical Lake no-build test and detected the missing consumer pin", flush=True)
+
+
 def qualify(archive, url, work, prepared, managed, historical_host):
     historical = Path(__file__).with_name("documented_project_tests.json")
     cases = json.loads(historical.read_bytes())["cases"]
@@ -549,6 +591,7 @@ def qualify(archive, url, work, prepared, managed, historical_host):
     verify_header_script(driver, prepared, historical_host, work, cases)
     verify_instruction_contract(driver, prepared, historical_host, work, cases)
     verify_cache_project(driver, prepared, historical_host, work, cases)
+    verify_native_cache(driver, prepared, historical_host, work, cases)
 
     # Bad host sources and a host-local assembly must have no effect.
     for owner in (EVIDENCE, ENGINEERING, CONFIGURATION, RUNTIME, FILEMAP, REPOSITORY_CONFIGURATION, RULES, ENGINE):

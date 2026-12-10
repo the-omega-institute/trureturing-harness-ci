@@ -71,6 +71,9 @@ pub const INSTRUCTION_CONTRACT_DLL: &'static str = "StrataLint.InstructionContra
 pub const CACHE_PROJECT: &'static str =
     "tools/tests/StrataLint.Cache.Tests/StrataLint.Cache.Tests.csproj";
 pub const CACHE_DLL: &'static str = "StrataLint.Cache.Tests.dll";
+pub const NATIVE_CACHE_PROJECT: &'static str =
+    "tools/tests/StrataLint.Cache.Native.Tests/StrataLint.Cache.Native.Tests.csproj";
+pub const NATIVE_CACHE_DLL: &'static str = "StrataLint.Cache.Native.Tests.dll";
 pub const ENGINE_PROJECT: &'static str =
     "tools/tests/StrataLint.Engine.Tests/StrataLint.Engine.Tests.csproj";
 pub const ENGINE_DLL: &'static str = "StrataLint.Engine.Tests.dll";
@@ -122,6 +125,8 @@ pub fn project_test_assembly(project: &[u8], count: usize, option: &[u8], has_fi
                 Some(INSTRUCTION_CONTRACT_DLL)
             } else if project@ == CACHE_PROJECT.spec_bytes() {
                 Some(CACHE_DLL)
+            } else if project@ == NATIVE_CACHE_PROJECT.spec_bytes() {
+                Some(NATIVE_CACHE_DLL)
             } else if project@ == ENGINE_PROJECT.spec_bytes() {
                 Some(ENGINE_DLL)
             } else if project@ == REPOSITORY_CONFIGURATION_PROJECT.spec_bytes() {
@@ -164,6 +169,8 @@ pub fn project_test_assembly(project: &[u8], count: usize, option: &[u8], has_fi
         Some(INSTRUCTION_CONTRACT_DLL)
     } else if selftest_bytes_equal(project, CACHE_PROJECT.as_bytes()) {
         Some(CACHE_DLL)
+    } else if selftest_bytes_equal(project, NATIVE_CACHE_PROJECT.as_bytes()) {
+        Some(NATIVE_CACHE_DLL)
     } else if selftest_bytes_equal(project, ENGINE_PROJECT.as_bytes()) {
         Some(ENGINE_DLL)
     } else if selftest_bytes_equal(project, REPOSITORY_CONFIGURATION_PROJECT.as_bytes()) {
@@ -203,6 +210,8 @@ pub fn prepared_project_path(filename: &[u8]) -> (project: Option<&'static str>)
         Some(INSTRUCTION_CONTRACT_PROJECT)
     } else if filename@ == CACHE_DLL.spec_bytes() {
         Some(CACHE_PROJECT)
+    } else if filename@ == NATIVE_CACHE_DLL.spec_bytes() {
+        Some(NATIVE_CACHE_PROJECT)
     } else if filename@ == ENGINE_DLL.spec_bytes() {
         Some(ENGINE_PROJECT)
     } else if filename@ == REPOSITORY_CONFIGURATION_DLL.spec_bytes() {
@@ -239,6 +248,8 @@ pub fn prepared_project_path(filename: &[u8]) -> (project: Option<&'static str>)
         Some(INSTRUCTION_CONTRACT_PROJECT)
     } else if selftest_bytes_equal(filename, CACHE_DLL.as_bytes()) {
         Some(CACHE_PROJECT)
+    } else if selftest_bytes_equal(filename, NATIVE_CACHE_DLL.as_bytes()) {
+        Some(NATIVE_CACHE_PROJECT)
     } else if selftest_bytes_equal(filename, ENGINE_DLL.as_bytes()) {
         Some(ENGINE_PROJECT)
     } else if selftest_bytes_equal(filename, REPOSITORY_CONFIGURATION_DLL.as_bytes()) {

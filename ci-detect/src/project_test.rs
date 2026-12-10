@@ -215,6 +215,9 @@ pub fn run(options: &[OsString]) -> Result<i32> {
     if filename == crate::policy::REPOSITORY_CONTRACT_DLL {
         command.env("TRURETURING_REPOSITORY_CONTRACT_CHECKOUT", &consumer);
     }
+    if filename == crate::policy::NATIVE_CACHE_DLL {
+        command.env("TRURETURING_NATIVE_CACHE_TEST_CHECKOUT", &consumer);
+    }
     let cache_workspace;
     if filename == crate::policy::CACHE_DLL {
         let suite = install.join("project-tests/cache");

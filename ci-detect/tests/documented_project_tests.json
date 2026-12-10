@@ -281,6 +281,15 @@
       "evidence": [
         "TEST_ASSEMBLY_EVIDENCE_ACCEPTED assembly=StrataLint.Cache.Tests evidence=trx executed=1"
       ]
+    },
+    "StrataLint.Cache.Native.Tests": {
+      "original_run": "https://github.com/the-omega-institute/trureturing/actions/runs/48585800696",
+      "exit": 0,
+      "rows": 1,
+      "rows_sha256": "290bc02c748bb7831e49020b30ec1439404fdba4662c1ff754c61bd293966be7",
+      "evidence": [
+        "TEST_ASSEMBLY_EVIDENCE_ACCEPTED assembly=StrataLint.Cache.Native.Tests evidence=trx executed=1"
+      ]
     }
   }
 }

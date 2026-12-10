@@ -17,7 +17,7 @@ PROJECT_TEST_OWNERS = (
     "StrataLint.RepositoryConfiguration.Tests", "StrataLint.Rules.Tests", "StrataLint.Engine.Tests",
     "StrataLint.RepositoryContract.Tests", "StrataLint.ResourceObservation.Tests", "StrataLint.RepositoryTopology.Tests",
     "StrataLint.ReportSupervisor.Tests", "StrataLint.HeaderScript.Tests", "StrataLint.InstructionContract.Tests",
-    "StrataLint.Cache.Tests",
+    "StrataLint.Cache.Tests", "StrataLint.Cache.Native.Tests",
 )
 
 
