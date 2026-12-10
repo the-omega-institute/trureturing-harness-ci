@@ -347,6 +347,11 @@
         "TEST_ASSEMBLY_EVIDENCE_ACCEPTED assembly=StrataLint.PlaybookScript.Tests evidence=trx executed=16"
       ],
       "rows_sha256": "080cedb92360b43dcb61289370bd1016aaae8602591ffc2525c62dc9c80df498"
+    },
+    "declared-project-history": {
+      "rows": 278,
+      "test_ids_sha256": "daa870ac0ab8bb7007ccd83442e4805a9d1bb58edf228561fcf57ac74ba692a3",
+      "original_run": "https://github.com/the-omega-institute/trureturing/actions/runs/48597640605"
     }
   }
 }

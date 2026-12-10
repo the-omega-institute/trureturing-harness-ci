@@ -631,6 +631,55 @@ def verify_playbook_script(driver, prepared, historical_host, work, cases):
     print("Installed PlaybookScript reproduced the historical cases and passed 32 with the issued deposit command", flush=True)
 
 
+def verify_declared_template(driver, prepared, historical_host, work, cases):
+    owner = "StrataLint.DeclaredTemplate.Tests"
+    logical = project(owner)
+    assembly = owner + ".dll"
+    installed = driver.parent / "project-tests/assemblies"
+    checkout = work / "declared template consumer"
+    checkout.mkdir()
+    for name in ("D5", "Reg", "Golden", "lean-report-inputs.json", "global.json"):
+        (checkout / name).symlink_to(historical_host / name)
+    absent = checkout / "unavailable reports"
+    passing = owner + ".SourceFamilyEvidenceTests.original_torus_compiled_wire_passes_strict_join"
+
+    def run(label, argv, base, binaries):
+        folder = work / ("declared-" + label)
+        invocation = subprocess.run([driver, "project-test", *argv], cwd=base, capture_output=True, text=True,
+                                    env=os.environ | {"TEST_RESULTS_DIRECTORY": str(folder),
+                                                      "FOURIER_BRIDGE_SOURCE_ARTIFACTS": str(absent)}, timeout=120)
+        trx, = folder.glob("invocation.*/*.trx")
+        rows = trx_rows(trx, binaries)
+        identities = sorted([result.attrib["testId"], result.attrib["testName"], result.attrib["outcome"]]
+                            for result in ET.parse(trx).findall(".//{*}UnitTestResult"))
+        return invocation, rows, identities
+
+    for label, args, base, binaries in (
+            ("archive", [logical], historical_host, installed), ("installed", [logical], checkout, installed),
+            ("prepared", ["--built-assembly", prepared / assembly], checkout, prepared)):
+        proc, rows, ids = run(label, args, base, binaries)
+        digest = hashlib.sha256(json.dumps(ids, separators=(",", ":")).encode()).hexdigest()
+        assert proc.returncode == 1 and not evidence_lines(proc), (label, proc.stdout, proc.stderr)
+        assert len(rows) == len(ids) == cases["declared-project-history"]["rows"]
+        assert digest == cases["declared-project-history"]["test_ids_sha256"], (label, rows)
+    exact = [logical, "--filter", "FullyQualifiedName=" + passing]
+    proc, rows, _ = run("selected", exact, checkout, installed)
+    assert proc.returncode == 0 and rows == [[assembly, passing, "Passed"]], (proc, rows)
+    assert evidence_lines(proc) == [f"TEST_ASSEMBLY_EVIDENCE_ACCEPTED assembly={owner} evidence=trx executed=1"]
+    proc, rows, _ = run("empty", [logical, "--filter", NO_MATCH], checkout, installed)
+    assert proc.returncode == 2 and rows == [] and evidence_lines(proc) == ["TEST_EVIDENCE_FAILED dotnet test executed zero tests"]
+    selected = checkout / "lean-report-inputs.json"
+    selected.unlink()
+    try:
+        proc, rows, _ = run("missing-input", exact, checkout, installed)
+        assert proc.returncode == 1 and rows == [[assembly, passing, "Failed"]], (proc, rows)
+    finally:
+        selected.symlink_to(historical_host / selected.name)
+    proc, rows, _ = run("restored", exact, checkout, installed)
+    assert proc.returncode == 0 and rows == [[assembly, passing, "Passed"]], (proc, rows)
+    print("Installed DeclaredTemplate verified 278 historical IDs with missing reports, the selected input refusal and restoration", flush=True)
+
+
 def qualify(archive, url, work, prepared, managed, historical_host):
     historical = Path(__file__).with_name("documented_project_tests.json")
     cases = json.loads(historical.read_bytes())["cases"]
@@ -693,6 +742,7 @@ def qualify(archive, url, work, prepared, managed, historical_host):
     verify_native_cache(driver, prepared, historical_host, work, cases)
     verify_cache_release(driver, prepared, historical_host, work, cases)
     verify_playbook_script(driver, prepared, historical_host, work, cases)
+    verify_declared_template(driver, prepared, historical_host, work, cases)
 
     # Bad host sources and a host-local assembly must have no effect.
     for owner in (EVIDENCE, ENGINEERING, CONFIGURATION, RUNTIME, FILEMAP, REPOSITORY_CONFIGURATION, RULES, ENGINE):
