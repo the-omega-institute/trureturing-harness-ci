@@ -229,6 +229,22 @@
       "evidence": [
         "TEST_ASSEMBLY_EVIDENCE_ACCEPTED assembly=StrataLint.ReportSupervisor.Tests evidence=trx executed=1"
       ]
+    },
+    "StrataLint.HeaderScript.Tests": {
+      "exit": 0,
+      "rows": 12,
+      "rows_sha256": "baa19f05412690ae44715f7501163bf9fbc3caddcdaee7c6cc166f9ed5189615",
+      "evidence": [
+        "TEST_ASSEMBLY_EVIDENCE_ACCEPTED assembly=StrataLint.HeaderScript.Tests evidence=trx executed=6"
+      ]
+    },
+    "header-script-filtered": {
+      "exit": 0,
+      "rows": 1,
+      "rows_sha256": "19410950165432e8a1d9a3f8ed693200ab005061106b594221000c969ab769c1",
+      "evidence": [
+        "TEST_ASSEMBLY_EVIDENCE_ACCEPTED assembly=StrataLint.HeaderScript.Tests evidence=trx executed=1"
+      ]
     }
   }
 }

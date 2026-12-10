@@ -62,6 +62,9 @@ pub const REPOSITORY_TOPOLOGY_DLL: &'static str = "StrataLint.RepositoryTopology
 pub const REPORT_SUPERVISOR_PROJECT: &'static str =
     "tools/tests/StrataLint.ReportSupervisor.Tests/StrataLint.ReportSupervisor.Tests.csproj";
 pub const REPORT_SUPERVISOR_DLL: &'static str = "StrataLint.ReportSupervisor.Tests.dll";
+pub const HEADER_SCRIPT_PROJECT: &'static str =
+    "tools/tests/StrataLint.HeaderScript.Tests/StrataLint.HeaderScript.Tests.csproj";
+pub const HEADER_SCRIPT_DLL: &'static str = "StrataLint.HeaderScript.Tests.dll";
 pub const ENGINE_PROJECT: &'static str =
     "tools/tests/StrataLint.Engine.Tests/StrataLint.Engine.Tests.csproj";
 pub const ENGINE_DLL: &'static str = "StrataLint.Engine.Tests.dll";
@@ -107,6 +110,8 @@ pub fn project_test_assembly(project: &[u8], count: usize, option: &[u8], has_fi
                 Some(REPOSITORY_TOPOLOGY_DLL)
             } else if project@ == REPORT_SUPERVISOR_PROJECT.spec_bytes() {
                 Some(REPORT_SUPERVISOR_DLL)
+            } else if project@ == HEADER_SCRIPT_PROJECT.spec_bytes() {
+                Some(HEADER_SCRIPT_DLL)
             } else if project@ == ENGINE_PROJECT.spec_bytes() {
                 Some(ENGINE_DLL)
             } else if project@ == REPOSITORY_CONFIGURATION_PROJECT.spec_bytes() {
@@ -143,6 +148,8 @@ pub fn project_test_assembly(project: &[u8], count: usize, option: &[u8], has_fi
         Some(REPOSITORY_TOPOLOGY_DLL)
     } else if selftest_bytes_equal(project, REPORT_SUPERVISOR_PROJECT.as_bytes()) {
         Some(REPORT_SUPERVISOR_DLL)
+    } else if selftest_bytes_equal(project, HEADER_SCRIPT_PROJECT.as_bytes()) {
+        Some(HEADER_SCRIPT_DLL)
     } else if selftest_bytes_equal(project, ENGINE_PROJECT.as_bytes()) {
         Some(ENGINE_DLL)
     } else if selftest_bytes_equal(project, REPOSITORY_CONFIGURATION_PROJECT.as_bytes()) {
@@ -176,6 +183,8 @@ pub fn prepared_project_path(filename: &[u8]) -> (project: Option<&'static str>)
         Some(REPOSITORY_TOPOLOGY_PROJECT)
     } else if filename@ == REPORT_SUPERVISOR_DLL.spec_bytes() {
         Some(REPORT_SUPERVISOR_PROJECT)
+    } else if filename@ == HEADER_SCRIPT_DLL.spec_bytes() {
+        Some(HEADER_SCRIPT_PROJECT)
     } else if filename@ == ENGINE_DLL.spec_bytes() {
         Some(ENGINE_PROJECT)
     } else if filename@ == REPOSITORY_CONFIGURATION_DLL.spec_bytes() {
@@ -206,6 +215,8 @@ pub fn prepared_project_path(filename: &[u8]) -> (project: Option<&'static str>)
         Some(REPOSITORY_TOPOLOGY_PROJECT)
     } else if selftest_bytes_equal(filename, REPORT_SUPERVISOR_DLL.as_bytes()) {
         Some(REPORT_SUPERVISOR_PROJECT)
+    } else if selftest_bytes_equal(filename, HEADER_SCRIPT_DLL.as_bytes()) {
+        Some(HEADER_SCRIPT_PROJECT)
     } else if selftest_bytes_equal(filename, ENGINE_DLL.as_bytes()) {
         Some(ENGINE_PROJECT)
     } else if selftest_bytes_equal(filename, REPOSITORY_CONFIGURATION_DLL.as_bytes()) {

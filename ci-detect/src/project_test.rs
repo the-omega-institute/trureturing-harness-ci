@@ -215,6 +215,16 @@ pub fn run(options: &[OsString]) -> Result<i32> {
     if filename == crate::policy::REPOSITORY_CONTRACT_DLL {
         command.env("TRURETURING_REPOSITORY_CONTRACT_CHECKOUT", &consumer);
     }
+    if filename == crate::policy::HEADER_SCRIPT_DLL {
+        let package = if consumer.join("Meta/tools-release.json").is_file()
+            && consumer.join("tools/Makefile").is_file()
+        {
+            consumer.clone()
+        } else {
+            install.join("header-check")
+        };
+        command.env("TRURETURING_HEADER_CHECK_ROOT", package);
+    }
     if filename == crate::policy::REPOSITORY_TOPOLOGY_DLL {
         command
             .env("TRURETURING_REPOSITORY_TOPOLOGY_CHECKOUT", &consumer)

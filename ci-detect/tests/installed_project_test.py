@@ -325,6 +325,63 @@ def verify_report_supervisor(driver, prepared, historical_host, work, cases):
     print("Installed ReportSupervisor matched 89 original cases and detected missing observer and PR dispatch inputs", flush=True)
 
 
+def verify_header_script(driver, prepared, historical_host, work, cases):
+    owner = "StrataLint.HeaderScript.Tests"
+    logical = project(owner)
+    assembly = owner + ".dll"
+    binaries = driver.parent / "project-tests/assemblies"
+    script = Path("tools/scripts/agent/header-check.sh")
+    capacity = Path("tools/StrataLint.Engine/Rules/RepositoryRules.Structure.cs")
+    sample = Path("D5/S3/Arith/Congruence/SchulteHalfFactorialPrimeCriterion.lean")
+    host = work / "header check consumer"
+    for path in (script, capacity, sample, Path("tools/Makefile"), Path("Meta/tools-release.json")):
+        dest = host / path
+        dest.parent.mkdir(parents=True, exist_ok=True)
+        shutil.copyfile(historical_host / path, dest)
+    subprocess.run(["git", "init", "--quiet", host], check=True)
+    env = os.environ | {"TRURETURING_HEADER_CHECK_ROOT": str(work / "unselected installation")}
+
+    def project_trial(label, args, source, expected):
+        folder = work / ("header-" + label)
+        proc = subprocess.run([driver, "project-test", *args], cwd=host, env=env | {"TEST_RESULTS_DIRECTORY": str(folder)},
+                              text=True, capture_output=True)
+        trx, = folder.glob("invocation.*/*.trx")
+        rows = trx_rows(trx, source)
+        digest = hashlib.sha256(json.dumps(rows, separators=(",", ":")).encode()).hexdigest()
+        assert proc.returncode == expected["exit"], (proc.stdout, proc.stderr)
+        assert (len(rows), digest) == (expected["rows"], expected["rows_sha256"]), rows
+        assert evidence_lines(proc) == expected["evidence"]
+
+    original = subprocess.run(["/bin/bash", host / script, sample], cwd=host, capture_output=True)
+    assert original.returncode == 0 and "全部合规".encode() in original.stdout
+    project_trial("archive", [logical], binaries, cases[owner])
+    shutil.rmtree(host / "tools")
+    (host / "Meta/tools-release.json").unlink()
+    def check_file():
+        observed = subprocess.run([driver, "header-check", sample], cwd=host, capture_output=True)
+        return observed.returncode, observed.stdout, observed.stderr
+    baseline = original.returncode, original.stdout, original.stderr
+    assert check_file() == baseline
+    directory_test = subprocess.run([driver, "header-check", "--selftest"], cwd=host, capture_output=True)
+    assert directory_test.returncode == 0 and "全部通过".encode() in directory_test.stdout and not directory_test.stderr
+    project_trial("installed", [logical], binaries, cases[owner])
+    project_trial("prepared", ["--built-assembly", prepared / assembly], prepared, cases[owner])
+    project_trial("filtered", [logical, "--filter", "FullyQualifiedName~HeaderCheckScriptRejectsUtilityWithoutSpaceAfterColon"],
+                  binaries, cases["header-script-filtered"])
+    project_trial("empty", [logical, "--filter", NO_MATCH], binaries, cases["no-match"])
+    authority = driver.parent / "header-check" / capacity
+    saved = authority.read_bytes()
+    try:
+        authority.unlink()
+        exit_code, stdout, _ = check_file()
+        assert exit_code == 1 and b"ArtifactHardLineLimit" in stdout
+    finally:
+        authority.write_bytes(saved)
+    assert check_file() == baseline
+    project_trial("restored", [logical], binaries, cases[owner])
+    print("Installed HeaderScript matched the historical project and ran the public checker with its capacity source", flush=True)
+
+
 def qualify(archive, url, work, prepared, managed, historical_host):
     historical = Path(__file__).with_name("documented_project_tests.json")
     cases = json.loads(historical.read_bytes())["cases"]
@@ -381,6 +438,7 @@ def qualify(archive, url, work, prepared, managed, historical_host):
     verify_resource_observation(driver, prepared, historical_host, work, cases)
     verify_repository_topology(driver, prepared, historical_host, work, cases)
     verify_report_supervisor(driver, prepared, historical_host, work, cases)
+    verify_header_script(driver, prepared, historical_host, work, cases)
 
     # Bad host sources and a host-local assembly must have no effect.
     for owner in (EVIDENCE, ENGINEERING, CONFIGURATION, RUNTIME, FILEMAP, REPOSITORY_CONFIGURATION, RULES, ENGINE):
