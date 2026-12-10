@@ -341,8 +341,8 @@ mod tests {
     use super::*;
     use crate::policy::{
         CONFIGURATION_PROJECT, ENGINEERING_PROJECT, FILEMAP_PROJECT,
-        REPOSITORY_CONFIGURATION_PROJECT, REPOSITORY_FILEMAP_PROJECT, RUNTIME_PROJECT,
-        TEST_EVIDENCE_PROJECT,
+        REPOSITORY_CONFIGURATION_PROJECT, REPOSITORY_FILEMAP_PROJECT, RULES_PROJECT,
+        RUNTIME_PROJECT, TEST_EVIDENCE_PROJECT,
     };
 
     fn selection(args: &[&str]) -> Option<(&'static str, Option<String>)> {
@@ -360,6 +360,7 @@ mod tests {
             (ENGINEERING_PROJECT, "StrataLint.Engineering.Tests.dll"),
             (CONFIGURATION_PROJECT, "StrataLint.Configuration.Tests.dll"),
             (RUNTIME_PROJECT, "StrataLint.Runtime.Tests.dll"),
+            (RULES_PROJECT, "StrataLint.Rules.Tests.dll"),
             (FILEMAP_PROJECT, "StrataLint.FileMap.Tests.dll"),
             (
                 REPOSITORY_FILEMAP_PROJECT,
