@@ -60,14 +60,24 @@ fn resource_observation_library(consumer: &Path) -> Result<PathBuf> {
         return Ok(consumer.join(relative));
     }
     let profile = consumer.join("Meta/scoped-report-workspace");
-    installed_file(&profile.join("mise.toml"))?;
+    let manifest = profile.join("mise.toml");
+    installed_file(&manifest)?;
+    let tool = "http:trureturing-compiled-judge-runtime";
+    let config: toml::Table = toml::from_str(&fs::read_to_string(&manifest)?)?;
+    let version = config
+        .get("tools")
+        .and_then(|tools| tools.get(tool))
+        .and_then(|entry| entry.get("version"))
+        .and_then(toml::Value::as_str)
+        .filter(|version| !version.trim().is_empty())
+        .ok_or_else(|| format!("missing {tool} version in {}", manifest.display()))?;
     let program = "trureturing-compiled-judge-runtime";
     let output = Command::new("mise")
         .arg("-C")
         .arg(&profile)
         .args([
             "exec",
-            "http:trureturing-compiled-judge-runtime",
+            &format!("{tool}@{version}"),
             "--",
             "/usr/bin/which",
             program,

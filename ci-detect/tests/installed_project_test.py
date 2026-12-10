@@ -189,6 +189,10 @@ def verify_resource_observation(driver, prepared, historical_host, work, cases):
     (host / profile).unlink()
     result = subprocess.run([driver, "project-test", *filtered], cwd=host, text=True, capture_output=True, env=env)
     assert result.returncode != 0 and str(profile) in result.stderr, result
+    shutil.copyfile(historical_host / profile, host / "mise.toml")
+    (host / profile).write_text('[vars]\nlocal_marker = "1"\n')
+    result = subprocess.run([driver, "project-test", *filtered], cwd=host, text=True, capture_output=True, env=env)
+    assert result.returncode != 0 and "missing http:trureturing-compiled-judge-runtime version" in result.stderr, result
     shutil.copyfile(historical_host / profile, host / profile)
     compare("restored", [logical], installed, cases[RESOURCE_OBSERVATION])
     print("Installed ResourceObservation matched the original suite with both library owners", flush=True)
