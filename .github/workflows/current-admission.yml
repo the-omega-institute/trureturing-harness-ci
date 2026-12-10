@@ -77,11 +77,14 @@ jobs:
               -p:UseAppHost=false -p:SatelliteResourceLanguages=en "-p:PathMap=$PWD=/trureturing-tools" \
               "-p:OutDir=$RUNNER_TEMP/fast-tests/" -nr:false
           done
-      - name: Build the two standalone test projects from the pinned producer source
+      - name: Build the selected project tests from the pinned producer source
         working-directory: pinned-tools-source
         run: |
-          for assembly in StrataLint.TestEvidence.Tests StrataLint.Engineering.Tests; do
-            dotnet build ".github/standalone-projects/$assembly/$assembly.csproj" -c Release -p:RestoreLockedMode=true \
+          for project in \
+            .github/standalone-projects/StrataLint.TestEvidence.Tests/StrataLint.TestEvidence.Tests.csproj \
+            .github/standalone-projects/StrataLint.Engineering.Tests/StrataLint.Engineering.Tests.csproj \
+            tools/tests/StrataLint.Configuration.Tests/StrataLint.Configuration.Tests.csproj; do
+            dotnet build "$project" -c Release -p:RestoreLockedMode=true \
               -p:UseAppHost=false -p:SatelliteResourceLanguages=en "-p:PathMap=$PWD=/trureturing-tools" \
               "-p:OutDir=$RUNNER_TEMP/project-tests/" -nr:false
           done

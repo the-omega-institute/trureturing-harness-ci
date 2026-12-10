@@ -10,7 +10,7 @@ import tarfile
 from pathlib import Path
 
 
-PROJECT_TEST_OWNERS = ("StrataLint.TestEvidence.Tests", "StrataLint.Engineering.Tests")
+PROJECT_TEST_OWNERS = ("StrataLint.TestEvidence.Tests", "StrataLint.Engineering.Tests", "StrataLint.Configuration.Tests")
 
 
 def selftest_materials(command, checkouts):
