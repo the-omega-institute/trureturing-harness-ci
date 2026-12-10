@@ -11,6 +11,10 @@ const MATERIAL: &str = "tools/scripts/worktree/cache_material.py";
 const MODULES: &[(&str, &str)] = &[
     (CODEC, "TRURETURING_FILEMAP_ACTIONS_SHARDS_SHA256"),
     (
+        "tools/scripts/worktree/lean_cache_shards.py",
+        "TRURETURING_FILEMAP_ACTIONS_SHARD_LAYOUT_SHA256",
+    ),
+    (
         MATERIAL,
         "TRURETURING_FILEMAP_ACTIONS_CACHE_MATERIAL_SHA256",
     ),
