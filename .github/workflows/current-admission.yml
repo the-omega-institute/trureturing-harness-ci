@@ -98,13 +98,13 @@ jobs:
           GH_TOKEN: ${{ github.token }}
           PLATFORM: ${{ matrix.platform }}
         run: |
-          gh release download scribe-lean-inputs-v0.1.0-alpha.35.pr.102 -R the-omega-institute/trureturing-harness-scribe \
+          gh release download scribe-lean-inputs-v0.1.0-alpha.36.pr.164 -R the-omega-institute/trureturing-harness-scribe \
             --pattern trureturing-scribe.tar.gz --dir "$RUNNER_TEMP"
           python3 -I -B - "$RUNNER_TEMP" "$PLATFORM" <<'PYTHON'
           import hashlib, pathlib, sys, tarfile
           tmp, platform = pathlib.Path(sys.argv[1]), sys.argv[2]
           archive = tmp / "trureturing-scribe.tar.gz"
-          assert hashlib.sha256(archive.read_bytes()).hexdigest() == "59a6294f3385666369499813241d4102cac3a228804da717dabdea544e0b28bf"
+          assert hashlib.sha256(archive.read_bytes()).hexdigest() == "513516bc989e045c4808d81aa7c77bf10ecaaa43697445fee3ee802e22937b94"
           with tarfile.open(archive) as package:
               member = package.getmember("trureturing-scribe/libexec/tools-release-members-" + platform)
               assert member.isfile() and member.mode & 0o111
@@ -204,6 +204,9 @@ jobs:
           "$RUNNER_TEMP/installed/managed/tools-release-members" c329d93098e252c95cc2014c9c08b43ad32c74737283a3c8dbd84c01c08a4065 empty > "$RUNNER_TEMP/members-164"
           test "$(wc -l < "$RUNNER_TEMP/members-164" | tr -d ' ')" = 1430
           python3 -c 'import hashlib,sys; assert hashlib.sha256(open(sys.argv[1],"rb").read()).hexdigest() == sys.argv[2]' "$RUNNER_TEMP/members-164" ba8d0b62f3a368a71d6dc04b0202b150c98e2df1c9adf7714bb3681506949e65
+          "$RUNNER_TEMP/installed/managed/tools-release-members" 42a9ac3efe865630feee89869a55fd5441621462fc9451ad08f0bfc0d1192bee empty > "$RUNNER_TEMP/members-rebound-164"
+          test "$(wc -l < "$RUNNER_TEMP/members-rebound-164" | tr -d ' ')" = 1430
+          python3 -c 'import hashlib,sys; assert hashlib.sha256(open(sys.argv[1],"rb").read()).hexdigest() == sys.argv[2]' "$RUNNER_TEMP/members-rebound-164" ba8d0b62f3a368a71d6dc04b0202b150c98e2df1c9adf7714bb3681506949e65
       - name: Compare the installed protected delta inputs with the ordinary historical archive
         env:
           GH_TOKEN: ${{ github.token }}
@@ -236,6 +239,11 @@ jobs:
           python3 -I -B ci-detect/tests/protected_delta_archive.py "$RUNNER_TEMP/installed/trureturing-admission" "$RUNNER_TEMP/paired-tools-230/trureturing-tools.tar.gz" da5362a2b40e32bc0ae498a0d399ee49e3849474f9c988e880f0b5b54036917c --members 1443 --projects 54
           gh release download v0.1.1-pr.215.345.g84c2f44e1e4c -R the-omega-institute/trureturing-tools --pattern trureturing-tools.tar.gz --dir "$RUNNER_TEMP/paired-tools-215"
           python3 -I -B ci-detect/tests/protected_delta_archive.py "$RUNNER_TEMP/installed/trureturing-admission" "$RUNNER_TEMP/paired-tools-215/trureturing-tools.tar.gz" 9f875e4dc5273a854675d540369971c5d0e575d84ce2e38a73e1766e3b021cf0 --members 1442 --projects 54
+      - name: Replay the published Admission against the paired material-selector archive
+        env:
+          GH_TOKEN: ${{ github.token }}
+          PLATFORM: ${{ matrix.platform }}
+        run: python3 -I -B ci-detect/tests/released_archive.py "$PLATFORM" --inputs paired-tools-materials.json
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9
         with:
           name: trureturing-admission-${{ matrix.platform }}
