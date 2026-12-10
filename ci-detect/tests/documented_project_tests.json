@@ -391,6 +391,11 @@
       "sha256": "b68baab19acbf421ec6bebab20b40fccd157f4c128916f684a93c81bb8ecfdd2",
       "selected": "ffab3fc8-c00f-df72-953e-dcc68031a305",
       "inventory_sha256": "2379fb67406b5363688b835435ea00461ec21b2a4a3d667deeac886eb56f1529"
+    },
+    "workflow-script-project": {
+      "original_run": "https://github.com/the-omega-institute/trureturing/actions/runs/48644746687",
+      "sha256": "5a05deab48abb662f2cba74fa4860ab9d6c168f5543dc655bd2ad9cde023d79d",
+      "selected": "87ce106b-45fb-e1ff-c8ab-de82b53a6129"
     }
   }
 }

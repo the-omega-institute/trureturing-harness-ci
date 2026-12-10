@@ -85,6 +85,8 @@ The ResourceObservation suite exercises the resource sampling library in the ins
 
 The ArchitectureTests suite checks the invoking checkout's Git index, working sources, project registry and solution. The installed and prepared selectors both inspect that checkout. After aggregate withdrawal, the source revision in `Meta/admission-selftest/source.json` selects the project and analysis files supplied by Admission. Tracked changes and deletions take precedence over issued sources.
 
+The WorkflowScript project reads the invoking Makefile and workflows. After withdrawal of the Tools archive, Admission supplies its registered script inputs in a temporary checkout and respects live files and tracked deletions. The full historical project has 169 cases, including 23 failing cases on the original hosts.
+
 The RepositoryConfiguration suite reads the invoking checkout’s FILEMAP and domain policy to verify the canonical policy snapshot and the Chronicle and Papers routes.
 
 Run the RepositoryFileMap suite from the consumer repository root to check its registered files, Reg paths and CI manifests.

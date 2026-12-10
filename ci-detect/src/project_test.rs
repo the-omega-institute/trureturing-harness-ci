@@ -56,6 +56,50 @@ fn has_installed_tools(consumer: &Path) -> bool {
     consumer.join("Meta/tools-release.json").is_file() && consumer.join("tools/Makefile").is_file()
 }
 
+fn workflow_script_fixture(consumer: &Path, install: &Path) -> Result<tempfile::TempDir> {
+    use std::collections::BTreeSet;
+    use std::os::unix::fs::symlink;
+
+    let workspace = tempfile::tempdir()?;
+    let root = workspace.path();
+    for entry in fs::read_dir(consumer)? {
+        let entry = entry?;
+        if entry.file_name() != "tools" && entry.file_name() != "build" {
+            symlink(entry.path(), root.join(entry.file_name()))?;
+        }
+    }
+    let mut live = BTreeSet::new();
+    if consumer.join(".git").try_exists()? {
+        live = crate::selftest_governance::tracked_tools(consumer)?;
+        live.extend(crate::selftest_governance::untracked_tools(consumer)?);
+    }
+    let registered: BTreeSet<_> = include_str!("../workflow-project-inputs.txt")
+        .lines()
+        .collect();
+    let names: BTreeSet<_> = registered
+        .iter()
+        .copied()
+        .chain(live.iter().map(String::as_str))
+        .collect();
+    for name in names {
+        let candidate = consumer.join(name);
+        let source = if candidate.try_exists()? {
+            candidate
+        } else if live.contains(name) {
+            continue;
+        } else {
+            install.join("project-tests/workflow").join(name)
+        };
+        if !source.is_file() {
+            return Err(format!("invalid workflow test input: {}", source.display()).into());
+        }
+        let target = root.join(name);
+        fs::create_dir_all(target.parent().unwrap())?;
+        fs::copy(source, target)?;
+    }
+    Ok(workspace)
+}
+
 fn lean_cache_script_fixture(consumer: &Path, install: &Path) -> Result<tempfile::TempDir> {
     use std::os::unix::fs::symlink;
 
@@ -326,6 +370,19 @@ pub fn run(options: &[OsString]) -> Result<i32> {
     }
     if filename == crate::policy::NATIVE_CACHE_DLL {
         command.env("TRURETURING_NATIVE_CACHE_TEST_CHECKOUT", &consumer);
+    }
+    let workflow_inputs;
+    if filename == crate::policy::WORKFLOW_SCRIPT_DLL {
+        let checkout = if has_installed_tools(&consumer) {
+            consumer.as_path()
+        } else {
+            workflow_inputs = workflow_script_fixture(&consumer, install)?;
+            workflow_inputs.path()
+        };
+        command.env(
+            "TRURETURING_WORKFLOW_SCRIPT_TEST_CHECKOUT",
+            checkout.canonicalize()?,
+        );
     }
     let architecture_sources;
     if filename == crate::policy::ARCHITECTURE_DLL {
@@ -674,6 +731,10 @@ mod tests {
             (
                 crate::policy::ARCHITECTURE_PROJECT,
                 crate::policy::ARCHITECTURE_DLL,
+            ),
+            (
+                crate::policy::WORKFLOW_SCRIPT_PROJECT,
+                crate::policy::WORKFLOW_SCRIPT_DLL,
             ),
             (crate::policy::TRUTH_PROJECT, crate::policy::TRUTH_DLL),
             (

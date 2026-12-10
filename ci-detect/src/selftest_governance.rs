@@ -282,6 +282,46 @@ fn selected_inventory(
     Ok((directory, inventory))
 }
 
+fn tool_paths(host: &Path, args: &[&str]) -> Result<BTreeSet<String>> {
+    git(host, args)?
+        .split(|byte| *byte == 0)
+        .filter(|record| !record.is_empty())
+        .map(|record| Ok(std::str::from_utf8(record)?.to_owned()))
+        .collect()
+}
+
+pub(crate) fn tracked_tools(host: &Path) -> Result<BTreeSet<String>> {
+    let mut tracked = tool_paths(host, &["ls-files", "--cached", "-z", "--", "tools"])?;
+    tracked.extend(tool_paths(
+        host,
+        &[
+            "diff",
+            "--cached",
+            "--no-renames",
+            "--diff-filter=D",
+            "--name-only",
+            "-z",
+            "--",
+            "tools",
+        ],
+    )?);
+    Ok(tracked)
+}
+
+pub(crate) fn untracked_tools(host: &Path) -> Result<BTreeSet<String>> {
+    tool_paths(
+        host,
+        &[
+            "ls-files",
+            "--others",
+            "--exclude-standard",
+            "-z",
+            "--",
+            "tools",
+        ],
+    )
+}
+
 /// Map the registered test inputs to files while keeping the invoking checkout authoritative.
 pub(crate) fn architecture_sources(
     host: &Path,
@@ -306,32 +346,8 @@ pub(crate) fn architecture_sources(
     let installed =
         host.join("tools/Makefile").is_file() && has_matching_installation(host, &source)?;
     // A staged deletion disappears from ls-files. Preserve that decision as well as live overrides.
-    let paths = |args: &[&str]| -> Result<BTreeSet<String>> {
-        git(host, args)?
-            .split(|byte| *byte == 0)
-            .filter(|record| !record.is_empty())
-            .map(|record| Ok(std::str::from_utf8(record)?.to_owned()))
-            .collect()
-    };
-    let mut tracked = paths(&["ls-files", "--cached", "-z", "--", "tools"])?;
-    tracked.extend(paths(&[
-        "diff",
-        "--cached",
-        "--no-renames",
-        "--diff-filter=D",
-        "--name-only",
-        "-z",
-        "--",
-        "tools",
-    ])?);
-    let untracked = paths(&[
-        "ls-files",
-        "--others",
-        "--exclude-standard",
-        "-z",
-        "--",
-        "tools",
-    ])?;
+    let tracked = tracked_tools(host)?;
+    let untracked = untracked_tools(host)?;
     let mut sources = BTreeMap::new();
     for (logical, checksum) in catalog {
         if !logical.starts_with("tools/")
