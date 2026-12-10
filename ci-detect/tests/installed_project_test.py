@@ -19,6 +19,7 @@ ENGINEERING = "StrataLint.Engineering.Tests"
 CONFIGURATION = "StrataLint.Configuration.Tests"
 RUNTIME = "StrataLint.Runtime.Tests"
 FILEMAP = "StrataLint.FileMap.Tests"
+REPOSITORY_FILEMAP = "StrataLint.RepositoryFileMap.Tests"
 FILEMAP_FILTER = "FullyQualifiedName~ExactProtectedResidenceCountIsAccepted"
 RUNTIME_FILTER = "FullyQualifiedName~SuccessfulProcessOutputIsReturnedWithoutReplacement"
 CONFIGURATION_FILTER = "FullyQualifiedName~RouteSkeletonEmitsEditMe"
@@ -55,6 +56,38 @@ def trx_rows(trx, assemblies):
         definitions[entry.attrib["id"]] = assembly.name
     return sorted([definitions[row.attrib["testId"]], row.attrib["testName"], row.attrib["outcome"]]
                   for row in doc.findall(".//{*}UnitTestResult"))
+
+
+def verify_repository_filemap(driver, prepared, historical_host, work, expected):
+    assembly = REPOSITORY_FILEMAP + ".dll"
+    project_path = project(REPOSITORY_FILEMAP)
+    passing = REPOSITORY_FILEMAP + ".FileMapPolicyTests.CommittedDataFixturesRespectTheProgramResidenceBoundary"
+    results = work / "repository-filemap"
+    results.mkdir()
+
+    def run(label, args, assembly_dir):
+        output = results / label
+        trial = subprocess.run([driver, "project-test", *args], cwd=historical_host, capture_output=True, text=True,
+                               env=os.environ | {"TEST_RESULTS_DIRECTORY": str(output),
+                                                 "TRURETURING_FILEMAP_TEST_CHECKOUT": str(work/"wrong-root")})
+        trx, = output.glob("invocation.*/*.trx")
+        return trial, trx, trx_rows(trx, assembly_dir)
+
+    installed = driver.parent / "project-tests/assemblies"
+    for label, args, source in (("installed", [project_path], installed),
+                                ("producer", ["--built-assembly", prepared/assembly], prepared)):
+        trial, trx, rows = run(label, args, source)
+        assert trial.returncode == 1 and not evidence_lines(trial), (trial.stdout, trial.stderr)
+        digest = hashlib.sha256(json.dumps(rows, separators=(",", ":")).encode()).hexdigest()
+        assert (len(rows), digest) == (expected["rows"], expected["rows_sha256"]), rows
+        failure, = [r for r in ET.parse(trx).findall(".//{*}UnitTestResult") if r.attrib["outcome"]=="Failed"]
+        message = failure.findtext(".//{*}Message")
+        assert failure.attrib["testName"] == expected["failure"] and hashlib.sha256(message.encode()).hexdigest() == expected["message_sha256"]
+    trial, _, rows = run("filtered", [project_path, "--filter", "FullyQualifiedName="+passing], installed)
+    assert trial.returncode == 0 and rows == [[assembly, passing, "Passed"]], (trial.stdout, trial.stderr)
+    trial, _, rows = run("empty", [project_path, "--filter", NO_MATCH], installed)
+    assert trial.returncode == 2 and rows == [] and evidence_lines(trial)==["TEST_EVIDENCE_FAILED dotnet test executed zero tests"]
+    print("Installed RepositoryFileMap matched 50 historical outcomes and the original FILEMAP diagnostic", flush=True)
 
 
 def qualify(archive, url, work, prepared, managed, historical_host):
@@ -106,6 +139,7 @@ def qualify(archive, url, work, prepared, managed, historical_host):
     assert driver.is_relative_to(Path(env["MISE_DATA_DIR"]).resolve()), driver
     assemblies = driver.parent / "project-tests/assemblies"
     verifier = driver.parent / "managed/StrataLint.TestEvidence.dll"
+    verify_repository_filemap(driver, prepared, historical_host, work, cases[REPOSITORY_FILEMAP])
 
     # Bad host sources and a host-local assembly must have no effect.
     for owner in (EVIDENCE, ENGINEERING, CONFIGURATION, RUNTIME, FILEMAP):

@@ -97,6 +97,14 @@
       "evidence": [
         "TEST_ASSEMBLY_EVIDENCE_ACCEPTED assembly=StrataLint.FileMap.Tests evidence=trx executed=1"
       ]
+    },
+    "StrataLint.RepositoryFileMap.Tests": {
+      "original_run": "https://github.com/the-omega-institute/trureturing/actions/runs/48528446336",
+      "make_exit": 2,
+      "rows": 50,
+      "rows_sha256": "571e8378128f930c88e6fa4309a076269f5097c7897c85511e2fafbf847b20a4",
+      "failure": "StrataLint.RepositoryFileMap.Tests.FileMapPolicyTests.EmptyRegPackagePassesRepositoryFileMapConformance",
+      "message_sha256": "2b425f8032e29f0db5d8bd314e825ae789114c9e87a4cc48ce83a31071363be7"
     }
   }
 }
