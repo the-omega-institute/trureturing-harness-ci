@@ -218,6 +218,16 @@ pub fn run(options: &[OsString]) -> Result<i32> {
     if filename == crate::policy::NATIVE_CACHE_DLL {
         command.env("TRURETURING_NATIVE_CACHE_TEST_CHECKOUT", &consumer);
     }
+    if filename == crate::policy::PLAYBOOK_SCRIPT_DLL {
+        command.env("TRURETURING_PLAYBOOK_TEST_CHECKOUT", &consumer);
+        if has_installed_tools(&consumer) {
+            command.env_remove("TRURETURING_PLAYBOOK_TEST_DEPOSIT");
+        } else {
+            let deposit = install.join("project-tests/playbook/trureturing-lean-deposit");
+            installed_file(&deposit)?;
+            command.env("TRURETURING_PLAYBOOK_TEST_DEPOSIT", deposit);
+        }
+    }
     let cache_workspace;
     if matches!(
         filename,

@@ -584,6 +584,53 @@ def verify_cache_release(driver, prepared, historical_host, work, cases):
     print("Installed Cache.Release reproduced the 135 transport cases and detected the damaged consumer Makefile", flush=True)
 
 
+def verify_playbook_script(driver, prepared, historical_host, work, cases):
+    owner = "StrataLint.PlaybookScript.Tests"
+    assembly = owner + ".dll"
+    logical = project(owner)
+    installed = driver.parent / "project-tests/assemblies"
+    checkout = work / "playbook consumer"
+    for name in ("Makefile", "Meta/lean-deposit/mise.toml", ".config/mise/conf.d/reg-interface.toml"):
+        path = checkout / name
+        path.parent.mkdir(parents=True, exist_ok=True)
+        shutil.copyfile(historical_host / name, path)
+
+    def run(label, args, binaries, consumer=checkout):
+        folder = work / ("playbook-" + label)
+        result = subprocess.run([driver, "project-test", *args], cwd=consumer, capture_output=True, text=True,
+                                env=os.environ | {"TEST_RESULTS_DIRECTORY": str(folder),
+                                                  "MISE_TRUSTED_CONFIG_PATHS": str(consumer)}, timeout=300)
+        trx, = folder.glob("invocation.*/*.trx")
+        return result, trx_rows(trx, binaries)
+
+    def compare(label, args, binaries, key, consumer=checkout):
+        result, rows = run(label, args, binaries, consumer)
+        expected = cases[key]
+        digest = hashlib.sha256(json.dumps(rows, separators=(",", ":")).encode()).hexdigest()
+        # Make reports 2 when its historical vstest subprocess reports a failed test.
+        status = 1 if key == owner + "-history" and expected["exit"] == 2 else expected["exit"]
+        assert (result.returncode, len(rows), digest) == (status, expected["rows"], expected["rows_sha256"]), (label, result.stderr, rows)
+        assert evidence_lines(result) == expected["evidence"], (label, evidence_lines(result))
+
+    compare("archive", [logical], installed, owner + "-history", historical_host)
+    compare("installed", [logical], installed, owner)
+    compare("prepared", ["--built-assembly", prepared / assembly], prepared, owner)
+    compare("filtered", [logical, "--filter", "FullyQualifiedName~ExplicitCliEntryRejectsMissingApphostBeforeWorkflow"],
+            installed, "playbook-filtered")
+    compare("empty", [logical, "--filter", NO_MATCH], installed, "no-match")
+    deposit = driver.parent / "project-tests/playbook/trureturing-lean-deposit"
+    original = deposit.read_bytes()
+    method = owner + ".DepositCoverWorkflowScriptTests.DepositForUnregisteredModuleWritesItsState"
+    try:
+        deposit.write_bytes(b"#!/bin/sh\nexit 81\n")
+        result, rows = run("damaged", [logical, "--filter", "FullyQualifiedName=" + method], installed)
+        assert result.returncode == 1 and rows == [[assembly, method, "Failed"]], (result, rows)
+    finally:
+        deposit.write_bytes(original)
+    compare("restored", [logical], installed, owner)
+    print("Installed PlaybookScript reproduced the historical cases and passed 32 with the issued deposit command", flush=True)
+
+
 def qualify(archive, url, work, prepared, managed, historical_host):
     historical = Path(__file__).with_name("documented_project_tests.json")
     cases = json.loads(historical.read_bytes())["cases"]
@@ -645,6 +692,7 @@ def qualify(archive, url, work, prepared, managed, historical_host):
     verify_cache_project(driver, prepared, historical_host, work, cases)
     verify_native_cache(driver, prepared, historical_host, work, cases)
     verify_cache_release(driver, prepared, historical_host, work, cases)
+    verify_playbook_script(driver, prepared, historical_host, work, cases)
 
     # Bad host sources and a host-local assembly must have no effect.
     for owner in (EVIDENCE, ENGINEERING, CONFIGURATION, RUNTIME, FILEMAP, REPOSITORY_CONFIGURATION, RULES, ENGINE):

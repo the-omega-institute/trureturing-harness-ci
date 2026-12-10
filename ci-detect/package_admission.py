@@ -18,6 +18,7 @@ PROJECT_TEST_OWNERS = (
     "StrataLint.RepositoryContract.Tests", "StrataLint.ResourceObservation.Tests", "StrataLint.RepositoryTopology.Tests",
     "StrataLint.ReportSupervisor.Tests", "StrataLint.HeaderScript.Tests", "StrataLint.InstructionContract.Tests",
     "StrataLint.Cache.Tests", "StrataLint.Cache.Native.Tests", "StrataLint.Cache.Release.Tests",
+    "StrataLint.PlaybookScript.Tests",
 )
 
 
@@ -92,6 +93,17 @@ def package(command, managed, source, runtime, output, check_fast, project_tests
                  "StrataLint.TestEvidence.dll", "StrataLint.TestEvidence.runtimeconfig.json"):
         if "managed/" + name not in files:
             raise ValueError(f"missing published admission dependency: {name}")
+    # Standalone release assets support the direct command exercised by the Playbook fixture.
+    playbook_deposits = {
+        "linux-x64": ("linux-x86_64", "b034d3c2633351b5d05c13b98f718e116ac661b9bde545185451365ca24f708f"),
+        "linux-arm64": ("linux-aarch64", "cd87c383e0298a1e386146f1aa74ae31e04295b00841890dbdebeb233817a834"),
+        "osx-arm64": ("macos-aarch64", "df41994dd4f5a2c2a63a3d83b3b904764592811a95c0df49a83acc10bc1d6644"),
+    }
+    platform, digest = playbook_deposits[runtime]
+    deposit = cache_assets / ("trureturing-lean-deposit-" + platform)
+    if hashlib.sha256(deposit.read_bytes()).hexdigest() != digest:
+        raise ValueError("wrong issued deposit command for the PlaybookScript tests")
+    files["project-tests/playbook/trureturing-lean-deposit"] = deposit
     for logical in ("tools/StrataLint.Engine/RepositoryIo/RegisteredCheckMaterials.cs",
                     "tools/Trureturing.Truth/YamlSubsetParser.cs"):
         files["sources/" + logical] = source / logical
@@ -162,7 +174,8 @@ def package(command, managed, source, runtime, output, check_fast, project_tests
             for name, path in files.items():
                 member = tarfile.TarInfo(name)
                 member.size = path.stat().st_size
-                member.mode = 0o755 if name in ("trureturing-admission", "managed/tools-release-members") else 0o644
+                member.mode = 0o755 if name in ("trureturing-admission", "managed/tools-release-members",
+                                               "project-tests/playbook/trureturing-lean-deposit") else 0o644
                 with path.open("rb") as contents:
                     archive.addfile(member, contents)
             for name, data in chain([("check-fast/filter", selection.encode())],

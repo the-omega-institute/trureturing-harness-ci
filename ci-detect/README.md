@@ -47,9 +47,12 @@ Verus checks the option mask transition and the required changed-paths option. T
 - `tools/tests/StrataLint.Cache.Tests/StrataLint.Cache.Tests.csproj`
 - `tools/tests/StrataLint.Cache.Native.Tests/StrataLint.Cache.Native.Tests.csproj`
 - `tools/tests/StrataLint.Cache.Release.Tests/StrataLint.Cache.Release.Tests.csproj`
+- `tools/tests/StrataLint.PlaybookScript.Tests/StrataLint.PlaybookScript.Tests.csproj`
 - `tools/tests/StrataLint.ResourceObservation.Tests/StrataLint.ResourceObservation.Tests.csproj`
 - `tools/tests/StrataLint.RepositoryTopology.Tests/StrataLint.RepositoryTopology.Tests.csproj`
 - `tools/tests/StrataLint.ReportSupervisor.Tests/StrataLint.ReportSupervisor.Tests.csproj`
+
+The PlaybookScript project exercises the published deposit command in a temporary Git repository using the caller's Makefile, deposit profile and Reg interface. An installed historical Tools checkout supplies its original workflow script.
 
 The Cache release tests discover and run transport cases with the issued cache publication contract. The clean checkout supplies its Makefile, cache registration and Reg installation profile.
 
