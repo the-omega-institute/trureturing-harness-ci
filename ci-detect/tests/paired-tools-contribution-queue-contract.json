@@ -1,0 +1,28 @@
+{
+  "admission": {
+    "source": "d8802f38e4ebbf9ba68212c8bec0180bda36de6e",
+    "tag": "current-admission-v0.1.0-alpha.34.pr.306",
+    "assets": {
+      "trureturing-admission-linux-aarch64.tar.gz": "18c01f05ae261d086ecd4d2547856e899c0890e69541e022f03cc1035d384f5a",
+      "trureturing-admission-linux-x86_64.tar.gz": "03d6ebba3cef4b950a365ad0df928ec7390360d99e7ce2d6ba1530a1067c8dd0",
+      "trureturing-admission-macos-aarch64.tar.gz": "bea7dab88a9205c1aa4718f72ee5054139c6735b16cf26448618a8f2a67183c3"
+    }
+  },
+  "tools": {
+    "230": {
+      "tag": "v0.1.1-pr.230.344.g746acc18e9f9",
+      "source": "746acc18e9f94e6184c7ed6b7208d8efcd8a35df",
+      "sha256": "da5362a2b40e32bc0ae498a0d399ee49e3849474f9c988e880f0b5b54036917c",
+      "members": 1443,
+      "projects": 54
+    },
+    "281": {
+      "tag": "v0.1.1-pr.281.379.gfa517d2e120e",
+      "source": "fa517d2e120e79d5cad3fca6a9ad7fa4930e6a1b",
+      "sha256": "73200122b00384f2a39070982dbafbe952e03d3c9252f9ed8750f42e998d738e",
+      "members": 1428,
+      "projects": 53,
+      "project_catalog": "230"
+    }
+  }
+}
