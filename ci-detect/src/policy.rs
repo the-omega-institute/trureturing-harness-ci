@@ -53,6 +53,9 @@ pub const RULES_DLL: &'static str = "StrataLint.Rules.Tests.dll";
 pub const REPOSITORY_CONTRACT_PROJECT: &'static str =
     "tools/tests/StrataLint.RepositoryContract.Tests/StrataLint.RepositoryContract.Tests.csproj";
 pub const REPOSITORY_CONTRACT_DLL: &'static str = "StrataLint.RepositoryContract.Tests.dll";
+pub const RESOURCE_OBSERVATION_PROJECT: &'static str =
+    "tools/tests/StrataLint.ResourceObservation.Tests/StrataLint.ResourceObservation.Tests.csproj";
+pub const RESOURCE_OBSERVATION_DLL: &'static str = "StrataLint.ResourceObservation.Tests.dll";
 pub const ENGINE_PROJECT: &'static str =
     "tools/tests/StrataLint.Engine.Tests/StrataLint.Engine.Tests.csproj";
 pub const ENGINE_DLL: &'static str = "StrataLint.Engine.Tests.dll";
@@ -92,6 +95,8 @@ pub fn project_test_assembly(project: &[u8], count: usize, option: &[u8], has_fi
                 Some(RULES_DLL)
             } else if project@ == REPOSITORY_CONTRACT_PROJECT.spec_bytes() {
                 Some(REPOSITORY_CONTRACT_DLL)
+            } else if project@ == RESOURCE_OBSERVATION_PROJECT.spec_bytes() {
+                Some(RESOURCE_OBSERVATION_DLL)
             } else if project@ == ENGINE_PROJECT.spec_bytes() {
                 Some(ENGINE_DLL)
             } else if project@ == REPOSITORY_CONFIGURATION_PROJECT.spec_bytes() {
@@ -122,6 +127,8 @@ pub fn project_test_assembly(project: &[u8], count: usize, option: &[u8], has_fi
         Some(RULES_DLL)
     } else if selftest_bytes_equal(project, REPOSITORY_CONTRACT_PROJECT.as_bytes()) {
         Some(REPOSITORY_CONTRACT_DLL)
+    } else if selftest_bytes_equal(project, RESOURCE_OBSERVATION_PROJECT.as_bytes()) {
+        Some(RESOURCE_OBSERVATION_DLL)
     } else if selftest_bytes_equal(project, ENGINE_PROJECT.as_bytes()) {
         Some(ENGINE_DLL)
     } else if selftest_bytes_equal(project, REPOSITORY_CONFIGURATION_PROJECT.as_bytes()) {
@@ -149,6 +156,8 @@ pub fn prepared_project_path(filename: &[u8]) -> (project: Option<&'static str>)
         Some(RULES_PROJECT)
     } else if filename@ == REPOSITORY_CONTRACT_DLL.spec_bytes() {
         Some(REPOSITORY_CONTRACT_PROJECT)
+    } else if filename@ == RESOURCE_OBSERVATION_DLL.spec_bytes() {
+        Some(RESOURCE_OBSERVATION_PROJECT)
     } else if filename@ == ENGINE_DLL.spec_bytes() {
         Some(ENGINE_PROJECT)
     } else if filename@ == REPOSITORY_CONFIGURATION_DLL.spec_bytes() {
@@ -173,6 +182,8 @@ pub fn prepared_project_path(filename: &[u8]) -> (project: Option<&'static str>)
         Some(RULES_PROJECT)
     } else if selftest_bytes_equal(filename, REPOSITORY_CONTRACT_DLL.as_bytes()) {
         Some(REPOSITORY_CONTRACT_PROJECT)
+    } else if selftest_bytes_equal(filename, RESOURCE_OBSERVATION_DLL.as_bytes()) {
+        Some(RESOURCE_OBSERVATION_PROJECT)
     } else if selftest_bytes_equal(filename, ENGINE_DLL.as_bytes()) {
         Some(ENGINE_PROJECT)
     } else if selftest_bytes_equal(filename, REPOSITORY_CONFIGURATION_DLL.as_bytes()) {

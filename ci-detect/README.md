@@ -42,6 +42,9 @@ Verus checks the option mask transition and the required changed-paths option. T
 - `tools/tests/StrataLint.Rules.Tests/StrataLint.Rules.Tests.csproj`
 - `tools/tests/StrataLint.Engine.Tests/StrataLint.Engine.Tests.csproj`
 - `tools/tests/StrataLint.RepositoryContract.Tests/StrataLint.RepositoryContract.Tests.csproj`
+- `tools/tests/StrataLint.ResourceObservation.Tests/StrataLint.ResourceObservation.Tests.csproj`
+
+The ResourceObservation suite exercises the resource sampling library in the installed Tools archive. On a host without that installation, it loads the library from the report runtime selected by `Meta/scoped-report-workspace/mise.toml`.
 
 The RepositoryConfiguration suite reads the invoking checkout’s FILEMAP and domain policy to verify the canonical policy snapshot and the Chronicle and Papers routes.
 

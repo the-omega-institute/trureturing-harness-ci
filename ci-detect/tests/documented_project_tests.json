@@ -177,6 +177,22 @@
       "evidence": [
         "TEST_ASSEMBLY_EVIDENCE_ACCEPTED assembly=StrataLint.RepositoryContract.Tests evidence=trx executed=1"
       ]
+    },
+    "StrataLint.ResourceObservation.Tests": {
+      "exit": 0,
+      "rows": 21,
+      "rows_sha256": "1da8b5b98059eef467657085c26d19949da95bc2d91629f73ea1f0efda4f6b0b",
+      "evidence": [
+        "TEST_ASSEMBLY_EVIDENCE_ACCEPTED assembly=StrataLint.ResourceObservation.Tests evidence=trx executed=17"
+      ]
+    },
+    "resource-observation-filtered": {
+      "exit": 0,
+      "rows": 1,
+      "rows_sha256": "5797b21e89436dd85358a1573b7a1906e27d14a26d6c666a025193baf53f1099",
+      "evidence": [
+        "TEST_ASSEMBLY_EVIDENCE_ACCEPTED assembly=StrataLint.ResourceObservation.Tests evidence=trx executed=1"
+      ]
     }
   }
 }

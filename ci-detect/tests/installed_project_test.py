@@ -20,6 +20,7 @@ CONFIGURATION = "StrataLint.Configuration.Tests"
 ENGINE = "StrataLint.Engine.Tests"
 ENGINE_FILTER = "FullyQualifiedName~CapacityExcludesOnlyCanonicalProblemPoolPaths"
 REPOSITORY_CONTRACT = "StrataLint.RepositoryContract.Tests"
+RESOURCE_OBSERVATION = "StrataLint.ResourceObservation.Tests"
 RULES = "StrataLint.Rules.Tests"
 RULES_FILTER = "FullyQualifiedName~Sl017AddedModuleWithUnreachableAnchorIsReported"
 RUNTIME = "StrataLint.Runtime.Tests"
@@ -144,6 +145,55 @@ def verify_repository_contract(driver, prepared, historical_host, work, cases):
     print("Installed RepositoryContract matched four historical cases and detected the missing consumer emit profile", flush=True)
 
 
+def verify_resource_observation(driver, prepared, historical_host, work, cases):
+    host = work / "resource observation consumer"
+    library = Path("tools/scripts/lib/resource-observation-lib.sh")
+    profile = Path("Meta/scoped-report-workspace/mise.toml")
+    for path in (library, profile, Path("global.json"), Path("tools/Makefile"), Path("Meta/tools-release.json")):
+        destination = host / path
+        destination.parent.mkdir(parents=True, exist_ok=True)
+        shutil.copyfile(historical_host / path, destination)
+    assembly = RESOURCE_OBSERVATION + ".dll"
+    logical = project(RESOURCE_OBSERVATION)
+    installed = driver.parent / "project-tests/assemblies"
+    method = RESOURCE_OBSERVATION + ".ResourceObservationLibraryTests.UnreadableSourcesEmitUnavailableForEveryField"
+    filtered = [logical, "--filter", "FullyQualifiedName=" + method]
+    env = os.environ | {"MISE_TRUSTED_CONFIG_PATHS": str(host), "MISE_YES": "1",
+                        "TRURETURING_RESOURCE_OBSERVATION_LIBRARY": str(work / "unselected")}
+
+    def execute(label, args, assemblies):
+        output = work / ("resource-" + label)
+        result = subprocess.run([driver, "project-test", *args], cwd=host, text=True, capture_output=True,
+                                env=env | {"TEST_RESULTS_DIRECTORY": str(output)})
+        trx, = output.glob("invocation.*/*.trx")
+        return result, trx_rows(trx, assemblies)
+
+    def compare(label, args, assemblies, expected):
+        result, rows = execute(label, args, assemblies)
+        digest = hashlib.sha256(json.dumps(rows, separators=(",", ":")).encode()).hexdigest()
+        assert result.returncode == expected["exit"], (result.stdout, result.stderr)
+        assert (len(rows), digest) == (expected["rows"], expected["rows_sha256"]), rows
+        assert evidence_lines(result) == expected["evidence"], result
+
+    compare("historical", [logical], installed, cases[RESOURCE_OBSERVATION])
+    (host / library).unlink()
+    result, rows = execute("missing-library", filtered, installed)
+    assert result.returncode == 1 and rows == [[assembly, method, "Failed"]], result
+    (host / "tools/Makefile").unlink()
+    compare("before-install", [logical], installed, cases[RESOURCE_OBSERVATION])
+    (host / "Meta/tools-release.json").unlink()
+    compare("installed", [logical], installed, cases[RESOURCE_OBSERVATION])
+    compare("prepared", ["--built-assembly", prepared / assembly], prepared, cases[RESOURCE_OBSERVATION])
+    compare("filtered", filtered, installed, cases["resource-observation-filtered"])
+    compare("empty", [logical, "--filter", NO_MATCH], installed, cases["no-match"])
+    (host / profile).unlink()
+    result = subprocess.run([driver, "project-test", *filtered], cwd=host, text=True, capture_output=True, env=env)
+    assert result.returncode != 0 and str(profile) in result.stderr, result
+    shutil.copyfile(historical_host / profile, host / profile)
+    compare("restored", [logical], installed, cases[RESOURCE_OBSERVATION])
+    print("Installed ResourceObservation matched the original suite with both library owners", flush=True)
+
+
 def qualify(archive, url, work, prepared, managed, historical_host):
     historical = Path(__file__).with_name("documented_project_tests.json")
     cases = json.loads(historical.read_bytes())["cases"]
@@ -197,6 +247,7 @@ def qualify(archive, url, work, prepared, managed, historical_host):
     verifier = driver.parent / "managed/StrataLint.TestEvidence.dll"
     verify_repository_filemap(driver, prepared, historical_host, work, cases[REPOSITORY_FILEMAP])
     verify_repository_contract(driver, prepared, historical_host, work, cases)
+    verify_resource_observation(driver, prepared, historical_host, work, cases)
 
     # Bad host sources and a host-local assembly must have no effect.
     for owner in (EVIDENCE, ENGINEERING, CONFIGURATION, RUNTIME, FILEMAP, REPOSITORY_CONFIGURATION, RULES, ENGINE):
