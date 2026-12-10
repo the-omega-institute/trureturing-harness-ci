@@ -89,7 +89,7 @@ pub(super) fn verify_runtime_pin(tool: &toml::Table, platform: &str, asset: &str
     Ok(())
 }
 
-fn verify_provider(host: &Path, reference: &Path) -> Result<()> {
+fn verify_provider(host: &Path, reference: &Path) -> Result<Vec<u8>> {
     if !reference.is_absolute() {
         return Err("expected an absolute executable path".into());
     }
@@ -117,31 +117,30 @@ fn verify_provider(host: &Path, reference: &Path) -> Result<()> {
             0o644,
             "5e2ffa3678f3522d1b48ccb42c2b5289f41d11f6c60bec8aceb4d6d224195771",
         ),
-        (
-            SOURCE,
-            0o755,
-            "0d2c772e13ebc3576fde8f9c49531f956d16f0027cd63b6757df58db270c254b",
-        ),
     ] {
         release::verified_package_member(&package, path, Some(mode), digest)?;
     }
-    Ok(())
+    release::verified_package_member(
+        &package,
+        SOURCE,
+        Some(0o755),
+        "0d2c772e13ebc3576fde8f9c49531f956d16f0027cd63b6757df58db270c254b",
+    )
 }
 
-fn observe(host: &Path, aggregate: bool, reference: Option<&OsStr>) -> Result<bool> {
+fn observe(host: &Path, aggregate: bool, reference: Option<&OsStr>) -> Result<Option<Vec<u8>>> {
     let Some(reference) = reference else {
-        return Ok(false);
+        return Ok(None);
     };
     let aggregate = aggregate || entry_exists(&host.join(release::PIN))?;
     let live = !aggregate && entry_exists(&host.join(SOURCE))?;
     if !policy::filemap_package_source_selected(aggregate, live) {
-        return Ok(false);
+        return Ok(None);
     }
-    verify_provider(host, Path::new(reference))?;
-    Ok(true)
+    verify_provider(host, Path::new(reference)).map(Some)
 }
 
-pub(super) fn selected_source(host: &Path, aggregate: bool) -> Result<bool> {
+pub(super) fn selected_source(host: &Path, aggregate: bool) -> Result<Option<Vec<u8>>> {
     observe(host, aggregate, std::env::var_os(PROVIDER).as_deref())
         .map_err(|error| format!("{PROVIDER}: {error}"))
 }
@@ -198,20 +197,20 @@ mod tests {
         let root = host.path();
         let invalid = Some(OsStr::new("relative"));
 
-        assert!(!observe(root, false, None).unwrap());
+        assert!(observe(root, false, None).unwrap().is_none());
         assert!(observe(root, false, invalid).is_err());
-        assert!(!observe(root, true, invalid).unwrap());
+        assert!(observe(root, true, invalid).unwrap().is_none());
 
         let pin = root.join(release::PIN);
         fs::create_dir(pin.parent().unwrap()).unwrap();
         symlink("missing", &pin).unwrap();
-        assert!(!observe(root, false, invalid).unwrap());
+        assert!(observe(root, false, invalid).unwrap().is_none());
         fs::remove_file(pin).unwrap();
 
         let live = root.join(SOURCE);
         fs::create_dir_all(live.parent().unwrap()).unwrap();
         fs::write(&live, b"existing source").unwrap();
-        assert!(!observe(root, false, invalid).unwrap());
+        assert!(observe(root, false, invalid).unwrap().is_none());
         assert_eq!(fs::read(&live).unwrap(), b"existing source");
         fs::remove_file(&live).unwrap();
         assert!(observe(root, false, invalid).is_err());
@@ -231,7 +230,7 @@ mod tests {
         fs::set_permissions(&script, fs::Permissions::from_mode(0o644)).unwrap();
         assert!(verify().unwrap_err().contains("published mode"));
         fs::set_permissions(&script, fs::Permissions::from_mode(0o755)).unwrap();
-        verify().unwrap();
+        assert_eq!(verify().unwrap(), b"observed bytes");
         fs::write(&script, b"changed bytes").unwrap();
         assert!(verify().unwrap_err().contains("SHA-256"));
         fs::rename(&script, root.join("other")).unwrap();

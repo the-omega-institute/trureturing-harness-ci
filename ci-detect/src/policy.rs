@@ -378,6 +378,13 @@ pub fn filemap_deposit_consumer(observed: bool, content_data: bool, frozen_state
         && same_bytes(field.as_bytes(), "consumed_by".as_bytes())
 }
 
+/// An issued executable contributes material only to its registered program and requested scope.
+pub fn filemap_issued_program_in_scope(registered: bool, in_scope: bool) -> (include: bool)
+    ensures include == (registered && in_scope),
+{
+    registered && in_scope
+}
+
 pub fn filemap_package_source_selected(aggregate: bool, live: bool) -> (selected: bool)
     ensures selected == (!aggregate && !live),
 {
