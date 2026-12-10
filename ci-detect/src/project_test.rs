@@ -218,6 +218,12 @@ pub fn run(options: &[OsString]) -> Result<i32> {
     if filename == crate::policy::NATIVE_CACHE_DLL {
         command.env("TRURETURING_NATIVE_CACHE_TEST_CHECKOUT", &consumer);
     }
+    if filename == crate::policy::CLI_INTEGRATION_DLL {
+        command.env("TRURETURING_CLI_TEST_CHECKOUT", &consumer).env(
+            "TRURETURING_CLI_TEST_ANALYZERS",
+            install.join("managed/Scripting"),
+        );
+    }
     if filename == crate::policy::DECLARED_TEMPLATE_DLL {
         command.env("TRURETURING_DECLARED_TEMPLATE_TEST_CHECKOUT", &consumer);
     }

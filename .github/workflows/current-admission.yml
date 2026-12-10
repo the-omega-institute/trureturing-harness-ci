@@ -105,6 +105,10 @@ jobs:
               -p:UseAppHost=false -p:SatelliteResourceLanguages=en "-p:PathMap=$PWD=/trureturing-tools" \
               "-p:OutDir=$RUNNER_TEMP/project-tests/" -nr:false
           done
+          cli_project=tools/tests/StrataLint.CliIntegration.Tests/StrataLint.CliIntegration.Tests.csproj
+          dotnet build "$cli_project" -c Release -p:RestoreLockedMode=true \
+            -p:UseAppHost=true -p:SatelliteResourceLanguages=en "-p:PathMap=$PWD=/trureturing-tools" \
+            "-p:OutDir=$RUNNER_TEMP/project-tests/" -nr:false
       - uses: jdx/mise-action@3277a0f272901982804abc53abd93520db809be4
         with:
           working_directory: ${{ runner.temp }}
