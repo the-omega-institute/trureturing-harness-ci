@@ -5,6 +5,12 @@ use verus_builtin_macros::verus;
 use vstd::prelude::*;
 
 verus! {
+pub fn research_ci_green(required: bool, current: bool) -> (green: bool)
+    ensures green == (required && current),
+{
+    required && current
+}
+
 pub enum CheckOutcome { Success, Timeout, Cancelled, Failure }
 
 pub fn check_outcome(code: u8) -> (outcome: CheckOutcome)
