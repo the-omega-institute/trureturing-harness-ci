@@ -252,6 +252,30 @@ fn execute(
         plan.targets.len(),
         plan.programs.len()
     );
+    // Removing the aggregate selects its registered program closure. On a fresh
+    // hosted Make checkout the shared Mathlib dependencies can come from the
+    // same preparation used by the protected compiler, before Lake builds it.
+    if !plan.programs.is_empty()
+        && paths.contains(&"Meta/tools-release.json")
+        && !Path::new("Meta/tools-release.json").exists()
+        && env::var_os("GITHUB_ACTIONS").as_deref() == Some(OsStr::new("true"))
+        && env::var_os("RUNNER_TEMP").is_some_and(|path| !path.is_empty())
+        && env::var_os("TRURETURING_PROGRAM_WORKSPACE").is_some_and(|path| !path.is_empty())
+    {
+        let preparation = Path::new(".github/actions/lean-compile-layer/prepare-dependencies.sh");
+        if preparation.is_file() {
+            let status = Command::new("bash").arg(preparation).status()?;
+            let code = super::shell_exit(status);
+            // GNU Make reports a failed recipe as 2, including when its child
+            // was signalled. Starting Lake after that would hide termination.
+            if code == 2 || code >= 128 {
+                return Ok(code);
+            }
+            if code != 0 {
+                eprintln!("CI_PR_LEAN dependency preparation exited {code}, continuing with Lake");
+            }
+        }
+    }
     let mut producer = env::var_os("STRATALINT_LEAN_PRODUCER_DLL");
     if (!plan.programs.is_empty() || !plan.targets.is_empty())
         && matches!(
