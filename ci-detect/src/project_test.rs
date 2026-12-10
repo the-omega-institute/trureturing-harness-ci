@@ -215,6 +215,16 @@ pub fn run(options: &[OsString]) -> Result<i32> {
     if filename == crate::policy::REPOSITORY_CONTRACT_DLL {
         command.env("TRURETURING_REPOSITORY_CONTRACT_CHECKOUT", &consumer);
     }
+    if filename == crate::policy::INSTRUCTION_CONTRACT_DLL {
+        let tools = if has_installed_tools(&consumer) {
+            consumer.join("tools")
+        } else {
+            install.join("project-tests/instruction-tools")
+        };
+        command
+            .env("TRURETURING_INSTRUCTION_CHECKOUT", &consumer)
+            .env("TRURETURING_INSTRUCTION_TOOLS", tools);
+    }
     if filename == crate::policy::HEADER_SCRIPT_DLL {
         let package = if consumer.join("Meta/tools-release.json").is_file()
             && consumer.join("tools/Makefile").is_file()

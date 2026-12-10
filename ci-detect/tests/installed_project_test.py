@@ -382,6 +382,69 @@ def verify_header_script(driver, prepared, historical_host, work, cases):
     print("Installed HeaderScript matched the historical project and ran the public checker with its capacity source", flush=True)
 
 
+def verify_instruction_contract(driver, prepared, historical_host, work, cases):
+    owner = "StrataLint.InstructionContract.Tests"
+    logical = project(owner)
+    assembly = owner + ".dll"
+    installed = driver.parent / "project-tests/assemblies"
+    host = work / "instruction consumer"
+    subprocess.run(["git", "init", "--quiet", host], check=True)
+    # Use the declarations actually named in this historical skill to exercise Git index membership.
+    skill = Path("skills/formal-thinking-and-answer/SKILL.md")
+    anchors = [line.split("`")[-2] for line in (historical_host / skill).read_text().splitlines()
+               if line.startswith("- `") and "` - `D5/" in line and line.endswith(".lean`")]
+    assert anchors
+    materials = {skill, Path("CLAUDE.md"), Path("skills/codex-formalize/SKILL.md"), Path("agents/CONTEXT.md"),
+                 Path("docs/CONTRIBUTING.md"), Path("docs/develop/spec/golden-ledger-repo-spec.md"), *map(Path, anchors)}
+    for relative in materials:
+        destination = host / relative
+        destination.parent.mkdir(parents=True, exist_ok=True)
+        shutil.copyfile(historical_host / relative, destination)
+    subprocess.run(["git", "add", "--", *sorted(materials)], cwd=host, check=True)
+
+    def run(label, checkout, args, binaries):
+        folder = work / ("instructions-" + label)
+        env = os.environ | {"TEST_RESULTS_DIRECTORY": str(folder),
+                            "TRURETURING_INSTRUCTION_CHECKOUT": str(work / "unused checkout"),
+                            "TRURETURING_INSTRUCTION_TOOLS": str(work / "unused tools")}
+        result = subprocess.run([driver, "project-test", *args], cwd=checkout, env=env, capture_output=True, text=True)
+        trx, = folder.glob("invocation.*/*.trx")
+        return result, trx_rows(trx, binaries)
+
+    def compare(label, checkout, args, binaries, expected):
+        result, rows = run(label, checkout, args, binaries)
+        digest = hashlib.sha256(json.dumps(rows, separators=(",", ":")).encode()).hexdigest()
+        assert result.returncode == expected["exit"], (result.stdout, result.stderr)
+        assert (len(rows), digest) == (expected["rows"], expected["rows_sha256"]), rows
+        assert evidence_lines(result) == expected["evidence"]
+
+    compare("archive", historical_host, [logical], installed, cases[owner])
+    compare("installed", host, [logical], installed, cases[owner])
+    compare("prepared", host, ["--built-assembly", prepared / assembly], prepared, cases[owner])
+    compare("filtered", host, [logical, "--filter", "FullyQualifiedName~WorktreeDisciplineDoesNotRequireCommittedBlobBeforeDeposit"],
+            installed, cases["instruction-contract-filtered"])
+    compare("empty", host, [logical, "--filter", NO_MATCH], installed, cases["no-match"])
+    method = owner + ".WorktreeRoutingInstructionTests.ReviewSeatsUsePinnedReadsAndAskCallerForAnotherWorktree"
+    review = driver.parent / "project-tests/instruction-tools/scripts/agent/openproblem/templates/blocks/review-readonly-block.md"
+    saved = review.read_bytes()
+    try:
+        review.write_text("Removed the pinned-read contract for this comparison.\n")
+        result, rows = run("changed-review", host, [logical, "--filter", "FullyQualifiedName=" + method], installed)
+        assert result.returncode == 1 and rows == [[assembly, method, "Failed"]]
+        compare("checkout-review", historical_host, [logical], installed, cases[owner])
+    finally:
+        review.write_bytes(saved)
+    anchor = anchors[0]
+    subprocess.run(["git", "rm", "--cached", "--", anchor], cwd=host, check=True)
+    assert (host / anchor).is_file()
+    method = owner + ".CodexFormalAnswerSkillTests.CodexFormalAnswerAnchorsResolveToTrackedTheorems"
+    result, rows = run("untracked-anchor", host, [logical, "--filter", "FullyQualifiedName=" + method], installed)
+    assert result.returncode == 1 and rows == [[assembly, method, "Failed"]]
+    subprocess.run(["git", "add", "--", anchor], cwd=host, check=True)
+    compare("restored", host, [logical], installed, cases[owner])
+    print("Installed InstructionContract matched the historical suite, both Tools owners and the consumer Git index", flush=True)
+
+
 def qualify(archive, url, work, prepared, managed, historical_host):
     historical = Path(__file__).with_name("documented_project_tests.json")
     cases = json.loads(historical.read_bytes())["cases"]
@@ -439,6 +502,7 @@ def qualify(archive, url, work, prepared, managed, historical_host):
     verify_repository_topology(driver, prepared, historical_host, work, cases)
     verify_report_supervisor(driver, prepared, historical_host, work, cases)
     verify_header_script(driver, prepared, historical_host, work, cases)
+    verify_instruction_contract(driver, prepared, historical_host, work, cases)
 
     # Bad host sources and a host-local assembly must have no effect.
     for owner in (EVIDENCE, ENGINEERING, CONFIGURATION, RUNTIME, FILEMAP, REPOSITORY_CONFIGURATION, RULES, ENGINE):

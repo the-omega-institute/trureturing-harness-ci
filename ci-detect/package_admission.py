@@ -16,7 +16,7 @@ PROJECT_TEST_OWNERS = (
     "StrataLint.RepositoryFileMap.Tests",
     "StrataLint.RepositoryConfiguration.Tests", "StrataLint.Rules.Tests", "StrataLint.Engine.Tests",
     "StrataLint.RepositoryContract.Tests", "StrataLint.ResourceObservation.Tests", "StrataLint.RepositoryTopology.Tests",
-    "StrataLint.ReportSupervisor.Tests", "StrataLint.HeaderScript.Tests",
+    "StrataLint.ReportSupervisor.Tests", "StrataLint.HeaderScript.Tests", "StrataLint.InstructionContract.Tests",
 )
 
 
@@ -68,6 +68,8 @@ def package(command, managed, source, runtime, output, check_fast, project_tests
         files["sources/" + logical] = source / logical
     for logical in ("tools/scripts/agent/header-check.sh", "tools/StrataLint.Engine/Rules/RepositoryRules.Structure.cs"):
         files["header-check/" + logical] = source / logical
+    for logical in ("scripts/agent/batch_pr.sh", "scripts/agent/openproblem/templates/blocks/review-readonly-block.md"):
+        files["project-tests/instruction-tools/" + logical] = source / "tools" / logical
     for logical in ("global.json", "Directory.Build.props", "Directory.Packages.props",
                     "tools/tests/Directory.Build.props", "tools/Architecture/BannedSymbols.Determinism.txt",
                     "tools/Architecture/BannedSymbols.txt", "tools/Architecture/BannedSymbols.Guid.txt",

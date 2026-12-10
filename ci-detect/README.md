@@ -43,9 +43,12 @@ Verus checks the option mask transition and the required changed-paths option. T
 - `tools/tests/StrataLint.Engine.Tests/StrataLint.Engine.Tests.csproj`
 - `tools/tests/StrataLint.RepositoryContract.Tests/StrataLint.RepositoryContract.Tests.csproj`
 - `tools/tests/StrataLint.HeaderScript.Tests/StrataLint.HeaderScript.Tests.csproj`
+- `tools/tests/StrataLint.InstructionContract.Tests/StrataLint.InstructionContract.Tests.csproj`
 - `tools/tests/StrataLint.ResourceObservation.Tests/StrataLint.ResourceObservation.Tests.csproj`
 - `tools/tests/StrataLint.RepositoryTopology.Tests/StrataLint.RepositoryTopology.Tests.csproj`
 - `tools/tests/StrataLint.ReportSupervisor.Tests/StrataLint.ReportSupervisor.Tests.csproj`
+
+InstructionContract inspects instructions and tracked Lean declarations in the caller’s checkout. It reads the batch-deposit script and review template from the installed Tools archive or, after withdrawal, from the two pinned inputs included with Admission.
 
 ReportSupervisor exercises the supervisor, consumer and library in the caller’s scoped-report workspace. Its 13 runner diagnostics cases use the Tools #291 contract with the installed checkout’s observer and dispatch modules. When the checkout withdraws its Tools archive, those six historical test inputs come from the pinned producer source packaged with Admission.
 
