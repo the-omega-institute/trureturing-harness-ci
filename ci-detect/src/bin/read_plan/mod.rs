@@ -266,7 +266,9 @@ fn execute(
         if preparation.is_file() {
             let status = Command::new("bash").arg(preparation).status()?;
             let code = super::shell_exit(status);
-            if code >= 128 {
+            // GNU Make reports a failed recipe as 2, including when its child
+            // was signalled. Starting Lake after that would hide termination.
+            if code == 2 || code >= 128 {
                 return Ok(code);
             }
             if code != 0 {

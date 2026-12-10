@@ -869,9 +869,21 @@ fn retired_host_prepares_dependencies_before_its_programs() {
     }
     let preparation = root.join(".github/actions/lean-compile-layer/prepare-dependencies.sh");
     fs::create_dir_all(preparation.parent().unwrap()).unwrap();
+    // GNU Make collapses a signalled recipe into exit 2 at the actual
+    // compiler preparation boundary, including when its output is piped.
+    fs::write(
+        root.join("Makefile"),
+        "lean-cache-ensure:\n\t@kill -TERM $$$$\n",
+    )
+    .unwrap();
     fs::write(
         &preparation,
-        "echo prepare >> calls\nexit \"$PREPARE_EXIT\"\n",
+        concat!(
+            "echo prepare >> calls\n",
+            "if test \"$PREPARE_EXIT\" = 2; then\n",
+            "  set -o pipefail\n  make lean-cache-ensure FULL_BUILD=1 | tee ensure.log\n",
+            "else\n  exit \"$PREPARE_EXIT\"\nfi\n",
+        ),
     )
     .unwrap();
     fs::create_dir(root.join("Meta")).unwrap();
@@ -905,6 +917,7 @@ fn retired_host_prepares_dependencies_before_its_programs() {
     let prepared = (0, "prepare\nprogram\nadmission\n".to_string());
     assert_eq!(invoke(retired, &program, true, 0), prepared);
     assert_eq!(invoke(retired, &program, true, 3), prepared);
+    assert_eq!(invoke(retired, &program, true, 2), (2, "prepare\n".into()));
     assert_eq!(
         invoke(retired, &program, true, 143),
         (143, "prepare\n".into())
