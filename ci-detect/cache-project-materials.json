@@ -60,6 +60,8 @@
   "tools_files": [
     "tools/scripts/workflow/elan-cache-inventory.sh",
     "tools/scripts/workflow/judge-lean-producer.sh",
+    "tools/scripts/worktree/lean-cache-run.sh",
+    "tools/scripts/worktree/lean-git/git",
     "tools/scripts/worktree/lean_actions_shards.py",
     "tools/scripts/worktree/lean_cache_shards.py",
     "tools/scripts/worktree/lean_pr_cache.py"

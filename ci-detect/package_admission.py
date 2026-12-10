@@ -19,7 +19,7 @@ PROJECT_TEST_OWNERS = (
     "StrataLint.ReportSupervisor.Tests", "StrataLint.HeaderScript.Tests", "StrataLint.InstructionContract.Tests",
     "StrataLint.Cache.Tests", "StrataLint.Cache.Native.Tests", "StrataLint.Cache.Release.Tests",
     "StrataLint.PlaybookScript.Tests", "StrataLint.DeclaredTemplate.Tests", "StrataLint.CliIntegration.Tests",
-    "StrataLint.LeanReportScript.Tests", "StrataLint.WorktreeContract.Tests",
+    "StrataLint.LeanReportScript.Tests", "StrataLint.WorktreeContract.Tests", "StrataLint.LeanCacheScript.Tests",
 )
 
 
@@ -50,7 +50,7 @@ def diagnostics_contract(archive):
                      "lib/cache_publication_contract.py", "lib/lean_input_contract.py", "lib/lean_seed_support.py",
                      "lib/lean_seed_contract.py", "lib/lean_seed_transport.py", "lib/lean_seed_transport_fake.py",
                      "lib/lean_release_legacy.py", "lib/lean_release_verification.py",
-                     "lib/judge_producer_contract.py", "lib/build_work_contract.py"):
+                     "lib/judge_producer_contract.py", "lib/build_work_contract.py", "lib/lean_build_lock_contract.py"):
             entry = contracts.getmember(name)
             if not entry.isfile():
                 raise ValueError(f"missing regular cache contract member: {name}")
@@ -203,6 +203,7 @@ def package(command, managed, source, runtime, output, check_fast, project_tests
                 member = tarfile.TarInfo(name)
                 member.size = len(data)
                 executable = (name == "project-tests/report-supervisor/contracts/bin/trureturing-cache-publish-contracts"
+                              or name == "project-tests/cache/tools/scripts/worktree/lean-git/git"
                               or name.startswith("project-tests/cache/bin/") or name.startswith("project-tests/cache/") and name.endswith(".sh"))
                 member.mode = 0o755 if executable else 0o644
                 archive.addfile(member, io.BytesIO(data))
