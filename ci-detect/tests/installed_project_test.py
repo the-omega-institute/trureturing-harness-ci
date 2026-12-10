@@ -706,7 +706,8 @@ def verify_cli_integration(driver, prepared, historical_host, work, cases):
         ids = sorted([r.attrib["testId"], r.attrib["testName"], r.attrib["outcome"]] for r in results)
         assert len(rows) == expected["rows"] and all(row[0] == assembly for row in rows)
         assert hashlib.sha256(json.dumps(ids, separators=(",", ":")).encode()).hexdigest() == expected["test_ids_sha256"]
-        assert evidence_lines(trial) == [f"TEST_ASSEMBLY_EVIDENCE_ACCEPTED assembly={owner} evidence=trx executed={len(rows)}"]
+        marker = f"TEST_ASSEMBLY_EVIDENCE_ACCEPTED assembly={owner} evidence=trx executed={expected['evidence_methods']}"
+        assert evidence_lines(trial) == [marker], (label, evidence_lines(trial), marker)
 
     case = owner + ".ScribeSdkAdmissionVerifierTests.MaterializedCandidateReportsSdkDiagnosticBeforeExecutingDefinitions"
     exact = [logical, "--filter", "FullyQualifiedName=" + case]
