@@ -214,6 +214,11 @@ pub fn run(options: &[OsString]) -> Result<i32> {
     if filename == crate::policy::REPOSITORY_CONTRACT_DLL {
         command.env("TRURETURING_REPOSITORY_CONTRACT_CHECKOUT", &consumer);
     }
+    if filename == crate::policy::REPOSITORY_TOPOLOGY_DLL {
+        command
+            .env("TRURETURING_REPOSITORY_TOPOLOGY_CHECKOUT", &consumer)
+            .env("TRURETURING_REPOSITORY_TOPOLOGY_ADMISSION", &executable);
+    }
     if filename == crate::policy::RESOURCE_OBSERVATION_DLL {
         command.env(
             "TRURETURING_RESOURCE_OBSERVATION_LIBRARY",
@@ -401,8 +406,8 @@ mod tests {
     use super::*;
     use crate::policy::{
         CONFIGURATION_PROJECT, ENGINE_PROJECT, ENGINEERING_PROJECT, FILEMAP_PROJECT,
-        REPOSITORY_CONFIGURATION_PROJECT, REPOSITORY_FILEMAP_PROJECT, RULES_PROJECT,
-        RUNTIME_PROJECT, TEST_EVIDENCE_PROJECT,
+        REPOSITORY_CONFIGURATION_PROJECT, REPOSITORY_FILEMAP_PROJECT, REPOSITORY_TOPOLOGY_PROJECT,
+        RULES_PROJECT, RUNTIME_PROJECT, TEST_EVIDENCE_PROJECT,
     };
 
     fn selection(args: &[&str]) -> Option<(&'static str, Option<String>)> {
@@ -422,6 +427,10 @@ mod tests {
             (RUNTIME_PROJECT, "StrataLint.Runtime.Tests.dll"),
             (RULES_PROJECT, "StrataLint.Rules.Tests.dll"),
             (ENGINE_PROJECT, "StrataLint.Engine.Tests.dll"),
+            (
+                REPOSITORY_TOPOLOGY_PROJECT,
+                "StrataLint.RepositoryTopology.Tests.dll",
+            ),
             (FILEMAP_PROJECT, "StrataLint.FileMap.Tests.dll"),
             (
                 REPOSITORY_FILEMAP_PROJECT,

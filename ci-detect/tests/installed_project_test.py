@@ -21,6 +21,7 @@ ENGINE = "StrataLint.Engine.Tests"
 ENGINE_FILTER = "FullyQualifiedName~CapacityExcludesOnlyCanonicalProblemPoolPaths"
 REPOSITORY_CONTRACT = "StrataLint.RepositoryContract.Tests"
 RESOURCE_OBSERVATION = "StrataLint.ResourceObservation.Tests"
+REPOSITORY_TOPOLOGY = "StrataLint.RepositoryTopology.Tests"
 RULES = "StrataLint.Rules.Tests"
 RULES_FILTER = "FullyQualifiedName~Sl017AddedModuleWithUnreachableAnchorIsReported"
 RUNTIME = "StrataLint.Runtime.Tests"
@@ -198,6 +199,64 @@ def verify_resource_observation(driver, prepared, historical_host, work, cases):
     print("Installed ResourceObservation matched the original suite with both library owners", flush=True)
 
 
+def verify_repository_topology(driver, prepared, historical_host, work, cases):
+    host = work / "repository topology consumer"
+    host.mkdir()
+    subprocess.run(["git", "init", "-q", host], check=True)
+    materials = ["global.json", "Directory.Packages.props", "Meta/domains.yaml", "Meta/engineering-projects.json",
+                 "Meta/admission-selftest/source.json"]
+    materials.extend(p.relative_to(historical_host) for p in (historical_host / "Meta").glob("FILEMAP*.toml"))
+    for path in materials:
+        destination = host / path
+        destination.parent.mkdir(parents=True, exist_ok=True)
+        shutil.copyfile(historical_host / path, destination)
+    subprocess.run(["git", "-C", host, "add", "."], check=True)
+    installed = driver.parent / "project-tests/assemblies"
+    assembly = REPOSITORY_TOPOLOGY + ".dll"
+    logical = project(REPOSITORY_TOPOLOGY)
+    registration = REPOSITORY_TOPOLOGY + ".EngineeringProjectRegistrationTests.CurrentRepositoryCompileInputsExpandOnlyExplicitExistingMaterials"
+    filtered = [logical, "--filter", "FullyQualifiedName=" + registration]
+    env = os.environ | {"TRURETURING_REPOSITORY_TOPOLOGY_CHECKOUT": str(work / "unselected checkout"),
+                        "TRURETURING_REPOSITORY_TOPOLOGY_ADMISSION": str(work / "unselected admission")}
+
+    def run(label, args, assemblies=installed):
+        output = work / ("topology-" + label)
+        result = subprocess.run([driver, "project-test", *args], cwd=host, capture_output=True, text=True,
+                                env=env | {"TEST_RESULTS_DIRECTORY": str(output)})
+        trx, = output.glob("invocation.*/*.trx")
+        return result, trx_rows(trx, assemblies)
+
+    def compare(label, args, expected, assemblies=installed):
+        result, rows = run(label, args, assemblies)
+        digest = hashlib.sha256(json.dumps(rows, separators=(",", ":")).encode()).hexdigest()
+        assert result.returncode == expected["exit"], (result.stdout, result.stderr)
+        assert (len(rows), digest) == (expected["rows"], expected["rows_sha256"]), rows
+        assert evidence_lines(result) == expected["evidence"], result
+
+    compare("installed", [logical], cases[REPOSITORY_TOPOLOGY])
+    compare("prepared", ["--built-assembly", prepared / assembly], cases[REPOSITORY_TOPOLOGY], prepared)
+    compare("filtered", filtered, cases["repository-topology-filtered"])
+    compare("empty", [logical, "--filter", NO_MATCH], cases["no-match"])
+    manifest = host / "Meta/engineering-projects.json"
+    saved = manifest.read_bytes()
+    altered = json.loads(saved)
+    altered["projects"][0]["include"].append("tools/StrataLint.Cli/AbsentExpectedInput.cs")
+    manifest.write_text(json.dumps(altered))
+    result, rows = run("damaged-registration", filtered)
+    assert result.returncode == 1 and rows == [[assembly, registration, "Failed"]], result
+    assert "AbsentExpectedInput.cs" in result.stdout + result.stderr, result
+    manifest.write_bytes(saved)
+    domain = host / "Meta/domains.yaml"
+    saved = domain.read_bytes()
+    domain.unlink()
+    selftest = REPOSITORY_TOPOLOGY + ".ProductionEnvironmentTests.SelfTestIsByteStableAcrossTwoPasses"
+    result, rows = run("missing-domain", [logical, "--filter", "FullyQualifiedName=" + selftest])
+    assert result.returncode == 1 and rows == [[assembly, selftest, "Failed"]], result
+    domain.write_bytes(saved)
+    compare("restored", [logical], cases[REPOSITORY_TOPOLOGY])
+    print("Installed RepositoryTopology matched 19 historical cases and detected missing compile and selftest inputs", flush=True)
+
+
 def qualify(archive, url, work, prepared, managed, historical_host):
     historical = Path(__file__).with_name("documented_project_tests.json")
     cases = json.loads(historical.read_bytes())["cases"]
@@ -252,6 +311,7 @@ def qualify(archive, url, work, prepared, managed, historical_host):
     verify_repository_filemap(driver, prepared, historical_host, work, cases[REPOSITORY_FILEMAP])
     verify_repository_contract(driver, prepared, historical_host, work, cases)
     verify_resource_observation(driver, prepared, historical_host, work, cases)
+    verify_repository_topology(driver, prepared, historical_host, work, cases)
 
     # Bad host sources and a host-local assembly must have no effect.
     for owner in (EVIDENCE, ENGINEERING, CONFIGURATION, RUNTIME, FILEMAP, REPOSITORY_CONFIGURATION, RULES, ENGINE):
