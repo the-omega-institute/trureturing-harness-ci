@@ -315,8 +315,9 @@ def verify_report_supervisor(driver, prepared, historical_host, work, cases):
     try:
         dispatch.unlink()
         result, rows = run("missing-dispatch", diagnostics)
-        assert result.returncode == 1 and any("test_dispatch_adds_diagnostics_only_for_literal_true" in row[1]
-                                              and row[2] == "Failed" for row in rows), result
+        failed = [row[1] for row in rows if row[2] == "Failed"]
+        assert result.returncode == 1 and len(failed) == 1 and "test_dispatch_adds_diagnostics" in failed[0], result
+        assert "No module named 'lean_pr_cache'" in result.stdout + result.stderr, result
     finally:
         dispatch.write_bytes(saved)
     (host / "Meta/tools-release.json").unlink()
