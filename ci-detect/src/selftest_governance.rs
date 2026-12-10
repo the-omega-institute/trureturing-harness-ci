@@ -262,11 +262,10 @@ fn tracked_paths(host: &Path) -> Result<BTreeSet<String>> {
     Ok(paths)
 }
 
-pub fn inspect(
+fn selected_inventory(
     host: &Path,
     materials: &Path,
-    is_data: impl Fn(&str) -> bool,
-) -> Result<Vec<String>> {
+) -> Result<(std::path::PathBuf, SourceInventory)> {
     let selected: Selection = serde_json::from_slice(&fs::read(host.join(SELECTION))?)?;
     if !hexadecimal(&selected.source, 40) {
         return Err("invalid selftest source revision".into());
@@ -280,8 +279,93 @@ pub fn inspect(
     if inventory.source != selected.source || inventory.policy.len() != POLICY_FILES.len() {
         return Err("selftest source inventory disagrees with its selection".into());
     }
+    Ok((directory, inventory))
+}
+
+/// Map the registered test inputs to files while keeping the invoking checkout authoritative.
+pub(crate) fn architecture_sources(
+    host: &Path,
+    install: &Path,
+) -> Result<Option<tempfile::NamedTempFile>> {
+    let materials = install.join("selftest-sources");
+    let (directory, source) = if host.join(SELECTION).try_exists()? {
+        let (directory, inventory) = selected_inventory(host, &materials)?;
+        (directory, inventory.source)
+    } else if host.join("Meta/tools-release.json").try_exists()? {
+        let pin: HistoricalPin =
+            serde_json::from_slice(&fs::read(host.join("Meta/tools-release.json"))?)?;
+        if !hexadecimal(&pin.source_sha, 40) {
+            return Err("invalid historical architecture source revision".into());
+        }
+        (materials.join(&pin.source_sha), pin.source_sha)
+    } else {
+        return Ok(None);
+    };
+    let catalog: BTreeMap<String, String> =
+        serde_json::from_slice(&fs::read(directory.join("architecture.json"))?)?;
+    let installed =
+        host.join("tools/Makefile").is_file() && has_matching_installation(host, &source)?;
+    // A staged deletion disappears from ls-files. Preserve that decision as well as live overrides.
+    let paths = |args: &[&str]| -> Result<BTreeSet<String>> {
+        git(host, args)?
+            .split(|byte| *byte == 0)
+            .filter(|record| !record.is_empty())
+            .map(|record| Ok(std::str::from_utf8(record)?.to_owned()))
+            .collect()
+    };
+    let mut tracked = paths(&["ls-files", "--cached", "-z", "--", "tools"])?;
+    tracked.extend(paths(&[
+        "diff",
+        "--cached",
+        "--no-renames",
+        "--diff-filter=D",
+        "--name-only",
+        "-z",
+        "--",
+        "tools",
+    ])?);
+    let untracked = paths(&[
+        "ls-files",
+        "--others",
+        "--exclude-standard",
+        "-z",
+        "--",
+        "tools",
+    ])?;
+    let mut sources = BTreeMap::new();
+    for (logical, checksum) in catalog {
+        if !logical.starts_with("tools/")
+            || logical
+                .split('/')
+                .any(|part| matches!(part, "" | "." | ".."))
+            || !hexadecimal(&checksum, 64)
+        {
+            return Err("invalid architecture source entry".into());
+        }
+        use crate::policy::ArchitectureInput;
+        let file = match crate::policy::architecture_input(
+            tracked.contains(&logical),
+            installed || untracked.contains(&logical),
+        ) {
+            ArchitectureInput::Candidate => continue,
+            ArchitectureInput::CheckoutFile => host.join(&logical),
+            ArchitectureInput::Issued => install.join("architecture-sources").join(checksum),
+        };
+        sources.insert(logical, file);
+    }
+    let file = tempfile::NamedTempFile::new()?;
+    serde_json::to_writer(file.as_file(), &sources)?;
+    Ok(Some(file))
+}
+
+pub fn inspect(
+    host: &Path,
+    materials: &Path,
+    is_data: impl Fn(&str) -> bool,
+) -> Result<Vec<String>> {
+    let (directory, inventory) = selected_inventory(host, materials)?;
     let mut tracked = tracked_paths(host)?;
-    let historical = has_matching_installation(host, &selected.source)?;
+    let historical = has_matching_installation(host, &inventory.source)?;
     let policy_bytes = |name: &str| -> Result<Vec<u8>> {
         if !POLICY_FILES.contains(&name) {
             return Err(format!("unregistered selftest policy input: {name}").into());

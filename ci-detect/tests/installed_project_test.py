@@ -922,6 +922,66 @@ def verify_truth_project(driver, historical_host, work, env):
     print("Installed Scribe Truth assembly reproduced 140 historical tests, one exact match and the empty selection", flush=True)
 
 
+def verify_architecture(driver, prepared, historical_host, work, reference):
+    owner = "StrataLint.ArchitectureTests"
+    host = work / "architecture consumer"
+    subprocess.run(["git", "clone", "--quiet", "--no-checkout", "--shared", historical_host, host], check=True)
+    revision = subprocess.check_output(["git", "-C", historical_host, "rev-parse", "HEAD"], text=True).strip()
+    subprocess.run(["git", "checkout", "--quiet", "--detach", revision], cwd=host, check=True)
+
+    pin = host / "Meta/tools-release.json"
+    source = json.loads(pin.read_bytes())["source_sha"]
+    pin.unlink()
+    assert not (host / "tools").exists()
+    inputs = driver.parent / "selftest-sources" / source
+    selection = {"source": source, "inventory_sha256": reference["inventory_sha256"]}
+    assert hashlib.sha256((inputs / "inventory.json").read_bytes()).hexdigest() == selection["inventory_sha256"]
+    profile = host / "Meta/admission-selftest/source.json"
+    profile.parent.mkdir(exist_ok=True)
+    profile.write_text(json.dumps(selection))
+    installed = driver.parent / "project-tests/assemblies"
+
+    def run(label, args, binaries=installed):
+        folder = work / ("architecture-" + label)
+        env = os.environ | {"TRURETURING_ARCHITECTURE_TEST_CHECKOUT": str(work / "wrong host"),
+                            "TEST_RESULTS_DIRECTORY": str(folder)}
+        result = subprocess.run([driver, "project-test", *args], cwd=host, env=env, capture_output=True, text=True)
+        trx, = folder.glob("invocation.*/*.trx")
+        rows = trx_rows(trx, binaries)
+        assert all(row[0] == owner + ".dll" for row in rows), rows
+        document = ET.parse(trx)
+        cases = sorted((r.attrib["testId"], r.attrib["testName"], r.attrib["outcome"])
+                       for r in document.findall(".//{*}UnitTestResult"))
+        return result, cases
+
+    logical = [project(owner)]
+    result, cases = run("all", logical)
+    assert result.returncode == 0 and len(cases) == reference["rows"], (result, cases)
+    assert hashlib.sha256(json.dumps(cases, separators=(",", ":")).encode()).hexdigest() == reference["sha256"], cases
+    selected, = [case for case in cases if case[0] == reference["selected"]]
+    condition = ["--filter", "FullyQualifiedName=" + selected[1]]
+    result, cases = run("prepared", ["--built-assembly", prepared / (owner + ".dll"), *condition], prepared)
+    assert result.returncode == 0 and cases == [selected], result
+    result, cases = run("empty", [*logical, "--filter", NO_MATCH])
+    assert result.returncode == 2 and cases == [], result
+    solution = host / "tools/StrataLint.sln"
+    assert not solution.parent.exists()
+    solution.parent.mkdir()
+    digest = json.loads((inputs / "architecture.json").read_bytes())["tools/StrataLint.sln"]
+    contents = (driver.parent / "architecture-sources" / digest).read_bytes()
+    solution.write_text("invalid candidate solution\n")
+    subprocess.run(["git", "add", "-f", "--", "tools/StrataLint.sln"], cwd=host, check=True)
+    result, cases = run("candidate-solution", [*logical, *condition])
+    assert result.returncode == 1 and cases == [(*selected[:2], "Failed")], (result, cases)
+    solution.unlink()
+    result, cases = run("missing-solution", [*logical, *condition])
+    assert result.returncode == 1 and cases == [(*selected[:2], "Failed")], (result, cases)
+    solution.write_bytes(contents)
+    result, cases = run("restored", [*logical, *condition])
+    assert result.returncode == 0 and cases == [selected], result
+    print("Installed ArchitectureTests matched 53 historical cases, checkout overrides and recovery", flush=True)
+
+
 def qualify(archive, url, work, prepared, managed, historical_host):
     historical = Path(__file__).with_name("documented_project_tests.json")
     cases = json.loads(historical.read_bytes())["cases"]
@@ -989,6 +1049,7 @@ def qualify(archive, url, work, prepared, managed, historical_host):
     verify_lean_report_script(driver, prepared, work, cases)
     verify_worktree_contract(driver, prepared, historical_host, work, cases)
     verify_lean_cache_script(driver, prepared, historical_host, work, cases)
+    verify_architecture(driver, prepared, historical_host, work, cases["architecture-project"])
     verify_truth_project(driver, historical_host, work, env)
 
     # Bad host sources and a host-local assembly must have no effect.

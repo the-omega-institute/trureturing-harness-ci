@@ -384,6 +384,13 @@
       "historical_sha256": "0112e443013604a6b990fe102a2185b1b8dabba4f28713ba7e0aa001a4dd6259",
       "registered_sha256": "c6fdacd2823340ab3d74cff966fae7a0b7b68d87d966961d709de59d5f8219e0",
       "selected": "950c753a-c094-9f7f-8dc0-4150267f8830"
+    },
+    "architecture-project": {
+      "original_run": "https://github.com/the-omega-institute/trureturing/actions/runs/48634505121",
+      "rows": 53,
+      "sha256": "b68baab19acbf421ec6bebab20b40fccd157f4c128916f684a93c81bb8ecfdd2",
+      "selected": "ffab3fc8-c00f-df72-953e-dcc68031a305",
+      "inventory_sha256": "2379fb67406b5363688b835435ea00461ec21b2a4a3d667deeac886eb56f1529"
     }
   }
 }

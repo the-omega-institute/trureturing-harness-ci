@@ -11,6 +11,7 @@ from pathlib import Path
 
 
 PROJECT_TEST_OWNERS = (
+    "StrataLint.ArchitectureTests",
     "StrataLint.TestEvidence.Tests", "StrataLint.Engineering.Tests",
     "StrataLint.Configuration.Tests", "StrataLint.Runtime.Tests", "StrataLint.FileMap.Tests",
     "StrataLint.RepositoryFileMap.Tests",
@@ -24,6 +25,7 @@ PROJECT_TEST_OWNERS = (
 
 
 def selftest_materials(command, checkouts):
+    architecture_blobs = set()
     for checkout in checkouts:
         inventory = subprocess.check_output([command, "selftest-source-inventory", checkout])
         data = json.loads(inventory)
@@ -37,6 +39,28 @@ def selftest_materials(command, checkouts):
             if hashlib.sha256(contents).hexdigest() != expected:
                 raise ValueError(f"selftest policy input differs from its inventory: {name}")
             yield prefix + name, contents
+        # The architecture suite parses these sources and projects together with the live consumer.
+        paths = [":(glob)tools/**/*.cs", ":(glob)tools/**/*.csproj", "tools/StrataLint.sln",
+                 "tools/Architecture/BannedSymbols.Determinism.txt"]
+        snapshot = subprocess.check_output(["git", "-C", checkout, "archive", commit, "--", *paths])
+        materials = {}
+        with tarfile.open(fileobj=io.BytesIO(snapshot)) as archive:
+            for member in archive:
+                if member.isdir():
+                    continue
+                if not member.isfile():
+                    raise ValueError(f"expected regular architecture source: {member.name}")
+                contents = archive.extractfile(member).read()
+                digest = hashlib.sha256(contents).hexdigest()
+                if member.name in data["sources"] and data["sources"][member.name]["sha256"] != digest:
+                    raise ValueError(f"architecture source differs from its inventory: {member.name}")
+                materials[member.name] = digest
+                if digest not in architecture_blobs:
+                    architecture_blobs.add(digest)
+                    yield "architecture-sources/" + digest, contents
+        if materials.keys() != set(data["sources"]) | set(data["projects"]) | set(paths[2:]):
+            raise ValueError(f"incomplete architecture inputs at {commit}")
+        yield prefix + "architecture.json", json.dumps(materials, sort_keys=True).encode()
 
 
 def diagnostics_contract(archive):
