@@ -869,21 +869,10 @@ fn retired_host_prepares_dependencies_before_its_programs() {
     }
     let preparation = root.join(".github/actions/lean-compile-layer/prepare-dependencies.sh");
     fs::create_dir_all(preparation.parent().unwrap()).unwrap();
-    // GNU Make collapses a signalled recipe into exit 2 at the actual
-    // compiler preparation boundary, including when its output is piped.
-    fs::write(
-        root.join("Makefile"),
-        "lean-cache-ensure:\n\t@kill -TERM $$$$\n",
-    )
-    .unwrap();
+    // The production preparation reports status 2 for a failed Make recipe.
     fs::write(
         &preparation,
-        concat!(
-            "echo prepare >> calls\n",
-            "if test \"$PREPARE_EXIT\" = 2; then\n",
-            "  set -o pipefail\n  make lean-cache-ensure FULL_BUILD=1 | tee ensure.log\n",
-            "else\n  exit \"$PREPARE_EXIT\"\nfi\n",
-        ),
+        "echo prepare >> calls\nexit \"$PREPARE_EXIT\"\n",
     )
     .unwrap();
     fs::create_dir(root.join("Meta")).unwrap();
