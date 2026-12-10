@@ -75,13 +75,13 @@ jobs:
           GH_TOKEN: ${{ github.token }}
           PLATFORM: ${{ matrix.platform }}
         run: |
-          gh release download scribe-lean-inputs-v0.1.0-alpha.35.pr.161 -R the-omega-institute/trureturing-harness-scribe \
+          gh release download scribe-lean-inputs-v0.1.0-alpha.36.pr.161 -R the-omega-institute/trureturing-harness-scribe \
             --pattern trureturing-scribe.tar.gz --dir "$RUNNER_TEMP"
           python3 -I -B - "$RUNNER_TEMP" "$PLATFORM" <<'PYTHON'
           import hashlib, pathlib, sys, tarfile
           tmp, platform = pathlib.Path(sys.argv[1]), sys.argv[2]
           archive = tmp / "trureturing-scribe.tar.gz"
-          assert hashlib.sha256(archive.read_bytes()).hexdigest() == "b07aa30771c449aa9bf9ea83b96c23ac568212b1c870bbdfe1f6278d9c429791"
+          assert hashlib.sha256(archive.read_bytes()).hexdigest() == "aef989bafce7d8f2a076ce5cca0829a065b54f35e06ba27931957a3a332812a5"
           with tarfile.open(archive) as package:
               member = package.getmember("trureturing-scribe/libexec/tools-release-members-" + platform)
               assert member.isfile() and member.mode & 0o111
@@ -181,6 +181,14 @@ jobs:
           "$RUNNER_TEMP/installed/managed/tools-release-members" 73200122b00384f2a39070982dbafbe952e03d3c9252f9ed8750f42e998d738e empty > "$RUNNER_TEMP/members-281"
           test "$(wc -l < "$RUNNER_TEMP/members-281" | tr -d ' ')" = 1428
           python3 -c 'import hashlib,sys; assert hashlib.sha256(open(sys.argv[1],"rb").read()).hexdigest() == sys.argv[2]' "$RUNNER_TEMP/members-281" 746c5443ab64a309321ee323a72f0f6b6bf1cce6eae9c3fd4457e1a1cf70e2e0
+          while read -r archive count expected; do
+            "$RUNNER_TEMP/installed/managed/tools-release-members" "$archive" empty > "$RUNNER_TEMP/queue-members"
+            test "$(wc -l < "$RUNNER_TEMP/queue-members")" -eq "$count"
+            python3 -c 'import hashlib, sys; assert hashlib.sha256(open(sys.argv[1], "rb").read()).hexdigest() == sys.argv[2]' "$RUNNER_TEMP/queue-members" "$expected"
+          done <<'QUEUE_ARCHIVES'
+          7fda65c439657664ef55e43139d6eb6b45b32ba44163835692561e184c73b438 1430 ba8d0b62f3a368a71d6dc04b0202b150c98e2df1c9adf7714bb3681506949e65
+          a7d03552d0c378bfd176fd9aad0860cf4d9f79ee11b6b88ea2f40c8a804adfcf 1428 746c5443ab64a309321ee323a72f0f6b6bf1cce6eae9c3fd4457e1a1cf70e2e0
+          QUEUE_ARCHIVES
       - name: Compare the installed protected delta inputs with the ordinary historical archive
         env:
           GH_TOKEN: ${{ github.token }}
