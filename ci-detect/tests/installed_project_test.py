@@ -167,8 +167,11 @@ def verify_resource_observation(driver, prepared, historical_host, work, cases):
         output = work / ("resource-" + label)
         result = subprocess.run([driver, "project-test", *args], cwd=host, text=True, capture_output=True,
                                 env=env | {"TEST_RESULTS_DIRECTORY": str(output)})
-        trx, = output.glob("invocation.*/*.trx")
-        return result, trx_rows(trx, assemblies)
+        reports = list(output.glob("invocation.*/*.trx"))
+        if len(reports) != 1:
+            raise RuntimeError(f"ResourceObservation {label} returned {result.returncode} and wrote {len(reports)} TRX files\n"
+                               f"{result.stdout}\n{result.stderr}")
+        return result, trx_rows(reports[0], assemblies)
 
     def compare(label, args, assemblies, expected):
         result, rows = execute(label, args, assemblies)
