@@ -22,6 +22,7 @@ ENGINE_FILTER = "FullyQualifiedName~CapacityExcludesOnlyCanonicalProblemPoolPath
 REPOSITORY_CONTRACT = "StrataLint.RepositoryContract.Tests"
 RESOURCE_OBSERVATION = "StrataLint.ResourceObservation.Tests"
 REPOSITORY_TOPOLOGY = "StrataLint.RepositoryTopology.Tests"
+REPORT_SUPERVISOR = "StrataLint.ReportSupervisor.Tests"
 RULES = "StrataLint.Rules.Tests"
 RULES_FILTER = "FullyQualifiedName~Sl017AddedModuleWithUnreachableAnchorIsReported"
 RUNTIME = "StrataLint.Runtime.Tests"
@@ -257,6 +258,72 @@ def verify_repository_topology(driver, prepared, historical_host, work, cases):
     print("Installed RepositoryTopology matched 19 historical cases and detected missing compile and selftest inputs", flush=True)
 
 
+def verify_report_supervisor(driver, prepared, historical_host, work, cases):
+    host = work / "report supervisor consumer"
+    host.mkdir()
+    profile = Path("Meta/scoped-report-workspace/mise.toml")
+    for name in (profile, Path("global.json")):
+        (host / name).parent.mkdir(parents=True, exist_ok=True)
+        shutil.copyfile(historical_host / name, host / name)
+    logical = project(REPORT_SUPERVISOR)
+    assembly = REPORT_SUPERVISOR + ".dll"
+    installed = driver.parent / "project-tests/assemblies"
+    inputs = driver.parent / "project-tests/report-supervisor/inputs"
+    env = os.environ | {"MISE_TRUSTED_CONFIG_PATHS": str(host), "MISE_YES": "1"}
+    for key in ("TRURETURING_REPORT_SUPERVISOR_WORKSPACE", "TRURETURING_REPORT_RUNNER_CONTRACTS", "TRURETURING_REPORT_RUNNER_INPUTS"):
+        env[key] = str(work / "unselected")
+
+    def run(label, args, assemblies=installed):
+        folder = work / ("supervisor-" + label)
+        result = subprocess.run([driver, "project-test", *args], cwd=host, capture_output=True, text=True,
+                                env=env | {"TEST_RESULTS_DIRECTORY": str(folder)})
+        trx, = folder.glob("invocation.*/*.trx")
+        return result, trx_rows(trx, assemblies)
+
+    def check(label, args, name, assemblies=installed):
+        result, rows = run(label, args, assemblies)
+        expected = cases[name]
+        assert result.returncode == expected["exit"], (result.stdout, result.stderr)
+        digest = hashlib.sha256(json.dumps(rows, separators=(",", ":")).encode()).hexdigest()
+        assert len(rows) == expected["rows"] and digest == expected["rows_sha256"], rows
+        assert evidence_lines(result) == expected["evidence"], result
+
+    filtered = [logical, "--filter", "FullyQualifiedName~MissingScopeFailsClosed"]
+    diagnostics = [logical, "--filter", "FullyQualifiedName~OptInObservationPreservesBusinessAndReapsObservers"]
+    check("installed", [logical], REPORT_SUPERVISOR)
+    check("prepared", ["--built-assembly", prepared / assembly], REPORT_SUPERVISOR, prepared)
+    check("filtered", filtered, "report-supervisor-filtered")
+    check("empty", [logical, "--filter", NO_MATCH], "no-match")
+
+    # An installed historical checkout supplies its real observer and dispatch modules.
+    for path in (Path("Meta/tools-release.json"), Path("tools/Makefile")):
+        (host / path).parent.mkdir(parents=True, exist_ok=True)
+        shutil.copyfile(historical_host / path, host / path)
+    scripts = [path.relative_to(inputs) for path in sorted(inputs.rglob("*.py"))]
+    scripts.extend(Path("tools/scripts") / path for path in ("report/report-supervisor.sh", "report/report-consumer.sh",
+                                                            "lib/resource-observation-lib.sh"))
+    for path in scripts:
+        (host / path).parent.mkdir(parents=True, exist_ok=True)
+        shutil.copy2(historical_host / path, host / path)
+    check("original-inputs", [logical], REPORT_SUPERVISOR)
+    (host / "tools/scripts/report/runner-diagnostics.py").unlink()
+    result, rows = run("missing-observer", diagnostics)
+    assert result.returncode == 1 and len(rows) == 13 and any(row[2] == "Failed" for row in rows), result
+    (host / "tools/Makefile").unlink()
+    dispatch = inputs / "tools/scripts/worktree/lean_pr_cache.py"
+    saved = dispatch.read_bytes()
+    try:
+        dispatch.unlink()
+        result, rows = run("missing-dispatch", diagnostics)
+        assert result.returncode == 1 and any("test_dispatch_adds_diagnostics_only_for_literal_true" in row[1]
+                                              and row[2] == "Failed" for row in rows), result
+    finally:
+        dispatch.write_bytes(saved)
+    (host / "Meta/tools-release.json").unlink()
+    check("restored", [logical], REPORT_SUPERVISOR)
+    print("Installed ReportSupervisor matched 89 original cases and detected missing observer and PR dispatch inputs", flush=True)
+
+
 def qualify(archive, url, work, prepared, managed, historical_host):
     historical = Path(__file__).with_name("documented_project_tests.json")
     cases = json.loads(historical.read_bytes())["cases"]
@@ -312,6 +379,7 @@ def qualify(archive, url, work, prepared, managed, historical_host):
     verify_repository_contract(driver, prepared, historical_host, work, cases)
     verify_resource_observation(driver, prepared, historical_host, work, cases)
     verify_repository_topology(driver, prepared, historical_host, work, cases)
+    verify_report_supervisor(driver, prepared, historical_host, work, cases)
 
     # Bad host sources and a host-local assembly must have no effect.
     for owner in (EVIDENCE, ENGINEERING, CONFIGURATION, RUNTIME, FILEMAP, REPOSITORY_CONFIGURATION, RULES, ENGINE):

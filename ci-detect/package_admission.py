@@ -16,6 +16,7 @@ PROJECT_TEST_OWNERS = (
     "StrataLint.RepositoryFileMap.Tests",
     "StrataLint.RepositoryConfiguration.Tests", "StrataLint.Rules.Tests", "StrataLint.Engine.Tests",
     "StrataLint.RepositoryContract.Tests", "StrataLint.ResourceObservation.Tests", "StrataLint.RepositoryTopology.Tests",
+    "StrataLint.ReportSupervisor.Tests",
 )
 
 
@@ -35,7 +36,20 @@ def selftest_materials(command, checkouts):
             yield prefix + name, contents
 
 
-def package(command, managed, source, runtime, output, check_fast, project_tests, selftest_checkouts=()):
+def diagnostics_contract(archive):
+    # Tools #291 supplies the driver and the one suite ReportSupervisor invokes.
+    expected = "690cd509b1abc839230cea1c466c5a404c4b8c2e6b84d57b88877a5fbf3b87a2"
+    if hashlib.sha256(archive.read_bytes()).hexdigest() != expected:
+        raise ValueError("wrong released cache diagnostics contract archive")
+    with tarfile.open(archive) as contracts:
+        for name in ("LICENSE", "bin/trureturing-cache-publish-contracts", "lib/runner_diagnostics_contract.py"):
+            entry = contracts.getmember(name)
+            if not entry.isfile():
+                raise ValueError(f"missing regular cache contract member: {name}")
+            yield "project-tests/report-supervisor/contracts/" + name, contracts.extractfile(entry).read()
+
+
+def package(command, managed, source, runtime, output, check_fast, project_tests, runner_contract, selftest_checkouts=()):
     files = {"trureturing-admission": command}
     for path in sorted(managed.rglob("*")):
         if not path.is_file():
@@ -94,6 +108,11 @@ def package(command, managed, source, runtime, output, check_fast, project_tests
             continue
         if path.suffix == ".dll" or relative.as_posix() in project_metadata:
             files["project-tests/assemblies/" + relative.as_posix()] = path
+    # Inputs imported by the historical runner diagnostics suite after Tools withdrawal.
+    for path in ("report/runner-diagnostics.py", "worktree/lean_pr_cache.py", "worktree/lean_actions.py",
+                 "worktree/cache_material.py", "worktree/lean_artifact_inventory.py", "worktree/lean_cache.py"):
+        logical = "tools/scripts/" + path
+        files["project-tests/report-supervisor/inputs/" + logical] = source / logical
     materials = {}
     for catalog in ("rule-build-materials.json", "historical-delta-sources.json"):
         materials.update(json.loads(Path(__file__).with_name(catalog).read_bytes()))
@@ -114,10 +133,10 @@ def package(command, managed, source, runtime, output, check_fast, project_tests
                 with path.open("rb") as contents:
                     archive.addfile(member, contents)
             for name, data in chain([("check-fast/filter", selection.encode())],
-                                    selftest_materials(command.resolve(), selftest_checkouts)):
+                                    selftest_materials(command.resolve(), selftest_checkouts), diagnostics_contract(runner_contract)):
                 member = tarfile.TarInfo(name)
                 member.size = len(data)
-                member.mode = 0o644
+                member.mode = 0o755 if name == "project-tests/report-supervisor/contracts/bin/trureturing-cache-publish-contracts" else 0o644
                 archive.addfile(member, io.BytesIO(data))
 
 
@@ -130,7 +149,8 @@ if __name__ == "__main__":
     parser.add_argument("output", type=Path)
     parser.add_argument("--check-fast", type=Path, required=True)
     parser.add_argument("--project-tests", type=Path, required=True)
+    parser.add_argument("--runner-contract", type=Path, required=True)
     parser.add_argument("--selftest-source", type=Path, action="append", default=[])
     args = parser.parse_args()
     package(args.command, args.managed, args.source, args.runtime, args.output,
-            args.check_fast, args.project_tests, args.selftest_source)
+            args.check_fast, args.project_tests, args.runner_contract, args.selftest_source)

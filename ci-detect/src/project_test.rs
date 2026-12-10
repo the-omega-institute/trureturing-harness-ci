@@ -52,12 +52,13 @@ fn test_assembly_files(assembly: &Path) -> Result<()> {
     installed_file(&assembly.with_extension("runtimeconfig.json"))
 }
 
-fn resource_observation_library(consumer: &Path) -> Result<PathBuf> {
-    let relative = Path::new("tools/scripts/lib/resource-observation-lib.sh");
-    if consumer.join("Meta/tools-release.json").is_file()
-        && consumer.join("tools/Makefile").is_file()
-    {
-        return Ok(consumer.join(relative));
+fn has_installed_tools(consumer: &Path) -> bool {
+    consumer.join("Meta/tools-release.json").is_file() && consumer.join("tools/Makefile").is_file()
+}
+
+fn report_workspace(consumer: &Path) -> Result<PathBuf> {
+    if has_installed_tools(consumer) {
+        return Ok(consumer.to_path_buf());
     }
     let profile = consumer.join("Meta/scoped-report-workspace");
     let manifest = profile.join("mise.toml");
@@ -99,7 +100,7 @@ fn resource_observation_library(consumer: &Path) -> Result<PathBuf> {
     Ok(executable
         .parent()
         .ok_or("missing scoped report installation")?
-        .join(relative))
+        .to_path_buf())
 }
 
 fn dotnet(consumer: &Path) -> Command {
@@ -219,10 +220,28 @@ pub fn run(options: &[OsString]) -> Result<i32> {
             .env("TRURETURING_REPOSITORY_TOPOLOGY_CHECKOUT", &consumer)
             .env("TRURETURING_REPOSITORY_TOPOLOGY_ADMISSION", &executable);
     }
+    if filename == crate::policy::REPORT_SUPERVISOR_DLL {
+        let suite = install.join("project-tests/report-supervisor");
+        let inputs = if has_installed_tools(&consumer) {
+            consumer.clone()
+        } else {
+            suite.join("inputs")
+        };
+        command
+            .env(
+                "TRURETURING_REPORT_SUPERVISOR_WORKSPACE",
+                report_workspace(&consumer)?,
+            )
+            .env("TRURETURING_REPORT_RUNNER_INPUTS", inputs)
+            .env(
+                "TRURETURING_REPORT_RUNNER_CONTRACTS",
+                suite.join("contracts/bin/trureturing-cache-publish-contracts"),
+            );
+    }
     if filename == crate::policy::RESOURCE_OBSERVATION_DLL {
         command.env(
             "TRURETURING_RESOURCE_OBSERVATION_LIBRARY",
-            resource_observation_library(&consumer)?,
+            report_workspace(&consumer)?.join("tools/scripts/lib/resource-observation-lib.sh"),
         );
     }
     let status = command.status()?;
@@ -406,8 +425,8 @@ mod tests {
     use super::*;
     use crate::policy::{
         CONFIGURATION_PROJECT, ENGINE_PROJECT, ENGINEERING_PROJECT, FILEMAP_PROJECT,
-        REPOSITORY_CONFIGURATION_PROJECT, REPOSITORY_FILEMAP_PROJECT, REPOSITORY_TOPOLOGY_PROJECT,
-        RULES_PROJECT, RUNTIME_PROJECT, TEST_EVIDENCE_PROJECT,
+        REPORT_SUPERVISOR_PROJECT, REPOSITORY_CONFIGURATION_PROJECT, REPOSITORY_FILEMAP_PROJECT,
+        REPOSITORY_TOPOLOGY_PROJECT, RULES_PROJECT, RUNTIME_PROJECT, TEST_EVIDENCE_PROJECT,
     };
 
     fn selection(args: &[&str]) -> Option<(&'static str, Option<String>)> {
@@ -427,6 +446,10 @@ mod tests {
             (RUNTIME_PROJECT, "StrataLint.Runtime.Tests.dll"),
             (RULES_PROJECT, "StrataLint.Rules.Tests.dll"),
             (ENGINE_PROJECT, "StrataLint.Engine.Tests.dll"),
+            (
+                REPORT_SUPERVISOR_PROJECT,
+                "StrataLint.ReportSupervisor.Tests.dll",
+            ),
             (
                 REPOSITORY_TOPOLOGY_PROJECT,
                 "StrataLint.RepositoryTopology.Tests.dll",

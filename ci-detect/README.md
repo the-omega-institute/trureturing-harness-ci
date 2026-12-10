@@ -44,6 +44,9 @@ Verus checks the option mask transition and the required changed-paths option. T
 - `tools/tests/StrataLint.RepositoryContract.Tests/StrataLint.RepositoryContract.Tests.csproj`
 - `tools/tests/StrataLint.ResourceObservation.Tests/StrataLint.ResourceObservation.Tests.csproj`
 - `tools/tests/StrataLint.RepositoryTopology.Tests/StrataLint.RepositoryTopology.Tests.csproj`
+- `tools/tests/StrataLint.ReportSupervisor.Tests/StrataLint.ReportSupervisor.Tests.csproj`
+
+ReportSupervisor exercises the supervisor, consumer and library in the caller’s scoped-report workspace. Its 13 runner diagnostics cases use the Tools #291 contract with the installed checkout’s observer and dispatch modules. When the checkout withdraws its Tools archive, those six historical test inputs come from the pinned producer source packaged with Admission.
 
 RepositoryTopology validates Make and Bash test scoping, project registration, and the selected consumer’s selftest. On a checkout without an installed Tools archive it uses the Admission verifier and the source inventory pinned by `Meta/admission-selftest/source.json`.
 
