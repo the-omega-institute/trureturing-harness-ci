@@ -1224,6 +1224,18 @@
       ]
     },
     {
+      "path": "ci-detect/tests/truth-test-project.toml",
+      "owner": "ci-detect",
+      "surface": "product",
+      "cost": "unmeasured",
+      "edges": [
+        {
+          "kind": "test-execution",
+          "to": "test:ci-detect-tests"
+        }
+      ]
+    },
+    {
       "path": "oeis-readings/.gitignore",
       "owner": "host",
       "surface": "product",

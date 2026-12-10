@@ -116,22 +116,52 @@ fn worktree_fixture(consumer: &Path, install: &Path) -> Result<tempfile::TempDir
     Ok(workspace)
 }
 
+fn pinned_version(manifest: &Path, tool: &str) -> Result<String> {
+    installed_file(manifest)?;
+    let config: toml::Table = toml::from_str(&fs::read_to_string(manifest)?)?;
+    config
+        .get("tools")
+        .and_then(|tools| tools.get(tool))
+        .and_then(|entry| entry.get("version"))
+        .and_then(toml::Value::as_str)
+        .filter(|version| !version.trim().is_empty())
+        .map(str::to_owned)
+        .ok_or_else(|| format!("missing {tool} version in {}", manifest.display()).into())
+}
+
+fn truth_assembly(consumer: &Path) -> Result<PathBuf> {
+    let profile = consumer.join("Meta/truth-test-project");
+    let tool = "http:trureturing-truth-tests";
+    let version = pinned_version(&profile.join("mise.toml"), tool)?;
+    let selection = format!("{tool}@{version}");
+    let output = Command::new("mise")
+        .current_dir(&profile)
+        .args([
+            "--quiet", "exec", &selection, "--", "mise", "--quiet", "where", &selection,
+        ])
+        .output()?;
+    if !output.status.success() {
+        return Err(format!(
+            "failed to install the selected Truth tests: {}",
+            String::from_utf8_lossy(&output.stderr)
+        )
+        .into());
+    }
+    let installed = Path::new(std::str::from_utf8(&output.stdout)?.trim_end_matches(['\r', '\n']));
+    if !installed.is_absolute() {
+        return Err("expected an absolute Truth test installation path".into());
+    }
+    Ok(installed.join(crate::policy::TRUTH_DLL))
+}
+
 fn report_workspace(consumer: &Path) -> Result<PathBuf> {
     if has_installed_tools(consumer) {
         return Ok(consumer.to_path_buf());
     }
     let profile = consumer.join("Meta/scoped-report-workspace");
     let manifest = profile.join("mise.toml");
-    installed_file(&manifest)?;
     let tool = "http:trureturing-compiled-judge-runtime";
-    let config: toml::Table = toml::from_str(&fs::read_to_string(&manifest)?)?;
-    let version = config
-        .get("tools")
-        .and_then(|tools| tools.get(tool))
-        .and_then(|entry| entry.get("version"))
-        .and_then(toml::Value::as_str)
-        .filter(|version| !version.trim().is_empty())
-        .ok_or_else(|| format!("missing {tool} version in {}", manifest.display()))?;
+    let version = pinned_version(&manifest, tool)?;
     let program = "trureturing-compiled-judge-runtime";
     let output = Command::new("mise")
         .arg("-C")
@@ -240,6 +270,8 @@ pub fn run(options: &[OsString]) -> Result<i32> {
         .ok_or("missing admission installation")?;
     let assembly = if prepared {
         consumer.join(input)
+    } else if filename == crate::policy::TRUTH_DLL {
+        truth_assembly(&consumer)?
     } else {
         install.join(ISSUED_ASSEMBLIES).join(filename)
     };
@@ -601,6 +633,7 @@ mod tests {
         let filter = " (FullyQualifiedName~A | FullyQualifiedName~B) & Name!~Two Words ";
         for (project, file) in [
             (TEST_EVIDENCE_PROJECT, "StrataLint.TestEvidence.Tests.dll"),
+            (crate::policy::TRUTH_PROJECT, crate::policy::TRUTH_DLL),
             (ENGINEERING_PROJECT, "StrataLint.Engineering.Tests.dll"),
             (CONFIGURATION_PROJECT, "StrataLint.Configuration.Tests.dll"),
             (RUNTIME_PROJECT, "StrataLint.Runtime.Tests.dll"),

@@ -830,6 +830,51 @@ def verify_worktree_contract(driver, prepared, historical_host, work, cases):
     print("Installed WorktreeContract reproduced 47 platform-specific results, the original selection and the missing toolchain", flush=True)
 
 
+def verify_truth_project(driver, historical_host, work, env):
+    owner = "Trureturing.Truth.Tests"
+    consumer = work / "truth-consumer"
+    profile = consumer / "Meta/truth-test-project"
+    profile.mkdir(parents=True)
+    shutil.copyfile(historical_host / "global.json", consumer / "global.json")
+    source_pin = Path(__file__).with_name("truth-test-project.toml")
+    manifest = profile / "mise.toml"
+    shutil.copyfile(source_pin, manifest)
+    env = env | {"MISE_TRUSTED_CONFIG_PATHS": str(consumer)}
+
+    def run(label, *args):
+        results = work / ("truth-" + label)
+        cmd = subprocess.run([driver, "project-test", project(owner), *args], cwd=consumer,
+                             env=env | {"TEST_RESULTS_DIRECTORY": str(results)}, text=True, capture_output=True)
+        return cmd, list(results.glob("invocation.*/*.trx"))
+
+    result, files = run("full")
+    assert result.returncode == 0, (result.stdout, result.stderr)
+    full, = files
+    rows = trx_rows(full, None)
+    assert len(rows) == 140 and all(row[0] == owner + ".dll" and row[2] == "Passed" for row in rows)
+    identities = sorted((row.attrib["testId"], row.attrib["testName"], row.attrib["outcome"])
+                        for row in ET.parse(full).findall(".//{*}UnitTestResult"))
+    assert hashlib.sha256(json.dumps(identities, separators=(",", ":")).encode()).hexdigest() == (
+        "84c1ddbeab0c65d5e7a17fe1e1aa070d5aed677e8e3a1616538e2ccd68903058"
+    )
+    selected = ["--filter", "FullyQualifiedName~HashHexMatchesKnownSha256Vectors"]
+    result, files = run("selected", *selected)
+    filtered, = files
+    single, = ET.parse(filtered).findall(".//{*}UnitTestResult")
+    assert result.returncode == 0 and single.attrib["testId"] == "88203b68-264f-0380-c283-7edc1684feae"
+    result, files = run("empty", "--filter", NO_MATCH)
+    empty, = files
+    assert result.returncode == 2 and not trx_rows(empty, None)
+    manifest.unlink()
+    result, files = run("unconfigured", *selected)
+    assert result.returncode != 0 and not files and "truth-test-project" in result.stderr
+    shutil.copyfile(source_pin, manifest)
+    result, files = run("restored", *selected)
+    restored, = files
+    assert result.returncode == 0 and trx_rows(restored, None) == trx_rows(filtered, None)
+    print("Installed Scribe Truth assembly reproduced 140 historical tests, one exact match and the empty selection", flush=True)
+
+
 def qualify(archive, url, work, prepared, managed, historical_host):
     historical = Path(__file__).with_name("documented_project_tests.json")
     cases = json.loads(historical.read_bytes())["cases"]
@@ -896,6 +941,7 @@ def qualify(archive, url, work, prepared, managed, historical_host):
     verify_cli_integration(driver, prepared, historical_host, work, cases)
     verify_lean_report_script(driver, prepared, work, cases)
     verify_worktree_contract(driver, prepared, historical_host, work, cases)
+    verify_truth_project(driver, historical_host, work, env)
 
     # Bad host sources and a host-local assembly must have no effect.
     for owner in (EVIDENCE, ENGINEERING, CONFIGURATION, RUNTIME, FILEMAP, REPOSITORY_CONFIGURATION, RULES, ENGINE):
