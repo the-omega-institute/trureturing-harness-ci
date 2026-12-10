@@ -43,6 +43,9 @@ Verus checks the option mask transition and the required changed-paths option. T
 - `tools/tests/StrataLint.Engine.Tests/StrataLint.Engine.Tests.csproj`
 - `tools/tests/StrataLint.RepositoryContract.Tests/StrataLint.RepositoryContract.Tests.csproj`
 - `tools/tests/StrataLint.ResourceObservation.Tests/StrataLint.ResourceObservation.Tests.csproj`
+- `tools/tests/StrataLint.RepositoryTopology.Tests/StrataLint.RepositoryTopology.Tests.csproj`
+
+RepositoryTopology validates Make and Bash test scoping, project registration, and the selected consumer’s selftest. On a checkout without an installed Tools archive it uses the Admission verifier and the source inventory pinned by `Meta/admission-selftest/source.json`.
 
 The ResourceObservation suite exercises the resource sampling library in the installed Tools archive. On a host without that installation, it loads the library from the report runtime selected by `Meta/scoped-report-workspace/mise.toml`.
 
