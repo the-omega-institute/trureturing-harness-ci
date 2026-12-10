@@ -9,7 +9,10 @@ publish = false
 serde = { version = "1", features = ["derive"] }
 serde_json = { version = "1", features = ["raw_value", "preserve_order"] }
 sha2 = "0.11"
+regex = "1"
+rustix = { version = "1", features = ["fs"] }
 tempfile = "3"
+toml = { version = "1", features = ["preserve_order"] }
 verus_builtin_macros = "=0.0.0-2026-11-22-0344"
 
 [[test]]

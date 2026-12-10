@@ -95,6 +95,70 @@ pub fn unit_sections_agree(current_is_executable: bool, sections: usize, units: 
     !current_is_executable && sections > 0 && sections - 1 == units && all_present
 }
 
+fn byte_prefix(value: &[u8], prefix: &[u8]) -> (matched: bool)
+    ensures matched == (prefix.len() <= value.len()
+        && forall|j: int| 0 <= j < prefix.len() ==> #[trigger] value@[j] == prefix@[j]),
+{
+    if value.len() < prefix.len() { return false; }
+    let mut index = 0;
+    while index < prefix.len()
+        invariant index <= prefix.len() <= value.len(),
+            forall|j: int| 0 <= j < index ==> #[trigger] value@[j] == prefix@[j],
+        decreases prefix.len() - index,
+    {
+        if value[index] != prefix[index] { return false; }
+        index += 1;
+    }
+    true
+}
+
+pub fn filemap_actor_name(bytes: &[u8]) -> (valid: bool)
+    ensures valid == (bytes@.len() > 0 && forall|i: int| 0 <= i < bytes@.len() ==>
+        (65 <= #[trigger] bytes@[i] <= 90 || 97 <= bytes@[i] <= 122 ||
+         (i > 0 && (48 <= bytes@[i] <= 57 || bytes@[i] == 45 || bytes@[i] == 46)))),
+{
+    if bytes.is_empty() { return false; }
+    let mut i = 0;
+    while i < bytes.len()
+        invariant i <= bytes.len(), forall|j: int| 0 <= j < i ==>
+            (65 <= #[trigger] bytes@[j] <= 90 || 97 <= bytes@[j] <= 122 ||
+             (j > 0 && (48 <= bytes@[j] <= 57 || bytes@[j] == 45 || bytes@[j] == 46))),
+        decreases bytes.len() - i,
+    {
+        let byte = bytes[i];
+        let letter = (65 <= byte && byte <= 90) || (97 <= byte && byte <= 122);
+        let suffix = (48 <= byte && byte <= 57) || byte == 45 || byte == 46;
+        if !letter && !(i > 0 && suffix) { return false; }
+        i += 1;
+    }
+    true
+}
+
+pub fn canonical_manifest_lines(bytes: &[u8]) -> (valid: bool)
+    ensures valid == (bytes@.len() > 0 && bytes@[bytes@.len() - 1] == 10
+        && forall|i: int| 0 <= i < bytes@.len() ==> bytes@[i] != 13),
+{
+    if bytes.is_empty() || bytes[bytes.len() - 1] != 10 { return false; }
+    let mut i = 0;
+    while i < bytes.len()
+        invariant i <= bytes.len(), forall|j: int| 0 <= j < i ==> bytes@[j] != 13,
+        decreases bytes.len() - i,
+    {
+        if bytes[i] == 13 { return false; }
+        i += 1;
+    }
+    true
+}
+
+pub fn selected_producer(owner: &[u8], requested: &[u8], disposition: &[u8], committed: &[u8]) -> (selected: bool)
+    ensures selected == (owner@ == requested@ && committed.len() <= disposition.len()
+        && forall|j: int| 0 <= j < committed.len() ==> #[trigger] disposition@[j] == committed@[j]),
+{
+    let same = owner.len() == requested.len() && byte_prefix(owner, requested);
+    proof { if same { assert(owner@ =~= requested@); } }
+    same && byte_prefix(disposition, committed)
+}
+
 pub fn builds_lean(targets: usize, programs: usize) -> (builds: bool)
     ensures builds == (targets > 0 || programs > 0),
 {
