@@ -33,5 +33,58 @@
       "TEST_ASSEMBLY_EVIDENCE_ACCEPTED assembly=StrataLint.Rules.Tests evidence=trx executed=321"
     ],
     "identities_sha256": "fa486d8998b47924dd40645d49e01a603acd0efacdda80d44df7a8c51c1ab980"
+  },
+  "StrataLint.Engine.Tests": {
+    "new_cases": [
+      "StrataLint.Engine.Tests.EngineeringProjectRegistrationTests.ReplacingLocalOwnershipPreservesTheProtectedBasePair(baseHasManifest: False)",
+      "StrataLint.Engine.Tests.EngineeringProjectRegistrationTests.ReplacingLocalOwnershipPreservesTheProtectedBasePair(baseHasManifest: True)",
+      "StrataLint.Engine.Tests.PublishedCheckMaterialsTests.AnalyzerAndLockBindingsCanSupplyTheSameRegistration",
+      "StrataLint.Engine.Tests.PublishedCheckMaterialsTests.FailedVerificationNamesTheSelectedMember(fault: \"digest\", diagnostic: \"published member SHA-256 mismatch\")",
+      "StrataLint.Engine.Tests.PublishedCheckMaterialsTests.FailedVerificationNamesTheSelectedMember(fault: \"missing\", diagnostic: \"missing, empty or non-regular published member\")",
+      "StrataLint.Engine.Tests.PublishedCheckMaterialsTests.FiveLocksSatisfyCapacityAndFormulaAuthenticatesTheRequiredTower",
+      "StrataLint.Engine.Tests.PublishedCheckMaterialsTests.FormulaTraversesPackagedJsonWhenAllowedByPathPolicy(text: \"{\", diagnostic: \"invalid JSON:\")",
+      "StrataLint.Engine.Tests.PublishedCheckMaterialsTests.FormulaTraversesPackagedJsonWhenAllowedByPathPolicy(text: \"{\\\"dependencies\\\":[{\\\"formula\\\":\\\"unbound\\\",\\\"refs\"···, diagnostic: \"unbound formula ref unbound\")",
+      "StrataLint.Engine.Tests.PublishedCheckMaterialsTests.InvalidBindingsReportSchemaFailure(bindings: \"[]\", diagnostic: \"published_materials must be an object\")",
+      "StrataLint.Engine.Tests.PublishedCheckMaterialsTests.InvalidBindingsReportSchemaFailure(bindings: \"null\", diagnostic: \"published_materials must be an object\")",
+      "StrataLint.Engine.Tests.PublishedCheckMaterialsTests.InvalidBindingsReportSchemaFailure(bindings: \"{\\\"CLI\\\":\\\"HASH\\\",\\\"CLI\\\":\\\"HASH\\\"}\", diagnostic: \"invalid or duplicate published_materials digest: C\"···)",
+      "StrataLint.Engine.Tests.PublishedCheckMaterialsTests.InvalidBindingsReportSchemaFailure(bindings: \"{\\\"CLI\\\":\\\"NONHEX\\\"}\", diagnostic: \"invalid or duplicate published_materials digest: C\"···)",
+      "StrataLint.Engine.Tests.PublishedCheckMaterialsTests.InvalidBindingsReportSchemaFailure(bindings: \"{\\\"CLI\\\":\\\"UPPER\\\"}\", diagnostic: \"invalid or duplicate published_materials digest: C\"···)",
+      "StrataLint.Engine.Tests.PublishedCheckMaterialsTests.InvalidBindingsReportSchemaFailure(bindings: \"{\\\"\\\\uD800\\\":\\\"HASH\\\"}\", diagnostic: \"invalid published_materials string\")",
+      "StrataLint.Engine.Tests.PublishedCheckMaterialsTests.InvalidBindingsReportSchemaFailure(bindings: \"{\\\"other.json\\\":\\\"HASH\\\"}\", diagnostic: \"unknown published_materials path: other.json\")",
+      "StrataLint.Engine.Tests.PublishedCheckMaterialsTests.InvalidBindingsReportSchemaFailure(bindings: \"{\\\"tools/../TOWER.yaml\\\":\\\"HASH\\\"}\", diagnostic: \"unknown published_materials path: tools/../TOWER.y\"···)",
+      "StrataLint.Engine.Tests.PublishedCheckMaterialsTests.InvalidBindingsReportSchemaFailure(bindings: \"{},\\\"published_materials\\\":{}\", diagnostic: \"duplicate published_materials declaration\")",
+      "StrataLint.Engine.Tests.PublishedCheckMaterialsTests.LedgerChecksAuthenticatedTowerWithTheSameDiagnosticsAsTrackedTower(text: \"missing_required: []\", diagnostic: \"structured artifact must end with exactly one LF\")",
+      "StrataLint.Engine.Tests.PublishedCheckMaterialsTests.LedgerChecksAuthenticatedTowerWithTheSameDiagnosticsAsTrackedTower(text: \"missing_required: []\\n\", diagnostic: \"invalid TOWER schema: tower root keys are not cano\"···)",
+      "StrataLint.Engine.Tests.PublishedCheckMaterialsTests.LedgerKeepsPublishedTowerOutsideTrackedAndHistoricalScopes",
+      "StrataLint.Engine.Tests.PublishedCheckMaterialsTests.OnlyExactHostRuleLiteralsSelectMembers",
+      "StrataLint.Engine.Tests.PublishedCheckMaterialsTests.RequiredLiteralsFailInRegistrationOrder",
+      "StrataLint.Engine.Tests.PublishedCheckMaterialsTests.SourceOwnershipWinsIndependentlyForEachMember",
+      "StrataLint.Engine.Tests.RegisteredCheckMaterialsTests.CapacityUsesPublishedTextAndRealDirectoryInventory",
+      "StrataLint.Engine.Tests.RegisteredCheckMaterialsTests.HistoricalAndAggregateSnapshotsKeepMissingLiteralFailure(aggregate: False)",
+      "StrataLint.Engine.Tests.RegisteredCheckMaterialsTests.HistoricalAndAggregateSnapshotsKeepMissingLiteralFailure(aggregate: True)",
+      "StrataLint.Engine.Tests.RegisteredCheckMaterialsTests.IndexedButAbsentAnalyzerKeepsMissingLiteralFailure",
+      "StrataLint.Engine.Tests.RegisteredCheckMaterialsTests.InvalidDeclarationFailsWhenSelected(fault: \"duplicate\")",
+      "StrataLint.Engine.Tests.RegisteredCheckMaterialsTests.InvalidDeclarationFailsWhenSelected(fault: \"extra\")",
+      "StrataLint.Engine.Tests.RegisteredCheckMaterialsTests.InvalidDeclarationFailsWhenSelected(fault: \"incomplete\")",
+      "StrataLint.Engine.Tests.RegisteredCheckMaterialsTests.InvalidDeclarationFailsWhenSelected(fault: \"schema\")",
+      "StrataLint.Engine.Tests.RegisteredCheckMaterialsTests.InvalidDeclarationFailsWhenSelected(fault: \"uppercase\")",
+      "StrataLint.Engine.Tests.RegisteredCheckMaterialsTests.InvalidPublishedMemberHasNamedFailure(fault: \"digest\")",
+      "StrataLint.Engine.Tests.RegisteredCheckMaterialsTests.InvalidPublishedMemberHasNamedFailure(fault: \"directory\")",
+      "StrataLint.Engine.Tests.RegisteredCheckMaterialsTests.InvalidPublishedMemberHasNamedFailure(fault: \"empty\")",
+      "StrataLint.Engine.Tests.RegisteredCheckMaterialsTests.InvalidPublishedMemberHasNamedFailure(fault: \"missing\")",
+      "StrataLint.Engine.Tests.RegisteredCheckMaterialsTests.InvalidPublishedMemberHasNamedFailure(fault: \"pin\")",
+      "StrataLint.Engine.Tests.RegisteredCheckMaterialsTests.MissingUnrelatedLiteralsStillFailInRegistrationOrder(missing: \"tools/StrataLint.Cli/packages.lock.json\", cli: False, engine: False)",
+      "StrataLint.Engine.Tests.RegisteredCheckMaterialsTests.MissingUnrelatedLiteralsStillFailInRegistrationOrder(missing: \"tools/StrataLint.Engine/packages.lock.json\", cli: True, engine: False)",
+      "StrataLint.Engine.Tests.RegisteredCheckMaterialsTests.MissingUnrelatedLiteralsStillFailInRegistrationOrder(missing: \"tools/TOWER.yaml\", cli: True, engine: True)",
+      "StrataLint.Engine.Tests.RegisteredCheckMaterialsTests.PartialTrackedInputsKeepOriginalRouteAndTrackedBytes",
+      "StrataLint.Engine.Tests.RegisteredCheckMaterialsTests.ResolvesSelectedOriginalBytesWithoutAddingSnapshotFiles(id: \"SL-003\")",
+      "StrataLint.Engine.Tests.RegisteredCheckMaterialsTests.ResolvesSelectedOriginalBytesWithoutAddingSnapshotFiles(id: \"SL-015\")",
+      "StrataLint.Engine.Tests.RegisteredCheckMaterialsTests.ScribeSdkReadsOnlyRegisteredMissingRulesAndPreservesChanges",
+      "StrataLint.Engine.Tests.RegisteredCheckMaterialsTests.WildcardsAndUnrelatedLiteralsDoNotSelectPackage"
+    ],
+    "evidence": [
+      "TEST_ASSEMBLY_EVIDENCE_ACCEPTED assembly=StrataLint.Engine.Tests evidence=trx executed=126"
+    ],
+    "identities_sha256": "45b1a0cdffbebfd4b940829df4682b4c53f4107a14683427220f18151223c4ba"
   }
 }

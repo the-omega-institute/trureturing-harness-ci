@@ -154,7 +154,8 @@ pub fn run(options: &[OsString]) -> Result<i32> {
     let mut command = vstest(&consumer, &assemblies, &results, filter);
     if matches!(
         filename,
-        crate::policy::FILEMAP_DLL
+        crate::policy::ENGINE_DLL
+            | crate::policy::FILEMAP_DLL
             | crate::policy::REPOSITORY_FILEMAP_DLL
             | crate::policy::REPOSITORY_CONFIGURATION_DLL
     ) {
@@ -340,7 +341,7 @@ pub fn run_solution(options: &[OsString]) -> Result<i32> {
 mod tests {
     use super::*;
     use crate::policy::{
-        CONFIGURATION_PROJECT, ENGINEERING_PROJECT, FILEMAP_PROJECT,
+        CONFIGURATION_PROJECT, ENGINE_PROJECT, ENGINEERING_PROJECT, FILEMAP_PROJECT,
         REPOSITORY_CONFIGURATION_PROJECT, REPOSITORY_FILEMAP_PROJECT, RULES_PROJECT,
         RUNTIME_PROJECT, TEST_EVIDENCE_PROJECT,
     };
@@ -361,6 +362,7 @@ mod tests {
             (CONFIGURATION_PROJECT, "StrataLint.Configuration.Tests.dll"),
             (RUNTIME_PROJECT, "StrataLint.Runtime.Tests.dll"),
             (RULES_PROJECT, "StrataLint.Rules.Tests.dll"),
+            (ENGINE_PROJECT, "StrataLint.Engine.Tests.dll"),
             (FILEMAP_PROJECT, "StrataLint.FileMap.Tests.dll"),
             (
                 REPOSITORY_FILEMAP_PROJECT,
