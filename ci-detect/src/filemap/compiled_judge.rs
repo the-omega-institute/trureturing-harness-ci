@@ -1,13 +1,16 @@
 use super::{
-    Result,
-    facts::{entry_exists, read_error},
+    Registry, Result,
+    facts::{self, entry_exists, read_error},
     release,
+    scope::Scope,
 };
 use crate::policy;
+use rustix::fd::OwnedFd;
 use std::{ffi::OsStr, fs, path::Path};
 
 pub(super) const LEAN_BUILD: &str = "lean-build";
 pub(super) const SOURCE: &str = "tools/scripts/worktree/lean-cache-run.sh";
+const PARTITION: &str = "tools/scripts/worktree/lean-cache-input.sh";
 const PROVIDER: &str = "TRURETURING_FILEMAP_COMPILED_JUDGE_RUNTIME";
 const RUNTIME: &str = "trureturing-compiled-judge-runtime";
 const DRIVER: &str = "trureturing-compiled-judge";
@@ -89,7 +92,7 @@ pub(super) fn verify_runtime_pin(tool: &toml::Table, platform: &str, asset: &str
     Ok(())
 }
 
-fn verify_provider(host: &Path, reference: &Path) -> Result<Vec<u8>> {
+fn verified_package(host: &Path, reference: &Path) -> Result<OwnedFd> {
     if !reference.is_absolute() {
         return Err("expected an absolute executable path".into());
     }
@@ -120,29 +123,98 @@ fn verify_provider(host: &Path, reference: &Path) -> Result<Vec<u8>> {
     ] {
         release::verified_package_member(&package, path, Some(mode), digest)?;
     }
-    release::verified_package_member(
-        &package,
-        SOURCE,
-        Some(0o755),
-        "0d2c772e13ebc3576fde8f9c49531f956d16f0027cd63b6757df58db270c254b",
-    )
+    Ok(package)
 }
 
-fn observe(host: &Path, aggregate: bool, reference: Option<&OsStr>) -> Result<Option<Vec<u8>>> {
+fn observe(
+    host: &Path,
+    aggregate: bool,
+    reference: Option<&OsStr>,
+    need_partition: bool,
+) -> Result<Option<PublishedSources>> {
     let Some(reference) = reference else {
         return Ok(None);
     };
     let aggregate = aggregate || entry_exists(&host.join(release::PIN))?;
     let live = !aggregate && entry_exists(&host.join(SOURCE))?;
-    if !policy::filemap_package_source_selected(aggregate, live) {
+    let need_launcher = policy::filemap_package_source_selected(aggregate, live);
+    if aggregate || (!need_launcher && !need_partition) {
         return Ok(None);
     }
-    verify_provider(host, Path::new(reference)).map(Some)
+    let package = verified_package(host, Path::new(reference))?;
+    let launcher = need_launcher
+        .then(|| {
+            release::verified_package_member(
+                &package,
+                SOURCE,
+                Some(0o755),
+                "0d2c772e13ebc3576fde8f9c49531f956d16f0027cd63b6757df58db270c254b",
+            )
+        })
+        .transpose()?;
+    let partition = need_partition
+        .then(|| partition_source(&package))
+        .transpose()?;
+    Ok(Some(PublishedSources {
+        launcher,
+        partition,
+    }))
 }
 
-pub(super) fn selected_source(host: &Path, aggregate: bool) -> Result<Option<Vec<u8>>> {
-    observe(host, aggregate, std::env::var_os(PROVIDER).as_deref())
-        .map_err(|error| format!("{PROVIDER}: {error}"))
+struct PublishedSources {
+    launcher: Option<Vec<u8>>,
+    partition: Option<Vec<u8>>,
+}
+
+fn partition_source(package: &OwnedFd) -> Result<Vec<u8>> {
+    // The shell entry delegates partition and partition-path to this sibling.
+    release::verified_package_member(
+        package,
+        "tools/scripts/worktree/lean_cache.py",
+        Some(0o644),
+        "f6b1c5a77b8ed75c7348c90051302677c676b0c326c39aeacbb4d8a9c2b1a5ac",
+    )?;
+    release::verified_package_member(
+        package,
+        PARTITION,
+        Some(0o755),
+        "04c0587304c61849c8e7d5ca7e94fb3928018d1ff009d7ca9aa22165d998225f",
+    )
+}
+
+pub(super) fn supply(
+    root: &Path,
+    registry: &Registry,
+    inspection: &Scope,
+    rows: &mut Vec<facts::WorktreeRow>,
+) -> Result<bool> {
+    let reference = std::env::var_os(PROVIDER);
+    if reference.is_none() || entry_exists(&root.join(release::PIN))? {
+        return Ok(false);
+    }
+    let in_scope = |name| {
+        policy::filemap_issued_program_in_scope(
+            registry.registered_judge_program(name),
+            inspection.includes(name),
+        )
+    };
+    let need_partition = in_scope(PARTITION)
+        && !facts::host_owns(root, PARTITION, &facts::indexed_tools_paths(root, rows)?)?;
+    let Some(sources) = observe(root, false, reference.as_deref(), need_partition)
+        .map_err(|error| format!("{PROVIDER}: {error}"))?
+    else {
+        return Ok(false);
+    };
+    let verified_launcher = sources.launcher.is_some();
+    let members = [
+        (SOURCE, sources.launcher.filter(|_| in_scope(SOURCE))),
+        (PARTITION, sources.partition),
+    ];
+    let selected = members.into_iter().filter_map(|(name, bytes)| {
+        bytes.map(|bytes| (name.to_owned(), facts::Mode::Executable, bytes))
+    });
+    facts::supply_published_with_modes(root, rows, selected)?;
+    Ok(verified_launcher)
 }
 
 #[cfg(test)]
@@ -197,23 +269,25 @@ mod tests {
         let root = host.path();
         let invalid = Some(OsStr::new("relative"));
 
-        assert!(observe(root, false, None).unwrap().is_none());
-        assert!(observe(root, false, invalid).is_err());
-        assert!(observe(root, true, invalid).unwrap().is_none());
+        assert!(observe(root, false, None, false).unwrap().is_none());
+        assert!(observe(root, false, invalid, false).is_err());
+        assert!(observe(root, true, invalid, false).unwrap().is_none());
 
         let pin = root.join(release::PIN);
         fs::create_dir(pin.parent().unwrap()).unwrap();
         symlink("missing", &pin).unwrap();
-        assert!(observe(root, false, invalid).unwrap().is_none());
+        assert!(observe(root, false, invalid, false).unwrap().is_none());
         fs::remove_file(pin).unwrap();
 
         let live = root.join(SOURCE);
         fs::create_dir_all(live.parent().unwrap()).unwrap();
         fs::write(&live, b"existing source").unwrap();
-        assert!(observe(root, false, invalid).unwrap().is_none());
+        assert!(observe(root, false, invalid, false).unwrap().is_none());
+        assert!(observe(root, false, invalid, true).is_err());
+        assert!(observe(root, true, invalid, true).unwrap().is_none());
         assert_eq!(fs::read(&live).unwrap(), b"existing source");
         fs::remove_file(&live).unwrap();
-        assert!(observe(root, false, invalid).is_err());
+        assert!(observe(root, false, invalid, false).is_err());
     }
 
     #[test]
