@@ -56,6 +56,23 @@ fn has_installed_tools(consumer: &Path) -> bool {
     consumer.join("Meta/tools-release.json").is_file() && consumer.join("tools/Makefile").is_file()
 }
 
+fn lean_cache_script_fixture(consumer: &Path, install: &Path) -> Result<tempfile::TempDir> {
+    use std::os::unix::fs::symlink;
+
+    let workspace = tempfile::tempdir()?;
+    let root = workspace.path();
+    fs::create_dir_all(root.join("tools/scripts"))?;
+    fs::create_dir_all(root.join(".config/mise/conf.d"))?;
+    let interface = ".config/mise/conf.d/reg-interface.toml";
+    symlink(consumer.join(interface), root.join(interface))?;
+    symlink(consumer.join("Makefile"), root.join("Makefile"))?;
+    symlink(
+        install.join("project-tests/cache/tools/scripts/worktree"),
+        root.join("tools/scripts/worktree"),
+    )?;
+    Ok(workspace)
+}
+
 fn worktree_fixture(consumer: &Path, install: &Path) -> Result<tempfile::TempDir> {
     use std::os::unix::fs::symlink;
 
@@ -309,6 +326,16 @@ pub fn run(options: &[OsString]) -> Result<i32> {
     }
     if filename == crate::policy::NATIVE_CACHE_DLL {
         command.env("TRURETURING_NATIVE_CACHE_TEST_CHECKOUT", &consumer);
+    }
+    let lean_cache_inputs;
+    if filename == crate::policy::LEAN_CACHE_SCRIPT_DLL {
+        lean_cache_inputs = lean_cache_script_fixture(&consumer, install)?;
+        command
+            .env("TRURETURING_LEAN_CACHE_SCRIPT_INPUTS", lean_cache_inputs.path())
+            .env(
+                "TRURETURING_CACHE_TEST_CONTRACTS",
+                install.join("project-tests/report-supervisor/contracts/bin/trureturing-cache-publish-contracts"),
+            );
     }
     let worktree_inputs;
     if filename == crate::policy::WORKTREE_CONTRACT_DLL {
@@ -634,6 +661,10 @@ mod tests {
         for (project, file) in [
             (TEST_EVIDENCE_PROJECT, "StrataLint.TestEvidence.Tests.dll"),
             (crate::policy::TRUTH_PROJECT, crate::policy::TRUTH_DLL),
+            (
+                crate::policy::LEAN_CACHE_SCRIPT_PROJECT,
+                crate::policy::LEAN_CACHE_SCRIPT_DLL,
+            ),
             (ENGINEERING_PROJECT, "StrataLint.Engineering.Tests.dll"),
             (CONFIGURATION_PROJECT, "StrataLint.Configuration.Tests.dll"),
             (RUNTIME_PROJECT, "StrataLint.Runtime.Tests.dll"),

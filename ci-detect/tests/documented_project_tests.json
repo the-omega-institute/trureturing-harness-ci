@@ -378,6 +378,12 @@
           "sha256": "c437c86fb9dca53211bca67e4024ff5ea737eba288b59b3d60f636cfbe6b706d"
         }
       }
+    },
+    "lean-cache-script-project": {
+      "original_run": "https://github.com/the-omega-institute/trureturing/actions/runs/48634504243",
+      "historical_sha256": "0112e443013604a6b990fe102a2185b1b8dabba4f28713ba7e0aa001a4dd6259",
+      "registered_sha256": "c6fdacd2823340ab3d74cff966fae7a0b7b68d87d966961d709de59d5f8219e0",
+      "selected": "950c753a-c094-9f7f-8dc0-4150267f8830"
     }
   }
 }

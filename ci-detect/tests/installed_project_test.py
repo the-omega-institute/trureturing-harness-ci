@@ -830,6 +830,53 @@ def verify_worktree_contract(driver, prepared, historical_host, work, cases):
     print("Installed WorktreeContract reproduced 47 platform-specific results, the original selection and the missing toolchain", flush=True)
 
 
+def verify_lean_cache_script(driver, prepared, historical_host, work, cases):
+    owner = "StrataLint.LeanCacheScript.Tests"
+    assembly = owner + ".dll"
+    installed = driver.parent / "project-tests/assemblies"
+    reference = cases["lean-cache-script-project"]
+    checkout = work / "lean cache script consumer"
+    interface = Path(".config/mise/conf.d/reg-interface.toml")
+    (checkout / interface).parent.mkdir(parents=True)
+    shutil.copy2(historical_host / "Makefile", checkout / "Makefile")
+
+    def run(label, args, binaries=installed):
+        folder = work / ("lean-cache-script-" + label)
+        result = subprocess.run([driver, "project-test", *args], cwd=checkout, capture_output=True, text=True,
+                                env=os.environ | {"TEST_RESULTS_DIRECTORY": str(folder)})
+        trx, = folder.glob("invocation.*/*.trx")
+        rows = trx_rows(trx, binaries)
+        assert all(row[0] == assembly for row in rows)
+        ids = sorted((r.attrib["testId"], r.attrib["testName"], r.attrib["outcome"])
+                     for r in ET.parse(trx).findall(".//{*}UnitTestResult"))
+        return result, ids
+
+    def verify_full(label, args, binaries, expected_exit, expected_hash):
+        result, ids = run(label, args, binaries)
+        assert result.returncode == expected_exit and len(ids) == 13, (label, result, ids)
+        digest = hashlib.sha256(json.dumps(ids, separators=(",", ":")).encode()).hexdigest()
+        assert digest == reference[expected_hash], (label, ids)
+        return ids
+
+    logical = [project(owner)]
+    verify_full("original", logical, installed, 1, "historical_sha256")
+    shutil.copy2(historical_host / interface, checkout / interface)
+    registered = verify_full("registered", logical, installed, 0, "registered_sha256")
+    verify_full("prepared", ["--built-assembly", prepared / assembly], prepared, 0, "registered_sha256")
+    selected, = [r for r in registered if r[0] == reference["selected"]]
+    result, ids = run("selected", [*logical, "--filter", "FullyQualifiedName=" + selected[1]])
+    assert result.returncode == 0 and ids == [selected], (result, ids)
+    result, ids = run("empty", [*logical, "--filter", NO_MATCH])
+    assert result.returncode == 2 and ids == [] and evidence_lines(result) == [
+        "TEST_EVIDENCE_FAILED dotnet test executed zero tests"
+    ]
+    (checkout / interface).unlink()
+    verify_full("rollback", logical, installed, 1, "historical_sha256")
+    shutil.copy2(historical_host / interface, checkout / interface)
+    verify_full("restored", logical, installed, 0, "registered_sha256")
+    print("Installed LeanCacheScript reproduced 13 historical outcomes, the registered interface and its rollback", flush=True)
+
+
 def verify_truth_project(driver, historical_host, work, env):
     owner = "Trureturing.Truth.Tests"
     consumer = work / "truth-consumer"
@@ -941,6 +988,7 @@ def qualify(archive, url, work, prepared, managed, historical_host):
     verify_cli_integration(driver, prepared, historical_host, work, cases)
     verify_lean_report_script(driver, prepared, work, cases)
     verify_worktree_contract(driver, prepared, historical_host, work, cases)
+    verify_lean_cache_script(driver, prepared, historical_host, work, cases)
     verify_truth_project(driver, historical_host, work, env)
 
     # Bad host sources and a host-local assembly must have no effect.
