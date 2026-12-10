@@ -49,6 +49,22 @@
       "rows": 0,
       "rows_sha256": "4f53cda18c2baa0c0354bb5f9a3ecbe5ed12ab4d8e11ba873c2f11161202b945",
       "evidence": []
+    },
+    "StrataLint.Configuration.Tests": {
+      "exit": 0,
+      "rows": 219,
+      "rows_sha256": "22363226b8cd0aaa4251699ad8bec323d3ef8faa5a077d6f15e726536087ebf1",
+      "evidence": [
+        "TEST_ASSEMBLY_EVIDENCE_ACCEPTED assembly=StrataLint.Configuration.Tests evidence=trx executed=50"
+      ]
+    },
+    "configuration-filtered": {
+      "exit": 0,
+      "rows": 1,
+      "rows_sha256": "067ac6bad1de10e100028aabe77f12aaa4af94d93dbe9b93908812158f06e9f1",
+      "evidence": [
+        "TEST_ASSEMBLY_EVIDENCE_ACCEPTED assembly=StrataLint.Configuration.Tests evidence=trx executed=1"
+      ]
     }
   }
 }

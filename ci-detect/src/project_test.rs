@@ -330,7 +330,7 @@ pub fn run_solution(options: &[OsString]) -> Result<i32> {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::policy::{ENGINEERING_PROJECT, TEST_EVIDENCE_PROJECT};
+    use crate::policy::{CONFIGURATION_PROJECT, ENGINEERING_PROJECT, TEST_EVIDENCE_PROJECT};
 
     fn selection(args: &[&str]) -> Option<(&'static str, Option<String>)> {
         let args: Vec<_> = args.iter().map(OsString::from).collect();
@@ -345,6 +345,7 @@ mod tests {
         for (project, file) in [
             (TEST_EVIDENCE_PROJECT, "StrataLint.TestEvidence.Tests.dll"),
             (ENGINEERING_PROJECT, "StrataLint.Engineering.Tests.dll"),
+            (CONFIGURATION_PROJECT, "StrataLint.Configuration.Tests.dll"),
         ] {
             assert_eq!(selection(&[project]), Some((file, None)));
             assert_eq!(

@@ -16,6 +16,8 @@ import xml.etree.ElementTree as ET
 
 EVIDENCE = "StrataLint.TestEvidence.Tests"
 ENGINEERING = "StrataLint.Engineering.Tests"
+CONFIGURATION = "StrataLint.Configuration.Tests"
+CONFIGURATION_FILTER = "FullyQualifiedName~RouteSkeletonEmitsEditMe"
 FILTER = "FullyQualifiedName~RequiredIdentityCannotBeReplacedByTrxSelfReporting"
 NESTED_FIXTURE = "SingleTargetUsesRegisteredIdentityWithUnrelatedProjectsAndSourcesUnavailable"
 NESTED_FILTER = f"({FILTER} | FullyQualifiedName~{NESTED_FIXTURE}) & FullyQualifiedName!~Two Words"
@@ -97,7 +99,7 @@ def qualify(archive, url, work, prepared, managed):
     verifier = driver.parent / "managed/StrataLint.TestEvidence.dll"
 
     # Bad host sources and a host-local assembly must have no effect.
-    for owner in (EVIDENCE, ENGINEERING):
+    for owner in (EVIDENCE, ENGINEERING, CONFIGURATION):
         declaration = consumer / project(owner)
         declaration.parent.mkdir(parents=True)
         declaration.write_text("invalid consumer project")
@@ -137,13 +139,17 @@ def qualify(archive, url, work, prepared, managed):
 
     evidence_trx = compare(EVIDENCE, project(EVIDENCE))
     engineering_trx = compare(ENGINEERING, project(ENGINEERING))
+    compare(CONFIGURATION, project(CONFIGURATION))
+    compare("configuration-filtered", project(CONFIGURATION), "--filter", CONFIGURATION_FILTER)
+    compare("no-match", project(CONFIGURATION), "--filter", NO_MATCH)
+    print(f"{current_platform}: installed Configuration matched 219 historical cases, one filtered case and the empty selection", flush=True)
     compare("filtered", project(EVIDENCE), "--filter", FILTER)
     compare("no-match", project(EVIDENCE), "--filter", NO_MATCH)
     compare("missing", MISSING)
     print(f"{current_platform}: mise HTTP project-test matched Tools #226 and #229 (45 TestEvidence, 13 Engineering, 1 filtered, 0 no-match)", flush=True)
 
     print(f"{current_platform}: the current producer added 1 TestEvidence and 9 Engineering registration cases to the two historical suites", flush=True)
-    for owner in (EVIDENCE, ENGINEERING):
+    for owner in (EVIDENCE, ENGINEERING, CONFIGURATION):
         compare(owner, "--built-assembly", prepared / (owner + ".dll"), assembly_dir=prepared)
     compare("filtered", "--built-assembly", prepared / (EVIDENCE + ".dll"), "--filter", FILTER, assembly_dir=prepared)
     for invalid in (prepared / "Unknown.Tests.dll", consumer / EVIDENCE / (EVIDENCE + ".dll")):
@@ -367,6 +373,7 @@ if result or extra:
     profile.write_text(selected)
     assert Path(checked(mise("which", "trureturing-admission"))).resolve() == driver
     compare("filtered", project(EVIDENCE), "--filter", FILTER)
+    compare("configuration-filtered", project(CONFIGURATION), "--filter", CONFIGURATION_FILTER)
     _, _, recovered = contribution()
     assert recovered == trx_rows(all_trx, assemblies), recovered
     print(f"{current_platform}: project-test verified consumer CWD, nested fixtures, off-owner rejection, partial installation, profile withdrawal and restoration", flush=True)
