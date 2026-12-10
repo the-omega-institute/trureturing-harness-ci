@@ -52,6 +52,56 @@ fn test_assembly_files(assembly: &Path) -> Result<()> {
     installed_file(&assembly.with_extension("runtimeconfig.json"))
 }
 
+fn resource_observation_library(consumer: &Path) -> Result<PathBuf> {
+    let relative = Path::new("tools/scripts/lib/resource-observation-lib.sh");
+    if consumer.join("Meta/tools-release.json").is_file()
+        && consumer.join("tools/Makefile").is_file()
+    {
+        return Ok(consumer.join(relative));
+    }
+    let profile = consumer.join("Meta/scoped-report-workspace");
+    let manifest = profile.join("mise.toml");
+    installed_file(&manifest)?;
+    let tool = "http:trureturing-compiled-judge-runtime";
+    let config: toml::Table = toml::from_str(&fs::read_to_string(&manifest)?)?;
+    let version = config
+        .get("tools")
+        .and_then(|tools| tools.get(tool))
+        .and_then(|entry| entry.get("version"))
+        .and_then(toml::Value::as_str)
+        .filter(|version| !version.trim().is_empty())
+        .ok_or_else(|| format!("missing {tool} version in {}", manifest.display()))?;
+    let program = "trureturing-compiled-judge-runtime";
+    let output = Command::new("mise")
+        .arg("-C")
+        .arg(&profile)
+        .args([
+            "exec",
+            &format!("{tool}@{version}"),
+            "--",
+            "/usr/bin/which",
+            program,
+        ])
+        .env("MISE_ACTIVATE_AGGRESSIVE", "1")
+        .output()?;
+    if !output.status.success() {
+        return Err(format!(
+            "failed to resolve scoped report runtime: {}",
+            String::from_utf8_lossy(&output.stderr)
+        )
+        .into());
+    }
+    let resolved = std::str::from_utf8(&output.stdout)?.trim_end_matches(['\r', '\n']);
+    let executable = Path::new(resolved);
+    if !executable.is_absolute() || executable.file_name() != Some(OsStr::new(program)) {
+        return Err("expected the installed scoped report runtime path".into());
+    }
+    Ok(executable
+        .parent()
+        .ok_or("missing scoped report installation")?
+        .join(relative))
+}
+
 fn dotnet(consumer: &Path) -> Command {
     // The outer CI unit's restore flags describe only the projects it prepared.
     let mut command = Command::new("dotnet");
@@ -163,6 +213,12 @@ pub fn run(options: &[OsString]) -> Result<i32> {
     }
     if filename == crate::policy::REPOSITORY_CONTRACT_DLL {
         command.env("TRURETURING_REPOSITORY_CONTRACT_CHECKOUT", &consumer);
+    }
+    if filename == crate::policy::RESOURCE_OBSERVATION_DLL {
+        command.env(
+            "TRURETURING_RESOURCE_OBSERVATION_LIBRARY",
+            resource_observation_library(&consumer)?,
+        );
     }
     let status = command.status()?;
     if !status.success() {
