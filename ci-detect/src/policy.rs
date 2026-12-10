@@ -92,6 +92,9 @@ pub const LEAN_REPORT_SCRIPT_DLL: &'static str = "StrataLint.LeanReportScript.Te
 pub const WORKTREE_CONTRACT_PROJECT: &'static str =
     "tools/tests/StrataLint.WorktreeContract.Tests/StrataLint.WorktreeContract.Tests.csproj";
 pub const WORKTREE_CONTRACT_DLL: &'static str = "StrataLint.WorktreeContract.Tests.dll";
+pub const ARCHITECTURE_PROJECT: &'static str =
+    "tools/tests/StrataLint.ArchitectureTests/StrataLint.ArchitectureTests.csproj";
+pub const ARCHITECTURE_DLL: &'static str = "StrataLint.ArchitectureTests.dll";
 pub const LEAN_CACHE_SCRIPT_PROJECT: &'static str =
     "tools/tests/StrataLint.LeanCacheScript.Tests/StrataLint.LeanCacheScript.Tests.csproj";
 pub const LEAN_CACHE_SCRIPT_DLL: &'static str = "StrataLint.LeanCacheScript.Tests.dll";
@@ -163,6 +166,8 @@ pub fn project_test_assembly(project: &[u8], count: usize, option: &[u8], has_fi
                 Some(LEAN_REPORT_SCRIPT_DLL)
             } else if project@ == WORKTREE_CONTRACT_PROJECT.spec_bytes() {
                 Some(WORKTREE_CONTRACT_DLL)
+            } else if project@ == ARCHITECTURE_PROJECT.spec_bytes() {
+                Some(ARCHITECTURE_DLL)
             } else if project@ == LEAN_CACHE_SCRIPT_PROJECT.spec_bytes() {
                 Some(LEAN_CACHE_SCRIPT_DLL)
             } else if project@ == TRUTH_PROJECT.spec_bytes() {
@@ -223,6 +228,8 @@ pub fn project_test_assembly(project: &[u8], count: usize, option: &[u8], has_fi
         Some(LEAN_REPORT_SCRIPT_DLL)
     } else if selftest_bytes_equal(project, WORKTREE_CONTRACT_PROJECT.as_bytes()) {
         Some(WORKTREE_CONTRACT_DLL)
+    } else if selftest_bytes_equal(project, ARCHITECTURE_PROJECT.as_bytes()) {
+        Some(ARCHITECTURE_DLL)
     } else if selftest_bytes_equal(project, LEAN_CACHE_SCRIPT_PROJECT.as_bytes()) {
         Some(LEAN_CACHE_SCRIPT_DLL)
     } else if selftest_bytes_equal(project, TRUTH_PROJECT.as_bytes()) {
@@ -280,6 +287,8 @@ pub fn prepared_project_path(filename: &[u8]) -> (project: Option<&'static str>)
         Some(LEAN_REPORT_SCRIPT_PROJECT)
     } else if filename@ == WORKTREE_CONTRACT_DLL.spec_bytes() {
         Some(WORKTREE_CONTRACT_PROJECT)
+    } else if filename@ == ARCHITECTURE_DLL.spec_bytes() {
+        Some(ARCHITECTURE_PROJECT)
     } else if filename@ == LEAN_CACHE_SCRIPT_DLL.spec_bytes() {
         Some(LEAN_CACHE_SCRIPT_PROJECT)
     } else if filename@ == TRUTH_DLL.spec_bytes() {
@@ -334,6 +343,8 @@ pub fn prepared_project_path(filename: &[u8]) -> (project: Option<&'static str>)
         Some(LEAN_REPORT_SCRIPT_PROJECT)
     } else if selftest_bytes_equal(filename, WORKTREE_CONTRACT_DLL.as_bytes()) {
         Some(WORKTREE_CONTRACT_PROJECT)
+    } else if selftest_bytes_equal(filename, ARCHITECTURE_DLL.as_bytes()) {
+        Some(ARCHITECTURE_PROJECT)
     } else if selftest_bytes_equal(filename, LEAN_CACHE_SCRIPT_DLL.as_bytes()) {
         Some(LEAN_CACHE_SCRIPT_PROJECT)
     } else if selftest_bytes_equal(filename, TRUTH_DLL.as_bytes()) {

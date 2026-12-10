@@ -33,6 +33,7 @@ Verus checks the option mask transition and the required changed-paths option. T
 `trureturing-admission project-test PROJECT [--filter FILTER]` accepts these exact repository-relative paths.
 
 - `tools/tests/StrataLint.TestEvidence.Tests/StrataLint.TestEvidence.Tests.csproj`
+- `tools/tests/StrataLint.ArchitectureTests/StrataLint.ArchitectureTests.csproj`
 - `tools/tests/StrataLint.Engineering.Tests/StrataLint.Engineering.Tests.csproj`
 - `tools/tests/StrataLint.Configuration.Tests/StrataLint.Configuration.Tests.csproj`
 - `tools/tests/StrataLint.Runtime.Tests/StrataLint.Runtime.Tests.csproj`
@@ -81,6 +82,8 @@ RepositoryTopology validates Make and Bash test scoping, project registration, a
 The ResourceObservation suite exercises the resource sampling library in the installed Tools archive. On a host without that installation, it loads the library from the report runtime selected by `Meta/scoped-report-workspace/mise.toml`.
 
 `trureturing-admission header-check FILE...` checks module headers and their line counts using the Engine capacity rules in the same release. Use `--dirs DIR...` for immediate directory occupancy or `--selftest` to run the directory fixtures. Run the command from the checkout containing the modules.
+
+The ArchitectureTests suite checks the invoking checkout's Git index, working sources, project registry and solution. The installed and prepared assembly selectors both inspect that checkout.
 
 The RepositoryConfiguration suite reads the invoking checkout’s FILEMAP and domain policy to verify the canonical policy snapshot and the Chronicle and Papers routes.
 

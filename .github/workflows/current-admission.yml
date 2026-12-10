@@ -108,6 +108,8 @@ jobs:
               -p:UseAppHost=false -p:SatelliteResourceLanguages=en "-p:PathMap=$PWD=/trureturing-tools" \
               "-p:OutDir=$RUNNER_TEMP/project-tests/" -nr:false
           done
+          # The fast suite already built this project at the selected managed source.
+          cp "$RUNNER_TEMP/fast-tests/StrataLint.ArchitectureTests."{dll,deps.json,runtimeconfig.json} "$RUNNER_TEMP/project-tests/"
           cli_project=tools/tests/StrataLint.CliIntegration.Tests/StrataLint.CliIntegration.Tests.csproj
           dotnet build "$cli_project" -c Release -p:RestoreLockedMode=true \
             -p:UseAppHost=true -p:SatelliteResourceLanguages=en "-p:PathMap=$PWD=/trureturing-tools" \

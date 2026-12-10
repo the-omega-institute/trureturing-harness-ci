@@ -327,6 +327,9 @@ pub fn run(options: &[OsString]) -> Result<i32> {
     if filename == crate::policy::NATIVE_CACHE_DLL {
         command.env("TRURETURING_NATIVE_CACHE_TEST_CHECKOUT", &consumer);
     }
+    if filename == crate::policy::ARCHITECTURE_DLL {
+        command.env("TRURETURING_ARCHITECTURE_TEST_CHECKOUT", &consumer);
+    }
     let lean_cache_inputs;
     if filename == crate::policy::LEAN_CACHE_SCRIPT_DLL {
         lean_cache_inputs = lean_cache_script_fixture(&consumer, install)?;
@@ -660,6 +663,10 @@ mod tests {
         let filter = " (FullyQualifiedName~A | FullyQualifiedName~B) & Name!~Two Words ";
         for (project, file) in [
             (TEST_EVIDENCE_PROJECT, "StrataLint.TestEvidence.Tests.dll"),
+            (
+                crate::policy::ARCHITECTURE_PROJECT,
+                crate::policy::ARCHITECTURE_DLL,
+            ),
             (crate::policy::TRUTH_PROJECT, crate::policy::TRUTH_DLL),
             (
                 crate::policy::LEAN_CACHE_SCRIPT_PROJECT,

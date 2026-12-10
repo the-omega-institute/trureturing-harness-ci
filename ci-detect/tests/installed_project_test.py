@@ -922,6 +922,58 @@ def verify_truth_project(driver, historical_host, work, env):
     print("Installed Scribe Truth assembly reproduced 140 historical tests, one exact match and the empty selection", flush=True)
 
 
+def verify_architecture(driver, prepared, historical_host, registered_source, work, reference):
+    owner = "StrataLint.ArchitectureTests"
+    host = work / "architecture consumer"
+    subprocess.run(["git", "clone", "--quiet", "--no-checkout", "--shared", historical_host, host], check=True)
+    revision = subprocess.check_output(["git", "-C", historical_host, "rev-parse", "HEAD"], text=True).strip()
+    subprocess.run(["git", "checkout", "--quiet", "--detach", revision], cwd=host, check=True)
+
+    pin = host / "Meta/tools-release.json"
+    source = json.loads(pin.read_bytes())["source_sha"]
+    assert subprocess.check_output(["git", "-C", registered_source, "rev-parse", "HEAD"], text=True).strip() == source
+    pin.unlink()
+    assert not (host / "tools").exists()
+    # Supply just the registered project and analysis sources to this historical consumer.
+    subprocess.run(["git", "fetch", "--quiet", "--no-tags", "--depth=1", registered_source, source], cwd=host, check=True)
+    subprocess.run(["git", "restore", "--source=" + source, "--staged", "--worktree", "--",
+                    ":(glob)tools/**/*.cs", ":(glob)tools/**/*.csproj", "tools/StrataLint.sln",
+                    "tools/Architecture/BannedSymbols.Determinism.txt"], cwd=host, check=True)
+    installed = driver.parent / "project-tests/assemblies"
+
+    def run(label, args, binaries=installed):
+        folder = work / ("architecture-" + label)
+        env = os.environ | {"TRURETURING_ARCHITECTURE_TEST_CHECKOUT": str(work / "wrong host"),
+                            "TEST_RESULTS_DIRECTORY": str(folder)}
+        result = subprocess.run([driver, "project-test", *args], cwd=host, env=env, capture_output=True, text=True)
+        trx, = folder.glob("invocation.*/*.trx")
+        rows = trx_rows(trx, binaries)
+        assert all(row[0] == owner + ".dll" for row in rows), rows
+        document = ET.parse(trx)
+        cases = sorted((r.attrib["testId"], r.attrib["testName"], r.attrib["outcome"])
+                       for r in document.findall(".//{*}UnitTestResult"))
+        return result, cases
+
+    logical = [project(owner)]
+    result, cases = run("all", logical)
+    assert result.returncode == 0 and len(cases) == reference["rows"], (result, cases)
+    assert hashlib.sha256(json.dumps(cases, separators=(",", ":")).encode()).hexdigest() == reference["sha256"], cases
+    selected, = [case for case in cases if case[0] == reference["selected"]]
+    condition = ["--filter", "FullyQualifiedName=" + selected[1]]
+    result, cases = run("prepared", ["--built-assembly", prepared / (owner + ".dll"), *condition], prepared)
+    assert result.returncode == 0 and cases == [selected], result
+    result, cases = run("empty", [*logical, "--filter", NO_MATCH])
+    assert result.returncode == 2 and cases == [], result
+    solution = host / "tools/StrataLint.sln"
+    contents = solution.read_bytes()
+    solution.unlink()
+    result, cases = run("missing-solution", [*logical, *condition])
+    assert result.returncode == 1 and cases == [(*selected[:2], "Failed")], (result, cases)
+    solution.write_bytes(contents)
+    result, cases = run("restored", [*logical, *condition])
+    assert result.returncode == 0 and cases == [selected], result
+
+
 def qualify(archive, url, work, prepared, managed, historical_host):
     historical = Path(__file__).with_name("documented_project_tests.json")
     cases = json.loads(historical.read_bytes())["cases"]
@@ -989,6 +1041,8 @@ def qualify(archive, url, work, prepared, managed, historical_host):
     verify_lean_report_script(driver, prepared, work, cases)
     verify_worktree_contract(driver, prepared, historical_host, work, cases)
     verify_lean_cache_script(driver, prepared, historical_host, work, cases)
+    verify_architecture(driver, prepared, historical_host, managed.parent / "selftest-source-229",
+                        work, cases["architecture-project"])
     verify_truth_project(driver, historical_host, work, env)
 
     # Bad host sources and a host-local assembly must have no effect.

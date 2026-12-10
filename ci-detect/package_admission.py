@@ -11,6 +11,7 @@ from pathlib import Path
 
 
 PROJECT_TEST_OWNERS = (
+    "StrataLint.ArchitectureTests",
     "StrataLint.TestEvidence.Tests", "StrataLint.Engineering.Tests",
     "StrataLint.Configuration.Tests", "StrataLint.Runtime.Tests", "StrataLint.FileMap.Tests",
     "StrataLint.RepositoryFileMap.Tests",
