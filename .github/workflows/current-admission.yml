@@ -98,13 +98,13 @@ jobs:
           GH_TOKEN: ${{ github.token }}
           PLATFORM: ${{ matrix.platform }}
         run: |
-          gh release download scribe-lean-inputs-v0.1.0-alpha.40.pr.168 -R the-omega-institute/trureturing-harness-scribe \
+          gh release download scribe-lean-inputs-v0.1.0-alpha.41.pr.171 -R the-omega-institute/trureturing-harness-scribe \
             --pattern trureturing-scribe.tar.gz --dir "$RUNNER_TEMP"
           python3 -I -B - "$RUNNER_TEMP" "$PLATFORM" <<'PYTHON'
           import hashlib, pathlib, sys, tarfile
           tmp, platform = pathlib.Path(sys.argv[1]), sys.argv[2]
           archive = tmp / "trureturing-scribe.tar.gz"
-          assert hashlib.sha256(archive.read_bytes()).hexdigest() == "b8365ca84022dae3b815718f0c3f77324d5ef58d096671cf03771cce29197a33"
+          assert hashlib.sha256(archive.read_bytes()).hexdigest() == "2da8350b713d427e5a95fd2bfe6807bfe17f616f014b1642025853d1bedfbdd9"
           with tarfile.open(archive) as package:
               member = package.getmember("trureturing-scribe/libexec/tools-release-members-" + platform)
               assert member.isfile() and member.mode & 0o111
@@ -225,6 +225,13 @@ jobs:
             python3 -c 'import hashlib, sys; assert hashlib.sha256(open(sys.argv[1], "rb").read()).hexdigest() == sys.argv[2]' "$RUNNER_TEMP/queue-members" "$expected"
           done <<'QUEUE_ARCHIVES'
           7f97473032b0c0d73b34f24ef0f1a9ab4a6460fe57af580beece52e51827d0bd 1423 db033a22184fde665e0e89135e0187d6ec2f95df02ae1554e6d8579aab58a73c
+          QUEUE_ARCHIVES
+          while read -r archive count expected; do
+            "$RUNNER_TEMP/installed/managed/tools-release-members" "$archive" empty > "$RUNNER_TEMP/queue-members"
+            test "$(wc -l < "$RUNNER_TEMP/queue-members")" -eq "$count"
+            python3 -c 'import hashlib, sys; assert hashlib.sha256(open(sys.argv[1], "rb").read()).hexdigest() == sys.argv[2]' "$RUNNER_TEMP/queue-members" "$expected"
+          done <<'QUEUE_ARCHIVES'
+          5765cf95dd29f8f38161397111d378c2c35e9c9c083feea0ae13d3df12e93fca 1412 457c0b039b13210d612bec89afca490e7220d40f505bd61a04a0ac51cef8b764
           QUEUE_ARCHIVES
       - name: Compare the installed protected delta inputs with the ordinary historical archive
         env:
