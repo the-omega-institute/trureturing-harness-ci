@@ -86,7 +86,8 @@ jobs:
             tools/tests/StrataLint.Configuration.Tests/StrataLint.Configuration.Tests.csproj \
             tools/tests/StrataLint.Runtime.Tests/StrataLint.Runtime.Tests.csproj \
             tools/tests/StrataLint.FileMap.Tests/StrataLint.FileMap.Tests.csproj \
-            tools/tests/StrataLint.RepositoryFileMap.Tests/StrataLint.RepositoryFileMap.Tests.csproj; do
+            tools/tests/StrataLint.RepositoryFileMap.Tests/StrataLint.RepositoryFileMap.Tests.csproj \
+            tools/tests/StrataLint.RepositoryConfiguration.Tests/StrataLint.RepositoryConfiguration.Tests.csproj; do
             dotnet build "$project" -c Release -p:RestoreLockedMode=true \
               -p:UseAppHost=false -p:SatelliteResourceLanguages=en "-p:PathMap=$PWD=/trureturing-tools" \
               "-p:OutDir=$RUNNER_TEMP/project-tests/" -nr:false

@@ -47,6 +47,9 @@ pub const FILEMAP_DLL: &'static str = "StrataLint.FileMap.Tests.dll";
 pub const REPOSITORY_FILEMAP_PROJECT: &'static str =
     "tools/tests/StrataLint.RepositoryFileMap.Tests/StrataLint.RepositoryFileMap.Tests.csproj";
 pub const REPOSITORY_FILEMAP_DLL: &'static str = "StrataLint.RepositoryFileMap.Tests.dll";
+pub const REPOSITORY_CONFIGURATION_PROJECT: &'static str =
+    "tools/tests/StrataLint.RepositoryConfiguration.Tests/StrataLint.RepositoryConfiguration.Tests.csproj";
+pub const REPOSITORY_CONFIGURATION_DLL: &'static str = "StrataLint.RepositoryConfiguration.Tests.dll";
 pub const CONFIGURATION_DLL: &'static str = "StrataLint.Configuration.Tests.dll";
 pub const TEST_EVIDENCE_DLL: &'static str = "StrataLint.TestEvidence.Tests.dll";
 pub const ENGINEERING_DLL: &'static str = "StrataLint.Engineering.Tests.dll";
@@ -76,6 +79,8 @@ pub fn project_test_assembly(project: &[u8], count: usize, option: &[u8], has_fi
                 Some(FILEMAP_DLL)
             } else if project@ == REPOSITORY_FILEMAP_PROJECT.spec_bytes() {
                 Some(REPOSITORY_FILEMAP_DLL)
+            } else if project@ == REPOSITORY_CONFIGURATION_PROJECT.spec_bytes() {
+                Some(REPOSITORY_CONFIGURATION_DLL)
             } else {
                 None
             }
@@ -98,6 +103,8 @@ pub fn project_test_assembly(project: &[u8], count: usize, option: &[u8], has_fi
         Some(FILEMAP_DLL)
     } else if selftest_bytes_equal(project, REPOSITORY_FILEMAP_PROJECT.as_bytes()) {
         Some(REPOSITORY_FILEMAP_DLL)
+    } else if selftest_bytes_equal(project, REPOSITORY_CONFIGURATION_PROJECT.as_bytes()) {
+        Some(REPOSITORY_CONFIGURATION_DLL)
     } else {
         None
     }
@@ -117,6 +124,8 @@ pub fn prepared_project_path(filename: &[u8]) -> (project: Option<&'static str>)
         Some(FILEMAP_PROJECT)
     } else if filename@ == REPOSITORY_FILEMAP_DLL.spec_bytes() {
         Some(REPOSITORY_FILEMAP_PROJECT)
+    } else if filename@ == REPOSITORY_CONFIGURATION_DLL.spec_bytes() {
+        Some(REPOSITORY_CONFIGURATION_PROJECT)
     } else {
         None
     },
@@ -133,6 +142,8 @@ pub fn prepared_project_path(filename: &[u8]) -> (project: Option<&'static str>)
         Some(FILEMAP_PROJECT)
     } else if selftest_bytes_equal(filename, REPOSITORY_FILEMAP_DLL.as_bytes()) {
         Some(REPOSITORY_FILEMAP_PROJECT)
+    } else if selftest_bytes_equal(filename, REPOSITORY_CONFIGURATION_DLL.as_bytes()) {
+        Some(REPOSITORY_CONFIGURATION_PROJECT)
     } else {
         None
     }
