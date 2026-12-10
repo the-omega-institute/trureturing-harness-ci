@@ -379,7 +379,10 @@ pub fn run(options: &[OsString]) -> Result<i32> {
             workflow_inputs = workflow_script_fixture(&consumer, install)?;
             workflow_inputs.path()
         };
-        command.env("TRURETURING_WORKFLOW_SCRIPT_TEST_CHECKOUT", checkout);
+        command.env(
+            "TRURETURING_WORKFLOW_SCRIPT_TEST_CHECKOUT",
+            checkout.canonicalize()?,
+        );
     }
     let architecture_sources;
     if filename == crate::policy::ARCHITECTURE_DLL {
