@@ -161,6 +161,9 @@ pub fn run(options: &[OsString]) -> Result<i32> {
     ) {
         command.env("TRURETURING_FILEMAP_TEST_CHECKOUT", &consumer);
     }
+    if filename == crate::policy::REPOSITORY_CONTRACT_DLL {
+        command.env("TRURETURING_REPOSITORY_CONTRACT_CHECKOUT", &consumer);
+    }
     let status = command.status()?;
     if !status.success() {
         return Ok(status.code().unwrap_or(2));
