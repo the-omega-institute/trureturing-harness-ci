@@ -85,7 +85,8 @@ jobs:
             .github/standalone-projects/StrataLint.Engineering.Tests/StrataLint.Engineering.Tests.csproj \
             tools/tests/StrataLint.Configuration.Tests/StrataLint.Configuration.Tests.csproj \
             tools/tests/StrataLint.Runtime.Tests/StrataLint.Runtime.Tests.csproj \
-            tools/tests/StrataLint.FileMap.Tests/StrataLint.FileMap.Tests.csproj; do
+            tools/tests/StrataLint.FileMap.Tests/StrataLint.FileMap.Tests.csproj \
+            tools/tests/StrataLint.RepositoryFileMap.Tests/StrataLint.RepositoryFileMap.Tests.csproj; do
             dotnet build "$project" -c Release -p:RestoreLockedMode=true \
               -p:UseAppHost=false -p:SatelliteResourceLanguages=en "-p:PathMap=$PWD=/trureturing-tools" \
               "-p:OutDir=$RUNNER_TEMP/project-tests/" -nr:false
@@ -251,9 +252,14 @@ jobs:
           done
       - name: Qualify installed project tests and solution evidence through mise HTTP
         run: |
+          revision=85857ce8e90e3141aac4f78b7af74303c9209a1c
+          host="$RUNNER_TEMP/selftest-$revision"
+          git -C "$host" sparse-checkout disable
+          (cd "$host" && python3 -I -B .github/scripts/install-tools.py --archive-only \
+            --archive "$RUNNER_TEMP/archive-$revision/trureturing-tools.tar.gz")
           python3 -I -B ci-detect/tests/installed_project_test.py \
             "$RUNNER_TEMP/trureturing-admission-${{ matrix.platform }}.tar.gz" "$RUNNER_TEMP/project-tests" pinned-tools-source \
-            "$RUNNER_TEMP/selftest-85857ce8e90e3141aac4f78b7af74303c9209a1c"
+            "$host"
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9
         with:
           name: trureturing-admission-${{ matrix.platform }}

@@ -37,6 +37,9 @@ Verus checks the option mask transition and the required changed-paths option. T
 - `tools/tests/StrataLint.Configuration.Tests/StrataLint.Configuration.Tests.csproj`
 - `tools/tests/StrataLint.Runtime.Tests/StrataLint.Runtime.Tests.csproj`
 - `tools/tests/StrataLint.FileMap.Tests/StrataLint.FileMap.Tests.csproj`
+- `tools/tests/StrataLint.RepositoryFileMap.Tests/StrataLint.RepositoryFileMap.Tests.csproj`
+
+Run the RepositoryFileMap suite from the consumer repository root to check its registered files, Reg paths and CI manifests.
 
 Run the FileMap suite from the consumer repository root. Its canonical coverage test reads that checkout's `Meta/FILEMAP.toml` and the files it includes.
 
