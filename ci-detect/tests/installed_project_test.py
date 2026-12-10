@@ -880,6 +880,62 @@ def verify_lean_cache_script(driver, prepared, historical_host, work, cases):
     print("Installed LeanCacheScript reproduced 13 historical outcomes, the registered interface and its rollback", flush=True)
 
 
+def verify_scribe_project(driver, historical_host, work, env):
+    owner = "StrataLint.Scribe.Tests"
+    consumer = work / "scribe consumer"
+    subprocess.run(["git", "clone", "--quiet", "--shared", "--no-checkout", historical_host, consumer], check=True)
+    revision = subprocess.check_output(["git", "-C", historical_host, "rev-parse", "HEAD"], text=True).strip()
+    paths = ["/.editorconfig", "/Directory.Build.props", "/Directory.Packages.props", "/CLAUDE.md", "/lakefile.toml", "/global.json", "/Meta/", "/Golden/Projection/",
+             "/Blueprint/**/*.scribe.cs", "/D5/S1/Solenoid/HiddenFiberCompact.lean"]
+    subprocess.run(["git", "-C", consumer, "sparse-checkout", "set", "--no-cone", *paths], check=True)
+    subprocess.run(["git", "-C", consumer, "checkout", "--quiet", "--detach", revision], check=True)
+    (consumer / "Meta/tools-release.json").unlink()
+    assert not (consumer / "tools").exists()
+    profile = consumer / "Meta/scribe-test-project"
+    profile.mkdir()
+    manifest = profile / "mise.toml"
+    declaration = Path(__file__).with_name("scribe-test-project.toml")
+    shutil.copyfile(declaration, manifest)
+    env = env | {"MISE_TRUSTED_CONFIG_PATHS": str(consumer),
+                 "TRURETURING_SCRIBE_TEST_CHECKOUT": str(work / "wrong inherited checkout")}
+
+    def run(phase, *args):
+        folder = work / ("scribe-project-" + phase)
+        result = subprocess.run([driver, "project-test", *args], cwd=consumer, capture_output=True, text=True,
+                                env=env | {"TEST_RESULTS_DIRECTORY": str(folder)})
+        return result, list(folder.glob("invocation.*/*.trx"))
+
+    logical = [project(owner)]
+    result, reports = run("full", *logical)
+    assert result.returncode == 0, (result.stdout, result.stderr)
+    full, = reports
+    assert len(trx_rows(full, None)) == 1149
+    doc = ET.parse(full)
+    cases = sorted((r.attrib["testId"], r.attrib["testName"], r.attrib["outcome"])
+                   for r in doc.findall(".//{*}UnitTestResult"))
+    assert hashlib.sha256(json.dumps(cases, separators=(",", ":")).encode()).hexdigest() == "ed491b56fd76d6bc7a64c068f5fb76e6f116e01bf6341a0f605a683e6fbe18a7"
+    dlls = {Path(method.attrib["codeBase"]) for method in doc.findall(".//{*}TestMethod")}
+    dll, = dlls
+    assert dll.name == owner + ".dll" and dll.resolve().is_relative_to(Path(env["MISE_DATA_DIR"]).resolve())
+    selected = ["--filter", "FullyQualifiedName~ADeletedProjectionLeavesNothingToJudge"]
+    for phase, choice in (("filtered", logical), ("prepared", ["--built-assembly", dll])):
+        result, reports = run(phase, *choice, *selected)
+        report, = reports
+        row, = ET.parse(report).findall(".//{*}UnitTestResult")
+        assert result.returncode == 0 and (row.attrib["testId"], row.attrib["outcome"]) == ("330e40a2-a813-374d-64c9-31d904d56702", "Passed")
+    result, reports = run("empty", *logical, "--filter", NO_MATCH)
+    empty, = reports
+    assert result.returncode == 2 and not trx_rows(empty, None)
+    manifest.unlink()
+    result, reports = run("missing-pin", *logical, *selected)
+    assert result.returncode != 0 and not reports and "scribe-test-project" in result.stderr
+    shutil.copyfile(declaration, manifest)
+    result, reports = run("restored", *logical, *selected)
+    restored, = reports
+    assert result.returncode == 0 and trx_rows(restored, dll.parent) == trx_rows(report, dll.parent)
+    print("Installed Scribe project matched all 1149 cases, prepared assembly, filters and profile recovery", flush=True)
+
+
 def verify_truth_project(driver, historical_host, work, env):
     owner = "Trureturing.Truth.Tests"
     consumer = work / "truth-consumer"
@@ -1098,6 +1154,7 @@ def qualify(archive, url, work, prepared, managed, historical_host):
     verify_architecture(driver, prepared, historical_host, work, cases["architecture-project"])
     verify_workflow_script(driver, prepared, historical_host, work, cases["workflow-script-project"])
     verify_truth_project(driver, historical_host, work, env)
+    verify_scribe_project(driver, historical_host, work, env)
 
     # Bad host sources and a host-local assembly must have no effect.
     for owner in (EVIDENCE, ENGINEERING, CONFIGURATION, RUNTIME, FILEMAP, REPOSITORY_CONFIGURATION, RULES, ENGINE):
