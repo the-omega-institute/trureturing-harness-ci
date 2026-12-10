@@ -233,26 +233,48 @@ const PREPARE_DIGEST: &str = "TRURETURING_FILEMAP_REPORT_PREPARE_SOURCE_SHA256";
 const PREPARE_PACKAGE: workspace_package::Package = workspace_package::Package {
     profile: PREPARE_PROFILE,
     label: "report preparation",
-    releases: &[workspace_package::Release {
-        version: "0.1.0-alpha.5.pr.186",
-        assets: &[
-            (
-                "linux-arm64",
-                "sha256:15aedc835b0c5458eb3c63226c09a01188ea7b59a32968953ac8df91a93608f4",
-                "d5e9de12b7c61ed013e5ed0408a3dcafe2722902b0fbd873deca3442f9faa11f",
-            ),
-            (
-                "linux-x64",
-                "sha256:f3cf2aad4e7766d03ad4d7b9214f0ef187942a1d692476db0e4788babe90cf2d",
-                "852a5dc479564784816a67b8d495ef68aab616c5baf4fa25509f75ef4f7693ed",
-            ),
-            (
-                "macos-arm64",
-                "sha256:fd2488379b9ca2c785d33b75998935030156288ee708a7d7b7eb5ef29148bcca",
-                "1af5d55cdf00254e570ff79016f6ce8a737d3aab3d55a84043db02c6d162291a",
-            ),
-        ],
-    }],
+    releases: &[
+        workspace_package::Release {
+            version: "0.1.0-alpha.5.pr.186",
+            assets: &[
+                (
+                    "linux-arm64",
+                    "sha256:15aedc835b0c5458eb3c63226c09a01188ea7b59a32968953ac8df91a93608f4",
+                    "d5e9de12b7c61ed013e5ed0408a3dcafe2722902b0fbd873deca3442f9faa11f",
+                ),
+                (
+                    "linux-x64",
+                    "sha256:f3cf2aad4e7766d03ad4d7b9214f0ef187942a1d692476db0e4788babe90cf2d",
+                    "852a5dc479564784816a67b8d495ef68aab616c5baf4fa25509f75ef4f7693ed",
+                ),
+                (
+                    "macos-arm64",
+                    "sha256:fd2488379b9ca2c785d33b75998935030156288ee708a7d7b7eb5ef29148bcca",
+                    "1af5d55cdf00254e570ff79016f6ce8a737d3aab3d55a84043db02c6d162291a",
+                ),
+            ],
+        },
+        workspace_package::Release {
+            version: "0.1.0-alpha.6.pr.298",
+            assets: &[
+                (
+                    "linux-arm64",
+                    "sha256:3832c6eca081aeec35ce6e3b1080e80f3db2a01ae2ccb07f630c79f6e053aff9",
+                    "7fa6d027d7fbbf2614a2c3adbf9586bc0b53d100df47e387a00ff32b727c6216",
+                ),
+                (
+                    "linux-x64",
+                    "sha256:49daa3f1b8090c3b5b47a0303c5588c3543e1e5af3f21bdba195834aecade3be",
+                    "5793b96aad312688af1fd9c8763dfea40d5cffbc39cb0b0a84eea6d607af96f8",
+                ),
+                (
+                    "macos-arm64",
+                    "sha256:351701fce6f429237f8c8cf3eec8f9df00422cc4198c25066b72af4c21209beb",
+                    "72d12e7c3c540ac99442ccffc2aea7cd7c586e6c0cec719fbea3c0658812cb0e",
+                ),
+            ],
+        },
+    ],
 };
 
 fn preparation_registered(registry: &Registry, rows: &[WorktreeRow]) -> bool {
@@ -449,6 +471,36 @@ mod tests {
             fs::write(&registration, "").unwrap();
             assert!(read().is_err());
             fs::write(&registration, NATIVE).unwrap();
+        }
+    }
+
+    #[test]
+    fn prepare_workspace_accepts_only_the_matching_issued_asset() {
+        let previous = "0.1.0-alpha.5.pr.186";
+        let current = "0.1.0-alpha.6.pr.298";
+        let release = PREPARE_PACKAGE
+            .releases
+            .iter()
+            .find(|r| r.version == current)
+            .unwrap();
+        assert_eq!(release.assets.len(), 3);
+        for &(platform, checksum, executable) in release.assets {
+            assert_eq!(
+                PREPARE_PACKAGE
+                    .native_digest(current, platform, checksum)
+                    .unwrap(),
+                executable
+            );
+            assert!(
+                PREPARE_PACKAGE
+                    .native_digest(previous, platform, checksum)
+                    .is_err()
+            );
+            assert!(
+                PREPARE_PACKAGE
+                    .native_digest(current, platform, "sha256:invalid")
+                    .is_err()
+            );
         }
     }
 
