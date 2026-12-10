@@ -22,5 +22,16 @@
     "evidence": [
       "TEST_ASSEMBLY_EVIDENCE_ACCEPTED assembly=StrataLint.Engineering.Tests evidence=trx executed=6"
     ]
+  },
+  "StrataLint.Rules.Tests": {
+    "new_cases": [
+      "StrataLint.Rules.Tests.RegImplementationBoundaryTests.CurrentInterfaceSourcesAreTraversedOnceForTransitiveImplementationImports",
+      "StrataLint.Rules.Tests.RegImplementationBoundaryTests.ProtectedAndCandidateInterfaceSourcesUseTheirOwnSnapshots",
+      "StrataLint.Rules.Tests.RegImplementationBoundaryTests.ResolvedCurrentImportsUseTheSnapshot"
+    ],
+    "evidence": [
+      "TEST_ASSEMBLY_EVIDENCE_ACCEPTED assembly=StrataLint.Rules.Tests evidence=trx executed=321"
+    ],
+    "identities_sha256": "fa486d8998b47924dd40645d49e01a603acd0efacdda80d44df7a8c51c1ab980"
   }
 }

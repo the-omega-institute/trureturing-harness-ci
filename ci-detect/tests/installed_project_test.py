@@ -17,6 +17,8 @@ import xml.etree.ElementTree as ET
 EVIDENCE = "StrataLint.TestEvidence.Tests"
 ENGINEERING = "StrataLint.Engineering.Tests"
 CONFIGURATION = "StrataLint.Configuration.Tests"
+RULES = "StrataLint.Rules.Tests"
+RULES_FILTER = "FullyQualifiedName~Sl017AddedModuleWithUnreachableAnchorIsReported"
 RUNTIME = "StrataLint.Runtime.Tests"
 FILEMAP = "StrataLint.FileMap.Tests"
 REPOSITORY_FILEMAP = "StrataLint.RepositoryFileMap.Tests"
@@ -146,7 +148,7 @@ def qualify(archive, url, work, prepared, managed, historical_host):
     verify_repository_filemap(driver, prepared, historical_host, work, cases[REPOSITORY_FILEMAP])
 
     # Bad host sources and a host-local assembly must have no effect.
-    for owner in (EVIDENCE, ENGINEERING, CONFIGURATION, RUNTIME, FILEMAP, REPOSITORY_CONFIGURATION):
+    for owner in (EVIDENCE, ENGINEERING, CONFIGURATION, RUNTIME, FILEMAP, REPOSITORY_CONFIGURATION, RULES):
         declaration = consumer / project(owner)
         declaration.parent.mkdir(parents=True)
         declaration.write_text("invalid consumer project")
@@ -208,6 +210,13 @@ def qualify(archive, url, work, prepared, managed, historical_host):
     domains.write_bytes(original_domains)
     compare(REPOSITORY_CONFIGURATION, project(REPOSITORY_CONFIGURATION))
     print(f"{current_platform}: installed RepositoryConfiguration matched four historical cases and detected the damaged domain policy", flush=True)
+    rules_trx = compare(RULES, project(RULES))
+    identities = sorted([case.attrib["testId"], case.attrib["testName"], case.attrib["outcome"]]
+                        for case in ET.parse(rules_trx).findall(".//{*}UnitTestResult"))
+    assert hashlib.sha256(json.dumps(identities, separators=(",", ":")).encode()).hexdigest() == additions[RULES]["identities_sha256"]
+    compare("rules-filtered", project(RULES), "--filter", RULES_FILTER)
+    compare("no-match", project(RULES), "--filter", NO_MATCH)
+    print(f"{current_platform}: installed Rules preserved the historical cases, added producer cases and filter results", flush=True)
     compare(RUNTIME, project(RUNTIME))
     compare("runtime-filtered", project(RUNTIME), "--filter", RUNTIME_FILTER)
     compare("no-match", project(RUNTIME), "--filter", NO_MATCH)
@@ -222,7 +231,7 @@ def qualify(archive, url, work, prepared, managed, historical_host):
     print(f"{current_platform}: mise HTTP project-test matched Tools #226 and #229 (45 TestEvidence, 13 Engineering, 1 filtered, 0 no-match)", flush=True)
 
     print(f"{current_platform}: the current producer added 1 TestEvidence and 9 Engineering registration cases to the two historical suites", flush=True)
-    for owner in (EVIDENCE, ENGINEERING, CONFIGURATION, RUNTIME, FILEMAP, REPOSITORY_CONFIGURATION):
+    for owner in (EVIDENCE, ENGINEERING, CONFIGURATION, RUNTIME, FILEMAP, REPOSITORY_CONFIGURATION, RULES):
         compare(owner, "--built-assembly", prepared / (owner + ".dll"), assembly_dir=prepared)
     compare("filtered", "--built-assembly", prepared / (EVIDENCE + ".dll"), "--filter", FILTER, assembly_dir=prepared)
     for invalid in (prepared / "Unknown.Tests.dll", consumer / EVIDENCE / (EVIDENCE + ".dll")):
