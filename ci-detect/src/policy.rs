@@ -80,6 +80,9 @@ pub const RELEASE_CACHE_DLL: &'static str = "StrataLint.Cache.Release.Tests.dll"
 pub const PLAYBOOK_SCRIPT_PROJECT: &'static str =
     "tools/tests/StrataLint.PlaybookScript.Tests/StrataLint.PlaybookScript.Tests.csproj";
 pub const PLAYBOOK_SCRIPT_DLL: &'static str = "StrataLint.PlaybookScript.Tests.dll";
+pub const DECLARED_TEMPLATE_PROJECT: &'static str =
+    "tools/tests/StrataLint.DeclaredTemplate.Tests/StrataLint.DeclaredTemplate.Tests.csproj";
+pub const DECLARED_TEMPLATE_DLL: &'static str = "StrataLint.DeclaredTemplate.Tests.dll";
 pub const ENGINE_PROJECT: &'static str =
     "tools/tests/StrataLint.Engine.Tests/StrataLint.Engine.Tests.csproj";
 pub const ENGINE_DLL: &'static str = "StrataLint.Engine.Tests.dll";
@@ -137,6 +140,8 @@ pub fn project_test_assembly(project: &[u8], count: usize, option: &[u8], has_fi
                 Some(RELEASE_CACHE_DLL)
             } else if project@ == PLAYBOOK_SCRIPT_PROJECT.spec_bytes() {
                 Some(PLAYBOOK_SCRIPT_DLL)
+            } else if project@ == DECLARED_TEMPLATE_PROJECT.spec_bytes() {
+                Some(DECLARED_TEMPLATE_DLL)
             } else if project@ == ENGINE_PROJECT.spec_bytes() {
                 Some(ENGINE_DLL)
             } else if project@ == REPOSITORY_CONFIGURATION_PROJECT.spec_bytes() {
@@ -185,6 +190,8 @@ pub fn project_test_assembly(project: &[u8], count: usize, option: &[u8], has_fi
         Some(RELEASE_CACHE_DLL)
     } else if selftest_bytes_equal(project, PLAYBOOK_SCRIPT_PROJECT.as_bytes()) {
         Some(PLAYBOOK_SCRIPT_DLL)
+    } else if selftest_bytes_equal(project, DECLARED_TEMPLATE_PROJECT.as_bytes()) {
+        Some(DECLARED_TEMPLATE_DLL)
     } else if selftest_bytes_equal(project, ENGINE_PROJECT.as_bytes()) {
         Some(ENGINE_DLL)
     } else if selftest_bytes_equal(project, REPOSITORY_CONFIGURATION_PROJECT.as_bytes()) {
@@ -230,6 +237,8 @@ pub fn prepared_project_path(filename: &[u8]) -> (project: Option<&'static str>)
         Some(RELEASE_CACHE_PROJECT)
     } else if filename@ == PLAYBOOK_SCRIPT_DLL.spec_bytes() {
         Some(PLAYBOOK_SCRIPT_PROJECT)
+    } else if filename@ == DECLARED_TEMPLATE_DLL.spec_bytes() {
+        Some(DECLARED_TEMPLATE_PROJECT)
     } else if filename@ == ENGINE_DLL.spec_bytes() {
         Some(ENGINE_PROJECT)
     } else if filename@ == REPOSITORY_CONFIGURATION_DLL.spec_bytes() {
@@ -272,6 +281,8 @@ pub fn prepared_project_path(filename: &[u8]) -> (project: Option<&'static str>)
         Some(RELEASE_CACHE_PROJECT)
     } else if selftest_bytes_equal(filename, PLAYBOOK_SCRIPT_DLL.as_bytes()) {
         Some(PLAYBOOK_SCRIPT_PROJECT)
+    } else if selftest_bytes_equal(filename, DECLARED_TEMPLATE_DLL.as_bytes()) {
+        Some(DECLARED_TEMPLATE_PROJECT)
     } else if selftest_bytes_equal(filename, ENGINE_DLL.as_bytes()) {
         Some(ENGINE_PROJECT)
     } else if selftest_bytes_equal(filename, REPOSITORY_CONFIGURATION_DLL.as_bytes()) {

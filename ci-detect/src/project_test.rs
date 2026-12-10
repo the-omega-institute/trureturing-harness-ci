@@ -218,6 +218,9 @@ pub fn run(options: &[OsString]) -> Result<i32> {
     if filename == crate::policy::NATIVE_CACHE_DLL {
         command.env("TRURETURING_NATIVE_CACHE_TEST_CHECKOUT", &consumer);
     }
+    if filename == crate::policy::DECLARED_TEMPLATE_DLL {
+        command.env("TRURETURING_DECLARED_TEMPLATE_TEST_CHECKOUT", &consumer);
+    }
     if filename == crate::policy::PLAYBOOK_SCRIPT_DLL {
         command.env("TRURETURING_PLAYBOOK_TEST_CHECKOUT", &consumer);
         if has_installed_tools(&consumer) {
