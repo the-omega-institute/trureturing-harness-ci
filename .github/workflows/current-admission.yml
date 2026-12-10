@@ -279,6 +279,12 @@ jobs:
             python3 -I -B ci-detect/tests/installed_selftest.py "$RUNNER_TEMP/installed/trureturing-admission" \
               "$RUNNER_TEMP/admission-managed/StrataLint.dll" "$host" "$archive_dir/trureturing-tools.tar.gz"
           done
+      # The archived cache tests match CPython's rendering of failed Git commands.
+      - name: Select the historical project-test interpreter on macOS
+        if: runner.os == 'macOS'
+        uses: actions/setup-python@ece7cb06caefa5fff74198d8649806c4678c61a1 # v6
+        with:
+          python-version: '3.13.17'
       - name: Qualify installed project tests and solution evidence through mise HTTP
         run: |
           revision=85857ce8e90e3141aac4f78b7af74303c9209a1c
