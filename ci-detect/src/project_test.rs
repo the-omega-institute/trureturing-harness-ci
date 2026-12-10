@@ -215,6 +215,30 @@ pub fn run(options: &[OsString]) -> Result<i32> {
     if filename == crate::policy::REPOSITORY_CONTRACT_DLL {
         command.env("TRURETURING_REPOSITORY_CONTRACT_CHECKOUT", &consumer);
     }
+    let cache_workspace;
+    if filename == crate::policy::CACHE_DLL {
+        let suite = install.join("project-tests/cache");
+        let programs = suite.join("bin");
+        let inputs = if has_installed_tools(&consumer) {
+            consumer.clone()
+        } else {
+            cache_workspace = tempfile::tempdir()?;
+            let root = cache_workspace.path();
+            fs::create_dir(root.join("Meta"))?;
+            fs::copy(
+                consumer.join("Meta/ci-cache-paths.json"),
+                root.join("Meta/ci-cache-paths.json"),
+            )?;
+            std::os::unix::fs::symlink(suite.join("tools"), root.join("tools"))?;
+            root.to_path_buf()
+        };
+        let path = env::var_os("PATH").unwrap_or_default();
+        let paths = std::iter::once(programs.clone()).chain(env::split_paths(&path));
+        command.env("PATH", env::join_paths(paths)?)
+            .env("TRURETURING_CACHE_TEST_KEYS", programs.join("trureturing-dependency-cache"))
+            .env("TRURETURING_CACHE_TEST_INPUTS", inputs)
+            .env("TRURETURING_CACHE_TEST_CONTRACTS", install.join("project-tests/report-supervisor/contracts/bin/trureturing-cache-publish-contracts"));
+    }
     if filename == crate::policy::INSTRUCTION_CONTRACT_DLL {
         let tools = if has_installed_tools(&consumer) {
             consumer.join("tools")

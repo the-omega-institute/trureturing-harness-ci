@@ -445,6 +445,51 @@ def verify_instruction_contract(driver, prepared, historical_host, work, cases):
     print("Installed InstructionContract matched the historical suite, both Tools owners and the consumer Git index", flush=True)
 
 
+def verify_cache_project(driver, prepared, historical_host, work, cases):
+    owner = "StrataLint.Cache.Tests"
+    logical = project(owner)
+    assembly = owner + ".dll"
+    installed = driver.parent / "project-tests/assemblies"
+    clean = work / "cache project consumer"
+    manifest = Path("Meta/ci-cache-paths.json")
+    (clean / manifest.parent).mkdir(parents=True)
+    shutil.copyfile(historical_host / manifest, clean / manifest)
+
+    def compare(label, checkout, args, binaries, expected):
+        folder = work / ("cache-project-" + label)
+        env = os.environ | {"TEST_RESULTS_DIRECTORY": str(folder)}
+        run = subprocess.run([driver, "project-test", *args], cwd=checkout, env=env, capture_output=True, text=True)
+        trx, = folder.glob("invocation.*/*.trx")
+        rows = trx_rows(trx, binaries)
+        digest = hashlib.sha256(json.dumps(rows, separators=(",", ":")).encode()).hexdigest()
+        assert run.returncode == expected["exit"], (label, run.stdout, run.stderr)
+        assert (len(rows), digest) == (expected["rows"], expected["rows_sha256"]), (label, rows)
+        assert evidence_lines(run) == expected["evidence"], (label, evidence_lines(run))
+
+    compare("archive", historical_host, [logical], installed, cases[owner])
+    compare("installed", clean, [logical], installed, cases[owner])
+    compare("prepared", clean, ["--built-assembly", prepared / assembly], prepared, cases[owner])
+    match = "FullyQualifiedName~NativeArchivePathsComeOnlyFromTheRegisteredLayer"
+    compare("filtered", clean, [logical, "--filter", match], installed, cases["cache-project-filtered"])
+    compare("empty", clean, [logical, "--filter", NO_MATCH], installed, cases["no-match"])
+    selected = clean / manifest
+    original = selected.read_bytes()
+    try:
+        registration = json.loads(original)
+        registration["layers"]["project"] = [".lake/packages"]
+        selected.write_text(json.dumps(registration))
+        folder = work / "cache-project-invalid-registration"
+        method = owner + ".LeanCachePublishTests.ActionsInputPartitionUsesPinnedGenerationAndElanKey"
+        result = subprocess.run([driver, "project-test", logical, "--filter", "FullyQualifiedName=" + method],
+                                cwd=clean, env=os.environ | {"TEST_RESULTS_DIRECTORY": str(folder)}, capture_output=True)
+        trx, = folder.glob("invocation.*/*.trx")
+        assert result.returncode == 1 and trx_rows(trx, installed) == [[assembly, method, "Failed"]]
+    finally:
+        selected.write_bytes(original)
+    compare("restored", clean, [logical], installed, cases[owner])
+    print("Installed Cache matched 27 historical cases, the project-only key selection and the consuming cache registration", flush=True)
+
+
 def qualify(archive, url, work, prepared, managed, historical_host):
     historical = Path(__file__).with_name("documented_project_tests.json")
     cases = json.loads(historical.read_bytes())["cases"]
@@ -503,6 +548,7 @@ def qualify(archive, url, work, prepared, managed, historical_host):
     verify_report_supervisor(driver, prepared, historical_host, work, cases)
     verify_header_script(driver, prepared, historical_host, work, cases)
     verify_instruction_contract(driver, prepared, historical_host, work, cases)
+    verify_cache_project(driver, prepared, historical_host, work, cases)
 
     # Bad host sources and a host-local assembly must have no effect.
     for owner in (EVIDENCE, ENGINEERING, CONFIGURATION, RUNTIME, FILEMAP, REPOSITORY_CONFIGURATION, RULES, ENGINE):
