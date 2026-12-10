@@ -563,7 +563,9 @@ def verify_cache_release(driver, prepared, historical_host, work, cases):
         replay, rows = run("archive", [logical], installed, historical_host)
         digest = hashlib.sha256(json.dumps(rows, separators=(",", ":")).encode()).hexdigest()
         assert historical["exit"] == 2 and replay.returncode == 1, (replay.stdout, replay.stderr)
-        assert (len(rows), digest) == (historical["rows"], historical["rows_sha256"]), rows
+        assert (len(rows), digest) == (historical["rows"], historical["rows_sha256"]), (
+            digest, [row for row in rows if row[2] != "Passed"], replay.stdout, replay.stderr
+        )
         assert evidence_lines(replay) == historical["evidence"], evidence_lines(replay)
     compare("installed", [logical], installed, owner)
     compare("prepared", ["--built-assembly", prepared / assembly], prepared, owner)
