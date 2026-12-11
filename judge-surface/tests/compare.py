@@ -48,7 +48,10 @@ def check(binary, tree, original):
         root = Path(folder)
         before = result(["bash", original, root], root)
         after = result([binary, root], root)
-        assert before == after and after[0] == 64
+        assert before == after and after[0] == 64, (before, after)
+        alias = root / "linked"
+        alias.symlink_to(root,target_is_directory=True)
+        assert result(["bash",original,alias],root) == result([binary,alias],root)
         missing = result([binary, root, "--engine", root / "missing.dll"], root)
         assert missing[0] == 64 and not missing[1] and missing[2]
     print(f"PASS candidate Engine scanned {first[0]} files with {first[1]} findings; tracked insertion, rejection, restoration, detached selection and missing Engine")

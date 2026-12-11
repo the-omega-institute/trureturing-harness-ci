@@ -6,8 +6,35 @@ use std::error::Error;
 use std::ffi::OsString;
 use std::fs;
 use std::io::{self, BufRead, BufReader, Write};
-use std::path::{Path, PathBuf};
+use std::os::unix::fs::MetadataExt;
+use std::path::{Component, Path, PathBuf};
 use std::process::{Command, ExitCode, Stdio};
+
+// The shell operator reports its logical working directory, including symlink names.
+fn logical_directory(requested: &Path) -> io::Result<PathBuf> {
+    let current = env::current_dir()?;
+    let current_meta = fs::metadata(&current)?;
+    let base = env::var_os("PWD")
+        .map(PathBuf::from)
+        .filter(|dir| {
+            dir.is_absolute()
+                && fs::metadata(dir).is_ok_and(|meta| {
+                    (meta.dev(), meta.ino()) == (current_meta.dev(), current_meta.ino())
+                })
+        })
+        .unwrap_or(current);
+    let mut result = PathBuf::new();
+    for element in base.join(requested).components() {
+        match element {
+            Component::ParentDir => {
+                result.pop();
+            }
+            Component::CurDir => {}
+            entry => result.push(entry.as_os_str()),
+        }
+    }
+    Ok(result)
+}
 
 fn candidate_engine(root: &Path) -> Option<PathBuf> {
     let output = root.join("tools/StrataLint.Cli/bin/Release");
@@ -51,7 +78,10 @@ fn run(args: &[OsString]) -> Result<u8, Box<dyn Error>> {
             )
         }
     };
-    let root = fs::canonicalize(repository)?;
+    let root = logical_directory(Path::new(repository))?;
+    if !root.is_dir() {
+        return Err(format!("repository directory does not exist: {}", root.display()).into());
+    }
     let selected = selected_engine
         .map(Path::to_owned)
         .or_else(|| candidate_engine(&root));

@@ -48,6 +48,7 @@ jobs:
           dotnet-version: '10.0.x'
       - uses: jdx/mise-action@3277a0f272901982804abc53abd93520db809be4
         with:
+          working_directory: current
           version: 2026.11.12
           install: false
           cache: false
