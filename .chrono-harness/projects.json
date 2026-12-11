@@ -8,7 +8,9 @@
     "ci-detect",
     "ci-detect-tests",
     "operator-await",
-    "operator-await-tests"
+    "operator-await-tests",
+    "research-deposit",
+    "research-deposit-tests"
   ],
   "projects": [
     {
@@ -118,6 +120,43 @@
           "argv": [
             "-c",
             "cd operator-await && exec cargo test --locked"
+          ]
+        }
+      }
+    },
+    {
+      "id": "research-deposit",
+      "kind": "production",
+      "language": "rust",
+      "root": "research-deposit",
+      "test_project": "research-deposit-tests",
+      "actions": {
+        "build": {
+          "operation": "build.research-deposit",
+          "tool": "sh",
+          "argv": [
+            "-c",
+            "cd research-deposit && exec cargo build --release --locked"
+          ]
+        }
+      }
+    },
+    {
+      "id": "research-deposit-tests",
+      "kind": "test",
+      "language": "rust",
+      "root": "research-deposit/tests",
+      "tests_for": "research-deposit",
+      "test_groups": {
+        "research-deposit-tests": "execute"
+      },
+      "actions": {
+        "execute": {
+          "operation": "test.research-deposit",
+          "tool": "sh",
+          "argv": [
+            "-c",
+            "cd research-deposit && exec cargo test --locked"
           ]
         }
       }

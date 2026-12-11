@@ -20,7 +20,8 @@
     "tests": [
       "readings-tests",
       "ci-detect-tests",
-      "operator-await-tests"
+      "operator-await-tests",
+      "research-deposit-tests"
     ],
     "bind": [
       "base",
