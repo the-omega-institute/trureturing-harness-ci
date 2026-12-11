@@ -51,6 +51,12 @@ pub fn review_brief_ready(bytes: u64) -> (ready: bool)
     bytes > 5000
 }
 
+pub fn research_ci_green(required: bool, current: bool) -> (green: bool)
+    ensures green == (required && current),
+{
+    required && current
+}
+
 pub enum CheckOutcome { Success, Timeout, Cancelled, Failure }
 
 pub fn check_outcome(code: u8) -> (outcome: CheckOutcome)

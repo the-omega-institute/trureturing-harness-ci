@@ -460,6 +460,18 @@
       ]
     },
     {
+      "path": "ci-detect/src/bin/trureturing-final-ci.rs",
+      "owner": "ci-detect",
+      "surface": "product",
+      "cost": "unmeasured",
+      "edges": [
+        {
+          "kind": "test-execution",
+          "to": "test:ci-detect-tests"
+        }
+      ]
+    },
+    {
       "path": "ci-detect/src/bin/trureturing-postb-ready.rs",
       "owner": "ci-detect",
       "surface": "product",
