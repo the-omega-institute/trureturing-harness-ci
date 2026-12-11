@@ -26,8 +26,30 @@ fn fixture() -> Value {
         carrier(format!("{issue}#issuecomment-2"),fence("terminal",terminal),END)]}],
         "evidence":[carrier(evidence,"evidence\nproof_shape: content".into(),END)]})
 }
+// Exercise the same verified classifier that the product uses. The CLI never
+// constructs the forbidden combinations from a well-formed reading.
+#[allow(dead_code)]
+#[path = "../src/policy.rs"]
+mod policy;
+
+#[test]
+fn test_illegal_xz_and_yz_are_rejected() {
+    for (content_shape, surprise) in [(true, false), (false, true), (true, true)] {
+        assert_eq!(policy::mode(Some(content_shape), surprise, true), None);
+    }
+}
+
+fn readout_command() -> std::path::PathBuf {
+    let test = std::env::current_exe().unwrap();
+    if test.file_name() == Some(std::ffi::OsStr::new("trureturing-research-readouts-test")) {
+        test.with_file_name("trureturing-research-readouts")
+    } else {
+        env!("CARGO_BIN_EXE_trureturing-research-readouts").into()
+    }
+}
+
 fn cli(input: &str) -> std::process::Output {
-    let mut child = Command::new(env!("CARGO_BIN_EXE_trureturing-research-readouts"))
+    let mut child = Command::new(readout_command())
         .args(["--as-of", AFTER])
         .stdin(Stdio::piped())
         .stdout(Stdio::piped())
@@ -145,8 +167,7 @@ fn run_live(root: &std::path::Path, use_make_input: bool) -> std::process::Outpu
     paths.extend(std::env::split_paths(
         &std::env::var_os("PATH").unwrap_or_default(),
     ));
-    let binary = env!("CARGO_BIN_EXE_trureturing-research-readouts");
-    let mut cmd = Command::new(binary);
+    let mut cmd = Command::new(readout_command());
     cmd.args(["--as-of", AFTER])
         .env("READOUT_FIXTURE", root)
         .env("PATH", std::env::join_paths(&paths).unwrap())
@@ -188,15 +209,8 @@ fn test_live_loader_names_missing_carrier_fields() {
 #[test]
 fn consumer_reading_scenarios_run_through_the_command() {
     let status = Command::new("python3")
-        .args(["-I", "-B"])
-        .arg(concat!(
-            env!("CARGO_MANIFEST_DIR"),
-            "/tests/consumer_contract.py"
-        ))
-        .env(
-            "READOUT_TEST_COMMAND",
-            env!("CARGO_BIN_EXE_trureturing-research-readouts"),
-        )
+        .args(["-I", "-B", "-c", include_str!("consumer_contract.py")])
+        .env("READOUT_TEST_COMMAND", readout_command())
         .status()
         .expect("run Python consumer fixtures");
     assert!(

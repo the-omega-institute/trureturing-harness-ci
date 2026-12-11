@@ -9,3 +9,5 @@ The production functions in `src/policy.rs` classify measured coordinates and ac
 From this directory run `cargo test --locked`. The CI workflow builds Linux x86-64, Linux ARM64 and macOS ARM64 assets and verifies the production policy with the selected Verus toolchain on Linux x86-64 and macOS ARM64.
 
 Use `trureturing-research-readouts section-context SOURCE.md THEOREM` to include a numbered section’s standing assumptions in a theorem review brief. The command returns the original source lines from the heading up to the first following line containing the requested theorem marker. It reports missing input, missing heading and missing theorem with exit codes 2, 3 and 4.
+
+The release archive also contains `trureturing-research-readouts-test`. Run it beside the installed command to check the historical research-readout cases, including live-loader behavior against local REST fixtures. It runs the Python consumer fixtures with `python3` and reports each test by name.
