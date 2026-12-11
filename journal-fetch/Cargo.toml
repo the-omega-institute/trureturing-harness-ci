@@ -1,0 +1,11 @@
+[package]
+name = "trureturing-journal-fetch"
+version = "0.1.0-alpha.1"
+edition = "2024"
+publish = false
+license = "Apache-2.0"
+
+[dependencies]
+regex = "1"
+tempfile = "3"
+verus_builtin_macros = "=0.0.0-2026-11-22-0344"

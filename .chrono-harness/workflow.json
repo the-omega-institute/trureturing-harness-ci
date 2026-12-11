@@ -19,7 +19,8 @@
   "integration": {
     "tests": [
       "readings-tests",
-      "ci-detect-tests"
+      "ci-detect-tests",
+      "journal-fetch-tests"
     ],
     "bind": [
       "base",
