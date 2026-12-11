@@ -210,6 +210,8 @@ def package(command, managed, source, runtime, output, check_fast, project_tests
             if hashlib.sha256(path.read_bytes()).hexdigest() != material["sha256"]:
                 raise ValueError(f"wrong registered rule build material: {path}")
         files[member] = published
+        if member.startswith("managed/Scripting/"):
+            files["project-tests/assemblies/" + member.removeprefix("managed/")] = published
     for name in ("StrataLint.Lean.runtimeconfig.json", "Scripting/ScribeScriptAllowlist.txt"):
         files["project-tests/assemblies/" + name] = managed / name
     for category, catalog in (("workflow", "workflow-project-inputs.txt"), ("script", "script-project-inputs.txt"),

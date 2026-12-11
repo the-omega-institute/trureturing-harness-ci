@@ -92,7 +92,7 @@ The WorkflowScript project reads the invoking Makefile and workflows. After with
 
 StrataLint.ScriptTests exercises the calling checkout's scripts. When the Tools archive is absent, Admission supplies 49 registered inputs and honors tracked changes and deletions. The full suite reproduces 85 passing and 8 failing cases on both historical hosts.
 
-The full StrataLint.Tests project uses the caller's repository and Lean toolchain. The installation supplies its registered Tools inputs, CLI, analyzers and Scribe script allowlist. The full command preserves the test run's exit status and also accepts a VSTest filter.
+The full StrataLint.Tests project uses the caller's repository and Lean toolchain. The installation supplies its registered Tools inputs, CLI, analyzers, banned-symbol rules and Scribe script allowlist. The full command preserves the test run's exit status and also accepts a VSTest filter.
 
 The RepositoryConfiguration suite reads the invoking checkout’s FILEMAP and domain policy to verify the canonical policy snapshot and the Chronicle and Papers routes.
 
