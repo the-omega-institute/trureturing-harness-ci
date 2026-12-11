@@ -5,6 +5,34 @@ use verus_builtin_macros::verus;
 use vstd::prelude::*;
 
 verus! {
+pub enum FilingAction { Keep, Changed, Create }
+
+pub fn filing_action(mapped: bool, snapshot_matches: bool) -> (action: FilingAction)
+    ensures
+        (action is Keep) == mapped,
+        (action is Changed) == (!mapped && !snapshot_matches),
+        (action is Create) == (!mapped && snapshot_matches),
+{
+    if mapped { FilingAction::Keep }
+    else if snapshot_matches { FilingAction::Create }
+    else { FilingAction::Changed }
+}
+
+pub enum SearchRetry { Stop, EmptyEof, Quota(u8) }
+
+// The EOF retry belongs only to the first attempt. Quota waits can follow it.
+pub fn search_retry(code: i32, first: bool, empty_eof: bool, quota: bool, used: u8) -> (next: SearchRetry)
+    ensures
+        (next is EmptyEof) == (code == 1 && first && empty_eof),
+        (next is Quota) == (code == 1 && !(first && empty_eof) && quota && used < 6),
+        match next { SearchRetry::Quota(n) => n as int == used as int + 1 && 1 <= n <= 6, _ => true },
+{
+    if code != 1 { SearchRetry::Stop }
+    else if first && empty_eof { SearchRetry::EmptyEof }
+    else if quota && used < 6 { SearchRetry::Quota(used + 1) }
+    else { SearchRetry::Stop }
+}
+
 // Return the first unclaimed attempt at or after start, or the end of the supplied range.
 pub fn first_free_attempt(occupied: &[bool], start: usize) -> (selected: usize)
     ensures
@@ -30,10 +58,44 @@ pub fn first_free_attempt(occupied: &[bool], start: usize) -> (selected: usize)
     attempt
 }
 
+// Digits arrive most-significant first with leading zeroes removed. Ties use the original path.
+pub fn prefer_attempt_result(candidate: &[u8], current: &[u8], later_path: bool) -> (prefer: bool)
+    ensures
+        candidate.len() != current.len() ==> prefer == (candidate.len() > current.len()),
+        candidate@ == current@ ==> prefer == later_path,
+        forall|i: int| candidate.len() == current.len() && 0 <= i < candidate.len()
+            && (forall|j: int| 0 <= j < i ==> #[trigger] candidate@[j] == current@[j])
+            && #[trigger] candidate@[i] != current@[i] ==> prefer == (candidate@[i] > current@[i]),
+{
+    if candidate.len() != current.len() {
+        return candidate.len() > current.len();
+    }
+    let mut i = 0;
+    while i < candidate.len()
+        invariant
+            candidate.len() == current.len(),
+            i <= candidate.len(),
+            forall|j: int| 0 <= j < i ==> #[trigger] candidate@[j] == current@[j],
+        decreases candidate.len() - i,
+    {
+        if candidate[i] != current[i] {
+            return candidate[i] > current[i];
+        }
+        i += 1;
+    }
+    later_path
+}
+
 pub fn review_brief_ready(bytes: u64) -> (ready: bool)
     ensures ready == (bytes > 5000),
 {
     bytes > 5000
+}
+
+pub fn research_ci_green(required: bool, current: bool) -> (green: bool)
+    ensures green == (required && current),
+{
+    required && current
 }
 
 pub enum CheckOutcome { Success, Timeout, Cancelled, Failure }

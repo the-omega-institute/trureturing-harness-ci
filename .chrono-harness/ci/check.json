@@ -20,6 +20,7 @@
       ".chrono-harness/pr-reminders.sqlite3-shm",
       "oeis-readings/target/",
       "ci-detect/target/",
+      "operator-await/target/",
       "research-deposit/target/"
     ],
     "required_inputs": [
@@ -43,6 +44,12 @@
           "test:ci-detect-tests"
         ],
         "report_path": ".chrono-harness/state/ci-detect-tests/check.json"
+      },
+      "operator-await-tests": {
+        "tests": [
+          "test:operator-await-tests"
+        ],
+        "report_path": ".chrono-harness/state/operator-await-tests/check.json"
       },
       "research-deposit-tests": {
         "tests": [

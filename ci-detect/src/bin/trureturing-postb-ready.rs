@@ -6,6 +6,7 @@ use std::{
     path::{Path, PathBuf},
     process::{Command, ExitCode, ExitStatus, Stdio},
 };
+use trureturing_ci_detect::flight_result::{self, Caller};
 use trureturing_ci_detect::policy::review_brief_ready;
 
 struct Failure(u8, String);
@@ -168,36 +169,7 @@ fn last_flight(logs: &Path, lane: &str) -> Result<String> {
 }
 
 fn latest_result(flights: &Path, flight: &str) -> Result<PathBuf> {
-    let entries = match fs::read_dir(flights.join(flight)) {
-        Ok(entries) => entries,
-        Err(e) if e.kind() == io::ErrorKind::NotFound => {
-            return Err(failure(11, "INPUT_MISSING", flight));
-        }
-        Err(e) => return Err(e.into()),
-    };
-    let mut latest = None;
-    for item in entries {
-        let entry = item?;
-        let name = entry.file_name();
-        let Some(digits) = name.to_str().and_then(|s| s.strip_prefix("attempt-")) else {
-            continue;
-        };
-        if digits.is_empty() || !digits.bytes().all(|b| b.is_ascii_digit()) {
-            continue;
-        }
-        let result = entry.path().join("result.json");
-        if !result.is_file() {
-            continue;
-        }
-        // Attempt numbers are unbounded. Break equal numeric ties by the recorded path.
-        let number = digits.trim_start_matches('0');
-        let candidate = (number.len(), number.to_owned(), result);
-        if latest.as_ref().is_none_or(|prior| candidate > *prior) {
-            latest = Some(candidate);
-        }
-    }
-    latest
-        .map(|(_, _, path)| path)
+    flight_result::latest_result(&flights.join(flight), Caller::PostB)?
         .ok_or_else(|| failure(11, "INPUT_MISSING", flight))
 }
 

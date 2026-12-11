@@ -2,9 +2,11 @@ use serde::Deserialize;
 use std::env;
 use std::ffi::OsStr;
 use std::fs;
-use std::io::ErrorKind;
+use std::io::{self, ErrorKind, Write};
+use std::os::unix::ffi::OsStrExt;
 use std::path::{Path, PathBuf};
 use std::process::{Command, ExitCode};
+use trureturing_ci_detect::flight_result::{self, Caller};
 use trureturing_ci_detect::policy::first_free_attempt;
 
 const RETRY_LIMIT: usize = 40;
@@ -107,8 +109,47 @@ fn next(runner: &OsStr, flight: &str, requested: &str) -> Result<Option<String>,
     Ok((selected <= RETRY_LIMIT).then(|| selected.to_string()))
 }
 
+fn completed_result(flight: &OsStr) -> ExitCode {
+    let id = flight.as_bytes();
+    if id.len() != 24
+        || !id
+            .iter()
+            .all(|b| b.is_ascii_digit() || (b'a'..=b'f').contains(b))
+    {
+        eprintln!("PIPELINE_DATA_ERROR invalid flight id");
+        return ExitCode::from(16);
+    }
+    let Some(root) = env::var_os("SSHX_HOME") else {
+        eprintln!("PIPELINE_DATA_ERROR 'SSHX_HOME'");
+        return ExitCode::from(16);
+    };
+    match flight_result::latest_result(&PathBuf::from(root).join(flight), Caller::Pipeline) {
+        Ok(Some(path)) => {
+            let mut out = io::stdout().lock();
+            if out
+                .write_all(path.as_os_str().as_bytes())
+                .and_then(|_| out.write_all(b"\n"))
+                .is_err()
+            {
+                return ExitCode::from(16);
+            }
+        }
+        Ok(None) => println!("NO_RESULT"),
+        Err(e) => {
+            eprintln!("PIPELINE_DATA_ERROR {e}");
+            return ExitCode::from(16);
+        }
+    }
+    ExitCode::SUCCESS
+}
+
 fn main() -> ExitCode {
     let args: Vec<_> = env::args_os().skip(1).collect();
+    if let [mode, flight] = args.as_slice()
+        && mode == "--latest-result"
+    {
+        return completed_result(flight);
+    }
     let [runner, flight, requested] = args.as_slice() else {
         eprintln!("usage: trureturing-seat-attempt RUNNER FLIGHT ATTEMPT");
         return ExitCode::from(3);
