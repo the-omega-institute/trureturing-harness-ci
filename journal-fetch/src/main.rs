@@ -218,3 +218,54 @@ fn main() -> ExitCode {
         }
     }
 }
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn sorted_distinct_jis_links_retain_the_volume_and_author_in_output_names() {
+        let v = Volume {
+            jis: true,
+            number: "27".into(),
+            tag: "JIS27".into(),
+        };
+        let links=v.papers(b"VOL27/Tenner/tenner12.html VOL27/Harris/h2.html VOL28/Tenner/tenner12.html VOL27/Tenner/tenner12.html VOL27/H/a-b.html");
+        assert_eq!(
+            links.into_iter().collect::<Vec<_>>(),
+            ["VOL27/Harris/h2.pdf", "VOL27/Tenner/tenner12.pdf"]
+        );
+        assert_eq!(
+            v.paper("VOL27/Tenner/tenner12.pdf").1,
+            "JIS27_VOL27_Tenner_tenner12.txt"
+        );
+    }
+
+    #[test]
+    fn integers_volume_uses_absolute_pdf_links_and_original_names() {
+        let v = Volume {
+            jis: false,
+            number: "24".into(),
+            tag: "INTEGERS24".into(),
+        };
+        let links=v.papers(b"y81/y81.pdf https://math.colgate.edu/~integers/y104/y104.pdf https://math.colgate.edu/~integers/y81/y81.pdf");
+        assert_eq!(links.len(), 2);
+        assert_eq!(v.paper(links.first().unwrap()).1, "INTEGERS24_y104.txt");
+        assert_eq!(v.index().1, "int24.html");
+    }
+
+    #[test]
+    fn missing_or_empty_text_can_be_retried_and_a_failed_conversion_never_publishes() {
+        assert!(policy::needs_extraction(false, 0));
+        assert!(policy::needs_extraction(true, 0));
+        assert!(!policy::needs_extraction(true, 1));
+        for transport in [false, true] {
+            for extractor in [false, true] {
+                assert_eq!(
+                    policy::publish_text(transport, extractor),
+                    transport && extractor
+                );
+            }
+        }
+    }
+}

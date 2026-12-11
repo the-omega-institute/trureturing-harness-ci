@@ -54,6 +54,7 @@ jobs:
         working-directory: journal-fetch
         run: |
           cargo fmt --check
+          cargo test --locked
           cargo build --release --locked
           python3 -B tests/compare.py target/release/trureturing-journal-fetch "$GITHUB_WORKSPACE/predecessor/tools/scripts/agent/openproblem/fetch-journal.sh"
       - name: Verify the completed-text and publication decisions

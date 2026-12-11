@@ -6,7 +6,9 @@
     "readings",
     "readings-tests",
     "ci-detect",
-    "ci-detect-tests"
+    "ci-detect-tests",
+    "journal-fetch",
+    "journal-fetch-tests"
   ],
   "projects": [
     {
@@ -79,6 +81,43 @@
           "argv": [
             "-c",
             "cd ci-detect && MISE_TRUSTED_CONFIG_PATHS=\"$PWD\" MISE_ACTIVATE_AGGRESSIVE=1 exec mise exec http:chrono-ci -- cargo test --locked"
+          ]
+        }
+      }
+    },
+    {
+      "id": "journal-fetch",
+      "kind": "production",
+      "language": "rust",
+      "root": "journal-fetch",
+      "test_project": "journal-fetch-tests",
+      "actions": {
+        "build": {
+          "operation": "build.journal-fetch",
+          "tool": "sh",
+          "argv": [
+            "-c",
+            "cd journal-fetch && exec cargo build --release --locked"
+          ]
+        }
+      }
+    },
+    {
+      "id": "journal-fetch-tests",
+      "kind": "test",
+      "language": "rust",
+      "root": "journal-fetch/tests",
+      "tests_for": "journal-fetch",
+      "test_groups": {
+        "journal-fetch-tests": "execute"
+      },
+      "actions": {
+        "execute": {
+          "operation": "test.journal-fetch",
+          "tool": "sh",
+          "argv": [
+            "-c",
+            "cd journal-fetch && exec cargo test --locked"
           ]
         }
       }

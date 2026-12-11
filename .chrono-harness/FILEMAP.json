@@ -322,6 +322,13 @@
       "edges": []
     },
     {
+      "path": ".github/workflows/journal-fetch.yml",
+      "owner": "host",
+      "surface": "product",
+      "cost": "unmeasured",
+      "edges": []
+    },
+    {
       "path": ".github/workflows/oeis-readings.yml",
       "owner": "host",
       "surface": "product",
@@ -513,6 +520,102 @@
       ]
     },
     {
+      "path": "journal-fetch/Cargo.lock",
+      "owner": "journal-fetch",
+      "surface": "product",
+      "cost": "unmeasured",
+      "edges": [
+        {
+          "kind": "test-execution",
+          "to": "test:journal-fetch-tests"
+        }
+      ]
+    },
+    {
+      "path": "journal-fetch/Cargo.toml",
+      "owner": "journal-fetch",
+      "surface": "product",
+      "cost": "unmeasured",
+      "edges": [
+        {
+          "kind": "test-execution",
+          "to": "test:journal-fetch-tests"
+        }
+      ]
+    },
+    {
+      "path": "journal-fetch/README.md",
+      "owner": "journal-fetch",
+      "surface": "documentation",
+      "cost": "unmeasured",
+      "edges": [
+        {
+          "kind": "test-execution",
+          "to": "test:journal-fetch-tests"
+        }
+      ]
+    },
+    {
+      "path": "journal-fetch/rust-toolchain.toml",
+      "owner": "journal-fetch",
+      "surface": "product",
+      "cost": "unmeasured",
+      "edges": [
+        {
+          "kind": "test-execution",
+          "to": "test:journal-fetch-tests"
+        }
+      ]
+    },
+    {
+      "path": "journal-fetch/src/main.rs",
+      "owner": "journal-fetch",
+      "surface": "product",
+      "cost": "unmeasured",
+      "edges": [
+        {
+          "kind": "test-execution",
+          "to": "test:journal-fetch-tests"
+        }
+      ]
+    },
+    {
+      "path": "journal-fetch/src/policy.rs",
+      "owner": "journal-fetch",
+      "surface": "product",
+      "cost": "unmeasured",
+      "edges": [
+        {
+          "kind": "test-execution",
+          "to": "test:journal-fetch-tests"
+        }
+      ]
+    },
+    {
+      "path": "journal-fetch/tests/compare.py",
+      "owner": "journal-fetch-tests",
+      "surface": "product",
+      "cost": "unmeasured",
+      "edges": [
+        {
+          "kind": "test-execution",
+          "to": "test:journal-fetch-tests"
+        }
+      ]
+    },
+    {
+      "path": "journal-fetch/tests/round73.json",
+      "owner": "journal-fetch-tests",
+      "surface": "product",
+      "cost": "unmeasured",
+      "edges": [
+        {
+          "kind": "test-execution",
+          "to": "test:journal-fetch-tests"
+        }
+      ]
+    },
+    {
       "path": "oeis-readings/.gitignore",
       "owner": "host",
       "surface": "product",
@@ -656,6 +759,13 @@
       ],
       "timeout_seconds": 600,
       "output_limit_bytes": 2097152
+    },
+    "test:journal-fetch-tests": {
+      "operations": [
+        "test.journal-fetch"
+      ],
+      "timeout_seconds": 600,
+      "output_limit_bytes": 2097152
     }
   },
   "cost_models": {
@@ -674,6 +784,10 @@
     },
     {
       "test": "ci-detect-tests",
+      "cost": "unmeasured"
+    },
+    {
+      "test": "journal-fetch-tests",
       "cost": "unmeasured"
     }
   ]
