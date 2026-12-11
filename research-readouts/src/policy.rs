@@ -75,7 +75,7 @@ pub fn timely_answer(outcome: Option<bool>, settled: Option<i64>, deadline: i64)
 #[cfg(test)]
 mod tests {
     #[test]
-    fn unsettled_units_reject_content_shape_or_surprise() {
+    fn test_illegal_xz_and_yz_are_rejected() {
         for (content_shape, surprise) in [(true, false), (false, true), (true, true)] {
             assert_eq!(super::mode(Some(content_shape), surprise, true), None);
         }
