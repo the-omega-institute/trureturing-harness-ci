@@ -269,6 +269,12 @@
       "owner": "ci-detect",
       "kind": "build-output",
       "tracked": false
+    },
+    {
+      "path": "operator-await/target/",
+      "owner": "operator-await",
+      "kind": "build-output",
+      "tracked": false
     }
   ]
 }
