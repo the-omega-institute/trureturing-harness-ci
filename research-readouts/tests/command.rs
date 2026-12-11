@@ -26,8 +26,30 @@ fn fixture() -> Value {
         carrier(format!("{issue}#issuecomment-2"),fence("terminal",terminal),END)]}],
         "evidence":[carrier(evidence,"evidence\nproof_shape: content".into(),END)]})
 }
+// Exercise the same verified classifier that the product uses. The CLI never
+// constructs the forbidden combinations from a well-formed reading.
+#[allow(dead_code)]
+#[path = "../src/policy.rs"]
+mod policy;
+
+#[test]
+fn test_illegal_xz_and_yz_are_rejected() {
+    for (content_shape, surprise) in [(true, false), (false, true), (true, true)] {
+        assert_eq!(policy::mode(Some(content_shape), surprise, true), None);
+    }
+}
+
+fn readout_command() -> std::path::PathBuf {
+    let test = std::env::current_exe().unwrap();
+    if test.file_name() == Some(std::ffi::OsStr::new("trureturing-research-readouts-test")) {
+        test.with_file_name("trureturing-research-readouts")
+    } else {
+        env!("CARGO_BIN_EXE_trureturing-research-readouts").into()
+    }
+}
+
 fn cli(input: &str) -> std::process::Output {
-    let mut child = Command::new(env!("CARGO_BIN_EXE_trureturing-research-readouts"))
+    let mut child = Command::new(readout_command())
         .args(["--as-of", AFTER])
         .stdin(Stdio::piped())
         .stdout(Stdio::piped())
@@ -68,7 +90,11 @@ fn computes_exact_fractions_and_does_not_score_an_unsettled_answer() {
     assert_eq!(data["batch"]["score_coverage"], "0");
 }
 #[test]
-fn invalid_input_has_a_named_error_and_no_partial_stdout() {
+fn test_cli_strict_json_and_no_partial_stdout_on_failure() {
+    let good = cli(&fixture().to_string());
+    assert!(good.status.success());
+    let data: Value = serde_json::from_slice(&good.stdout).unwrap();
+    assert_eq!(data["units"][0]["mode"], "p25");
     let mut invalid = fixture();
     invalid["issues"][0]["comments"][0]["updated_at"] = json!(END);
     let mut missing = fixture();
@@ -97,8 +123,7 @@ fn invalid_input_has_a_named_error_and_no_partial_stdout() {
     }
 }
 
-#[test]
-fn live_loader_reads_all_pages_and_resolves_the_cited_pull_request() {
+fn live_fixture() -> (tempfile::TempDir, Value) {
     use std::fs;
     use std::os::unix::fs::PermissionsExt;
     let temp = tempfile::tempdir().unwrap();
@@ -134,26 +159,32 @@ esac
     )
     .unwrap();
     fs::set_permissions(&gh, fs::Permissions::from_mode(0o755)).unwrap();
+    (temp, batch)
+}
+
+fn run_live(root: &std::path::Path, use_make_input: bool) -> std::process::Output {
     let mut paths = vec![root.to_owned()];
     paths.extend(std::env::split_paths(
         &std::env::var_os("PATH").unwrap_or_default(),
     ));
-    let binary = env!("CARGO_BIN_EXE_trureturing-research-readouts");
-    let run_live = |use_make_input| {
-        let mut cmd = Command::new(binary);
-        cmd.args(["--as-of", AFTER])
-            .env("READOUT_FIXTURE", root)
-            .env("PATH", std::env::join_paths(&paths).unwrap())
-            .env_remove("READOUT_ISSUES");
-        if use_make_input {
-            cmd.env("READOUT_ISSUES", "  7  ");
-        } else {
-            cmd.args(["--issue", "7"]);
-        }
-        cmd.output().unwrap()
-    };
+    let mut cmd = Command::new(readout_command());
+    cmd.args(["--as-of", AFTER])
+        .env("READOUT_FIXTURE", root)
+        .env("PATH", std::env::join_paths(&paths).unwrap())
+        .env_remove("READOUT_ISSUES");
+    if use_make_input {
+        cmd.env("READOUT_ISSUES", "  7  ");
+    } else {
+        cmd.args(["--issue", "7"]);
+    }
+    cmd.output().unwrap()
+}
+
+#[test]
+fn test_live_issue_loader_paginates_comments_and_resolves_citations() {
+    let (temp, batch) = live_fixture();
     for use_make_input in [false, true] {
-        let output = run_live(use_make_input);
+        let output = run_live(temp.path(), use_make_input);
         assert!(
             output.status.success(),
             "{}",
@@ -161,11 +192,15 @@ esac
         );
         assert_eq!(output.stdout, cli(&batch.to_string()).stdout);
     }
+}
 
+#[test]
+fn test_live_loader_names_missing_carrier_fields() {
+    let (temp, batch) = live_fixture();
     let mut missing_body = batch["issues"][0]["issue"].clone();
     missing_body.as_object_mut().unwrap().remove("body");
-    fs::write(root.join("issue"), missing_body.to_string()).unwrap();
-    let output = run_live(false);
+    std::fs::write(temp.path().join("issue"), missing_body.to_string()).unwrap();
+    let output = run_live(temp.path(), false);
     assert_eq!(output.status.code(), Some(2));
     assert!(output.stdout.is_empty());
     assert!(String::from_utf8_lossy(&output.stderr).starts_with("READOUT FIELDS:"));
@@ -174,15 +209,8 @@ esac
 #[test]
 fn consumer_reading_scenarios_run_through_the_command() {
     let status = Command::new("python3")
-        .args(["-I", "-B"])
-        .arg(concat!(
-            env!("CARGO_MANIFEST_DIR"),
-            "/tests/consumer_contract.py"
-        ))
-        .env(
-            "READOUT_TEST_COMMAND",
-            env!("CARGO_BIN_EXE_trureturing-research-readouts"),
-        )
+        .args(["-I", "-B", "-c", include_str!("consumer_contract.py")])
+        .env("READOUT_TEST_COMMAND", readout_command())
         .status()
         .expect("run Python consumer fixtures");
     assert!(

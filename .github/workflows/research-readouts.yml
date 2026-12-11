@@ -55,7 +55,16 @@ jobs:
           "$verifier" --crate-type=lib --no-cheating --no-external-by-default research-readouts/src/policy.rs -o "$RUNNER_TEMP/research-policy.rlib"
       - name: Package the tested binary
         working-directory: research-readouts
-        run: tar -czf "$RUNNER_TEMP/trureturing-research-readouts-${{ matrix.platform }}.tar.gz" -C target/release trureturing-research-readouts
+        run: |
+          cargo test --release --locked --no-run --test command --message-format=json > "$RUNNER_TEMP/compiled.jsonl"
+          test_exe=$(jq -ser '[.[] | select(.reason == "compiler-artifact" and .target.name == "command" and .profile.test) | .executable] | select(length == 1) | .[0]' "$RUNNER_TEMP/compiled.jsonl")
+          cp "$test_exe" target/release/trureturing-research-readouts-test
+          archive="$RUNNER_TEMP/trureturing-research-readouts-${{ matrix.platform }}.tar.gz"
+          tar -czf "$archive" -C target/release trureturing-research-readouts trureturing-research-readouts-test
+          install_dir=$(mktemp -d "$RUNNER_TEMP/readout install.XXXXXX")
+          tar -xzf "$archive" -C "$install_dir"
+          cd "$install_dir"
+          ./trureturing-research-readouts-test
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9
         with:
           name: trureturing-research-readouts-${{ matrix.platform }}
