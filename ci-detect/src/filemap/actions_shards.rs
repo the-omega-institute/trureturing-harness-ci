@@ -5,7 +5,9 @@ use std::{os::fd::OwnedFd, path::Path};
 const PROFILE: &str = "Meta/actions-shard-identity/mise.toml";
 const TOOL: &str = "http:trureturing-compiler-cache";
 const COMMAND: &str = "trureturing-compiler-cache";
-const VERSION: &str = "0.1.0-alpha.38.pr.294";
+const SHARD_VERSION: &str = "0.1.0-alpha.38.pr.294";
+const PACK_VERSION: &str = "0.1.0-alpha.43.pr.320";
+const ADOPTION_VERSION: &str = "0.1.0-alpha.45.pr.322";
 const CODEC: &str = "tools/scripts/worktree/lean_actions_shards.py";
 const MATERIAL: &str = "tools/scripts/worktree/cache_material.py";
 const MODULES: &[(&str, &str)] = &[
@@ -21,38 +23,78 @@ const MODULES: &[(&str, &str)] = &[
 ];
 
 // Checksums of the release tarball and bin/trureturing-compiler-cache for each platform.
-const ISSUED: &[(&str, &str, &str)] = &[
+const ISSUED: &[(&str, &str, &str, &str)] = &[
     (
+        SHARD_VERSION,
         "linux-arm64",
         "69913019650c789cdfd0825d1794327eacf3393fe6a340c2ff4016f8b2ff68fa",
         "97e6dd760105955c5f39781612a3f1de11e787225e9f7e67abaef1c6adc31fa3",
     ),
     (
+        SHARD_VERSION,
         "linux-x64",
         "e77481b0b7a8742801678785db5c6edd183c0e9c174139cdab047fae93c29398",
         "70b5cd83f3556bc8bbacef500cb9d68224702559da95f165e5d470c3db9c84af",
     ),
     (
+        SHARD_VERSION,
         "macos-arm64",
         "f5059ff39ed1a2e0e1b4596ba9ec21d5a5cb77bebdb434474f58a30dac92b975",
         "a78c16babb113efd01003f54d8b17b1f4b9d964abca5aaf93be776e277bd97cf",
     ),
+    (
+        PACK_VERSION,
+        "linux-arm64",
+        "1ac0e7ec4f90f2d93c9acdcce35d6cbb8e1db77ca088da6d740deddafd9edd7a",
+        "3f6fe63a9cc1b0ba53841719711e6730cd60c6c7d89374179151060c7adcba9c",
+    ),
+    (
+        PACK_VERSION,
+        "linux-x64",
+        "efa526f557b676edd186444d90db0486220331bac00dc36998513f6baea6f2e0",
+        "5da23181aa968b3d0596a3624d88b9a1e2ea4854f837ec40cdc2b56cef3325be",
+    ),
+    (
+        PACK_VERSION,
+        "macos-arm64",
+        "17fca7ecd4bb671eb033bbac6371c3a2e99f140d93f916010ebf3cf2256d62b5",
+        "cd14ad088e7fa1cd75f6454e5b15ffea9e0177efa9539cbeb859da814e21a9cb",
+    ),
+    (
+        ADOPTION_VERSION,
+        "linux-arm64",
+        "e652e6cfbcffd0d9a147d541d54868fe893db4addee51183226e534c1ad2377f",
+        "3f6fe63a9cc1b0ba53841719711e6730cd60c6c7d89374179151060c7adcba9c",
+    ),
+    (
+        ADOPTION_VERSION,
+        "linux-x64",
+        "2b98d3261e20579ec5ff8c9681de5349081a26e1dd99676c8aad317e9c92d511",
+        "5da23181aa968b3d0596a3624d88b9a1e2ea4854f837ec40cdc2b56cef3325be",
+    ),
+    (
+        ADOPTION_VERSION,
+        "macos-arm64",
+        "cb9f943aceed1e2d56a66ff0b4fc37bc10f244200a67ba862fb8d5c3b9cd6ed8",
+        "cd14ad088e7fa1cd75f6454e5b15ffea9e0177efa9539cbeb859da814e21a9cb",
+    ),
 ];
 
 fn pin(profile: &toml::Table, platform: &str, arch: &str) -> Result<&'static str> {
-    let &(_, archive, native) = ISSUED
-        .iter()
-        .find(|row| row.0 == platform)
-        .ok_or_else(|| format!("{PROFILE}: unsupported platform {platform}"))?;
     let tool = profile
         .get("tools")
         .and_then(|tools| tools.get(TOOL))
         .ok_or_else(|| format!("{PROFILE}: missing {TOOL}"))?;
+    let version = tool.get("version").and_then(toml::Value::as_str);
+    let &(issued, _, archive, native) = ISSUED
+        .iter()
+        .find(|(issued, system, _, _)| Some(*issued) == version && *system == platform)
+        .ok_or_else(|| format!("{PROFILE}: expected the issued {platform} compiler cache"))?;
     let selected = tool
         .get("platforms")
         .and_then(|platforms| platforms.get(platform));
     let url = format!(
-        "https://github.com/the-omega-institute/trureturing-harness-lean/releases/download/compiler-cache-v{VERSION}/{COMMAND}-{arch}.tar.gz"
+        "https://github.com/the-omega-institute/trureturing-harness-lean/releases/download/compiler-cache-v{issued}/{COMMAND}-{arch}.tar.gz"
     );
     let digest = selected
         .and_then(|p| p.get("checksum"))
@@ -63,14 +105,13 @@ fn pin(profile: &toml::Table, platform: &str, arch: &str) -> Result<&'static str
         .and_then(|p| p.get("url"))
         .and_then(toml::Value::as_str)
         == Some(&url);
-    let version = tool.get("version").and_then(toml::Value::as_str) == Some(VERSION);
     let layout = tool
         .get("strip_components")
         .and_then(toml::Value::as_integer)
         == Some(1)
         && tool.get("bin_path").and_then(toml::Value::as_str) == Some("bin");
     if !policy::filemap_issued_runtime_pin(
-        version,
+        version == Some(issued),
         layout,
         canonical,
         digest.as_bytes(),
@@ -165,30 +206,41 @@ mod tests {
 
     #[test]
     fn shard_identity_pin_requires_its_registered_layout_and_release() {
-        let (platform, arch, _) = compiled_judge::runtime_platform().unwrap();
-        let (_, archive, native) = ISSUED.iter().find(|row| row.0 == platform).unwrap();
-        let profile = format!(
-            r#"[tools."{TOOL}"]
-version = "{VERSION}"
+        for &(version, platform, archive, native) in ISSUED {
+            let arch = match platform {
+                "linux-arm64" => "linux-aarch64",
+                "linux-x64" => "linux-x86_64",
+                "macos-arm64" => "macos-aarch64",
+                _ => unreachable!(),
+            };
+            let profile = format!(
+                r#"[tools."{TOOL}"]
+version = "{version}"
 bin_path = "bin"
 strip_components = 1
 [tools."{TOOL}".platforms.{platform}]
-url = "https://github.com/the-omega-institute/trureturing-harness-lean/releases/download/compiler-cache-v{VERSION}/{COMMAND}-{arch}.tar.gz"
+url = "https://github.com/the-omega-institute/trureturing-harness-lean/releases/download/compiler-cache-v{version}/{COMMAND}-{arch}.tar.gz"
 checksum = "sha256:{archive}"
 "#
-        );
-        assert_eq!(
-            pin(&profile.parse().unwrap(), platform, arch).unwrap(),
-            *native
-        );
-        for invalid in [
-            profile.replace("strip_components = 1", "strip_components = 0"),
-            profile.replace("bin_path = \"bin\"", "bin_path = \".\""),
-            profile.replace(archive, native),
-            profile.replace("releases/download", "other/download"),
-            profile.replace(VERSION, "0.1.0"),
-        ] {
-            assert!(pin(&invalid.parse().unwrap(), platform, arch).is_err());
+            );
+            assert_eq!(
+                pin(&profile.parse().unwrap(), platform, arch).unwrap(),
+                native
+            );
+            let other = ISSUED
+                .iter()
+                .find(|row| row.0 != version && row.1 == platform)
+                .unwrap();
+            for invalid in [
+                profile.replace("strip_components = 1", "strip_components = 0"),
+                profile.replace("bin_path = \"bin\"", "bin_path = \".\""),
+                profile.replace(archive, native),
+                profile.replace(archive, other.2),
+                profile.replace("releases/download", "other/download"),
+                profile.replace(version, "0.1.0"),
+            ] {
+                assert!(pin(&invalid.parse().unwrap(), platform, arch).is_err());
+            }
         }
     }
 
