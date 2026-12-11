@@ -618,7 +618,43 @@
       ]
     },
     {
+      "path": "oeis-readings/src/scan-cases.json",
+      "owner": "readings",
+      "surface": "product",
+      "cost": "unmeasured",
+      "edges": [
+        {
+          "kind": "test-execution",
+          "to": "test:readings-tests"
+        }
+      ]
+    },
+    {
       "path": "oeis-readings/src/scanner.rs",
+      "owner": "readings",
+      "surface": "product",
+      "cost": "unmeasured",
+      "edges": [
+        {
+          "kind": "test-execution",
+          "to": "test:readings-tests"
+        }
+      ]
+    },
+    {
+      "path": "oeis-readings/tests/A034448.txt",
+      "owner": "readings",
+      "surface": "product",
+      "cost": "unmeasured",
+      "edges": [
+        {
+          "kind": "test-execution",
+          "to": "test:readings-tests"
+        }
+      ]
+    },
+    {
+      "path": "oeis-readings/tests/scan.rs",
       "owner": "readings",
       "surface": "product",
       "cost": "unmeasured",
