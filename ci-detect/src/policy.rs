@@ -117,6 +117,9 @@ pub const WORKTREE_CONTRACT_DLL: &'static str = "StrataLint.WorktreeContract.Tes
 pub const WORKFLOW_SCRIPT_PROJECT: &'static str =
     "tools/tests/StrataLint.WorkflowScript.Tests/StrataLint.WorkflowScript.Tests.csproj";
 pub const WORKFLOW_SCRIPT_DLL: &'static str = "StrataLint.WorkflowScript.Tests.dll";
+pub const SCRIPT_TESTS_PROJECT: &'static str =
+    "tools/tests/StrataLint.ScriptTests/StrataLint.ScriptTests.csproj";
+pub const SCRIPT_TESTS_DLL: &'static str = "StrataLint.ScriptTests.dll";
 pub const ARCHITECTURE_PROJECT: &'static str =
     "tools/tests/StrataLint.ArchitectureTests/StrataLint.ArchitectureTests.csproj";
 pub const ARCHITECTURE_DLL: &'static str = "StrataLint.ArchitectureTests.dll";
@@ -196,6 +199,8 @@ pub fn project_test_assembly(project: &[u8], count: usize, option: &[u8], has_fi
                 Some(WORKTREE_CONTRACT_DLL)
             } else if project@ == WORKFLOW_SCRIPT_PROJECT.spec_bytes() {
                 Some(WORKFLOW_SCRIPT_DLL)
+            } else if project@ == SCRIPT_TESTS_PROJECT.spec_bytes() {
+                Some(SCRIPT_TESTS_DLL)
             } else if project@ == ARCHITECTURE_PROJECT.spec_bytes() {
                 Some(ARCHITECTURE_DLL)
             } else if project@ == LEAN_CACHE_SCRIPT_PROJECT.spec_bytes() {
@@ -262,6 +267,8 @@ pub fn project_test_assembly(project: &[u8], count: usize, option: &[u8], has_fi
         Some(WORKTREE_CONTRACT_DLL)
     } else if selftest_bytes_equal(project, WORKFLOW_SCRIPT_PROJECT.as_bytes()) {
         Some(WORKFLOW_SCRIPT_DLL)
+    } else if selftest_bytes_equal(project, SCRIPT_TESTS_PROJECT.as_bytes()) {
+        Some(SCRIPT_TESTS_DLL)
     } else if selftest_bytes_equal(project, ARCHITECTURE_PROJECT.as_bytes()) {
         Some(ARCHITECTURE_DLL)
     } else if selftest_bytes_equal(project, LEAN_CACHE_SCRIPT_PROJECT.as_bytes()) {
@@ -325,6 +332,8 @@ pub fn prepared_project_path(filename: &[u8]) -> (project: Option<&'static str>)
         Some(WORKTREE_CONTRACT_PROJECT)
     } else if filename@ == WORKFLOW_SCRIPT_DLL.spec_bytes() {
         Some(WORKFLOW_SCRIPT_PROJECT)
+    } else if filename@ == SCRIPT_TESTS_DLL.spec_bytes() {
+        Some(SCRIPT_TESTS_PROJECT)
     } else if filename@ == ARCHITECTURE_DLL.spec_bytes() {
         Some(ARCHITECTURE_PROJECT)
     } else if filename@ == LEAN_CACHE_SCRIPT_DLL.spec_bytes() {
@@ -385,6 +394,8 @@ pub fn prepared_project_path(filename: &[u8]) -> (project: Option<&'static str>)
         Some(WORKTREE_CONTRACT_PROJECT)
     } else if selftest_bytes_equal(filename, WORKFLOW_SCRIPT_DLL.as_bytes()) {
         Some(WORKFLOW_SCRIPT_PROJECT)
+    } else if selftest_bytes_equal(filename, SCRIPT_TESTS_DLL.as_bytes()) {
+        Some(SCRIPT_TESTS_PROJECT)
     } else if selftest_bytes_equal(filename, ARCHITECTURE_DLL.as_bytes()) {
         Some(ARCHITECTURE_PROJECT)
     } else if selftest_bytes_equal(filename, LEAN_CACHE_SCRIPT_DLL.as_bytes()) {
