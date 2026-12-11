@@ -329,6 +329,13 @@
       "edges": []
     },
     {
+      "path": ".github/workflows/research-deposit.yml",
+      "owner": "host",
+      "surface": "product",
+      "cost": "unmeasured",
+      "edges": []
+    },
+    {
       "path": "AGENTS.md",
       "owner": "host",
       "surface": "instruction-policy",
@@ -630,6 +637,102 @@
       ]
     },
     {
+      "path": "research-deposit/Cargo.lock",
+      "owner": "research-deposit",
+      "surface": "product",
+      "cost": "unmeasured",
+      "edges": [
+        {
+          "kind": "test-execution",
+          "to": "test:research-deposit-tests"
+        }
+      ]
+    },
+    {
+      "path": "research-deposit/Cargo.toml",
+      "owner": "research-deposit",
+      "surface": "product",
+      "cost": "unmeasured",
+      "edges": [
+        {
+          "kind": "test-execution",
+          "to": "test:research-deposit-tests"
+        }
+      ]
+    },
+    {
+      "path": "research-deposit/README.md",
+      "owner": "research-deposit",
+      "surface": "documentation",
+      "cost": "unmeasured",
+      "edges": [
+        {
+          "kind": "test-execution",
+          "to": "test:research-deposit-tests"
+        }
+      ]
+    },
+    {
+      "path": "research-deposit/rust-toolchain.toml",
+      "owner": "research-deposit",
+      "surface": "product",
+      "cost": "unmeasured",
+      "edges": [
+        {
+          "kind": "test-execution",
+          "to": "test:research-deposit-tests"
+        }
+      ]
+    },
+    {
+      "path": "research-deposit/src/main.rs",
+      "owner": "research-deposit",
+      "surface": "product",
+      "cost": "unmeasured",
+      "edges": [
+        {
+          "kind": "test-execution",
+          "to": "test:research-deposit-tests"
+        }
+      ]
+    },
+    {
+      "path": "research-deposit/src/policy.rs",
+      "owner": "research-deposit",
+      "surface": "product",
+      "cost": "unmeasured",
+      "edges": [
+        {
+          "kind": "test-execution",
+          "to": "test:research-deposit-tests"
+        }
+      ]
+    },
+    {
+      "path": "research-deposit/tests/deposit.py",
+      "owner": "research-deposit-tests",
+      "surface": "product",
+      "cost": "unmeasured",
+      "edges": [
+        {
+          "kind": "test-execution",
+          "to": "test:research-deposit-tests"
+        }
+      ]
+    },
+    {
+      "path": "research-deposit/tests/deposit.rs",
+      "owner": "research-deposit-tests",
+      "surface": "product",
+      "cost": "unmeasured",
+      "edges": [
+        {
+          "kind": "test-execution",
+          "to": "test:research-deposit-tests"
+        }
+      ]
+    },
+    {
       "path": "spec/catalog.json",
       "owner": "host",
       "surface": "documentation",
@@ -656,6 +759,13 @@
       ],
       "timeout_seconds": 600,
       "output_limit_bytes": 2097152
+    },
+    "test:research-deposit-tests": {
+      "operations": [
+        "test.research-deposit"
+      ],
+      "timeout_seconds": 600,
+      "output_limit_bytes": 2097152
     }
   },
   "cost_models": {
@@ -674,6 +784,10 @@
     },
     {
       "test": "ci-detect-tests",
+      "cost": "unmeasured"
+    },
+    {
+      "test": "research-deposit-tests",
       "cost": "unmeasured"
     }
   ]
