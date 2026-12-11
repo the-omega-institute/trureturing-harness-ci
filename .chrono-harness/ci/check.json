@@ -19,7 +19,8 @@
       ".chrono-harness/pr-reminders.sqlite3-wal",
       ".chrono-harness/pr-reminders.sqlite3-shm",
       "oeis-readings/target/",
-      "ci-detect/target/"
+      "ci-detect/target/",
+      "lane-occupancy/target/"
     ],
     "required_inputs": [
       ".chrono-harness/ci/check.json",
@@ -42,6 +43,12 @@
           "test:ci-detect-tests"
         ],
         "report_path": ".chrono-harness/state/ci-detect-tests/check.json"
+      },
+      "lane-occupancy-tests": {
+        "tests": [
+          "test:lane-occupancy-tests"
+        ],
+        "report_path": ".chrono-harness/state/lane-occupancy-tests/check.json"
       }
     },
     "shared_operations": {}

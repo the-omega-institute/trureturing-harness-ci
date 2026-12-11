@@ -6,7 +6,9 @@
     "readings",
     "readings-tests",
     "ci-detect",
-    "ci-detect-tests"
+    "ci-detect-tests",
+    "lane-occupancy",
+    "lane-occupancy-tests"
   ],
   "projects": [
     {
@@ -79,6 +81,43 @@
           "argv": [
             "-c",
             "cd ci-detect && MISE_TRUSTED_CONFIG_PATHS=\"$PWD\" MISE_ACTIVATE_AGGRESSIVE=1 exec mise exec http:chrono-ci -- cargo test --locked"
+          ]
+        }
+      }
+    },
+    {
+      "id": "lane-occupancy",
+      "kind": "production",
+      "language": "rust",
+      "root": "lane-occupancy",
+      "test_project": "lane-occupancy-tests",
+      "actions": {
+        "build": {
+          "operation": "build.lane-occupancy",
+          "tool": "sh",
+          "argv": [
+            "-c",
+            "cd lane-occupancy && exec cargo build --release --locked"
+          ]
+        }
+      }
+    },
+    {
+      "id": "lane-occupancy-tests",
+      "kind": "test",
+      "language": "rust",
+      "root": "lane-occupancy/tests",
+      "tests_for": "lane-occupancy",
+      "test_groups": {
+        "lane-occupancy-tests": "execute"
+      },
+      "actions": {
+        "execute": {
+          "operation": "test.lane-occupancy",
+          "tool": "sh",
+          "argv": [
+            "-c",
+            "cd lane-occupancy && exec cargo test --locked"
           ]
         }
       }
