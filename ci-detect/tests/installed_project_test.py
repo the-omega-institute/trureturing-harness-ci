@@ -982,7 +982,7 @@ def verify_truth_project(driver, historical_host, work, env):
 
 
 def verify_script_project(driver, prepared, historical_host, work, reference, owner, directory, checkout_variable,
-                          relative):
+                          relative, case_filter=None):
     installed = driver.parent / "project-tests/assemblies"
     checkout = work / f"{owner} consumer"
     subprocess.run(["git", "clone", "--quiet", "--shared", "--no-checkout", historical_host, checkout], check=True)
@@ -1013,7 +1013,7 @@ def verify_script_project(driver, prepared, historical_host, work, reference, ow
         assert not different, different
     assert hashlib.sha256(json.dumps(full, separators=(",", ":")).encode()).hexdigest() == reference["sha256"]
     selected, = [row for row in full if row[0] == reference["selected"]]
-    condition = ["--filter", "FullyQualifiedName=" + selected[1]]
+    condition = ["--filter", case_filter or "FullyQualifiedName=" + selected[1]]
     assert run("prepared", ["--built-assembly", prepared / (owner + ".dll"), *condition], prepared) == (0, [selected])
     assert run("empty", [*logical, "--filter", NO_MATCH], installed) == (2, [])
     candidate = checkout / relative
@@ -1029,9 +1029,8 @@ def verify_script_project(driver, prepared, historical_host, work, reference, ow
     print(f"Installed {owner} matched {len(full)} historical cases, a tracked deletion and recovery", flush=True)
 
 
-def core_source_reference(historical_host, managed, work):
-    owner = "StrataLint.Tests"
-    checkout = work / "core source"
+def source_project_reference(historical_host, managed, work, owner, count, selected):
+    checkout = work / (owner + " source")
     host_revision = subprocess.check_output(["git", "-C", historical_host, "rev-parse", "HEAD"], text=True).strip()
     subprocess.run(["git", "clone", "--quiet", "--shared", "--no-checkout", historical_host, checkout], check=True)
     subprocess.run(["git", "checkout", "--quiet", "--detach", host_revision], cwd=checkout, check=True)
@@ -1043,7 +1042,7 @@ def core_source_reference(historical_host, managed, work):
     subprocess.run(["git", "restore", "--source=" + revision, "--staged", "--worktree", "--", "tools"],
                    cwd=checkout, check=True)
     subprocess.run(["git", "diff", "--exit-code", "--cached", revision, "--", "tools"], cwd=checkout, check=True)
-    results = work / "core-source-results"
+    results = work / (owner + " source results")
     command = ["make", "--no-print-directory", "-C", "tools", "test", "TEST_PROJECT=" + project(owner)]
     env = os.environ | {"TEST_RESULTS_DIRECTORY": str(results)}
     for name in ("TEST_FILTER", "CI_DOTNET_PREPARED", "CI_DOTNET_EVIDENCE_PREPARED", "TRURETURING_TEST_CHECKOUT"):
@@ -1052,16 +1051,16 @@ def core_source_reference(historical_host, managed, work):
     traces = list(results.glob("invocation.*/*.trx"))
     assert len(traces) == 1, (result.returncode, result.stdout[-5000:])
     doc = ET.parse(traces[0])
-    binary_dir = checkout / "tools/tests/StrataLint.Tests/bin"
+    binary_dir = checkout / "tools/tests" / owner / "bin"
     for method in doc.findall(".//{*}TestMethod"):
         assembly = Path(method.attrib["codeBase"])
         assert assembly.name == owner + ".dll" and assembly.is_relative_to(binary_dir)
     rows = sorted([row.attrib["testId"], row.attrib["testName"], row.attrib["outcome"]]
                   for row in doc.findall(".//{*}UnitTestResult"))
-    assert len({row[0] for row in rows}) == len(rows) == 1737
+    assert len({row[0] for row in rows}) == len(rows) == count
     assert result.returncode == 2 and any(row[2] == "Failed" for row in rows)
     return {"sha256": hashlib.sha256(json.dumps(rows, separators=(",", ":")).encode()).hexdigest(),
-            "selected": "9a28e876-b49b-ce50-cc9b-5e5853f168c9", "rows": rows}
+            "selected": selected, "rows": rows}
 
 
 def verify_architecture(driver, prepared, historical_host, work, reference):
@@ -1198,9 +1197,15 @@ def qualify(archive, url, work, prepared, managed, historical_host):
     verify_script_project(driver, prepared, historical_host, work, cases["script-tests-project"],
                           "StrataLint.ScriptTests", "script", "TRURETURING_TEST_CHECKOUT",
                           "tools/tests/StrataLint.ScriptTests/Fixtures/contribution_queue_contract.py")
-    reference = core_source_reference(historical_host, managed, work)
+    reference = source_project_reference(historical_host, managed, work, "StrataLint.Tests", 1737,
+                                         "9a28e876-b49b-ce50-cc9b-5e5853f168c9")
     verify_script_project(driver, prepared, historical_host, work, reference, "StrataLint.Tests", "core",
                           "TRURETURING_TEST_CHECKOUT", "tools/scripts/host-cleanup.py")
+    lean_reference = source_project_reference(historical_host, managed, work, "StrataLint.Lean.Tests", 111,
+                                              "bcb7a7b8-22cf-d757-ac81-532823a282eb")
+    verify_script_project(driver, prepared, historical_host, work, lean_reference, "StrataLint.Lean.Tests", "lean",
+                          "TRURETURING_TEST_CHECKOUT", "tools/scripts/report/lean-report-selection.py",
+                          case_filter="DisplayName~source_and_policy_identity")
     verify_truth_project(driver, historical_host, work, env)
     verify_scribe_project(driver, historical_host, work, env)
 

@@ -123,6 +123,9 @@ pub const SCRIPT_TESTS_DLL: &'static str = "StrataLint.ScriptTests.dll";
 pub const CORE_TESTS_PROJECT: &'static str =
     "tools/tests/StrataLint.Tests/StrataLint.Tests.csproj";
 pub const CORE_TESTS_DLL: &'static str = "StrataLint.Tests.dll";
+pub const LEAN_TESTS_PROJECT: &'static str =
+    "tools/tests/StrataLint.Lean.Tests/StrataLint.Lean.Tests.csproj";
+pub const LEAN_TESTS_DLL: &'static str = "StrataLint.Lean.Tests.dll";
 pub const ARCHITECTURE_PROJECT: &'static str =
     "tools/tests/StrataLint.ArchitectureTests/StrataLint.ArchitectureTests.csproj";
 pub const ARCHITECTURE_DLL: &'static str = "StrataLint.ArchitectureTests.dll";
@@ -206,6 +209,8 @@ pub fn project_test_assembly(project: &[u8], count: usize, option: &[u8], has_fi
                 Some(SCRIPT_TESTS_DLL)
             } else if project@ == CORE_TESTS_PROJECT.spec_bytes() {
                 Some(CORE_TESTS_DLL)
+            } else if project@ == LEAN_TESTS_PROJECT.spec_bytes() {
+                Some(LEAN_TESTS_DLL)
             } else if project@ == ARCHITECTURE_PROJECT.spec_bytes() {
                 Some(ARCHITECTURE_DLL)
             } else if project@ == LEAN_CACHE_SCRIPT_PROJECT.spec_bytes() {
@@ -276,6 +281,8 @@ pub fn project_test_assembly(project: &[u8], count: usize, option: &[u8], has_fi
         Some(SCRIPT_TESTS_DLL)
     } else if selftest_bytes_equal(project, CORE_TESTS_PROJECT.as_bytes()) {
         Some(CORE_TESTS_DLL)
+    } else if selftest_bytes_equal(project, LEAN_TESTS_PROJECT.as_bytes()) {
+        Some(LEAN_TESTS_DLL)
     } else if selftest_bytes_equal(project, ARCHITECTURE_PROJECT.as_bytes()) {
         Some(ARCHITECTURE_DLL)
     } else if selftest_bytes_equal(project, LEAN_CACHE_SCRIPT_PROJECT.as_bytes()) {
@@ -343,6 +350,8 @@ pub fn prepared_project_path(filename: &[u8]) -> (project: Option<&'static str>)
         Some(SCRIPT_TESTS_PROJECT)
     } else if filename@ == CORE_TESTS_DLL.spec_bytes() {
         Some(CORE_TESTS_PROJECT)
+    } else if filename@ == LEAN_TESTS_DLL.spec_bytes() {
+        Some(LEAN_TESTS_PROJECT)
     } else if filename@ == ARCHITECTURE_DLL.spec_bytes() {
         Some(ARCHITECTURE_PROJECT)
     } else if filename@ == LEAN_CACHE_SCRIPT_DLL.spec_bytes() {
@@ -407,6 +416,8 @@ pub fn prepared_project_path(filename: &[u8]) -> (project: Option<&'static str>)
         Some(SCRIPT_TESTS_PROJECT)
     } else if selftest_bytes_equal(filename, CORE_TESTS_DLL.as_bytes()) {
         Some(CORE_TESTS_PROJECT)
+    } else if selftest_bytes_equal(filename, LEAN_TESTS_DLL.as_bytes()) {
+        Some(LEAN_TESTS_PROJECT)
     } else if selftest_bytes_equal(filename, ARCHITECTURE_DLL.as_bytes()) {
         Some(ARCHITECTURE_PROJECT)
     } else if selftest_bytes_equal(filename, LEAN_CACHE_SCRIPT_DLL.as_bytes()) {

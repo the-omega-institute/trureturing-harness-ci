@@ -418,17 +418,24 @@ pub fn run(options: &[OsString]) -> Result<i32> {
         };
         command.env(variable, checkout.canonicalize()?);
     }
-    let core_inputs;
-    if filename == crate::policy::CORE_TESTS_DLL {
-        core_inputs = script_fixture(
-            &consumer,
-            &install.join("project-tests/core"),
+    let native_project = match filename {
+        crate::policy::CORE_TESTS_DLL => Some((
+            "project-tests/core",
             include_str!("../core-project-inputs.txt"),
-        )?;
-        // ArchiveInEnsureChainTests invokes the CLI at its canonical source-build path.
-        let cli = core_inputs
-            .path()
-            .join("tools/StrataLint.Cli/bin/Release/net10.0");
+            "tools/StrataLint.Cli/bin/Release/net10.0",
+        )),
+        crate::policy::LEAN_TESTS_DLL => Some((
+            "project-tests/lean",
+            include_str!("../lean-project-inputs.txt"),
+            "tools/StrataLint.Lean/bin/Release/net10.0",
+        )),
+        _ => None,
+    };
+    let native_inputs;
+    if let Some((directory, catalog, cli_path)) = native_project {
+        native_inputs = script_fixture(&consumer, &install.join(directory), catalog)?;
+        // The original suites launch the CLI at its canonical source-build path.
+        let cli = native_inputs.path().join(cli_path);
         if !cli.try_exists()? {
             fs::create_dir_all(cli.parent().unwrap())?;
             std::os::unix::fs::symlink(
@@ -440,7 +447,7 @@ pub fn run(options: &[OsString]) -> Result<i32> {
         }
         command.env(
             "TRURETURING_TEST_CHECKOUT",
-            core_inputs.path().canonicalize()?,
+            native_inputs.path().canonicalize()?,
         );
     }
     let architecture_sources;
@@ -798,6 +805,10 @@ mod tests {
             (
                 crate::policy::SCRIPT_TESTS_PROJECT,
                 crate::policy::SCRIPT_TESTS_DLL,
+            ),
+            (
+                crate::policy::LEAN_TESTS_PROJECT,
+                crate::policy::LEAN_TESTS_DLL,
             ),
             (crate::policy::TRUTH_PROJECT, crate::policy::TRUTH_DLL),
             (

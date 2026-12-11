@@ -624,6 +624,18 @@
       ]
     },
     {
+      "path": "ci-detect/lean-project-inputs.txt",
+      "owner": "ci-detect",
+      "surface": "product",
+      "cost": "unmeasured",
+      "edges": [
+        {
+          "kind": "test-execution",
+          "to": "test:ci-detect-tests"
+        }
+      ]
+    },
+    {
       "path": "ci-detect/mise.toml",
       "owner": "ci-detect",
       "surface": "product",
