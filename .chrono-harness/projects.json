@@ -6,7 +6,9 @@
     "readings",
     "readings-tests",
     "ci-detect",
-    "ci-detect-tests"
+    "ci-detect-tests",
+    "inflight-modules",
+    "inflight-modules-tests"
   ],
   "projects": [
     {
@@ -79,6 +81,43 @@
           "argv": [
             "-c",
             "cd ci-detect && MISE_TRUSTED_CONFIG_PATHS=\"$PWD\" MISE_ACTIVATE_AGGRESSIVE=1 exec mise exec http:chrono-ci -- cargo test --locked"
+          ]
+        }
+      }
+    },
+    {
+      "id": "inflight-modules",
+      "kind": "production",
+      "language": "rust",
+      "root": "inflight-modules",
+      "test_project": "inflight-modules-tests",
+      "actions": {
+        "build": {
+          "operation": "build.inflight-modules",
+          "tool": "sh",
+          "argv": [
+            "-c",
+            "cd inflight-modules && exec cargo build --release --locked"
+          ]
+        }
+      }
+    },
+    {
+      "id": "inflight-modules-tests",
+      "kind": "test",
+      "language": "rust",
+      "root": "inflight-modules/tests",
+      "tests_for": "inflight-modules",
+      "test_groups": {
+        "inflight-modules-tests": "execute"
+      },
+      "actions": {
+        "execute": {
+          "operation": "test.inflight-modules",
+          "tool": "sh",
+          "argv": [
+            "-c",
+            "cd inflight-modules && exec cargo test --locked"
           ]
         }
       }
