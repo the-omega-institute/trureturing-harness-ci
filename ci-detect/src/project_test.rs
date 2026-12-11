@@ -56,7 +56,7 @@ fn has_installed_tools(consumer: &Path) -> bool {
     consumer.join("Meta/tools-release.json").is_file() && consumer.join("tools/Makefile").is_file()
 }
 
-fn workflow_script_fixture(consumer: &Path, install: &Path) -> Result<tempfile::TempDir> {
+fn script_fixture(consumer: &Path, materials: &Path, catalog: &str) -> Result<tempfile::TempDir> {
     use std::collections::BTreeSet;
     use std::os::unix::fs::symlink;
 
@@ -73,9 +73,7 @@ fn workflow_script_fixture(consumer: &Path, install: &Path) -> Result<tempfile::
         live = crate::selftest_governance::tracked_tools(consumer)?;
         live.extend(crate::selftest_governance::untracked_tools(consumer)?);
     }
-    let registered: BTreeSet<_> = include_str!("../workflow-project-inputs.txt")
-        .lines()
-        .collect();
+    let registered: BTreeSet<_> = catalog.lines().collect();
     let names: BTreeSet<_> = registered
         .iter()
         .copied()
@@ -88,10 +86,10 @@ fn workflow_script_fixture(consumer: &Path, install: &Path) -> Result<tempfile::
         } else if live.contains(name) {
             continue;
         } else {
-            install.join("project-tests/workflow").join(name)
+            materials.join(name)
         };
         if !source.is_file() {
-            return Err(format!("invalid workflow test input: {}", source.display()).into());
+            return Err(format!("invalid script test input: {}", source.display()).into());
         }
         let target = root.join(name);
         fs::create_dir_all(target.parent().unwrap())?;
@@ -397,18 +395,28 @@ pub fn run(options: &[OsString]) -> Result<i32> {
     if filename == crate::policy::NATIVE_CACHE_DLL {
         command.env("TRURETURING_NATIVE_CACHE_TEST_CHECKOUT", &consumer);
     }
-    let workflow_inputs;
-    if filename == crate::policy::WORKFLOW_SCRIPT_DLL {
+    let script_project = match filename {
+        crate::policy::WORKFLOW_SCRIPT_DLL => Some((
+            "TRURETURING_WORKFLOW_SCRIPT_TEST_CHECKOUT",
+            "project-tests/workflow",
+            include_str!("../workflow-project-inputs.txt"),
+        )),
+        crate::policy::SCRIPT_TESTS_DLL => Some((
+            "TRURETURING_TEST_CHECKOUT",
+            "project-tests/script",
+            include_str!("../script-project-inputs.txt"),
+        )),
+        _ => None,
+    };
+    let script_inputs;
+    if let Some((variable, directory, catalog)) = script_project {
         let checkout = if has_installed_tools(&consumer) {
             consumer.as_path()
         } else {
-            workflow_inputs = workflow_script_fixture(&consumer, install)?;
-            workflow_inputs.path()
+            script_inputs = script_fixture(&consumer, &install.join(directory), catalog)?;
+            script_inputs.path()
         };
-        command.env(
-            "TRURETURING_WORKFLOW_SCRIPT_TEST_CHECKOUT",
-            checkout.canonicalize()?,
-        );
+        command.env(variable, checkout.canonicalize()?);
     }
     let architecture_sources;
     if filename == crate::policy::ARCHITECTURE_DLL {
@@ -761,6 +769,10 @@ mod tests {
             (
                 crate::policy::WORKFLOW_SCRIPT_PROJECT,
                 crate::policy::WORKFLOW_SCRIPT_DLL,
+            ),
+            (
+                crate::policy::SCRIPT_TESTS_PROJECT,
+                crate::policy::SCRIPT_TESTS_DLL,
             ),
             (crate::policy::TRUTH_PROJECT, crate::policy::TRUTH_DLL),
             (crate::policy::SCRIBE_PROJECT, crate::policy::SCRIBE_DLL),
