@@ -1,0 +1,9 @@
+namespace StrataLint.Engine;
+
+// Per-verb option models: which git options are flags, which take a required value (as the next
+// word or attached with `=` / glued to a short option), and which take a value only when attached
+// (`--opt[=<v>]`). `Negatable` mirrors parse-options' automatic `--no-<opt>` form. Generated from
+// git's own help output so the closed set is git's, not a hand-picked subset (review rounds 3–11:
+// every hand-written table missed a form). Regenerate: tools/scripts/agent/gen-judge-surface-git-options.py
+internal static partial class JudgeSurfaceRevisionScanner
+{

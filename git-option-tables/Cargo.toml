@@ -1,0 +1,13 @@
+[package]
+name = "trureturing-git-option-tables"
+version = "0.1.0-alpha.1"
+edition = "2021"
+license = "Apache-2.0"
+publish = false
+
+[dependencies]
+regex = "1"
+tempfile = "3"
+
+[lints.rust]
+unexpected_cfgs = { level = "warn", check-cfg = ['cfg(verus_keep_ghost)'] }
