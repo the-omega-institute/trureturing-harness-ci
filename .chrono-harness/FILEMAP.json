@@ -417,6 +417,30 @@
       ]
     },
     {
+      "path": "ci-detect/src/bin/research_search/carriers.rs",
+      "owner": "ci-detect",
+      "surface": "product",
+      "cost": "unmeasured",
+      "edges": [
+        {
+          "kind": "test-execution",
+          "to": "test:ci-detect-tests"
+        }
+      ]
+    },
+    {
+      "path": "ci-detect/src/bin/research_search/events.rs",
+      "owner": "ci-detect",
+      "surface": "product",
+      "cost": "unmeasured",
+      "edges": [
+        {
+          "kind": "test-execution",
+          "to": "test:ci-detect-tests"
+        }
+      ]
+    },
+    {
       "path": "ci-detect/src/bin/trureturing-ci-check.rs",
       "owner": "ci-detect",
       "surface": "product",
@@ -430,6 +454,42 @@
     },
     {
       "path": "ci-detect/src/bin/trureturing-final-ci.rs",
+      "owner": "ci-detect",
+      "surface": "product",
+      "cost": "unmeasured",
+      "edges": [
+        {
+          "kind": "test-execution",
+          "to": "test:ci-detect-tests"
+        }
+      ]
+    },
+    {
+      "path": "ci-detect/src/bin/trureturing-postb-ready.rs",
+      "owner": "ci-detect",
+      "surface": "product",
+      "cost": "unmeasured",
+      "edges": [
+        {
+          "kind": "test-execution",
+          "to": "test:ci-detect-tests"
+        }
+      ]
+    },
+    {
+      "path": "ci-detect/src/bin/trureturing-research-search.rs",
+      "owner": "ci-detect",
+      "surface": "product",
+      "cost": "unmeasured",
+      "edges": [
+        {
+          "kind": "test-execution",
+          "to": "test:ci-detect-tests"
+        }
+      ]
+    },
+    {
+      "path": "ci-detect/src/bin/trureturing-seat-attempt.rs",
       "owner": "ci-detect",
       "surface": "product",
       "cost": "unmeasured",
@@ -490,6 +550,18 @@
     },
     {
       "path": "ci-detect/tests/prepare.rs",
+      "owner": "ci-detect-tests",
+      "surface": "product",
+      "cost": "unmeasured",
+      "edges": [
+        {
+          "kind": "test-execution",
+          "to": "test:ci-detect-tests"
+        }
+      ]
+    },
+    {
+      "path": "ci-detect/tests/research_search.rs",
       "owner": "ci-detect-tests",
       "surface": "product",
       "cost": "unmeasured",
@@ -571,6 +643,18 @@
     },
     {
       "path": "oeis-readings/src/markers.regex",
+      "owner": "readings",
+      "surface": "product",
+      "cost": "unmeasured",
+      "edges": [
+        {
+          "kind": "test-execution",
+          "to": "test:readings-tests"
+        }
+      ]
+    },
+    {
+      "path": "oeis-readings/src/mine.rs",
       "owner": "readings",
       "surface": "product",
       "cost": "unmeasured",

@@ -1,3 +1,4 @@
+mod mine;
 mod policy;
 mod scanner;
 
@@ -291,6 +292,9 @@ fn run() -> Result<u8, String> {
     let id = args
         .next()
         .ok_or("usage: trureturing-prereg-readings A123456 [extra-grep-pattern ...]")?;
+    if id == "mine" {
+        return mine::run(args);
+    }
     if !id
         .strip_prefix('A')
         .is_some_and(|n| n.len() == 6 && n.bytes().all(|c| c.is_ascii_digit()))
