@@ -190,9 +190,13 @@ fn pinned_version(manifest: &Path, tool: &str) -> Result<String> {
         .ok_or_else(|| format!("missing {tool} version in {}", manifest.display()).into())
 }
 
-fn truth_assembly(consumer: &Path) -> Result<PathBuf> {
-    let profile = consumer.join("Meta/truth-test-project");
-    let tool = "http:trureturing-truth-tests";
+fn pinned_test_assembly(
+    consumer: &Path,
+    profile: &str,
+    tool: &str,
+    filename: &str,
+) -> Result<PathBuf> {
+    let profile = consumer.join(profile);
     let version = pinned_version(&profile.join("mise.toml"), tool)?;
     let selection = format!("{tool}@{version}");
     let output = Command::new("mise")
@@ -203,16 +207,16 @@ fn truth_assembly(consumer: &Path) -> Result<PathBuf> {
         .output()?;
     if !output.status.success() {
         return Err(format!(
-            "failed to install the selected Truth tests: {}",
+            "failed to install {tool}: {}",
             String::from_utf8_lossy(&output.stderr)
         )
         .into());
     }
     let installed = Path::new(std::str::from_utf8(&output.stdout)?.trim_end_matches(['\r', '\n']));
     if !installed.is_absolute() {
-        return Err("expected an absolute Truth test installation path".into());
+        return Err(format!("expected an absolute {tool} installation path").into());
     }
-    Ok(installed.join(crate::policy::TRUTH_DLL))
+    Ok(installed.join(filename))
 }
 
 fn report_workspace(consumer: &Path) -> Result<PathBuf> {
@@ -332,7 +336,19 @@ pub fn run(options: &[OsString]) -> Result<i32> {
     let assembly = if prepared {
         consumer.join(input)
     } else if filename == crate::policy::TRUTH_DLL {
-        truth_assembly(&consumer)?
+        pinned_test_assembly(
+            &consumer,
+            "Meta/truth-test-project",
+            "http:trureturing-truth-tests",
+            filename,
+        )?
+    } else if filename == crate::policy::SCRIBE_DLL {
+        pinned_test_assembly(
+            &consumer,
+            "Meta/scribe-test-project",
+            "http:trureturing-scribe-tests",
+            filename,
+        )?
     } else {
         install.join(ISSUED_ASSEMBLIES).join(filename)
     };
@@ -364,6 +380,16 @@ pub fn run(options: &[OsString]) -> Result<i32> {
             | crate::policy::REPOSITORY_CONFIGURATION_DLL
     ) {
         command.env("TRURETURING_FILEMAP_TEST_CHECKOUT", &consumer);
+    }
+    if filename == crate::policy::SCRIBE_DLL {
+        command.env("TRURETURING_SCRIBE_TEST_CHECKOUT", &consumer);
+        // The Scribe suite launches the SDK again from disposable consumer directories.
+        let selected = Command::new("/usr/bin/which").arg("dotnet").output()?;
+        let sdk = Path::new(std::str::from_utf8(&selected.stdout)?.trim_end());
+        if !selected.status.success() || !sdk.is_absolute() {
+            return Err("cannot locate the dotnet SDK used to run the Scribe tests".into());
+        }
+        command.env("DOTNET_HOST_PATH", sdk);
     }
     if filename == crate::policy::REPOSITORY_CONTRACT_DLL {
         command.env("TRURETURING_REPOSITORY_CONTRACT_CHECKOUT", &consumer);
@@ -737,6 +763,7 @@ mod tests {
                 crate::policy::WORKFLOW_SCRIPT_DLL,
             ),
             (crate::policy::TRUTH_PROJECT, crate::policy::TRUTH_DLL),
+            (crate::policy::SCRIBE_PROJECT, crate::policy::SCRIBE_DLL),
             (
                 crate::policy::LEAN_CACHE_SCRIPT_PROJECT,
                 crate::policy::LEAN_CACHE_SCRIPT_DLL,

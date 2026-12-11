@@ -126,6 +126,9 @@ pub const LEAN_CACHE_SCRIPT_DLL: &'static str = "StrataLint.LeanCacheScript.Test
 pub const TRUTH_PROJECT: &'static str =
     "tools/tests/Trureturing.Truth.Tests/Trureturing.Truth.Tests.csproj";
 pub const TRUTH_DLL: &'static str = "Trureturing.Truth.Tests.dll";
+pub const SCRIBE_PROJECT: &'static str =
+    "tools/tests/StrataLint.Scribe.Tests/StrataLint.Scribe.Tests.csproj";
+pub const SCRIBE_DLL: &'static str = "StrataLint.Scribe.Tests.dll";
 pub const ENGINE_PROJECT: &'static str =
     "tools/tests/StrataLint.Engine.Tests/StrataLint.Engine.Tests.csproj";
 pub const ENGINE_DLL: &'static str = "StrataLint.Engine.Tests.dll";
@@ -199,6 +202,8 @@ pub fn project_test_assembly(project: &[u8], count: usize, option: &[u8], has_fi
                 Some(LEAN_CACHE_SCRIPT_DLL)
             } else if project@ == TRUTH_PROJECT.spec_bytes() {
                 Some(TRUTH_DLL)
+            } else if project@ == SCRIBE_PROJECT.spec_bytes() {
+                Some(SCRIBE_DLL)
             } else if project@ == ENGINE_PROJECT.spec_bytes() {
                 Some(ENGINE_DLL)
             } else if project@ == REPOSITORY_CONFIGURATION_PROJECT.spec_bytes() {
@@ -263,6 +268,8 @@ pub fn project_test_assembly(project: &[u8], count: usize, option: &[u8], has_fi
         Some(LEAN_CACHE_SCRIPT_DLL)
     } else if selftest_bytes_equal(project, TRUTH_PROJECT.as_bytes()) {
         Some(TRUTH_DLL)
+    } else if selftest_bytes_equal(project, SCRIBE_PROJECT.as_bytes()) {
+        Some(SCRIBE_DLL)
     } else if selftest_bytes_equal(project, ENGINE_PROJECT.as_bytes()) {
         Some(ENGINE_DLL)
     } else if selftest_bytes_equal(project, REPOSITORY_CONFIGURATION_PROJECT.as_bytes()) {
@@ -324,6 +331,8 @@ pub fn prepared_project_path(filename: &[u8]) -> (project: Option<&'static str>)
         Some(LEAN_CACHE_SCRIPT_PROJECT)
     } else if filename@ == TRUTH_DLL.spec_bytes() {
         Some(TRUTH_PROJECT)
+    } else if filename@ == SCRIBE_DLL.spec_bytes() {
+        Some(SCRIBE_PROJECT)
     } else if filename@ == ENGINE_DLL.spec_bytes() {
         Some(ENGINE_PROJECT)
     } else if filename@ == REPOSITORY_CONFIGURATION_DLL.spec_bytes() {
@@ -382,6 +391,8 @@ pub fn prepared_project_path(filename: &[u8]) -> (project: Option<&'static str>)
         Some(LEAN_CACHE_SCRIPT_PROJECT)
     } else if selftest_bytes_equal(filename, TRUTH_DLL.as_bytes()) {
         Some(TRUTH_PROJECT)
+    } else if selftest_bytes_equal(filename, SCRIBE_DLL.as_bytes()) {
+        Some(SCRIBE_PROJECT)
     } else if selftest_bytes_equal(filename, ENGINE_DLL.as_bytes()) {
         Some(ENGINE_PROJECT)
     } else if selftest_bytes_equal(filename, REPOSITORY_CONFIGURATION_DLL.as_bytes()) {

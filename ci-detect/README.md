@@ -55,6 +55,7 @@ Verus checks the option mask transition and the required changed-paths option. T
 - `tools/tests/StrataLint.WorktreeContract.Tests/StrataLint.WorktreeContract.Tests.csproj`
 - `tools/tests/StrataLint.LeanCacheScript.Tests/StrataLint.LeanCacheScript.Tests.csproj`
 - `tools/tests/Trureturing.Truth.Tests/Trureturing.Truth.Tests.csproj` (selected by the consumer’s `Meta/truth-test-project/mise.toml` from the published Scribe test archive)
+- `tools/tests/StrataLint.Scribe.Tests/StrataLint.Scribe.Tests.csproj` (selected by `Meta/scribe-test-project/mise.toml`)
 - `tools/tests/StrataLint.ResourceObservation.Tests/StrataLint.ResourceObservation.Tests.csproj`
 - `tools/tests/StrataLint.RepositoryTopology.Tests/StrataLint.RepositoryTopology.Tests.csproj`
 - `tools/tests/StrataLint.ReportSupervisor.Tests/StrataLint.ReportSupervisor.Tests.csproj`

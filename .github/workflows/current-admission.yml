@@ -124,10 +124,11 @@ jobs:
           install: false
           cache: false
           version: 2026.11.12
+      - name: Install Rust for Scribe artifact verification
+        run: rustup toolchain install 1.95.0 --profile minimal
       - name: Verify the current-admission option policy
         if: matrix.platform != 'linux-aarch64'
         run: |
-          rustup toolchain install 1.95.0 --profile minimal
           mise trust
           mise install http:verus
           mise exec http:verus -- verus --crate-type=lib --no-cheating --no-external-by-default \
