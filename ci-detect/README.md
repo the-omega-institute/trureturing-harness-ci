@@ -50,6 +50,7 @@ Verus checks the option mask transition and the required changed-paths option. T
 - `tools/tests/StrataLint.Cache.Release.Tests/StrataLint.Cache.Release.Tests.csproj`
 - `tools/tests/StrataLint.PlaybookScript.Tests/StrataLint.PlaybookScript.Tests.csproj`
 - `tools/tests/StrataLint.ScriptTests/StrataLint.ScriptTests.csproj`
+- `tools/tests/StrataLint.Tests/StrataLint.Tests.csproj`
 - `tools/tests/StrataLint.DeclaredTemplate.Tests/StrataLint.DeclaredTemplate.Tests.csproj`
 - `tools/tests/StrataLint.CliIntegration.Tests/StrataLint.CliIntegration.Tests.csproj`
 - `tools/tests/StrataLint.LeanReportScript.Tests/StrataLint.LeanReportScript.Tests.csproj`
@@ -90,6 +91,8 @@ The ArchitectureTests suite checks the invoking checkout's Git index, working so
 The WorkflowScript project reads the invoking Makefile and workflows. After withdrawal of the Tools archive, Admission supplies its registered script inputs in a temporary checkout and respects live files and tracked deletions. The full historical project has 169 cases, including 23 failing cases on the original hosts.
 
 StrataLint.ScriptTests exercises the calling checkout's scripts. When the Tools archive is absent, Admission supplies 49 registered inputs and honors tracked changes and deletions. The full suite reproduces 85 passing and 8 failing cases on both historical hosts.
+
+The full StrataLint.Tests project uses the caller's repository and Lean toolchain. The installation supplies its registered Tools inputs, CLI, analyzers, banned-symbol rules and Scribe script allowlist. The full command preserves the test run's exit status and also accepts a VSTest filter.
 
 The RepositoryConfiguration suite reads the invoking checkout’s FILEMAP and domain policy to verify the canonical policy snapshot and the Chronicle and Papers routes.
 

@@ -418,6 +418,31 @@ pub fn run(options: &[OsString]) -> Result<i32> {
         };
         command.env(variable, checkout.canonicalize()?);
     }
+    let core_inputs;
+    if filename == crate::policy::CORE_TESTS_DLL {
+        core_inputs = script_fixture(
+            &consumer,
+            &install.join("project-tests/core"),
+            include_str!("../core-project-inputs.txt"),
+        )?;
+        // ArchiveInEnsureChainTests invokes the CLI at its canonical source-build path.
+        let cli = core_inputs
+            .path()
+            .join("tools/StrataLint.Cli/bin/Release/net10.0");
+        if !cli.try_exists()? {
+            fs::create_dir_all(cli.parent().unwrap())?;
+            std::os::unix::fs::symlink(
+                assemblies[0]
+                    .parent()
+                    .ok_or("missing test assembly directory")?,
+                cli,
+            )?;
+        }
+        command.env(
+            "TRURETURING_TEST_CHECKOUT",
+            core_inputs.path().canonicalize()?,
+        );
+    }
     let architecture_sources;
     if filename == crate::policy::ARCHITECTURE_DLL {
         command
@@ -775,6 +800,10 @@ mod tests {
                 crate::policy::SCRIPT_TESTS_DLL,
             ),
             (crate::policy::TRUTH_PROJECT, crate::policy::TRUTH_DLL),
+            (
+                crate::policy::CORE_TESTS_PROJECT,
+                crate::policy::CORE_TESTS_DLL,
+            ),
             (crate::policy::SCRIBE_PROJECT, crate::policy::SCRIBE_DLL),
             (
                 crate::policy::LEAN_CACHE_SCRIPT_PROJECT,
@@ -818,7 +847,7 @@ mod tests {
             "./tools/tests/StrataLint.TestEvidence.Tests/StrataLint.TestEvidence.Tests.csproj",
             "/tools/tests/StrataLint.TestEvidence.Tests/StrataLint.TestEvidence.Tests.csproj",
             "tools/tests/../tests/StrataLint.TestEvidence.Tests/StrataLint.TestEvidence.Tests.csproj",
-            "tools/tests/StrataLint.Tests/StrataLint.Tests.csproj",
+            "tools/tests/UnknownProject/UnknownProject.csproj",
             "StrataLint.Engineering.Tests.dll",
         ] {
             assert_eq!(selection(&[project]), None, "{project}");

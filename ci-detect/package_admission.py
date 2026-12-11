@@ -11,7 +11,7 @@ from pathlib import Path
 
 
 PROJECT_TEST_OWNERS = (
-    "StrataLint.ArchitectureTests", "StrataLint.WorkflowScript.Tests", "StrataLint.ScriptTests",
+    "StrataLint.Tests", "StrataLint.ArchitectureTests", "StrataLint.WorkflowScript.Tests", "StrataLint.ScriptTests",
     "StrataLint.TestEvidence.Tests", "StrataLint.Engineering.Tests",
     "StrataLint.Configuration.Tests", "StrataLint.Runtime.Tests", "StrataLint.FileMap.Tests",
     "StrataLint.RepositoryFileMap.Tests",
@@ -210,7 +210,12 @@ def package(command, managed, source, runtime, output, check_fast, project_tests
             if hashlib.sha256(path.read_bytes()).hexdigest() != material["sha256"]:
                 raise ValueError(f"wrong registered rule build material: {path}")
         files[member] = published
-    for category, catalog in (("workflow", "workflow-project-inputs.txt"), ("script", "script-project-inputs.txt")):
+        if member.startswith("managed/Scripting/"):
+            files["project-tests/assemblies/" + member.removeprefix("managed/")] = published
+    for name in ("StrataLint.Lean.runtimeconfig.json", "Scripting/ScribeScriptAllowlist.txt"):
+        files["project-tests/assemblies/" + name] = managed / name
+    for category, catalog in (("workflow", "workflow-project-inputs.txt"), ("script", "script-project-inputs.txt"),
+                              ("core", "core-project-inputs.txt")):
         for logical in Path(__file__).with_name(catalog).read_text().splitlines():
             if not logical.startswith("tools/") or any(part in ("", ".", "..") for part in logical.split("/")):
                 raise ValueError(f"invalid {category} test input: {logical}")
@@ -227,7 +232,7 @@ def package(command, managed, source, runtime, output, check_fast, project_tests
                                                "project-tests/playbook/trureturing-lean-deposit",
                                                "project-tests/assemblies/StrataLint") or (
                     name.startswith("project-tests/worktree/scripts/") and name.endswith(".sh")) or (
-                    name.startswith(("project-tests/workflow/", "project-tests/script/")) and path.stat().st_mode & 0o111) else 0o644
+                    name.startswith(("project-tests/workflow/", "project-tests/script/", "project-tests/core/")) and path.stat().st_mode & 0o111) else 0o644
                 with path.open("rb") as contents:
                     archive.addfile(member, contents)
             for name, data in chain([("check-fast/filter", selection.encode())],
