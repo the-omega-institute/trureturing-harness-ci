@@ -110,8 +110,8 @@ jobs:
               -p:UseAppHost=false -p:SatelliteResourceLanguages=en "-p:PathMap=$PWD=/trureturing-tools" \
               "-p:OutDir=$RUNNER_TEMP/project-tests/" -nr:false
           done
-          # The fast suite already built this project at the selected managed source.
-          for assembly in StrataLint.ArchitectureTests StrataLint.WorkflowScript.Tests; do
+          # The fast suite already built these projects at the selected managed source.
+          for assembly in StrataLint.Tests StrataLint.ArchitectureTests StrataLint.WorkflowScript.Tests; do
             cp "$RUNNER_TEMP/fast-tests/$assembly."{dll,deps.json,runtimeconfig.json} "$RUNNER_TEMP/project-tests/"
           done
           cli_project=tools/tests/StrataLint.CliIntegration.Tests/StrataLint.CliIntegration.Tests.csproj
