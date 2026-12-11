@@ -47,6 +47,9 @@ jobs:
         with:
           dotnet-version: '10.0.x'
       - uses: jdx/mise-action@3277a0f272901982804abc53abd93520db809be4
+        env:
+          MISE_OVERRIDE_CONFIG_FILENAMES: mise-bootstrap-only.toml
+          MISE_CEILING_PATHS: ${{ github.workspace }}/current
         with:
           working_directory: current
           version: 2026.11.12
@@ -64,6 +67,7 @@ jobs:
       - name: Compare the adopted current inventory and separately installed Engine
         env:
           GH_TOKEN: ${{ github.token }}
+          MISE_CEILING_PATHS: ${{ github.workspace }}/current
           MISE_YES: '1'
         run: |
           python3 -I -B judge-surface/tests/current.py judge-surface/target/release/trureturing-judge-surface current
