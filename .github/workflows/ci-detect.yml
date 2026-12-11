@@ -82,6 +82,14 @@ jobs:
           name: trureturing-ci-check-${{ matrix.platform }}
           path: ${{ runner.temp }}/trureturing-ci-check-${{ matrix.platform }}.tar.gz
           if-no-files-found: error
+      - name: Package the research CI body command
+        working-directory: ci-detect
+        run: tar -czf "$RUNNER_TEMP/trureturing-final-ci-${{ matrix.platform }}.tar.gz" -C target/release trureturing-final-ci
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9
+        with:
+          name: trureturing-final-ci-${{ matrix.platform }}
+          path: ${{ runner.temp }}/trureturing-final-ci-${{ matrix.platform }}.tar.gz
+          if-no-files-found: error
       - name: Package the post-B review readiness command
         working-directory: ci-detect
         run: tar -czf "$RUNNER_TEMP/trureturing-postb-ready-${{ matrix.platform }}.tar.gz" -C target/release trureturing-postb-ready
