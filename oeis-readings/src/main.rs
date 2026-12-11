@@ -292,6 +292,9 @@ fn run() -> Result<u8, String> {
     let id = args
         .next()
         .ok_or("usage: trureturing-prereg-readings A123456 [extra-grep-pattern ...]")?;
+    if id == "scan" {
+        return scanner::run(args);
+    }
     if id == "mine" {
         return mine::run(args);
     }
