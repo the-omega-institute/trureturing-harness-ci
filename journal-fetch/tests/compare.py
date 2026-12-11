@@ -58,7 +58,12 @@ def cases(cache, folder, shim, receipts):
             args=program+[group,number,work]
             result=check(args,env,folder)
             assert result.returncode==0 and not result.stderr,(result.returncode,result.stderr)
-            assert result.stdout==f"extracted={len(links)} directory={work}\n".encode()
+            expected_count=f"extracted={len(links)} directory=".encode()
+            assert result.stdout.startswith(expected_count),(phase,key,result.stdout,len(links))
+            reported=Path(os.fsdecode(result.stdout[len(expected_count):].rstrip(b"\n")))
+            assert reported.samefile(work),(phase,key,reported,work)
+            if phase=="original":before_stdout=result.stdout
+            else:assert result.stdout==before_stdout,(key,before_stdout,result.stdout)
             assert (work/(tag+".paths")).read_text().splitlines()==links
             files={p.name:sha256(p.read_bytes()).hexdigest() for p in work.iterdir()}
             assert all((work/name(p)).stat().st_size>2000 for p in spec["paths"])
@@ -109,6 +114,20 @@ shutil.copyfile(source,target)
             reading=(result.returncode,result.stdout,result.stderr,files)
             if before is not None:assert before==reading,(mode,before,reading)
             before=reading;shutil.rmtree(directory)
+    alias=root/"operator alias"
+    alias.symlink_to(root,target_is_directory=True)
+    index_file=root/"links.html"
+    index_file.write_text(first)
+    routes=root/"alias-route.json";routes.write_text(json.dumps({index:str(index_file),first:str(cache/"integers24-y104.pdf")}))
+    settings=os.environ|dict(PATH=str(shim)+os.pathsep+os.environ["PATH"],JOURNAL_ROUTES=str(routes),JOURNAL_REQUESTS=str(root/"alias-requests"))
+    expect=None
+    for command in (["bash",predecessor],[exe]):
+        out=alias/"pdf excerpts"
+        result=check(command+["integers","24",out],settings,root)
+        assert result.returncode==0 and str(out).encode() in result.stdout,result
+        if expect is not None:assert result.stdout==expect
+        expect=result.stdout
+        shutil.rmtree(out)
     for args in [[],["jis",""],["jis","../2"],["other","24"]]:
         original=check(["bash",predecessor,*args],os.environ,root)
         got=check([exe,*args],os.environ,root)

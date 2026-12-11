@@ -1,5 +1,7 @@
 mod policy;
 use regex::bytes::Regex;
+use std::os::unix::fs::MetadataExt;
+use std::path::Component;
 use std::{
     collections::BTreeSet,
     env,
@@ -141,6 +143,32 @@ fn fetch(volume: &Volume, dir: &Path) -> io::Result<u8> {
     Ok(0)
 }
 
+// The shell operator reports its logical working directory, including symlink names.
+fn logical_directory(requested: &Path) -> io::Result<PathBuf> {
+    let current = env::current_dir()?;
+    let current_meta = fs::metadata(&current)?;
+    let base = env::var_os("PWD")
+        .map(PathBuf::from)
+        .filter(|dir| {
+            dir.is_absolute()
+                && fs::metadata(dir).is_ok_and(|meta| {
+                    (meta.dev(), meta.ino()) == (current_meta.dev(), current_meta.ino())
+                })
+        })
+        .unwrap_or(current);
+    let mut result = PathBuf::new();
+    for element in base.join(requested).components() {
+        match element {
+            Component::ParentDir => {
+                result.pop();
+            }
+            Component::CurDir => {}
+            entry => result.push(entry.as_os_str()),
+        }
+    }
+    Ok(result)
+}
+
 fn run(argv: &[OsString]) -> Result<u8, String> {
     if argv.len() < 2 {
         return Err("usage: fetch-journal.sh <jis|integers> <volume> [output-directory]".into());
@@ -159,7 +187,7 @@ fn run(argv: &[OsString]) -> Result<u8, String> {
         .map(PathBuf::from)
         .unwrap_or_else(|| PathBuf::from("."));
     fs::create_dir_all(&requested).map_err(|e| e.to_string())?;
-    let dir = fs::canonicalize(&requested).map_err(|e| e.to_string())?;
+    let dir = logical_directory(&requested).map_err(|e| e.to_string())?;
     let name = argv[0].to_string_lossy();
     let jis = match name.as_ref() {
         "jis" => true,
