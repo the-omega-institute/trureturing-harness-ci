@@ -34,6 +34,12 @@ use std::collections::{BTreeSet, HashSet};
 use toml::{Table, Value};
 
 const ROOT: &str = "Meta/FILEMAP.toml";
+const RUN_IN_DIRECTORY: [&str; 4] = [
+    "/bin/sh",
+    "-c",
+    r#"CDPATH= cd "$1" && shift && exec "$@""#,
+    "filemap",
+];
 type Result<T> = std::result::Result<T, String>;
 
 #[derive(serde::Deserialize)]
