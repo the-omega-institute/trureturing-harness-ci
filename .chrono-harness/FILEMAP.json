@@ -322,6 +322,13 @@
       "edges": []
     },
     {
+      "path": ".github/workflows/lane-occupancy.yml",
+      "owner": "host",
+      "surface": "product",
+      "cost": "unmeasured",
+      "edges": []
+    },
+    {
       "path": ".github/workflows/oeis-readings.yml",
       "owner": "host",
       "surface": "product",
@@ -513,6 +520,90 @@
       ]
     },
     {
+      "path": "lane-occupancy/Cargo.lock",
+      "owner": "lane-occupancy",
+      "surface": "product",
+      "cost": "unmeasured",
+      "edges": [
+        {
+          "kind": "test-execution",
+          "to": "test:lane-occupancy-tests"
+        }
+      ]
+    },
+    {
+      "path": "lane-occupancy/Cargo.toml",
+      "owner": "lane-occupancy",
+      "surface": "product",
+      "cost": "unmeasured",
+      "edges": [
+        {
+          "kind": "test-execution",
+          "to": "test:lane-occupancy-tests"
+        }
+      ]
+    },
+    {
+      "path": "lane-occupancy/README.md",
+      "owner": "lane-occupancy",
+      "surface": "documentation",
+      "cost": "unmeasured",
+      "edges": [
+        {
+          "kind": "test-execution",
+          "to": "test:lane-occupancy-tests"
+        }
+      ]
+    },
+    {
+      "path": "lane-occupancy/rust-toolchain.toml",
+      "owner": "lane-occupancy",
+      "surface": "product",
+      "cost": "unmeasured",
+      "edges": [
+        {
+          "kind": "test-execution",
+          "to": "test:lane-occupancy-tests"
+        }
+      ]
+    },
+    {
+      "path": "lane-occupancy/src/main.rs",
+      "owner": "lane-occupancy",
+      "surface": "product",
+      "cost": "unmeasured",
+      "edges": [
+        {
+          "kind": "test-execution",
+          "to": "test:lane-occupancy-tests"
+        }
+      ]
+    },
+    {
+      "path": "lane-occupancy/src/policy.rs",
+      "owner": "lane-occupancy",
+      "surface": "product",
+      "cost": "unmeasured",
+      "edges": [
+        {
+          "kind": "test-execution",
+          "to": "test:lane-occupancy-tests"
+        }
+      ]
+    },
+    {
+      "path": "lane-occupancy/tests/dispatch.rs",
+      "owner": "lane-occupancy-tests",
+      "surface": "product",
+      "cost": "unmeasured",
+      "edges": [
+        {
+          "kind": "test-execution",
+          "to": "test:lane-occupancy-tests"
+        }
+      ]
+    },
+    {
       "path": "oeis-readings/.gitignore",
       "owner": "host",
       "surface": "product",
@@ -656,6 +747,13 @@
       ],
       "timeout_seconds": 600,
       "output_limit_bytes": 2097152
+    },
+    "test:lane-occupancy-tests": {
+      "operations": [
+        "test.lane-occupancy"
+      ],
+      "timeout_seconds": 600,
+      "output_limit_bytes": 2097152
     }
   },
   "cost_models": {
@@ -674,6 +772,10 @@
     },
     {
       "test": "ci-detect-tests",
+      "cost": "unmeasured"
+    },
+    {
+      "test": "lane-occupancy-tests",
       "cost": "unmeasured"
     }
   ]

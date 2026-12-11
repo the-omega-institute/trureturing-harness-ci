@@ -1,0 +1,84 @@
+name: Research lane occupancy
+on:
+  pull_request:
+    paths:
+      - 'lane-occupancy/**'
+      - '.github/workflows/lane-occupancy.yml'
+      - '.config/mise/conf.d/chrono-harness.toml'
+  push:
+    branches: [dev]
+    paths:
+      - 'lane-occupancy/**'
+      - '.github/workflows/lane-occupancy.yml'
+      - '.config/mise/conf.d/chrono-harness.toml'
+permissions:
+  contents: read
+jobs:
+  compare:
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - runner: ubuntu-24.04
+            target: x86_64-unknown-linux-musl
+            platform: linux-x86_64
+            digest: a2342a8f7f68f088be30620ccfe9cb84162c93a6b56177855961cda3ed6be392
+          - runner: ubuntu-24.04-arm
+            target: aarch64-unknown-linux-musl
+            platform: linux-aarch64
+            digest: 0b99526c185a4425fe96a2214fb7b6a6a7f7c1471883b7afbebe97e15e83e79e
+          - runner: macos-15
+            target: aarch64-apple-darwin
+            platform: macos-aarch64
+            digest: bd121f8abd6b28b3fc476da04a348e25a83e89eda19d39107f68f8e966053092
+    runs-on: ${{ matrix.runner }}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+        with:
+          persist-credentials: false
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+        with:
+          repository: the-omega-institute/trureturing
+          ref: 1a20c2b52c55ed6f52bb9bda528a7553f20fdac5
+          path: predecessor
+          sparse-checkout: tools/scripts/agent
+          persist-credentials: false
+      - name: Read the original dispatcher using the official Codex executable
+        working-directory: lane-occupancy
+        env:
+          CODEX_TARGET: ${{ matrix.target }}
+          ARCHIVE_HASH: ${{ matrix.digest }}
+        run: |
+          archive="codex-$CODEX_TARGET.tar.gz"
+          curl --fail --silent --show-error --location --retry 3 "https://github.com/openai/codex/releases/download/rust-v0.172.0/$archive" -o "$RUNNER_TEMP/$archive"
+          mkdir "$RUNNER_TEMP/dispatch-cli"
+          cd "$RUNNER_TEMP"
+          echo "$ARCHIVE_HASH  $archive" | shasum -a 256 -c -
+          tar -xzf "$archive" -C dispatch-cli
+          mv "dispatch-cli/codex-$CODEX_TARGET" dispatch-cli/codex
+          cd "$GITHUB_WORKSPACE/lane-occupancy"
+          cargo fmt --check
+          cargo test --locked
+          ORIGINAL_LANE_CHECK="$GITHUB_WORKSPACE/predecessor/tools/scripts/agent/lane_free.sh" DISPATCH_CODEX="$RUNNER_TEMP/dispatch-cli/codex" cargo test --locked --test dispatch -- --ignored
+          cargo build --locked --release
+      - uses: jdx/mise-action@3277a0f272901982804abc53abd93520db809be4
+        if: matrix.platform != 'linux-aarch64'
+        with:
+          version: 2026.11.12
+          install: false
+          cache: false
+      - name: Prove the argument delimiter and the occupancy result
+        if: matrix.platform != 'linux-aarch64'
+        run: |
+          rustup toolchain install 1.95.0 --profile minimal
+          mise trust
+          mise install http:verus
+          "$(mise which verus)" --crate-type=lib --no-cheating --no-external-by-default lane-occupancy/src/policy.rs -o "$RUNNER_TEMP/occupancy-policy.rlib"
+      - name: Package the tested operator
+        working-directory: lane-occupancy
+        run: tar -czf "$RUNNER_TEMP/trureturing-lane-occupancy-${{ matrix.platform }}.tar.gz" -C target/release trureturing-lane-occupancy
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9
+        with:
+          name: trureturing-lane-occupancy-${{ matrix.platform }}
+          path: ${{ runner.temp }}/trureturing-lane-occupancy-${{ matrix.platform }}.tar.gz
+          if-no-files-found: error
