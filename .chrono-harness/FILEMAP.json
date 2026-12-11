@@ -315,6 +315,13 @@
       }
     },
     {
+      "path": ".github/workflows/git-option-tables.yml",
+      "owner": "host",
+      "surface": "product",
+      "cost": "unmeasured",
+      "edges": []
+    },
+    {
       "path": ".github/workflows/issue-roadmap.yml",
       "owner": "host",
       "surface": "product",
@@ -513,6 +520,114 @@
       ]
     },
     {
+      "path": "git-option-tables/Cargo.lock",
+      "owner": "git-option-tables",
+      "surface": "product",
+      "cost": "unmeasured",
+      "edges": [
+        {
+          "kind": "test-execution",
+          "to": "test:git-option-tables-tests"
+        }
+      ]
+    },
+    {
+      "path": "git-option-tables/Cargo.toml",
+      "owner": "git-option-tables",
+      "surface": "product",
+      "cost": "unmeasured",
+      "edges": [
+        {
+          "kind": "test-execution",
+          "to": "test:git-option-tables-tests"
+        }
+      ]
+    },
+    {
+      "path": "git-option-tables/README.md",
+      "owner": "git-option-tables",
+      "surface": "documentation",
+      "cost": "unmeasured",
+      "edges": [
+        {
+          "kind": "test-execution",
+          "to": "test:git-option-tables-tests"
+        }
+      ]
+    },
+    {
+      "path": "git-option-tables/rust-toolchain.toml",
+      "owner": "git-option-tables",
+      "surface": "product",
+      "cost": "unmeasured",
+      "edges": [
+        {
+          "kind": "test-execution",
+          "to": "test:git-option-tables-tests"
+        }
+      ]
+    },
+    {
+      "path": "git-option-tables/src/comparison.rs",
+      "owner": "git-option-tables",
+      "surface": "product",
+      "cost": "unmeasured",
+      "edges": [
+        {
+          "kind": "test-execution",
+          "to": "test:git-option-tables-tests"
+        }
+      ]
+    },
+    {
+      "path": "git-option-tables/src/header.cs.txt",
+      "owner": "git-option-tables",
+      "surface": "product",
+      "cost": "unmeasured",
+      "edges": [
+        {
+          "kind": "test-execution",
+          "to": "test:git-option-tables-tests"
+        }
+      ]
+    },
+    {
+      "path": "git-option-tables/src/main.rs",
+      "owner": "git-option-tables",
+      "surface": "product",
+      "cost": "unmeasured",
+      "edges": [
+        {
+          "kind": "test-execution",
+          "to": "test:git-option-tables-tests"
+        }
+      ]
+    },
+    {
+      "path": "git-option-tables/src/policy.rs",
+      "owner": "git-option-tables",
+      "surface": "product",
+      "cost": "unmeasured",
+      "edges": [
+        {
+          "kind": "test-execution",
+          "to": "test:git-option-tables-tests"
+        }
+      ]
+    },
+    {
+      "path": "git-option-tables/tests/author.rs",
+      "owner": "git-option-tables-tests",
+      "surface": "product",
+      "cost": "unmeasured",
+      "edges": [
+        {
+          "kind": "test-execution",
+          "to": "test:git-option-tables-tests"
+        }
+      ]
+    },
+    {
       "path": "oeis-readings/.gitignore",
       "owner": "host",
       "surface": "product",
@@ -656,6 +771,13 @@
       ],
       "timeout_seconds": 600,
       "output_limit_bytes": 2097152
+    },
+    "test:git-option-tables-tests": {
+      "operations": [
+        "test.git-option-tables"
+      ],
+      "timeout_seconds": 600,
+      "output_limit_bytes": 2097152
     }
   },
   "cost_models": {
@@ -674,6 +796,10 @@
     },
     {
       "test": "ci-detect-tests",
+      "cost": "unmeasured"
+    },
+    {
+      "test": "git-option-tables-tests",
       "cost": "unmeasured"
     }
   ]
