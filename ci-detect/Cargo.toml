@@ -7,9 +7,12 @@ publish = false
 
 [dependencies]
 dec_from_char = "=0.2.1"
+libc = "0.2"
 serde = { version = "1", features = ["derive"] }
 serde_json = { version = "1", features = ["raw_value", "preserve_order"] }
 sha2 = "0.11"
+shlex = "1"
+signal-hook = "0.3"
 tempfile = "3"
 verus_builtin_macros = "=0.0.0-2026-11-22-0344"
 
