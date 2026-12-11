@@ -717,17 +717,27 @@
     },
     {
       "path": "operator-await/Cargo.lock",
-      "owner": "host",
+      "owner": "operator-await",
       "surface": "product",
       "cost": "unmeasured",
-      "edges": []
+      "edges": [
+        {
+          "kind": "test-execution",
+          "to": "test:operator-await-tests"
+        }
+      ]
     },
     {
       "path": "operator-await/Cargo.toml",
-      "owner": "host",
+      "owner": "operator-await",
       "surface": "product",
       "cost": "unmeasured",
-      "edges": []
+      "edges": [
+        {
+          "kind": "test-execution",
+          "to": "test:operator-await-tests"
+        }
+      ]
     },
     {
       "path": "operator-await/README.md",
@@ -738,38 +748,63 @@
     },
     {
       "path": "operator-await/rust-toolchain.toml",
-      "owner": "host",
+      "owner": "operator-await",
       "surface": "product",
       "cost": "unmeasured",
-      "edges": []
+      "edges": [
+        {
+          "kind": "test-execution",
+          "to": "test:operator-await-tests"
+        }
+      ]
     },
     {
       "path": "operator-await/src/main.rs",
-      "owner": "host",
+      "owner": "operator-await",
       "surface": "product",
       "cost": "unmeasured",
-      "edges": []
+      "edges": [
+        {
+          "kind": "test-execution",
+          "to": "test:operator-await-tests"
+        }
+      ]
     },
     {
       "path": "operator-await/src/policy.rs",
-      "owner": "host",
+      "owner": "operator-await",
       "surface": "product",
       "cost": "unmeasured",
-      "edges": []
+      "edges": [
+        {
+          "kind": "test-execution",
+          "to": "test:operator-await-tests"
+        }
+      ]
     },
     {
       "path": "operator-await/src/tests.rs",
-      "owner": "host",
+      "owner": "operator-await-tests",
       "surface": "product",
       "cost": "unmeasured",
-      "edges": []
+      "edges": [
+        {
+          "kind": "test-execution",
+          "to": "test:operator-await-tests"
+        }
+      ]
     },
     {
       "path": "operator-await/tests/cli.rs",
-      "owner": "host",
+      "owner": "operator-await-tests",
       "surface": "product",
       "cost": "unmeasured",
-      "edges": []
+      "edges": [
+        {
+          "kind": "test-execution",
+          "to": "test:operator-await-tests"
+        }
+      ]
     },
     {
       "path": "spec/catalog.json",
@@ -798,6 +833,13 @@
       ],
       "timeout_seconds": 600,
       "output_limit_bytes": 2097152
+    },
+    "test:operator-await-tests": {
+      "operations": [
+        "test.operator-await"
+      ],
+      "timeout_seconds": 600,
+      "output_limit_bytes": 2097152
     }
   },
   "cost_models": {
@@ -816,6 +858,10 @@
     },
     {
       "test": "ci-detect-tests",
+      "cost": "unmeasured"
+    },
+    {
+      "test": "operator-await-tests",
       "cost": "unmeasured"
     }
   ]
