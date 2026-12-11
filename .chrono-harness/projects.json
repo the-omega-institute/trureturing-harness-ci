@@ -6,7 +6,9 @@
     "readings",
     "readings-tests",
     "ci-detect",
-    "ci-detect-tests"
+    "ci-detect-tests",
+    "judge-surface",
+    "judge-surface-tests"
   ],
   "projects": [
     {
@@ -79,6 +81,43 @@
           "argv": [
             "-c",
             "cd ci-detect && MISE_TRUSTED_CONFIG_PATHS=\"$PWD\" MISE_ACTIVATE_AGGRESSIVE=1 exec mise exec http:chrono-ci -- cargo test --locked"
+          ]
+        }
+      }
+    },
+    {
+      "id": "judge-surface",
+      "kind": "production",
+      "language": "rust",
+      "root": "judge-surface",
+      "test_project": "judge-surface-tests",
+      "actions": {
+        "build": {
+          "operation": "build.judge-surface",
+          "tool": "sh",
+          "argv": [
+            "-c",
+            "cd judge-surface && exec cargo build --release --locked"
+          ]
+        }
+      }
+    },
+    {
+      "id": "judge-surface-tests",
+      "kind": "test",
+      "language": "rust",
+      "root": "judge-surface/tests",
+      "tests_for": "judge-surface",
+      "test_groups": {
+        "judge-surface-tests": "execute"
+      },
+      "actions": {
+        "execute": {
+          "operation": "test.judge-surface",
+          "tool": "sh",
+          "argv": [
+            "-c",
+            "cd judge-surface && exec cargo test --locked"
           ]
         }
       }

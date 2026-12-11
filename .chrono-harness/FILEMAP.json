@@ -322,6 +322,13 @@
       "edges": []
     },
     {
+      "path": ".github/workflows/judge-surface.yml",
+      "owner": "host",
+      "surface": "product",
+      "cost": "unmeasured",
+      "edges": []
+    },
+    {
       "path": ".github/workflows/oeis-readings.yml",
       "owner": "host",
       "surface": "product",
@@ -513,6 +520,138 @@
       ]
     },
     {
+      "path": "judge-surface/Cargo.lock",
+      "owner": "judge-surface",
+      "surface": "product",
+      "cost": "unmeasured",
+      "edges": [
+        {
+          "kind": "test-execution",
+          "to": "test:judge-surface-tests"
+        }
+      ]
+    },
+    {
+      "path": "judge-surface/Cargo.toml",
+      "owner": "judge-surface",
+      "surface": "product",
+      "cost": "unmeasured",
+      "edges": [
+        {
+          "kind": "test-execution",
+          "to": "test:judge-surface-tests"
+        }
+      ]
+    },
+    {
+      "path": "judge-surface/README.md",
+      "owner": "judge-surface",
+      "surface": "documentation",
+      "cost": "unmeasured",
+      "edges": [
+        {
+          "kind": "test-execution",
+          "to": "test:judge-surface-tests"
+        }
+      ]
+    },
+    {
+      "path": "judge-surface/bridge/Program.cs",
+      "owner": "judge-surface",
+      "surface": "product",
+      "cost": "unmeasured",
+      "edges": [
+        {
+          "kind": "test-execution",
+          "to": "test:judge-surface-tests"
+        }
+      ]
+    },
+    {
+      "path": "judge-surface/bridge/Scan.csproj",
+      "owner": "judge-surface",
+      "surface": "product",
+      "cost": "unmeasured",
+      "edges": [
+        {
+          "kind": "test-execution",
+          "to": "test:judge-surface-tests"
+        }
+      ]
+    },
+    {
+      "path": "judge-surface/bridge/packages.lock.json",
+      "owner": "judge-surface",
+      "surface": "product",
+      "cost": "unmeasured",
+      "edges": [
+        {
+          "kind": "test-execution",
+          "to": "test:judge-surface-tests"
+        }
+      ]
+    },
+    {
+      "path": "judge-surface/rust-toolchain.toml",
+      "owner": "judge-surface",
+      "surface": "product",
+      "cost": "unmeasured",
+      "edges": [
+        {
+          "kind": "test-execution",
+          "to": "test:judge-surface-tests"
+        }
+      ]
+    },
+    {
+      "path": "judge-surface/src/main.rs",
+      "owner": "judge-surface",
+      "surface": "product",
+      "cost": "unmeasured",
+      "edges": [
+        {
+          "kind": "test-execution",
+          "to": "test:judge-surface-tests"
+        }
+      ]
+    },
+    {
+      "path": "judge-surface/src/policy.rs",
+      "owner": "judge-surface",
+      "surface": "product",
+      "cost": "unmeasured",
+      "edges": [
+        {
+          "kind": "test-execution",
+          "to": "test:judge-surface-tests"
+        }
+      ]
+    },
+    {
+      "path": "judge-surface/tests/compare.py",
+      "owner": "judge-surface-tests",
+      "surface": "product",
+      "cost": "unmeasured",
+      "edges": [
+        {
+          "kind": "test-execution",
+          "to": "test:judge-surface-tests"
+        }
+      ]
+    },
+    {
+      "path": "judge-surface/tests/current.py",
+      "owner": "judge-surface-tests",
+      "surface": "product",
+      "cost": "unmeasured",
+      "edges": [
+        {
+          "kind": "test-execution",
+          "to": "test:judge-surface-tests"
+        }
+      ]
+    },
+    {
       "path": "oeis-readings/.gitignore",
       "owner": "host",
       "surface": "product",
@@ -656,6 +795,13 @@
       ],
       "timeout_seconds": 600,
       "output_limit_bytes": 2097152
+    },
+    "test:judge-surface-tests": {
+      "operations": [
+        "test.judge-surface"
+      ],
+      "timeout_seconds": 600,
+      "output_limit_bytes": 2097152
     }
   },
   "cost_models": {
@@ -674,6 +820,10 @@
     },
     {
       "test": "ci-detect-tests",
+      "cost": "unmeasured"
+    },
+    {
+      "test": "judge-surface-tests",
       "cost": "unmeasured"
     }
   ]
