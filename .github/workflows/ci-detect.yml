@@ -58,6 +58,14 @@ jobs:
           mise install http:verus
           verifier=$(mise which verus)
           "$verifier" --crate-type=lib --no-cheating --no-external-by-default ci-detect/src/policy.rs -o "$RUNNER_TEMP/ci-detect-policy.rlib"
+      - name: Package the preregistration filing command
+        working-directory: ci-detect
+        run: tar -czf "$RUNNER_TEMP/trureturing-file-prereg-${{ matrix.platform }}.tar.gz" -C target/release trureturing-file-prereg
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9
+        with:
+          name: trureturing-file-prereg-${{ matrix.platform }}
+          path: ${{ runner.temp }}/trureturing-file-prereg-${{ matrix.platform }}.tar.gz
+          if-no-files-found: error
       - name: Package the tested binary
         working-directory: ci-detect
         run: tar -czf "$RUNNER_TEMP/trureturing-ci-detect-${{ matrix.platform }}.tar.gz" -C target/release trureturing-ci-detect

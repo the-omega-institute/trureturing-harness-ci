@@ -5,6 +5,19 @@ use verus_builtin_macros::verus;
 use vstd::prelude::*;
 
 verus! {
+pub enum FilingAction { Keep, Changed, Create }
+
+pub fn filing_action(mapped: bool, snapshot_matches: bool) -> (action: FilingAction)
+    ensures
+        (action is Keep) == mapped,
+        (action is Changed) == (!mapped && !snapshot_matches),
+        (action is Create) == (!mapped && snapshot_matches),
+{
+    if mapped { FilingAction::Keep }
+    else if snapshot_matches { FilingAction::Create }
+    else { FilingAction::Changed }
+}
+
 pub enum SearchRetry { Stop, EmptyEof, Quota(u8) }
 
 // The EOF retry belongs only to the first attempt. Quota waits can follow it.
