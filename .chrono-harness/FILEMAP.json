@@ -329,6 +329,13 @@
       "edges": []
     },
     {
+      "path": ".github/workflows/research-amend.yml",
+      "owner": "host",
+      "surface": "product",
+      "cost": "unmeasured",
+      "edges": []
+    },
+    {
       "path": "AGENTS.md",
       "owner": "host",
       "surface": "instruction-policy",
@@ -630,6 +637,90 @@
       ]
     },
     {
+      "path": "research-amend/Cargo.lock",
+      "owner": "research-amend",
+      "surface": "product",
+      "cost": "unmeasured",
+      "edges": [
+        {
+          "kind": "test-execution",
+          "to": "test:research-amend-tests"
+        }
+      ]
+    },
+    {
+      "path": "research-amend/Cargo.toml",
+      "owner": "research-amend",
+      "surface": "product",
+      "cost": "unmeasured",
+      "edges": [
+        {
+          "kind": "test-execution",
+          "to": "test:research-amend-tests"
+        }
+      ]
+    },
+    {
+      "path": "research-amend/README.md",
+      "owner": "research-amend",
+      "surface": "documentation",
+      "cost": "unmeasured",
+      "edges": [
+        {
+          "kind": "test-execution",
+          "to": "test:research-amend-tests"
+        }
+      ]
+    },
+    {
+      "path": "research-amend/rust-toolchain.toml",
+      "owner": "research-amend",
+      "surface": "product",
+      "cost": "unmeasured",
+      "edges": [
+        {
+          "kind": "test-execution",
+          "to": "test:research-amend-tests"
+        }
+      ]
+    },
+    {
+      "path": "research-amend/src/main.rs",
+      "owner": "research-amend",
+      "surface": "product",
+      "cost": "unmeasured",
+      "edges": [
+        {
+          "kind": "test-execution",
+          "to": "test:research-amend-tests"
+        }
+      ]
+    },
+    {
+      "path": "research-amend/src/policy.rs",
+      "owner": "research-amend",
+      "surface": "product",
+      "cost": "unmeasured",
+      "edges": [
+        {
+          "kind": "test-execution",
+          "to": "test:research-amend-tests"
+        }
+      ]
+    },
+    {
+      "path": "research-amend/tests/amend.rs",
+      "owner": "research-amend-tests",
+      "surface": "product",
+      "cost": "unmeasured",
+      "edges": [
+        {
+          "kind": "test-execution",
+          "to": "test:research-amend-tests"
+        }
+      ]
+    },
+    {
       "path": "spec/catalog.json",
       "owner": "host",
       "surface": "documentation",
@@ -656,6 +747,13 @@
       ],
       "timeout_seconds": 600,
       "output_limit_bytes": 2097152
+    },
+    "test:research-amend-tests": {
+      "operations": [
+        "test.research-amend"
+      ],
+      "timeout_seconds": 600,
+      "output_limit_bytes": 2097152
     }
   },
   "cost_models": {
@@ -674,6 +772,10 @@
     },
     {
       "test": "ci-detect-tests",
+      "cost": "unmeasured"
+    },
+    {
+      "test": "research-amend-tests",
       "cost": "unmeasured"
     }
   ]

@@ -6,7 +6,9 @@
     "readings",
     "readings-tests",
     "ci-detect",
-    "ci-detect-tests"
+    "ci-detect-tests",
+    "research-amend",
+    "research-amend-tests"
   ],
   "projects": [
     {
@@ -79,6 +81,43 @@
           "argv": [
             "-c",
             "cd ci-detect && MISE_TRUSTED_CONFIG_PATHS=\"$PWD\" MISE_ACTIVATE_AGGRESSIVE=1 exec mise exec http:chrono-ci -- cargo test --locked"
+          ]
+        }
+      }
+    },
+    {
+      "id": "research-amend",
+      "kind": "production",
+      "language": "rust",
+      "root": "research-amend",
+      "test_project": "research-amend-tests",
+      "actions": {
+        "build": {
+          "operation": "build.research-amend",
+          "tool": "sh",
+          "argv": [
+            "-c",
+            "cd research-amend && exec cargo build --release --locked"
+          ]
+        }
+      }
+    },
+    {
+      "id": "research-amend-tests",
+      "kind": "test",
+      "language": "rust",
+      "root": "research-amend/tests",
+      "tests_for": "research-amend",
+      "test_groups": {
+        "research-amend-tests": "execute"
+      },
+      "actions": {
+        "execute": {
+          "operation": "test.research-amend",
+          "tool": "sh",
+          "argv": [
+            "-c",
+            "cd research-amend && exec cargo test --locked"
           ]
         }
       }
