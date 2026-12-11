@@ -358,6 +358,35 @@ def verify_header_script(driver, prepared, historical_host, work, cases):
     original = subprocess.run(["/bin/bash", host / script, sample], cwd=host, capture_output=True)
     assert original.returncode == 0 and "全部合规".encode() in original.stdout
     project_trial("archive", [logical], binaries, cases[owner])
+    # The HeaderScript test assembly has a historical shell fixture. Withhold it
+    # while exercising the released user's command so delegation cannot pass.
+    fixture = driver.parent / "header-check" / script
+    candidate = host / sample
+    historical = candidate.read_bytes()
+    invalid = historical.replace(b"   utility: none", b"   utility:none")
+    six = historical.replace(b"   utility: none\n", b"")
+    assert len({historical, invalid, six}) == 3
+    cases_to_compare = [
+        ([sample], historical, 0),
+        ([sample], invalid, 1),
+        ([sample], six, 0),
+        ([sample, "absent.lean"], historical, 1),
+        (["--dirs", sample.parent, "unused bucket"], historical, 0),
+        ([], historical, 2),
+        (["--dirs"], historical, 2),
+    ]
+    saved_fixture = fixture.with_name("withheld-header-fixture")
+    fixture.rename(saved_fixture)
+    try:
+        for options, content, expected in cases_to_compare:
+            candidate.write_bytes(content)
+            before = subprocess.run(["/bin/bash", host / script, *options], cwd=host, capture_output=True)
+            after = subprocess.run([driver, "header-check", *options], cwd=host, capture_output=True)
+            assert before.returncode == after.returncode == expected
+            assert (before.stdout, before.stderr) == (after.stdout, after.stderr)
+    finally:
+        saved_fixture.rename(fixture)
+        candidate.write_bytes(historical)
     shutil.rmtree(host / "tools")
     (host / "Meta/tools-release.json").unlink()
     def check_file():

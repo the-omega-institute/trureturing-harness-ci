@@ -85,7 +85,7 @@ RepositoryTopology validates Make and Bash test scoping, project registration, a
 
 The ResourceObservation suite exercises the resource sampling library in the installed Tools archive. On a host without that installation, it loads the library from the report runtime selected by `Meta/scoped-report-workspace/mise.toml`.
 
-`trureturing-admission header-check FILE...` checks module headers and their line counts using the Engine capacity rules in the same release. Use `--dirs DIR...` for immediate directory occupancy or `--selftest` to run the directory fixtures. Run the command from the checkout containing the modules.
+`trureturing-admission header-check FILE...` checks module headers and their line counts using the Engine capacity rules in the same release. Use `--dirs DIR...` for immediate directory occupancy or `--selftest` to run the directory fixtures. Run the command from the checkout containing the modules. The Rust entry reads the capacity declarations shipped with the selected release. It uses Git to locate the worktree and follows D5 imports for generality-G modules. Verus checks the six- or seven-line header decision and both capacity boundaries. Filesystem and Git observations, text decoding and declaration parsing supply the inputs to those decisions.
 
 The ArchitectureTests suite checks the invoking checkout's Git index, working sources, project registry and solution. The installed and prepared selectors both inspect that checkout. After aggregate withdrawal, the source revision in `Meta/admission-selftest/source.json` selects the project and analysis files supplied by Admission. Tracked changes and deletions take precedence over issued sources.
 

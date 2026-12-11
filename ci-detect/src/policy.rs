@@ -8,6 +8,21 @@ use vstd::string::StringSliceAdditionalSpecFns;
 
 verus! {
 
+/// Existing entries may fill the last slot. Reservations require one additional slot.
+pub fn header_capacity_allows(count: u64, limit: u64, reserve_one: bool) -> (allowed: bool)
+    ensures allowed == (if reserve_one { count < limit } else { count <= limit }),
+{
+    if reserve_one { count < limit } else { count <= limit }
+}
+
+/// An optional utility record is the sixth line of a seven-line header.
+pub fn header_extent_allows(end_line: usize, utility: bool) -> (allowed: bool)
+    ensures allowed == (end_line == 6 || (end_line == 7 && utility)),
+{
+    end_line == 6 || (end_line == 7 && utility)
+}
+
+
 /// Equality of the actual bytes observed by the admission command. Used for both
 /// routed values and the two independently computed selftest transcripts.
 pub fn selftest_bytes_equal(left: &[u8], right: &[u8]) -> (equal: bool)

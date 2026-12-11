@@ -768,6 +768,18 @@
       ]
     },
     {
+      "path": "ci-detect/src/header_check.rs",
+      "owner": "ci-detect",
+      "surface": "product",
+      "cost": "unmeasured",
+      "edges": [
+        {
+          "kind": "test-execution",
+          "to": "test:ci-detect-tests"
+        }
+      ]
+    },
+    {
       "path": "ci-detect/src/historical_delta.rs",
       "owner": "ci-detect",
       "surface": "product",
