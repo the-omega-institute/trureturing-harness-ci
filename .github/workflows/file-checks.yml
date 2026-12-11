@@ -38,6 +38,29 @@ jobs:
         shell: bash
         run: |
           'sh' '.chrono-harness/ci/bootstrap.sh'
+      - name: Install verified forward-registration judges for the recorded historical inventory
+        shell: bash
+        run: |
+          set -eu
+          case "${{ inputs.base }}..${{ inputs.candidate }}" in
+            1e5cd14fc54d34acb2cd9e421de12252bf321002..ee22659fcc67cdd2fbb2d964e68edb080d46de37) ;;
+            *) exit 2 ;;
+          esac
+          test "${{ inputs.initial }}" = false
+          install_judge() {
+            name=$1
+            tag=$2
+            digest=$3
+            file="$RUNNER_TEMP/$name"
+            repository="chrono-harness/chrono-harness-${name#chrono-}"
+            curl --fail --location --silent --show-error "https://github.com/$repository/releases/download/$tag/$name-linux-x86_64" --output "$file"
+            printf '%s  %s\n' "$digest" "$file" | sha256sum --check
+            chmod 755 "$file"
+            ln -sfn "$file" ".chrono-harness/bin/$name"
+            ".chrono-harness/bin/$name" --version
+          }
+          install_judge chrono-judge-ci v0.1.23 967188eba4bfdf53d0baba656cdf8abaacd32f2324d1c888d609aeae5b2dd8ad
+          install_judge chrono-judge-registration v0.1.31 34e214b02ca3446309eeea74d9600b12b9a535286ef7742148a144274e56f99f
       - name: Canonical harness check
         shell: bash
         env:
