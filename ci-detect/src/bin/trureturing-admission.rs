@@ -65,7 +65,7 @@ fn main() {
             std::process::exit(trureturing_ci_detect::route::run(options));
         }
         let result = match command.to_str() {
-            Some("header-check") => Some(run_header_check(options)),
+            Some("header-check") => Some(trureturing_ci_detect::header_check::run(options)),
             Some("project-test") => Some(trureturing_ci_detect::project_test::run(options)),
             Some("solution-project-tests") => {
                 Some(trureturing_ci_detect::project_test::run_solution(options))
@@ -166,17 +166,6 @@ fn main() {
     let error = Command::new("dotnet").arg(managed).args(arguments).exec();
     eprintln!("INFRASTRUCTURE_FAILURE cannot start current admission: {error}");
     std::process::exit(2);
-}
-
-fn run_header_check(options: &[OsString]) -> trureturing_ci_detect::Result<i32> {
-    let checker = env::current_exe()?
-        .with_file_name("header-check")
-        .join("tools/scripts/agent/header-check.sh");
-    Err(Command::new("/bin/bash")
-        .arg(checker)
-        .args(options)
-        .exec()
-        .into())
 }
 
 fn report_dependency_sources() -> trureturing_ci_detect::Result<()> {

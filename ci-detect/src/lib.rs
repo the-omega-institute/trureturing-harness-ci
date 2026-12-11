@@ -1,5 +1,6 @@
 pub mod check_fast;
 pub mod compile_proof;
+pub mod header_check;
 pub mod historical_delta;
 pub mod policy;
 pub mod project_test;
