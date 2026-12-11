@@ -269,6 +269,12 @@
       "owner": "ci-detect",
       "kind": "build-output",
       "tracked": false
+    },
+    {
+      "path": "research-readouts/target/",
+      "owner": "research-readouts",
+      "kind": "build-output",
+      "tracked": false
     }
   ]
 }
