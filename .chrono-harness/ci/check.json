@@ -19,7 +19,10 @@
       ".chrono-harness/pr-reminders.sqlite3-wal",
       ".chrono-harness/pr-reminders.sqlite3-shm",
       "oeis-readings/target/",
-      "ci-detect/target/"
+      "ci-detect/target/",
+      "judge-surface/target/",
+      "judge-surface/bridge/obj/",
+      "judge-surface/bridge/bin/"
     ],
     "required_inputs": [
       ".chrono-harness/ci/check.json",
@@ -42,6 +45,12 @@
           "test:ci-detect-tests"
         ],
         "report_path": ".chrono-harness/state/ci-detect-tests/check.json"
+      },
+      "judge-surface-tests": {
+        "tests": [
+          "test:judge-surface-tests"
+        ],
+        "report_path": ".chrono-harness/state/judge-surface-tests/check.json"
       }
     },
     "shared_operations": {}

@@ -1,0 +1,89 @@
+name: Candidate admission surface
+on:
+  pull_request:
+    paths:
+      - 'judge-surface/**'
+      - '.github/workflows/judge-surface.yml'
+      - '.config/mise/conf.d/chrono-harness.toml'
+  push:
+    branches: [dev]
+    paths:
+      - 'judge-surface/**'
+      - '.github/workflows/judge-surface.yml'
+      - '.config/mise/conf.d/chrono-harness.toml'
+permissions:
+  contents: read
+jobs:
+  command:
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - runner: ubuntu-24.04
+            platform: linux-x86_64
+          - runner: ubuntu-24.04-arm
+            platform: linux-aarch64
+          - runner: macos-15
+            platform: macos-aarch64
+    runs-on: ${{ matrix.runner }}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+        with:
+          persist-credentials: false
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+        with:
+          repository: the-omega-institute/trureturing
+          ref: 9d9e9bbc509d304547e393679c1b03eb19f2ea7f
+          path: predecessor
+          persist-credentials: false
+      - name: Check out the adopted main host and its independent admission profile
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+        with:
+          repository: the-omega-institute/trureturing
+          ref: 20ceba9f5b37cfe27fd0df76d4ea0d486e85d168
+          path: current
+          persist-credentials: false
+      - uses: actions/setup-dotnet@26b0ec14cb23fa6904739307f278c14f94c95bf1
+        with:
+          dotnet-version: '10.0.x'
+      - uses: jdx/mise-action@3277a0f272901982804abc53abd93520db809be4
+        env:
+          MISE_OVERRIDE_CONFIG_FILENAMES: mise-bootstrap-only.toml
+          MISE_CEILING_PATHS: ${{ github.workspace }}/current
+        with:
+          working_directory: current
+          version: 2026.11.12
+          install: false
+          cache: false
+      - name: Build and test the command
+        working-directory: judge-surface
+        run: |
+          cargo fmt --check
+          cargo test --locked
+          cargo build --release --locked
+          dotnet publish bridge/Scan.csproj -p:RestoreLockedMode=true -c Release -o target/release/bridge
+          make -C "$GITHUB_WORKSPACE/predecessor/tools" dotnet
+          python3 -I -B tests/compare.py target/release/trureturing-judge-surface "$GITHUB_WORKSPACE/predecessor" "$GITHUB_WORKSPACE/predecessor/tools/scripts/agent/sl030-real-surface.sh"
+      - name: Compare the adopted current inventory and separately installed Engine
+        env:
+          GH_TOKEN: ${{ github.token }}
+          MISE_CEILING_PATHS: ${{ github.workspace }}/current
+          MISE_YES: '1'
+        run: |
+          python3 -I -B judge-surface/tests/current.py judge-surface/target/release/trureturing-judge-surface current
+      - name: Verify the finding count exit status
+        if: matrix.platform != 'linux-aarch64'
+        run: |
+          rustup toolchain install 1.95.0 --profile minimal
+          mise trust
+          mise install http:verus
+          verifier=$(mise which verus)
+          "$verifier" --crate-type=lib --no-cheating --no-external-by-default judge-surface/src/policy.rs -o "$RUNNER_TEMP/research-policy.rlib"
+      - name: Package the tested binary
+        working-directory: judge-surface
+        run: tar -czf "$RUNNER_TEMP/trureturing-judge-surface-${{ matrix.platform }}.tar.gz" -C target/release trureturing-judge-surface bridge/Scan.dll bridge/Scan.deps.json bridge/Scan.runtimeconfig.json
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9
+        with:
+          name: trureturing-judge-surface-${{ matrix.platform }}
+          path: ${{ runner.temp }}/trureturing-judge-surface-${{ matrix.platform }}.tar.gz
+          if-no-files-found: error
