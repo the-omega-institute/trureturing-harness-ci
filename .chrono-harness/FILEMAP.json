@@ -315,6 +315,13 @@
       }
     },
     {
+      "path": ".github/workflows/inflight-modules.yml",
+      "owner": "host",
+      "surface": "product",
+      "cost": "unmeasured",
+      "edges": []
+    },
+    {
       "path": ".github/workflows/issue-roadmap.yml",
       "owner": "host",
       "surface": "product",
@@ -513,6 +520,90 @@
       ]
     },
     {
+      "path": "inflight-modules/Cargo.lock",
+      "owner": "inflight-modules",
+      "surface": "product",
+      "cost": "unmeasured",
+      "edges": [
+        {
+          "kind": "test-execution",
+          "to": "test:inflight-modules-tests"
+        }
+      ]
+    },
+    {
+      "path": "inflight-modules/Cargo.toml",
+      "owner": "inflight-modules",
+      "surface": "product",
+      "cost": "unmeasured",
+      "edges": [
+        {
+          "kind": "test-execution",
+          "to": "test:inflight-modules-tests"
+        }
+      ]
+    },
+    {
+      "path": "inflight-modules/README.md",
+      "owner": "inflight-modules",
+      "surface": "documentation",
+      "cost": "unmeasured",
+      "edges": [
+        {
+          "kind": "test-execution",
+          "to": "test:inflight-modules-tests"
+        }
+      ]
+    },
+    {
+      "path": "inflight-modules/rust-toolchain.toml",
+      "owner": "inflight-modules",
+      "surface": "product",
+      "cost": "unmeasured",
+      "edges": [
+        {
+          "kind": "test-execution",
+          "to": "test:inflight-modules-tests"
+        }
+      ]
+    },
+    {
+      "path": "inflight-modules/src/main.rs",
+      "owner": "inflight-modules",
+      "surface": "product",
+      "cost": "unmeasured",
+      "edges": [
+        {
+          "kind": "test-execution",
+          "to": "test:inflight-modules-tests"
+        }
+      ]
+    },
+    {
+      "path": "inflight-modules/src/policy.rs",
+      "owner": "inflight-modules",
+      "surface": "product",
+      "cost": "unmeasured",
+      "edges": [
+        {
+          "kind": "test-execution",
+          "to": "test:inflight-modules-tests"
+        }
+      ]
+    },
+    {
+      "path": "inflight-modules/tests/modules.rs",
+      "owner": "inflight-modules-tests",
+      "surface": "product",
+      "cost": "unmeasured",
+      "edges": [
+        {
+          "kind": "test-execution",
+          "to": "test:inflight-modules-tests"
+        }
+      ]
+    },
+    {
       "path": "oeis-readings/.gitignore",
       "owner": "host",
       "surface": "product",
@@ -656,6 +747,13 @@
       ],
       "timeout_seconds": 600,
       "output_limit_bytes": 2097152
+    },
+    "test:inflight-modules-tests": {
+      "operations": [
+        "test.inflight-modules"
+      ],
+      "timeout_seconds": 600,
+      "output_limit_bytes": 2097152
     }
   },
   "cost_models": {
@@ -674,6 +772,10 @@
     },
     {
       "test": "ci-detect-tests",
+      "cost": "unmeasured"
+    },
+    {
+      "test": "inflight-modules-tests",
       "cost": "unmeasured"
     }
   ]
