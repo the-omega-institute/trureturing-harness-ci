@@ -1082,11 +1082,11 @@ def verify_architecture(driver, prepared, historical_host, work, reference):
     profile.write_text(json.dumps(selection))
     installed = driver.parent / "project-tests/assemblies"
 
-    def run(label, args, binaries=installed):
+    def run(label, args, binaries=installed, checkout=host):
         folder = work / ("architecture-" + label)
         env = os.environ | {"TRURETURING_ARCHITECTURE_TEST_CHECKOUT": str(work / "wrong host"),
                             "TEST_RESULTS_DIRECTORY": str(folder)}
-        result = subprocess.run([driver, "project-test", *args], cwd=host, env=env, capture_output=True, text=True)
+        result = subprocess.run([driver, "project-test", *args], cwd=checkout, env=env, capture_output=True, text=True)
         trx, = folder.glob("invocation.*/*.trx")
         rows = trx_rows(trx, binaries)
         assert all(row[0] == owner + ".dll" for row in rows), rows
@@ -1099,6 +1099,10 @@ def verify_architecture(driver, prepared, historical_host, work, reference):
     result, cases = run("all", logical)
     assert result.returncode == 0 and len(cases) == reference["rows"], (result, cases)
     assert hashlib.sha256(json.dumps(cases, separators=(",", ":")).encode()).hexdigest() == reference["sha256"], cases
+    assert (historical_host / "Meta/tools-release.json").is_file() and (historical_host / "tools/Makefile").is_file()
+    with_archive, archive_cases = run("with-archive", logical, checkout=historical_host)
+    assert with_archive.returncode == 0 and archive_cases == cases, (with_archive, archive_cases)
+    print("Installed ArchitectureTests matched all 53 cases with the Tools archive present and withdrawn", flush=True)
     selected, = [case for case in cases if case[0] == reference["selected"]]
     condition = ["--filter", "FullyQualifiedName=" + selected[1]]
     result, cases = run("prepared", ["--built-assembly", prepared / (owner + ".dll"), *condition], prepared)
