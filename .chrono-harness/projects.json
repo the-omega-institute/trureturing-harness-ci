@@ -6,7 +6,9 @@
     "readings",
     "readings-tests",
     "ci-detect",
-    "ci-detect-tests"
+    "ci-detect-tests",
+    "operator-await",
+    "operator-await-tests"
   ],
   "projects": [
     {
@@ -79,6 +81,43 @@
           "argv": [
             "-c",
             "cd ci-detect && MISE_TRUSTED_CONFIG_PATHS=\"$PWD\" MISE_ACTIVATE_AGGRESSIVE=1 exec mise exec http:chrono-ci -- cargo test --locked"
+          ]
+        }
+      }
+    },
+    {
+      "id": "operator-await",
+      "kind": "production",
+      "language": "rust",
+      "root": "operator-await",
+      "test_project": "operator-await-tests",
+      "actions": {
+        "build": {
+          "operation": "build.operator-await",
+          "tool": "sh",
+          "argv": [
+            "-c",
+            "cd operator-await && exec cargo build --release --locked"
+          ]
+        }
+      }
+    },
+    {
+      "id": "operator-await-tests",
+      "kind": "test",
+      "language": "rust",
+      "root": "operator-await/tests",
+      "tests_for": "operator-await",
+      "test_groups": {
+        "operator-await-tests": "execute"
+      },
+      "actions": {
+        "execute": {
+          "operation": "test.operator-await",
+          "tool": "sh",
+          "argv": [
+            "-c",
+            "cd operator-await && exec cargo test --locked"
           ]
         }
       }
