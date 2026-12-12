@@ -134,3 +134,17 @@ jobs:
           name: trureturing-research-search-${{ matrix.platform }}
           path: ${{ runner.temp }}/trureturing-research-search-${{ matrix.platform }}.tar.gz
           if-no-files-found: error
+
+      - name: Package and exercise the research review queue
+        working-directory: ci-detect
+        run: |
+          archive="$RUNNER_TEMP/trureturing-review-queue-${{ matrix.platform }}.tar.gz"
+          tar -czf "$archive" -C target/release trureturing-review-queue
+          install_dir=$(mktemp -d)
+          tar -xzf "$archive" -C "$install_dir"
+          REVIEW_QUEUE_UNDER_TEST="$install_dir/trureturing-review-queue" cargo test --locked --test review_queue
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9
+        with:
+          name: trureturing-review-queue-${{ matrix.platform }}
+          path: ${{ runner.temp }}/trureturing-review-queue-${{ matrix.platform }}.tar.gz
+          if-no-files-found: error

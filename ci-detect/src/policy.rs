@@ -5,6 +5,27 @@ use verus_builtin_macros::verus;
 use vstd::prelude::*;
 
 verus! {
+// Commit a successful delivery only when the queue still has that exact record.
+pub fn review_queue_prefix(code: i32, current: &[u8], delivered: &[u8]) -> (advance: bool)
+    ensures advance == (code == 0 && delivered.len() > 0 && current@ == delivered@),
+{
+    if code != 0 || delivered.len() == 0 || current.len() != delivered.len() {
+        return false;
+    }
+    let mut pos = 0;
+    while pos < current.len()
+        invariant
+            pos <= current.len(), current.len() == delivered.len(),
+            forall|i: int| 0 <= i < pos ==> #[trigger] current@[i] == delivered@[i],
+        decreases current.len() - pos,
+    {
+        if current[pos] != delivered[pos] { return false; }
+        pos += 1;
+    }
+    assert(current@ =~= delivered@);
+    true
+}
+
 pub enum MirrorVerdict { Red, Green, Incomplete }
 
 pub fn mirror_verdict(red: bool, exact_names: bool, all_pass: bool) -> (verdict: MirrorVerdict)

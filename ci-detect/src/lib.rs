@@ -1,6 +1,7 @@
 pub mod flight_result;
 pub mod lane_dispatch;
 pub mod policy;
+pub mod research_broker;
 
 use serde::Deserialize;
 use serde::de::{self, MapAccess, Visitor};
