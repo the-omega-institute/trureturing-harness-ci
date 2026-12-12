@@ -117,6 +117,17 @@ pub fn review_brief_ready(bytes: u64) -> (ready: bool)
     bytes > 5000
 }
 
+/// Continue the lane beyond both the historical named seat and its issued runner ID.
+pub fn next_lane_attempt(historical: u64, issued: u64) -> (attempt: Option<u64>)
+    ensures
+        attempt.is_none() == (historical == u64::MAX || issued == u64::MAX),
+        attempt matches Some(n) ==> n > historical && n > issued
+            && (n as int == historical as int + 1 || n as int == issued as int + 1),
+{
+    let last = if historical > issued { historical } else { issued };
+    if last == u64::MAX { None } else { Some(last + 1) }
+}
+
 pub fn verdict_preview_length(characters: usize) -> (kept: usize)
     ensures
         characters <= 40 ==> kept == characters,
