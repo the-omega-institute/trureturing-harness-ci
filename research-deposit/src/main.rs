@@ -1,4 +1,5 @@
 mod collect;
+mod lane_status;
 mod policy;
 
 use policy::{outcome, Gate};
@@ -373,6 +374,9 @@ fn deposit(args: &[String]) -> io::Result<u8> {
 
 fn main() -> ExitCode {
     let args = env::args().skip(1).collect::<Vec<_>>();
+    if args.first().is_some_and(|arg| arg == "--lane-status") {
+        return ExitCode::from(lane_status::run(&args[1..]));
+    }
     if args.first().is_some_and(|arg| arg == "--collect-lane") {
         return ExitCode::from(collect::run(&args[1..]));
     }

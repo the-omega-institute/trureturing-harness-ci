@@ -20,3 +20,13 @@ fn collect_terminal_attempt() {
         .expect("run terminal collection cases");
     assert!(result.success());
 }
+
+#[test]
+fn compare_research_lane_status() {
+    let result = Command::new("python3")
+        .args(["-I", "-B", "tests/lane_status.py"])
+        .arg(env!("CARGO_BIN_EXE_trureturing-research-deposit"))
+        .status()
+        .expect("run the standalone research lane status cases");
+    assert!(result.success());
+}

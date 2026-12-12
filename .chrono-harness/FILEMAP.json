@@ -898,6 +898,18 @@
       ]
     },
     {
+      "path": "research-deposit/src/lane_status.rs",
+      "owner": "research-deposit",
+      "surface": "product",
+      "cost": "unmeasured",
+      "edges": [
+        {
+          "kind": "test-execution",
+          "to": "test:research-deposit-tests"
+        }
+      ]
+    },
+    {
       "path": "research-deposit/src/main.rs",
       "owner": "research-deposit",
       "surface": "product",
@@ -947,6 +959,18 @@
     },
     {
       "path": "research-deposit/tests/deposit.rs",
+      "owner": "research-deposit-tests",
+      "surface": "product",
+      "cost": "unmeasured",
+      "edges": [
+        {
+          "kind": "test-execution",
+          "to": "test:research-deposit-tests"
+        }
+      ]
+    },
+    {
+      "path": "research-deposit/tests/lane_status.py",
       "owner": "research-deposit-tests",
       "surface": "product",
       "cost": "unmeasured",

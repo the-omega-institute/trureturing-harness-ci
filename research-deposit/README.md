@@ -17,3 +17,18 @@ The attempt defaults to 1. Its status, optional result envelope and completion s
 The report also shows the worktree, its changes against `origin/dev`, the local merge check and the matching host PR.
 `COLLECT_OK` signals that the collector reached the end of its report. Inspect the recorded lane outcome and diagnostics separately.
 Missing arguments exit 64, missing status exits 65, and an invalid worktree exits 66.
+
+## Read the status of a research lane
+
+From the operator's checkout, run the command with the repository containing the
+research remote and the lane's name.
+
+```sh
+trureturing-research-deposit --lane-status "$PWD" "$lane"
+```
+
+Set `LANE_WORKTREE` and `LANE_BRANCH` to inspect the paths used for dispatch.
+Their defaults are `$HOME/trureturing-op-$lane` and `lane/math/op-$lane`.
+The report shows the local commit and clean state, the remote head, and the open
+pull request with its ordered checks. A reclaimed checkout still has a remote
+and pull request reading.
