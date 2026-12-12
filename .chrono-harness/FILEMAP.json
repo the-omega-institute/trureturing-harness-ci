@@ -551,6 +551,18 @@
       ]
     },
     {
+      "path": "ci-detect/src/lane_dispatch.rs",
+      "owner": "ci-detect",
+      "surface": "product",
+      "cost": "unmeasured",
+      "edges": [
+        {
+          "kind": "test-execution",
+          "to": "test:ci-detect-tests"
+        }
+      ]
+    },
+    {
       "path": "ci-detect/src/lib.rs",
       "owner": "ci-detect",
       "surface": "product",

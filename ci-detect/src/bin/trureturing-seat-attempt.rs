@@ -7,6 +7,7 @@ use std::os::unix::ffi::OsStrExt;
 use std::path::{Path, PathBuf};
 use std::process::{Command, ExitCode};
 use trureturing_ci_detect::flight_result::{self, Caller};
+use trureturing_ci_detect::lane_dispatch::{self, Roots, Seat};
 use trureturing_ci_detect::policy::{first_free_attempt, verdict_preview_length};
 
 const RETRY_LIMIT: usize = 40;
@@ -183,27 +184,20 @@ fn verdict(file: &Path) -> Option<String> {
 
 fn write_lane_verdicts(
     out: &mut impl Write,
-    root: &Path,
+    roots: &Roots,
     prefix: &OsStr,
     lane: &OsStr,
 ) -> io::Result<()> {
-    for (stage, suffix) in [
-        ("probe-", ""),
-        ("b-", ""),
-        ("rev-", "-arch"),
-        ("rev-", "-qual"),
-        ("rev-", "-tests"),
-    ] {
-        let mut seat = OsString::from(stage);
-        seat.push(lane);
-        seat.push(suffix);
-        let mut flight = prefix.to_owned();
-        flight.push("-");
-        flight.push(&seat);
-        out.write_all(seat.as_bytes())?;
-        let padding = 44usize.saturating_sub(seat.as_bytes().len());
+    for role in lane_dispatch::ROLES {
+        let seat = Seat::new(prefix, lane, role).expect("known lane role");
+        out.write_all(seat.label.as_bytes())?;
+        let padding = 44usize.saturating_sub(seat.label.as_bytes().len());
         out.write_all(&[b' '; 44][..padding])?;
-        if let Some(attempt) = flight_result::lane_result(&root.join(flight)) {
+        let recent = flight_result::latest_result(&roots.runner.join(&seat.id), Caller::PostB)?;
+        let attempt = recent
+            .and_then(|path| path.parent().map(Path::to_owned))
+            .or_else(|| flight_result::lane_result(&roots.historical.join(seat.historical)));
+        if let Some(attempt) = attempt {
             out.write_all(b" ")?;
             out.write_all(attempt.file_name().expect("matched attempt").as_bytes())?;
             let reading =
@@ -225,19 +219,10 @@ fn lane_verdicts(lane: &OsStr) -> ExitCode {
         eprintln!("lane: usage: trureturing-seat-attempt --lane-verdicts LANE");
         return ExitCode::from(2);
     }
-    let root = env::var_os("LANE_RUNS_ROOT")
-        .filter(|v| !v.is_empty())
-        .map(PathBuf::from)
-        .unwrap_or_else(|| {
-            env::var_os("TMPDIR")
-                .filter(|v| !v.is_empty())
-                .map(PathBuf::from)
-                .unwrap_or_else(|| PathBuf::from("/tmp"))
-                .join("consensus-rnd/sshx")
-        });
+    let roots = Roots::from_env();
     // This mode performs its directory reads on the CLI's only thread.
     unsafe { libc::setlocale(libc::LC_COLLATE, c"".as_ptr()) };
-    match write_lane_verdicts(&mut io::stdout().lock(), &root, &prefix, lane) {
+    match write_lane_verdicts(&mut io::stdout().lock(), &roots, &prefix, lane) {
         Ok(()) => ExitCode::SUCCESS,
         Err(error) => {
             eprintln!("lane: {error}");
@@ -248,6 +233,44 @@ fn lane_verdicts(lane: &OsStr) -> ExitCode {
 
 fn main() -> ExitCode {
     let args: Vec<_> = env::args_os().skip(1).collect();
+    if args
+        .first()
+        .is_some_and(|arg| arg == "--dispatch-lane-seat")
+    {
+        let [_, host, lane, role, brief, worktree] = args.as_slice() else {
+            eprintln!("lane: usage: --dispatch-lane-seat HOST LANE ROLE BRIEF WORKTREE");
+            return ExitCode::from(2);
+        };
+        let Some(prefix) = env::var_os("LANE_FLIGHT_PREFIX").filter(|v| !v.is_empty()) else {
+            eprintln!("lane: set LANE_FLIGHT_PREFIX to a session-unique token");
+            return ExitCode::from(2);
+        };
+        let Some(seat) = role
+            .to_str()
+            .filter(|_| !lane.is_empty())
+            .and_then(|s| Seat::new(&prefix, lane, s))
+        else {
+            eprintln!("lane: expected a lane and a role (probe, build, arch, qual, tests)");
+            return ExitCode::from(2);
+        };
+        return match lane_dispatch::dispatch(
+            Path::new(host),
+            &seat,
+            &Roots::from_env(),
+            Path::new(brief),
+            Path::new(worktree),
+        ) {
+            Ok(()) => ExitCode::SUCCESS,
+            Err(e) => {
+                eprintln!("lane: {e}");
+                ExitCode::from(if e.kind() == ErrorKind::InvalidInput {
+                    2
+                } else {
+                    3
+                })
+            }
+        };
+    }
     if let [mode, rest @ ..] = args.as_slice()
         && mode == "--lane-verdicts"
     {
@@ -334,7 +357,10 @@ mod tests {
         let mut output = Vec::new();
         write_lane_verdicts(
             &mut output,
-            temp.path(),
+            &Roots {
+                historical: temp.path().into(),
+                runner: temp.path().into(),
+            },
             OsStr::new("session"),
             OsStr::new("a126347"),
         )
@@ -353,6 +379,49 @@ mod tests {
         .map(|(seat, reading)| format!("{seat:<44} {reading}\n"))
         .collect::<String>();
         assert_eq!(output, expected.as_bytes());
+    }
+
+    #[test]
+    fn a_new_dispatch_reads_numeric_attempts_and_preserves_other_historical_seats() {
+        let temp = tempfile::tempdir().unwrap();
+        let roots = Roots {
+            runner: temp.path().join("issued"),
+            historical: temp.path().join("historical"),
+        };
+        let prefix = OsStr::new("session");
+        let lane = OsStr::new("a030101");
+        let probe = Seat::new(prefix, lane, "probe").unwrap();
+        let old_build = Seat::new(prefix, lane, "build").unwrap();
+        for (dir, reading) in [
+            (roots.runner.join(&probe.id).join("attempt-2"), "older"),
+            (roots.runner.join(&probe.id).join("attempt-10"), "revise"),
+            (
+                roots
+                    .historical
+                    .join(&probe.historical)
+                    .join("attempt-final"),
+                "superseded",
+            ),
+            (
+                roots
+                    .historical
+                    .join(&old_build.historical)
+                    .join("attempt-7"),
+                "success",
+            ),
+        ] {
+            fs::create_dir_all(&dir).unwrap();
+            fs::write(
+                dir.join("result.json"),
+                serde_json::json!({"conclusion":{"outcome":reading}}).to_string(),
+            )
+            .unwrap();
+        }
+        let mut output = Vec::new();
+        write_lane_verdicts(&mut output, &roots, prefix, lane).unwrap();
+        let text = String::from_utf8(output).unwrap();
+        assert!(text.lines().next().unwrap().ends_with("attempt-10 revise"));
+        assert!(text.lines().nth(1).unwrap().ends_with("attempt-7 success"));
     }
 
     #[test]
