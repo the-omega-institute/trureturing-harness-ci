@@ -30,3 +30,22 @@ pub fn outcome(gate: Gate, passed: bool) -> u8 {
         Gate::Header => 6,
     }
 }
+
+/// Collection checks the operator's arguments before looking for an attempt or worktree.
+#[cfg_attr(verus_keep_ghost, verus_spec(result => ensures
+    (result == 64) == !has_arguments,
+    (result == 65) == (has_arguments && !has_status),
+    (result == 66) == (has_arguments && has_status && !has_worktree),
+    (result == 0) == (has_arguments && has_status && has_worktree),
+))]
+pub fn collect_exit(has_arguments: bool, has_status: bool, has_worktree: bool) -> u8 {
+    if !has_arguments {
+        64
+    } else if !has_status {
+        65
+    } else if !has_worktree {
+        66
+    } else {
+        0
+    }
+}

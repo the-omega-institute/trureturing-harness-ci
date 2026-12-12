@@ -1,3 +1,4 @@
+mod collect;
 mod policy;
 
 use policy::{outcome, Gate};
@@ -372,6 +373,9 @@ fn deposit(args: &[String]) -> io::Result<u8> {
 
 fn main() -> ExitCode {
     let args = env::args().skip(1).collect::<Vec<_>>();
+    if args.first().is_some_and(|arg| arg == "--collect-lane") {
+        return ExitCode::from(collect::run(&args[1..]));
+    }
     if args.len() < 4 || args[..4].iter().any(String::is_empty) {
         eprintln!("usage: trureturing-research-deposit WORKTREE MODULE BRANCH TITLE [TRAILER]");
         return ExitCode::from(1);
