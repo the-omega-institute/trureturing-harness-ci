@@ -1,13 +1,13 @@
 use serde::Deserialize;
 use std::env;
-use std::ffi::OsStr;
+use std::ffi::{OsStr, OsString};
 use std::fs;
 use std::io::{self, ErrorKind, Write};
 use std::os::unix::ffi::OsStrExt;
 use std::path::{Path, PathBuf};
 use std::process::{Command, ExitCode};
 use trureturing_ci_detect::flight_result::{self, Caller};
-use trureturing_ci_detect::policy::first_free_attempt;
+use trureturing_ci_detect::policy::{first_free_attempt, verdict_preview_length};
 
 const RETRY_LIMIT: usize = 40;
 
@@ -143,8 +143,116 @@ fn completed_result(flight: &OsStr) -> ExitCode {
     ExitCode::SUCCESS
 }
 
+fn verdict(file: &Path) -> Option<String> {
+    use serde_json::Value;
+    let envelope: Value = serde_json::from_slice(&fs::read(file).ok()?).ok()?;
+    let Some(value) = envelope.as_object()?.get("conclusion") else {
+        return Some("?()".into());
+    };
+    let conclusion = value.as_object()?;
+    for field in [
+        "verdict",
+        "mathematical_verdict",
+        "status",
+        "outcome",
+        "result",
+    ] {
+        if let Some(text) = conclusion
+            .get(field)
+            .and_then(Value::as_str)
+            .filter(|s| !s.is_empty())
+        {
+            let length = text.chars().count();
+            let kept = verdict_preview_length(length);
+            let mut display = if kept < length {
+                text.chars().take(kept).chain("...".chars()).collect()
+            } else {
+                text.to_owned()
+            };
+            // The legacy shell stores the reader's output in a command substitution.
+            display.retain(|c| c != '\0');
+            display.truncate(display.trim_end_matches('\n').len());
+            return Some(display);
+        }
+    }
+    let mut keys: Vec<_> = conclusion.keys().map(String::as_str).collect();
+    keys.sort_unstable();
+    keys.truncate(4);
+    Some(format!("?({})", keys.join(",")))
+}
+
+fn write_lane_verdicts(
+    out: &mut impl Write,
+    root: &Path,
+    prefix: &OsStr,
+    lane: &OsStr,
+) -> io::Result<()> {
+    for (stage, suffix) in [
+        ("probe-", ""),
+        ("b-", ""),
+        ("rev-", "-arch"),
+        ("rev-", "-qual"),
+        ("rev-", "-tests"),
+    ] {
+        let mut seat = OsString::from(stage);
+        seat.push(lane);
+        seat.push(suffix);
+        let mut flight = prefix.to_owned();
+        flight.push("-");
+        flight.push(&seat);
+        out.write_all(seat.as_bytes())?;
+        let padding = 44usize.saturating_sub(seat.as_bytes().len());
+        out.write_all(&[b' '; 44][..padding])?;
+        if let Some(attempt) = flight_result::lane_result(&root.join(flight)) {
+            out.write_all(b" ")?;
+            out.write_all(attempt.file_name().expect("matched attempt").as_bytes())?;
+            let reading =
+                verdict(&attempt.join("result.json")).unwrap_or_else(|| "UNREADABLE".into());
+            writeln!(out, " {reading}")?;
+        } else {
+            writeln!(out, " none -")?;
+        }
+    }
+    Ok(())
+}
+
+fn lane_verdicts(lane: &OsStr) -> ExitCode {
+    let Some(prefix) = env::var_os("LANE_FLIGHT_PREFIX").filter(|s| !s.is_empty()) else {
+        eprintln!("lane: set LANE_FLIGHT_PREFIX to a session-unique token");
+        return ExitCode::from(2);
+    };
+    if lane.is_empty() {
+        eprintln!("lane: usage: trureturing-seat-attempt --lane-verdicts LANE");
+        return ExitCode::from(2);
+    }
+    let root = env::var_os("LANE_RUNS_ROOT")
+        .filter(|v| !v.is_empty())
+        .map(PathBuf::from)
+        .unwrap_or_else(|| {
+            env::var_os("TMPDIR")
+                .filter(|v| !v.is_empty())
+                .map(PathBuf::from)
+                .unwrap_or_else(|| PathBuf::from("/tmp"))
+                .join("consensus-rnd/sshx")
+        });
+    // This mode performs its directory reads on the CLI's only thread.
+    unsafe { libc::setlocale(libc::LC_COLLATE, c"".as_ptr()) };
+    match write_lane_verdicts(&mut io::stdout().lock(), &root, &prefix, lane) {
+        Ok(()) => ExitCode::SUCCESS,
+        Err(error) => {
+            eprintln!("lane: {error}");
+            ExitCode::FAILURE
+        }
+    }
+}
+
 fn main() -> ExitCode {
     let args: Vec<_> = env::args_os().skip(1).collect();
+    if let [mode, rest @ ..] = args.as_slice()
+        && mode == "--lane-verdicts"
+    {
+        return lane_verdicts(rest.first().map(OsString::as_os_str).unwrap_or_default());
+    }
     if let [mode, flight] = args.as_slice()
         && mode == "--latest-result"
     {
@@ -192,5 +300,78 @@ mod tests {
         std::os::unix::fs::symlink(dir.path().join("missing"), &attempt).unwrap();
         assert!(claimed(&attempt).unwrap());
         assert!(!claimed(&dir.path().join("absent")).unwrap());
+    }
+
+    #[test]
+    fn historical_lanes_use_the_last_named_attempt_and_seat_specific_verdicts() {
+        let temp = tempfile::tempdir().unwrap();
+        let put = |seat: &str, attempt: &str, contents: &str| {
+            let dir = temp.path().join(format!("session-{seat}")).join(attempt);
+            fs::create_dir_all(&dir).unwrap();
+            fs::write(dir.join("result.json"), contents).unwrap();
+        };
+        put(
+            "probe-a126347",
+            "attempt-final",
+            r#"{"conclusion":{"mathematical_verdict":"propose"}}"#,
+        );
+        put(
+            "b-a126347",
+            "attempt-10",
+            r#"{"conclusion":{"status":"older"}}"#,
+        );
+        put(
+            "b-a126347",
+            "attempt-2",
+            r#"{"conclusion":{"outcome":"draft-pr-opened-required-checks-green"}}"#,
+        );
+        put("rev-a126347-arch", "attempt-1", "broken");
+        put(
+            "rev-a126347-qual",
+            "attempt-1",
+            r#"{"conclusion":{"z":1,"c":0,"b":0,"e":0,"d":0}}"#,
+        );
+        let mut output = Vec::new();
+        write_lane_verdicts(
+            &mut output,
+            temp.path(),
+            OsStr::new("session"),
+            OsStr::new("a126347"),
+        )
+        .unwrap();
+        let expected = [
+            ("probe-a126347", "attempt-final propose"),
+            (
+                "b-a126347",
+                "attempt-2 draft-pr-opened-required-checks-green",
+            ),
+            ("rev-a126347-arch", "attempt-1 UNREADABLE"),
+            ("rev-a126347-qual", "attempt-1 ?(b,c,d,e)"),
+            ("rev-a126347-tests", "none -"),
+        ]
+        .into_iter()
+        .map(|(seat, reading)| format!("{seat:<44} {reading}\n"))
+        .collect::<String>();
+        assert_eq!(output, expected.as_bytes());
+    }
+
+    #[test]
+    fn verdicts_prefer_nonempty_strings_and_shorten_at_unicode_boundaries() {
+        let temp = tempfile::tempdir().unwrap();
+        let path = temp.path().join("result.json");
+        for length in [40, 41] {
+            let status = "稿".repeat(length);
+            let envelope = serde_json::json!({"conclusion":{
+                "result":"fallback", "outcome":"later", "status":status,
+                "mathematical_verdict":false, "verdict":""
+            }});
+            fs::write(&path, envelope.to_string()).unwrap();
+            let expected = if length == 40 {
+                status
+            } else {
+                "稿".repeat(37) + "..."
+            };
+            assert_eq!(verdict(&path), Some(expected));
+        }
     }
 }
