@@ -305,6 +305,9 @@ fn run() -> Result<u8, String> {
     let id = args
         .next()
         .ok_or("usage: trureturing-prereg-readings A123456 [extra-grep-pattern ...]")?;
+    if id == "scan" {
+        return scanner::run(args);
+    }
     if id == "prior-art" {
         return Ok(prior_art::run(args).unwrap_or_else(|reason| {
             eprintln!("oeis-prior-art: {reason}");

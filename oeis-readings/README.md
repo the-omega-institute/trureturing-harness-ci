@@ -16,6 +16,10 @@ The historical miner checks the tracked working-tree content in Problems, D5, Li
 
 A completed search, including an empty result, exits 0. Invalid options exit 2. When a search fails and the other queries supply no candidate, the command exits 3. A partial failure with a retained candidate exits 0 and preserves the search diagnostic on stderr. [Original miner](https://github.com/the-omega-institute/trureturing-tools/blob/df78500cb7a36e40b40eae6c09ad25d1a66f8306/tools/scripts/agent/openproblem/candidate-mine.py) · [Registered working-tree comparison](https://github.com/the-omega-institute/trureturing/issues/36447#issuecomment-7600785670)
 
+## Conjecture scanner
+
+Run `trureturing-prereg-readings scan --ids A211417,A397356` for the settlement readings used by TARGET-GATES. The scanner also accepts a search query and an optional page count, and `scan --selftest` runs the four original named fixtures. It reports each conjecture together with the settlement lines in its own section.
+
 ## External prior art
 
 Run `trureturing-prereg-readings prior-art A397349 A000045` before dispatching an OEIS research target. The command reads the GitHub CLI's default-branch trees for SequenceLib and Formal Conjectures. It reports matching definitions and open statements with their paths, indicates the highest indexed SequenceLib number, and reports the path-search limitation for lean-proofs. The original three repository environment variables remain available for operators using a mirror.
