@@ -16,4 +16,18 @@ The historical miner checks the tracked working-tree content in Problems, D5, Li
 
 A completed search, including an empty result, exits 0. Invalid options exit 2. When a search fails and the other queries supply no candidate, the command exits 3. A partial failure with a retained candidate exits 0 and preserves the search diagnostic on stderr. [Original miner](https://github.com/the-omega-institute/trureturing-tools/blob/df78500cb7a36e40b40eae6c09ad25d1a66f8306/tools/scripts/agent/openproblem/candidate-mine.py) · [Registered working-tree comparison](https://github.com/the-omega-institute/trureturing/issues/36447#issuecomment-7600785670)
 
+## Conjecture scanner
+
 Run `trureturing-prereg-readings scan --ids A211417,A397356` for the settlement readings used by TARGET-GATES. The scanner also accepts a search query and an optional page count, and `scan --selftest` runs the four original named fixtures. It reports each conjecture together with the settlement lines in its own section.
+
+## External prior art
+
+Run `trureturing-prereg-readings prior-art A397349 A000045` before dispatching an OEIS research target. The command reads the GitHub CLI's default-branch trees for SequenceLib and Formal Conjectures. It reports matching definitions and open statements with their paths, indicates the highest indexed SequenceLib number, and reports the path-search limitation for lean-proofs. The original three repository environment variables remain available for operators using a mirror.
+
+The command exits 3 when it finds a matching path, 0 after a complete search with zero matches, and 2 for an invalid identifier or an unavailable reading. It validates the full argument list before fetching either tree. The production Verus functions verify the four-fifths coverage threshold for both tree paths and recognizable indexed entries, and the exit status selected after a complete search. GitHub's reported tree completeness, path contents, the JSON parser and the GitHub CLI are trusted external inputs. [Original probe](https://github.com/the-omega-institute/trureturing/pull/7328) · [Research decision using the A227721 definition](https://github.com/the-omega-institute/trureturing/issues/26829#issuecomment-6656266229)
+
+## Repository prior art
+
+Run `trureturing-prereg-readings repository-prior-art TERM [TERM ...]` from the checkout before dispatching a research seat. Each term searches tracked D5, Blueprint and Library files in the selected Git tree, open pull requests and remote branch names. Older trees containing `docs/develop/theory` also search that directory, as the original script did before the theory volumes moved. `PRIOR_ART_BASE` selects the revision and defaults to `origin/dev`. `PRIOR_ART_REPO` selects the GitHub repository and defaults to `the-omega-institute/trureturing`.
+
+The report counts each nonempty surface once per term. A count above zero exits 3. An empty count exits 0. Its scope follows the original operator command, which skips open pull requests if the GitHub CLI is absent and treats an unsuccessful search with empty output as empty. Invalid invocation, a missing Git binary or an unavailable base revision exits 2. Verus verifies production surface accounting and the result code. Git reads, remote refs, GitHub query results and the operating system's regex matching enter as external inputs. [Original three-term operator reading](https://github.com/the-omega-institute/trureturing/pull/20182) · [Empty operator search](https://github.com/the-omega-institute/trureturing/pull/6974)

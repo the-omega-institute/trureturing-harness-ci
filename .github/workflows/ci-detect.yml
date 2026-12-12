@@ -58,6 +58,14 @@ jobs:
           mise install http:verus
           verifier=$(mise which verus)
           "$verifier" --crate-type=lib --no-cheating --no-external-by-default ci-detect/src/policy.rs -o "$RUNNER_TEMP/ci-detect-policy.rlib"
+      - name: Package the preregistration filing command
+        working-directory: ci-detect
+        run: tar -czf "$RUNNER_TEMP/trureturing-file-prereg-${{ matrix.platform }}.tar.gz" -C target/release trureturing-file-prereg
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9
+        with:
+          name: trureturing-file-prereg-${{ matrix.platform }}
+          path: ${{ runner.temp }}/trureturing-file-prereg-${{ matrix.platform }}.tar.gz
+          if-no-files-found: error
       - name: Package the tested binary
         working-directory: ci-detect
         run: tar -czf "$RUNNER_TEMP/trureturing-ci-detect-${{ matrix.platform }}.tar.gz" -C target/release trureturing-ci-detect
@@ -74,6 +82,14 @@ jobs:
           name: trureturing-ci-check-${{ matrix.platform }}
           path: ${{ runner.temp }}/trureturing-ci-check-${{ matrix.platform }}.tar.gz
           if-no-files-found: error
+      - name: Package the research CI body command
+        working-directory: ci-detect
+        run: tar -czf "$RUNNER_TEMP/trureturing-final-ci-${{ matrix.platform }}.tar.gz" -C target/release trureturing-final-ci
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9
+        with:
+          name: trureturing-final-ci-${{ matrix.platform }}
+          path: ${{ runner.temp }}/trureturing-final-ci-${{ matrix.platform }}.tar.gz
+          if-no-files-found: error
       - name: Package the post-B review readiness command
         working-directory: ci-detect
         run: tar -czf "$RUNNER_TEMP/trureturing-postb-ready-${{ matrix.platform }}.tar.gz" -C target/release trureturing-postb-ready
@@ -89,4 +105,32 @@ jobs:
         with:
           name: trureturing-seat-attempt-${{ matrix.platform }}
           path: ${{ runner.temp }}/trureturing-seat-attempt-${{ matrix.platform }}.tar.gz
+          if-no-files-found: error
+
+      - name: Test the packaged research seat gate
+        working-directory: ci-detect
+        run: |
+          archive="$RUNNER_TEMP/trureturing-seat-gate-${{ matrix.platform }}.tar.gz"
+          tar -czf "$archive" -C target/release trureturing-seat-gate
+          install_dir=$(mktemp -d)
+          tar -xzf "$archive" -C "$install_dir"
+          SEAT_GATE_UNDER_TEST="$install_dir/trureturing-seat-gate" cargo test --locked --test seat_gate
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9
+        with:
+          name: trureturing-seat-gate-${{ matrix.platform }}
+          path: ${{ runner.temp }}/trureturing-seat-gate-${{ matrix.platform }}.tar.gz
+          if-no-files-found: error
+
+      - name: Package and exercise the research search command
+        working-directory: ci-detect
+        run: |
+          archive="$RUNNER_TEMP/trureturing-research-search-${{ matrix.platform }}.tar.gz"
+          tar -czf "$archive" -C target/release trureturing-research-search
+          install_dir=$(mktemp -d)
+          tar -xzf "$archive" -C "$install_dir"
+          SEARCH_OPERATOR_UNDER_TEST="$install_dir/trureturing-research-search" cargo test --locked --test research_search
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9
+        with:
+          name: trureturing-research-search-${{ matrix.platform }}
+          path: ${{ runner.temp }}/trureturing-research-search-${{ matrix.platform }}.tar.gz
           if-no-files-found: error
