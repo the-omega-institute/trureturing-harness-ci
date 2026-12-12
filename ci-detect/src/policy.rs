@@ -5,6 +5,19 @@ use verus_builtin_macros::verus;
 use vstd::prelude::*;
 
 verus! {
+pub enum MirrorVerdict { Red, Green, Incomplete }
+
+pub fn mirror_verdict(red: bool, exact_names: bool, all_pass: bool) -> (verdict: MirrorVerdict)
+    ensures
+        (verdict is Red) == red,
+        (verdict is Green) == (!red && exact_names && all_pass),
+        (verdict is Incomplete) == (!red && (!exact_names || !all_pass)),
+{
+    if red { MirrorVerdict::Red }
+    else if exact_names && all_pass { MirrorVerdict::Green }
+    else { MirrorVerdict::Incomplete }
+}
+
 pub enum SeatCapacity { Busy, Full, Available }
 
 pub fn seat_capacity(busy: bool, running: usize, cap: u64) -> (decision: SeatCapacity)
