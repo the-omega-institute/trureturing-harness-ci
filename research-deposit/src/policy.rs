@@ -49,3 +49,11 @@ pub fn collect_exit(has_arguments: bool, has_status: bool, has_worktree: bool) -
         0
     }
 }
+
+/// The historical status display reports a failed query when the GitHub CLI ran.
+#[cfg_attr(verus_keep_ghost, verus_spec(result => ensures
+    result == (available && !succeeded),
+))]
+pub fn report_unavailable_query(available: bool, succeeded: bool) -> bool {
+    available && !succeeded
+}

@@ -44,6 +44,7 @@ jobs:
         working-directory: research-deposit
         env:
           RESEARCH_COLLECT_ORIGINAL: ${{ github.workspace }}/original-tools/tools/scripts/agent/collect_lane.sh
+          RESEARCH_LANE_ORIGINAL: ${{ github.workspace }}/original-tools/tools/scripts/agent/openproblem/lane.sh
           RESEARCH_DEPOSIT_ORIGINAL: ${{ github.workspace }}/original-tools/tools/scripts/agent/openproblem/op-land.sh
         run: |
           cargo fmt --check
