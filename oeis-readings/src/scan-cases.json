@@ -1,0 +1,31 @@
+[
+  {
+    "name": "A396111 answered by 'True because' on the next line",
+    "body": "%C A396111 Conjecture: a(n) contains every nonnegative integer k at least once (tested up to k=600000).\n%C A396111 True because a(8*k-1) = k for all k >= 1. - _Robert Israel_, Jun 11 2026\n%C A396111 Conjecture: a(n) contains every integer k only a finite number of times.\n%C A396111 True because 2*n+1 divides 16*a(n)-1. - _Robert Israel_, Jun 11 2026",
+    "statuses": [
+      "settled-marker",
+      "settled-marker"
+    ]
+  },
+  {
+    "name": "A034448 answered without the word proof",
+    "body": "%C A034448 Conjecture: a(n) = b(n) for all n. - _X_, Aug 20 2017\n%C A034448 This conjecture is easily verified since all the functions involved are multiplicative.",
+    "statuses": [
+      "settled-marker"
+    ]
+  },
+  {
+    "name": "unanswered conjecture",
+    "body": "%C A1 Conjecture: a(n) is odd iff n is a power of 2.",
+    "statuses": [
+      "no-marker"
+    ]
+  },
+  {
+    "name": "a computational report is not a settlement",
+    "body": "%C A2 Conjecture: a(n) > 0 for all n.\n%C A2 True for all n <= 10^6. - _Y_, Jan 01 2026",
+    "statuses": [
+      "no-marker"
+    ]
+  }
+]

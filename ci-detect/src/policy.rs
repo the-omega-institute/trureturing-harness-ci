@@ -26,6 +26,57 @@ pub fn review_queue_prefix(code: i32, current: &[u8], delivered: &[u8]) -> (adva
     true
 }
 
+pub enum MirrorVerdict { Red, Green, Incomplete }
+
+pub fn mirror_verdict(red: bool, exact_names: bool, all_pass: bool) -> (verdict: MirrorVerdict)
+    ensures
+        (verdict is Red) == red,
+        (verdict is Green) == (!red && exact_names && all_pass),
+        (verdict is Incomplete) == (!red && (!exact_names || !all_pass)),
+{
+    if red { MirrorVerdict::Red }
+    else if exact_names && all_pass { MirrorVerdict::Green }
+    else { MirrorVerdict::Incomplete }
+}
+
+pub enum SeatCapacity { Busy, Full, Available }
+
+pub fn seat_capacity(busy: bool, running: usize, cap: u64) -> (decision: SeatCapacity)
+    ensures
+        (decision is Busy) == busy,
+        (decision is Full) == (!busy && (running as int) >= (cap as int)),
+        (decision is Available) == (!busy && (running as int) < (cap as int)),
+{
+    if busy { SeatCapacity::Busy }
+    else if running as u64 >= cap { SeatCapacity::Full }
+    else { SeatCapacity::Available }
+}
+
+pub fn aged_seat(priority: u8, waited_seconds: u64, low_running: usize) -> (bypass: bool)
+    ensures bypass == (priority == 2 && waited_seconds >= 14400 && low_running < 2)
+{
+    priority == 2 && waited_seconds >= 14400 && low_running < 2
+}
+
+pub fn waiter_precedes(same_name: bool, own: u8, other: u8, running: bool, busy: bool) -> (wait: bool)
+    ensures wait == (!same_name && other < own && !running && !busy)
+{
+    !same_name && other < own && !running && !busy
+}
+
+pub enum FilingAction { Keep, Changed, Create }
+
+pub fn filing_action(mapped: bool, snapshot_matches: bool) -> (action: FilingAction)
+    ensures
+        (action is Keep) == mapped,
+        (action is Changed) == (!mapped && !snapshot_matches),
+        (action is Create) == (!mapped && snapshot_matches),
+{
+    if mapped { FilingAction::Keep }
+    else if snapshot_matches { FilingAction::Create }
+    else { FilingAction::Changed }
+}
+
 pub enum SearchRetry { Stop, EmptyEof, Quota(u8) }
 
 // The EOF retry belongs only to the first attempt. Quota waits can follow it.
@@ -66,10 +117,64 @@ pub fn first_free_attempt(occupied: &[bool], start: usize) -> (selected: usize)
     attempt
 }
 
+// Digits arrive most-significant first with leading zeroes removed. Ties use the original path.
+pub fn prefer_attempt_result(candidate: &[u8], current: &[u8], later_path: bool) -> (prefer: bool)
+    ensures
+        candidate.len() != current.len() ==> prefer == (candidate.len() > current.len()),
+        candidate@ == current@ ==> prefer == later_path,
+        forall|i: int| candidate.len() == current.len() && 0 <= i < candidate.len()
+            && (forall|j: int| 0 <= j < i ==> #[trigger] candidate@[j] == current@[j])
+            && #[trigger] candidate@[i] != current@[i] ==> prefer == (candidate@[i] > current@[i]),
+{
+    if candidate.len() != current.len() {
+        return candidate.len() > current.len();
+    }
+    let mut i = 0;
+    while i < candidate.len()
+        invariant
+            candidate.len() == current.len(),
+            i <= candidate.len(),
+            forall|j: int| 0 <= j < i ==> #[trigger] candidate@[j] == current@[j],
+        decreases candidate.len() - i,
+    {
+        if candidate[i] != current[i] {
+            return candidate[i] > current[i];
+        }
+        i += 1;
+    }
+    later_path
+}
+
 pub fn review_brief_ready(bytes: u64) -> (ready: bool)
     ensures ready == (bytes > 5000),
 {
     bytes > 5000
+}
+
+/// Continue the lane beyond both the historical named seat and its issued runner ID.
+pub fn next_lane_attempt(historical: u64, issued: u64) -> (attempt: Option<u64>)
+    ensures
+        attempt.is_none() == (historical == u64::MAX || issued == u64::MAX),
+        attempt matches Some(n) ==> n > historical && n > issued
+            && (n as int == historical as int + 1 || n as int == issued as int + 1),
+{
+    let last = if historical > issued { historical } else { issued };
+    if last == u64::MAX { None } else { Some(last + 1) }
+}
+
+pub fn verdict_preview_length(characters: usize) -> (kept: usize)
+    ensures
+        characters <= 40 ==> kept == characters,
+        characters > 40 ==> kept == 37,
+        kept <= characters,
+{
+    if characters <= 40 { characters } else { 37 }
+}
+
+pub fn research_ci_green(required: bool, current: bool) -> (green: bool)
+    ensures green == (required && current),
+{
+    required && current
 }
 
 pub enum CheckOutcome { Success, Timeout, Cancelled, Failure }
