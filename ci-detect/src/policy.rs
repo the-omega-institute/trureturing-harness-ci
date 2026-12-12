@@ -5,6 +5,31 @@ use verus_builtin_macros::verus;
 use vstd::prelude::*;
 
 verus! {
+pub enum SeatCapacity { Busy, Full, Available }
+
+pub fn seat_capacity(busy: bool, running: usize, cap: u64) -> (decision: SeatCapacity)
+    ensures
+        (decision is Busy) == busy,
+        (decision is Full) == (!busy && (running as int) >= (cap as int)),
+        (decision is Available) == (!busy && (running as int) < (cap as int)),
+{
+    if busy { SeatCapacity::Busy }
+    else if running as u64 >= cap { SeatCapacity::Full }
+    else { SeatCapacity::Available }
+}
+
+pub fn aged_seat(priority: u8, waited_seconds: u64, low_running: usize) -> (bypass: bool)
+    ensures bypass == (priority == 2 && waited_seconds >= 14400 && low_running < 2)
+{
+    priority == 2 && waited_seconds >= 14400 && low_running < 2
+}
+
+pub fn waiter_precedes(same_name: bool, own: u8, other: u8, running: bool, busy: bool) -> (wait: bool)
+    ensures wait == (!same_name && other < own && !running && !busy)
+{
+    !same_name && other < own && !running && !busy
+}
+
 pub enum FilingAction { Keep, Changed, Create }
 
 pub fn filing_action(mapped: bool, snapshot_matches: bool) -> (action: FilingAction)
