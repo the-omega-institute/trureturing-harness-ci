@@ -37,7 +37,7 @@ jobs:
           path: original-tools
           sparse-checkout-cone-mode: false
           sparse-checkout: |
-            /tools/scripts/agent/openproblem/op-land.sh
+            /tools/scripts/agent/openproblem/
             /tools/scripts/agent/collect_lane.sh
           persist-credentials: false
       - name: Compare the original deposit command and the Rust entry with private Git remotes
