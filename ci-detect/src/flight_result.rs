@@ -1,8 +1,9 @@
 use crate::policy::prefer_attempt_result;
 use dec_from_char::DecimalExtended;
-use std::ffi::OsStr;
+use std::ffi::{CString, OsStr};
 use std::fs;
 use std::io;
+use std::os::unix::ffi::OsStrExt;
 use std::path::{Path, PathBuf};
 
 pub enum Caller {
@@ -59,6 +60,26 @@ pub fn latest_result(directory: &Path, caller: Caller) -> io::Result<Option<Path
         }
     }
     Ok(latest.map(|(_, path)| path))
+}
+
+// The lane operator historically consumed the last Bash glob match with a result.
+// Both nonnumeric suffixes and the active collation order matter here.
+pub fn lane_result(directory: &Path) -> Option<PathBuf> {
+    let attempts = fs::read_dir(directory).ok()?;
+    attempts
+        .flatten()
+        .filter(|entry| entry.file_name().as_bytes().starts_with(b"attempt-"))
+        .filter(|entry| entry.path().join("result.json").is_file())
+        .map(|entry| {
+            let name = CString::new(entry.file_name().as_bytes()).expect("Unix filename");
+            (name, entry.path())
+        })
+        .max_by(|(left, _), (right, _)| {
+            // Both names are NUL-terminated for the duration of the call.
+            let order = unsafe { libc::strcoll(left.as_ptr(), right.as_ptr()) };
+            order.cmp(&0).then_with(|| left.cmp(right))
+        })
+        .map(|(_, path)| path)
 }
 
 #[cfg(test)]

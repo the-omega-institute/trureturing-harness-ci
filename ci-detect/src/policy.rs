@@ -92,6 +92,15 @@ pub fn review_brief_ready(bytes: u64) -> (ready: bool)
     bytes > 5000
 }
 
+pub fn verdict_preview_length(characters: usize) -> (kept: usize)
+    ensures
+        characters <= 40 ==> kept == characters,
+        characters > 40 ==> kept == 37,
+        kept <= characters,
+{
+    if characters <= 40 { characters } else { 37 }
+}
+
 pub fn research_ci_green(required: bool, current: bool) -> (green: bool)
     ensures green == (required && current),
 {
