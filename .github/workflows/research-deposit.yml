@@ -35,11 +35,15 @@ jobs:
           repository: the-omega-institute/trureturing-tools
           ref: 1847cfcd889f27626e91fab8d19701d0c4b003e4
           path: original-tools
-          sparse-checkout: tools/scripts/agent/openproblem
+          sparse-checkout-cone-mode: false
+          sparse-checkout: |
+            /tools/scripts/agent/openproblem/
+            /tools/scripts/agent/collect_lane.sh
           persist-credentials: false
       - name: Compare the original deposit command and the Rust entry with private Git remotes
         working-directory: research-deposit
         env:
+          RESEARCH_COLLECT_ORIGINAL: ${{ github.workspace }}/original-tools/tools/scripts/agent/collect_lane.sh
           RESEARCH_DEPOSIT_ORIGINAL: ${{ github.workspace }}/original-tools/tools/scripts/agent/openproblem/op-land.sh
         run: |
           cargo fmt --check

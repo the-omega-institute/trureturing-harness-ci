@@ -10,3 +10,13 @@ fn compare_deposit() {
         .expect("run isolated Git deposit cases");
     assert!(result.success());
 }
+
+#[test]
+fn collect_terminal_attempt() {
+    let result = Command::new("python3")
+        .args(["-I", "-B", "tests/collect.py"])
+        .arg(env!("CARGO_BIN_EXE_trureturing-research-deposit"))
+        .status()
+        .expect("run terminal collection cases");
+    assert!(result.success());
+}

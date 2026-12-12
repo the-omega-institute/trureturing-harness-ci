@@ -5,3 +5,15 @@ From the checkout that owns the research worktree profile, run `trureturing-rese
 The command checks worktree identity, merges origin/dev, generates a scoped Lean report, freezes the module, renders twice, checks the corpus and header, then commits the files and pushes BRANCH. As in the historical command, a corpus failure is reported and the header check decides whether to proceed. Inspect PUSH_EXIT for the push outcome.
 
 The Verus policy proves the worktree, ancestry, frozen-file, emission and header refusal codes. The external Git, Make and mise processes supply their outcomes. Cargo exercises the orchestration in temporary repositories whose origin is a local bare repository. Setting RESEARCH_DEPOSIT_ORIGINAL to the original op-land.sh also compares the eight scenarios with the historical caller.
+
+To collect a completed deposit lane, run the following command from the operator's environment.
+
+```sh
+trureturing-research-deposit --collect-lane FLIGHT WORKTREE [ATTEMPT]
+```
+
+The attempt defaults to 1. Its status, optional result envelope and completion sentinel come from
+`consensus-rnd/sshx/FLIGHT/attempt-ATTEMPT` under `TMPDIR` (default `/private/tmp`).
+The report also shows the worktree, its changes against `origin/dev`, the local merge check and the matching host PR.
+`COLLECT_OK` signals that the collector reached the end of its report. Inspect the recorded lane outcome and diagnostics separately.
+Missing arguments exit 64, missing status exits 65, and an invalid worktree exits 66.
