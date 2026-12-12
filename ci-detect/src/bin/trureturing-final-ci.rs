@@ -165,8 +165,42 @@ fn state_dir() -> Result<PathBuf> {
     Err(brief(11, "state directory missing"))
 }
 
+fn mirror_reading(required: &str, checks: impl io::Read) -> Result<&'static str> {
+    let mut required: Vec<String> = serde_json::from_str(required)?;
+    if required.is_empty() || required.iter().any(String::is_empty) {
+        return Err(brief(13, "expected nonempty required check names"));
+    }
+    required.sort_unstable();
+    let checks: Vec<Value> = serde_json::from_reader(checks)?;
+    if checks.iter().any(|check| !check.is_object()) {
+        return Err(brief(13, "expected GitHub check objects"));
+    }
+    let mut names: Vec<_> = checks.iter().map(|check| check["name"].as_str()).collect();
+    names.sort_unstable();
+    names.dedup();
+    let exact_names = names
+        .iter()
+        .copied()
+        .eq(required.iter().map(|name| Some(name.as_str())));
+    let red = checks
+        .iter()
+        .any(|check| matches!(check["bucket"].as_str(), Some("fail" | "cancel")));
+    let all_pass = checks.iter().all(|check| check["bucket"] == "pass");
+    Ok(match policy::mirror_verdict(red, exact_names, all_pass) {
+        policy::MirrorVerdict::Red => "red",
+        policy::MirrorVerdict::Green => "green",
+        policy::MirrorVerdict::Incomplete => "incomplete",
+    })
+}
+
 fn run() -> Result<u8> {
     let args: Vec<_> = env::args().skip(1).collect();
+    if let [flag, required] = args.as_slice()
+        && flag == "--mirror-verdict"
+    {
+        println!("{}", mirror_reading(required, io::stdin().lock())?);
+        return Ok(0);
+    }
     let [pr, head] = args.as_slice() else {
         return Err(brief(10, "invalid arguments; see module usage"));
     };
@@ -331,6 +365,63 @@ fn main() -> ExitCode {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn classifies_the_exact_integration_check_set() {
+        for (required, checks, expected) in [
+            (
+                r#"["required"]"#,
+                json!([{"name":"required","bucket":"pass"}]),
+                "green",
+            ),
+            (
+                r#"["b","a"]"#,
+                json!([{"name":"a","bucket":"pass"},{"name":"b","bucket":"pass"},{"name":"a","bucket":"pass"}]),
+                "green",
+            ),
+            (r#"["required"]"#, json!([]), "incomplete"),
+            (
+                r#"["a","b"]"#,
+                json!([{"name":"a","bucket":"pass"}]),
+                "incomplete",
+            ),
+            (
+                r#"["a"]"#,
+                json!([{"name":"a","bucket":"pass"},{"name":"b","bucket":"pass"}]),
+                "incomplete",
+            ),
+            (
+                r#"["required"]"#,
+                json!([{"name":"required","bucket":"pending"}]),
+                "incomplete",
+            ),
+            (
+                r#"["required"]"#,
+                json!([{"name":"required","bucket":"skipping"}]),
+                "incomplete",
+            ),
+            (r#"["required"]"#, json!([{"bucket":"pass"}]), "incomplete"),
+            (r#"["a","b"]"#, json!([{"name":"x","bucket":"fail"}]), "red"),
+            (
+                r#"["required"]"#,
+                json!([{"name":"required","bucket":"pass"},{"name":"required","bucket":"cancel"}]),
+                "red",
+            ),
+        ] {
+            assert_eq!(
+                mirror_reading(required, checks.to_string().as_bytes()).ok(),
+                Some(expected)
+            );
+        }
+        for (required, checks) in [
+            ("[]", "[]"),
+            ("null", "[]"),
+            (r#"["required"]"#, "bad"),
+            (r#"["required"]"#, "[1]"),
+        ] {
+            assert!(mirror_reading(required, checks.as_bytes()).is_err());
+        }
+    }
 
     #[test]
     fn reads_only_whole_rules_objects_and_counts_block_effects() {
