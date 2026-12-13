@@ -10,7 +10,9 @@
     "operator-await",
     "operator-await-tests",
     "research-deposit",
-    "research-deposit-tests"
+    "research-deposit-tests",
+    "research-amend",
+    "research-amend-tests"
   ],
   "projects": [
     {
@@ -157,6 +159,43 @@
           "argv": [
             "-c",
             "cd research-deposit && exec cargo test --locked"
+          ]
+        }
+      }
+    },
+    {
+      "id": "research-amend",
+      "kind": "production",
+      "language": "rust",
+      "root": "research-amend",
+      "test_project": "research-amend-tests",
+      "actions": {
+        "build": {
+          "operation": "build.research-amend",
+          "tool": "sh",
+          "argv": [
+            "-c",
+            "cd research-amend && exec cargo build --release --locked"
+          ]
+        }
+      }
+    },
+    {
+      "id": "research-amend-tests",
+      "kind": "test",
+      "language": "rust",
+      "root": "research-amend/tests",
+      "tests_for": "research-amend",
+      "test_groups": {
+        "research-amend-tests": "execute"
+      },
+      "actions": {
+        "execute": {
+          "operation": "test.research-amend",
+          "tool": "sh",
+          "argv": [
+            "-c",
+            "cd research-amend && exec cargo test --locked"
           ]
         }
       }

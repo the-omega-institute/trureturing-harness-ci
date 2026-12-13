@@ -21,7 +21,8 @@
       "oeis-readings/target/",
       "ci-detect/target/",
       "operator-await/target/",
-      "research-deposit/target/"
+      "research-deposit/target/",
+      "research-amend/target/"
     ],
     "required_inputs": [
       ".chrono-harness/ci/check.json",
@@ -56,6 +57,12 @@
           "test:research-deposit-tests"
         ],
         "report_path": ".chrono-harness/state/research-deposit-tests/check.json"
+      },
+      "research-amend-tests": {
+        "tests": [
+          "test:research-amend-tests"
+        ],
+        "report_path": ".chrono-harness/state/research-amend-tests/check.json"
       }
     },
     "shared_operations": {}
