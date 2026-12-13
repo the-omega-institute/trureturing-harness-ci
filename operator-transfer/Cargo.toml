@@ -1,0 +1,12 @@
+[package]
+name = "trureturing-operator-transfer"
+version = "0.1.0-alpha.1"
+edition = "2024"
+license = "Apache-2.0"
+publish = false
+
+[dependencies]
+base64 = "0.22"
+sha2 = "0.10"
+tempfile = "3"
+verus_builtin_macros = "=0.0.0-2026-11-22-0344"
