@@ -85,7 +85,11 @@ impl Host {
                     .ok_or_else(|| (3, format!("PUSH_CHUNK_FAIL at {i}")))?;
                 i = end;
             }
-            let got=self.call(&format!("base64 -d < {stage}/data > {stage}/result && shasum -a 256 < {stage}/result | cut -d' ' -f1")).unwrap_or_default();
+            let verify = format!(
+                "base64 -d < {stage}/data > {stage}/result && \
+                 shasum -a 256 < {stage}/result | cut -d' ' -f1"
+            );
+            let got = self.call(&verify).unwrap_or_default();
             if !policy::verified(i == enc.len(), want == got) {
                 return Err((4, format!("PUSH_SHA_MISMATCH want={want} got={got}")));
             }

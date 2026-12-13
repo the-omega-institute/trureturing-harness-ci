@@ -109,3 +109,17 @@ fn reject_missing_files_and_incomplete_transfers() {
     );
     assert_eq!(fs::read(root.join("old")).unwrap(), b"keep");
 }
+
+#[test]
+fn rejects_invalid_chunk_lengths_before_contacting_the_host() {
+    for size in ["0", "6001", "-1", "abc"] {
+        let output = Command::new(env!("CARGO_BIN_EXE_trureturing-operator-transfer"))
+            .args(["push", "unused", "remote"])
+            .env("OP_TRANSFER_CHUNK", size)
+            .env("PATH", "")
+            .output()
+            .unwrap();
+        assert_eq!(output.status.code(), Some(2));
+        assert_eq!(output.stderr, b"invalid transfer settings\n");
+    }
+}
