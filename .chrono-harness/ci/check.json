@@ -21,6 +21,7 @@
       "oeis-readings/target/",
       "ci-detect/target/",
       "operator-await/target/",
+      "operator-transfer/target/",
       "research-deposit/target/",
       "research-amend/target/"
     ],
@@ -51,6 +52,12 @@
           "test:operator-await-tests"
         ],
         "report_path": ".chrono-harness/state/operator-await-tests/check.json"
+      },
+      "operator-transfer-tests": {
+        "tests": [
+          "test:operator-transfer-tests"
+        ],
+        "report_path": ".chrono-harness/state/operator-transfer-tests/check.json"
       },
       "research-deposit-tests": {
         "tests": [
