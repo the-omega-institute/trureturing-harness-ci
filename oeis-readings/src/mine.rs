@@ -106,7 +106,7 @@ fn known(root: &Path) -> BTreeSet<String> {
     names
 }
 
-fn fetch(query: &str, start: Option<usize>) -> Result<String, String> {
+pub(super) fn fetch(query: &str, start: Option<usize>) -> Result<String, String> {
     let mut command = Command::new("curl");
     command.args([
         "--get",
@@ -149,12 +149,11 @@ struct Candidate {
     conjectures: Vec<String>,
 }
 
-fn scan(
+pub(super) fn search_ids(
     query: &str,
     pages: usize,
     mut retrieve: impl FnMut(&str, Option<usize>) -> Result<String, String>,
-    mut pause: impl FnMut(),
-) -> Result<Vec<Candidate>, String> {
+) -> Result<Vec<String>, String> {
     let mut ids = Vec::new();
     let mut found = HashSet::new();
     for page in 0..pages {
@@ -169,6 +168,16 @@ fn scan(
             }
         }
     }
+    Ok(ids)
+}
+
+fn scan(
+    query: &str,
+    pages: usize,
+    mut retrieve: impl FnMut(&str, Option<usize>) -> Result<String, String>,
+    mut pause: impl FnMut(),
+) -> Result<Vec<Candidate>, String> {
+    let ids = search_ids(query, pages, &mut retrieve)?;
     let mut candidates = Vec::new();
     for id in ids {
         let body = retrieve(&format!("id:{id}"), None)?;

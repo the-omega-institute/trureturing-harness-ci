@@ -1,0 +1,60 @@
+name: Operator completion receipts
+on:
+  workflow_dispatch:
+  pull_request:
+    paths:
+      - 'operator-await/**'
+      - '.github/workflows/operator-await.yml'
+      - '.config/mise/conf.d/chrono-harness.toml'
+  push:
+    branches: [dev]
+    paths:
+      - 'operator-await/**'
+      - '.github/workflows/operator-await.yml'
+      - '.config/mise/conf.d/chrono-harness.toml'
+permissions:
+  contents: read
+jobs:
+  command:
+    strategy:
+      matrix:
+        include:
+          - runner: ubuntu-24.04
+            platform: linux-x86_64
+          - runner: ubuntu-24.04-arm
+            platform: linux-aarch64
+          - runner: macos-15
+            platform: macos-aarch64
+    runs-on: ${{ matrix.runner }}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+        with:
+          persist-credentials: false
+      - uses: jdx/mise-action@3277a0f272901982804abc53abd93520db809be4
+        if: matrix.platform != 'linux-aarch64'
+        with:
+          version: 2026.11.12
+          install: false
+          cache: false
+      - name: Build and test the command
+        working-directory: operator-await
+        run: |
+          cargo fmt --check
+          cargo test --locked
+          cargo build --release --locked
+      - name: Verify the production receipt and deadline policy
+        if: matrix.platform != 'linux-aarch64'
+        run: |
+          rustup toolchain install 1.95.0 --profile minimal
+          mise trust
+          mise install http:verus
+          verifier=$(mise which verus)
+          "$verifier" --crate-type=lib --no-cheating --no-external-by-default operator-await/src/policy.rs -o "$RUNNER_TEMP/operator-policy.rlib"
+      - name: Package the tested binary
+        working-directory: operator-await
+        run: tar -czf "$RUNNER_TEMP/trureturing-operator-await-${{ matrix.platform }}.tar.gz" -C target/release trureturing-operator-await
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9
+        with:
+          name: trureturing-operator-await-${{ matrix.platform }}
+          path: ${{ runner.temp }}/trureturing-operator-await-${{ matrix.platform }}.tar.gz
+          if-no-files-found: error

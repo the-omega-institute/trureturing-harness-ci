@@ -1,0 +1,59 @@
+#![cfg_attr(verus_keep_ghost, feature(proc_macro_hygiene))]
+#[cfg(verus_keep_ghost)]
+use vstd::prelude::*;
+
+pub enum Gate {
+    Worktree,
+    Ancestry,
+    FrozenState,
+    Emission,
+    Header,
+}
+
+/// These are the five refusal decisions in the original deposit operator.
+#[cfg_attr(verus_keep_ghost, verus_spec(result => ensures
+    (passed ==> result == 0) &&
+    (!passed ==> result == match gate {
+        Gate::Worktree => 7u8, Gate::Ancestry => 4u8, Gate::FrozenState => 3u8,
+        Gate::Emission => 5u8, Gate::Header => 6u8,
+    })
+))]
+pub fn outcome(gate: Gate, passed: bool) -> u8 {
+    if passed {
+        return 0;
+    }
+    match gate {
+        Gate::Worktree => 7,
+        Gate::Ancestry => 4,
+        Gate::FrozenState => 3,
+        Gate::Emission => 5,
+        Gate::Header => 6,
+    }
+}
+
+/// Collection checks the operator's arguments before looking for an attempt or worktree.
+#[cfg_attr(verus_keep_ghost, verus_spec(result => ensures
+    (result == 64) == !has_arguments,
+    (result == 65) == (has_arguments && !has_status),
+    (result == 66) == (has_arguments && has_status && !has_worktree),
+    (result == 0) == (has_arguments && has_status && has_worktree),
+))]
+pub fn collect_exit(has_arguments: bool, has_status: bool, has_worktree: bool) -> u8 {
+    if !has_arguments {
+        64
+    } else if !has_status {
+        65
+    } else if !has_worktree {
+        66
+    } else {
+        0
+    }
+}
+
+/// The historical status display reports a failed query when the GitHub CLI ran.
+#[cfg_attr(verus_keep_ghost, verus_spec(result => ensures
+    result == (available && !succeeded),
+))]
+pub fn report_unavailable_query(available: bool, succeeded: bool) -> bool {
+    available && !succeeded
+}

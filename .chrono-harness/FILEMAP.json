@@ -329,7 +329,21 @@
       "edges": []
     },
     {
+      "path": ".github/workflows/operator-await.yml",
+      "owner": "host",
+      "surface": "product",
+      "cost": "unmeasured",
+      "edges": []
+    },
+    {
       "path": ".github/workflows/research-amend.yml",
+      "owner": "host",
+      "surface": "product",
+      "cost": "unmeasured",
+      "edges": []
+    },
+    {
+      "path": ".github/workflows/research-deposit.yml",
       "owner": "host",
       "surface": "product",
       "cost": "unmeasured",
@@ -436,6 +450,30 @@
       ]
     },
     {
+      "path": "ci-detect/src/bin/trureturing-file-prereg.rs",
+      "owner": "ci-detect",
+      "surface": "product",
+      "cost": "unmeasured",
+      "edges": [
+        {
+          "kind": "test-execution",
+          "to": "test:ci-detect-tests"
+        }
+      ]
+    },
+    {
+      "path": "ci-detect/src/bin/trureturing-final-ci.rs",
+      "owner": "ci-detect",
+      "surface": "product",
+      "cost": "unmeasured",
+      "edges": [
+        {
+          "kind": "test-execution",
+          "to": "test:ci-detect-tests"
+        }
+      ]
+    },
+    {
       "path": "ci-detect/src/bin/trureturing-postb-ready.rs",
       "owner": "ci-detect",
       "surface": "product",
@@ -448,7 +486,67 @@
       ]
     },
     {
+      "path": "ci-detect/src/bin/trureturing-research-search.rs",
+      "owner": "ci-detect",
+      "surface": "product",
+      "cost": "unmeasured",
+      "edges": [
+        {
+          "kind": "test-execution",
+          "to": "test:ci-detect-tests"
+        }
+      ]
+    },
+    {
+      "path": "ci-detect/src/bin/trureturing-review-queue.rs",
+      "owner": "ci-detect",
+      "surface": "product",
+      "cost": "unmeasured",
+      "edges": [
+        {
+          "kind": "test-execution",
+          "to": "test:ci-detect-tests"
+        }
+      ]
+    },
+    {
       "path": "ci-detect/src/bin/trureturing-seat-attempt.rs",
+      "owner": "ci-detect",
+      "surface": "product",
+      "cost": "unmeasured",
+      "edges": [
+        {
+          "kind": "test-execution",
+          "to": "test:ci-detect-tests"
+        }
+      ]
+    },
+    {
+      "path": "ci-detect/src/bin/trureturing-seat-gate.rs",
+      "owner": "ci-detect",
+      "surface": "product",
+      "cost": "unmeasured",
+      "edges": [
+        {
+          "kind": "test-execution",
+          "to": "test:ci-detect-tests"
+        }
+      ]
+    },
+    {
+      "path": "ci-detect/src/flight_result.rs",
+      "owner": "ci-detect",
+      "surface": "product",
+      "cost": "unmeasured",
+      "edges": [
+        {
+          "kind": "test-execution",
+          "to": "test:ci-detect-tests"
+        }
+      ]
+    },
+    {
+      "path": "ci-detect/src/lane_dispatch.rs",
       "owner": "ci-detect",
       "surface": "product",
       "cost": "unmeasured",
@@ -496,6 +594,42 @@
       ]
     },
     {
+      "path": "ci-detect/src/research_broker/carriers.rs",
+      "owner": "ci-detect",
+      "surface": "product",
+      "cost": "unmeasured",
+      "edges": [
+        {
+          "kind": "test-execution",
+          "to": "test:ci-detect-tests"
+        }
+      ]
+    },
+    {
+      "path": "ci-detect/src/research_broker/events.rs",
+      "owner": "ci-detect",
+      "surface": "product",
+      "cost": "unmeasured",
+      "edges": [
+        {
+          "kind": "test-execution",
+          "to": "test:ci-detect-tests"
+        }
+      ]
+    },
+    {
+      "path": "ci-detect/src/research_broker/mod.rs",
+      "owner": "ci-detect",
+      "surface": "product",
+      "cost": "unmeasured",
+      "edges": [
+        {
+          "kind": "test-execution",
+          "to": "test:ci-detect-tests"
+        }
+      ]
+    },
+    {
       "path": "ci-detect/tests/detect.rs",
       "owner": "ci-detect-tests",
       "surface": "product",
@@ -509,6 +643,42 @@
     },
     {
       "path": "ci-detect/tests/prepare.rs",
+      "owner": "ci-detect-tests",
+      "surface": "product",
+      "cost": "unmeasured",
+      "edges": [
+        {
+          "kind": "test-execution",
+          "to": "test:ci-detect-tests"
+        }
+      ]
+    },
+    {
+      "path": "ci-detect/tests/research_search.rs",
+      "owner": "ci-detect-tests",
+      "surface": "product",
+      "cost": "unmeasured",
+      "edges": [
+        {
+          "kind": "test-execution",
+          "to": "test:ci-detect-tests"
+        }
+      ]
+    },
+    {
+      "path": "ci-detect/tests/review_queue.rs",
+      "owner": "ci-detect-tests",
+      "surface": "product",
+      "cost": "unmeasured",
+      "edges": [
+        {
+          "kind": "test-execution",
+          "to": "test:ci-detect-tests"
+        }
+      ]
+    },
+    {
+      "path": "ci-detect/tests/seat_gate.rs",
       "owner": "ci-detect-tests",
       "surface": "product",
       "cost": "unmeasured",
@@ -625,6 +795,42 @@
       ]
     },
     {
+      "path": "oeis-readings/src/prior_art.rs",
+      "owner": "readings",
+      "surface": "product",
+      "cost": "unmeasured",
+      "edges": [
+        {
+          "kind": "test-execution",
+          "to": "test:readings-tests"
+        }
+      ]
+    },
+    {
+      "path": "oeis-readings/src/repository_prior_art.rs",
+      "owner": "readings",
+      "surface": "product",
+      "cost": "unmeasured",
+      "edges": [
+        {
+          "kind": "test-execution",
+          "to": "test:readings-tests"
+        }
+      ]
+    },
+    {
+      "path": "oeis-readings/src/scan-cases.json",
+      "owner": "readings",
+      "surface": "product",
+      "cost": "unmeasured",
+      "edges": [
+        {
+          "kind": "test-execution",
+          "to": "test:readings-tests"
+        }
+      ]
+    },
+    {
       "path": "oeis-readings/src/scanner.rs",
       "owner": "readings",
       "surface": "product",
@@ -633,6 +839,128 @@
         {
           "kind": "test-execution",
           "to": "test:readings-tests"
+        }
+      ]
+    },
+    {
+      "path": "oeis-readings/tests/A034448.txt",
+      "owner": "readings",
+      "surface": "product",
+      "cost": "unmeasured",
+      "edges": [
+        {
+          "kind": "test-execution",
+          "to": "test:readings-tests"
+        }
+      ]
+    },
+    {
+      "path": "oeis-readings/tests/scan.rs",
+      "owner": "readings",
+      "surface": "product",
+      "cost": "unmeasured",
+      "edges": [
+        {
+          "kind": "test-execution",
+          "to": "test:readings-tests"
+        }
+      ]
+    },
+    {
+      "path": "operator-await/.gitignore",
+      "owner": "host",
+      "surface": "product",
+      "cost": "unmeasured",
+      "edges": []
+    },
+    {
+      "path": "operator-await/Cargo.lock",
+      "owner": "operator-await",
+      "surface": "product",
+      "cost": "unmeasured",
+      "edges": [
+        {
+          "kind": "test-execution",
+          "to": "test:operator-await-tests"
+        }
+      ]
+    },
+    {
+      "path": "operator-await/Cargo.toml",
+      "owner": "operator-await",
+      "surface": "product",
+      "cost": "unmeasured",
+      "edges": [
+        {
+          "kind": "test-execution",
+          "to": "test:operator-await-tests"
+        }
+      ]
+    },
+    {
+      "path": "operator-await/README.md",
+      "owner": "host",
+      "surface": "documentation",
+      "cost": "unmeasured",
+      "edges": []
+    },
+    {
+      "path": "operator-await/rust-toolchain.toml",
+      "owner": "operator-await",
+      "surface": "product",
+      "cost": "unmeasured",
+      "edges": [
+        {
+          "kind": "test-execution",
+          "to": "test:operator-await-tests"
+        }
+      ]
+    },
+    {
+      "path": "operator-await/src/main.rs",
+      "owner": "operator-await",
+      "surface": "product",
+      "cost": "unmeasured",
+      "edges": [
+        {
+          "kind": "test-execution",
+          "to": "test:operator-await-tests"
+        }
+      ]
+    },
+    {
+      "path": "operator-await/src/policy.rs",
+      "owner": "operator-await",
+      "surface": "product",
+      "cost": "unmeasured",
+      "edges": [
+        {
+          "kind": "test-execution",
+          "to": "test:operator-await-tests"
+        }
+      ]
+    },
+    {
+      "path": "operator-await/src/tests.rs",
+      "owner": "operator-await-tests",
+      "surface": "product",
+      "cost": "unmeasured",
+      "edges": [
+        {
+          "kind": "test-execution",
+          "to": "test:operator-await-tests"
+        }
+      ]
+    },
+    {
+      "path": "operator-await/tests/cli.rs",
+      "owner": "operator-await-tests",
+      "surface": "product",
+      "cost": "unmeasured",
+      "edges": [
+        {
+          "kind": "test-execution",
+          "to": "test:operator-await-tests"
         }
       ]
     },
@@ -721,6 +1049,162 @@
       ]
     },
     {
+      "path": "research-deposit/Cargo.lock",
+      "owner": "research-deposit",
+      "surface": "product",
+      "cost": "unmeasured",
+      "edges": [
+        {
+          "kind": "test-execution",
+          "to": "test:research-deposit-tests"
+        }
+      ]
+    },
+    {
+      "path": "research-deposit/Cargo.toml",
+      "owner": "research-deposit",
+      "surface": "product",
+      "cost": "unmeasured",
+      "edges": [
+        {
+          "kind": "test-execution",
+          "to": "test:research-deposit-tests"
+        }
+      ]
+    },
+    {
+      "path": "research-deposit/README.md",
+      "owner": "research-deposit",
+      "surface": "documentation",
+      "cost": "unmeasured",
+      "edges": [
+        {
+          "kind": "test-execution",
+          "to": "test:research-deposit-tests"
+        }
+      ]
+    },
+    {
+      "path": "research-deposit/rust-toolchain.toml",
+      "owner": "research-deposit",
+      "surface": "product",
+      "cost": "unmeasured",
+      "edges": [
+        {
+          "kind": "test-execution",
+          "to": "test:research-deposit-tests"
+        }
+      ]
+    },
+    {
+      "path": "research-deposit/src/collect.rs",
+      "owner": "research-deposit",
+      "surface": "product",
+      "cost": "unmeasured",
+      "edges": [
+        {
+          "kind": "test-execution",
+          "to": "test:research-deposit-tests"
+        }
+      ]
+    },
+    {
+      "path": "research-deposit/src/collect_envelope.py",
+      "owner": "research-deposit",
+      "surface": "product",
+      "cost": "unmeasured",
+      "edges": [
+        {
+          "kind": "test-execution",
+          "to": "test:research-deposit-tests"
+        }
+      ]
+    },
+    {
+      "path": "research-deposit/src/lane_status.rs",
+      "owner": "research-deposit",
+      "surface": "product",
+      "cost": "unmeasured",
+      "edges": [
+        {
+          "kind": "test-execution",
+          "to": "test:research-deposit-tests"
+        }
+      ]
+    },
+    {
+      "path": "research-deposit/src/main.rs",
+      "owner": "research-deposit",
+      "surface": "product",
+      "cost": "unmeasured",
+      "edges": [
+        {
+          "kind": "test-execution",
+          "to": "test:research-deposit-tests"
+        }
+      ]
+    },
+    {
+      "path": "research-deposit/src/policy.rs",
+      "owner": "research-deposit",
+      "surface": "product",
+      "cost": "unmeasured",
+      "edges": [
+        {
+          "kind": "test-execution",
+          "to": "test:research-deposit-tests"
+        }
+      ]
+    },
+    {
+      "path": "research-deposit/tests/collect.py",
+      "owner": "research-deposit-tests",
+      "surface": "product",
+      "cost": "unmeasured",
+      "edges": [
+        {
+          "kind": "test-execution",
+          "to": "test:research-deposit-tests"
+        }
+      ]
+    },
+    {
+      "path": "research-deposit/tests/deposit.py",
+      "owner": "research-deposit-tests",
+      "surface": "product",
+      "cost": "unmeasured",
+      "edges": [
+        {
+          "kind": "test-execution",
+          "to": "test:research-deposit-tests"
+        }
+      ]
+    },
+    {
+      "path": "research-deposit/tests/deposit.rs",
+      "owner": "research-deposit-tests",
+      "surface": "product",
+      "cost": "unmeasured",
+      "edges": [
+        {
+          "kind": "test-execution",
+          "to": "test:research-deposit-tests"
+        }
+      ]
+    },
+    {
+      "path": "research-deposit/tests/lane_status.py",
+      "owner": "research-deposit-tests",
+      "surface": "product",
+      "cost": "unmeasured",
+      "edges": [
+        {
+          "kind": "test-execution",
+          "to": "test:research-deposit-tests"
+        }
+      ]
+    },
+    {
       "path": "spec/catalog.json",
       "owner": "host",
       "surface": "documentation",
@@ -744,6 +1228,20 @@
     "test:ci-detect-tests": {
       "operations": [
         "test.ci-detect"
+      ],
+      "timeout_seconds": 600,
+      "output_limit_bytes": 2097152
+    },
+    "test:operator-await-tests": {
+      "operations": [
+        "test.operator-await"
+      ],
+      "timeout_seconds": 600,
+      "output_limit_bytes": 2097152
+    },
+    "test:research-deposit-tests": {
+      "operations": [
+        "test.research-deposit"
       ],
       "timeout_seconds": 600,
       "output_limit_bytes": 2097152
@@ -772,6 +1270,14 @@
     },
     {
       "test": "ci-detect-tests",
+      "cost": "unmeasured"
+    },
+    {
+      "test": "operator-await-tests",
+      "cost": "unmeasured"
+    },
+    {
+      "test": "research-deposit-tests",
       "cost": "unmeasured"
     },
     {
