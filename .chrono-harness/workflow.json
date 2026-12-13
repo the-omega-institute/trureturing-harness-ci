@@ -21,6 +21,7 @@
       "readings-tests",
       "ci-detect-tests",
       "operator-await-tests",
+      "operator-transfer-tests",
       "research-deposit-tests",
       "research-amend-tests"
     ],

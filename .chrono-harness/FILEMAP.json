@@ -336,6 +336,13 @@
       "edges": []
     },
     {
+      "path": ".github/workflows/operator-transfer.yml",
+      "owner": "host",
+      "surface": "product",
+      "cost": "unmeasured",
+      "edges": []
+    },
+    {
       "path": ".github/workflows/research-amend.yml",
       "owner": "host",
       "surface": "product",
@@ -874,6 +881,13 @@
       "edges": []
     },
     {
+      "path": "operator-transfer/.gitignore",
+      "owner": "host",
+      "surface": "product",
+      "cost": "unmeasured",
+      "edges": []
+    },
+    {
       "path": "operator-await/Cargo.lock",
       "owner": "operator-await",
       "surface": "product",
@@ -882,6 +896,22 @@
         {
           "kind": "test-execution",
           "to": "test:operator-await-tests"
+        },
+        {
+          "kind": "test-execution",
+          "to": "test:operator-transfer-tests"
+        }
+      ]
+    },
+    {
+      "path": "operator-transfer/Cargo.lock",
+      "owner": "operator-transfer",
+      "surface": "product",
+      "cost": "unmeasured",
+      "edges": [
+        {
+          "kind": "test-execution",
+          "to": "test:operator-transfer-tests"
         }
       ]
     },
@@ -894,11 +924,34 @@
         {
           "kind": "test-execution",
           "to": "test:operator-await-tests"
+        },
+        {
+          "kind": "test-execution",
+          "to": "test:operator-transfer-tests"
+        }
+      ]
+    },
+    {
+      "path": "operator-transfer/Cargo.toml",
+      "owner": "operator-transfer",
+      "surface": "product",
+      "cost": "unmeasured",
+      "edges": [
+        {
+          "kind": "test-execution",
+          "to": "test:operator-transfer-tests"
         }
       ]
     },
     {
       "path": "operator-await/README.md",
+      "owner": "host",
+      "surface": "documentation",
+      "cost": "unmeasured",
+      "edges": []
+    },
+    {
+      "path": "operator-transfer/README.md",
       "owner": "host",
       "surface": "documentation",
       "cost": "unmeasured",
@@ -913,6 +966,22 @@
         {
           "kind": "test-execution",
           "to": "test:operator-await-tests"
+        },
+        {
+          "kind": "test-execution",
+          "to": "test:operator-transfer-tests"
+        }
+      ]
+    },
+    {
+      "path": "operator-transfer/rust-toolchain.toml",
+      "owner": "operator-transfer",
+      "surface": "product",
+      "cost": "unmeasured",
+      "edges": [
+        {
+          "kind": "test-execution",
+          "to": "test:operator-transfer-tests"
         }
       ]
     },
@@ -925,6 +994,22 @@
         {
           "kind": "test-execution",
           "to": "test:operator-await-tests"
+        },
+        {
+          "kind": "test-execution",
+          "to": "test:operator-transfer-tests"
+        }
+      ]
+    },
+    {
+      "path": "operator-transfer/src/main.rs",
+      "owner": "operator-transfer",
+      "surface": "product",
+      "cost": "unmeasured",
+      "edges": [
+        {
+          "kind": "test-execution",
+          "to": "test:operator-transfer-tests"
         }
       ]
     },
@@ -937,6 +1022,22 @@
         {
           "kind": "test-execution",
           "to": "test:operator-await-tests"
+        },
+        {
+          "kind": "test-execution",
+          "to": "test:operator-transfer-tests"
+        }
+      ]
+    },
+    {
+      "path": "operator-transfer/src/policy.rs",
+      "owner": "operator-transfer",
+      "surface": "product",
+      "cost": "unmeasured",
+      "edges": [
+        {
+          "kind": "test-execution",
+          "to": "test:operator-transfer-tests"
         }
       ]
     },
@@ -949,6 +1050,10 @@
         {
           "kind": "test-execution",
           "to": "test:operator-await-tests"
+        },
+        {
+          "kind": "test-execution",
+          "to": "test:operator-transfer-tests"
         }
       ]
     },
@@ -961,6 +1066,22 @@
         {
           "kind": "test-execution",
           "to": "test:operator-await-tests"
+        },
+        {
+          "kind": "test-execution",
+          "to": "test:operator-transfer-tests"
+        }
+      ]
+    },
+    {
+      "path": "operator-transfer/tests/cli.rs",
+      "owner": "operator-transfer-tests",
+      "surface": "product",
+      "cost": "unmeasured",
+      "edges": [
+        {
+          "kind": "test-execution",
+          "to": "test:operator-transfer-tests"
         }
       ]
     },
@@ -1239,6 +1360,13 @@
       "timeout_seconds": 600,
       "output_limit_bytes": 2097152
     },
+    "test:operator-transfer-tests": {
+      "operations": [
+        "test.operator-transfer"
+      ],
+      "timeout_seconds": 600,
+      "output_limit_bytes": 2097152
+    },
     "test:research-deposit-tests": {
       "operations": [
         "test.research-deposit"
@@ -1274,6 +1402,10 @@
     },
     {
       "test": "operator-await-tests",
+      "cost": "unmeasured"
+    },
+    {
+      "test": "operator-transfer-tests",
       "cost": "unmeasured"
     },
     {

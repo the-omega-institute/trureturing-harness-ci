@@ -8,7 +8,9 @@
     "ci-detect",
     "ci-detect-tests",
     "operator-await",
+    "operator-transfer",
     "operator-await-tests",
+    "operator-transfer-tests",
     "research-deposit",
     "research-deposit-tests",
     "research-amend",
@@ -107,6 +109,23 @@
       }
     },
     {
+      "id": "operator-transfer",
+      "kind": "production",
+      "language": "rust",
+      "root": "operator-transfer",
+      "test_project": "operator-transfer-tests",
+      "actions": {
+        "build": {
+          "operation": "build.operator-transfer",
+          "tool": "sh",
+          "argv": [
+            "-c",
+            "cd operator-transfer && exec cargo build --release --locked"
+          ]
+        }
+      }
+    },
+    {
       "id": "operator-await-tests",
       "kind": "test",
       "language": "rust",
@@ -122,6 +141,26 @@
           "argv": [
             "-c",
             "cd operator-await && exec cargo test --locked"
+          ]
+        }
+      }
+    },
+    {
+      "id": "operator-transfer-tests",
+      "kind": "test",
+      "language": "rust",
+      "root": "operator-transfer/tests",
+      "tests_for": "operator-transfer",
+      "test_groups": {
+        "operator-transfer-tests": "execute"
+      },
+      "actions": {
+        "execute": {
+          "operation": "test.operator-transfer",
+          "tool": "sh",
+          "argv": [
+            "-c",
+            "cd operator-transfer && exec cargo test --locked"
           ]
         }
       }

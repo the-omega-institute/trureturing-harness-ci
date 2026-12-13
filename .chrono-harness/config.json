@@ -275,6 +275,12 @@
       "owner": "operator-await",
       "kind": "build-output",
       "tracked": false
+    },
+    {
+      "path": "operator-transfer/target/",
+      "owner": "operator-transfer",
+      "kind": "build-output",
+      "tracked": false
     }
   ]
 }
