@@ -393,6 +393,23 @@ fn producer_write_set(
 
 fn run() -> Result<u8> {
     let args: Vec<_> = env::args_os().skip(1).collect();
+    if let [command, id] = args.as_slice()
+        && command == "registered-check-materials"
+        && let Some(id) = id.to_str().filter(|id| !id.trim().is_empty())
+    {
+        let selection: trureturing_ci_detect::filemap::CheckMaterials =
+            serde_json::from_reader(io::stdin().lock())?;
+        match selection.select(id) {
+            Ok(paths) => {
+                serde_json::to_writer(io::stdout().lock(), &paths)?;
+                return Ok(0);
+            }
+            Err(finding) => {
+                eprintln!("{finding}");
+                return Ok(1);
+            }
+        }
+    }
     if args.first().is_some_and(|arg| arg == "filemap-conform") {
         let scope = match args.as_slice() {
             [_] => Some(None),
@@ -431,7 +448,7 @@ fn run() -> Result<u8> {
         );
         return Ok(2);
     }
-    let usage = "usage: trureturing-ci-check current prepare|build-judge|prerequisite|check-delta or current lean-plan|pr-lean --scope-file FILE or unit NAME [--prepare] or local-unit NAME or filemap-producer-write-set PRODUCER or filemap-conform [--producer-write-set PRODUCER | --scope PATH]";
+    let usage = "usage: trureturing-ci-check current prepare|build-judge|prerequisite|check-delta or current lean-plan|pr-lean --scope-file FILE or unit NAME [--prepare] or local-unit NAME or registered-check-materials CHECK or filemap-producer-write-set PRODUCER or filemap-conform [--producer-write-set PRODUCER | --scope PATH]";
     if let [command, phase, flag, file] = args.as_slice()
         && command == "current"
         && flag == "--scope-file"
