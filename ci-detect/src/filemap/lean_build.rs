@@ -197,6 +197,34 @@ fn registration(path: &str) -> &str {
     }
 }
 
+// A public build stages an ignored copy in tools/. Only an exact copy of a
+// verified package member can stand in for an absent path on a later run.
+fn supply_snapshot(
+    host: &Path,
+    rows: &mut Vec<facts::WorktreeRow>,
+    files: impl IntoIterator<Item = (String, facts::Mode, Vec<u8>)>,
+) -> Result<()> {
+    let root = release::open_root(host)?;
+    facts::supply_files(host, rows, files, |name, mode, bytes, claimed| {
+        if facts::claimed_path(name, claimed) {
+            return Ok(true);
+        }
+        let permissions = match mode {
+            facts::Mode::Plain => 0o644,
+            facts::Mode::Executable => 0o755,
+            facts::Mode::Symlink => return Err(format!("{name}: unexpected link in Lean build")),
+        };
+        if let Some(installed) = release::read_package_file(&root, name, Some(permissions))?
+            && installed != bytes
+        {
+            return Err(format!(
+                "{name}: staged Lean build input differs from its release"
+            ));
+        }
+        Ok(false)
+    })
+}
+
 /// Resolve the modules used by the dependency reader and the report inspector
 /// from the public Lean build workspace selected by this checkout.
 pub(super) fn supply_sources(
@@ -235,7 +263,7 @@ pub(super) fn supply_sources(
         for &(path, _) in sources {
             if scope.includes(path)
                 && registry.registered_judge_program_pattern(path, registration(path))
-                && !facts::host_owns(host, path, &claimed)?
+                && !facts::claimed_path(path, &claimed)
             {
                 needed.insert(path);
             }
@@ -261,7 +289,7 @@ pub(super) fn supply_sources(
                 .filter(|(path, _, _)| needed.contains(path.as_str())),
         );
     }
-    facts::supply_published_with_modes(&host, rows, files)
+    supply_snapshot(&host, rows, files)
 }
 
 /// The public build workspace stages this executable for the Lake subprocess.
@@ -277,7 +305,7 @@ pub(super) fn supply(
     if !scope.includes(GIT_READER)
         || !registry.registered_judge_program(GIT_READER)
         || !registry.tracked_judge_program(PROFILE, rows.iter().find(|row| row.path == PROFILE))
-        || facts::host_owns(host, GIT_READER, &facts::indexed_tools_paths(host, rows)?)?
+        || facts::claimed_path(GIT_READER, &facts::indexed_tools_paths(host, rows)?)
     {
         return Ok(());
     }
@@ -288,7 +316,7 @@ pub(super) fn supply(
         .filter(|value| crate::policy::tools_release_digest(value.as_bytes()))
         .ok_or_else(|| format!("{DIGEST}: expected a SHA-256 digest"))?;
     let contents = reader(&package, expected)?;
-    facts::supply_published_with_modes(
+    supply_snapshot(
         &host,
         rows,
         [(GIT_READER.to_owned(), facts::Mode::Executable, contents)],
@@ -400,6 +428,74 @@ mod tests {
         fs::write(manifest, registration).unwrap();
         fs::write(fixture.path().join(sources[1].0), "changed").unwrap();
         assert!(source_files(&package, sources, &expected, label).is_err());
+    }
+
+    #[test]
+    fn ignored_build_copies_must_match_the_release_and_respect_staged_deletions() {
+        let fixture = tempfile::tempdir().unwrap();
+        let host = fixture.path();
+        let git = |args: &[&str]| {
+            assert!(
+                std::process::Command::new("git")
+                    .current_dir(host)
+                    .args(args)
+                    .status()
+                    .unwrap()
+                    .success()
+            );
+        };
+        git(&["init", "--quiet"]);
+        let copy = host.join(GIT_READER);
+        let bytes = b"verified reader";
+        let inspect = || {
+            let mut rows = Vec::new();
+            supply_snapshot(
+                host,
+                &mut rows,
+                [(
+                    GIT_READER.to_owned(),
+                    facts::Mode::Executable,
+                    bytes.to_vec(),
+                )],
+            )?;
+            Ok::<_, String>(rows)
+        };
+        assert_eq!(inspect().unwrap().len(), 1);
+        fs::create_dir_all(copy.parent().unwrap()).unwrap();
+        fs::write(host.join(".gitignore"), "/tools/\n").unwrap();
+        fs::write(&copy, bytes).unwrap();
+        fs::set_permissions(&copy, fs::Permissions::from_mode(0o755)).unwrap();
+        let rows = inspect().unwrap();
+        assert_eq!(rows.len(), 1);
+        assert_eq!(
+            rows[0].published_contents.as_deref(),
+            Some(bytes.as_slice())
+        );
+        fs::set_permissions(&copy, fs::Permissions::from_mode(0o644)).unwrap();
+        assert!(inspect().is_err());
+        fs::set_permissions(&copy, fs::Permissions::from_mode(0o755)).unwrap();
+        fs::write(&copy, b"modified").unwrap();
+        assert!(inspect().is_err());
+        fs::write(&copy, bytes).unwrap();
+        let target = host.join("reader");
+        fs::rename(&copy, &target).unwrap();
+        symlink(&target, &copy).unwrap();
+        assert!(inspect().is_err());
+        fs::remove_file(&copy).unwrap();
+        fs::rename(&target, &copy).unwrap();
+        git(&["add", "-f", GIT_READER]);
+        git(&[
+            "-c",
+            "user.name=test",
+            "-c",
+            "user.email=test@example.org",
+            "commit",
+            "--no-gpg-sign",
+            "-qm",
+            "stage reader",
+        ]);
+        git(&["rm", "--cached", "-q", GIT_READER]);
+        assert!(inspect().unwrap().is_empty());
     }
 
     #[test]
