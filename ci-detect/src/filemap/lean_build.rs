@@ -123,6 +123,26 @@ const PACKAGE: workspace_package::Package = workspace_package::Package {
                 ),
             ],
         },
+        workspace_package::Release {
+            version: "0.1.0-beta.3.pr.449",
+            assets: &[
+                (
+                    "linux-arm64",
+                    "sha256:ca1eb685ddce81954f58eb1d464faa7b900f49e94b87bec245c61b924bcff8da",
+                    "8f6a903ee4086992ff3a32d477217d7b904698d581b500422e46f82d470a7de5",
+                ),
+                (
+                    "linux-x64",
+                    "sha256:6e704dbd329cd563d423dc0f41f63d04ebd15cd46d32f7e45c418714497fe9f4",
+                    "de56020b21eea79868fe221c929b38a73ceb8887e94fa596dbbbfc516d2f20d8",
+                ),
+                (
+                    "macos-arm64",
+                    "sha256:77e10152d65fb8033bc8ca6554fa3a3e9deb7af09fc3fde9d60e627d09dca7ee",
+                    "4855ac02a011b72c71048e56c3005d813dff0be01061aee8a5f673bae54febfb",
+                ),
+            ],
+        },
     ],
 };
 
@@ -264,10 +284,9 @@ mod tests {
     };
     #[test]
     fn public_build_checks_version_platform_and_checksum_together() {
-        let [old, current] = PACKAGE.releases else {
-            panic!("expected both issued public builds")
-        };
-        for (release, other) in [(old, current), (current, old)] {
+        assert_eq!(PACKAGE.releases.len(), 3);
+        for release in PACKAGE.releases {
+            assert_eq!(release.assets.len(), 3);
             for &(platform, checksum, native) in release.assets {
                 assert_eq!(
                     PACKAGE
@@ -275,11 +294,15 @@ mod tests {
                         .unwrap(),
                     native
                 );
-                assert!(
-                    PACKAGE
-                        .native_digest(other.version, platform, checksum)
-                        .is_err()
-                );
+                for other in PACKAGE.releases {
+                    if release.version != other.version {
+                        assert!(
+                            PACKAGE
+                                .native_digest(other.version, platform, checksum)
+                                .is_err()
+                        );
+                    }
+                }
                 assert!(
                     PACKAGE
                         .native_digest("unissued", platform, checksum)
