@@ -143,6 +143,26 @@ const PACKAGE: workspace_package::Package = workspace_package::Package {
                 ),
             ],
         },
+        workspace_package::Release {
+            version: "0.1.0-beta.4.pr.450",
+            assets: &[
+                (
+                    "linux-arm64",
+                    "sha256:67b47f717630982a93bbe2e2802f4cdad96b5f2f4b8dbc67e3bfaa911f3f93cc",
+                    "2780c9a9e7cf32c603e755422bbefdd917d992908cdf222d0b2fb1a54f858af9",
+                ),
+                (
+                    "linux-x64",
+                    "sha256:4536096a70569c073fb70104cc98e2e4c57f3276f1de63a5b339d4bae5ef097f",
+                    "42103aa8b9bd824061b27af254264e7dcd1d0f04a0bddc53f729978432a0ed56",
+                ),
+                (
+                    "macos-arm64",
+                    "sha256:7eb089f41f35e529d1b9fced5ac92e641bc3ceb5e3afe320cbb7a608fbafc83d",
+                    "5e235c14b802ec18e00ee654f6c9b93d0420121b29765b9ff25de56671e145e8",
+                ),
+            ],
+        },
     ],
 };
 
@@ -284,7 +304,7 @@ mod tests {
     };
     #[test]
     fn public_build_checks_version_platform_and_checksum_together() {
-        assert_eq!(PACKAGE.releases.len(), 3);
+        assert_eq!(PACKAGE.releases.len(), 4);
         for release in PACKAGE.releases {
             assert_eq!(release.assets.len(), 3);
             for &(platform, checksum, native) in release.assets {
