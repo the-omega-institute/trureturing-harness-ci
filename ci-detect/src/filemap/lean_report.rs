@@ -23,8 +23,10 @@ const TOOL: &str = "http:trureturing-lean-report";
 const LAUNCHER: &str = "tools/lean-inspector/trureturing-lean-report";
 const LAUNCHER_DIGEST: &str = "4ce6254ad9f670fa8a9cc606ec513a669526f7ee05eadf5bdea88e03966453ff";
 const SUPERVISOR: &str = "tools/scripts/report/report-supervisor.sh";
+const SUPERVISOR_DIGEST: &str = "d47fce2f3144531859d3a620228eb58ae4608f2aee97d49583b7102b0f9c0f01";
 const SCOPED_SCRIPT: &str = "tools/scripts/report/lean-report-scoped.sh";
 const INSPECTOR_SOURCE: &str = "tools/lean-inspector/scoped.py";
+const SCOPED_DIGEST: &str = "0c4010a2d85324b4c9a1f47b5f954ea464c473e7ded1f4b6e6ec478bc59eaec9";
 const PUBLICATION: &str = "tools/lean-inspector/publication.py";
 
 #[derive(Debug, PartialEq, Eq)]
@@ -152,14 +154,39 @@ pub(super) fn ordinary_report_packages(
         return Ok(None);
     };
     let workspace_root = release::open_root(workspace.parent().unwrap())?;
-    release::verified_package_member(
-        &workspace_root,
-        SUPERVISOR,
-        Some(0o755),
-        "d47fce2f3144531859d3a620228eb58ae4608f2aee97d49583b7102b0f9c0f01",
-    )?;
+    release::verified_package_member(&workspace_root, SUPERVISOR, Some(0o755), SUPERVISOR_DIGEST)?;
+    if facts::entry_exists(&host.join(INSPECTOR_SOURCE))? {
+        release::verified_package_member(
+            &workspace_root,
+            INSPECTOR_SOURCE,
+            Some(0o755),
+            SCOPED_DIGEST,
+        )?;
+    }
     let inspector = verify_reg_inspector(Path::new(&package))?;
     Ok(Some((workspace_root, inspector)))
+}
+
+// Public builds can leave an ignored executable from the same snapshot.
+// A tracked path or staged deletion always belongs to the checkout.
+fn staged_program_matches(
+    host: &Path,
+    path: &str,
+    digest: &str,
+    claimed: &std::collections::BTreeSet<String>,
+) -> Result<bool> {
+    let claimed = facts::claimed_path(path, claimed);
+    let observed = if claimed {
+        None
+    } else {
+        let root = release::open_root(host)?;
+        release::read_package_file(&root, path, Some(0o755))?.map(|bytes| crate::sha256_hex(&bytes))
+    };
+    Ok(policy::filemap_workspace_input(
+        claimed,
+        observed.as_deref().map(str::as_bytes),
+        digest.as_bytes(),
+    ))
 }
 
 fn workspace_report_sources(
@@ -172,11 +199,14 @@ fn workspace_report_sources(
     if facts::host_owns(host, SCOPED_SCRIPT, claimed)? {
         return Ok(false);
     }
-    for path in [SUPERVISOR, INSPECTOR_SOURCE] {
+    for (path, digest) in [
+        (SUPERVISOR, SUPERVISOR_DIGEST),
+        (INSPECTOR_SOURCE, SCOPED_DIGEST),
+    ] {
         if !matches!(registry.matches(path).as_slice(), [entry]
             if entry.kind == Kind::Program && entry.plane == Plane::Judge
             && entry.row.runtime_disposition == "committed-source" && entry.link.is_none())
-            || facts::host_owns(host, path, claimed)?
+            || !staged_program_matches(host, path, digest, claimed)?
         {
             return Ok(false);
         }
@@ -580,9 +610,34 @@ bin_path = "tools/lean-inspector"
             let file = host.path().join(path);
             fs::create_dir_all(file.parent().unwrap()).unwrap();
             fs::write(&file, b"host source").unwrap();
+            fs::set_permissions(&file, Permissions::from_mode(0o755)).unwrap();
             assert!(!workspace_report_sources(host.path(), &registry, &claimed).unwrap());
             fs::remove_file(file).unwrap();
         }
+    }
+
+    #[test]
+    fn staged_report_program_requires_the_issued_bytes_mode_and_unclaimed_path() {
+        let host = tempfile::tempdir().unwrap();
+        let file = host.path().join(INSPECTOR_SOURCE);
+        let digest = sha256_hex(b"issued");
+        let matches =
+            |claimed| staged_program_matches(host.path(), INSPECTOR_SOURCE, &digest, &claimed);
+        fs::create_dir_all(file.parent().unwrap()).unwrap();
+        fs::write(&file, b"issued").unwrap();
+        fs::set_permissions(&file, Permissions::from_mode(0o755)).unwrap();
+        assert!(matches(Default::default()).unwrap());
+        assert!(!matches([INSPECTOR_SOURCE.to_owned()].into_iter().collect()).unwrap());
+        fs::write(&file, b"local").unwrap();
+        assert!(!matches(Default::default()).unwrap());
+        fs::write(&file, b"issued").unwrap();
+        fs::set_permissions(&file, Permissions::from_mode(0o644)).unwrap();
+        assert!(matches(Default::default()).is_err());
+        let copy = host.path().join("copy");
+        fs::rename(&file, &copy).unwrap();
+        fs::set_permissions(&copy, Permissions::from_mode(0o755)).unwrap();
+        symlink(copy, file).unwrap();
+        assert!(matches(Default::default()).is_err());
     }
 
     #[test]
