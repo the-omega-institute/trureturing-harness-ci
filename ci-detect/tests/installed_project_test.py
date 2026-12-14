@@ -1014,6 +1014,10 @@ def verify_script_project(driver, prepared, historical_host, work, reference, ow
     logical = [project(owner)]
     status, full = run("installed", logical, installed)
     assert status == 1, full
+    if "retired" in reference:
+        assert reference["retired"] not in {row[0] for row in full}
+    for case in reference.get("repaired", []):
+        assert [row[2] for row in full if row[0] == case] == ["Passed"]
     if "rows" in reference:
         expected = {row[0]: row[1:] for row in reference["rows"]}
         actual = {row[0]: row[1:] for row in full}

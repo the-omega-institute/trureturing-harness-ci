@@ -199,7 +199,6 @@ tools/scripts/report/runner-diagnostics.py
 tools/scripts/scribe-release.sh
 tools/scripts/scribe.sh
 tools/scripts/update-renderer-contract.sh
-tools/scripts/workflow/playbook-workflows.sh
 tools/scripts/workflow/scribe-content-checks.sh
 tools/scripts/worktree-init.sh
 tools/scripts/worktree/ModuleArtifactHashes.lean
