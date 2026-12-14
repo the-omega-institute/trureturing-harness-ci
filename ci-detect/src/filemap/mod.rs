@@ -19,6 +19,7 @@ mod inspector_manifests;
 mod inspector_planning;
 mod lean_build;
 mod lean_report;
+mod materials;
 mod paths;
 pub mod release;
 mod report_workspace;
@@ -30,6 +31,7 @@ mod source;
 mod truth_sources;
 mod workspace_package;
 
+pub use materials::CheckMaterials;
 use std::collections::{BTreeSet, HashSet};
 use toml::{Table, Value};
 
