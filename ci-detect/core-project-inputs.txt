@@ -55,7 +55,6 @@ tools/scripts/report/lean-report-input.sh
 tools/scripts/report/lean-report-selection.py
 tools/scripts/workflow/ci-entry.sh
 tools/scripts/workflow/ci_compute.py
-tools/scripts/workflow/playbook-workflows.sh
 tools/scripts/worktree-init.sh
 tools/scripts/worktree/cache_material.py
 tools/scripts/worktree/lean-cache-ensure.sh
