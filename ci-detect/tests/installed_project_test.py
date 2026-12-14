@@ -610,12 +610,11 @@ def verify_playbook_script(driver, prepared, historical_host, work, cases):
         result, rows = run(label, args, binaries, consumer)
         expected = cases[key]
         digest = hashlib.sha256(json.dumps(rows, separators=(",", ":")).encode()).hexdigest()
-        # Make reports 2 when its historical vstest subprocess reports a failed test.
-        status = 1 if key == owner + "-history" and expected["exit"] == 2 else expected["exit"]
-        assert (result.returncode, len(rows), digest) == (status, expected["rows"], expected["rows_sha256"]), (label, result.stderr, rows)
+        assert (result.returncode, len(rows), digest) == (expected["exit"], expected["rows"], expected["rows_sha256"]), (label, result.stderr, rows)
         assert evidence_lines(result) == expected["evidence"], (label, evidence_lines(result))
 
-    compare("archive", [logical], installed, owner + "-history", historical_host)
+    # The repaired fixture supplies the missing Make inputs even on an archived checkout.
+    compare("archive", [logical], installed, owner, historical_host)
     compare("installed", [logical], installed, owner)
     # A retained aggregate lock and Makefile do not imply the deposit script still ships.
     for name in ("Meta/tools-release.json", "tools/Makefile"):
@@ -641,7 +640,7 @@ def verify_playbook_script(driver, prepared, historical_host, work, cases):
     finally:
         deposit.write_bytes(original)
     compare("restored", [logical], installed, owner)
-    print("Installed PlaybookScript reproduced the historical cases and passed 32 with the issued deposit command", flush=True)
+    print("Installed PlaybookScript passed 32 on the archived checkout and with the issued deposit command", flush=True)
 
 
 def verify_declared_template(driver, prepared, historical_host, work, cases):
