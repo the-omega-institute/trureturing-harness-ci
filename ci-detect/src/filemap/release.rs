@@ -281,7 +281,7 @@ pub(super) fn read_plain_source(root: &OwnedFd, path: &str) -> Result<Vec<u8>> {
         .ok_or_else(|| format!("missing package member {path}"))
 }
 
-fn read_package_member(
+pub(super) fn read_package_member(
     root: &OwnedFd,
     path: &str,
     accepts_mode: impl FnOnce(u32) -> bool,

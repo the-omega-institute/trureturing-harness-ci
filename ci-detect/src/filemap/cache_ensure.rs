@@ -182,7 +182,7 @@ pub(super) fn supply(
         for &(path, _) in sources {
             if scope.includes(path)
                 && registry.registered_judge_program(path)
-                && !facts::host_owns(&root, path, &claimed)?
+                && !facts::claimed_path(path, &claimed)
             {
                 needed.insert(path);
             }
@@ -211,16 +211,20 @@ pub(super) fn supply(
             expected,
             "cache-ensure workspace",
         )?;
-        files.extend(
-            sources
-                .into_iter()
-                .filter(|(path, _, _)| needed.contains(path.as_str())),
-        );
+        for (path, mode, mut bytes) in sources {
+            if !needed.contains(path.as_str()) {
+                continue;
+            }
+            if variable == INVENTORY_BINDING && facts::entry_exists(&root.join(&path))? {
+                bytes = super::lean_build::workspace_reader(&root, registry, rows, &path)?;
+            }
+            files.push((path, mode, bytes));
+        }
     }
     if files.is_empty() {
         return Ok(());
     }
-    facts::supply_published_with_modes(&root, rows, files)
+    super::workspace_package::supply_snapshot(&root, rows, files)
 }
 
 #[cfg(test)]

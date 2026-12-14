@@ -367,9 +367,11 @@ pub fn check_repository(scope_file: Option<&str>, mut output: impl std::io::Writ
             facts::require_git_root()?;
             let root = std::path::Path::new(".");
             let release = release::ReleaseMembers::current(root)?;
-            let launcher = compiled_judge::selected_launcher(root, release.is_some())?;
-            let scoped_lean_source = launcher.is_some();
+            let reference = compiled_judge::launcher_reference(root, release.is_some())?;
             let mut worktree = facts::read_worktree()?;
+            let launcher =
+                compiled_judge::selected_launcher(root, reference.as_deref(), &worktree)?;
+            let scoped_lean_source = launcher.is_some();
             let mut release_paths = HashSet::new();
             if let Some(release) = &release {
                 release.verify_installed(
