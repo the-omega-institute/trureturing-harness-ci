@@ -642,6 +642,10 @@ pub(super) fn inspect(
         lean_report::observe(
             !release_members.is_empty(),
             candidate.tracked_judge_program(lean_report::WORKSPACE_PROFILE),
+            candidate
+                .by_path
+                .get(lean_report::SOURCE)
+                .is_some_and(|row| row.published_contents.is_some()),
         )?
     } else {
         lean_report::Observation::Unselected

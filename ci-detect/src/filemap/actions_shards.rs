@@ -167,7 +167,7 @@ pub(super) fn supply(
     let indexed = facts::indexed_tools_paths(host, rows)?;
     let mut needed = Vec::new();
     for (path, variable, digest) in selected {
-        if !facts::host_owns(host, path, &indexed)? {
+        if !facts::claimed_path(path, &indexed) {
             let value = digest
                 .into_string()
                 .ok()
@@ -193,7 +193,7 @@ pub(super) fn supply(
         .and_then(|bin| bin.parent().filter(|_| bin.ends_with("bin")))
         .ok_or_else(|| format!("{PROFILE}: expected bin/{COMMAND}"))?;
     let modules = read_modules(&release::open_root(package)?, native, &needed)?;
-    facts::supply_published_with_modes(&host, rows, modules)
+    super::workspace_package::supply_snapshot(&host, rows, modules)
 }
 
 #[cfg(test)]

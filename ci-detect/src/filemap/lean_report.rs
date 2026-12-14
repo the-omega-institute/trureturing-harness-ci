@@ -2,6 +2,7 @@ use super::{
     Result, compiled_judge,
     entry::{Entry, Kind, Plane},
     facts, release,
+    workspace_package::staged_program_matches,
 };
 use crate::policy;
 use std::{
@@ -167,28 +168,6 @@ pub(super) fn ordinary_report_packages(
     Ok(Some((workspace_root, inspector)))
 }
 
-// Public builds can leave an ignored executable from the same snapshot.
-// A tracked path or staged deletion always belongs to the checkout.
-fn staged_program_matches(
-    host: &Path,
-    path: &str,
-    digest: &str,
-    claimed: &std::collections::BTreeSet<String>,
-) -> Result<bool> {
-    let claimed = facts::claimed_path(path, claimed);
-    let observed = if claimed {
-        None
-    } else {
-        let root = release::open_root(host)?;
-        release::read_package_file(&root, path, Some(0o755))?.map(|bytes| crate::sha256_hex(&bytes))
-    };
-    Ok(policy::filemap_workspace_input(
-        claimed,
-        observed.as_deref().map(str::as_bytes),
-        digest.as_bytes(),
-    ))
-}
-
 fn workspace_report_sources(
     host: &Path,
     registry: &super::Registry,
@@ -319,7 +298,7 @@ pub(super) fn supply_inspector_sources(
     let mut needed = Vec::new();
     for selection in selected {
         let (path, _, _) = selection;
-        if !facts::host_owns(host, path, &claimed)?
+        if !facts::claimed_path(path, &claimed)
             && (path != BUILD_WORK || reg_inspector_selected(registry, rows)?)
         {
             needed.push(selection);
@@ -345,9 +324,13 @@ pub(super) fn supply_inspector_sources(
             .to_str()
             .filter(|v| policy::tools_release_digest(v.as_bytes()))
             .ok_or_else(|| format!("{variable}: expected a SHA-256 digest"))?;
-        files.push((path.to_owned(), inspector_source(&root, path, expected)?));
+        let mut bytes = inspector_source(&root, path, expected)?;
+        if path == BUILD_WORK && facts::entry_exists(&host.join(path))? {
+            bytes = super::lean_build::workspace_reader(host, registry, rows, path)?;
+        }
+        files.push((path.to_owned(), bytes));
     }
-    facts::supply_published(host, rows, files)
+    super::workspace_package::supply_plain_snapshot(host, rows, files)
 }
 
 fn inspector_source(root: &std::os::fd::OwnedFd, path: &str, digest: &str) -> Result<Vec<u8>> {
@@ -409,12 +392,13 @@ fn observe_sources(
     aggregate: bool,
     reference: Option<&OsStr>,
     registered: bool,
+    published: bool,
 ) -> Result<Observation> {
     if reference.is_none() && !registered {
         return Ok(Observation::Unselected);
     }
     let aggregate = aggregate || facts::entry_exists(&host.join(release::PIN))?;
-    let live = !aggregate && facts::entry_exists(&host.join(SOURCE))?;
+    let live = !aggregate && !published && facts::entry_exists(&host.join(SOURCE))?;
     if !policy::filemap_package_source_selected(aggregate, live) {
         return Ok(Observation::Unselected);
     }
@@ -543,10 +527,16 @@ fn workspace_validation(host: &Path) -> Result<Option<Observation>> {
     validation_result(&output).map(Some)
 }
 
-pub(super) fn observe(aggregate: bool, registered: bool) -> Result<Observation> {
+pub(super) fn observe(aggregate: bool, registered: bool, published: bool) -> Result<Observation> {
     let reference = std::env::var_os(PROVIDER);
     let host = std::env::current_dir().map_err(|error| error.to_string())?;
-    observe_sources(&host, aggregate, reference.as_deref(), registered)
+    observe_sources(
+        &host,
+        aggregate,
+        reference.as_deref(),
+        registered,
+        published,
+    )
 }
 
 #[cfg(test)]
@@ -835,14 +825,15 @@ checksum = "sha256:{checksum}"
     fn aggregate_live_and_missing_pin_take_precedence_over_a_broken_package() {
         let directory = tempfile::tempdir().unwrap();
         let root = directory.path();
-        let observe =
-            |aggregate| observe_sources(root, aggregate, Some(OsStr::new("relative")), false);
+        let observe = |aggregate| {
+            observe_sources(root, aggregate, Some(OsStr::new("relative")), false, false)
+        };
         let pin_path = root.join(PIN);
         assert_eq!(observe(false).unwrap(), Observation::Unselected);
         fs::create_dir_all(pin_path.parent().unwrap()).unwrap();
         fs::write(&pin_path, pin()).unwrap();
         assert_eq!(
-            observe_sources(root, false, None, false).unwrap(),
+            observe_sources(root, false, None, false, false).unwrap(),
             Observation::Unselected
         );
         assert_eq!(observe(true).unwrap(), Observation::Unselected);
@@ -852,13 +843,17 @@ checksum = "sha256:{checksum}"
                 .contains("absolute package directory")
         );
         assert!(
-            observe_sources(root, false, Some(root.as_os_str()), false)
+            observe_sources(root, false, Some(root.as_os_str()), false, false)
                 .unwrap_err()
                 .contains(LAUNCHER)
         );
 
         let live = root.join(SOURCE);
         fs::create_dir_all(live.parent().unwrap()).unwrap();
+        fs::write(&live, b"staged").unwrap();
+        assert_eq!(observe(false).unwrap(), Observation::Unselected);
+        assert!(observe_sources(root, false, Some(OsStr::new("relative")), false, true).is_err());
+        fs::remove_file(&live).unwrap();
         symlink("missing", &live).unwrap();
         assert_eq!(observe(false).unwrap(), Observation::Unselected);
         fs::remove_file(live).unwrap();

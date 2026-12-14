@@ -336,11 +336,7 @@ pub(super) fn supply_prepare(
     if !scope.includes(PREPARE_SCRIPT)
         || !registry.registered_judge_program(PREPARE_SCRIPT)
         || !preparation_registered(registry, rows)
-        || facts::host_owns(
-            host,
-            PREPARE_SCRIPT,
-            &facts::indexed_tools_paths(host, rows)?,
-        )?
+        || facts::claimed_path(PREPARE_SCRIPT, &facts::indexed_tools_paths(host, rows)?)
     {
         return Ok(());
     }
@@ -350,7 +346,7 @@ pub(super) fn supply_prepare(
         .to_str()
         .ok_or_else(|| format!("{PREPARE_DIGEST}: expected a SHA-256 digest"))?;
     let sources = members(&package, digest, PREPARE_DIGEST, &[(PREPARE_SCRIPT, 0o644)])?;
-    facts::supply_published_with_modes(&host, rows, sources)
+    workspace_package::supply_snapshot(&host, rows, sources)
 }
 
 const NATIVE: &str = "tools/lean-inspector/native.py";
@@ -412,7 +408,7 @@ pub(super) fn supply_native(
     if !scope.includes(NATIVE)
         || !registry.registered_judge_program(NATIVE)
         || !preparation_registered(registry, rows)
-        || facts::host_owns(host, NATIVE, &facts::indexed_tools_paths(host, rows)?)?
+        || facts::claimed_path(NATIVE, &facts::indexed_tools_paths(host, rows)?)
     {
         return Ok(());
     }
@@ -427,7 +423,7 @@ pub(super) fn supply_native(
         .filter(|value| crate::policy::tools_release_digest(value.as_bytes()))
         .ok_or_else(|| format!("{NATIVE_DIGEST}: expected a SHA-256 digest"))?;
     let source = native_program(&prepare, &workspace, &inspector, expected)?;
-    facts::supply_published_with_modes(&host, rows, [(NATIVE.to_owned(), Mode::Executable, source)])
+    workspace_package::supply_snapshot(&host, rows, [(NATIVE.to_owned(), Mode::Executable, source)])
 }
 
 #[cfg(test)]

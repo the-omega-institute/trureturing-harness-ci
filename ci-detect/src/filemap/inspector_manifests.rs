@@ -60,7 +60,7 @@ pub(super) fn supply(
     }
     let claimed = facts::indexed_tools_paths(root, rows)?;
     for name in REG_INPUTS {
-        if facts::host_owns(root, name, &claimed)? {
+        if facts::claimed_path(name, &claimed) {
             return Ok(());
         }
     }
@@ -101,7 +101,7 @@ pub(super) fn supply(
         ));
     }
     let package = release::open_root(installation)?;
-    facts::supply_published(root, rows, reg_inputs(&package, expected)?)
+    super::workspace_package::supply_plain_snapshot(root, rows, reg_inputs(&package, expected)?)
 }
 
 #[cfg(test)]

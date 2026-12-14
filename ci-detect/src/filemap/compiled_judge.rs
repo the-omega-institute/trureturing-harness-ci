@@ -3,6 +3,7 @@ use super::{
     facts::{self, entry_exists, read_error},
     release,
     scope::Scope,
+    workspace_package::{staged_program_matches, supply_snapshot},
 };
 use crate::policy;
 use rustix::fd::OwnedFd;
@@ -11,6 +12,8 @@ use std::{ffi::OsStr, fs, path::Path};
 pub(super) const LEAN_BUILD: &str = "lean-build";
 pub(super) const SOURCE: &str = "tools/scripts/worktree/lean-cache-run.sh";
 const PARTITION: &str = "tools/scripts/worktree/lean-cache-input.sh";
+const SOURCE_DIGEST: &str = "0d2c772e13ebc3576fde8f9c49531f956d16f0027cd63b6757df58db270c254b";
+const PARTITION_DIGEST: &str = "04c0587304c61849c8e7d5ca7e94fb3928018d1ff009d7ca9aa22165d998225f";
 const PROVIDER: &str = "TRURETURING_FILEMAP_COMPILED_JUDGE_RUNTIME";
 const RUNTIME: &str = "trureturing-compiled-judge-runtime";
 const DRIVER: &str = "trureturing-compiled-judge";
@@ -131,28 +134,57 @@ pub(super) struct Launcher {
     contents: Vec<u8>,
 }
 
-fn observe(host: &Path, aggregate: bool, reference: Option<&OsStr>) -> Result<Option<Launcher>> {
+fn observe(
+    host: &Path,
+    aggregate: bool,
+    reference: Option<&OsStr>,
+    rows: &[facts::WorktreeRow],
+) -> Result<Option<Launcher>> {
     let Some(reference) = reference else {
         return Ok(None);
     };
     let aggregate = aggregate || entry_exists(&host.join(release::PIN))?;
-    let live = !aggregate && entry_exists(&host.join(SOURCE))?;
+    let live = !aggregate
+        && !staged_program_matches(
+            host,
+            SOURCE,
+            SOURCE_DIGEST,
+            &facts::indexed_tools_paths(host, rows)?,
+        )?;
     if !policy::filemap_package_source_selected(aggregate, live) {
         return Ok(None);
     }
     let package = verified_package(host, Path::new(reference))?;
-    let contents = release::verified_package_member(
-        &package,
-        SOURCE,
-        Some(0o755),
-        "0d2c772e13ebc3576fde8f9c49531f956d16f0027cd63b6757df58db270c254b",
-    )?;
+    let contents = release::verified_package_member(&package, SOURCE, Some(0o755), SOURCE_DIGEST)?;
     Ok(Some(Launcher { package, contents }))
 }
 
-pub(super) fn selected_launcher(host: &Path, aggregate: bool) -> Result<Option<Launcher>> {
-    observe(host, aggregate, std::env::var_os(PROVIDER).as_deref())
-        .map_err(|error| format!("{PROVIDER}: {error}"))
+// Reject malformed configuration before starting the inventory process.
+// An existing source still gets to supersede a broken provider.
+pub(super) fn launcher_reference(
+    host: &Path,
+    aggregate: bool,
+) -> Result<Option<std::ffi::OsString>> {
+    if aggregate {
+        return Ok(None);
+    }
+    let reference = std::env::var_os(PROVIDER);
+    if reference
+        .as_ref()
+        .is_some_and(|s| !Path::new(s).is_absolute())
+        && !entry_exists(&host.join(SOURCE))?
+    {
+        return Err(format!("{PROVIDER}: expected an absolute executable path"));
+    }
+    Ok(reference)
+}
+
+pub(super) fn selected_launcher(
+    host: &Path,
+    reference: Option<&OsStr>,
+    rows: &[facts::WorktreeRow],
+) -> Result<Option<Launcher>> {
+    observe(host, false, reference, rows).map_err(|error| format!("{PROVIDER}: {error}"))
 }
 
 fn partition_source(package: &OwnedFd) -> Result<Vec<u8>> {
@@ -163,12 +195,7 @@ fn partition_source(package: &OwnedFd) -> Result<Vec<u8>> {
         Some(0o644),
         "f6b1c5a77b8ed75c7348c90051302677c676b0c326c39aeacbb4d8a9c2b1a5ac",
     )?;
-    release::verified_package_member(
-        package,
-        PARTITION,
-        Some(0o755),
-        "04c0587304c61849c8e7d5ca7e94fb3928018d1ff009d7ca9aa22165d998225f",
-    )
+    release::verified_package_member(package, PARTITION, Some(0o755), PARTITION_DIGEST)
 }
 
 pub(super) fn supply(
@@ -188,7 +215,12 @@ pub(super) fn supply(
     if in_scope(PARTITION)
         && let Some(reference) = std::env::var_os(PROVIDER)
         && !entry_exists(&root.join(release::PIN))?
-        && !facts::host_owns(root, PARTITION, &facts::indexed_tools_paths(root, rows)?)?
+        && staged_program_matches(
+            root,
+            PARTITION,
+            PARTITION_DIGEST,
+            &facts::indexed_tools_paths(root, rows)?,
+        )?
     {
         let contents = match launcher.as_ref() {
             Some(selected) => partition_source(&selected.package),
@@ -209,7 +241,7 @@ pub(super) fn supply(
         ));
     }
     if !members.is_empty() {
-        facts::supply_published_with_modes(root, rows, members)?;
+        supply_snapshot(root, rows, members)?;
     }
     Ok(())
 }
@@ -265,6 +297,15 @@ mod tests {
         let host = tempfile::tempdir().unwrap();
         let root = host.path();
         let invalid = Some(OsStr::new("relative"));
+        assert!(
+            std::process::Command::new("git")
+                .args(["init", "-q"])
+                .current_dir(root)
+                .status()
+                .unwrap()
+                .success()
+        );
+        let observe = |host: &Path, aggregate, reference| observe(host, aggregate, reference, &[]);
 
         assert!(observe(root, false, None).unwrap().is_none());
         assert!(observe(root, false, invalid).is_err());
@@ -283,6 +324,43 @@ mod tests {
         assert_eq!(fs::read(&live).unwrap(), b"existing source");
         fs::remove_file(&live).unwrap();
         assert!(observe(root, false, invalid).is_err());
+    }
+
+    #[test]
+    fn a_staged_launcher_deletion_supersedes_a_bad_provider() {
+        let fixture = tempfile::tempdir().unwrap();
+        let root = fixture.path();
+        let git = |args: &[&str]| {
+            assert!(
+                std::process::Command::new("git")
+                    .current_dir(root)
+                    .args(args)
+                    .status()
+                    .unwrap()
+                    .success()
+            );
+        };
+        git(&["init", "-q"]);
+        let source = root.join(SOURCE);
+        fs::create_dir_all(source.parent().unwrap()).unwrap();
+        fs::write(&source, b"tracked").unwrap();
+        git(&["add", "-f", SOURCE]);
+        git(&[
+            "-c",
+            "user.name=test",
+            "-c",
+            "user.email=test@example.org",
+            "commit",
+            "--no-gpg-sign",
+            "-qm",
+            "launcher",
+        ]);
+        git(&["rm", "-q", SOURCE]);
+        assert!(
+            observe(root, false, Some(OsStr::new("/missing")), &[])
+                .unwrap()
+                .is_none()
+        );
     }
 
     #[test]

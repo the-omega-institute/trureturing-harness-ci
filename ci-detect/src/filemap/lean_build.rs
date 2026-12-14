@@ -178,6 +178,34 @@ fn reader(package: &std::os::fd::OwnedFd, expected: &str) -> Result<Vec<u8>> {
     release::verified_package_member(package, GIT_READER, Some(0o755), expected)
 }
 
+// The public build stages different revisions of these two readers than
+// the private cache and Inspector packages. Authenticate both producers.
+pub(super) fn workspace_reader(
+    host: &Path,
+    registry: &Registry,
+    rows: &[facts::WorktreeRow],
+    path: &str,
+) -> Result<Vec<u8>> {
+    if !registry.tracked_judge_program(PROFILE, rows.iter().find(|row| row.path == PROFILE)) {
+        return Err(format!(
+            "{PROFILE}: missing registered Lean build workspace"
+        ));
+    }
+    let (member, digest) = match path {
+        "tools/scripts/worktree/lean_artifact_inventory.py" => (
+            "workspace/tools/scripts/worktree/lean_artifact_inventory.py",
+            "261939b371688411002bf69bc43062750be9d22330c56431abeeee1d73ec8685",
+        ),
+        "tools/lean-inspector/build_work.py" => (
+            path,
+            "af2b12e15bf5b262e24f47c6cb7478964b9550f3c44f05c611e07245047e6886",
+        ),
+        _ => return Err(format!("{path}: unexpected workspace reader")),
+    };
+    let root = std::path::absolute(host).map_err(|e| e.to_string())?;
+    release::verified_package_member(&PACKAGE.open(&root)?, member, Some(0o644), digest)
+}
+
 fn source_files(
     package: &std::os::fd::OwnedFd,
     sources: &[(&str, u32)],
@@ -403,6 +431,47 @@ mod tests {
         fs::write(manifest, registration).unwrap();
         fs::write(fixture.path().join(sources[1].0), "changed").unwrap();
         assert!(source_files(&package, sources, &expected, label).is_err());
+    }
+
+    #[test]
+    fn staged_workspace_readers_cannot_use_the_private_revision() {
+        let fixture = tempfile::tempdir().unwrap();
+        let host = fixture.path();
+        assert!(
+            std::process::Command::new("git")
+                .args(["init", "-q"])
+                .current_dir(host)
+                .status()
+                .unwrap()
+                .success()
+        );
+        for path in [
+            "tools/scripts/worktree/lean_artifact_inventory.py",
+            "tools/lean-inspector/build_work.py",
+        ] {
+            let file = host.join(path);
+            fs::create_dir_all(file.parent().unwrap()).unwrap();
+            let inspect = |bytes: &[u8]| {
+                let mut rows = Vec::new();
+                workspace_package::supply_plain_snapshot(
+                    host,
+                    &mut rows,
+                    vec![(path.to_owned(), bytes.to_vec())],
+                )?;
+                Ok::<_, String>(rows.len())
+            };
+            assert_eq!(inspect(b"private").unwrap(), 1);
+            fs::write(&file, b"workspace").unwrap();
+            fs::set_permissions(&file, fs::Permissions::from_mode(0o644)).unwrap();
+            assert_eq!(inspect(b"workspace").unwrap(), 1);
+            assert!(
+                inspect(b"private")
+                    .unwrap_err()
+                    .contains("differs from its release")
+            );
+            fs::set_permissions(&file, fs::Permissions::from_mode(0o755)).unwrap();
+            assert!(inspect(b"workspace").is_err());
+        }
     }
 
     #[test]
