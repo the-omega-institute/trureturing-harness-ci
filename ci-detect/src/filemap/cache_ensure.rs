@@ -5,10 +5,12 @@ use std::{collections::BTreeSet, path::Path};
 const PROFILE: &str = "Meta/lean-cache-ensure/mise.toml";
 const PROGRAM: &str = "trureturing-compiled-judge-runtime";
 const TOOL: &str = "http:trureturing-compiled-judge-runtime";
+const NATIVE_ENSURE: &str = "0.1.0-beta.2.pr.448";
+const SHELL: &str = "tools/scripts/worktree/lean-cache-ensure.sh";
 const BINDING: &str = "TRURETURING_FILEMAP_CACHE_ENSURE_INPUTS_SHA256";
 const INPUTS: &[(&str, u32)] = &[
     ("tools/scripts/maintenance_log.py", 0o644),
-    ("tools/scripts/worktree/lean-cache-ensure.sh", 0o644),
+    (SHELL, 0o644),
     ("tools/scripts/worktree/lean_actions.py", 0o644),
     ("tools/scripts/worktree/lean_cache_generation.py", 0o644),
     (
@@ -57,7 +59,12 @@ const SHARD_INPUTS: &[(&str, u32)] = &[
     ("tools/scripts/worktree/lean_release_index.py", 0o644),
 ];
 
-fn package(root: &Path) -> Result<std::os::fd::OwnedFd> {
+struct Package {
+    dir: std::os::fd::OwnedFd,
+    native_ensure: bool,
+}
+
+fn package(root: &Path) -> Result<Package> {
     let host = release::open_root(root)?;
     let manifest = release::read_plain_source(&host, PROFILE)?;
     let profile: toml::Table = std::str::from_utf8(&manifest)
@@ -100,6 +107,18 @@ fn package(root: &Path) -> Result<std::os::fd::OwnedFd> {
             "sha256:03759c8bc20353d6c0ace97255884ab43780b618a6f296857cbcaa110710dbc4",
             "1c01d9ec5888940467596b8de1a214ef145675d2db325ab7e5d8a2576b4f8c45",
         ),
+        (NATIVE_ENSURE, "linux-arm64") => (
+            "sha256:8b22d6b80fb0682f008462e1273137f94b9c5c25e89d242d8193bb63156b1783",
+            "ab7a990e36d774cd1b03204c3836fc63227b5ec6ebb70ef4e01e58e8d42e2359",
+        ),
+        (NATIVE_ENSURE, "linux-x64") => (
+            "sha256:b9084b27a7537c5c81a74c849a5afe2f3e0b24f5a7d7c14571db2ecc7eb01fbf",
+            "21b7fdcff171aeea91601fdc4f944b293f11c4eedaeded6bdbc078d36105218d",
+        ),
+        (NATIVE_ENSURE, "macos-arm64") => (
+            "sha256:c6f555da6fe14c379b1fa9c7427ea81145f1ea8dd440c398c8a977333348eb5f",
+            "ad704ee8a3b374c43bb204e5b1eb11125fa22fc7db46f06374f0a8ddffdf4486",
+        ),
         _ => {
             return Err(format!(
                 "{PROFILE}: expected an issued cache-ensure runtime for {platform}"
@@ -118,7 +137,18 @@ fn package(root: &Path) -> Result<std::os::fd::OwnedFd> {
     let selected = lean_report::scoped_executable(root, PROFILE, TOOL, PROGRAM)?;
     let dir = release::open_root(selected.parent().unwrap())?;
     release::verified_package_member(&dir, PROGRAM, Some(0o755), executable)?;
-    Ok(dir)
+    Ok(Package {
+        dir,
+        native_ensure: version == NATIVE_ENSURE,
+    })
+}
+
+fn native_inputs() -> Vec<(&'static str, u32)> {
+    INPUTS
+        .iter()
+        .copied()
+        .filter(|&(path, _)| path != SHELL)
+        .collect()
 }
 
 pub(super) fn supply(
@@ -164,12 +194,23 @@ pub(super) fn supply(
             .to_str()
             .filter(|s| crate::policy::tools_release_digest(s.as_bytes()))
             .ok_or_else(|| format!("{variable}: expected a SHA-256 digest"))?;
-        let dir = match &selected_package {
+        let selected = match &selected_package {
             Some(dir) => dir,
             None => selected_package.insert(package(&root)?),
         };
-        let sources =
-            release::registered_source_files(dir, sources, expected, "cache-ensure workspace")?;
+        let native;
+        let sources = if variable == BINDING && selected.native_ensure {
+            native = native_inputs();
+            native.as_slice()
+        } else {
+            sources
+        };
+        let sources = release::registered_source_files(
+            &selected.dir,
+            sources,
+            expected,
+            "cache-ensure workspace",
+        )?;
         files.extend(
             sources
                 .into_iter()
@@ -192,6 +233,12 @@ mod tests {
     #[test]
     fn cache_ensure_requires_all_sixteen_staged_inputs() {
         check_group(INPUTS, 16);
+    }
+    #[test]
+    fn native_cache_ensure_requires_every_input_except_the_retired_launcher() {
+        let sources = native_inputs();
+        assert!(sources.iter().all(|&(path, _)| path != SHELL));
+        check_group(&sources, 15);
     }
     #[test]
     fn cache_archive_reader_requires_its_launcher_and_five_python_sources() {
