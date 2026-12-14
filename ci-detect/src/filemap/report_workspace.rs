@@ -294,6 +294,26 @@ const PREPARE_PACKAGE: workspace_package::Package = workspace_package::Package {
                 ),
             ],
         },
+        workspace_package::Release {
+            version: "0.1.0-alpha.9.pr.337",
+            assets: &[
+                (
+                    "linux-arm64",
+                    "sha256:dc7a58db961472521084137f196cff2c89dbc04f231627e8229527bfc6623552",
+                    "e8368f359dbdc4197535ccabecba4ebe84e2ee6529dc02606254a8d5ee6e0642",
+                ),
+                (
+                    "linux-x64",
+                    "sha256:ebd6c42f3c9e3265d09bd352a0a0fcc2c8899349ddab65cdd7e451ffdc40784d",
+                    "8e57f5ebafed0a402e58f9222ef7c310266934f894d4c4ac5926fff3e75da042",
+                ),
+                (
+                    "macos-arm64",
+                    "sha256:8aff54636b3b235a152e014ed114756e18ac835f648c5a78e9cc68304371d1d7",
+                    "03de8f138410c71078242c0e81c1cc5582fa7f2f694584be1134cad6254205aa",
+                ),
+            ],
+        },
     ],
 };
 
@@ -500,7 +520,9 @@ mod tests {
             "0.1.0-alpha.5.pr.186",
             "0.1.0-alpha.6.pr.298",
             "0.1.0-alpha.7.pr.301",
+            "0.1.0-alpha.9.pr.337",
         ];
+        assert_eq!(versions.len(), PREPARE_PACKAGE.releases.len());
         for version in versions {
             let release = PREPARE_PACKAGE
                 .releases
@@ -515,6 +537,15 @@ mod tests {
                         .unwrap(),
                     executable
                 );
+                for &(other, _, _) in release.assets {
+                    if other != platform {
+                        assert!(
+                            PREPARE_PACKAGE
+                                .native_digest(version, other, checksum)
+                                .is_err()
+                        );
+                    }
+                }
                 for other in versions.into_iter().filter(|other| *other != version) {
                     assert!(
                         PREPARE_PACKAGE
