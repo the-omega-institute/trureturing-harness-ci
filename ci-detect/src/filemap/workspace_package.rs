@@ -1,4 +1,4 @@
-use super::{Result, compiled_judge, lean_report, release};
+use super::{Result, compiled_judge, facts, lean_report, release};
 use std::{os::fd::OwnedFd, path::Path};
 
 pub(super) struct Package {
@@ -65,6 +65,36 @@ impl Package {
         release::verified_package_member(&package, PROGRAM, Some(0o755), native)?;
         Ok(package)
     }
+}
+
+// A workspace stages an ignored copy in tools/. Only an exact copy of a
+// verified package member can stand in for an absent path on a later run.
+pub(super) fn supply_snapshot(
+    host: &Path,
+    rows: &mut Vec<facts::WorktreeRow>,
+    files: impl IntoIterator<Item = (String, facts::Mode, Vec<u8>)>,
+) -> Result<()> {
+    let root = release::open_root(host)?;
+    facts::supply_files(host, rows, files, |name, mode, bytes, claimed| {
+        let claimed = facts::claimed_path(name, claimed);
+        let permissions = match mode {
+            facts::Mode::Plain => 0o644,
+            facts::Mode::Executable => 0o755,
+            facts::Mode::Symlink => return Err(format!("{name}: unexpected link in workspace")),
+        };
+        let installed = if claimed {
+            None
+        } else {
+            release::read_package_file(&root, name, Some(permissions))?
+        };
+        let usable = crate::policy::filemap_workspace_input(claimed, installed.as_deref(), bytes);
+        if !claimed && !usable {
+            return Err(format!(
+                "{name}: staged workspace input differs from its release"
+            ));
+        }
+        Ok(!usable)
+    })
 }
 
 pub(super) fn require_registered_sources(

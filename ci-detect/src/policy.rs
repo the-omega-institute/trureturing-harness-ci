@@ -391,6 +391,21 @@ pub fn filemap_package_source_selected(aggregate: bool, live: bool) -> (selected
     !aggregate && !live
 }
 
+/// The reader checks regular-file type and mode before supplying bytes or digest text.
+pub fn filemap_workspace_input(
+    claimed: bool, installed: Option<&[u8]>, issued: &[u8],
+) -> (usable: bool)
+    ensures usable == (!claimed && match installed {
+        Some(value) => value@ == issued@,
+        None => true,
+    }),
+{
+    !claimed && match installed {
+        Some(value) => same_bytes(value, issued),
+        None => true,
+    }
+}
+
 pub fn filemap_scoped_lean_verifier(
     verified_program: bool, inspector: bool, content_data: bool, committed: bool, lean_consumer: bool,
     pattern: &str, verifier: &str,

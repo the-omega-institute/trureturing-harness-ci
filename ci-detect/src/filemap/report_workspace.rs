@@ -194,7 +194,7 @@ pub(super) fn supply(
             };
             if scope.includes(path)
                 && registry.registered_judge_program_pattern(path, registration)
-                && !facts::host_owns(root, path, &claimed)?
+                && !facts::claimed_path(path, &claimed)
             {
                 needed.insert(path);
             }
@@ -222,7 +222,7 @@ pub(super) fn supply(
                 .filter(|(path, _, _)| needed.contains(path.as_str())),
         );
     }
-    facts::supply_published_with_modes(root, rows, files)
+    workspace_package::supply_snapshot(root, rows, files)
 }
 
 const PREPARE_PROFILE: &str = "Meta/report-prepare-workspace/mise.toml";

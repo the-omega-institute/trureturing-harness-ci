@@ -1,4 +1,7 @@
-use super::{Registry, Result, facts, release, scope::Scope, workspace_package};
+use super::{
+    Registry, Result, facts, release, scope::Scope, workspace_package,
+    workspace_package::supply_snapshot,
+};
 use std::collections::BTreeSet;
 use std::path::Path;
 
@@ -195,34 +198,6 @@ fn registration(path: &str) -> &str {
     } else {
         path
     }
-}
-
-// A public build stages an ignored copy in tools/. Only an exact copy of a
-// verified package member can stand in for an absent path on a later run.
-fn supply_snapshot(
-    host: &Path,
-    rows: &mut Vec<facts::WorktreeRow>,
-    files: impl IntoIterator<Item = (String, facts::Mode, Vec<u8>)>,
-) -> Result<()> {
-    let root = release::open_root(host)?;
-    facts::supply_files(host, rows, files, |name, mode, bytes, claimed| {
-        if facts::claimed_path(name, claimed) {
-            return Ok(true);
-        }
-        let permissions = match mode {
-            facts::Mode::Plain => 0o644,
-            facts::Mode::Executable => 0o755,
-            facts::Mode::Symlink => return Err(format!("{name}: unexpected link in Lean build")),
-        };
-        if let Some(installed) = release::read_package_file(&root, name, Some(permissions))?
-            && installed != bytes
-        {
-            return Err(format!(
-                "{name}: staged Lean build input differs from its release"
-            ));
-        }
-        Ok(false)
-    })
 }
 
 /// Resolve the modules used by the dependency reader and the report inspector
