@@ -617,6 +617,16 @@ def verify_playbook_script(driver, prepared, historical_host, work, cases):
 
     compare("archive", [logical], installed, owner + "-history", historical_host)
     compare("installed", [logical], installed, owner)
+    # A retained aggregate lock and Makefile do not imply the deposit script still ships.
+    for name in ("Meta/tools-release.json", "tools/Makefile"):
+        path = checkout / name
+        path.parent.mkdir(parents=True, exist_ok=True)
+        shutil.copyfile(historical_host / name, path)
+    try:
+        compare("retired-script", [logical], installed, owner)
+    finally:
+        (checkout / "Meta/tools-release.json").unlink()
+        (checkout / "tools/Makefile").unlink()
     compare("prepared", ["--built-assembly", prepared / assembly], prepared, owner)
     compare("filtered", [logical, "--filter", "FullyQualifiedName~ExplicitCliEntryRejectsMissingApphostBeforeWorkflow"],
             installed, "playbook-filtered")

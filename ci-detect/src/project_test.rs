@@ -498,7 +498,11 @@ pub fn run(options: &[OsString]) -> Result<i32> {
     }
     if filename == crate::policy::PLAYBOOK_SCRIPT_DLL {
         command.env("TRURETURING_PLAYBOOK_TEST_CHECKOUT", &consumer);
-        if has_installed_tools(&consumer) {
+        if has_installed_tools(&consumer)
+            && consumer
+                .join("tools/scripts/workflow/playbook-workflows.sh")
+                .is_file()
+        {
             command.env_remove("TRURETURING_PLAYBOOK_TEST_DEPOSIT");
         } else {
             let deposit = install.join("project-tests/playbook/trureturing-lean-deposit");
