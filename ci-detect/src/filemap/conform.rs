@@ -6,7 +6,7 @@ use super::{
     scope::Scope,
     source,
 };
-use crate::policy;
+use crate::policy::{self, Registration};
 use std::collections::{HashMap, HashSet};
 
 const RUN_LOCAL_TRACKED: &str = "run-local artifact must be removed from the Git index; the FILEMAP declaration must not be changed to make this finding go away";
@@ -37,18 +37,23 @@ pub(super) fn is_policy_path(path: &str) -> bool {
     path == ROOT || path.strip_prefix("Meta/").is_some_and(source::fragment)
 }
 
-pub(super) fn experimental(path: &str) -> bool {
-    if path.starts_with("experiments/") || path.starts_with("Evidence/D5/experiments/") {
-        return true;
-    }
-    let Some(relative) = path.strip_prefix(REPORTS) else {
-        return false;
+pub(super) fn registration(path: &str, count: usize) -> Registration {
+    let report = path.strip_prefix(REPORTS);
+    let text = report.is_some_and(|relative| relative.ends_with(".txt"));
+    let notice = text && {
+        let leaf = path.rsplit('/').next().unwrap().to_ascii_uppercase();
+        leaf.contains("LICENSE") || leaf.contains("NOTICE")
     };
-    if relative == "README.md" || relative.starts_with("licenses/") && relative.ends_with(".md") {
-        return false;
-    }
-    let leaf = path.rsplit('/').next().unwrap().to_ascii_uppercase();
-    !relative.ends_with(".txt") || !(leaf.contains("LICENSE") || leaf.contains("NOTICE"))
+    policy::filemap_registration(
+        path.starts_with("experiments/") || path.starts_with("Evidence/D5/experiments/"),
+        report.is_some(),
+        report == Some("README.md"),
+        report
+            .is_some_and(|relative| relative.starts_with("licenses/") && relative.ends_with(".md")),
+        text,
+        notice,
+        count,
+    )
 }
 
 impl Registry {
@@ -303,26 +308,25 @@ impl<'a> Candidate<'a> {
     fn coverage(&self, findings: &mut Vec<Finding>) {
         for row in self.selected() {
             let path = row.path.as_str();
-            if experimental(path) {
-                add(findings, "FILEMAP-EXPERIMENT-EXTERNAL", path, EXPERIMENTAL);
-                continue;
-            }
             let matches = self.matches(path);
-            match matches {
-                [] if path.starts_with(REPORTS) => add(
+            match registration(path, matches.len()) {
+                Registration::External => {
+                    add(findings, "FILEMAP-EXPERIMENT-EXTERNAL", path, EXPERIMENTAL)
+                }
+                Registration::MissingReport => add(
                     findings,
                     "FILEMAP-REPORT-UNREGISTERED",
                     path,
                     "docs/reports files require a matching FILEMAP entry before use",
                 ),
-                [] => add(
+                Registration::Missing => add(
                     findings,
                     "FILEMAP-UNCLASSIFIED",
                     path,
                     "tracked repository file matches no FILEMAP pattern",
                 ),
-                [_] => {}
-                _ => add(
+                Registration::Unique => {}
+                Registration::Ambiguous => add(
                     findings,
                     "FILEMAP-AMBIGUOUS",
                     path,
