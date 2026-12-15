@@ -7,6 +7,19 @@ use vstd::prelude::*;
 use vstd::string::StringSliceAdditionalSpecFns;
 
 verus! {
+pub fn installed_report_inspector(
+    fixed: bool,
+    selectable: bool,
+    driver_configured: bool,
+) -> (installed: bool)
+    ensures
+        fixed ==> installed,
+        !fixed && driver_configured ==> !installed,
+        !fixed && !driver_configured ==> installed == selectable,
+{
+    fixed || (selectable && !driver_configured)
+}
+
 pub enum CheckOutcome { Success, Timeout, Cancelled, Failure }
 
 pub fn check_outcome(code: u8) -> (outcome: CheckOutcome)
