@@ -98,13 +98,13 @@ jobs:
           GH_TOKEN: ${{ github.token }}
           PLATFORM: ${{ matrix.platform }}
         run: |
-          gh release download scribe-lean-inputs-v0.1.0-alpha.43.pr.184 -R the-omega-institute/trureturing-harness-scribe \
+          gh release download scribe-lean-inputs-v0.1.0-alpha.44.pr.188 -R the-omega-institute/trureturing-harness-scribe \
             --pattern trureturing-scribe.tar.gz --dir "$RUNNER_TEMP"
           python3 -I -B - "$RUNNER_TEMP" "$PLATFORM" <<'PYTHON'
           import hashlib, pathlib, sys, tarfile
           tmp, platform = pathlib.Path(sys.argv[1]), sys.argv[2]
           archive = tmp / "trureturing-scribe.tar.gz"
-          assert hashlib.sha256(archive.read_bytes()).hexdigest() == "fc21cbfa96c0a15f7191c84abaa5de50044c04e59431f54e411bbe183ac04874"
+          assert hashlib.sha256(archive.read_bytes()).hexdigest() == "2182a3b81a368d6a23570209d9ced75bcf12b901562a3b175ee0c3f94c271876"
           with tarfile.open(archive) as package:
               member = package.getmember("trureturing-scribe/libexec/tools-release-members-" + platform)
               assert member.isfile() and member.mode & 0o111
@@ -213,6 +213,18 @@ jobs:
           "$RUNNER_TEMP/installed/managed/tools-release-members" 37bd860f7e6f87f5127aec03da5e2f89702f8d0ac70c5264d414feb76f317696 empty > "$RUNNER_TEMP/members-after-cache-publication"
           test "$(wc -l < "$RUNNER_TEMP/members-after-cache-publication" | tr -d ' ')" = 1166
           python3 -c 'import hashlib,sys; assert hashlib.sha256(open(sys.argv[1],"rb").read()).hexdigest() == sys.argv[2]' "$RUNNER_TEMP/members-after-cache-publication" 238632f63217604b093889ee476a37559e9987c8266505ecb4d4e110b60517eb
+          "$RUNNER_TEMP/installed/managed/tools-release-members" 181272866e1940693d80a3c940a0eb0514f4c28c0d2d849b4d3b259ab1a5c6a2 empty > "$RUNNER_TEMP/members-tools-481"
+          test "$(wc -l < "$RUNNER_TEMP/members-tools-481" | tr -d ' ')" = 1164
+          python3 -c 'import hashlib,sys; assert hashlib.sha256(open(sys.argv[1],"rb").read()).hexdigest() == sys.argv[2]' "$RUNNER_TEMP/members-tools-481" d6d7bfd24bf72e549f1d15f62e265910281f778249608af4f55873f21348f116
+          "$RUNNER_TEMP/installed/managed/tools-release-members" 1c9f1f3c57b648e3cdca00b0be6e37286357880c56ddb3ac8cdbb26cfeabe7f9 empty > "$RUNNER_TEMP/members-tools-219"
+          test "$(wc -l < "$RUNNER_TEMP/members-tools-219" | tr -d ' ')" = 1149
+          python3 -c 'import hashlib,sys; assert hashlib.sha256(open(sys.argv[1],"rb").read()).hexdigest() == sys.argv[2]' "$RUNNER_TEMP/members-tools-219" d1cc5698606181b32514a5827e905feb488940c43ba5b3105d2f8bb3318bd006
+          "$RUNNER_TEMP/installed/managed/tools-release-members" 656ab4b8e124554e2d83f8266db4675f905a06a2e656b6935caf4e66a5975173 empty > "$RUNNER_TEMP/members-tools-483"
+          test "$(wc -l < "$RUNNER_TEMP/members-tools-483" | tr -d ' ')" = 1135
+          python3 -c 'import hashlib,sys; assert hashlib.sha256(open(sys.argv[1],"rb").read()).hexdigest() == sys.argv[2]' "$RUNNER_TEMP/members-tools-483" 01571005bad7a5f588f4c0e5e5b4cc02cb296905581f10972342b4fddf7e4416
+          "$RUNNER_TEMP/installed/managed/tools-release-members" ec44a94eb176d886d825baed1a033d0d262f7bda44d6c7d1651e6a3755e0d590 empty > "$RUNNER_TEMP/members-tools-299"
+          test "$(wc -l < "$RUNNER_TEMP/members-tools-299" | tr -d ' ')" = 1134
+          python3 -c 'import hashlib,sys; assert hashlib.sha256(open(sys.argv[1],"rb").read()).hexdigest() == sys.argv[2]' "$RUNNER_TEMP/members-tools-299" 35908e164c861857817620cd7f4565bf318e0600be56fed30baab61d02bc6bbc
           "$RUNNER_TEMP/installed/managed/tools-release-members" dda12fabcfe9bc904e47489f87f98cc5d9f4c30ac4a7fe6473b1991ed7fdb2df empty > "$RUNNER_TEMP/members-after-agent-retirement"
           test "$(wc -l < "$RUNNER_TEMP/members-after-agent-retirement" | tr -d ' ')" = 1166
           python3 -c 'import hashlib,sys; assert hashlib.sha256(open(sys.argv[1],"rb").read()).hexdigest() == sys.argv[2]' "$RUNNER_TEMP/members-after-agent-retirement" 238632f63217604b093889ee476a37559e9987c8266505ecb4d4e110b60517eb
