@@ -32,8 +32,36 @@ struct Selection {
 
 #[derive(Deserialize)]
 struct HistoricalPin {
-    source_sha: String,
+    version: String,
+    #[serde(default, deserialize_with = "present_source")]
+    source_sha: Option<String>,
     sha256: String,
+}
+
+fn present_source<'de, D: serde::Deserializer<'de>>(
+    input: D,
+) -> std::result::Result<Option<String>, D::Error> {
+    String::deserialize(input).map(Some)
+}
+
+impl HistoricalPin {
+    fn source(&self) -> Result<&str> {
+        // Preview tags carry only a prefix. Development tags carry the full commit.
+        let Some((version, source)) = self.version.split_once("-dev.g") else {
+            return self
+                .source_sha
+                .as_deref()
+                .filter(|s| hexadecimal(s, 40))
+                .ok_or_else(|| "missing or invalid historical tools source".into());
+        };
+        if self.source_sha.is_some()
+            || !hexadecimal(source, 40)
+            || !regex::Regex::new(r"\Av[0-9]+\.[0-9]+\.[0-9]+\z")?.is_match(version)
+        {
+            return Err("invalid development tools tag".into());
+        }
+        Ok(source)
+    }
 }
 
 fn has_matching_installation(host: &Path, source: &str) -> Result<bool> {
@@ -42,11 +70,11 @@ fn has_matching_installation(host: &Path, source: &str) -> Result<bool> {
         return Ok(false);
     }
     let pin: HistoricalPin = serde_json::from_slice(&fs::read(path)?)?;
-    if pin.source_sha != source {
-        return Ok(false);
-    }
     if !hexadecimal(&pin.sha256, 64) {
         return Err("invalid historical archive digest".into());
+    }
+    if !crate::policy::selftest_bytes_equal(pin.source()?.as_bytes(), source.as_bytes()) {
+        return Ok(false);
     }
     let cache = host
         .join("build/tools-releases")
@@ -71,6 +99,41 @@ fn has_matching_installation(host: &Path, source: &str) -> Result<bool> {
         return Err("historical tools archive digest mismatch".into());
     }
     Ok(true)
+}
+
+#[test]
+fn development_pin_requires_a_full_tag_and_authenticates_matching_archive() {
+    let host = tempfile::tempdir().unwrap();
+    let root = host.path();
+    fs::create_dir(root.join("tools")).unwrap();
+    fs::create_dir(root.join("Meta")).unwrap();
+    fs::create_dir_all(root.join("build/tools-releases")).unwrap();
+    let source = "865a9dbfa61b368ce78cde0dca1eda9e8f088400";
+    let version = format!("v0.1.1-dev.g{source}");
+    let hash = digest(b"archive");
+    let pin = root.join("Meta/tools-release.json");
+    let write = |value: serde_json::Value| fs::write(&pin, value.to_string()).unwrap();
+    let row = serde_json::json!({"version": version, "sha256":hash});
+    write(row.clone());
+    assert!(!has_matching_installation(root, &"1".repeat(40)).unwrap());
+    let archive = root.join(format!("build/tools-releases/{hash}.tar.gz"));
+    fs::write(&archive, b"wrong").unwrap();
+    assert!(has_matching_installation(root, source).is_err());
+    fs::write(&archive, b"archive").unwrap();
+    assert!(has_matching_installation(root, source).unwrap());
+    for invalid in [
+        "v0.1.1-dev.g865a9dbfa61b",
+        "v0.1.1-pr.299.487.gd4e6415ca18a",
+        "v0.1.1",
+        &format!("bad-dev.g{source}"),
+    ] {
+        write(serde_json::json!({"version": invalid, "sha256":hash}));
+        assert!(has_matching_installation(root, source).is_err());
+    }
+    for value in [serde_json::json!(source), serde_json::json!(null)] {
+        write(serde_json::json!({"version":version, "source_sha":value, "sha256":hash}));
+        assert!(has_matching_installation(root, source).is_err());
+    }
 }
 
 #[derive(Deserialize, Serialize)]
