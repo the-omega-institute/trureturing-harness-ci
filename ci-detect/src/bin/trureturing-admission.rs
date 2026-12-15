@@ -68,6 +68,13 @@ fn installed_report_workspace(path: &Path) -> bool {
 
 fn main() {
     let arguments: Vec<_> = env::args_os().skip(1).collect();
+    if arguments.len() == 1 && arguments[0] == "report-agreement" {
+        if let Err(error) = report_agreement() {
+            eprintln!("{error}");
+            std::process::exit(1);
+        }
+        return;
+    }
     if arguments.len() == 1 && arguments[0] == "report-dependency-sources" {
         if let Err(error) = report_dependency_sources() {
             eprintln!("{error}");
@@ -129,12 +136,19 @@ fn main() {
     let error = command
         .env("TRURETURING_NATIVE_FIRST_FREEZE", "1")
         .env("TRURETURING_NATIVE_ENGINEERING", "1")
+        .env("TRURETURING_NATIVE_REPORT_AGREEMENT", "1")
         .env("TRURETURING_NATIVE_TOWER", "1")
         .arg(managed)
         .args(arguments)
         .exec();
     eprintln!("INFRASTRUCTURE_FAILURE cannot start current admission: {error}");
     std::process::exit(2);
+}
+
+fn report_agreement() -> trureturing_ci_detect::Result<()> {
+    let request: trureturing_ci_detect::report_agreement::Request =
+        serde_json::from_reader(io::stdin().lock())?;
+    request.check()
 }
 
 fn report_dependency_sources() -> trureturing_ci_detect::Result<()> {
