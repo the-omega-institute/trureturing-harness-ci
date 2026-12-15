@@ -17,7 +17,6 @@ tools/scripts/agent/xi_quantization.py
 tools/scripts/lean-report-pair.sh
 tools/scripts/report/lean-report-input.sh
 tools/scripts/report/lean-report-selection.py
-tools/scripts/workflow/playbook-workflows.sh
 tools/scripts/workflow/scribe-content-checks.sh
 tools/scripts/workflow/scribe-scope-paths.sh
 tools/scripts/worktree/cache_material.py

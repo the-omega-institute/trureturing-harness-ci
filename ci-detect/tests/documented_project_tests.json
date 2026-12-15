@@ -394,12 +394,16 @@
     },
     "workflow-script-project": {
       "original_run": "https://github.com/the-omega-institute/trureturing/actions/runs/48644746687",
-      "sha256": "5a05deab48abb662f2cba74fa4860ab9d6c168f5543dc655bd2ad9cde023d79d",
+      "original_sha256": "5a05deab48abb662f2cba74fa4860ab9d6c168f5543dc655bd2ad9cde023d79d",
+      "retired": "151d426a-44e8-6563-4a60-d7d500f8cdb9",
+      "sha256": "fedb354b6f5acbfa4bacdd7c360cdfa8d244205f1b99289ec3b2f90022a2272e",
       "selected": "87ce106b-45fb-e1ff-c8ab-de82b53a6129"
     },
     "script-tests-project": {
       "original_run": "https://github.com/the-omega-institute/trureturing/actions/runs/48672897966",
-      "sha256": "469d23ee51ab845bb447ea98ef990c2dbbc32bc81fd983ceee1808f8d45e5122",
+      "original_sha256": "469d23ee51ab845bb447ea98ef990c2dbbc32bc81fd983ceee1808f8d45e5122",
+      "repaired": ["710298fe-3aae-88bf-b62a-16ebfb4806a5", "75ff761c-11a7-e2ce-ae09-f5abbe4addb8"],
+      "sha256": "107d36407b5ec1a68b992dbe1cd7a48d273f74f3f02927d517dbc4e58bff495a",
       "selected": "0c2c7710-c605-7c9b-dc0d-6ea26f5212df"
     }
   }

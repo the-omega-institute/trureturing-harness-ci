@@ -610,13 +610,22 @@ def verify_playbook_script(driver, prepared, historical_host, work, cases):
         result, rows = run(label, args, binaries, consumer)
         expected = cases[key]
         digest = hashlib.sha256(json.dumps(rows, separators=(",", ":")).encode()).hexdigest()
-        # Make reports 2 when its historical vstest subprocess reports a failed test.
-        status = 1 if key == owner + "-history" and expected["exit"] == 2 else expected["exit"]
-        assert (result.returncode, len(rows), digest) == (status, expected["rows"], expected["rows_sha256"]), (label, result.stderr, rows)
+        assert (result.returncode, len(rows), digest) == (expected["exit"], expected["rows"], expected["rows_sha256"]), (label, result.stderr, rows)
         assert evidence_lines(result) == expected["evidence"], (label, evidence_lines(result))
 
-    compare("archive", [logical], installed, owner + "-history", historical_host)
+    # The repaired fixture supplies the missing Make inputs even on an archived checkout.
+    compare("archive", [logical], installed, owner, historical_host)
     compare("installed", [logical], installed, owner)
+    # A retained aggregate lock and Makefile do not imply the deposit script still ships.
+    for name in ("Meta/tools-release.json", "tools/Makefile"):
+        path = checkout / name
+        path.parent.mkdir(parents=True, exist_ok=True)
+        shutil.copyfile(historical_host / name, path)
+    try:
+        compare("retired-script", [logical], installed, owner)
+    finally:
+        (checkout / "Meta/tools-release.json").unlink()
+        (checkout / "tools/Makefile").unlink()
     compare("prepared", ["--built-assembly", prepared / assembly], prepared, owner)
     compare("filtered", [logical, "--filter", "FullyQualifiedName~ExplicitCliEntryRejectsMissingApphostBeforeWorkflow"],
             installed, "playbook-filtered")
@@ -631,7 +640,7 @@ def verify_playbook_script(driver, prepared, historical_host, work, cases):
     finally:
         deposit.write_bytes(original)
     compare("restored", [logical], installed, owner)
-    print("Installed PlaybookScript reproduced the historical cases and passed 32 with the issued deposit command", flush=True)
+    print("Installed PlaybookScript passed 32 on the archived checkout and with the issued deposit command", flush=True)
 
 
 def verify_declared_template(driver, prepared, historical_host, work, cases):
@@ -1005,6 +1014,10 @@ def verify_script_project(driver, prepared, historical_host, work, reference, ow
     logical = [project(owner)]
     status, full = run("installed", logical, installed)
     assert status == 1, full
+    if "retired" in reference:
+        assert reference["retired"] not in {row[0] for row in full}
+    for case in reference.get("repaired", []):
+        assert [row[2] for row in full if row[0] == case] == ["Passed"]
     if "rows" in reference:
         expected = {row[0]: row[1:] for row in reference["rows"]}
         actual = {row[0]: row[1:] for row in full}
