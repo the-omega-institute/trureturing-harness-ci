@@ -73,7 +73,7 @@ jobs:
         run: |
           cargo fmt --check
           cargo test --locked --lib --bin trureturing-admission
-          cargo build --locked --release --bin trureturing-admission
+          cargo build --locked --release --bin trureturing-admission --bin trureturing-selftest
       - name: Publish the managed rules and renderer dependencies
         working-directory: pinned-tools-source
         env:
@@ -231,6 +231,19 @@ jobs:
             --pattern trureturing-tools.tar.gz --dir "$RUNNER_TEMP/tools-162"
           python3 -I -B ci-detect/tests/protected_delta_archive.py "$RUNNER_TEMP/installed/trureturing-admission" \
             "$RUNNER_TEMP/tools-162/trureturing-tools.tar.gz" 95440bcf8ca4ee5fb9fb17035ccd89cd8b065a20f256b17f10474f884032c822
+      - name: Package the independent native selftest
+        env:
+          PLATFORM: ${{ matrix.platform }}
+        run: |
+          binary="$RUNNER_TEMP/admission-target/release/trureturing-selftest"
+          archive="$RUNNER_TEMP/selftest/trureturing-admission-$PLATFORM.tar.gz"
+          mkdir "$RUNNER_TEMP/selftest" "$RUNNER_TEMP/native"
+          python3 -I -B ci-detect/package_selftest.py "$binary" "$RUNNER_TEMP/installed" "$archive"
+          python3 -I -B ci-detect/package_selftest.py "$binary" "$RUNNER_TEMP/installed" "$RUNNER_TEMP/native-repeat.tar.gz"
+          cmp "$archive" "$RUNNER_TEMP/native-repeat.tar.gz"
+          tar -xzf "$archive" -C "$RUNNER_TEMP/native"
+          diff -r "$RUNNER_TEMP/installed/selftest-sources" "$RUNNER_TEMP/native/selftest-sources"
+          test ! -e "$RUNNER_TEMP/native/managed"
       - name: Compare installed selftest on the historical hosts with Tools 226 and 229
         env:
           GH_TOKEN: ${{ github.token }}
@@ -245,12 +258,12 @@ jobs:
             archive_dir="$RUNNER_TEMP/archive-$revision"
             gh release download "$(jq -r .version "$host/Meta/tools-release.json")" -R the-omega-institute/trureturing-tools \
               --pattern trureturing-tools.tar.gz --dir "$archive_dir"
-            python3 -I -B ci-detect/tests/installed_selftest.py "$RUNNER_TEMP/installed/trureturing-admission" \
+            python3 -I -B ci-detect/tests/installed_selftest.py "$RUNNER_TEMP/native/trureturing-admission" \
               "$RUNNER_TEMP/admission-managed/StrataLint.dll" "$host" "$archive_dir/trureturing-tools.tar.gz"
           done
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9
         with:
           name: trureturing-admission-${{ matrix.platform }}
-          path: ${{ runner.temp }}/trureturing-admission-${{ matrix.platform }}.tar.gz
+          path: ${{ runner.temp }}/selftest/trureturing-admission-${{ matrix.platform }}.tar.gz
           if-no-files-found: error
           retention-days: 5

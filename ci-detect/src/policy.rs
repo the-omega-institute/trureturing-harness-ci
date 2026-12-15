@@ -6,6 +6,74 @@ use vstd::prelude::*;
 
 verus! {
 
+pub fn filemap_actor_name(bytes: &[u8]) -> (valid: bool)
+    ensures valid == (bytes@.len() > 0 && forall|i: int| 0 <= i < bytes@.len() ==>
+        (65 <= #[trigger] bytes@[i] <= 90 || 97 <= bytes@[i] <= 122 ||
+         (i > 0 && (48 <= bytes@[i] <= 57 || bytes@[i] == 45 || bytes@[i] == 46)))),
+{
+    if bytes.is_empty() { return false; }
+    let mut i = 0;
+    while i < bytes.len()
+        invariant i <= bytes.len(), forall|j: int| 0 <= j < i ==>
+            (65 <= #[trigger] bytes@[j] <= 90 || 97 <= bytes@[j] <= 122 ||
+             (j > 0 && (48 <= bytes@[j] <= 57 || bytes@[j] == 45 || bytes@[j] == 46))),
+        decreases bytes.len() - i,
+    {
+        let byte = bytes[i];
+        let letter = (65 <= byte && byte <= 90) || (97 <= byte && byte <= 122);
+        let suffix = (48 <= byte && byte <= 57) || byte == 45 || byte == 46;
+        if !letter && !(i > 0 && suffix) { return false; }
+        i += 1;
+    }
+    true
+}
+
+pub fn canonical_manifest_lines(bytes: &[u8]) -> (valid: bool)
+    ensures valid == (bytes@.len() > 0 && bytes@[bytes@.len() - 1] == 10
+        && forall|i: int| 0 <= i < bytes@.len() ==> bytes@[i] != 13),
+{
+    if bytes.is_empty() || bytes[bytes.len() - 1] != 10 { return false; }
+    let mut i = 0;
+    while i < bytes.len()
+        invariant i <= bytes.len(), forall|j: int| 0 <= j < i ==> bytes@[j] != 13,
+        decreases bytes.len() - i,
+    {
+        if bytes[i] == 13 { return false; }
+        i += 1;
+    }
+    true
+}
+
+pub fn gid_formal_address(stratum: bool, special: bool, module: bool, buckets: &[bool], repeats: &[bool]) -> (valid: bool)
+    ensures valid == (module && ((special && buckets@.len() == 0 && repeats@.len() == 0)
+        || (stratum && buckets@.len() > 0 && repeats@.len() + 1 == buckets@.len()
+            && (forall|i: int| 0 <= i < buckets@.len() ==> #[trigger] buckets@[i])
+            && (forall|i: int| 0 <= i < repeats@.len() ==> !#[trigger] repeats@[i])))),
+{
+    if !module { return false; }
+    if buckets.len() == 0 { return special && repeats.len() == 0; }
+    if !stratum || repeats.len() != buckets.len() - 1 { return false; }
+    let mut i = 0;
+    while i < buckets.len()
+        invariant i <= buckets.len(),
+            forall|j: int| 0 <= j < i ==> #[trigger] buckets@[j],
+        decreases buckets.len() - i,
+    {
+        if !buckets[i] { return false; }
+        i += 1;
+    }
+    let mut j = 0;
+    while j < repeats.len()
+        invariant j <= repeats.len(),
+            forall|k: int| 0 <= k < j ==> !#[trigger] repeats@[k],
+        decreases repeats.len() - j,
+    {
+        if repeats[j] { return false; }
+        j += 1;
+    }
+    true
+}
+
 pub fn route_camel(segment: &[u8]) -> (valid: bool)
     ensures valid == (segment@.len() > 0 && 65 <= segment@[0] <= 90
         && forall|i: int| 0 <= i < segment@.len() ==> (65 <= #[trigger] segment@[i] <= 90
