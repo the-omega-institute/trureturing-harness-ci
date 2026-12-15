@@ -32,8 +32,36 @@ struct Selection {
 
 #[derive(Deserialize)]
 struct HistoricalPin {
-    source_sha: String,
+    version: String,
+    #[serde(default, deserialize_with = "present_source")]
+    source_sha: Option<String>,
     sha256: String,
+}
+
+fn present_source<'de, D: serde::Deserializer<'de>>(
+    input: D,
+) -> std::result::Result<Option<String>, D::Error> {
+    String::deserialize(input).map(Some)
+}
+
+impl HistoricalPin {
+    fn source(&self) -> Result<&str> {
+        // Preview tags carry only a prefix. Development tags carry the full commit.
+        let Some((version, source)) = self.version.split_once("-dev.g") else {
+            return self
+                .source_sha
+                .as_deref()
+                .filter(|s| hexadecimal(s, 40))
+                .ok_or_else(|| "missing or invalid historical tools source".into());
+        };
+        if self.source_sha.is_some()
+            || !hexadecimal(source, 40)
+            || !regex::Regex::new(r"\Av[0-9]+\.[0-9]+\.[0-9]+\z")?.is_match(version)
+        {
+            return Err("invalid development tools tag".into());
+        }
+        Ok(source)
+    }
 }
 
 fn has_matching_installation(host: &Path, source: &str) -> Result<bool> {
@@ -42,11 +70,11 @@ fn has_matching_installation(host: &Path, source: &str) -> Result<bool> {
         return Ok(false);
     }
     let pin: HistoricalPin = serde_json::from_slice(&fs::read(path)?)?;
-    if pin.source_sha != source {
-        return Ok(false);
-    }
     if !hexadecimal(&pin.sha256, 64) {
         return Err("invalid historical archive digest".into());
+    }
+    if !crate::policy::selftest_bytes_equal(pin.source()?.as_bytes(), source.as_bytes()) {
+        return Ok(false);
     }
     let cache = host
         .join("build/tools-releases")
@@ -71,6 +99,113 @@ fn has_matching_installation(host: &Path, source: &str) -> Result<bool> {
         return Err("historical tools archive digest mismatch".into());
     }
     Ok(true)
+}
+
+#[test]
+fn development_pin_requires_a_full_tag_and_authenticates_matching_archive() {
+    let host = tempfile::tempdir().unwrap();
+    let root = host.path();
+    fs::create_dir(root.join("tools")).unwrap();
+    fs::create_dir(root.join("Meta")).unwrap();
+    fs::create_dir_all(root.join("build/tools-releases")).unwrap();
+    let source = "865a9dbfa61b368ce78cde0dca1eda9e8f088400";
+    let version = format!("v0.1.1-dev.g{source}");
+    let hash = digest(b"archive");
+    let pin = root.join("Meta/tools-release.json");
+    let write = |value: serde_json::Value| fs::write(&pin, value.to_string()).unwrap();
+    write(serde_json::json!({"version": version, "sha256": hash}));
+    assert!(!has_matching_installation(root, &"1".repeat(40)).unwrap());
+    let archive = root.join(format!("build/tools-releases/{hash}.tar.gz"));
+    fs::write(&archive, b"wrong").unwrap();
+    assert!(has_matching_installation(root, source).is_err());
+    fs::write(&archive, b"archive").unwrap();
+    assert!(has_matching_installation(root, source).unwrap());
+    for invalid in [
+        "v0.1.1-dev.g865a9dbfa61b",
+        "v0.1.1-pr.299.487.gd4e6415ca18a",
+        "v0.1.1",
+        &format!("bad-dev.g{source}"),
+    ] {
+        write(serde_json::json!({"version": invalid, "sha256":hash}));
+        assert!(has_matching_installation(root, source).is_err());
+    }
+    for value in [serde_json::json!(source), serde_json::json!(null)] {
+        write(serde_json::json!({"version":version, "source_sha":value, "sha256":hash}));
+        assert!(has_matching_installation(root, source).is_err());
+    }
+}
+
+#[test]
+fn architecture_keeps_selected_sources_when_development_tools_are_installed() {
+    let checkout = tempfile::tempdir().unwrap();
+    let host = checkout.path();
+    git(host, &["init", "--quiet"]).unwrap();
+    fs::create_dir_all(host.join("Meta/admission-selftest")).unwrap();
+    fs::create_dir_all(host.join("build/tools-releases")).unwrap();
+    fs::create_dir(host.join("tools")).unwrap();
+    fs::write(host.join("tools/Makefile"), "").unwrap();
+    let install = host.join("install");
+    let issued = "1".repeat(40);
+    let development = "2".repeat(40);
+    let key = "tools/StrataLint.sln";
+    let checksum = digest(b"issued");
+    for revision in [&issued, &development] {
+        let dir = install.join("selftest-sources").join(revision);
+        fs::create_dir_all(&dir).unwrap();
+        fs::write(
+            dir.join("architecture.json"),
+            serde_json::json!({key: checksum}).to_string(),
+        )
+        .unwrap();
+    }
+    let inventory = SourceInventory {
+        source: issued.clone(),
+        policy: POLICY_FILES
+            .map(|file| (file.to_owned(), digest(b"")))
+            .into(),
+        projects: BTreeSet::new(),
+        sources: BTreeMap::new(),
+    };
+    let raw = serde_json::to_vec(&inventory).unwrap();
+    fs::write(
+        install
+            .join("selftest-sources")
+            .join(&issued)
+            .join("inventory.json"),
+        &raw,
+    )
+    .unwrap();
+    fs::write(
+        host.join(SELECTION),
+        serde_json::json!({"source": issued, "inventory_sha256": digest(&raw)}).to_string(),
+    )
+    .unwrap();
+    let hash = digest(b"archive");
+    let pin = host.join("Meta/tools-release.json");
+    fs::write(
+        &pin,
+        serde_json::json!({"version":format!("v0.1.1-dev.g{development}"), "sha256":hash})
+            .to_string(),
+    )
+    .unwrap();
+    let selected = || {
+        let map = architecture_sources(host, &install).unwrap().unwrap();
+        let inputs: BTreeMap<String, std::path::PathBuf> =
+            serde_json::from_slice(&fs::read(map.path()).unwrap()).unwrap();
+        inputs[key].clone()
+    };
+    assert_eq!(
+        selected(),
+        install.join("architecture-sources").join(checksum)
+    );
+    fs::remove_file(host.join(SELECTION)).unwrap();
+    assert!(architecture_sources(host, &install).is_err());
+    fs::write(
+        host.join(format!("build/tools-releases/{hash}.tar.gz")),
+        b"archive",
+    )
+    .unwrap();
+    assert_eq!(selected(), host.join(key));
 }
 
 #[derive(Deserialize, Serialize)]
@@ -334,10 +469,8 @@ pub(crate) fn architecture_sources(
     } else if host.join("Meta/tools-release.json").try_exists()? {
         let pin: HistoricalPin =
             serde_json::from_slice(&fs::read(host.join("Meta/tools-release.json"))?)?;
-        if !hexadecimal(&pin.source_sha, 40) {
-            return Err("invalid historical architecture source revision".into());
-        }
-        (materials.join(&pin.source_sha), pin.source_sha)
+        let source = pin.source()?;
+        (materials.join(source), source.to_owned())
     } else {
         return Ok(None);
     };
