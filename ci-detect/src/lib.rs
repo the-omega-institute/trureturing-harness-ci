@@ -1,5 +1,6 @@
 mod engineering;
 pub mod historical_delta;
+pub mod inspector;
 pub mod policy;
 pub mod report_agreement;
 pub mod report_sources;
