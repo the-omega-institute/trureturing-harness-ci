@@ -1,3 +1,4 @@
+mod coordinates;
 mod engineering;
 pub mod historical_delta;
 pub mod inspector;

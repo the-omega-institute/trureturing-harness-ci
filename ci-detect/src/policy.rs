@@ -369,4 +369,118 @@ pub fn current_work(current: bool, report_scope: bool, delta_scope: bool) -> (pl
     let source_delta = current && delta_scope;
     (report, report && source_delta, source_delta)
 }
+
+// Same production predicates as the independently released FILEMAP reader (#451).
+pub enum Registration { External, MissingReport, Missing, Unique, Ambiguous }
+
+pub fn filemap_registration(
+    experiment: bool, report: bool, entrypoint: bool, markdown_license: bool,
+    text: bool, notice_or_license: bool, count: usize,
+) -> (result: Registration)
+    ensures
+        (result is External) == (experiment || (report && !entrypoint && !markdown_license && !(text && notice_or_license))),
+        !(result is External) ==> ((result is MissingReport) == (count == 0 && report)),
+        !(result is External) ==> ((result is Missing) == (count == 0 && !report)),
+        !(result is External) ==> ((result is Unique) == (count == 1)),
+        !(result is External) ==> ((result is Ambiguous) == (count > 1)),
+{
+    if experiment || (report && !entrypoint && !markdown_license && !(text && notice_or_license)) {
+        Registration::External
+    } else if count == 0 {
+        if report { Registration::MissingReport } else { Registration::Missing }
+    } else if count == 1 {
+        Registration::Unique
+    } else {
+        Registration::Ambiguous
+    }
+}
+
+pub fn coordinate_segment(bytes: &[u8], camel: bool) -> (valid: bool)
+    ensures valid == (bytes@.len() > 0
+        && (camel ==> 65 <= bytes@[0] <= 90)
+        && !(bytes@.len() == 1 && bytes@[0] == 46)
+        && !(bytes@.len() == 2 && bytes@[0] == 46 && bytes@[1] == 46)
+        && forall|i: int| 0 <= i < bytes@.len() ==>
+            (65 <= #[trigger] bytes@[i] <= 90 || 97 <= bytes@[i] <= 122 || 48 <= bytes@[i] <= 57
+             || (!camel && (bytes@[i] == 95 || bytes@[i] == 46 || bytes@[i] == 45)))),
+{
+    if bytes.is_empty() || (camel && (bytes[0] < 65 || bytes[0] > 90))
+        || (bytes.len() == 1 && bytes[0] == 46)
+        || (bytes.len() == 2 && bytes[0] == 46 && bytes[1] == 46) {
+        return false;
+    }
+    let mut i = 0;
+    while i < bytes.len()
+        invariant i <= bytes.len(), forall|j: int| 0 <= j < i ==>
+            (65 <= #[trigger] bytes@[j] <= 90 || 97 <= bytes@[j] <= 122 || 48 <= bytes@[j] <= 57
+             || (!camel && (bytes@[j] == 95 || bytes@[j] == 46 || bytes@[j] == 45))),
+        decreases bytes.len() - i,
+    {
+        let b = bytes[i];
+        if !((65 <= b && b <= 90) || (97 <= b && b <= 122) || (48 <= b && b <= 57)
+            || (!camel && (b == 95 || b == 46 || b == 45))) { return false; }
+        i += 1;
+    }
+    true
+}
+
+pub enum EvidenceScope { Experiments, Kernels, Special, Formal, Invalid }
+
+pub fn evidence_scope(
+    depth: usize, experiments: bool, kernels: bool, special: bool, controlled: bool,
+) -> (scope: EvidenceScope)
+    ensures
+        (scope is Experiments) == (depth == 2 && experiments),
+        (scope is Kernels) == (depth == 2 && !experiments && kernels),
+        (scope is Special) == (depth == 2 && !experiments && !kernels && special),
+        (scope is Formal) == (depth >= 3 && controlled),
+        (scope is Invalid) == !(depth == 2 && (experiments || kernels || special) || depth >= 3 && controlled),
+{
+    if depth == 2 && experiments { EvidenceScope::Experiments }
+    else if depth == 2 && kernels { EvidenceScope::Kernels }
+    else if depth == 2 && special { EvidenceScope::Special }
+    else if depth >= 3 && controlled { EvidenceScope::Formal }
+    else { EvidenceScope::Invalid }
+}
+
+pub fn filemap_exact_entry(root: bool, charter: bool, exact: bool) -> (finding: bool)
+    ensures finding == ((root || charter) && !exact),
+{
+    (root || charter) && !exact
+}
+
+pub fn filemap_strict_source(lean_path: bool, truth: bool, content: bool, lean_consumer: bool, lean_verifier: bool, committed: bool) -> (accepted: bool)
+    ensures
+        accepted == (lean_path && truth && content && lean_consumer && lean_verifier && committed),
+        accepted ==> lean_path && lean_verifier,
+{
+    lean_path && truth && content && lean_consumer && lean_verifier && committed
+}
+
+// Wire result: accept, continue semantic checks, external, cardinality, exact, strict.
+pub fn repository_entry(
+    registration: Registration, requires_exact: bool, strict: bool, valid_source: bool,
+    exact: bool, coordinate: bool,
+) -> (decision: u32)
+    ensures
+        (decision == 2) == (registration is External),
+        (decision == 3) == (!(registration is External) && !(registration is Unique)),
+        (decision == 4) == (registration is Unique && requires_exact),
+        (decision == 5) == (registration is Unique && !requires_exact && strict && !valid_source),
+        (decision == 1) == (registration is Unique && !requires_exact && !strict && (!exact || coordinate)),
+        (decision == 0) == (registration is Unique && !requires_exact
+            && ((strict && valid_source) || (!strict && exact && !coordinate))),
+        decision <= 5,
+{
+    match registration {
+        Registration::External => 2,
+        Registration::Unique => {
+            if requires_exact { 4 }
+            else if strict { if valid_source { 0 } else { 5 } }
+            else if exact && !coordinate { 0 }
+            else { 1 }
+        }
+        _ => 3,
+    }
+}
 }

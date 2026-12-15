@@ -153,6 +153,17 @@ jobs:
             dotnet test "$project" -c Release -p:RestoreLockedMode=true --filter "$tests"
             TRURETURING_INSPECTOR_AGREEMENT="$RUNNER_TEMP/installed/trureturing-admission" \
               dotnet test "$project" -c Release --no-build --filter "$tests"
+            target="$(dotnet msbuild "$project" -property:Configuration=Release -getProperty:TargetDir)"
+            cp "$RUNNER_TEMP/installed/managed/trureturing-engineering" "$target/"
+            TRURETURING_NATIVE_COORDINATES=1 dotnet test "$project" -c Release --no-build --filter 'FullyQualifiedName~Sl015Evaluate'
+            for suite in Configuration FileMap; do
+              project="tools/tests/StrataLint.$suite.Tests/StrataLint.$suite.Tests.csproj"
+              tests='FullyQualifiedName~StrataLint.Configuration.Tests|FullyQualifiedName~ExperimentalMaterialIsRejected|FullyQualifiedName~ReportEntrypointAndLicenses'
+              dotnet test "$project" -c Release -p:RestoreLockedMode=true --filter "$tests"
+              target="$(dotnet msbuild "$project" -property:Configuration=Release -getProperty:TargetDir)"
+              cp "$RUNNER_TEMP/installed/managed/trureturing-engineering" "$target/"
+              TRURETURING_NATIVE_COORDINATES=1 dotnet test "$project" -c Release --no-build --filter "$tests"
+            done
             project=tools/tests/StrataLint.Engineering.Tests/StrataLint.Engineering.Tests.csproj
             dotnet test "$project" -c Release -p:RestoreLockedMode=true
             target="$(dotnet msbuild "$project" -property:Configuration=Release -getProperty:TargetDir)"
@@ -172,6 +183,8 @@ jobs:
             target="$(dotnet msbuild "$project" -property:Configuration=Release -getProperty:TargetDir)"
             cp "$RUNNER_TEMP/installed/trureturing-admission" "$target/../"
             TRURETURING_NATIVE_REPORT_AGREEMENT=1 dotnet test "$project" -c Release --no-build --filter "$tests"
+            cp "$RUNNER_TEMP/installed/managed/trureturing-engineering" "$target/"
+            TRURETURING_NATIVE_COORDINATES=1 dotnet test "$project" -c Release --no-build --filter 'FullyQualifiedName~SourcePrerequisiteCliTests'
           )
           for reader in tools/StrataLint.Engine/RepositoryIo/RegisteredCheckMaterials.cs tools/Trureturing.Truth/YamlSubsetParser.cs; do
             cmp "pinned-tools-source/$reader" "$RUNNER_TEMP/installed/sources/$reader"
