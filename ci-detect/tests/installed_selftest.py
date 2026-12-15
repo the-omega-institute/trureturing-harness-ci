@@ -59,12 +59,24 @@ def exercise(host, driver, original, archive, temp):
 
     baseline = old()
     assert baseline[0] == 0 and baseline[1].startswith(b"SELFTEST PASS\n") and not baseline[2], baseline
+    facts = run("dotnet", original, "selftest", "--observations")
+    assert facts[0] == 0 and json.loads(facts[1])["rules"] == json.loads(
+        (Path(__file__).resolve().parents[1] / "selftest-rules.json").read_bytes()
+    )
     selector = host / "Meta/admission-selftest/source.json"
     inventory = driver.parent / "selftest-sources" / pin["source_sha"] / "inventory.json"
     selector.parent.mkdir()
     selector.write_text(json.dumps(dict(source=pin["source_sha"], inventory_sha256=digest(inventory))) + "\n")
     installed = current()
     assert installed == baseline, installed
+    git = shutil.which("git")
+    assert git
+    only_git = temp / "only-git"
+    only_git.mkdir()
+    (only_git / "git").symlink_to(git)
+    clean = subprocess.run([driver, "selftest"], cwd=host, capture_output=True,
+        env=os.environ | {"PATH": str(only_git)})
+    assert (clean.returncode, clean.stdout, clean.stderr) == baseline
     for rel, change, wanted in (
         ("Meta/FILEMAP.toml", lambda b: b"# formatting only\n" + b, 0),
         ("Meta/domains.yaml", lambda b: b.replace(b"  Carrier:\n    stratum: S0", b"  Carrier:\n    stratum: S1"), 2),
@@ -96,15 +108,13 @@ def exercise(host, driver, original, archive, temp):
     domain = host / "Meta/domains.yaml"
     alternate = temp / "changed-domains"
     alternate.write_bytes(domain.read_bytes().replace(b"The golden integer carrier,", b"A golden integer carrier,"))
-    dotnet = shutil.which("dotnet")
-    assert dotnet
-    shim = temp / "dotnet"
+    # Governance reads the Git index after the policy is loaded. The second
+    # observation must independently reload the changed domain vocabulary.
+    shim = temp / "git"
     shim.write_text(
         "#!/bin/sh\nset -eu\n"
-        + "if test -f " + shlex.quote(str(temp / "first")) + "; then\n"
-        + "  cp " + shlex.quote(str(alternate)) + " " + shlex.quote(str(domain)) + "\n"
-        + "else\n  touch " + shlex.quote(str(temp / "first")) + "\nfi\n"
-        + "exec " + shlex.quote(dotnet) + ' "$@"\n'
+        + "cp " + shlex.quote(str(alternate)) + " " + shlex.quote(str(domain)) + "\n"
+        + "exec " + shlex.quote(git) + ' "$@"\n'
     )
     shim.chmod(0o755)
     before = domain.read_bytes()

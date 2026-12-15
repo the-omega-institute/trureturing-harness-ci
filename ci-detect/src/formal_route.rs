@@ -47,6 +47,48 @@ fn coordinates(input: &Request) -> std::result::Result<Vec<&str>, &'static str> 
     }
 }
 
+// The formal plane of the #460 parser. Reparse the generated module path
+// independently before comparing it with the selftest's expected route.
+fn formal_path(gid: &str) -> Option<String> {
+    let body = gid.strip_prefix("D5/")?;
+    let parts: Vec<_> = body.split('/').collect();
+    let [zone, buckets @ .., module] = parts.as_slice() else {
+        return None;
+    };
+    let valid = policy::gid_formal_address(
+        matches!(*zone, "S0" | "S1" | "S2" | "S3" | "S4"),
+        matches!(*zone, "X_Assumptions" | "X_Certificates" | "X_Frontier"),
+        policy::route_camel(module.as_bytes()),
+        &buckets
+            .iter()
+            .map(|s| policy::route_camel(s.as_bytes()))
+            .collect::<Vec<_>>(),
+        &buckets
+            .windows(2)
+            .map(|pair| pair[0] == pair[1])
+            .collect::<Vec<_>>(),
+    );
+    valid.then(|| format!("D5/{}.lean", parts.join("/")))
+}
+
+pub(crate) fn probe(stratum: Option<String>) -> Option<(String, String)> {
+    let request = Request {
+        domain: "Carrier".into(),
+        module: "Probe".into(),
+        subdomain: None,
+        stratum,
+    };
+    let gid = format!("D5/{}", coordinates(&request).ok()?.join("/"));
+    let path = formal_path(&gid)?;
+    let inverse = path.strip_suffix(".lean")?;
+    if !policy::selftest_bytes_equal(gid.as_bytes(), inverse.as_bytes())
+        || formal_path(inverse)? != path
+    {
+        return None;
+    }
+    Some((gid, path))
+}
+
 pub fn run(input: impl Read, output: impl Write) -> Result<()> {
     let request: Request = serde_json::from_reader(input)?;
     match coordinates(&request) {
@@ -59,6 +101,28 @@ pub fn run(input: impl Read, output: impl Write) -> Result<()> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn probe_depends_on_the_loaded_domain_and_a_canonical_inverse() {
+        assert_eq!(probe(None), None);
+        for stratum in ["S0", "S1", "S4"] {
+            let (gid, path) = probe(Some(stratum.into())).unwrap();
+            assert_eq!(gid, format!("D5/{stratum}/Carrier/Probe"));
+            assert_eq!(path, format!("{gid}.lean"));
+            assert_eq!(
+                policy::selftest_probe_matches(
+                    gid.as_bytes(),
+                    path.as_bytes(),
+                    b"D5/S0/Carrier/Probe",
+                    b"D5/S0/Carrier/Probe.lean"
+                ),
+                stratum == "S0"
+            );
+        }
+        assert_eq!(formal_path("D5/S0/Carrier/Carrier/Probe"), None);
+        assert_eq!(formal_path("D5/S0/Carrier/probe"), None);
+        assert_eq!(formal_path("D5/S5/Carrier/Probe"), None);
+    }
 
     #[test]
     fn real_registration_controls_the_formal_probe() {
