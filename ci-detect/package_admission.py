@@ -16,7 +16,7 @@ def package(command, managed, source, runtime, output):
         if relative.parts[0] == "runtimes" and relative.parts[1] != runtime:
             continue
         files["managed/" + relative.as_posix()] = path
-    for name in ("tools-release-members", "StrataLint.dll", "StrataLint.deps.json", "StrataLint.runtimeconfig.json",
+    for name in ("tools-release-members", "trureturing-lean-deposit", "StrataLint.dll", "StrataLint.deps.json", "StrataLint.runtimeconfig.json",
                  "StrataLint.Engine.dll", "StrataLint.Scribe.dll", "Microsoft.CodeAnalysis.CSharp.dll"):
         if "managed/" + name not in files:
             raise ValueError(f"missing published admission dependency: {name}")
@@ -39,7 +39,8 @@ def package(command, managed, source, runtime, output):
             for name, path in files.items():
                 member = tarfile.TarInfo(name)
                 member.size = path.stat().st_size
-                member.mode = 0o755 if name in ("trureturing-admission", "managed/tools-release-members") else 0o644
+                executable = name in ("trureturing-admission", "managed/tools-release-members", "managed/trureturing-lean-deposit")
+                member.mode = 0o755 if executable else 0o644
                 with path.open("rb") as contents:
                     archive.addfile(member, contents)
 
