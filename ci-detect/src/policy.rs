@@ -6,6 +6,71 @@ use vstd::prelude::*;
 
 verus! {
 
+// Segment states are empty, ".", "..", a legal name and a rejected prefix.
+pub open spec fn path_step(state: u8, unit: u16) -> u8 {
+    if state == 4 || unit == 0 || unit == 92 { 4 }
+    else if unit == 47 { if state == 3 { 0 } else { 4 } }
+    else if unit == 46 && state < 2 { (state + 1) as u8 }
+    else { 3 }
+}
+
+pub open spec fn path_prefix(path: Seq<u16>, n: nat) -> u8
+    decreases n
+{
+    if n == 0 { 0 }
+    else { path_step(path_prefix(path, (n - 1) as nat), path[n - 1]) }
+}
+
+pub fn repository_path(path: &[u16]) -> (accepted: bool)
+    ensures accepted == (path_prefix(path@, path.len() as nat) == 3),
+{
+    let mut i = 0;
+    let mut state = 0u8;
+    while i < path.len()
+        invariant
+            i <= path.len(),
+            state == path_prefix(path@, i as nat),
+        decreases path.len() - i,
+    {
+        let unit = path[i];
+        state = if state == 4 || unit == 0 || unit == 92 { 4 }
+            else if unit == 47 { if state == 3 { 0 } else { 4 } }
+            else if unit == 46 && state < 2 { state + 1 }
+            else { 3 };
+        proof { reveal_with_fuel(path_prefix, 2); }
+        i += 1;
+    }
+    state == 3
+}
+
+pub fn input_path(path_ok: bool, trimmed: bool, printable_literal: bool, unique: bool) -> (accepted: bool)
+    ensures accepted == (path_ok && trimmed && printable_literal && unique),
+{
+    path_ok && trimmed && printable_literal && unique
+}
+
+// Roles 1..5 are production, owned test, cross-cutting test, test support and compile-fail proof.
+pub fn declaration_error(path_ok: bool, identity_ok: bool, role: u8, owned: u8, owner: u8,
+    partition: u8, references_ok: bool) -> (error: u8)
+    ensures
+        error <= 6,
+        (error == 0) == (path_ok && identity_ok && 1 <= role <= 5
+            && owned == (if role == 1 { 1u8 } else { 0u8 })
+            && owner == (if role == 2 { 1u8 } else { 0u8 })
+            && partition == (if role == 2 || role == 3 { 1u8 } else { 0u8 })
+            && references_ok),
+        (!path_ok) == (error == 1),
+        path_ok && (!identity_ok || role == 0 || role > 5) ==> error == 2,
+{
+    if !path_ok { 1 }
+    else if !identity_ok || role == 0 || role > 5 { 2 }
+    else if owned != (if role == 1 { 1 } else { 0 }) { 3 }
+    else if owner != (if role == 2 { 1 } else { 0 }) { 4 }
+    else if partition != (if role == 2 || role == 3 { 1 } else { 0 }) { 5 }
+    else if !references_ok { 6 }
+    else { 0 }
+}
+
 pub fn first_missing_input(present: &[bool]) -> (missing: Option<usize>)
     ensures
         match missing {

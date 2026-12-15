@@ -102,6 +102,7 @@ fn main() {
     let managed = executable.with_file_name("managed").join("StrataLint.dll");
     let error = Command::new("dotnet")
         .env("TRURETURING_NATIVE_FIRST_FREEZE", "1")
+        .env("TRURETURING_NATIVE_ENGINEERING", "1")
         .env("TRURETURING_NATIVE_TOWER", "1")
         .arg(managed)
         .args(arguments)

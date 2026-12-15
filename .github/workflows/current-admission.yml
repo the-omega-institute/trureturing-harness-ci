@@ -46,6 +46,7 @@ jobs:
           cargo fmt --check
           cargo test --locked --lib --bin trureturing-admission
           cargo build --locked --release --bin trureturing-admission
+          cargo rustc --locked --release --lib --crate-type cdylib
       - name: Publish the managed rules and renderer dependencies
         working-directory: pinned-tools-source
         env:
@@ -71,6 +72,11 @@ jobs:
             --pattern "$asset" --dir "$RUNNER_TEMP"
           printf '%s  %s\n' "$digest" "$RUNNER_TEMP/$asset" | shasum -a 256 -c -
           install -m 755 "$RUNNER_TEMP/$asset" "$RUNNER_TEMP/admission-managed/trureturing-lean-deposit"
+          case "$PLATFORM" in
+            macos-*) suffix=dylib ;;
+            linux-*) suffix=so ;;
+          esac
+          cp "$RUNNER_TEMP/admission-target/release/libtrureturing_ci_detect.$suffix" "$RUNNER_TEMP/admission-managed/trureturing-engineering"
       - name: Compare current admission materials with the released selector and the original reader
         working-directory: pinned-tools-source
         env:
@@ -142,13 +148,19 @@ jobs:
           tar -xzf "$archive" -C "$RUNNER_TEMP/installed"
           (
             cd pinned-tools-source
+            project=tools/tests/StrataLint.Engineering.Tests/StrataLint.Engineering.Tests.csproj
+            dotnet test "$project" -c Release -p:RestoreLockedMode=true
+            target="$(dotnet msbuild "$project" -property:Configuration=Release -getProperty:TargetDir)"
+            cp "$RUNNER_TEMP/installed/managed/trureturing-engineering" "$target/"
+            TRURETURING_NATIVE_ENGINEERING=1 dotnet test "$project" -c Release --no-build
             suite=tools/tests/StrataLint.Rules.Tests
             project="$suite/StrataLint.Rules.Tests.csproj"
             tests='FullyQualifiedName~UtilityAdmission'
             dotnet test "$project" -c Release -p:RestoreLockedMode=true --filter "$tests"
             target="$(dotnet msbuild "$project" -property:Configuration=Release -getProperty:TargetDir)"
             cp "$RUNNER_TEMP/installed/managed/trureturing-lean-deposit" "$target/"
-            TRURETURING_NATIVE_FIRST_FREEZE=1 dotnet test "$project" -c Release --no-build --filter "$tests"
+            cp "$RUNNER_TEMP/installed/managed/trureturing-engineering" "$target/"
+            TRURETURING_NATIVE_ENGINEERING=1 TRURETURING_NATIVE_FIRST_FREEZE=1 dotnet test "$project" -c Release --no-build --filter "$tests"
           )
           for reader in tools/StrataLint.Engine/RepositoryIo/RegisteredCheckMaterials.cs tools/Trureturing.Truth/YamlSubsetParser.cs; do
             cmp "pinned-tools-source/$reader" "$RUNNER_TEMP/installed/sources/$reader"
