@@ -48,6 +48,13 @@ jobs:
           ref: ae0a5e284599a346f13c5322746dcb4fe832145b
           path: selftest-source-229
           persist-credentials: false
+      - name: Check out the 52-project source selected by Admission 430
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+        with:
+          repository: the-omega-institute/trureturing-tools
+          ref: b78b393c40d80a0fce072db754db5ed4d3b4269b
+          path: selftest-source-481
+          persist-credentials: false
       - uses: actions/setup-dotnet@26b0ec14cb23fa6904739307f278c14f94c95bf1
         env:
           DOTNET_INSTALL_DIR: ${{ runner.temp }}/admission-dotnet
@@ -185,12 +192,17 @@ jobs:
           driver="$RUNNER_TEMP/admission-target/release/trureturing-admission"
           archive="$RUNNER_TEMP/trureturing-admission-$PLATFORM.tar.gz"
           package=(python3 -I -B ci-detect/package_admission.py "$driver" "$RUNNER_TEMP/admission-managed" pinned-tools-source "$RUNTIME")
-          inputs=(--cache-assets "$RUNNER_TEMP/cache-assets" --runner-contract "$RUNNER_TEMP/trureturing-cache-publish-contracts.tar.gz" --check-fast "$RUNNER_TEMP/fast-tests" --project-tests "$RUNNER_TEMP/project-tests" --selftest-source selftest-source-226 --selftest-source selftest-source-229)
+          inputs=(--cache-assets "$RUNNER_TEMP/cache-assets" --runner-contract "$RUNNER_TEMP/trureturing-cache-publish-contracts.tar.gz" --check-fast "$RUNNER_TEMP/fast-tests" --project-tests "$RUNNER_TEMP/project-tests"
+                  --selftest-source selftest-source-226 --selftest-source selftest-source-229 --selftest-source selftest-source-481)
           "${package[@]}" "$archive" "${inputs[@]}"
           "${package[@]}" "$RUNNER_TEMP/repeat.tar.gz" "${inputs[@]}"
           cmp "$archive" "$RUNNER_TEMP/repeat.tar.gz"
           mkdir "$RUNNER_TEMP/installed" "$RUNNER_TEMP/consumer"
           tar -xzf "$archive" -C "$RUNNER_TEMP/installed"
+          catalog="$RUNNER_TEMP/installed/selftest-sources/$(git -C selftest-source-481 rev-parse HEAD)"
+          test "$(shasum -a 256 "$catalog/inventory.json" | awk '{print $1}')" = "80abdfaef93b1f07e657526b861cb4615ec2124b48f6ff1748085fe88802ce17"
+          test "$(shasum -a 256 "$catalog/architecture.json" | awk '{print $1}')" = "5950276b378427214e2b348d22178a0587016d901b8c7836896a19d58f53cc65"
+          jq -e '.projects | length == 52' "$catalog/inventory.json"
           for reader in tools/StrataLint.Engine/RepositoryIo/RegisteredCheckMaterials.cs tools/Trureturing.Truth/YamlSubsetParser.cs; do
             cmp "pinned-tools-source/$reader" "$RUNNER_TEMP/installed/sources/$reader"
           done
