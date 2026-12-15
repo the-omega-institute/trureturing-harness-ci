@@ -6,6 +6,62 @@ use vstd::prelude::*;
 
 verus! {
 
+pub fn gid_digits(digits: &[u8], count: usize) -> (valid: bool)
+    ensures valid == (digits@.len() == count
+        && forall|i: int| 0 <= i < digits@.len() ==> 48 <= #[trigger] digits@[i] <= 57),
+{
+    if digits.len() != count { return false; }
+    let mut i = 0;
+    while i < digits.len()
+        invariant i <= digits.len(),
+            forall|j: int| 0 <= j < i ==> 48 <= #[trigger] digits@[j] <= 57,
+        decreases digits.len() - i,
+    {
+        if digits[i] < 48 || digits[i] > 57 { return false; }
+        i += 1;
+    }
+    true
+}
+
+pub fn gid_formal_address(stratum: bool, special: bool, module: bool, buckets: &[bool], repeats: &[bool]) -> (valid: bool)
+    ensures valid == (module && ((special && buckets@.len() == 0 && repeats@.len() == 0)
+        || (stratum && buckets@.len() > 0 && repeats@.len() + 1 == buckets@.len()
+            && (forall|i: int| 0 <= i < buckets@.len() ==> #[trigger] buckets@[i])
+            && (forall|i: int| 0 <= i < repeats@.len() ==> !#[trigger] repeats@[i])))),
+{
+    if !module { return false; }
+    if buckets.len() == 0 { return special && repeats.len() == 0; }
+    if !stratum || repeats.len() != buckets.len() - 1 { return false; }
+    let mut i = 0;
+    while i < buckets.len()
+        invariant i <= buckets.len(),
+            forall|j: int| 0 <= j < i ==> #[trigger] buckets@[j],
+        decreases buckets.len() - i,
+    {
+        if !buckets[i] { return false; }
+        i += 1;
+    }
+    let mut j = 0;
+    while j < repeats.len()
+        invariant j <= repeats.len(),
+            forall|k: int| 0 <= k < j ==> !#[trigger] repeats@[k],
+        decreases repeats.len() - j,
+    {
+        if repeats[j] { return false; }
+        j += 1;
+    }
+    true
+}
+
+pub fn gid_tag(plane: u8, present: bool, kind: bool, frozen: bool) -> (valid: bool)
+    ensures valid == (if plane == 69 { present && kind }
+        else if plane == 80 { !present || frozen } else { !present }),
+{
+    if plane == 69 { present && kind }
+    else if plane == 80 { !present || frozen }
+    else { !present }
+}
+
 pub fn inspector_enabled(reg: bool, omega: bool) -> (required: bool)
     ensures required == (reg || omega),
 {
