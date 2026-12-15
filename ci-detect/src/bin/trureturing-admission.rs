@@ -93,7 +93,11 @@ fn main() {
         std::process::exit(2);
     });
     let managed = executable.with_file_name("managed").join("StrataLint.dll");
-    let error = Command::new("dotnet").arg(managed).args(arguments).exec();
+    let error = Command::new("dotnet")
+        .env("TRURETURING_NATIVE_FIRST_FREEZE", "1")
+        .arg(managed)
+        .args(arguments)
+        .exec();
     eprintln!("INFRASTRUCTURE_FAILURE cannot start current admission: {error}");
     std::process::exit(2);
 }

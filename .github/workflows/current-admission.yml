@@ -55,6 +55,22 @@ jobs:
           test "$(git rev-parse HEAD)" = "$REVISION"
           dotnet publish "$PROJECT" -c Release --self-contained false -p:UseAppHost=false \
             -p:RestoreLockedMode=true "-p:PathMap=$PWD=/trureturing-tools" --output "$RUNNER_TEMP/admission-managed"
+      - name: Install the released Lean first-freeze evaluator
+        env:
+          GH_TOKEN: ${{ github.token }}
+          PLATFORM: ${{ matrix.platform }}
+        run: |
+          case "$PLATFORM" in
+            linux-aarch64) digest=5659bf2da18210c86c9d6b7f8823d981f1f51e3cc21a5dd448b824cf5c6a33f7 ;;
+            linux-x86_64) digest=7ea1b006ba44bedb1e879159e4e3b21a3e112b702d6ee399cd51e4037c5b5907 ;;
+            macos-aarch64) digest=7527126c2d378402cd781f0d0c4fe37fe7c4d40ddaa290f669e0e11f437d7153 ;;
+            *) exit 2 ;;
+          esac
+          asset="trureturing-lean-deposit-$PLATFORM"
+          gh release download deposit-v0.1.0-alpha.18.pr.474 -R the-omega-institute/trureturing-harness-lean \
+            --pattern "$asset" --dir "$RUNNER_TEMP"
+          printf '%s  %s\n' "$digest" "$RUNNER_TEMP/$asset" | shasum -a 256 -c -
+          install -m 755 "$RUNNER_TEMP/$asset" "$RUNNER_TEMP/admission-managed/trureturing-lean-deposit"
       - name: Compare current admission materials with the released selector and the original reader
         working-directory: pinned-tools-source
         env:
@@ -124,6 +140,16 @@ jobs:
           cmp "$archive" "$RUNNER_TEMP/repeat.tar.gz"
           mkdir "$RUNNER_TEMP/installed" "$RUNNER_TEMP/consumer"
           tar -xzf "$archive" -C "$RUNNER_TEMP/installed"
+          (
+            cd pinned-tools-source
+            suite=tools/tests/StrataLint.Rules.Tests
+            project="$suite/StrataLint.Rules.Tests.csproj"
+            tests='FullyQualifiedName~UtilityAdmission'
+            dotnet test "$project" -c Release -p:RestoreLockedMode=true --filter "$tests"
+            target="$(dotnet msbuild "$project" -property:Configuration=Release -getProperty:TargetDir)"
+            cp "$RUNNER_TEMP/installed/managed/trureturing-lean-deposit" "$target/"
+            TRURETURING_NATIVE_FIRST_FREEZE=1 dotnet test "$project" -c Release --no-build --filter "$tests"
+          )
           for reader in tools/StrataLint.Engine/RepositoryIo/RegisteredCheckMaterials.cs tools/Trureturing.Truth/YamlSubsetParser.cs; do
             cmp "pinned-tools-source/$reader" "$RUNNER_TEMP/installed/sources/$reader"
           done
