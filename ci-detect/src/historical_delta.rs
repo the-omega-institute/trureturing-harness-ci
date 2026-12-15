@@ -13,7 +13,7 @@ const PROJECTS_481: &str = "cc0e03d9ee69e5149d41c8b74f6d4330d566cffeaa12bcfdf4f7
 const PROJECTS_483: &str = "60ffca3ed79f997c9c3efdeec67d2800ba822b6c66e9c54e7b24ae74ee6d3ab9";
 
 // Archive digest, exact reader output digest and matching project inventory.
-const MEMBER_DIGESTS: [(&str, &str, &str); 30] = [
+const MEMBER_DIGESTS: [(&str, &str, &str); 31] = [
     (
         "181272866e1940693d80a3c940a0eb0514f4c28c0d2d849b4d3b259ab1a5c6a2",
         "d5242ba137243b5eb213683e2124276fec04097a0462075051f892c702553e83",
@@ -32,6 +32,11 @@ const MEMBER_DIGESTS: [(&str, &str, &str); 30] = [
     (
         "ec44a94eb176d886d825baed1a033d0d262f7bda44d6c7d1651e6a3755e0d590",
         "56e7550c922dad1ce25943178ff930d00f26aaac20b48e7772a83cc35ac8fe23",
+        PROJECTS_483,
+    ),
+    (
+        "32cee32bc4dee184f0689b655e49ff797a061f2fa03afe19be24089e07134007",
+        "f214118df25e6e789aeec9f1451b4501ad3c2fb0a46a44fd9b5fac37a75b7b0b",
         PROJECTS_483,
     ),
     (
