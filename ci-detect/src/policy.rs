@@ -163,6 +163,43 @@ pub fn add_check_option(seen: u8, flag: u8, has_value: bool) -> (next: u8)
     }
 }
 
+pub fn report_bytes_equal(first: &[u8], next: &[u8]) -> (equal: bool)
+    ensures equal == (first@ == next@),
+{
+    if first.len() != next.len() { return false; }
+    let mut i = 0;
+    while i < first.len()
+        invariant
+            i <= first.len(), first.len() == next.len(),
+            forall|j: int| 0 <= j < i ==> #[trigger] first@[j] == next@[j],
+        decreases first.len() - i,
+    {
+        if first[i] != next[i] { return false; }
+        i += 1;
+    }
+    assert(first@ =~= next@);
+    true
+}
+
+// The adapter sorts and deduplicates the requested and observed root names.
+pub fn report_roots_equal(requested: &[Vec<u8>], seen: &[Vec<u8>]) -> (equal: bool)
+    ensures equal == (requested.len() == seen.len() &&
+        forall|j: int| 0 <= j < requested.len() ==> (#[trigger] requested@[j])@ == seen@[j]@),
+{
+    if requested.len() != seen.len() { return false; }
+    let mut i = 0;
+    while i < requested.len()
+        invariant
+            i <= requested.len(), requested.len() == seen.len(),
+            forall|j: int| 0 <= j < i ==> (#[trigger] requested@[j])@ == seen@[j]@,
+        decreases requested.len() - i,
+    {
+        if !report_bytes_equal(&requested[i], &seen[i]) { return false; }
+        i += 1;
+    }
+    true
+}
+
 pub fn report_workspace_allowed(absolute: bool, regular: bool, mode: u32) -> (allowed: bool)
     ensures allowed == (absolute && regular && (mode & 0o111u32) != 0),
 {

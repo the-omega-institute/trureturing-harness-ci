@@ -161,6 +161,12 @@ jobs:
             cp "$RUNNER_TEMP/installed/managed/trureturing-lean-deposit" "$target/"
             cp "$RUNNER_TEMP/installed/managed/trureturing-engineering" "$target/"
             TRURETURING_NATIVE_ENGINEERING=1 TRURETURING_NATIVE_FIRST_FREEZE=1 dotnet test "$project" -c Release --no-build --filter "$tests"
+            project=tools/tests/StrataLint.CliIntegration.Tests/StrataLint.CliIntegration.Tests.csproj
+            tests='FullyQualifiedName~ScopedBatchesCheckMembershipProvenanceAndAgreementOfSharedDependencies'
+            dotnet test "$project" -c Release -p:RestoreLockedMode=true --filter "$tests"
+            target="$(dotnet msbuild "$project" -property:Configuration=Release -getProperty:TargetDir)"
+            cp "$RUNNER_TEMP/installed/trureturing-admission" "$target/../"
+            TRURETURING_NATIVE_REPORT_AGREEMENT=1 dotnet test "$project" -c Release --no-build --filter "$tests"
           )
           for reader in tools/StrataLint.Engine/RepositoryIo/RegisteredCheckMaterials.cs tools/Trureturing.Truth/YamlSubsetParser.cs; do
             cmp "pinned-tools-source/$reader" "$RUNNER_TEMP/installed/sources/$reader"
