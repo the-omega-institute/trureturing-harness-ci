@@ -6,6 +6,50 @@ use vstd::prelude::*;
 
 verus! {
 
+pub fn route_camel(segment: &[u8]) -> (valid: bool)
+    ensures valid == (segment@.len() > 0 && 65 <= segment@[0] <= 90
+        && forall|i: int| 0 <= i < segment@.len() ==> (65 <= #[trigger] segment@[i] <= 90
+            || 97 <= segment@[i] <= 122 || 48 <= segment@[i] <= 57)),
+{
+    if segment.is_empty() || segment[0] < 65 || segment[0] > 90 { return false; }
+    let mut i = 0;
+    while i < segment.len()
+        invariant i <= segment.len(), forall|j: int| 0 <= j < i ==> (65 <= #[trigger] segment@[j] <= 90
+            || 97 <= segment@[j] <= 122 || 48 <= segment@[j] <= 57),
+        decreases segment.len() - i,
+    {
+        let b = segment[i];
+        if !((65 <= b && b <= 90) || (97 <= b && b <= 122) || (48 <= b && b <= 57)) {
+            return false;
+        }
+        i += 1;
+    }
+    true
+}
+
+pub enum Route { Ordinary, Special, BadModule, SpecialChain, BadChain, RepeatsDomain, RepeatsSegment, Uncontrolled }
+
+pub fn formal_route(module: bool, special: bool, chain: bool, segments: bool, first_repeats: bool,
+    adjacent_repeat: bool, registered: bool) -> (route: Route)
+    ensures
+        (route is BadModule) == !module,
+        (route is SpecialChain) == (module && special && chain),
+        (route is Special) == (module && special && !chain),
+        (route is BadChain) == (module && !special && !segments),
+        (route is RepeatsDomain) == (module && !special && segments && first_repeats),
+        (route is RepeatsSegment) == (module && !special && segments && !first_repeats && adjacent_repeat),
+        (route is Uncontrolled) == (module && !special && segments && !first_repeats && !adjacent_repeat && !registered),
+        (route is Ordinary) == (module && !special && segments && !first_repeats && !adjacent_repeat && registered),
+{
+    if !module { Route::BadModule }
+    else if special { if chain { Route::SpecialChain } else { Route::Special } }
+    else if !segments { Route::BadChain }
+    else if first_repeats { Route::RepeatsDomain }
+    else if adjacent_repeat { Route::RepeatsSegment }
+    else if !registered { Route::Uncontrolled }
+    else { Route::Ordinary }
+}
+
 /// Equality of the actual bytes observed by the admission command. Used for both
 /// routed values and the two independently computed selftest transcripts.
 pub fn selftest_bytes_equal(left: &[u8], right: &[u8]) -> (equal: bool)

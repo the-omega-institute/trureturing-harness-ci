@@ -42,6 +42,7 @@ fn once(host: &Path, installation: &Path) -> Result<String> {
     let observed = Command::new("dotnet")
         .arg(installation.join("managed/StrataLint.dll"))
         .args(["selftest", "--observations"])
+        .env("TRURETURING_NATIVE_FORMAL_ROUTE", "1")
         .current_dir(host)
         .output()?;
     if !observed.status.success() {

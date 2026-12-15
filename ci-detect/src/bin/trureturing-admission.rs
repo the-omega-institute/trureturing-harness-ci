@@ -49,6 +49,15 @@ fn accepts(arguments: &[OsString]) -> bool {
 
 fn main() {
     let arguments: Vec<_> = env::args_os().skip(1).collect();
+    if arguments.len() == 1 && arguments[0] == "formal-coordinates" {
+        if let Err(error) =
+            trureturing_ci_detect::formal_route::run(io::stdin().lock(), io::stdout().lock())
+        {
+            eprintln!("{error}");
+            std::process::exit(2);
+        }
+        return;
+    }
     if let [command, source] = arguments.as_slice()
         && command == "selftest-source-inventory"
     {
