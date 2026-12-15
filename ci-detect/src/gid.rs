@@ -1,0 +1,344 @@
+use crate::policy;
+use serde::Serialize;
+
+fn camel(s: &str) -> bool {
+    policy::coordinate_segment(s.as_bytes(), true)
+}
+fn safe(s: &str) -> bool {
+    policy::coordinate_segment(s.as_bytes(), false)
+}
+fn digits(s: &str, count: usize) -> bool {
+    policy::gid_digits(s.as_bytes(), count)
+}
+fn date(s: &str) -> bool {
+    let mut parts = s.split('-');
+    parts.next().is_some_and(|p| digits(p, 4))
+        && parts.next().is_some_and(|p| digits(p, 2))
+        && parts.next().is_some_and(|p| digits(p, 2))
+        && parts.next().is_none()
+}
+fn paper(s: &str) -> bool {
+    s.strip_prefix("D5-P").is_some_and(|n| digits(n, 3))
+}
+fn formal(parts: &[&str]) -> bool {
+    let [zone, buckets @ .., module] = parts else {
+        return false;
+    };
+    policy::gid_formal_address(
+        matches!(*zone, "S0" | "S1" | "S2" | "S3" | "S4"),
+        matches!(*zone, "X_Assumptions" | "X_Certificates" | "X_Frontier"),
+        camel(module),
+        &buckets.iter().map(|p| camel(p)).collect::<Vec<_>>(),
+        &buckets.windows(2).map(|w| w[0] == w[1]).collect::<Vec<_>>(),
+    )
+}
+
+#[derive(Serialize, Debug)]
+#[serde(rename_all = "PascalCase")]
+struct Address<'a> {
+    plane: &'a str,
+    path: String,
+    coordinates: Vec<&'a str>,
+    selector: Option<&'a str>,
+    tag: Option<&'a str>,
+}
+
+// The wire reader classifies non-ASCII declaration letters with the CLR's Unicode table.
+fn parse(value: &str) -> Option<Address<'_>> {
+    let (base, tag) = value
+        .split_once("--")
+        .map_or((value, None), |(s, t)| (s, Some(t)));
+    let relative = base.strip_prefix("D5/")?;
+    let (plane, tail) = match relative.split_once('/') {
+        Some((p @ ("B" | "E" | "C" | "L" | "P"), rest)) => (p, rest),
+        _ => ("F", relative),
+    };
+    let kind = tag.is_some_and(|s| {
+        s.as_bytes().first().is_some_and(u8::is_ascii_lowercase)
+            && !s.contains("--")
+            && s.bytes()
+                .all(|b| b.is_ascii_lowercase() || b.is_ascii_digit() || b == b'-')
+    });
+    if !policy::gid_tag(
+        plane.as_bytes()[0],
+        tag.is_some(),
+        kind,
+        tag == Some("frozen"),
+    ) {
+        return None;
+    }
+    let mut coordinates: Vec<_> = tail.split('/').collect();
+    let mut selector = None;
+    let path = match plane {
+        "F" | "B" => {
+            let leaf = coordinates.last_mut()?;
+            if let Some((module, declaration)) = leaf.split_once('.') {
+                if plane != "F"
+                    || declaration.is_empty()
+                    || !declaration.chars().enumerate().all(|(i, c)| {
+                        c == '_'
+                            || c.is_ascii_alphabetic()
+                            || (!c.is_ascii() && c.is_alphabetic())
+                            || (i != 0 && c.is_ascii_digit())
+                    })
+                {
+                    return None;
+                }
+                selector = Some(declaration);
+                *leaf = module;
+            }
+            if !formal(&coordinates) {
+                return None;
+            }
+            let address = coordinates.join("/");
+            if plane == "F" {
+                format!("D5/{address}.lean")
+            } else {
+                format!("Blueprint/D5/{address}.md")
+            }
+        }
+        "E" => {
+            let leaf = coordinates.last_mut()?;
+            let (module, field) = leaf.split_once('.')?;
+            if field.contains('.') || !safe(field) {
+                return None;
+            }
+            *leaf = module;
+            let accepted = match coordinates.as_slice() {
+                ["experiments", id] => id.strip_prefix("D5-X").is_some_and(|n| digits(n, 4)),
+                ["kernels", name] => camel(name),
+                _ => formal(&coordinates),
+            };
+            if !accepted {
+                return None;
+            }
+            selector = Some(field);
+            format!("Evidence/D5/{tail}.{}", tag?)
+        }
+        "C" => {
+            let [day, name] = coordinates.as_slice() else {
+                return None;
+            };
+            if !date(day) || !safe(name) {
+                return None;
+            }
+            format!("Chronicle/{}-{name}.md", day.replace('-', "/"))
+        }
+        "L" => match coordinates.as_slice() {
+            [name] if safe(name) => format!("Library/notes/{name}.md"),
+            [bucket, name]
+                if camel(bucket) && !bucket.eq_ignore_ascii_case("notes") && safe(name) =>
+            {
+                format!("Library/{bucket}/{name}.md")
+            }
+            _ => return None,
+        },
+        "P" if paper(tail) => {
+            if tag.is_some() {
+                format!("Papers/frozen/{tail}/manifest.sha256")
+            } else {
+                format!("Papers/recipes/{tail}.yaml")
+            }
+        }
+        _ => return None,
+    };
+    Some(Address {
+        plane,
+        path,
+        coordinates,
+        selector,
+        tag,
+    })
+}
+
+#[derive(Serialize, Debug)]
+#[serde(rename_all = "PascalCase")]
+struct Description<'a> {
+    label: &'a str,
+    gid: Option<String>,
+    reason: Option<&'static str>,
+}
+
+fn filename(s: &str) -> bool {
+    !s.is_empty()
+        && s.bytes()
+            .all(|b| b.is_ascii_alphanumeric() || matches!(b, b'_' | b'.' | b'-'))
+}
+
+fn describe(path: &str) -> Option<Description<'_>> {
+    let (family, relative) = path.split_once('/')?;
+    let label = if family == "D5" { "formal" } else { family };
+    let closed = relative.strip_suffix('\n').unwrap_or(relative);
+    let mut reason = "path is not a canonical semantic artifact";
+    let gid = match family {
+        "D5" => path.strip_suffix(".lean").map(str::to_owned),
+        "Blueprint" => relative
+            .strip_prefix("D5/")
+            .and_then(|s| s.strip_suffix(".md"))
+            .map(|s| format!("D5/B/{s}")),
+        "Evidence" => relative.strip_prefix("D5/").and_then(|s| {
+            reason = "Evidence filename needs module.selector.kind";
+            let leaf = s.rsplit('/').next()?;
+            if leaf.split('.').count() != 3 {
+                return None;
+            }
+            let (prefix, kind) = s.rsplit_once('.')?;
+            Some(format!("D5/E/{prefix}--{kind}"))
+        }),
+        "Chronicle" => closed.strip_suffix(".md").and_then(|stem| {
+            let (prefix, name) = stem.split_once('-')?;
+            let date_text = prefix.replace('/', "-");
+            (date(&date_text) && filename(name)).then(|| format!("D5/C/{date_text}/{name}"))
+        }),
+        "Library" => closed.strip_suffix(".md").and_then(|s| {
+            let (bucket, name) = s.split_once('/')?;
+            if !filename(name) {
+                return None;
+            }
+            if bucket == "notes" {
+                return Some(format!("D5/L/{name}"));
+            }
+            camel(bucket).then(|| format!("D5/L/{bucket}/{name}"))
+        }),
+        "Papers" => relative
+            .strip_prefix("recipes/")
+            .and_then(|s| s.strip_suffix(".yaml"))
+            .map(|s| format!("D5/P/{s}"))
+            .or_else(|| {
+                closed
+                    .strip_prefix("frozen/")?
+                    .strip_suffix("/manifest.sha256")
+                    .filter(|s| paper(s))
+                    .map(|s| format!("D5/P/{s}--frozen"))
+            }),
+        _ => return None,
+    };
+    Some(Description {
+        label,
+        reason: gid.is_none().then_some(reason),
+        gid,
+    })
+}
+
+fn response(operation: u32, value: &str) -> Option<Vec<u8>> {
+    match operation {
+        0 => serde_json::to_vec(&parse(value)?).ok(),
+        1 => serde_json::to_vec(&describe(value)?).ok(),
+        _ => None,
+    }
+}
+
+/// Zero denotes an unrecognized address. A positive length exceeding capacity
+/// requests a larger buffer. Negative results are infrastructure failures.
+///
+/// # Safety
+/// The caller supplies a pinned UTF-16 string and a disjoint writable byte buffer
+/// for the given lengths. Neither pointer is retained.
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn trureturing_gid_v1(
+    operation: u32,
+    data: *const u16,
+    len: i32,
+    output: *mut u8,
+    capacity: i32,
+) -> i32 {
+    if data.is_null()
+        || !data.is_aligned()
+        || len < 0
+        || output.is_null()
+        || capacity < 0
+        || operation > 1
+    {
+        return -1;
+    }
+    let units = unsafe { std::slice::from_raw_parts(data, len as usize) };
+    std::panic::catch_unwind(|| {
+        let Ok(value) = String::from_utf16(units) else {
+            return 0;
+        };
+        let Some(bytes) = response(operation, &value) else {
+            return 0;
+        };
+        let Ok(size) = i32::try_from(bytes.len()) else {
+            return -1;
+        };
+        if size <= capacity {
+            unsafe {
+                std::ptr::copy_nonoverlapping(bytes.as_ptr(), output, bytes.len());
+            }
+        }
+        size
+    })
+    .unwrap_or(-1)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn repository_addresses_are_inverses_in_all_planes() {
+        for (gid, path) in [
+            ("D5/S2/Foo/Bar/Module", "D5/S2/Foo/Bar/Module.lean"),
+            (
+                "D5/B/X_Assumptions/Probe",
+                "Blueprint/D5/X_Assumptions/Probe.md",
+            ),
+            (
+                "D5/E/kernels/Probe.run--json",
+                "Evidence/D5/kernels/Probe.run.json",
+            ),
+            (
+                "D5/E/experiments/D5-X0123.h--log",
+                "Evidence/D5/experiments/D5-X0123.h.log",
+            ),
+            (
+                "D5/E/S1/Zone/Item.x--json",
+                "Evidence/D5/S1/Zone/Item.x.json",
+            ),
+            ("D5/C/2026-12-01/note-a", "Chronicle/2026/12/01-note-a.md"),
+            ("D5/L/item.1", "Library/notes/item.1.md"),
+            ("D5/L/Carrier/item.1", "Library/Carrier/item.1.md"),
+            ("D5/P/D5-P012", "Papers/recipes/D5-P012.yaml"),
+            (
+                "D5/P/D5-P012--frozen",
+                "Papers/frozen/D5-P012/manifest.sha256",
+            ),
+        ] {
+            assert_eq!(parse(gid).unwrap().path, path);
+            assert_eq!(describe(path).unwrap().gid.as_deref(), Some(gid));
+        }
+        let declaration = parse("D5/S0/Carrier/Probe.\u{03b1}_2").unwrap();
+        assert_eq!(declaration.selector, Some("\u{03b1}_2"));
+        assert_eq!(declaration.path, "D5/S0/Carrier/Probe.lean");
+    }
+
+    #[test]
+    fn tag_and_path_errors_do_not_cross_planes() {
+        for value in [
+            "D5",
+            "D5/S0",
+            "D5/S0/A/A/B",
+            "D5/S0/A/B.2",
+            "D5/S0/A/B--foo",
+            "D5/B/S0/A/B.x",
+            "D5/E/kernels/X.run",
+            "D5/E/S0/B/M.x--json--text",
+            "D5/C/2026-1-01/a",
+            "D5/L/Notes/a",
+            "D5/L/..",
+            "D5/P/D5-P012--draft",
+        ] {
+            assert!(parse(value).is_none(), "{value}");
+        }
+        assert!(describe("Meta/domains.yaml").is_none());
+        assert_eq!(
+            describe("Evidence/D5/x.x").unwrap().reason,
+            Some("Evidence filename needs module.selector.kind")
+        );
+        assert_eq!(
+            describe("Blueprint/D4/View.md").unwrap().reason,
+            Some("path is not a canonical semantic artifact")
+        );
+    }
+}
