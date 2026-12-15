@@ -1,9 +1,10 @@
 use super::{
     ROOT, Registry, Result,
-    conform::{Candidate, EXPERIMENTAL, Finding, REPORTS, add, experimental, is_policy_path},
+    conform::{Candidate, EXPERIMENTAL, Finding, REPORTS, add, is_policy_path, registration},
     entry::{Entry, Kind, Plane},
     facts::read_bytes,
 };
+use crate::policy::{self, EvidenceScope, Registration};
 use regex::Regex;
 use std::{
     collections::{HashMap, HashSet},
@@ -228,8 +229,7 @@ pub(super) fn inspect(
 }
 
 fn camel(value: &str) -> bool {
-    value.as_bytes().first().is_some_and(u8::is_ascii_uppercase)
-        && value.bytes().all(|byte| byte.is_ascii_alphanumeric())
+    policy::coordinate_segment(value.as_bytes(), true)
 }
 
 fn is_stratum(value: &str) -> bool {
@@ -241,10 +241,7 @@ fn special(value: &str) -> bool {
 }
 
 fn safe(value: &str) -> bool {
-    !matches!(value, "" | "." | "..")
-        && value
-            .bytes()
-            .all(|byte| byte.is_ascii_alphanumeric() || matches!(byte, b'_' | b'.' | b'-'))
+    policy::coordinate_segment(value.as_bytes(), false)
 }
 
 fn formal(parts: &[&str]) -> bool {
@@ -268,6 +265,108 @@ fn formal(parts: &[&str]) -> bool {
 
 fn controlled(parts: &[&str], domains: &Domains) -> bool {
     matches!(parts, [stratum, domain, ..] if domains.get(*domain).is_some_and(|value| value == stratum))
+}
+
+#[cfg(test)]
+mod coordinate_tests {
+    use super::*;
+
+    #[test]
+    fn external_material_overrides_registration_and_report_exceptions_are_narrow() {
+        for path in [
+            "experiments/new/probe.py",
+            "Evidence/D5/experiments/D5-X0001.run.json",
+            "docs/reports/new/README.md",
+            "docs/reports/licenses/results.json",
+            "docs/reports/new/results-LICENSE.json",
+            "docs/reports/NOTICE/draft.txt",
+            "docs/reports/new/data.txt",
+            "docs/reports/new/LICENSE.TXT",
+        ] {
+            for count in [0, 1, 2] {
+                assert!(
+                    matches!(registration(path, count), Registration::External),
+                    "{path}"
+                );
+            }
+        }
+        for path in [
+            "docs/reports/README.md",
+            "docs/reports/licenses/third-party.md",
+            "docs/reports/library-notice.txt",
+            "docs/reports/new/License-MIT.txt",
+        ] {
+            assert!(matches!(registration(path, 0), Registration::MissingReport));
+            assert!(matches!(registration(path, 1), Registration::Unique));
+            assert!(matches!(registration(path, 2), Registration::Ambiguous));
+        }
+        assert!(matches!(
+            registration("experiments-old/probe.py", 0),
+            Registration::Missing
+        ));
+    }
+
+    #[test]
+    fn coordinate_segments_match_the_original_byte_predicates() {
+        let compare = |value: &str| {
+            let original_camel = value.as_bytes().first().is_some_and(u8::is_ascii_uppercase)
+                && value.bytes().all(|b| b.is_ascii_alphanumeric());
+            let original_safe = !matches!(value, "" | "." | "..")
+                && value
+                    .bytes()
+                    .all(|b| b.is_ascii_alphanumeric() || matches!(b, b'_' | b'.' | b'-'));
+            assert_eq!(camel(value), original_camel, "{value:?}");
+            assert_eq!(safe(value), original_safe, "{value:?}");
+        };
+        for a in 0..=127 {
+            for b in 0..=127 {
+                compare(std::str::from_utf8(&[a, b]).unwrap());
+            }
+        }
+        for value in [
+            "",
+            ".",
+            "..",
+            "D5",
+            "X_Frontier",
+            "Foo-Bar",
+            "A\u{e9}",
+            "Good/../Bad",
+        ] {
+            compare(value);
+        }
+    }
+
+    #[test]
+    fn evidence_scope_requires_the_right_depth_and_formal_domain() {
+        use policy::evidence_scope;
+        assert!(matches!(
+            evidence_scope(2, true, false, false, false),
+            EvidenceScope::Experiments
+        ));
+        assert!(matches!(
+            evidence_scope(2, false, true, false, false),
+            EvidenceScope::Kernels
+        ));
+        assert!(matches!(
+            evidence_scope(2, false, false, true, false),
+            EvidenceScope::Special
+        ));
+        assert!(matches!(
+            evidence_scope(3, false, false, false, true),
+            EvidenceScope::Formal
+        ));
+        assert!(matches!(
+            evidence_scope(3, true, false, false, false),
+            EvidenceScope::Invalid
+        ));
+        assert!(matches!(
+            evidence_scope(2, false, false, false, true),
+            EvidenceScope::Invalid
+        ));
+        assert!(!formal(&["S1", "Phase", "Phase", "Basic"]));
+        assert!(formal(&["S1", "Phase", "Basic"]));
+    }
 }
 
 enum Coordinate<'a> {
@@ -416,12 +515,19 @@ fn allows(coordinate: Coordinate, registry: &Registry, domains: &Domains) -> boo
             selector,
             kind,
         } => {
-            let scope = match parts.as_slice() {
-                ["experiments", _] => "experiments",
-                ["kernels", _] => "kernels",
-                [zone, _] if special(zone) => "special",
-                [_, _, _, ..] if controlled(&parts, domains) => "formal",
-                _ => return false,
+            let zone = parts.first().copied().unwrap_or_default();
+            let scope = match policy::evidence_scope(
+                parts.len(),
+                zone == "experiments",
+                zone == "kernels",
+                special(zone),
+                controlled(&parts, domains),
+            ) {
+                EvidenceScope::Experiments => "experiments",
+                EvidenceScope::Kernels => "kernels",
+                EvidenceScope::Special => "special",
+                EvidenceScope::Formal => "formal",
+                EvidenceScope::Invalid => return false,
             };
             registry.evidence.iter().any(|artifact| {
                 artifact.name == kind
@@ -482,14 +588,15 @@ fn opaque_digest(path: &str) -> bool {
 }
 
 fn validate(path: &str, matches: &[&Entry], registry: &Registry, domains: &Domains) -> Result<()> {
-    if experimental(path) {
-        return Err(EXPERIMENTAL.into());
-    }
-    let [entry] = matches else {
-        return Err(format!(
-            "path must match exactly one FILEMAP entry; matches={}",
-            matches.len()
-        ));
+    let entry = match registration(path, matches.len()) {
+        Registration::External => return Err(EXPERIMENTAL.into()),
+        Registration::Unique => matches[0],
+        _ => {
+            return Err(format!(
+                "path must match exactly one FILEMAP entry; matches={}",
+                matches.len()
+            ));
+        }
     };
     if crate::policy::filemap_exact_entry(
         !path.contains('/'),
