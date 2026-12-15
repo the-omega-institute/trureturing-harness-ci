@@ -72,6 +72,13 @@ fn main() {
             }
         }
     }
+    if arguments.len() == 1 && arguments[0] == "published-tower" {
+        if let Err(error) = published_tower() {
+            eprintln!("{error}");
+            std::process::exit(1);
+        }
+        return;
+    }
     if arguments.len() == 1 && arguments[0] == "protected-delta-inputs" {
         if let Err(error) = protected_delta_inputs() {
             eprintln!("{error}");
@@ -95,6 +102,7 @@ fn main() {
     let managed = executable.with_file_name("managed").join("StrataLint.dll");
     let error = Command::new("dotnet")
         .env("TRURETURING_NATIVE_FIRST_FREEZE", "1")
+        .env("TRURETURING_NATIVE_TOWER", "1")
         .arg(managed)
         .args(arguments)
         .exec();
@@ -131,6 +139,17 @@ fn select_rule_build_inputs() -> trureturing_ci_detect::Result<()> {
     let request: RuleBuildInputs = serde_json::from_reader(io::stdin().lock())?;
     let inputs = request.select(installation)?;
     serde_json::to_writer(io::stdout().lock(), &inputs)?;
+    Ok(())
+}
+
+fn published_tower() -> trureturing_ci_detect::Result<()> {
+    let executable = env::current_exe()?;
+    let installation = executable
+        .parent()
+        .ok_or("admission installation has no directory")?;
+    let request: trureturing_ci_detect::historical_delta::TowerRequest =
+        serde_json::from_reader(io::stdin().lock())?;
+    serde_json::to_writer(io::stdout().lock(), &request.resolve(installation)?)?;
     Ok(())
 }
 

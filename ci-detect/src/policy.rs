@@ -69,6 +69,14 @@ pub fn historical_project_rows<T: Copy>(lookups: &[Option<T>]) -> (rows: Option<
     Some(values)
 }
 
+pub fn use_published_tower(
+    indexed: bool, observed: bool, authenticated_member: Option<bool>,
+) -> (published: bool)
+    ensures published == (!indexed && !observed && authenticated_member == Some(false)),
+{
+    !indexed && !observed && matches!(authenticated_member, Some(false))
+}
+
 pub fn use_historical_delta(
     change_count: usize, registration_removed: bool, pin_deleted: bool, candidate_has_release_paths: bool, registered: bool,
 ) -> (project: bool)

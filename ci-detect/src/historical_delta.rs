@@ -1,4 +1,4 @@
-use crate::policy::{historical_project_rows, use_historical_delta};
+use crate::policy::{historical_project_rows, use_historical_delta, use_published_tower};
 use crate::rule_build_inputs::{Material, verify_material};
 use crate::topology_projects::{ProjectInventoryRequest, hash};
 use serde::{Deserialize, Serialize};
@@ -184,6 +184,65 @@ pub struct Inputs {
     sources: BTreeMap<String, String>,
 }
 
+fn read_members(installation: &Path, digest: &str) -> crate::Result<Vec<u8>> {
+    let output = Command::new(installation.join("managed/tools-release-members"))
+        .args([digest, "empty"])
+        .output()?;
+    if !output.status.success() || !output.stderr.is_empty() {
+        return Err(format!(
+            "historical tools membership failed: {} {}",
+            output.status,
+            String::from_utf8_lossy(&output.stderr).trim_end()
+        )
+        .into());
+    }
+    Ok(output.stdout)
+}
+
+fn authenticated_members<'a>(members: &'a [u8], expected: &str) -> crate::Result<&'a str> {
+    if hash(members) != expected {
+        return Err("historical tools membership SHA-256 mismatch".into());
+    }
+    Ok(std::str::from_utf8(members)?)
+}
+
+#[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct TowerRequest {
+    pin: String,
+    tracked: bool,
+    observed: bool,
+}
+
+impl TowerRequest {
+    pub fn resolve(&self, installation: &Path) -> crate::Result<bool> {
+        self.resolve_with(|digest| read_members(installation, digest))
+    }
+
+    fn resolve_with(
+        &self,
+        read: impl FnOnce(&str) -> crate::Result<Vec<u8>>,
+    ) -> crate::Result<bool> {
+        #[derive(Deserialize)]
+        struct Pin {
+            sha256: String,
+        }
+        let pin: Pin = serde_json::from_str(&self.pin)?;
+        let member = match MEMBER_DIGESTS
+            .iter()
+            .find(|(digest, ..)| *digest == pin.sha256)
+        {
+            Some((digest, expected, _)) => {
+                let bytes = read(digest)?;
+                let members = authenticated_members(&bytes, expected)?;
+                Some(members.lines().any(|path| path == "tools/TOWER.yaml"))
+            }
+            None => None,
+        };
+        Ok(use_published_tower(self.tracked, self.observed, member))
+    }
+}
+
 impl Request {
     pub fn resolve(
         &self,
@@ -194,20 +253,7 @@ impl Request {
             installation,
             projects,
             include_str!("../historical-delta-sources.json"),
-            |digest| {
-                let output = Command::new(installation.join("managed/tools-release-members"))
-                    .args([digest, "empty"])
-                    .output()?;
-                if !output.status.success() || !output.stderr.is_empty() {
-                    return Err(format!(
-                        "historical tools membership failed: {} {}",
-                        output.status,
-                        String::from_utf8_lossy(&output.stderr).trim_end()
-                    )
-                    .into());
-                }
-                Ok(output.stdout)
-            },
+            |digest| read_members(installation, digest),
         )
     }
 
@@ -237,10 +283,7 @@ impl Request {
         let (_, inventory_digest, project_digest) =
             registered.expect("checked historical archive identity");
         let members = read_members(&self.digest)?;
-        if hash(&members) != *inventory_digest {
-            return Err("historical tools membership SHA-256 mismatch".into());
-        }
-        let text = std::str::from_utf8(&members)?;
+        let text = authenticated_members(&members, inventory_digest)?;
         let paths: Vec<_> = text.lines().map(str::to_owned).collect();
         let inventory = ProjectInventoryRequest::resolve_historical(project_digest, projects)?;
         let lookups: Vec<_> = paths
@@ -277,6 +320,44 @@ impl Request {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn tower_requires_an_unowned_path_and_authenticated_omission() {
+        for tracked in [true, false] {
+            for observed in [true, false] {
+                assert!(!use_published_tower(tracked, observed, None));
+                assert!(!use_published_tower(tracked, observed, Some(true)));
+                assert_eq!(
+                    use_published_tower(tracked, observed, Some(false)),
+                    !tracked && !observed
+                );
+            }
+        }
+    }
+
+    #[test]
+    fn tower_rejects_unknown_pins_duplicate_digests_and_corrupt_membership() {
+        let mut request = TowerRequest {
+            pin: serde_json::json!({"sha256": "f".repeat(64)}).to_string(),
+            observed: false,
+            tracked: false,
+        };
+        assert!(!request.resolve_with(|_| panic!("unknown archive")).unwrap());
+        request.pin = r#"{"sha256":"a","sha256":"b"}"#.to_owned();
+        assert!(
+            request
+                .resolve_with(|_| panic!("duplicate digest"))
+                .is_err()
+        );
+        request.pin = serde_json::json!({"sha256": MEMBER_DIGESTS[0].0}).to_string();
+        assert!(
+            request
+                .resolve_with(|_| Ok(b"tools/other\n".to_vec()))
+                .unwrap_err()
+                .to_string()
+                .contains("SHA-256 mismatch")
+        );
+    }
 
     #[test]
     fn historical_project_lookups_require_every_archived_row() {
