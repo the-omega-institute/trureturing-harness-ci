@@ -285,11 +285,11 @@ jobs:
           gh release download v0.1.1-pr.483.486.g3c784afc0b01 -R the-omega-institute/trureturing-tools \
             --pattern trureturing-tools.tar.gz --dir "$RUNNER_TEMP/tools-483"
           python3 -I -B ci-detect/tests/protected_delta_archive.py "$RUNNER_TEMP/installed/trureturing-admission" \
-            "$RUNNER_TEMP/tools-483/trureturing-tools.tar.gz" 656ab4b8e124554e2d83f8266db4675f905a06a2e656b6935caf4e66a5975173 --members 1135 --projects 52
+            "$RUNNER_TEMP/tools-483/trureturing-tools.tar.gz" 656ab4b8e124554e2d83f8266db4675f905a06a2e656b6935caf4e66a5975173 --members 1135 --projects 52 --published-tower
           gh release download v0.1.1-pr.299.487.gd4e6415ca18a -R the-omega-institute/trureturing-tools \
             --pattern trureturing-tools.tar.gz --dir "$RUNNER_TEMP/tools-299"
           python3 -I -B ci-detect/tests/protected_delta_archive.py "$RUNNER_TEMP/installed/trureturing-admission" \
-            "$RUNNER_TEMP/tools-299/trureturing-tools.tar.gz" ec44a94eb176d886d825baed1a033d0d262f7bda44d6c7d1651e6a3755e0d590 --members 1134 --projects 52
+            "$RUNNER_TEMP/tools-299/trureturing-tools.tar.gz" ec44a94eb176d886d825baed1a033d0d262f7bda44d6c7d1651e6a3755e0d590 --members 1134 --projects 52 --published-tower
       - name: Replay the published Admission against the paired material-selector archive
         env:
           GH_TOKEN: ${{ github.token }}

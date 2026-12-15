@@ -17,7 +17,7 @@ def digest(data):
 
 
 def compare(binary, archive, expected_sha256=ARCHIVE_SHA256, expected_count=1443,
-            expected_projects=54, project_archive=None):
+            expected_projects=54, project_archive=None, published_tower=False):
     assert digest(archive.read_bytes()) == expected_sha256
     projects = {}
     sources = {}
@@ -34,6 +34,13 @@ def compare(binary, archive, expected_sha256=ARCHIVE_SHA256, expected_count=1443
                 assert digest(raw) == catalog[member.name]["sha256"]
                 sources[member.name] = raw.decode()
     assert len(paths) == len(set(paths)) == expected_count and len(projects) == expected_projects and sources.keys() == catalog.keys()
+    if published_tower:
+        for tracked, observed in ((False, False), (True, False), (False, True)):
+            query = {"pin": json.dumps({"sha256": expected_sha256}), "tracked": tracked, "observed": observed}
+            result = subprocess.run([binary, "published-tower"], check=True,
+                                    input=json.dumps(query).encode(), capture_output=True)
+            assert not result.stderr
+            assert json.loads(result.stdout) is (not tracked and not observed and "tools/TOWER.yaml" not in paths)
     request = {"digest": expected_sha256, "change_count": 1, "pin_deleted": True, "candidate_has_release_paths": False}
     with tempfile.TemporaryDirectory() as temporary:
         inventory = Path(temporary) / "engineering-project-files.txt"
@@ -66,8 +73,9 @@ if __name__ == "__main__":
     parser.add_argument("sha256", nargs="?", default=ARCHIVE_SHA256)
     parser.add_argument("--members", type=int, default=1443)
     parser.add_argument("--projects", type=int, default=54)
+    parser.add_argument("--published-tower", action="store_true")
     parser.add_argument("--project-archive", type=Path,
                         help="source archive for the installed engineering catalog when a project was retired")
     args = parser.parse_args()
     compare(args.binary.resolve(), args.archive, args.sha256, args.members,
-            args.projects, args.project_archive)
+            args.projects, args.project_archive, args.published_tower)
