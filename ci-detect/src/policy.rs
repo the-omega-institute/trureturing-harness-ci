@@ -6,6 +6,44 @@ use vstd::prelude::*;
 
 verus! {
 
+pub fn inspector_enabled(reg: bool, omega: bool) -> (required: bool)
+    ensures required == (reg || omega),
+{
+    reg || omega
+}
+
+pub fn inspector_omega(count: usize, dir: bool, git: bool, no_subdir: bool,
+    oid: bool, tagged: bool) -> (valid: bool)
+    ensures valid == (count == 1 && dir && git && no_subdir && oid && tagged),
+{
+    count == 1 && dir && git && no_subdir && oid && tagged
+}
+
+pub fn inspector_git_agrees(root_keys: usize, host_keys: usize, counts: &[bool]) -> (valid: bool)
+    ensures valid == (root_keys == host_keys && root_keys == counts.len()
+        && forall|i:int| 0 <= i < counts.len() ==> #[trigger] counts@[i]),
+{
+    root_keys == host_keys && root_keys == counts.len() && first_missing_input(counts).is_none()
+}
+
+pub fn inspector_paths(actual: usize, matches: &[usize]) -> (valid: bool)
+    ensures valid == (actual == matches.len()
+        && forall|i:int| 0 <= i < matches.len() ==> #[trigger] matches@[i] == 1),
+{
+    if actual != matches.len() { return false; }
+    let mut i = 0;
+    while i < matches.len()
+        invariant
+            i <= matches.len(),
+            forall|j:int| 0 <= j < i ==> #[trigger] matches@[j] == 1,
+        decreases matches.len() - i,
+    {
+        if matches[i] != 1 { return false; }
+        i += 1;
+    }
+    true
+}
+
 // Segment states are empty, ".", "..", a legal name and a rejected prefix.
 pub open spec fn path_step(state: u8, unit: u16) -> u8 {
     if state == 4 || unit == 0 || unit == 92 { 4 }
@@ -161,6 +199,49 @@ pub fn add_check_option(seen: u8, flag: u8, has_value: bool) -> (next: u8)
     } else {
         8
     }
+}
+
+pub fn report_bytes_equal(first: &[u8], next: &[u8]) -> (equal: bool)
+    ensures equal == (first@ == next@),
+{
+    if first.len() != next.len() { return false; }
+    let mut i = 0;
+    while i < first.len()
+        invariant
+            i <= first.len(), first.len() == next.len(),
+            forall|j: int| 0 <= j < i ==> #[trigger] first@[j] == next@[j],
+        decreases first.len() - i,
+    {
+        if first[i] != next[i] { return false; }
+        i += 1;
+    }
+    assert(first@ =~= next@);
+    true
+}
+
+// The adapter sorts and deduplicates the requested and observed root names.
+pub fn report_roots_equal(requested: &[Vec<u8>], seen: &[Vec<u8>]) -> (equal: bool)
+    ensures equal == (requested.len() == seen.len() &&
+        forall|j: int| 0 <= j < requested.len() ==> (#[trigger] requested@[j])@ == seen@[j]@),
+{
+    if requested.len() != seen.len() { return false; }
+    let mut i = 0;
+    while i < requested.len()
+        invariant
+            i <= requested.len(), requested.len() == seen.len(),
+            forall|j: int| 0 <= j < i ==> (#[trigger] requested@[j])@ == seen@[j]@,
+        decreases requested.len() - i,
+    {
+        if !report_bytes_equal(&requested[i], &seen[i]) { return false; }
+        i += 1;
+    }
+    true
+}
+
+pub fn report_workspace_allowed(absolute: bool, regular: bool, mode: u32) -> (allowed: bool)
+    ensures allowed == (absolute && regular && (mode & 0o111u32) != 0),
+{
+    absolute && regular && (mode & 0o111u32) != 0
 }
 
 pub fn check_options_complete(seen: u8, delta: bool) -> (accepted: bool)

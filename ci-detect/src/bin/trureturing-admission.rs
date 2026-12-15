@@ -1,7 +1,14 @@
-use std::{env, ffi::OsString, io, os::unix::process::CommandExt, process::Command};
+use std::{
+    env,
+    ffi::OsString,
+    io,
+    os::unix::{fs::PermissionsExt, process::CommandExt},
+    path::Path,
+    process::Command,
+};
 use trureturing_ci_detect::policy::{
     add_check_option, check_options_complete, gate_authority_options_complete,
-    source_options_complete,
+    report_workspace_allowed, source_options_complete,
 };
 use trureturing_ci_detect::rule_build_inputs::RuleBuildInputs;
 
@@ -47,8 +54,34 @@ fn accepts(arguments: &[OsString]) -> bool {
     check_options_complete(seen, delta)
 }
 
+const REPORT_WORKSPACE: &str = "TRURETURING_ADMISSION_REPORT_WORKSPACE";
+
+fn installed_report_workspace(path: &Path) -> bool {
+    path.metadata().is_ok_and(|info| {
+        report_workspace_allowed(
+            path.is_absolute(),
+            info.is_file(),
+            info.permissions().mode(),
+        )
+    })
+}
+
 fn main() {
     let arguments: Vec<_> = env::args_os().skip(1).collect();
+    if arguments.len() == 1 && arguments[0] == "report-agreement" {
+        if let Err(error) = report_agreement() {
+            eprintln!("{error}");
+            std::process::exit(1);
+        }
+        return;
+    }
+    if arguments.len() == 1 && arguments[0] == "inspector-manifest" {
+        if let Err(error) = trureturing_ci_detect::inspector::check(io::stdin().lock()) {
+            eprintln!("{error}");
+            std::process::exit(1);
+        }
+        return;
+    }
     if arguments.len() == 1 && arguments[0] == "report-dependency-sources" {
         if let Err(error) = report_dependency_sources() {
             eprintln!("{error}");
@@ -100,15 +133,30 @@ fn main() {
         std::process::exit(2);
     });
     let managed = executable.with_file_name("managed").join("StrataLint.dll");
-    let error = Command::new("dotnet")
+    // The decoded manifest determines whether this check consumes a report.
+    let mut command = Command::new("dotnet");
+    if !env::var_os(REPORT_WORKSPACE)
+        .is_some_and(|path| installed_report_workspace(Path::new(&path)))
+    {
+        command.env_remove(REPORT_WORKSPACE);
+    }
+    let error = command
+        .env("TRURETURING_INSPECTOR_AGREEMENT", &executable)
         .env("TRURETURING_NATIVE_FIRST_FREEZE", "1")
         .env("TRURETURING_NATIVE_ENGINEERING", "1")
+        .env("TRURETURING_NATIVE_REPORT_AGREEMENT", "1")
         .env("TRURETURING_NATIVE_TOWER", "1")
         .arg(managed)
         .args(arguments)
         .exec();
     eprintln!("INFRASTRUCTURE_FAILURE cannot start current admission: {error}");
     std::process::exit(2);
+}
+
+fn report_agreement() -> trureturing_ci_detect::Result<()> {
+    let request: trureturing_ci_detect::report_agreement::Request =
+        serde_json::from_reader(io::stdin().lock())?;
+    request.check()
 }
 
 fn report_dependency_sources() -> trureturing_ci_detect::Result<()> {
@@ -176,6 +224,21 @@ fn protected_delta_inputs() -> trureturing_ci_detect::Result<()> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn report_workspace_requires_an_absolute_executable_file() {
+        let directory = tempfile::tempdir().unwrap();
+        let path = directory.path().join("reader");
+        assert!(!installed_report_workspace(directory.path()));
+        assert!(!installed_report_workspace(Path::new("Cargo.toml")));
+        assert!(!installed_report_workspace(&path));
+        std::fs::write(&path, b"reader").unwrap();
+        for (mode, allowed) in [(0o644, false), (0o700, true), (0o755, true), (0o600, false)] {
+            std::fs::set_permissions(&path, std::fs::Permissions::from_mode(mode)).unwrap();
+            assert_eq!(installed_report_workspace(&path), allowed);
+        }
+        assert!(!report_workspace_allowed(false, true, 0o755));
+    }
 
     fn check(args: &[&str]) -> bool {
         accepts(&args.iter().map(OsString::from).collect::<Vec<_>>())
