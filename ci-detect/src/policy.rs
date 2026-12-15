@@ -163,6 +163,12 @@ pub fn add_check_option(seen: u8, flag: u8, has_value: bool) -> (next: u8)
     }
 }
 
+pub fn report_workspace_allowed(absolute: bool, regular: bool, mode: u32) -> (allowed: bool)
+    ensures allowed == (absolute && regular && (mode & 0o111u32) != 0),
+{
+    absolute && regular && (mode & 0o111u32) != 0
+}
+
 pub fn check_options_complete(seen: u8, delta: bool) -> (accepted: bool)
     ensures accepted == (seen <= 7 && (seen & 1) != 0 && (!delta || (seen & 4) != 0)),
 {
