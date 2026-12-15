@@ -7,6 +7,7 @@ mod archive_paths;
 mod cache_ensure;
 mod compile_proof;
 mod compiled_judge;
+mod compiler_startup;
 mod conform;
 mod dependencies;
 mod deposit;

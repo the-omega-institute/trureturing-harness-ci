@@ -192,6 +192,15 @@ pub(super) fn claimed_path(name: &str, claimed: &BTreeSet<String>) -> bool {
 }
 
 pub(super) fn host_owns(root: &Path, name: &str, claimed: &BTreeSet<String>) -> Result<bool> {
+    host_owns_source(root, name, claimed, None)
+}
+
+fn host_owns_source(
+    root: &Path,
+    name: &str,
+    claimed: &BTreeSet<String>,
+    published: Option<(Mode, &[u8])>,
+) -> Result<bool> {
     if claimed_path(name, claimed) {
         return Ok(true);
     }
@@ -199,6 +208,9 @@ pub(super) fn host_owns(root: &Path, name: &str, claimed: &BTreeSet<String>) -> 
     for part in name.split('/') {
         relative.push(part);
         match fs::symlink_metadata(root.join(&relative)) {
+            Ok(info) if relative == Path::new(name) && info.is_file() => {
+                return Ok(!super::compiler_startup::matches(root, name, published)?);
+            }
             Ok(info) if relative == Path::new(name) || !info.is_dir() => return Ok(true),
             Ok(_) => {}
             Err(error) if error.kind() == io::ErrorKind::NotFound => {}
@@ -253,8 +265,8 @@ pub(super) fn supply_published_with_modes(
     rows: &mut Vec<WorktreeRow>,
     published: impl IntoIterator<Item = (String, Mode, Vec<u8>)>,
 ) -> Result<()> {
-    supply_files(root, rows, published, |name, _, _, claimed| {
-        host_owns(root, name, claimed)
+    supply_files(root, rows, published, |name, mode, bytes, claimed| {
+        host_owns_source(root, name, claimed, Some((mode, bytes)))
     })
 }
 
