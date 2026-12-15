@@ -54,6 +54,13 @@ jobs:
           ref: b78b393c40d80a0fce072db754db5ed4d3b4269b
           path: selftest-source-481
           persist-credentials: false
+      - name: Check out the Tools 483 source after worktree retirement
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+        with:
+          repository: the-omega-institute/trureturing-tools
+          ref: 3c784afc0b01a3878f4dbefd99b0d274046e3612
+          path: selftest-source-483
+          persist-credentials: false
       - uses: actions/setup-dotnet@26b0ec14cb23fa6904739307f278c14f94c95bf1
         env:
           DOTNET_INSTALL_DIR: ${{ runner.temp }}/admission-dotnet
@@ -121,7 +128,8 @@ jobs:
         run: |
           driver="$RUNNER_TEMP/admission-target/release/trureturing-admission"
           archive="$RUNNER_TEMP/trureturing-admission-$PLATFORM.tar.gz"
-          sources=(--selftest-source selftest-source-226 --selftest-source selftest-source-229 --selftest-source selftest-source-481)
+          sources=(--selftest-source selftest-source-226 --selftest-source selftest-source-229 --selftest-source selftest-source-481
+                  --selftest-source selftest-source-483)
           python3 -I -B ci-detect/package_admission.py "$driver" "$RUNNER_TEMP/admission-managed" pinned-tools-source "$RUNTIME" "$archive" "${sources[@]}"
           python3 -I -B ci-detect/package_admission.py "$driver" "$RUNNER_TEMP/admission-managed" pinned-tools-source "$RUNTIME" "$RUNNER_TEMP/repeat.tar.gz" "${sources[@]}"
           cmp "$archive" "$RUNNER_TEMP/repeat.tar.gz"
@@ -130,6 +138,9 @@ jobs:
           inventory="$RUNNER_TEMP/installed/selftest-sources/$(git -C selftest-source-481 rev-parse HEAD)/inventory.json"
           test "$(shasum -a 256 "$inventory" | awk '{print $1}')" = "80abdfaef93b1f07e657526b861cb4615ec2124b48f6ff1748085fe88802ce17"
           jq -e '.projects | length == 52' "$inventory"
+          current="$RUNNER_TEMP/installed/selftest-sources/$(git -C selftest-source-483 rev-parse HEAD)"
+          test "$(shasum -a 256 "$current/inventory.json" | awk '{print $1}')" = "42f4ea9217b15ee08e79d37cdb6db8e11f440a47b265d6b425a32277e6e3ede0"
+          jq -e '.projects | length == 52' "$current/inventory.json"
           for reader in tools/StrataLint.Engine/RepositoryIo/RegisteredCheckMaterials.cs tools/Trureturing.Truth/YamlSubsetParser.cs; do
             cmp "pinned-tools-source/$reader" "$RUNNER_TEMP/installed/sources/$reader"
           done
