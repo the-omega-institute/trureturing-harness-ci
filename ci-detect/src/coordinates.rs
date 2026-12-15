@@ -1,0 +1,205 @@
+use crate::policy::{self, EvidenceScope};
+
+const INVALID: u32 = u32::MAX;
+const EXACT: u32 = 1;
+const TRUTH: u32 = 2;
+const CONTENT: u32 = 4;
+const LEAN: u32 = 8;
+const LEAN_BUILD: u32 = 16;
+const COMMITTED: u32 = 32;
+
+fn repository_entry(path: &str, count: usize, flags: u32) -> u32 {
+    if flags > 63 || (count != 1 && flags != 0) {
+        return INVALID;
+    }
+    let report = path.strip_prefix("docs/reports/");
+    let text = report.is_some_and(|relative| relative.ends_with(".txt"));
+    let notice = text && {
+        let leaf = path.rsplit('/').next().unwrap().to_ascii_uppercase();
+        leaf.contains("LICENSE") || leaf.contains("NOTICE")
+    };
+    let registration = policy::filemap_registration(
+        path.starts_with("experiments/") || path.starts_with("Evidence/D5/experiments/"),
+        report.is_some(),
+        report == Some("README.md"),
+        report.is_some_and(|r| r.starts_with("licenses/") && r.ends_with(".md")),
+        text,
+        notice,
+        count,
+    );
+    let exact = flags & EXACT != 0;
+    let required =
+        policy::filemap_exact_entry(!path.contains('/'), path.starts_with("agents/"), exact);
+    let strict = path.starts_with("strict/");
+    let valid_source = policy::filemap_strict_source(
+        path.ends_with(".lean"),
+        flags & TRUTH != 0,
+        flags & CONTENT != 0,
+        flags & LEAN != 0,
+        flags & LEAN_BUILD != 0,
+        flags & COMMITTED != 0,
+    );
+    let coordinate = [
+        "D5/",
+        "Blueprint/",
+        "Evidence/",
+        "Library/",
+        "Papers/",
+        "Chronicle/",
+        "Meta/Digestion/",
+        "Golden/",
+    ]
+    .iter()
+    .any(|prefix| path.starts_with(prefix))
+        || (path.starts_with("Reg/")
+            && !matches!(path, "Reg/lakefile.toml" | "Reg/lake-manifest.json"));
+    policy::repository_entry(
+        registration,
+        required,
+        strict,
+        valid_source,
+        exact,
+        coordinate,
+    )
+}
+
+fn evaluate(operation: u32, value: &str, count: usize, flags: u32) -> u32 {
+    match operation {
+        0 => repository_entry(value, count, flags),
+        1 | 2 if count == 0 && flags == 0 => {
+            u32::from(policy::coordinate_segment(value.as_bytes(), operation == 2))
+        }
+        3 if flags <= 1 => match policy::evidence_scope(
+            count,
+            value == "experiments",
+            value == "kernels",
+            matches!(value, "X_Assumptions" | "X_Certificates" | "X_Frontier"),
+            flags == 1,
+        ) {
+            EvidenceScope::Invalid => 0,
+            EvidenceScope::Experiments => 1,
+            EvidenceScope::Kernels => 2,
+            EvidenceScope::Special => 3,
+            EvidenceScope::Formal => 4,
+        },
+        _ => INVALID,
+    }
+}
+
+/// # Safety
+/// The caller pins a UTF-16 string with exactly `len` readable units during this call.
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn trureturing_coordinates_v1(
+    operation: u32,
+    data: *const u16,
+    len: i32,
+    count: i32,
+    flags: u32,
+) -> u32 {
+    if data.is_null() || !data.is_aligned() || len < 0 || count < 0 {
+        return INVALID;
+    }
+    let units = unsafe { std::slice::from_raw_parts(data, len as usize) };
+    std::panic::catch_unwind(|| {
+        String::from_utf16(units).map_or(INVALID, |value| {
+            evaluate(operation, &value, count as usize, flags)
+        })
+    })
+    .unwrap_or(INVALID)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn call(operation: u32, value: &str, count: i32, flags: u32) -> u32 {
+        let data: Vec<_> = value.encode_utf16().collect();
+        unsafe {
+            trureturing_coordinates_v1(operation, data.as_ptr(), data.len() as i32, count, flags)
+        }
+    }
+
+    #[test]
+    fn external_materials_take_priority_even_on_missing_or_conflicting_paths() {
+        for count in [0, 1, 2] {
+            let flags = if count == 1 { EXACT } else { 0 };
+            for path in [
+                "experiments/x",
+                "Evidence/D5/experiments/x",
+                "docs/reports/sub/README.md",
+                "docs/reports/LICENSE/results.txt",
+                "docs/reports/licenses/x.json",
+            ] {
+                assert_eq!(call(0, path, count, flags), 2);
+            }
+            for path in [
+                "docs/reports/README.md",
+                "docs/reports/licenses/sub/x.md",
+                "docs/reports/x/third-party-notice.txt",
+                "docs/reports/LICENSE-MIT.txt",
+            ] {
+                assert_eq!(call(0, path, count, flags), if count == 1 { 0 } else { 3 });
+            }
+        }
+    }
+
+    #[test]
+    fn exact_entries_preserve_semantic_checks_and_strict_source_requirements() {
+        for path in ["Makefile", "agents/build.md"] {
+            assert_eq!(call(0, path, 1, 0), 4);
+            assert_eq!(call(0, path, 1, EXACT), 0);
+        }
+        for path in ["Reg/lakefile.toml", "Reg/lake-manifest.json", "src/a"] {
+            assert_eq!(call(0, path, 1, EXACT), 0);
+            assert_eq!(call(0, path, 1, 0), 1);
+        }
+        for path in [
+            "Reg/D5/Q",
+            "D5/Q",
+            "Blueprint/Q",
+            "Evidence/Q",
+            "Library/Q",
+            "Papers/Q",
+            "Chronicle/Q",
+            "Meta/Digestion/Q",
+            "Golden/Q",
+        ] {
+            assert_eq!(call(0, path, 1, EXACT), 1);
+        }
+        for flags in 0..64 {
+            assert_eq!(
+                call(0, "strict/X.lean", 1, flags),
+                if flags & 62 == 62 { 0 } else { 5 }
+            );
+            assert_eq!(call(0, "strict/X.txt", 1, flags), 5);
+        }
+    }
+
+    #[test]
+    fn segment_and_scope_wire_values_preserve_domain_and_depth() {
+        for (value, safe, camel) in [
+            ("A1", 1, 1),
+            ("x-y", 1, 0),
+            ("..", 0, 0),
+            ("A\u{e9}", 0, 0),
+            ("A\0B", 0, 0),
+        ] {
+            assert_eq!(call(1, value, 0, 0), safe);
+            assert_eq!(call(2, value, 0, 0), camel);
+        }
+        for (zone, scope) in [
+            ("experiments", 1),
+            ("kernels", 2),
+            ("X_Certificates", 3),
+            ("S1", 0),
+        ] {
+            assert_eq!(call(3, zone, 2, 0), scope);
+            assert_eq!(call(3, zone, 3, 0), 0);
+        }
+        assert_eq!(call(3, "S1", 3, 1), 4);
+        assert_eq!(call(0, "x", 2, EXACT), INVALID);
+        assert_eq!(call(0, "x", -1, 0), INVALID);
+        assert_eq!(call(3, "x", 3, 2), INVALID);
+        assert_eq!(call(4, "x", 0, 0), INVALID);
+    }
+}
