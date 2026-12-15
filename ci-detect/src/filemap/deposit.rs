@@ -88,9 +88,14 @@ pub(super) fn selected(
     registry: &Registry,
     rows: &[facts::WorktreeRow],
 ) -> Result<bool> {
-    if !registry.tracked_judge_program(PROFILE, rows.iter().find(|row| row.path == PROFILE))
-        || !matches!(registry.matches(SOURCE).as_slice(), [entry] if entry.kind == super::entry::Kind::Program)
-        || !source_selected(root, rows)?
+    let sources = registry.matches(SOURCE);
+    if !policy::filemap_deposit_registration(
+        registry.tracked_judge_program(PROFILE, rows.iter().find(|row| row.path == PROFILE)),
+        sources.len(),
+        sources
+            .first()
+            .is_some_and(|entry| entry.kind == super::entry::Kind::Program),
+    ) || !source_selected(root, rows)?
     {
         return Ok(false);
     }
@@ -128,6 +133,17 @@ mod tests {
         os::unix::fs::{PermissionsExt, symlink},
         process::Command,
     };
+
+    #[test]
+    fn retired_source_pattern_still_requires_the_registered_deposit_profile() {
+        use policy::filemap_deposit_registration as eligible;
+        assert!(eligible(true, 0, false));
+        assert!(eligible(true, 1, true));
+        assert!(!eligible(true, 1, false));
+        assert!(!eligible(true, 2, true));
+        assert!(!eligible(false, 0, false));
+        assert!(!eligible(false, 1, true));
+    }
 
     #[test]
     fn writer_requires_a_pinned_profile_for_this_platform() {

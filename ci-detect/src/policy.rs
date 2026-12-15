@@ -368,6 +368,13 @@ pub fn filemap_issued_runtime_pin(fixed: bool, layout: bool, canonical: bool, di
     filemap_scoped_lean_runtime_pin(fixed, layout, canonical, digest) && same_bytes(digest, issued)
 }
 
+/// The profile outlives the old source pattern. Ambiguous or non-program matches are invalid.
+pub fn filemap_deposit_registration(profile_registered: bool, source_count: usize, program: bool) -> (eligible: bool)
+    ensures eligible == (profile_registered && (source_count == 0 || (source_count == 1 && program))),
+{
+    profile_registered && (source_count == 0 || (source_count == 1 && program))
+}
+
 pub fn filemap_deposit_consumer(observed: bool, content_data: bool, frozen_state: bool, name: &str, field: &str) -> (selected: bool)
     ensures selected == (observed && content_data && frozen_state
         && name.spec_bytes() == "DagLedgerAlignWriter".spec_bytes()
