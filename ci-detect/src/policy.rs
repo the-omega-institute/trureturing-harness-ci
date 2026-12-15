@@ -6,6 +6,44 @@ use vstd::prelude::*;
 
 verus! {
 
+pub fn inspector_enabled(reg: bool, omega: bool) -> (required: bool)
+    ensures required == (reg || omega),
+{
+    reg || omega
+}
+
+pub fn inspector_omega(count: usize, dir: bool, git: bool, no_subdir: bool,
+    oid: bool, tagged: bool) -> (valid: bool)
+    ensures valid == (count == 1 && dir && git && no_subdir && oid && tagged),
+{
+    count == 1 && dir && git && no_subdir && oid && tagged
+}
+
+pub fn inspector_git_agrees(root_keys: usize, host_keys: usize, counts: &[bool]) -> (valid: bool)
+    ensures valid == (root_keys == host_keys && root_keys == counts.len()
+        && forall|i:int| 0 <= i < counts.len() ==> #[trigger] counts@[i]),
+{
+    root_keys == host_keys && root_keys == counts.len() && first_missing_input(counts).is_none()
+}
+
+pub fn inspector_paths(actual: usize, matches: &[usize]) -> (valid: bool)
+    ensures valid == (actual == matches.len()
+        && forall|i:int| 0 <= i < matches.len() ==> #[trigger] matches@[i] == 1),
+{
+    if actual != matches.len() { return false; }
+    let mut i = 0;
+    while i < matches.len()
+        invariant
+            i <= matches.len(),
+            forall|j:int| 0 <= j < i ==> #[trigger] matches@[j] == 1,
+        decreases matches.len() - i,
+    {
+        if matches[i] != 1 { return false; }
+        i += 1;
+    }
+    true
+}
+
 // Segment states are empty, ".", "..", a legal name and a rejected prefix.
 pub open spec fn path_step(state: u8, unit: u16) -> u8 {
     if state == 4 || unit == 0 || unit == 92 { 4 }

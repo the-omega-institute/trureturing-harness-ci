@@ -75,6 +75,13 @@ fn main() {
         }
         return;
     }
+    if arguments.len() == 1 && arguments[0] == "inspector-manifest" {
+        if let Err(error) = trureturing_ci_detect::inspector::check(io::stdin().lock()) {
+            eprintln!("{error}");
+            std::process::exit(1);
+        }
+        return;
+    }
     if arguments.len() == 1 && arguments[0] == "report-dependency-sources" {
         if let Err(error) = report_dependency_sources() {
             eprintln!("{error}");
@@ -134,6 +141,7 @@ fn main() {
         command.env_remove(REPORT_WORKSPACE);
     }
     let error = command
+        .env("TRURETURING_INSPECTOR_AGREEMENT", &executable)
         .env("TRURETURING_NATIVE_FIRST_FREEZE", "1")
         .env("TRURETURING_NATIVE_ENGINEERING", "1")
         .env("TRURETURING_NATIVE_REPORT_AGREEMENT", "1")

@@ -148,6 +148,11 @@ jobs:
           tar -xzf "$archive" -C "$RUNNER_TEMP/installed"
           (
             cd pinned-tools-source
+            project=tools/tests/StrataLint.Tests/StrataLint.Tests.csproj
+            tests='FullyQualifiedName~RegManifestAgreementTests'
+            dotnet test "$project" -c Release -p:RestoreLockedMode=true --filter "$tests"
+            TRURETURING_INSPECTOR_AGREEMENT="$RUNNER_TEMP/installed/trureturing-admission" \
+              dotnet test "$project" -c Release --no-build --filter "$tests"
             project=tools/tests/StrataLint.Engineering.Tests/StrataLint.Engineering.Tests.csproj
             dotnet test "$project" -c Release -p:RestoreLockedMode=true
             target="$(dotnet msbuild "$project" -property:Configuration=Release -getProperty:TargetDir)"
