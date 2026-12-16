@@ -77,6 +77,21 @@ jobs:
             linux-*) suffix=so ;;
           esac
           cp "$RUNNER_TEMP/admission-target/release/libtrureturing_ci_detect.$suffix" "$RUNNER_TEMP/admission-managed/trureturing-engineering"
+      - name: Install the released FILEMAP snapshot checker
+        env:
+          GH_TOKEN: ${{ github.token }}
+          PLATFORM: ${{ matrix.platform }}
+        run: |
+          case "$PLATFORM" in
+            linux-aarch64) digest=5a2c5cd1dd24c3430c4b84b22775423b79f8a2a0cdc6c30cff918c127452ac20 ;;
+            linux-x86_64) digest=85f282a8343718e18235c8441bdf462b1907a07f541957d974bf68c19d929117 ;;
+            macos-aarch64) digest=bdfee2214857f8beaad05058e49d7a785d1a804d2076628fd547a3c4649e462d ;;
+            *) exit 2 ;;
+          esac
+          asset="trureturing-ci-check-$PLATFORM.tar.gz"
+          gh release download ci-check-v0.1.0-alpha.120.pr.473 --pattern "$asset" --dir "$RUNNER_TEMP"
+          printf '%s  %s\n' "$digest" "$RUNNER_TEMP/$asset" | shasum -a 256 -c -
+          tar -xzf "$RUNNER_TEMP/$asset" -C "$RUNNER_TEMP/admission-managed" trureturing-ci-check
       - name: Compare current admission materials with the released selector and the original reader
         working-directory: pinned-tools-source
         env:
@@ -197,6 +212,10 @@ jobs:
             target="$(dotnet msbuild "$project" -property:Configuration=Release -getProperty:TargetDir)"
             cp "$RUNNER_TEMP/installed/managed/trureturing-engineering" "$target/"
             TRURETURING_NATIVE_ADMISSION_PLANE=1 dotnet test "$project" -c Release --no-build --filter "$tests"
+            tests='FullyQualifiedName~RepositorySymlinkTests|FullyQualifiedName~AgentInstructionLinkTests'
+            dotnet test "$project" -c Release --no-build --filter "$tests"
+            cp "$RUNNER_TEMP/installed/managed/trureturing-ci-check" "$target/"
+            TRURETURING_ISSUED_SNAPSHOT_LINKS=1 dotnet test "$project" -c Release --no-build --filter "$tests"
           )
           for reader in tools/StrataLint.Engine/RepositoryIo/RegisteredCheckMaterials.cs tools/Trureturing.Truth/YamlSubsetParser.cs; do
             cmp "pinned-tools-source/$reader" "$RUNNER_TEMP/installed/sources/$reader"
