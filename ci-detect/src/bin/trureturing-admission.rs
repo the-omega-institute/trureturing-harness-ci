@@ -71,6 +71,13 @@ fn installed_report_workspace(path: &Path) -> bool {
 
 fn main() {
     let arguments: Vec<_> = env::args_os().skip(1).collect();
+    if arguments.len() == 1 && arguments[0] == "material-sources" {
+        if let Err(error) = material_sources(io::stdin().lock(), io::stdout().lock()) {
+            eprintln!("{error}");
+            std::process::exit(1);
+        }
+        return;
+    }
     if arguments.len() == 1 && arguments[0] == "source-stages" {
         if let Err(error) =
             trureturing_ci_detect::current_capacity::stages(io::stdin().lock(), io::stdout().lock())
@@ -216,11 +223,57 @@ fn main() {
         .env("TRURETURING_NATIVE_GIT_RELEASE", "1")
         .env("TRURETURING_NATIVE_REPORT_AGREEMENT", "1")
         .env("TRURETURING_NATIVE_TOWER", "1")
+        .env("TRURETURING_MATERIAL_SOURCES", &executable)
         .arg(managed)
         .args(arguments)
         .exec();
     eprintln!("INFRASTRUCTURE_FAILURE cannot start current admission: {error}");
     std::process::exit(2);
+}
+
+fn material_sources(
+    input: impl io::Read,
+    output: impl io::Write,
+) -> trureturing_ci_detect::Result<()> {
+    #[derive(serde::Deserialize)]
+    #[serde(deny_unknown_fields)]
+    struct Literal {
+        local: bool,
+        indexed: bool,
+        analyzer: bool,
+        issued: bool,
+    }
+    let rows: Vec<Literal> = serde_json::from_reader(input)?;
+    let choices: Vec<_> = rows
+        .into_iter()
+        .map(|row| {
+            trureturing_ci_detect::policy::material_source(
+                row.local,
+                row.indexed,
+                row.analyzer,
+                row.issued,
+            )
+        })
+        .collect();
+    serde_json::to_writer(output, &choices)?;
+    Ok(())
+}
+
+#[test]
+fn preserves_literal_order_and_refuses_incomplete_facts() {
+    let rows: Vec<_> = (0..16)
+        .map(|i| {
+            serde_json::json!({
+                "local":i & 8 != 0, "indexed":i & 4 != 0, "analyzer":i & 2 != 0, "issued":i & 1 != 0
+            })
+        })
+        .collect();
+    let mut buf = Vec::new();
+    material_sources(&serde_json::to_vec(&rows).unwrap()[..], &mut buf).unwrap();
+    assert_eq!(buf, b"[3,2,1,1,3,3,3,3,0,0,0,0,0,0,0,0]");
+    let mut buf = Vec::new();
+    assert!(material_sources(&br#"[{"issued":true}]"#[..], &mut buf).is_err());
+    assert!(buf.is_empty());
 }
 
 fn report_agreement() -> trureturing_ci_detect::Result<()> {
