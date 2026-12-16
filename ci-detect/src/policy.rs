@@ -6,6 +6,21 @@ use vstd::prelude::*;
 
 verus! {
 
+// 0 is within limits, 1 observes an artifact, 2 blocks an artifact or directory.
+pub fn current_capacity(count: u32, soft: u32, hard: u32, directory: bool, tolerance: u32)
+    -> (level: u8)
+    ensures level <= 2,
+        directory ==> ((level == 2) == (count > tolerance) && level != 1),
+        !directory ==> ((level == 2) == (count > hard)
+            && (level == 1) == (soft < count <= hard)),
+{
+    if directory {
+        if count > tolerance { 2 } else { 0 }
+    } else if count > hard { 2 }
+    else if count > soft { 1 }
+    else { 0 }
+}
+
 pub fn gid_digits(digits: &[u8], count: usize) -> (valid: bool)
     ensures valid == (digits@.len() == count
         && forall|i: int| 0 <= i < digits@.len() ==> 48 <= #[trigger] digits@[i] <= 57),

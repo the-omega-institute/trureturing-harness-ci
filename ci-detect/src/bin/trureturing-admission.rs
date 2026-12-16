@@ -68,6 +68,15 @@ fn installed_report_workspace(path: &Path) -> bool {
 
 fn main() {
     let arguments: Vec<_> = env::args_os().skip(1).collect();
+    if arguments.len() == 1 && arguments[0] == "current-capacity" {
+        if let Err(error) =
+            trureturing_ci_detect::current_capacity::run(io::stdin().lock(), io::stdout().lock())
+        {
+            eprintln!("{error}");
+            std::process::exit(1);
+        }
+        return;
+    }
     if arguments.len() == 1 && arguments[0] == "report-agreement" {
         if let Err(error) = report_agreement() {
             eprintln!("{error}");
@@ -161,6 +170,7 @@ fn main() {
     }
     let error = command
         .env("TRURETURING_INSPECTOR_AGREEMENT", &executable)
+        .env("TRURETURING_CURRENT_CAPACITY", &executable)
         .env("TRURETURING_NATIVE_FIRST_FREEZE", "1")
         .env("TRURETURING_NATIVE_ENGINEERING", "1")
         .env("TRURETURING_NATIVE_COORDINATES", "1")
