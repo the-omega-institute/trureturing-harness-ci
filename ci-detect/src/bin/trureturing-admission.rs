@@ -166,6 +166,7 @@ fn main() {
         .env("TRURETURING_NATIVE_COORDINATES", "1")
         .env("TRURETURING_NATIVE_ADMISSION_PLANE", "1")
         .env("TRURETURING_NATIVE_FILEMAP_INDEX", "1")
+        .env("TRURETURING_ISSUED_SNAPSHOT_LINKS", "1")
         .env("TRURETURING_NATIVE_REPORT_AGREEMENT", "1")
         .env("TRURETURING_NATIVE_TOWER", "1")
         .arg(managed)

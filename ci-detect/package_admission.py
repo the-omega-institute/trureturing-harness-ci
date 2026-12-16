@@ -16,7 +16,7 @@ def package(command, managed, source, runtime, output):
         if relative.parts[0] == "runtimes" and relative.parts[1] != runtime:
             continue
         files["managed/" + relative.as_posix()] = path
-    for name in ("tools-release-members", "trureturing-lean-deposit", "trureturing-engineering",
+    for name in ("tools-release-members", "trureturing-lean-deposit", "trureturing-engineering", "trureturing-ci-check",
                  "StrataLint.dll", "StrataLint.deps.json", "StrataLint.runtimeconfig.json",
                  "StrataLint.Engine.dll", "StrataLint.Scribe.dll", "Microsoft.CodeAnalysis.CSharp.dll"):
         if "managed/" + name not in files:
@@ -40,7 +40,8 @@ def package(command, managed, source, runtime, output):
             for name, path in files.items():
                 member = tarfile.TarInfo(name)
                 member.size = path.stat().st_size
-                executable = name in ("trureturing-admission", "managed/tools-release-members", "managed/trureturing-lean-deposit")
+                executable = name in ("trureturing-admission", "managed/tools-release-members", "managed/trureturing-lean-deposit",
+                                      "managed/trureturing-ci-check")
                 member.mode = 0o755 if executable else 0o644
                 with path.open("rb") as contents:
                     archive.addfile(member, contents)
