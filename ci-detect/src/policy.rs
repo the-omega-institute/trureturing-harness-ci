@@ -21,6 +21,28 @@ pub fn current_capacity(count: u32, soft: u32, hard: u32, directory: bool, toler
     else { 0 }
 }
 
+pub fn library_document_blocks(added: bool, modified: bool, library: bool, markdown: bool,
+    lines: Option<u32>, limit: u32) -> (block: bool)
+    ensures block == ((added || modified) && library && markdown
+        && match lines { Some(count) => count > limit, None => false }),
+{
+    if (!added && !modified) || !library || !markdown { return false; }
+    match lines { Some(count) => count > limit, None => false }
+}
+
+// One bit per counted candidate path records membership in the protected snapshot.
+pub fn delta_directory(touched: bool, present: &[bool], limit: usize) -> (level: u8)
+    ensures level <= 2,
+        (level == 0) == (!touched || present.len() <= limit),
+        (level == 1) == (touched && present.len() > limit
+            && (forall|i: int| 0 <= i < present.len() ==> #[trigger] present@[i])),
+        (level == 2) == (touched && present.len() > limit
+            && (exists|i: int| 0 <= i < present.len() && !#[trigger] present@[i])),
+{
+    if !touched || present.len() <= limit { return 0; }
+    match first_missing_input(present) { Some(_) => 2, None => 1 }
+}
+
 pub fn gid_digits(digits: &[u8], count: usize) -> (valid: bool)
     ensures valid == (digits@.len() == count
         && forall|i: int| 0 <= i < digits@.len() ==> 48 <= #[trigger] digits@[i] <= 57),
