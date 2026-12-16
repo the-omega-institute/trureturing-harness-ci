@@ -194,36 +194,39 @@ fn workspace_report_sources(
 }
 
 // The PR 181 and PR 211 report workspaces always dispatch through the installed launcher.
-// The PR 236 and PR 467 workspaces use the staged Python producer when a driver is configured.
+// Workspaces from PR 236, PR 467 and PR 488 use the staged producer with a configured driver.
 fn dispatches_to_installed_inspector(
     platform: &str,
     digest: Option<&str>,
     driver_configured: bool,
 ) -> bool {
-    let (pr181, pr211, pr236, pr467) = match platform {
+    let (pr181, pr211, pr236, pr467, pr488) = match platform {
         "linux-arm64" => (
             "cdb13fdff3674e7e90e71f1174d24d85cf0914bbacd42a332f30f6c5f5cc40b0",
             "bcd24a9207c6e13caf64b453c6c2b8cad32b5e2a7ba4345ca75d51876799020d",
             "93291ec196da106113dcd3b69a8fa037b2ad7092ebab43bf59688ff9adc745bb",
             "c8cb2d602c93a4a152625a623b97ff12a8a3c16f0c024fc6fc85a02ef01542b8",
+            "3f8a79dd1447f79310b8e676c57d5a29a14875a2a684ef4536dacb7d6c15cbc6",
         ),
         "linux-x64" => (
             "f499d7a94633ae4b78d1b999e012cafa9296c2e6295cc9965d9abf6a63246a91",
             "a46a10da99b51e4446fdd2aac2186b669938e62a636e8272bd7ef7c120dca2d4",
             "f67dc9606d570fb7c9a5f43da24b77e25c8d7ec9023eb59fe1fbf1d8620fe6ec",
             "f69cce79f000caacb7459e92448924ee652f90c9bf1893ecbabc913fc4c55cb8",
+            "303be435b55db5518c3ca32744ed16f38df61041deed13db0846cf7831d61b6a",
         ),
         "macos-arm64" => (
             "66cebb7a47ee352ebd68cb42bcc0600603239e3fcaf516aacdb86a6ce08df954",
             "0f67a1a1ec07f54d9fdd8fd5f09552dce17adcc4538118982241462073cf2f86",
             "e2cafa191ba1cf6658eb9af4b66d40d4a860e545ee938859191c47b94dd8ff87",
             "1874746453cc6a98ad94031c5baefb98ced7dc4e8340c8953802cb22650d3ffe",
+            "f67407090a3fb229a8f1bea6bb19c840317b87f9c57a2a8bb52be05dd5d2ab47",
         ),
         _ => return false,
     };
     policy::installed_report_inspector(
         digest == Some(pr181) || digest == Some(pr211),
-        digest == Some(pr236) || digest == Some(pr467),
+        digest == Some(pr236) || digest == Some(pr467) || digest == Some(pr488),
         driver_configured,
     )
 }
@@ -666,6 +669,25 @@ bin_path = "tools/lean-inspector"
     }
 
     #[test]
+    fn scoped_488_requires_its_own_platform_and_default_driver() {
+        let validators = [
+            (
+                "linux-arm64",
+                "3f8a79dd1447f79310b8e676c57d5a29a14875a2a684ef4536dacb7d6c15cbc6",
+            ),
+            (
+                "linux-x64",
+                "303be435b55db5518c3ca32744ed16f38df61041deed13db0846cf7831d61b6a",
+            ),
+            (
+                "macos-arm64",
+                "f67407090a3fb229a8f1bea6bb19c840317b87f9c57a2a8bb52be05dd5d2ab47",
+            ),
+        ];
+        verify_selectable_validators(validators);
+    }
+
+    #[test]
     fn scoped_467_requires_its_own_platform_and_default_driver() {
         let validators = [
             (
@@ -681,7 +703,16 @@ bin_path = "tools/lean-inspector"
                 "1874746453cc6a98ad94031c5baefb98ced7dc4e8340c8953802cb22650d3ffe",
             ),
         ];
+        verify_selectable_validators(validators);
+    }
+
+    fn verify_selectable_validators(validators: [(&str, &str); 3]) {
         for (platform, digest) in validators {
+            assert!(!dispatches_to_installed_inspector(
+                platform,
+                Some(&"0".repeat(64)),
+                false
+            ));
             for (selected, _) in validators {
                 for configured in [false, true] {
                     assert_eq!(
