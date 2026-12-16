@@ -318,6 +318,13 @@ pub fn gate_authority_options_complete(count: usize, check: bool) -> (accepted: 
     count == 1 && check
 }
 
+
+pub fn gate_catalog_ordered(count: usize, ordered: &[bool]) -> (valid: bool)
+    ensures valid == (count > 0 && ordered@.len() + 1 == count
+        && forall|i:int| 0 <= i < ordered@.len() ==> #[trigger] ordered@[i]),
+{
+    count > 0 && ordered.len() == count - 1 && first_missing_input(ordered).is_none()
+}
 pub enum CheckOutcome { Success, Timeout, Cancelled, Failure }
 
 pub fn check_outcome(code: u8) -> (outcome: CheckOutcome)

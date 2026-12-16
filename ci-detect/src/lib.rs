@@ -1,5 +1,6 @@
 mod coordinates;
 mod engineering;
+pub mod gate_authority;
 mod gid;
 pub mod historical_delta;
 pub mod inspector;
