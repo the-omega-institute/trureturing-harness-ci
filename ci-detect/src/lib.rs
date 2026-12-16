@@ -1,5 +1,6 @@
 mod admission_plane;
 mod coordinates;
+pub mod current_capacity;
 mod engineering;
 pub mod gate_authority;
 mod gid;

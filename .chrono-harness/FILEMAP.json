@@ -696,6 +696,18 @@
       ]
     },
     {
+      "path": "ci-detect/src/current_capacity.rs",
+      "owner": "ci-detect",
+      "surface": "product",
+      "cost": "unmeasured",
+      "edges": [
+        {
+          "kind": "test-execution",
+          "to": "test:ci-detect-tests"
+        }
+      ]
+    },
+    {
       "path": "ci-detect/src/engineering.rs",
       "owner": "ci-detect",
       "surface": "product",
