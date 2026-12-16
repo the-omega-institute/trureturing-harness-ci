@@ -1,5 +1,6 @@
 use crate::policy;
 use serde::{Deserialize, Serialize};
+use std::collections::HashSet;
 use std::io::{Read, Write};
 
 #[derive(Deserialize)]
@@ -65,10 +66,151 @@ pub fn run(input: impl Read, output: impl Write) -> Result<(), Box<dyn std::erro
     Ok(())
 }
 
+#[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
+struct Delta {
+    document: u32,
+    limit: usize,
+    tolerance: usize,
+    changes: Vec<Change>,
+    directories: Vec<Directory>,
+}
+
+#[derive(Deserialize)]
+enum Kind {
+    Added,
+    Modified,
+    Deleted,
+    Copied,
+}
+
+#[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
+struct Change {
+    path: String,
+    kind: Kind,
+    // Require an explicit null when the candidate body is missing.
+    #[serde(deserialize_with = "Option::deserialize")]
+    lines: Option<u32>,
+}
+
+#[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
+struct Directory {
+    path: String,
+    present: Vec<bool>,
+}
+
+pub fn run_delta(input: impl Read, output: impl Write) -> Result<(), Box<dyn std::error::Error>> {
+    let Delta {
+        document,
+        limit,
+        tolerance,
+        changes,
+        directories,
+    } = serde_json::from_reader(input)?;
+    if limit > tolerance {
+        return Err("invalid directory capacity limits".into());
+    }
+    let mut touched = HashSet::new();
+    let mut findings = Vec::new();
+    for Change { path, kind, lines } in &changes {
+        touched.insert(path.rsplit_once('/').map_or(".", |(parent, _)| parent));
+        if policy::library_document_blocks(
+            matches!(kind, Kind::Added),
+            matches!(kind, Kind::Modified),
+            path.starts_with("Library/"),
+            path.rsplit_once('.')
+                .is_some_and(|(_, ext)| ext.eq_ignore_ascii_case("md")),
+            *lines,
+            document,
+        ) {
+            let count = lines.ok_or("missing document count")?;
+            findings.push(Finding {
+                path: path.clone(),
+                message: format!("library document spans {count} lines (hard limit {document}); split material into separate notes and link related notes"),
+                observe: false,
+            });
+        }
+    }
+    for Directory { path, present } in directories {
+        let count = present.len();
+        let level = policy::delta_directory(touched.contains(path.as_str()), &present, limit);
+        let message = match level {
+            0 => continue,
+            1 => format!(
+                "directory is overfull at {count} files (admission limit {limit}, repository tolerance {tolerance}), but this change introduced no capacity-counted path absent from the protected baseline; split per CLAUDE.md 8"
+            ),
+            2 => format!(
+                "directory contains {count} files (admission limit {limit}, repository tolerance {tolerance}; split per CLAUDE.md 8)"
+            ),
+            _ => return Err("invalid delta capacity result".into()),
+        };
+        findings.push(Finding {
+            path,
+            message,
+            observe: level == 1,
+        });
+    }
+    serde_json::to_writer(output, &findings)?;
+    Ok(())
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
     use serde_json::{Value, json};
+
+    #[test]
+    fn document_findings_precede_touched_directory_findings() {
+        let request = json!({
+            "document":3000,"limit":2,"tolerance":4,
+            "changes":[
+                {"path":"Library/a.md","kind":"Modified","lines":3000},
+                {"path":"Library/z.Md","kind":"Added","lines":3001},
+                {"path":"Library/a.md.bak","kind":"Added","lines":3001},
+                {"path":"library/lower.md","kind":"Added","lines":3001},
+                {"path":"Library/missing.md","kind":"Modified","lines":null},
+                {"path":"Library/copy.md","kind":"Copied","lines":3001},
+                {"path":"Library/d.md","kind":"Deleted","lines":3001},
+                {"path":"Library/b.md","kind":"Modified","lines":3002},
+                {"path":"root","kind":"Deleted","lines":null}
+            ],
+            "directories":[
+                {"path":"unrelated","present":[true,true,false]},
+                {"path":".","present":[true,true,true]},
+                {"path":"library","present":[true,false]},
+                {"path":"Library","present":[true,true,false]}
+            ]
+        });
+        let mut buf = Vec::new();
+        run_delta(&serde_json::to_vec(&request).unwrap()[..], &mut buf).unwrap();
+        assert_eq!(
+            serde_json::from_slice::<Value>(&buf).unwrap(),
+            json!([
+                {"Path":"Library/z.Md","Message":"library document spans 3001 lines (hard limit 3000); split material into separate notes and link related notes","Observe":false},
+                {"Path":"Library/b.md","Message":"library document spans 3002 lines (hard limit 3000); split material into separate notes and link related notes","Observe":false},
+                {"Path":".","Message":"directory is overfull at 3 files (admission limit 2, repository tolerance 4), but this change introduced no capacity-counted path absent from the protected baseline; split per CLAUDE.md 8","Observe":true},
+                {"Path":"Library","Message":"directory contains 3 files (admission limit 2, repository tolerance 4; split per CLAUDE.md 8)","Observe":false}
+            ])
+        );
+    }
+
+    #[test]
+    fn refuses_partial_delta_and_unknown_change_kinds() {
+        for change in [
+            json!({"path":"Library/a.md", "kind":"Modified"}),
+            json!({"path":"Library/a.md", "kind":"Unknown", "lines":3001}),
+            json!({"path":"Library/a.md", "kind":"Added", "lines":-1}),
+        ] {
+            let request = json!({
+                "document":3000,"limit":96,"tolerance":192,"changes":[change],"directories":[]
+            });
+            let mut buf = Vec::new();
+            assert!(run_delta(&serde_json::to_vec(&request).unwrap()[..], &mut buf).is_err());
+            assert!(buf.is_empty());
+        }
+    }
 
     #[test]
     fn preserves_order_and_classifies_both_limits() {
