@@ -410,6 +410,15 @@ fn run() -> Result<u8> {
             }
         }
     }
+    if matches!(args.as_slice(), [verb] if verb == "filemap-snapshot-links") {
+        return match trureturing_ci_detect::filemap::check_snapshot(io::stdin().lock()) {
+            Ok(()) => Ok(0),
+            Err(reason) => {
+                eprintln!("FILEMAP_SNAPSHOT_INVALID {reason}");
+                Ok(2)
+            }
+        };
+    }
     if args.first().is_some_and(|arg| arg == "filemap-conform") {
         let scope = match args.as_slice() {
             [_] => Some(None),
