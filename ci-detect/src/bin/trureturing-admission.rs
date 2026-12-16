@@ -26,6 +26,9 @@ fn accepts(arguments: &[OsString]) -> bool {
             options.first().is_some_and(|arg| arg == "--check"),
         );
     }
+    if command == "capacity-audit" {
+        return options.is_empty();
+    }
     if command == "check-source" {
         return source_options_complete(
             options.len(),
@@ -68,6 +71,24 @@ fn installed_report_workspace(path: &Path) -> bool {
 
 fn main() {
     let arguments: Vec<_> = env::args_os().skip(1).collect();
+    if arguments.len() == 1 && arguments[0] == "source-stages" {
+        if let Err(error) =
+            trureturing_ci_detect::current_capacity::stages(io::stdin().lock(), io::stdout().lock())
+        {
+            eprintln!("{error}");
+            std::process::exit(1);
+        }
+        return;
+    }
+    if arguments.len() == 1 && arguments[0] == "audit-counts" {
+        if let Err(error) =
+            trureturing_ci_detect::current_capacity::audit(io::stdin().lock(), io::stdout().lock())
+        {
+            eprintln!("{error}");
+            std::process::exit(1);
+        }
+        return;
+    }
     if arguments.len() == 1 && arguments[0] == "delta-capacity" {
         if let Err(error) = trureturing_ci_detect::current_capacity::run_delta(
             io::stdin().lock(),
@@ -142,6 +163,7 @@ fn main() {
         let usage = match arguments.first().and_then(|arg| arg.to_str()) {
             Some("gate-authority") => "USAGE: StrataLint gate-authority --check",
             Some("check-source") => SOURCE_USAGE,
+            Some("capacity-audit") => "USAGE: StrataLint capacity-audit",
             _ => USAGE,
         };
         eprintln!("{usage}");
