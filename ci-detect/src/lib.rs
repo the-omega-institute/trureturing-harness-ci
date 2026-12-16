@@ -7,6 +7,7 @@ mod git_batch;
 mod git_inventory;
 mod git_projection;
 mod git_records;
+mod git_release;
 pub mod historical_delta;
 pub mod inspector;
 pub mod policy;
