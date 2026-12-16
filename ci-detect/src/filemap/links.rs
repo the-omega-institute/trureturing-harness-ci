@@ -63,12 +63,6 @@ struct Snapshot {
     documents: Vec<(String, String)>,
 }
 
-fn problem(error: RegistryError) -> String {
-    match error {
-        RegistryError::Infrastructure(message) | RegistryError::Finding { message, .. } => message,
-    }
-}
-
 pub fn check_snapshot(input: impl std::io::Read) -> Result<()> {
     let snapshot: Snapshot = serde_json::from_reader(input).map_err(|e| e.to_string())?;
     if snapshot.links.is_empty() {
@@ -116,13 +110,7 @@ pub fn check_snapshot(input: impl std::io::Read) -> Result<()> {
             return Err("invalid or duplicate FILEMAP input".into());
         }
     }
-    let documents = source::collect(|name, _| {
-        let path = format!("Meta/{name}");
-        let text = contents
-            .get(&path)
-            .ok_or_else(|| format!("plain FILEMAP missing from snapshot: {path}"))?;
-        source::parse_bytes(text.as_bytes(), &path)
-    })?;
+    let documents = source::captured(&contents)?;
     let mut rules = Vec::new();
     let mut declared = HashMap::new();
     for (path, doc) in &documents {
@@ -136,8 +124,8 @@ pub fn check_snapshot(input: impl std::io::Read) -> Result<()> {
                 .and_then(toml::Value::as_str)
                 .ok_or("invalid file pattern")?;
             rules.push((
-                Pattern::parse(pattern).map_err(problem)?,
-                entry::exclusions(table, &location).map_err(problem)?,
+                Pattern::parse(pattern).map_err(RegistryError::message)?,
+                entry::exclusions(table, &location).map_err(RegistryError::message)?,
             ));
             if table.contains_key("symlink") {
                 let link = entry::parse_link(table, &location)?;

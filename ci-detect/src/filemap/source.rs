@@ -105,7 +105,19 @@ pub fn documents() -> Result<Vec<(String, Table)>> {
     collect(|name, included| read_document(&meta, name, included))
 }
 
-pub(super) fn collect(read: impl Fn(&str, bool) -> Result<Table>) -> Result<Vec<(String, Table)>> {
+pub(super) fn captured(
+    contents: &std::collections::HashMap<String, String>,
+) -> Result<Vec<(String, Table)>> {
+    collect(|name, _| {
+        let path = format!("Meta/{name}");
+        let text = contents
+            .get(&path)
+            .ok_or_else(|| format!("plain FILEMAP missing from snapshot: {path}"))?;
+        parse_bytes(text.as_bytes(), &path)
+    })
+}
+
+fn collect(read: impl Fn(&str, bool) -> Result<Table>) -> Result<Vec<(String, Table)>> {
     let root = read("FILEMAP.toml", false)?;
     let version = root.get("schema_version").and_then(Value::as_integer);
     if !matches!(version, Some(2..=6)) {

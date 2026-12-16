@@ -410,8 +410,16 @@ fn run() -> Result<u8> {
             }
         }
     }
-    if matches!(args.as_slice(), [verb] if verb == "filemap-snapshot-links") {
-        return match trureturing_ci_detect::filemap::check_snapshot(io::stdin().lock()) {
+    if let [verb] = args.as_slice()
+        && (verb == "filemap-snapshot-links" || verb == "filemap-snapshot-policy")
+    {
+        let input = io::stdin().lock();
+        let result = if verb == "filemap-snapshot-policy" {
+            trureturing_ci_detect::filemap::check_snapshot_policy(input)
+        } else {
+            trureturing_ci_detect::filemap::check_snapshot(input)
+        };
+        return match result {
             Ok(()) => Ok(0),
             Err(reason) => {
                 eprintln!("FILEMAP_SNAPSHOT_INVALID {reason}");
