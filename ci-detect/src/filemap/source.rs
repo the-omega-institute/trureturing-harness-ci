@@ -65,6 +65,10 @@ fn read_document(parent: &OwnedFd, name: &str, included: bool) -> Result<Table> 
     }
     let mut bytes = Vec::new();
     file.read_to_end(&mut bytes).map_err(|e| e.to_string())?;
+    parse_bytes(bytes.as_slice(), &location)
+}
+
+pub(super) fn parse_bytes(bytes: &[u8], location: &str) -> Result<Table> {
     if bytes.starts_with(&[0xef, 0xbb, 0xbf]) {
         return Err(invalid(&location, "bytes contain a UTF-8 BOM"));
     }
@@ -98,7 +102,11 @@ pub fn documents() -> Result<Vec<(String, Table)>> {
             format!("{ROOT}: {e}")
         }
     })?;
-    let root = read_document(&meta, "FILEMAP.toml", false)?;
+    collect(|name, included| read_document(&meta, name, included))
+}
+
+pub(super) fn collect(read: impl Fn(&str, bool) -> Result<Table>) -> Result<Vec<(String, Table)>> {
+    let root = read("FILEMAP.toml", false)?;
     let version = root.get("schema_version").and_then(Value::as_integer);
     if !matches!(version, Some(2..=6)) {
         return Err(invalid(ROOT, "root schema_version must be 2, 3, 4, 5 or 6"));
@@ -115,7 +123,7 @@ pub fn documents() -> Result<Vec<(String, Table)>> {
             ));
         }
         for name in names {
-            let doc = read_document(&meta, name, true)?;
+            let doc = read(name, true)?;
             let location = format!("Meta/{name}");
             if doc.len() != 2
                 || doc.get("schema_version").and_then(Value::as_integer) != version

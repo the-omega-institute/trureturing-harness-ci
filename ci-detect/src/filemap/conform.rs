@@ -260,48 +260,13 @@ impl<'a> Candidate<'a> {
                 return Err(format!("non-regular repository entry: {error}"));
             }
         }
-        for row in &links {
-            let path = row.path.as_str();
-            let reject = |reason| format!("non-regular repository entry {path}: {reason}");
-            let link = self
-                .registry
+        super::links::validate(&self.present, &self.by_path, |path| {
+            self.registry
                 .entries
                 .iter()
                 .find(|entry| entry.pattern() == path)
                 .and_then(|entry| entry.link.as_ref())
-                .filter(|link| row.link_target.as_ref() == Some(&link.target))
-                .ok_or_else(|| {
-                    reject("symlink target must exactly match its FILEMAP declaration")
-                })?;
-            let target = link.resolved.as_str();
-            if links
-                .iter()
-                .any(|row| target == row.path || below(target, &row.path))
-            {
-                return Err(reject(
-                    "symlink target must have no symlink ancestors or chains",
-                ));
-            }
-            if link.directory {
-                let mut members = self
-                    .present
-                    .iter()
-                    .filter(|row| below(&row.path, target))
-                    .peekable();
-                if self.by_path.contains_key(target)
-                    || members.peek().is_none()
-                    || members.any(|row| row.kind != FileKind::Regular)
-                {
-                    return Err(reject(
-                        "target directory must contain plain files, all present in the same snapshot",
-                    ));
-                }
-            } else if !self.by_path.contains_key(target) {
-                return Err(reject(
-                    "plain target file must be present in the same snapshot",
-                ));
-            }
-        }
+        })?;
         Ok(())
     }
 
@@ -487,7 +452,7 @@ impl<'a> Candidate<'a> {
     }
 }
 
-fn below(path: &str, parent: &str) -> bool {
+pub(super) fn below(path: &str, parent: &str) -> bool {
     path.strip_prefix(parent)
         .is_some_and(|suffix| suffix.starts_with('/'))
 }

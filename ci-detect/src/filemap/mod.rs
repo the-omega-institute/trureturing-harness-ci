@@ -20,6 +20,7 @@ mod inspector_manifests;
 mod inspector_planning;
 mod lean_build;
 mod lean_report;
+mod links;
 mod materials;
 mod paths;
 pub mod release;
@@ -32,6 +33,7 @@ mod source;
 mod truth_sources;
 mod workspace_package;
 
+pub use links::check_snapshot;
 pub use materials::CheckMaterials;
 use std::collections::{BTreeSet, HashSet};
 use toml::{Table, Value};
@@ -333,12 +335,12 @@ fn load_registry() -> std::result::Result<Registry, RegistryError> {
         }
     }
     for e in entries.iter().filter(|e| e.link.is_some()) {
-        if entries
-            .iter()
-            .filter(|candidate| candidate.matches(&e.row.pattern))
-            .count()
-            != 1
-        {
+        if !crate::policy::link_covered(
+            entries
+                .iter()
+                .filter(|candidate| candidate.matches(&e.row.pattern))
+                .count(),
+        ) {
             return Err(invalid(
                 ROOT,
                 format!(

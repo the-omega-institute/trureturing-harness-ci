@@ -230,6 +230,18 @@ pub fn current_work(current: bool, report_scope: bool, delta_scope: bool) -> (pl
 }
 
 verus! {
+pub fn link_covered(count: usize) -> (valid: bool)
+    ensures valid <==> count == 1,
+{
+    count == 1
+}
+
+pub fn plain_directory(file: bool, populated: bool, has_link: bool) -> (valid: bool)
+    ensures valid <==> !file && populated && !has_link,
+{
+    !file && populated && !has_link
+}
+
 pub fn filemap_scope_valid(has_paths: bool, actors: bool) -> (valid: bool)
     ensures valid <==> has_paths || actors
 {
