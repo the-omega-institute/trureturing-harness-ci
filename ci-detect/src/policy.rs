@@ -326,6 +326,33 @@ pub fn gate_catalog_ordered(count: usize, ordered: &[bool]) -> (valid: bool)
     count > 0 && ordered.len() == count - 1 && first_missing_input(ordered).is_none()
 }
 
+pub fn git_record_end(bytes: &[u8]) -> (end: Option<usize>)
+    ensures match end {
+        Some(i) => i < bytes.len() && bytes@[i as int] == 0
+            && (forall|j:int| 0 <= j < i ==> #[trigger] bytes@[j] != 0),
+        None => forall|j:int| 0 <= j < bytes.len() ==> #[trigger] bytes@[j] != 0,
+    },
+{
+    let mut i = 0;
+    while i < bytes.len()
+        invariant i <= bytes.len(),
+            forall|j:int| 0 <= j < i ==> #[trigger] bytes@[j] != 0,
+        decreases bytes.len() - i,
+    {
+        if bytes[i] == 0 { return Some(i); }
+        i += 1;
+    }
+    None
+}
+
+pub fn git_fields(tree: bool, count: usize, stage_zero: bool, valid_path: bool) -> (valid: bool)
+    ensures valid == (if tree { (count == 3 || count == 4) && valid_path }
+                      else { count == 3 && stage_zero }),
+{
+    if tree { (count == 3 || count == 4) && valid_path }
+    else { count == 3 && stage_zero }
+}
+
 pub fn manifest_order(indices: &[usize], size: usize) -> (valid: bool)
     ensures valid == (forall|i:int| 0 <= i < indices@.len() ==>
         (#[trigger] indices@[i] < size && (i == 0 || indices@[i-1] < indices@[i]))),

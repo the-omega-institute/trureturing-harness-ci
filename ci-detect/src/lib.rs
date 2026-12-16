@@ -3,6 +3,7 @@ mod coordinates;
 mod engineering;
 pub mod gate_authority;
 mod gid;
+mod git_records;
 pub mod historical_delta;
 pub mod inspector;
 pub mod policy;

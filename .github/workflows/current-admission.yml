@@ -217,6 +217,9 @@ jobs:
             dotnet test "$project" -c Release --no-build --filter "$tests"
             cp "$RUNNER_TEMP/installed/managed/trureturing-ci-check" "$target/"
             TRURETURING_ISSUED_SNAPSHOT_LINKS=1 dotnet test "$project" -c Release --no-build --filter "$tests"
+            tests='FullyQualifiedName~GitIndexRepositoryFilesTests|FullyQualifiedName~GitRepositoryTreeStreamTests'
+            dotnet test "$project" -c Release --no-build --filter "$tests"
+            TRURETURING_NATIVE_GIT_RECORDS=1 TRURETURING_ISSUED_SNAPSHOT_LINKS=1 dotnet test "$project" -c Release --no-build --filter "$tests|FullyQualifiedName~RepositorySymlinkTests|FullyQualifiedName~AgentInstructionLinkTests"
           )
           for reader in tools/StrataLint.Engine/RepositoryIo/RegisteredCheckMaterials.cs tools/Trureturing.Truth/YamlSubsetParser.cs; do
             cmp "pinned-tools-source/$reader" "$RUNNER_TEMP/installed/sources/$reader"
