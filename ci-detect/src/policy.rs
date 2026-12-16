@@ -326,6 +326,23 @@ pub fn gate_catalog_ordered(count: usize, ordered: &[bool]) -> (valid: bool)
     count > 0 && ordered.len() == count - 1 && first_missing_input(ordered).is_none()
 }
 
+pub fn manifest_order(indices: &[usize], size: usize) -> (valid: bool)
+    ensures valid == (forall|i:int| 0 <= i < indices@.len() ==>
+        (#[trigger] indices@[i] < size && (i == 0 || indices@[i-1] < indices@[i]))),
+{
+    let mut i = 0;
+    while i < indices.len()
+        invariant i <= indices.len(),
+            forall|j:int| 0 <= j < i ==> (#[trigger] indices@[j] < size
+                && (j == 0 || indices@[j-1] < indices@[j])),
+        decreases indices.len() - i,
+    {
+        if indices[i] >= size || (i != 0 && indices[i-1] >= indices[i]) { return false; }
+        i += 1;
+    }
+    true
+}
+
 pub fn plane_use_protected(current: bool, protected: bool) -> (deleted: bool)
     ensures deleted == (!current && protected),
 {

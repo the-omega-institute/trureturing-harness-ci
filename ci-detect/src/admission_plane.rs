@@ -3,6 +3,8 @@ use crate::policy;
 use regex::Regex;
 use serde::Deserialize;
 
+mod manifest;
+
 // Same wildcard language as the FILEMAP producer's entry::Pattern (#451).
 // At this stage only exclusions must be safe repository patterns.
 struct Pattern {
@@ -11,9 +13,9 @@ struct Pattern {
 }
 
 impl Pattern {
-    fn parse(s: &str, exclusion: bool) -> Result<Self, String> {
+    fn parse(s: &str, strict: bool) -> Result<Self, String> {
         if s.contains('?')
-            || exclusion
+            || strict
                 && (s.trim() != s
                     || s.bytes().any(|b| !(b' '..=b'~').contains(&b) || b == b'\\')
                     || s.split('/').any(|part| matches!(part, "" | "." | "..")))
@@ -91,11 +93,11 @@ impl Rule {
     }
 }
 
-fn compile(rows: Vec<Row>) -> Result<Vec<Rule>, String> {
+fn compile(rows: Vec<Row>, strict: bool) -> Result<Vec<Rule>, String> {
     rows.into_iter()
         .map(|row| {
             Ok(Rule {
-                pattern: Pattern::parse(&row.pattern, false)?,
+                pattern: Pattern::parse(&row.pattern, strict)?,
                 judge: row.judge,
                 exclude: row
                     .exclude
@@ -109,8 +111,11 @@ fn compile(rows: Vec<Row>) -> Result<Vec<Rule>, String> {
 
 // Return the classification, or the first failing endpoint and its exact match count.
 fn evaluate(request: Request) -> Result<[u32; 3], String> {
-    let current = compile(request.candidate)?;
-    let protected = request.baseline.map(compile).transpose()?;
+    let current = compile(request.candidate, false)?;
+    let protected = request
+        .baseline
+        .map(|rows| compile(rows, false))
+        .transpose()?;
     let mut state = 0;
     for (i, endpoint) in request.endpoints.iter().enumerate() {
         let rules = if policy::plane_use_protected(endpoint.current, endpoint.protected) {
