@@ -89,9 +89,10 @@ jobs:
             *) exit 2 ;;
           esac
           asset="trureturing-ci-check-$PLATFORM.tar.gz"
-          gh release download ci-check-v0.1.0-alpha.120.pr.473 --pattern "$asset" --dir "$RUNNER_TEMP"
-          printf '%s  %s\n' "$digest" "$RUNNER_TEMP/$asset" | shasum -a 256 -c -
-          tar -xzf "$RUNNER_TEMP/$asset" -C "$RUNNER_TEMP/admission-managed" trureturing-ci-check
+          checker="$RUNNER_TEMP/snapshot-checker"
+          gh release download ci-check-v0.1.0-alpha.120.pr.473 --pattern "$asset" --dir "$checker"
+          printf '%s  %s\n' "$digest" "$checker/$asset" | shasum -a 256 -c -
+          tar -xzf "$checker/$asset" -C "$RUNNER_TEMP/admission-managed" trureturing-ci-check
       - name: Compare current admission materials with the released selector and the original reader
         working-directory: pinned-tools-source
         env:
