@@ -13,6 +13,7 @@ pub fn installed_report_inspector(
     driver_configured: bool,
 ) -> (installed: bool)
     ensures
+        installed == (fixed || (selectable && !driver_configured)),
         fixed ==> installed,
         !fixed && driver_configured ==> !installed,
         !fixed && !driver_configured ==> installed == selectable,
