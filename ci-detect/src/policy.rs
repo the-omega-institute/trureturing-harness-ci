@@ -405,6 +405,77 @@ pub fn git_inventory_conflict(indexed: bool, pinned: bool, mode_changed: bool)
     indexed && (pinned || mode_changed)
 }
 
+pub fn release_hex(text: &[u8], digest: bool) -> (valid: bool)
+    ensures valid == (text.len() == (if digest { 64usize } else { 40usize })
+        && forall|i:int| 0 <= i < text.len() ==> (48 <= #[trigger] text@[i] <= 57
+            || 97 <= text@[i] <= 102 || (!digest && 65 <= text@[i] <= 70))),
+{
+    if text.len() != (if digest { 64 } else { 40 }) { return false; }
+    let mut i = 0;
+    while i < text.len()
+        invariant i <= text.len(),
+            forall|j:int| 0 <= j < i ==> (48 <= #[trigger] text@[j] <= 57
+                || 97 <= text@[j] <= 102 || (!digest && 65 <= text@[j] <= 70)),
+        decreases text.len() - i,
+    {
+        let c = text[i];
+        if !(48 <= c && c <= 57 || 97 <= c && c <= 102
+            || (!digest && 65 <= c && c <= 70)) { return false; }
+        i += 1;
+    }
+    true
+}
+
+pub fn release_member(regular: bool, tool: bool, path: bool, executable: bool) -> (mode: u8)
+    ensures mode == (if !regular || !tool || !path { 0u8 } else if executable { 2u8 } else { 1u8 }),
+{
+    if !regular || !tool || !path { 0 } else if executable { 2 } else { 1 }
+}
+
+pub fn release_matches(regular: bool, mode: bool, bytes: Option<bool>, hash: Option<bool>) -> (valid: bool)
+    ensures valid == (regular && mode && bytes != Some(false) && hash != Some(false)),
+{
+    regular && mode && bytes != Some(false) && hash != Some(false)
+}
+
+// RawChangeKind: Added, Modified, Deleted, Copied. None means no change.
+pub fn release_change(before: bool, after: bool, same_mode: bool, same_body: bool) -> (kind: Option<u8>)
+    ensures kind == (if !before && after { Some(0u8) } else if before && !after { Some(2u8) }
+        else if before && after && (!same_mode || !same_body) { Some(1u8) } else { None }),
+{
+    if before != after {
+        if after { Some(0) } else { Some(2) }
+    } else if before && !(same_mode && same_body) { Some(1) } else { None }
+}
+
+pub fn git_preferred_change(first: u8, second: u8) -> (kind: u8)
+    requires first <= 3, second <= 3,
+    ensures kind == (if first == 2 || second == 2 { 2u8 } else if first == 0 || second == 0 { 0u8 }
+        else if first == 1 || second == 1 { 1u8 } else { 3u8 }),
+{
+    if first == 2 || second == 2 { 2 } else if first < second { first } else { second }
+}
+
+pub fn git_untracked(previous: Option<u8>) -> (result: (u8, bool))
+    ensures result.0 == (match previous { Some(kind) => kind, None => 0u8 }),
+        result.1 == (previous == Some(2u8)),
+{
+    match previous { Some(kind) => (kind, kind == 2), None => (0, false) }
+}
+
+pub fn retired_eligible(available: bool, pin_absent: bool, active: bool, registration_ok: bool)
+    -> (eligible: bool)
+    ensures eligible == (available && pin_absent && !active && registration_ok),
+{
+    available && pin_absent && !active && registration_ok
+}
+
+pub fn release_source(pin: bool, tools: bool) -> (source: u8)
+    ensures source == (if !pin { 0u8 } else if tools { 2u8 } else { 1u8 }),
+{
+    if !pin { 0 } else if tools { 2 } else { 1 }
+}
+
 pub fn git_record_end(bytes: &[u8]) -> (end: Option<usize>)
     ensures match end {
         Some(i) => i < bytes.len() && bytes@[i as int] == 0

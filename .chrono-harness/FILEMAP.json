@@ -780,6 +780,18 @@
       ]
     },
     {
+      "path": "ci-detect/src/git_release.rs",
+      "owner": "ci-detect",
+      "surface": "product",
+      "cost": "unmeasured",
+      "edges": [
+        {
+          "kind": "test-execution",
+          "to": "test:ci-detect-tests"
+        }
+      ]
+    },
+    {
       "path": "ci-detect/src/historical_delta.rs",
       "owner": "ci-detect",
       "surface": "product",
