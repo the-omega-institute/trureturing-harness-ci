@@ -1,0 +1,265 @@
+//! Protected tree selection. Returned indices reference the original Git rows.
+use crate::{admission_plane::Pattern, policy};
+use serde::Deserialize;
+use std::collections::HashSet;
+
+const PIN: &str = "Meta/tools-release.json";
+
+fn document(path: &str) -> bool {
+    if path == "Meta/FILEMAP.toml" {
+        return true;
+    }
+    path.strip_prefix("Meta/FILEMAP.")
+        .and_then(|s| s.strip_suffix(".toml"))
+        .is_some_and(|s| {
+            s.split('.').all(|part| {
+                part.as_bytes().first().is_some_and(u8::is_ascii_lowercase)
+                    && part
+                        .bytes()
+                        .all(|b| b.is_ascii_lowercase() || b.is_ascii_digit())
+            })
+        })
+}
+
+#[derive(Deserialize)]
+struct Row {
+    path: String,
+    oid: String,
+    requested: bool,
+    link: bool,
+}
+#[derive(Deserialize)]
+struct Projection {
+    rows: Vec<Row>,
+    hashing: bool,
+}
+
+fn project(input: Projection) -> [Vec<usize>; 2] {
+    let mut kept = vec![];
+    let mut ids = HashSet::new();
+    for (i, row) in input.rows.iter().enumerate() {
+        if policy::git_keep_body(
+            row.requested,
+            row.path == PIN,
+            row.link,
+            document(&row.path),
+        ) {
+            kept.push(i);
+            ids.insert(&row.oid);
+        }
+    }
+    // A later selected alias still needs the first representative of its object.
+    let mut seen = HashSet::new();
+    let objects = input
+        .rows
+        .iter()
+        .enumerate()
+        .filter_map(|(i, row)| {
+            policy::git_fetch_object(
+                ids.contains(&row.oid),
+                input.hashing,
+                false,
+                !seen.insert(&row.oid),
+            )
+            .then_some(i)
+        })
+        .collect();
+    [kept, objects]
+}
+
+#[derive(Deserialize)]
+struct Selection {
+    paths: Vec<String>,
+    specs: Vec<String>,
+    links: Option<HashSet<usize>>,
+}
+
+fn select(input: Selection) -> Vec<i32> {
+    let rules: Vec<_> = input
+        .specs
+        .iter()
+        .map(|s| {
+            s.strip_prefix(":(glob)")
+                .map(|pattern| Pattern::parse(pattern, false))
+        })
+        .collect();
+    let mut selected = vec![];
+    let mut include_policy = false;
+    for (i, path) in input.paths.iter().enumerate() {
+        let mut keep = false;
+        for (j, rule) in rules.iter().enumerate() {
+            keep = match rule {
+                Some(Ok(pattern)) => pattern.matches(path),
+                // Preserve Any's short-circuiting when an earlier rule matched.
+                Some(Err(_)) => return vec![-1 - j as i32],
+                None => {
+                    let spec = &input.specs[j];
+                    let literal = spec.strip_prefix(":(literal)").unwrap_or(spec);
+                    path.strip_prefix(literal).is_some_and(|rest| {
+                        rest.is_empty() || literal.ends_with('/') || rest.starts_with('/')
+                    })
+                }
+            };
+            if keep {
+                break;
+            }
+        }
+        if keep || (input.links.is_some() && path == PIN) {
+            selected.push(i as i32);
+            include_policy |= input.links.as_ref().is_some_and(|links| links.contains(&i));
+        }
+    }
+    if include_policy {
+        let mut seen: HashSet<_> = selected.iter().map(|&i| &input.paths[i as usize]).collect();
+        for (i, path) in input.paths.iter().enumerate() {
+            if document(path) && seen.insert(path) {
+                selected.push(i as i32);
+            }
+        }
+    }
+    selected
+}
+
+#[derive(Deserialize)]
+struct Referents {
+    paths: Vec<String>,
+    retained: HashSet<String>,
+    targets: HashSet<String>,
+}
+fn expand(input: Referents) -> Vec<usize> {
+    input
+        .paths
+        .iter()
+        .enumerate()
+        .filter_map(|(i, path)| {
+            let exact = input.targets.contains(path);
+            let child = path
+                .match_indices('/')
+                .any(|(n, _)| input.targets.contains(&path[..n]));
+            policy::git_scope_referent(input.retained.contains(path), exact, child).then_some(i)
+        })
+        .collect()
+}
+
+#[derive(Deserialize)]
+struct Objects {
+    ids: Vec<String>,
+    loaded: HashSet<String>,
+}
+fn missing(input: Objects) -> Vec<usize> {
+    let mut seen = HashSet::new();
+    input
+        .ids
+        .iter()
+        .enumerate()
+        .filter_map(|(i, id)| {
+            policy::git_fetch_object(true, false, input.loaded.contains(id), !seen.insert(id))
+                .then_some(i)
+        })
+        .collect()
+}
+
+pub(crate) fn run(operation: i32, data: &[u8]) -> Result<Vec<u8>, i32> {
+    match operation {
+        4 => serde_json::to_vec(&project(serde_json::from_slice(data).map_err(|_| -1)?)),
+        5 => serde_json::to_vec(&select(serde_json::from_slice(data).map_err(|_| -1)?)),
+        6 => serde_json::to_vec(&expand(serde_json::from_slice(data).map_err(|_| -1)?)),
+        7 => serde_json::to_vec(&missing(serde_json::from_slice(data).map_err(|_| -1)?)),
+        _ => return Err(-1),
+    }
+    .map_err(|_| -1)
+}
+
+/// # Safety
+/// The caller provides len readable UTF-16 units for the Git entry mode.
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn trureturing_git_projection_mode_v1(
+    mode: *const u16,
+    len: i32,
+    blob: i32,
+    sized: i32,
+) -> i32 {
+    if mode.is_null() || !mode.is_aligned() || len != 6 {
+        return 0;
+    }
+    let units = unsafe { std::slice::from_raw_parts(mode, 6) };
+    policy::git_entry_mode(
+        units == b"100644".map(u16::from),
+        units == b"100755".map(u16::from),
+        units == b"120000".map(u16::from),
+        blob == 1,
+        sized == 1,
+    ) as i32
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    #[test]
+    fn shared_objects_keep_first_representative_without_retaining_other_paths() {
+        let mut request = serde_json::json!({"rows":[
+            {"path":"a","oid":"abc","requested":false,"link":false},
+            {"path":"b","oid":"other","requested":false,"link":false},
+            {"path":"c","oid":"abc","requested":true,"link":false},
+            {"path":"Meta/FILEMAP.docs.reports.toml","oid":"p","requested":false,"link":false},
+            {"path":"Meta/tools-release.json","oid":"q","requested":false,"link":false},
+            {"path":"link","oid":"r","requested":false,"link":true}
+        ],"hashing":false});
+        assert_eq!(
+            run(4, request.to_string().as_bytes()).unwrap(),
+            b"[[2,3,4,5],[0,3,4,5]]"
+        );
+        request["hashing"] = true.into();
+        assert_eq!(
+            run(4, request.to_string().as_bytes()).unwrap(),
+            b"[[2,3,4,5],[0,1,3,4,5]]"
+        );
+        assert_eq!(
+            run(7, br#"{"ids":["x","y","x","z","z"],"loaded":["y"]}"#).unwrap(),
+            b"[0,3]"
+        );
+    }
+    #[test]
+    fn scoped_link_adds_policy_and_complete_target_directory() {
+        let query=br#"{"paths":["Meta/FILEMAP.toml","a/b.txt","a/deep/c.txt","dir/[0]","dir/[0]/x","dir/[0]x","Meta/tools-release.json","Meta/FILEMAP.0.toml"],"specs":[":(glob)a/*.txt",":(literal)dir/[0]"],"links":[1]}"#;
+        assert_eq!(run(5, query).unwrap(), b"[1,3,4,6,0]");
+        assert_eq!(
+            run(
+                6,
+                br#"{"paths":["a","a/b","a/b/c","aa"],"retained":["a/b"],"targets":["a"]}"#
+            )
+            .unwrap(),
+            b"[0,2]"
+        );
+        assert_eq!(
+            run(5, br#"{"paths":["a"],"specs":["a",":(glob)?"]}"#).unwrap(),
+            b"[0]"
+        );
+        assert_eq!(
+            run(5, br#"{"paths":["b"],"specs":["a",":(glob)?"]}"#).unwrap(),
+            b"[-2]"
+        );
+    }
+    #[test]
+    fn reject_gitlinks_trees_or_unknown_sizes() {
+        for mode in [
+            "100644", "100755", "120000", "160000", "040000", "100666", "0",
+        ] {
+            let encoded: Vec<_> = mode.encode_utf16().collect();
+            for (blob, sized) in [(1, 1), (0, 1), (1, 0)] {
+                let valid = unsafe {
+                    trureturing_git_projection_mode_v1(
+                        encoded.as_ptr(),
+                        encoded.len() as i32,
+                        blob,
+                        sized,
+                    )
+                };
+                assert_eq!(
+                    valid == 1,
+                    matches!(mode, "100644" | "100755" | "120000") && blob == 1 && sized == 1
+                );
+            }
+        }
+    }
+}

@@ -7,13 +7,13 @@ mod manifest;
 
 // Same wildcard language as the FILEMAP producer's entry::Pattern (#451).
 // At this stage only exclusions must be safe repository patterns.
-struct Pattern {
+pub(crate) struct Pattern {
     text: String,
     wildcard: Option<(usize, Regex)>,
 }
 
 impl Pattern {
-    fn parse(s: &str, strict: bool) -> Result<Self, String> {
+    pub(crate) fn parse(s: &str, strict: bool) -> Result<Self, String> {
         if s.contains('?')
             || strict
                 && (s.trim() != s
@@ -46,7 +46,7 @@ impl Pattern {
             wildcard,
         })
     }
-    fn matches(&self, s: &str) -> bool {
+    pub(crate) fn matches(&self, s: &str) -> bool {
         match &self.wildcard {
             Some((offset, re)) => s
                 .strip_prefix(&self.text[..*offset])

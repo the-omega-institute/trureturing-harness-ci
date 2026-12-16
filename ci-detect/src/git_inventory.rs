@@ -135,6 +135,7 @@ fn run(operation: i32, data: &[u8]) -> Result<Vec<u8>, i32> {
             serde_json::to_vec(&changed)
         }
         3 => serde_json::to_vec(&merge(serde_json::from_slice(data).map_err(|_| -1)?)?),
+        4..=7 => return crate::git_projection::run(operation, data),
         _ => return Err(-1),
     }
     .map_err(|_| -1)
