@@ -43,6 +43,28 @@ pub fn delta_directory(touched: bool, present: &[bool], limit: usize) -> (level:
     match first_missing_input(present) { Some(_) => 2, None => 1 }
 }
 
+// Stages after the unconditional current SL-003 pass. 1 is delta SL-003, 2 is SL-015.
+pub fn source_stages(protected: bool, recheck: bool, changed: bool, affected: bool)
+    -> (plan: Vec<u8>)
+    ensures
+        (protected && ((recheck && changed) || affected))
+            ==> (plan.len() == 2 && plan[0] == 1 && plan[1] == 2),
+        !(protected && ((recheck && changed) || affected))
+            ==> (plan.len() == 1 && plan[0] == 2),
+{
+    let mut plan = Vec::new();
+    if protected && (affected || (recheck && changed)) { plan.push(1); }
+    plan.push(2);
+    plan
+}
+
+pub fn capacity_audit_blocks(count: u32, hard: u32, directory: bool, tolerance: u32)
+    -> (blocks: bool)
+    ensures blocks == (if directory { count > tolerance } else { count > hard }),
+{
+    current_capacity(count, hard, hard, directory, tolerance) == 2
+}
+
 pub fn gid_digits(digits: &[u8], count: usize) -> (valid: bool)
     ensures valid == (digits@.len() == count
         && forall|i: int| 0 <= i < digits@.len() ==> 48 <= #[trigger] digits@[i] <= 57),

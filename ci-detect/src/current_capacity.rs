@@ -156,10 +156,112 @@ pub fn run_delta(input: impl Read, output: impl Write) -> Result<(), Box<dyn std
     Ok(())
 }
 
+#[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
+struct SourceFacts {
+    protected: bool,
+    recheck: bool,
+    changed: bool,
+    affected: bool,
+}
+
+pub fn stages(input: impl Read, output: impl Write) -> Result<(), Box<dyn std::error::Error>> {
+    let SourceFacts {
+        protected,
+        recheck,
+        changed,
+        affected,
+    } = serde_json::from_reader(input)?;
+    let plan = policy::source_stages(protected, recheck, changed, affected);
+    serde_json::to_writer(output, &plan)?;
+    Ok(())
+}
+
+#[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
+struct Audit {
+    hard: u32,
+    limit: u32,
+    tolerance: u32,
+    artifacts: Vec<Row>,
+    directories: Vec<Row>,
+}
+
+pub fn audit(input: impl Read, output: impl Write) -> Result<(), Box<dyn std::error::Error>> {
+    let Audit {
+        hard,
+        limit,
+        tolerance,
+        artifacts,
+        directories,
+    } = serde_json::from_reader(input)?;
+    if limit > tolerance {
+        return Err("invalid audit capacity limits".into());
+    }
+    let mut findings = Vec::new();
+    for (directory, rows) in [(false, artifacts), (true, directories)] {
+        for Row { path, count } in rows {
+            if !policy::capacity_audit_blocks(count, hard, directory, tolerance) {
+                continue;
+            }
+            let message = if directory {
+                format!(
+                    "directory contains {count} files (admission limit {limit}, repository tolerance {tolerance}; split per CLAUDE.md 8)"
+                )
+            } else {
+                format!("artifact spans {count} lines (hard limit {hard})")
+            };
+            findings.push(Finding {
+                path,
+                message,
+                observe: false,
+            });
+        }
+    }
+    serde_json::to_writer(output, &findings)?;
+    Ok(())
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
     use serde_json::{Value, json};
+
+    #[test]
+    fn source_order_and_recheck_for_every_combination() {
+        for mask in 0..16 {
+            let request = json!({
+                "protected":mask & 8 != 0, "recheck":mask & 4 != 0,
+                "changed":mask & 2 != 0, "affected":mask & 1 != 0,
+            });
+            let mut buf = Vec::new();
+            stages(&serde_json::to_vec(&request).unwrap()[..], &mut buf).unwrap();
+            let expected = match mask {
+                9 | 11 | 13 | 14 | 15 => "[1,2]",
+                _ => "[2]",
+            };
+            assert_eq!(buf, expected.as_bytes());
+        }
+        assert!(stages(&b"{}"[..], Vec::new()).is_err());
+    }
+
+    #[test]
+    fn index_audit_only_reports_strict_hard_limit_violations() {
+        let request = json!({
+            "hard":1000, "limit":96, "tolerance":192,
+            "artifacts":[{"path":"ok","count":1000},{"path":"long","count":1001}],
+            "directories":[{"path":"ok","count":192},{"path":".","count":193}]
+        });
+        let mut buf = Vec::new();
+        audit(&serde_json::to_vec(&request).unwrap()[..], &mut buf).unwrap();
+        assert_eq!(
+            serde_json::from_slice::<Value>(&buf).unwrap(),
+            json!([
+                {"Path":"long","Message":"artifact spans 1001 lines (hard limit 1000)","Observe":false},
+                {"Path":".","Message":"directory contains 193 files (admission limit 96, repository tolerance 192; split per CLAUDE.md 8)","Observe":false}
+            ])
+        );
+    }
 
     #[test]
     fn document_findings_precede_touched_directory_findings() {
