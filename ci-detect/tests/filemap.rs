@@ -2,7 +2,7 @@ use std::{
     fs,
     os::unix::fs::symlink,
     path::Path,
-    process::{Command, Output},
+    process::{Command, Output, Stdio},
 };
 
 const ROOT: &str = r#"schema_version = 6
@@ -52,6 +52,66 @@ fn refused(out: Output, reason: &str) {
         String::from_utf8_lossy(&out.stderr).contains(reason),
         "{out:?}"
     );
+}
+
+#[test]
+fn captured_policy_requires_all_documents_without_checkout_or_links() {
+    const DOMAIN: &str = "Meta/domains.yaml";
+    const MAIN: &str = "Meta/FILEMAP.toml";
+    const PART: &str = "Meta/FILEMAP.docs.toml";
+    let documents = [
+        (MAIN, ROOT),
+        (PART, INCLUDE),
+        (
+            DOMAIN,
+            "domains:\n  Algebra: {stratum: S3, definition: Exterior powers}\n",
+        ),
+    ];
+    let empty = tempfile::tempdir().unwrap();
+    let check = |docs: &[(&str, &str)]| {
+        let mut child = Command::new(env!("CARGO_BIN_EXE_trureturing-ci-check"))
+            .arg("filemap-snapshot-policy")
+            .current_dir(empty.path())
+            .stdin(Stdio::piped())
+            .stdout(Stdio::piped())
+            .stderr(Stdio::piped())
+            .spawn()
+            .unwrap();
+        serde_json::to_writer(
+            child.stdin.take().unwrap(),
+            &serde_json::json!({"documents": docs}),
+        )
+        .unwrap();
+        child.wait_with_output().unwrap()
+    };
+    let ok = check(&documents);
+    assert!(ok.status.success(), "{ok:?}");
+    assert!(ok.stdout.is_empty() && ok.stderr.is_empty());
+    for (i, path) in [(0, MAIN), (1, PART), (2, DOMAIN)] {
+        let mut missing = documents.to_vec();
+        let removed = missing.remove(i);
+        refused(check(&missing), path);
+        let mut duplicate = documents.to_vec();
+        duplicate.push(removed);
+        refused(check(&duplicate), "duplicate policy document");
+    }
+    let mut extra = documents.to_vec();
+    extra.push(("Meta/FILEMAP.extra.toml", INCLUDE));
+    refused(check(&extra), "undeclared FILEMAP");
+    for (i, text, reason) in [
+        (0, "schema_version = 6\n", "files or include"),
+        (1, "schema_version = 6\n", "included files require"),
+        (2, "domains: {}\n", "must not be empty"),
+        (2, "domains: {}\ndomains: {}\n", "Duplicate key"),
+    ] {
+        let mut bad = documents;
+        bad[i].1 = text;
+        refused(check(&bad), reason);
+    }
+    let mut bad_entry = documents;
+    let unsafe_pattern = INCLUDE.replace("\"B\"", "\"B?\"");
+    bad_entry[1].1 = &unsafe_pattern;
+    refused(check(&bad_entry), "unsafe FILEMAP pattern");
 }
 
 #[test]

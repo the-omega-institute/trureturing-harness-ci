@@ -104,7 +104,7 @@ fn exact(fields: &[(String, YamlNode)], expected: &[&str], location: &str) -> Re
     }
 }
 
-fn parse_domains(bytes: &[u8]) -> Result<Domains> {
+pub(super) fn parse_domains(bytes: &[u8]) -> Result<Domains> {
     let text = std::str::from_utf8(bytes).map_err(|error| {
         let index = error.valid_up_to();
         let invalid = bytes[index..index + error.error_len().unwrap_or(bytes.len() - index)].iter()

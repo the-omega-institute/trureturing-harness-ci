@@ -65,6 +65,12 @@ enum RegistryError {
 }
 
 impl RegistryError {
+    fn message(self) -> String {
+        match self {
+            Self::Infrastructure(message) | Self::Finding { message, .. } => message,
+        }
+    }
+
     fn admission(code: &'static str, path: &str, location: &str, message: &str) -> Self {
         Self::Finding {
             code,
@@ -271,15 +277,39 @@ pub fn repository_entries() -> Result<Vec<ProducerEntry>> {
                 .map(|entry| entry.row)
                 .collect()
         })
-        .map_err(|error| match error {
-            RegistryError::Infrastructure(message) | RegistryError::Finding { message, .. } => {
-                message
-            }
-        })
+        .map_err(RegistryError::message)
 }
 
 fn load_registry() -> std::result::Result<Registry, RegistryError> {
-    let documents = source::documents()?;
+    parse_registry(source::documents()?)
+}
+
+/// Admit the full policy for a captured header, even if the inventory has no links.
+pub fn check_snapshot_policy(input: impl std::io::Read) -> Result<()> {
+    #[derive(serde::Deserialize)]
+    #[serde(deny_unknown_fields)]
+    struct Policy {
+        documents: Vec<(String, String)>,
+    }
+    let policy: Policy = serde_json::from_reader(input).map_err(|e| e.to_string())?;
+    let mut contents = std::collections::HashMap::new();
+    for (path, text) in policy.documents {
+        if contents.insert(path, text).is_some() {
+            return Err("duplicate policy document".into());
+        }
+    }
+    let domains = contents
+        .remove(paths::DOMAIN_PATH)
+        .ok_or_else(|| format!("missing {}", paths::DOMAIN_PATH))?;
+    let registry = parse_registry(source::captured(&contents)?).map_err(RegistryError::message)?;
+    if !crate::policy::complete_snapshot(registry.documents.len(), contents.len()) {
+        return Err("undeclared FILEMAP document".into());
+    }
+    paths::parse_domains(domains.as_bytes())?;
+    Ok(())
+}
+
+fn parse_registry(documents: Vec<(String, Table)>) -> std::result::Result<Registry, RegistryError> {
     let root = &documents[0].1;
     let mut expected = vec!["evidence", "residence_policy", "schema_version"];
     for key in ["files", "include"] {

@@ -230,6 +230,13 @@ pub fn current_work(current: bool, report_scope: bool, delta_scope: bool) -> (pl
 }
 
 verus! {
+// Each declared name was unique and resolved in the supplied map.
+pub fn complete_snapshot(declared: usize, supplied: usize) -> (valid: bool)
+    ensures valid <==> supplied == declared,
+{
+    supplied == declared
+}
+
 pub fn link_covered(count: usize) -> (valid: bool)
     ensures valid <==> count == 1,
 {
