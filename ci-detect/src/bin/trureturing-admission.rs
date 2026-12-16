@@ -169,6 +169,7 @@ fn main() {
         .env("TRURETURING_ISSUED_SNAPSHOT_LINKS", "1")
         .env("TRURETURING_NATIVE_GIT_RECORDS", "1")
         .env("TRURETURING_NATIVE_GIT_INVENTORY", "1")
+        .env("TRURETURING_NATIVE_GIT_BATCH", "1")
         .env("TRURETURING_NATIVE_REPORT_AGREEMENT", "1")
         .env("TRURETURING_NATIVE_TOWER", "1")
         .arg(managed)

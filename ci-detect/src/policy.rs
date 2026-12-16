@@ -326,6 +326,39 @@ pub fn gate_catalog_ordered(count: usize, ordered: &[bool]) -> (valid: bool)
     count > 0 && ordered.len() == count - 1 && first_missing_input(ordered).is_none()
 }
 
+pub fn git_batch_limit(used: i32, size: i64, oid_units: i32) -> (limit: i32)
+    ensures
+        (limit >= 0) == (used >= 0 && size >= 0 && oid_units >= 0 &&
+            used as int + size as int + oid_units as int + 64 <= 2147483647),
+        limit >= 0 ==> limit as int == used as int + size as int + oid_units as int + 64,
+{
+    if used < 0 || size < 0 || oid_units < 0 || size > 2147483647 { return -1; }
+    let total = used as i64 + size + oid_units as i64 + 64;
+    if total > 2147483647 { -1 } else { total as i32 }
+}
+
+pub fn git_batch_header(oid_matches: bool, blob: bool, exact_fields: bool, size: i64,
+    expected: i64, streamed: bool, bytes: usize) -> (ok: bool)
+    ensures ok == (oid_matches && blob && exact_fields && size >= 0 && size == expected
+                     && (!streamed || bytes <= 256)),
+{
+    oid_matches && blob && exact_fields && size >= 0 && size == expected && (!streamed || bytes <= 256)
+}
+
+pub fn git_batch_end(start: usize, size: usize, len: usize) -> (end: Option<usize>)
+    ensures
+        end.is_some() == ((start as int + size as int) < len),
+        end.is_some() ==> end.unwrap() as int == start as int + size as int && end.unwrap() < len,
+{
+    if start >= len || size >= len - start { None } else { Some(start + size) }
+}
+
+pub fn git_batch_boundary(terminal: bool, complete: bool, next: i32) -> (ok: bool)
+    ensures ok == (if terminal { next == -1 } else { complete && next == 10 }),
+{
+    if terminal { next == -1 } else { complete && next == 10 }
+}
+
 pub fn git_scope_break(magic: bool, nonempty: bool, used: usize, extra: usize, limit: usize)
     -> (split: bool)
     ensures split == (!magic && nonempty && used as int + extra as int > limit),
