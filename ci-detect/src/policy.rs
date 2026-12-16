@@ -400,6 +400,12 @@ pub fn filemap_issued_runtime_pin(fixed: bool, layout: bool, canonical: bool, di
     filemap_scoped_lean_runtime_pin(fixed, layout, canonical, digest) && same_bytes(digest, issued)
 }
 
+pub fn filemap_deposit_binding(source: bool, executable: bool) -> (eligible: bool)
+    ensures eligible == ((source && !executable) || (!source && executable)),
+{
+    source != executable
+}
+
 /// The profile outlives the old source pattern. Ambiguous or non-program matches are invalid.
 pub fn filemap_deposit_registration(profile_registered: bool, source_count: usize, program: bool) -> (eligible: bool)
     ensures eligible == (profile_registered && (source_count == 0 || (source_count == 1 && program))),

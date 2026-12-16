@@ -11,14 +11,40 @@ const SOURCE: &str = "tools/StrataLint.Cli/Commands/Ledger/DagLedgerAlignWriter.
 const MEMBER: &str = "sources/tools/StrataLint.Cli/Commands/Ledger/DagLedgerAlignWriter.cs";
 const WRITER: &str = "DagLedgerAlignWriter";
 
-fn binding(profile: &toml::Table) -> Result<Option<(&str, &str)>> {
-    let Some(value) = profile.get("vars").and_then(|vars| vars.get(BINDING)) else {
+const NATIVE: &str = "filemap_lean_deposit_sha256";
+
+#[derive(Debug, PartialEq)]
+enum Binding<'a> {
+    Source(&'a str),
+    Executable(&'a str),
+}
+
+fn binding(profile: &toml::Table) -> Result<Option<(&str, Binding<'_>)>> {
+    let Some(vars) = profile.get("vars") else {
         return Ok(None);
     };
+    let legacy = vars.get(BINDING);
+    let native = vars
+        .as_table()
+        .is_some_and(|table| table.keys().any(|key| key.starts_with(NATIVE)));
+    if legacy.is_none() && !native {
+        return Ok(None);
+    }
+    if !policy::filemap_deposit_binding(legacy.is_some(), native) {
+        return Err(format!("{PROFILE}: ambiguous deposit writer identity"));
+    }
+    let (platform, asset, _) = compiled_judge::runtime_platform()?;
+    let platform_key = format!("{NATIVE}_{}", platform.replace('-', "_"));
+    let key = if native {
+        platform_key.as_str()
+    } else {
+        BINDING
+    };
+    let value = vars.get(key);
     let digest = value
-        .as_str()
+        .and_then(toml::Value::as_str)
         .filter(|s| policy::tools_release_digest(s.as_bytes()))
-        .ok_or_else(|| format!("{PROFILE}: invalid {BINDING}"))?;
+        .ok_or_else(|| format!("{PROFILE}: invalid {key} for {platform}"))?;
     let tool = profile.get("tools").and_then(|tools| tools.get(TOOL));
     let version = tool
         .and_then(|t| t.get("version"))
@@ -28,7 +54,6 @@ fn binding(profile: &toml::Table) -> Result<Option<(&str, &str)>> {
         && version
             .bytes()
             .all(|b| b.is_ascii_alphanumeric() || b".-+".contains(&b));
-    let (platform, asset, _) = compiled_judge::runtime_platform()?;
     let release_url = format!(
         "https://github.com/the-omega-institute/trureturing-harness-lean/releases/download/deposit-v{version}/trureturing-lean-deposit-{asset}.tar.gz"
     );
@@ -57,14 +82,26 @@ fn binding(profile: &toml::Table) -> Result<Option<(&str, &str)>> {
             "{PROFILE}: expected a checksum-pinned deposit release for {platform}"
         ));
     }
-    Ok(Some((version, digest)))
+    let binding = if native {
+        Binding::Executable(digest)
+    } else {
+        Binding::Source(digest)
+    };
+    Ok(Some((version, binding)))
 }
 
-fn verify_writer(package: &Path, digest: &str) -> Result<()> {
+fn verify_writer(package: &Path, binding: Binding<'_>) -> Result<()> {
     if !package.is_absolute() {
         return Err("expected an absolute deposit installation".into());
     }
     let root = release::open_root(package)?;
+    let digest = match binding {
+        Binding::Executable(digest) => {
+            release::verified_package_member(&root, PROGRAM, Some(0o755), digest)?;
+            return Ok(());
+        }
+        Binding::Source(digest) => digest,
+    };
     let bytes = release::verified_package_member(&root, MEMBER, Some(0o644), digest)?;
     if !actors::declares_type(&bytes, WRITER)? {
         return Err(format!("{MEMBER} does not declare {WRITER}"));
@@ -106,7 +143,7 @@ pub(super) fn selected(
         .map_err(|error| format!("{PROFILE}: {error}"))?
         .parse::<toml::Table>()
         .map_err(|error| format!("{PROFILE}: {error}"))?;
-    let Some((version, digest)) = binding(&profile)? else {
+    let Some((version, identity)) = binding(&profile)? else {
         return Ok(false);
     };
     let executable = super::lean_report::scoped_executable(
@@ -121,7 +158,7 @@ pub(super) fn selected(
             "{PROFILE}: expected the selected deposit version {version}"
         ));
     }
-    verify_writer(package, digest)?;
+    verify_writer(package, identity)?;
     Ok(true)
 }
 
@@ -165,9 +202,19 @@ checksum = "sha256:{digest}"
         assert_eq!(binding(&toml::Table::new()).unwrap(), None);
         assert_eq!(
             binding(&text.parse().unwrap()).unwrap(),
-            Some((version, digest.as_str()))
+            Some((version, Binding::Source(digest.as_str())))
+        );
+        let key = format!("{NATIVE}_{}", platform.replace('-', "_"));
+        let native = text.replace(BINDING, &key);
+        assert_eq!(
+            binding(&native.parse().unwrap()).unwrap(),
+            Some((version, Binding::Executable(digest.as_str())))
         );
         for invalid in [
+            native.replace(&key, &format!("{NATIVE}_other")),
+            native.replace("[vars]", &format!("[vars]\n{BINDING} = \"{digest}\"")),
+            native.replace(&key, NATIVE),
+            native.replacen(&digest, "invalid", 1),
             text.replace(version, "latest"),
             text.replace("strip_components = 0", "strip_components = 1"),
             text.replace("releases/download/", "releases/other/"),
@@ -179,22 +226,44 @@ checksum = "sha256:{digest}"
     }
 
     #[test]
+    fn writer_requires_native_bytes_with_executable_mode_and_no_links() {
+        let install = tempfile::tempdir().unwrap();
+        let root = install.path();
+        let path = root.join(PROGRAM);
+        let digest = crate::sha256_hex(b"native");
+        let check = || verify_writer(root, Binding::Executable(&digest));
+        assert!(check().is_err());
+        fs::write(&path, b"native").unwrap();
+        fs::set_permissions(&path, fs::Permissions::from_mode(0o644)).unwrap();
+        assert!(check().is_err());
+        fs::set_permissions(&path, fs::Permissions::from_mode(0o755)).unwrap();
+        check().unwrap();
+        fs::write(&path, b"other").unwrap();
+        assert!(check().is_err());
+        fs::write(&path, b"native").unwrap();
+        let target = root.join("target");
+        fs::rename(&path, &target).unwrap();
+        symlink(target, path).unwrap();
+        assert!(check().is_err());
+    }
+
+    #[test]
     fn writer_requires_the_published_regular_source_bytes_mode_and_declaration() {
         let install = tempfile::tempdir().unwrap();
         let path = install.path().join(MEMBER);
         let source = b"namespace StrataLint.Cli; public class DagLedgerAlignWriter {}";
         let digest = crate::sha256_hex(source);
         assert_eq!(
-            verify_writer(install.path(), &digest).unwrap_err(),
+            verify_writer(install.path(), Binding::Source(&digest)).unwrap_err(),
             format!("missing package member {MEMBER}")
         );
         fs::create_dir_all(path.parent().unwrap()).unwrap();
         fs::write(&path, source).unwrap();
         fs::set_permissions(&path, fs::Permissions::from_mode(0o644)).unwrap();
-        verify_writer(install.path(), &digest).unwrap();
+        verify_writer(install.path(), Binding::Source(&digest)).unwrap();
         fs::set_permissions(&path, fs::Permissions::from_mode(0o755)).unwrap();
         assert!(
-            verify_writer(install.path(), &digest)
+            verify_writer(install.path(), Binding::Source(&digest))
                 .unwrap_err()
                 .contains("published mode")
         );
@@ -202,12 +271,12 @@ checksum = "sha256:{digest}"
         let wrong = b"class OtherWriter {}";
         fs::write(&path, wrong).unwrap();
         assert!(
-            verify_writer(install.path(), &digest)
+            verify_writer(install.path(), Binding::Source(&digest))
                 .unwrap_err()
                 .contains("SHA-256 differs")
         );
         assert!(
-            verify_writer(install.path(), &crate::sha256_hex(wrong))
+            verify_writer(install.path(), Binding::Source(&crate::sha256_hex(wrong)))
                 .unwrap_err()
                 .contains("does not declare DagLedgerAlignWriter")
         );
@@ -215,7 +284,7 @@ checksum = "sha256:{digest}"
         fs::write(&outside, source).unwrap();
         fs::remove_file(&path).unwrap();
         symlink(outside, path).unwrap();
-        assert!(verify_writer(install.path(), &digest).is_err());
+        assert!(verify_writer(install.path(), Binding::Source(&digest)).is_err());
     }
 
     #[test]
