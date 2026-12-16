@@ -732,6 +732,18 @@
       ]
     },
     {
+      "path": "ci-detect/src/git_inventory.rs",
+      "owner": "ci-detect",
+      "surface": "product",
+      "cost": "unmeasured",
+      "edges": [
+        {
+          "kind": "test-execution",
+          "to": "test:ci-detect-tests"
+        }
+      ]
+    },
+    {
       "path": "ci-detect/src/git_records.rs",
       "owner": "ci-detect",
       "surface": "product",

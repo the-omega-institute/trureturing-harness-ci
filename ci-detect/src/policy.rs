@@ -326,6 +326,27 @@ pub fn gate_catalog_ordered(count: usize, ordered: &[bool]) -> (valid: bool)
     count > 0 && ordered.len() == count - 1 && first_missing_input(ordered).is_none()
 }
 
+pub fn git_scope_break(magic: bool, nonempty: bool, used: usize, extra: usize, limit: usize)
+    -> (split: bool)
+    ensures split == (!magic && nonempty && used as int + extra as int > limit),
+{
+    !magic && nonempty && (used > limit || extra > limit - used)
+}
+
+pub fn git_expand_shallow(magic: bool, simple: bool, valid: bool, plain: bool)
+    -> (expand: bool)
+    ensures expand == (!magic && simple && valid && plain),
+{
+    !magic && simple && valid && plain
+}
+
+pub fn git_inventory_conflict(indexed: bool, pinned: bool, mode_changed: bool)
+    -> (conflict: bool)
+    ensures conflict == (indexed && (pinned || mode_changed)),
+{
+    indexed && (pinned || mode_changed)
+}
+
 pub fn git_record_end(bytes: &[u8]) -> (end: Option<usize>)
     ensures match end {
         Some(i) => i < bytes.len() && bytes@[i as int] == 0
