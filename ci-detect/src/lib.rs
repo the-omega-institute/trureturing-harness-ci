@@ -5,6 +5,7 @@ pub mod gate_authority;
 mod gid;
 mod git_batch;
 mod git_inventory;
+mod git_projection;
 mod git_records;
 pub mod historical_delta;
 pub mod inspector;

@@ -326,6 +326,31 @@ pub fn gate_catalog_ordered(count: usize, ordered: &[bool]) -> (valid: bool)
     count > 0 && ordered.len() == count - 1 && first_missing_input(ordered).is_none()
 }
 
+pub fn git_entry_mode(regular: bool, executable: bool, link: bool, blob: bool, sized: bool)
+    -> (accepted: bool)
+    ensures accepted == ((regular || executable || link) && blob && sized),
+{
+    (regular || executable || link) && blob && sized
+}
+
+pub fn git_keep_body(requested: bool, pin: bool, link: bool, document: bool) -> (keep: bool)
+    ensures keep == (requested || pin || link || document),
+{
+    requested || pin || link || document
+}
+
+pub fn git_fetch_object(keep: bool, hashing: bool, previous: bool, duplicate: bool) -> (read: bool)
+    ensures read == ((keep || hashing) && !previous && !duplicate),
+{
+    (keep || hashing) && !previous && !duplicate
+}
+
+pub fn git_scope_referent(seen: bool, exact: bool, child: bool) -> (add: bool)
+    ensures add == (!seen && (exact || child)),
+{
+    !seen && (exact || child)
+}
+
 pub fn git_batch_limit(used: i32, size: i64, oid_units: i32) -> (limit: i32)
     ensures
         (limit >= 0) == (used >= 0 && size >= 0 && oid_units >= 0 &&
