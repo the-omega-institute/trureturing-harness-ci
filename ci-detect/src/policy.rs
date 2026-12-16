@@ -287,6 +287,22 @@ pub fn historical_project_rows<T: Copy>(lookups: &[Option<T>]) -> (rows: Option<
     Some(values)
 }
 
+// Each literal resolves to the snapshot (0), an analyzer (1), an issued check
+// member (2), or a missing required input (3). The caller reads in that order.
+pub fn material_source(local: bool, indexed: bool, analyzer: bool, issued: bool) -> (choice: u8)
+    ensures choice <= 3,
+        (choice == 0) == local,
+        (choice == 1) == (!local && !indexed && analyzer),
+        (choice == 2) == (!local && !indexed && !analyzer && issued),
+        (choice == 3) == (!local && (indexed || (!analyzer && !issued))),
+{
+    if local { 0 }
+    else if indexed { 3 }
+    else if analyzer { 1 }
+    else if issued { 2 }
+    else { 3 }
+}
+
 pub fn use_published_tower(
     indexed: bool, observed: bool, authenticated_member: Option<bool>,
 ) -> (published: bool)
