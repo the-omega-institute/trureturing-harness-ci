@@ -1,4 +1,4 @@
-use super::{Result, admission, facts};
+use super::{RUN_IN_DIRECTORY, Result, admission, facts};
 use std::process::Command;
 
 pub(super) const CATALOG: &str = "Golden/gate-authority-roots.toml";
@@ -18,9 +18,8 @@ pub(super) fn observe() -> Result<admission::Observation> {
             "exec",
             "http:trureturing-admission",
             "--",
-            "/usr/bin/env",
-            "-C",
         ])
+        .args(RUN_IN_DIRECTORY)
         .arg(root)
         .args([admission::VERIFIER, "gate-authority", "--check"])
         .output()

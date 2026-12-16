@@ -1,4 +1,4 @@
-use super::{Result, admission::Observation, conform::Candidate, facts};
+use super::{RUN_IN_DIRECTORY, Result, admission::Observation, conform::Candidate, facts};
 use std::{env, path::Path, process::Command};
 
 pub(super) const DECLARATION: &str = "Meta/headroom-input.json";
@@ -87,9 +87,8 @@ fn verify_revision(repository: &Path, counts: &str) -> Result<Observation> {
             "exec",
             "http:trureturing-tool-headroom",
             "--",
-            "/usr/bin/env",
-            "-C",
         ])
+        .args(RUN_IN_DIRECTORY)
         .arg(repository)
         .args([READER, "HEAD", "0"])
         .env("MISE_ACTIVATE_AGGRESSIVE", "1")
@@ -192,9 +191,8 @@ mod tests {
                 "exec",
                 "http:trureturing-tool-headroom",
                 "--",
-                "/usr/bin/env",
-                "-C",
             ])
+            .args(RUN_IN_DIRECTORY)
             .arg(root)
             .args([READER, "export", "--source", &rev, "--output-dir", "Meta"])
             .output()

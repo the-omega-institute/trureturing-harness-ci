@@ -7,6 +7,20 @@ use vstd::prelude::*;
 use vstd::string::StringSliceAdditionalSpecFns;
 
 verus! {
+pub fn installed_report_inspector(
+    fixed: bool,
+    selectable: bool,
+    driver_configured: bool,
+) -> (installed: bool)
+    ensures
+        installed == (fixed || (selectable && !driver_configured)),
+        fixed ==> installed,
+        !fixed && driver_configured ==> !installed,
+        !fixed && !driver_configured ==> installed == selectable,
+{
+    fixed || (selectable && !driver_configured)
+}
+
 pub enum CheckOutcome { Success, Timeout, Cancelled, Failure }
 
 pub fn check_outcome(code: u8) -> (outcome: CheckOutcome)
@@ -217,6 +231,25 @@ pub fn current_work(current: bool, report_scope: bool, delta_scope: bool) -> (pl
 }
 
 verus! {
+// Each declared name was unique and resolved in the supplied map.
+pub fn complete_snapshot(declared: usize, supplied: usize) -> (valid: bool)
+    ensures valid <==> supplied == declared,
+{
+    supplied == declared
+}
+
+pub fn link_covered(count: usize) -> (valid: bool)
+    ensures valid <==> count == 1,
+{
+    count == 1
+}
+
+pub fn plain_directory(file: bool, populated: bool, has_link: bool) -> (valid: bool)
+    ensures valid <==> !file && populated && !has_link,
+{
+    !file && populated && !has_link
+}
+
 pub fn filemap_scope_valid(has_paths: bool, actors: bool) -> (valid: bool)
     ensures valid <==> has_paths || actors
 {
@@ -368,6 +401,19 @@ pub fn filemap_issued_runtime_pin(fixed: bool, layout: bool, canonical: bool, di
     filemap_scoped_lean_runtime_pin(fixed, layout, canonical, digest) && same_bytes(digest, issued)
 }
 
+pub fn filemap_deposit_binding(source: bool, executable: bool) -> (eligible: bool)
+    ensures eligible == ((source && !executable) || (!source && executable)),
+{
+    source != executable
+}
+
+/// The profile outlives the old source pattern. Ambiguous or non-program matches are invalid.
+pub fn filemap_deposit_registration(profile_registered: bool, source_count: usize, program: bool) -> (eligible: bool)
+    ensures eligible == (profile_registered && (source_count == 0 || (source_count == 1 && program))),
+{
+    profile_registered && (source_count == 0 || (source_count == 1 && program))
+}
+
 pub fn filemap_deposit_consumer(observed: bool, content_data: bool, frozen_state: bool, name: &str, field: &str) -> (selected: bool)
     ensures selected == (observed && content_data && frozen_state
         && name.spec_bytes() == "DagLedgerAlignWriter".spec_bytes()
@@ -389,6 +435,21 @@ pub fn filemap_package_source_selected(aggregate: bool, live: bool) -> (selected
     ensures selected == (!aggregate && !live),
 {
     !aggregate && !live
+}
+
+/// The reader checks regular-file type and mode before supplying bytes or digest text.
+pub fn filemap_workspace_input(
+    claimed: bool, installed: Option<&[u8]>, issued: &[u8],
+) -> (usable: bool)
+    ensures usable == (!claimed && match installed {
+        Some(value) => value@ == issued@,
+        None => true,
+    }),
+{
+    !claimed && match installed {
+        Some(value) => same_bytes(value, issued),
+        None => true,
+    }
 }
 
 pub fn filemap_scoped_lean_verifier(
@@ -501,6 +562,84 @@ pub fn filemap_data_dependency(data: bool, policy: bool, machine: bool) -> (insp
 }
 
 verus! {
+pub fn registered_material_selected(included: bool, excluded: bool) -> (selected: bool)
+    ensures selected == (included && !excluded),
+{
+    included && !excluded
+}
+
+pub enum Registration { External, MissingReport, Missing, Unique, Ambiguous }
+
+pub fn filemap_registration(
+    experiment: bool, report: bool, entrypoint: bool, markdown_license: bool,
+    text: bool, notice_or_license: bool, count: usize,
+) -> (result: Registration)
+    ensures
+        (result is External) == (experiment || (report && !entrypoint && !markdown_license && !(text && notice_or_license))),
+        !(result is External) ==> ((result is MissingReport) == (count == 0 && report)),
+        !(result is External) ==> ((result is Missing) == (count == 0 && !report)),
+        !(result is External) ==> ((result is Unique) == (count == 1)),
+        !(result is External) ==> ((result is Ambiguous) == (count > 1)),
+{
+    if experiment || (report && !entrypoint && !markdown_license && !(text && notice_or_license)) {
+        Registration::External
+    } else if count == 0 {
+        if report { Registration::MissingReport } else { Registration::Missing }
+    } else if count == 1 {
+        Registration::Unique
+    } else {
+        Registration::Ambiguous
+    }
+}
+
+pub fn coordinate_segment(bytes: &[u8], camel: bool) -> (valid: bool)
+    ensures valid == (bytes@.len() > 0
+        && (camel ==> 65 <= bytes@[0] <= 90)
+        && !(bytes@.len() == 1 && bytes@[0] == 46)
+        && !(bytes@.len() == 2 && bytes@[0] == 46 && bytes@[1] == 46)
+        && forall|i: int| 0 <= i < bytes@.len() ==>
+            (65 <= #[trigger] bytes@[i] <= 90 || 97 <= bytes@[i] <= 122 || 48 <= bytes@[i] <= 57
+             || (!camel && (bytes@[i] == 95 || bytes@[i] == 46 || bytes@[i] == 45)))),
+{
+    if bytes.is_empty() || (camel && (bytes[0] < 65 || bytes[0] > 90))
+        || (bytes.len() == 1 && bytes[0] == 46)
+        || (bytes.len() == 2 && bytes[0] == 46 && bytes[1] == 46) {
+        return false;
+    }
+    let mut i = 0;
+    while i < bytes.len()
+        invariant i <= bytes.len(), forall|j: int| 0 <= j < i ==>
+            (65 <= #[trigger] bytes@[j] <= 90 || 97 <= bytes@[j] <= 122 || 48 <= bytes@[j] <= 57
+             || (!camel && (bytes@[j] == 95 || bytes@[j] == 46 || bytes@[j] == 45))),
+        decreases bytes.len() - i,
+    {
+        let b = bytes[i];
+        if !((65 <= b && b <= 90) || (97 <= b && b <= 122) || (48 <= b && b <= 57)
+            || (!camel && (b == 95 || b == 46 || b == 45))) { return false; }
+        i += 1;
+    }
+    true
+}
+
+pub enum EvidenceScope { Experiments, Kernels, Special, Formal, Invalid }
+
+pub fn evidence_scope(
+    depth: usize, experiments: bool, kernels: bool, special: bool, controlled: bool,
+) -> (scope: EvidenceScope)
+    ensures
+        (scope is Experiments) == (depth == 2 && experiments),
+        (scope is Kernels) == (depth == 2 && !experiments && kernels),
+        (scope is Special) == (depth == 2 && !experiments && !kernels && special),
+        (scope is Formal) == (depth >= 3 && controlled),
+        (scope is Invalid) == !(depth == 2 && (experiments || kernels || special) || depth >= 3 && controlled),
+{
+    if depth == 2 && experiments { EvidenceScope::Experiments }
+    else if depth == 2 && kernels { EvidenceScope::Kernels }
+    else if depth == 2 && special { EvidenceScope::Special }
+    else if depth >= 3 && controlled { EvidenceScope::Formal }
+    else { EvidenceScope::Invalid }
+}
+
 pub fn filemap_exact_entry(root: bool, charter: bool, exact: bool) -> (finding: bool)
     ensures finding == ((root || charter) && !exact),
 {

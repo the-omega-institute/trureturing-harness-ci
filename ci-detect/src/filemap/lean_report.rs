@@ -2,6 +2,7 @@ use super::{
     Result, compiled_judge,
     entry::{Entry, Kind, Plane},
     facts, release,
+    workspace_package::staged_program_matches,
 };
 use crate::policy;
 use std::{
@@ -23,8 +24,10 @@ const TOOL: &str = "http:trureturing-lean-report";
 const LAUNCHER: &str = "tools/lean-inspector/trureturing-lean-report";
 const LAUNCHER_DIGEST: &str = "4ce6254ad9f670fa8a9cc606ec513a669526f7ee05eadf5bdea88e03966453ff";
 const SUPERVISOR: &str = "tools/scripts/report/report-supervisor.sh";
+const SUPERVISOR_DIGEST: &str = "d47fce2f3144531859d3a620228eb58ae4608f2aee97d49583b7102b0f9c0f01";
 const SCOPED_SCRIPT: &str = "tools/scripts/report/lean-report-scoped.sh";
 const INSPECTOR_SOURCE: &str = "tools/lean-inspector/scoped.py";
+const SCOPED_DIGEST: &str = "0c4010a2d85324b4c9a1f47b5f954ea464c473e7ded1f4b6e6ec478bc59eaec9";
 const PUBLICATION: &str = "tools/lean-inspector/publication.py";
 
 #[derive(Debug, PartialEq, Eq)]
@@ -152,12 +155,15 @@ pub(super) fn ordinary_report_packages(
         return Ok(None);
     };
     let workspace_root = release::open_root(workspace.parent().unwrap())?;
-    release::verified_package_member(
-        &workspace_root,
-        SUPERVISOR,
-        Some(0o755),
-        "d47fce2f3144531859d3a620228eb58ae4608f2aee97d49583b7102b0f9c0f01",
-    )?;
+    release::verified_package_member(&workspace_root, SUPERVISOR, Some(0o755), SUPERVISOR_DIGEST)?;
+    if facts::entry_exists(&host.join(INSPECTOR_SOURCE))? {
+        release::verified_package_member(
+            &workspace_root,
+            INSPECTOR_SOURCE,
+            Some(0o755),
+            SCOPED_DIGEST,
+        )?;
+    }
     let inspector = verify_reg_inspector(Path::new(&package))?;
     Ok(Some((workspace_root, inspector)))
 }
@@ -172,11 +178,14 @@ fn workspace_report_sources(
     if facts::host_owns(host, SCOPED_SCRIPT, claimed)? {
         return Ok(false);
     }
-    for path in [SUPERVISOR, INSPECTOR_SOURCE] {
+    for (path, digest) in [
+        (SUPERVISOR, SUPERVISOR_DIGEST),
+        (INSPECTOR_SOURCE, SCOPED_DIGEST),
+    ] {
         if !matches!(registry.matches(path).as_slice(), [entry]
             if entry.kind == Kind::Program && entry.plane == Plane::Judge
             && entry.row.runtime_disposition == "committed-source" && entry.link.is_none())
-            || facts::host_owns(host, path, claimed)?
+            || !staged_program_matches(host, path, digest, claimed)?
         {
             return Ok(false);
         }
@@ -185,31 +194,41 @@ fn workspace_report_sources(
 }
 
 // The PR 181 and PR 211 report workspaces always dispatch through the installed launcher.
-// The PR 236 workspace uses its staged Python producer when a driver is configured.
+// Workspaces from PR 236, PR 467 and PR 488 use the staged producer with a configured driver.
 fn dispatches_to_installed_inspector(
     platform: &str,
     digest: Option<&str>,
     driver_configured: bool,
 ) -> bool {
-    let (pr181, pr211, pr236) = match platform {
+    let (pr181, pr211, pr236, pr467, pr488) = match platform {
         "linux-arm64" => (
             "cdb13fdff3674e7e90e71f1174d24d85cf0914bbacd42a332f30f6c5f5cc40b0",
             "bcd24a9207c6e13caf64b453c6c2b8cad32b5e2a7ba4345ca75d51876799020d",
             "93291ec196da106113dcd3b69a8fa037b2ad7092ebab43bf59688ff9adc745bb",
+            "c8cb2d602c93a4a152625a623b97ff12a8a3c16f0c024fc6fc85a02ef01542b8",
+            "3f8a79dd1447f79310b8e676c57d5a29a14875a2a684ef4536dacb7d6c15cbc6",
         ),
         "linux-x64" => (
             "f499d7a94633ae4b78d1b999e012cafa9296c2e6295cc9965d9abf6a63246a91",
             "a46a10da99b51e4446fdd2aac2186b669938e62a636e8272bd7ef7c120dca2d4",
             "f67dc9606d570fb7c9a5f43da24b77e25c8d7ec9023eb59fe1fbf1d8620fe6ec",
+            "f69cce79f000caacb7459e92448924ee652f90c9bf1893ecbabc913fc4c55cb8",
+            "303be435b55db5518c3ca32744ed16f38df61041deed13db0846cf7831d61b6a",
         ),
         "macos-arm64" => (
             "66cebb7a47ee352ebd68cb42bcc0600603239e3fcaf516aacdb86a6ce08df954",
             "0f67a1a1ec07f54d9fdd8fd5f09552dce17adcc4538118982241462073cf2f86",
             "e2cafa191ba1cf6658eb9af4b66d40d4a860e545ee938859191c47b94dd8ff87",
+            "1874746453cc6a98ad94031c5baefb98ced7dc4e8340c8953802cb22650d3ffe",
+            "f67407090a3fb229a8f1bea6bb19c840317b87f9c57a2a8bb52be05dd5d2ab47",
         ),
         _ => return false,
     };
-    digest == Some(pr181) || digest == Some(pr211) || (digest == Some(pr236) && !driver_configured)
+    policy::installed_report_inspector(
+        digest == Some(pr181) || digest == Some(pr211),
+        digest == Some(pr236) || digest == Some(pr467) || digest == Some(pr488),
+        driver_configured,
+    )
 }
 
 fn pinned_reg_inspector(bytes: &[u8]) -> Result<bool> {
@@ -289,7 +308,7 @@ pub(super) fn supply_inspector_sources(
     let mut needed = Vec::new();
     for selection in selected {
         let (path, _, _) = selection;
-        if !facts::host_owns(host, path, &claimed)?
+        if !facts::claimed_path(path, &claimed)
             && (path != BUILD_WORK || reg_inspector_selected(registry, rows)?)
         {
             needed.push(selection);
@@ -315,9 +334,13 @@ pub(super) fn supply_inspector_sources(
             .to_str()
             .filter(|v| policy::tools_release_digest(v.as_bytes()))
             .ok_or_else(|| format!("{variable}: expected a SHA-256 digest"))?;
-        files.push((path.to_owned(), inspector_source(&root, path, expected)?));
+        let mut bytes = inspector_source(&root, path, expected)?;
+        if path == BUILD_WORK && facts::entry_exists(&host.join(path))? {
+            bytes = super::lean_build::workspace_reader(host, registry, rows, path)?;
+        }
+        files.push((path.to_owned(), bytes));
     }
-    facts::supply_published(host, rows, files)
+    super::workspace_package::supply_plain_snapshot(host, rows, files)
 }
 
 fn inspector_source(root: &std::os::fd::OwnedFd, path: &str, digest: &str) -> Result<Vec<u8>> {
@@ -379,12 +402,13 @@ fn observe_sources(
     aggregate: bool,
     reference: Option<&OsStr>,
     registered: bool,
+    published: bool,
 ) -> Result<Observation> {
     if reference.is_none() && !registered {
         return Ok(Observation::Unselected);
     }
     let aggregate = aggregate || facts::entry_exists(&host.join(release::PIN))?;
-    let live = !aggregate && facts::entry_exists(&host.join(SOURCE))?;
+    let live = !aggregate && !published && facts::entry_exists(&host.join(SOURCE))?;
     if !policy::filemap_package_source_selected(aggregate, live) {
         return Ok(Observation::Unselected);
     }
@@ -513,10 +537,16 @@ fn workspace_validation(host: &Path) -> Result<Option<Observation>> {
     validation_result(&output).map(Some)
 }
 
-pub(super) fn observe(aggregate: bool, registered: bool) -> Result<Observation> {
+pub(super) fn observe(aggregate: bool, registered: bool, published: bool) -> Result<Observation> {
     let reference = std::env::var_os(PROVIDER);
     let host = std::env::current_dir().map_err(|error| error.to_string())?;
-    observe_sources(&host, aggregate, reference.as_deref(), registered)
+    observe_sources(
+        &host,
+        aggregate,
+        reference.as_deref(),
+        registered,
+        published,
+    )
 }
 
 #[cfg(test)]
@@ -580,9 +610,34 @@ bin_path = "tools/lean-inspector"
             let file = host.path().join(path);
             fs::create_dir_all(file.parent().unwrap()).unwrap();
             fs::write(&file, b"host source").unwrap();
+            fs::set_permissions(&file, Permissions::from_mode(0o755)).unwrap();
             assert!(!workspace_report_sources(host.path(), &registry, &claimed).unwrap());
             fs::remove_file(file).unwrap();
         }
+    }
+
+    #[test]
+    fn staged_report_program_requires_the_issued_bytes_mode_and_unclaimed_path() {
+        let host = tempfile::tempdir().unwrap();
+        let file = host.path().join(INSPECTOR_SOURCE);
+        let digest = sha256_hex(b"issued");
+        let matches =
+            |claimed| staged_program_matches(host.path(), INSPECTOR_SOURCE, &digest, &claimed);
+        fs::create_dir_all(file.parent().unwrap()).unwrap();
+        fs::write(&file, b"issued").unwrap();
+        fs::set_permissions(&file, Permissions::from_mode(0o755)).unwrap();
+        assert!(matches(Default::default()).unwrap());
+        assert!(!matches([INSPECTOR_SOURCE.to_owned()].into_iter().collect()).unwrap());
+        fs::write(&file, b"local").unwrap();
+        assert!(!matches(Default::default()).unwrap());
+        fs::write(&file, b"issued").unwrap();
+        fs::set_permissions(&file, Permissions::from_mode(0o644)).unwrap();
+        assert!(matches(Default::default()).is_err());
+        let copy = host.path().join("copy");
+        fs::rename(&file, &copy).unwrap();
+        fs::set_permissions(&copy, Permissions::from_mode(0o755)).unwrap();
+        symlink(copy, file).unwrap();
+        assert!(matches(Default::default()).is_err());
     }
 
     #[test]
@@ -610,6 +665,62 @@ bin_path = "tools/lean-inspector"
             assert!(!dispatches_to_installed_inspector(
                 platform, None, configured
             ));
+        }
+    }
+
+    #[test]
+    fn scoped_488_requires_its_own_platform_and_default_driver() {
+        let validators = [
+            (
+                "linux-arm64",
+                "3f8a79dd1447f79310b8e676c57d5a29a14875a2a684ef4536dacb7d6c15cbc6",
+            ),
+            (
+                "linux-x64",
+                "303be435b55db5518c3ca32744ed16f38df61041deed13db0846cf7831d61b6a",
+            ),
+            (
+                "macos-arm64",
+                "f67407090a3fb229a8f1bea6bb19c840317b87f9c57a2a8bb52be05dd5d2ab47",
+            ),
+        ];
+        verify_selectable_validators(validators);
+    }
+
+    #[test]
+    fn scoped_467_requires_its_own_platform_and_default_driver() {
+        let validators = [
+            (
+                "linux-arm64",
+                "c8cb2d602c93a4a152625a623b97ff12a8a3c16f0c024fc6fc85a02ef01542b8",
+            ),
+            (
+                "linux-x64",
+                "f69cce79f000caacb7459e92448924ee652f90c9bf1893ecbabc913fc4c55cb8",
+            ),
+            (
+                "macos-arm64",
+                "1874746453cc6a98ad94031c5baefb98ced7dc4e8340c8953802cb22650d3ffe",
+            ),
+        ];
+        verify_selectable_validators(validators);
+    }
+
+    fn verify_selectable_validators(validators: [(&str, &str); 3]) {
+        for (platform, digest) in validators {
+            assert!(!dispatches_to_installed_inspector(
+                platform,
+                Some(&"0".repeat(64)),
+                false
+            ));
+            for (selected, _) in validators {
+                for configured in [false, true] {
+                    assert_eq!(
+                        dispatches_to_installed_inspector(selected, Some(digest), configured),
+                        selected == platform && !configured
+                    );
+                }
+            }
         }
     }
 
@@ -780,14 +891,15 @@ checksum = "sha256:{checksum}"
     fn aggregate_live_and_missing_pin_take_precedence_over_a_broken_package() {
         let directory = tempfile::tempdir().unwrap();
         let root = directory.path();
-        let observe =
-            |aggregate| observe_sources(root, aggregate, Some(OsStr::new("relative")), false);
+        let observe = |aggregate| {
+            observe_sources(root, aggregate, Some(OsStr::new("relative")), false, false)
+        };
         let pin_path = root.join(PIN);
         assert_eq!(observe(false).unwrap(), Observation::Unselected);
         fs::create_dir_all(pin_path.parent().unwrap()).unwrap();
         fs::write(&pin_path, pin()).unwrap();
         assert_eq!(
-            observe_sources(root, false, None, false).unwrap(),
+            observe_sources(root, false, None, false, false).unwrap(),
             Observation::Unselected
         );
         assert_eq!(observe(true).unwrap(), Observation::Unselected);
@@ -797,13 +909,17 @@ checksum = "sha256:{checksum}"
                 .contains("absolute package directory")
         );
         assert!(
-            observe_sources(root, false, Some(root.as_os_str()), false)
+            observe_sources(root, false, Some(root.as_os_str()), false, false)
                 .unwrap_err()
                 .contains(LAUNCHER)
         );
 
         let live = root.join(SOURCE);
         fs::create_dir_all(live.parent().unwrap()).unwrap();
+        fs::write(&live, b"staged").unwrap();
+        assert_eq!(observe(false).unwrap(), Observation::Unselected);
+        assert!(observe_sources(root, false, Some(OsStr::new("relative")), false, true).is_err());
+        fs::remove_file(&live).unwrap();
         symlink("missing", &live).unwrap();
         assert_eq!(observe(false).unwrap(), Observation::Unselected);
         fs::remove_file(live).unwrap();

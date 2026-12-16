@@ -1,4 +1,7 @@
-use super::{Registry, Result, facts, release, scope::Scope, workspace_package};
+use super::{
+    Registry, Result, facts, release, scope::Scope, workspace_package,
+    workspace_package::supply_snapshot,
+};
 use std::collections::BTreeSet;
 use std::path::Path;
 
@@ -123,6 +126,66 @@ const PACKAGE: workspace_package::Package = workspace_package::Package {
                 ),
             ],
         },
+        workspace_package::Release {
+            version: "0.1.0-beta.3.pr.449",
+            assets: &[
+                (
+                    "linux-arm64",
+                    "sha256:ca1eb685ddce81954f58eb1d464faa7b900f49e94b87bec245c61b924bcff8da",
+                    "8f6a903ee4086992ff3a32d477217d7b904698d581b500422e46f82d470a7de5",
+                ),
+                (
+                    "linux-x64",
+                    "sha256:6e704dbd329cd563d423dc0f41f63d04ebd15cd46d32f7e45c418714497fe9f4",
+                    "de56020b21eea79868fe221c929b38a73ceb8887e94fa596dbbbfc516d2f20d8",
+                ),
+                (
+                    "macos-arm64",
+                    "sha256:77e10152d65fb8033bc8ca6554fa3a3e9deb7af09fc3fde9d60e627d09dca7ee",
+                    "4855ac02a011b72c71048e56c3005d813dff0be01061aee8a5f673bae54febfb",
+                ),
+            ],
+        },
+        workspace_package::Release {
+            version: "0.1.0-beta.4.pr.450",
+            assets: &[
+                (
+                    "linux-arm64",
+                    "sha256:67b47f717630982a93bbe2e2802f4cdad96b5f2f4b8dbc67e3bfaa911f3f93cc",
+                    "2780c9a9e7cf32c603e755422bbefdd917d992908cdf222d0b2fb1a54f858af9",
+                ),
+                (
+                    "linux-x64",
+                    "sha256:4536096a70569c073fb70104cc98e2e4c57f3276f1de63a5b339d4bae5ef097f",
+                    "42103aa8b9bd824061b27af254264e7dcd1d0f04a0bddc53f729978432a0ed56",
+                ),
+                (
+                    "macos-arm64",
+                    "sha256:7eb089f41f35e529d1b9fced5ac92e641bc3ceb5e3afe320cbb7a608fbafc83d",
+                    "5e235c14b802ec18e00ee654f6c9b93d0420121b29765b9ff25de56671e145e8",
+                ),
+            ],
+        },
+        workspace_package::Release {
+            version: "0.1.0-beta.5.pr.451",
+            assets: &[
+                (
+                    "linux-arm64",
+                    "sha256:20dcb19b4724b22810ac1217396af287928034ab964e13d59f7c2c33a9280955",
+                    "709ca984142d5c848ad528a02f37b498303df982aed088136bd269981f3f18e3",
+                ),
+                (
+                    "linux-x64",
+                    "sha256:a27f03fe0b00c11c24ef7ca24034435c0833b1996f9c5dd4fd0a90c671d9f837",
+                    "351694216eeb84d7b0fd4cf42e826e0c5e8258feffe17f16d2332cf92521f087",
+                ),
+                (
+                    "macos-arm64",
+                    "sha256:a1dcb34ea9c577cda75d27c6bccbeacbe02b9959f1c81e6fcc2184ad12a92aff",
+                    "d0a4bfe5abb740ff4a859823d7d24804a379db1122cd63dfcec9fc3c8bfb27be",
+                ),
+            ],
+        },
     ],
 };
 
@@ -133,6 +196,34 @@ fn reader(package: &std::os::fd::OwnedFd, expected: &str) -> Result<Vec<u8>> {
         "public Lean build",
     )?;
     release::verified_package_member(package, GIT_READER, Some(0o755), expected)
+}
+
+// The public build stages different revisions of these two readers than
+// the private cache and Inspector packages. Authenticate both producers.
+pub(super) fn workspace_reader(
+    host: &Path,
+    registry: &Registry,
+    rows: &[facts::WorktreeRow],
+    path: &str,
+) -> Result<Vec<u8>> {
+    if !registry.tracked_judge_program(PROFILE, rows.iter().find(|row| row.path == PROFILE)) {
+        return Err(format!(
+            "{PROFILE}: missing registered Lean build workspace"
+        ));
+    }
+    let (member, digest) = match path {
+        "tools/scripts/worktree/lean_artifact_inventory.py" => (
+            "workspace/tools/scripts/worktree/lean_artifact_inventory.py",
+            "261939b371688411002bf69bc43062750be9d22330c56431abeeee1d73ec8685",
+        ),
+        "tools/lean-inspector/build_work.py" => (
+            path,
+            "af2b12e15bf5b262e24f47c6cb7478964b9550f3c44f05c611e07245047e6886",
+        ),
+        _ => return Err(format!("{path}: unexpected workspace reader")),
+    };
+    let root = std::path::absolute(host).map_err(|e| e.to_string())?;
+    release::verified_package_member(&PACKAGE.open(&root)?, member, Some(0o644), digest)
 }
 
 fn source_files(
@@ -195,7 +286,7 @@ pub(super) fn supply_sources(
         for &(path, _) in sources {
             if scope.includes(path)
                 && registry.registered_judge_program_pattern(path, registration(path))
-                && !facts::host_owns(host, path, &claimed)?
+                && !facts::claimed_path(path, &claimed)
             {
                 needed.insert(path);
             }
@@ -221,7 +312,7 @@ pub(super) fn supply_sources(
                 .filter(|(path, _, _)| needed.contains(path.as_str())),
         );
     }
-    facts::supply_published_with_modes(&host, rows, files)
+    supply_snapshot(&host, rows, files)
 }
 
 /// The public build workspace stages this executable for the Lake subprocess.
@@ -237,7 +328,7 @@ pub(super) fn supply(
     if !scope.includes(GIT_READER)
         || !registry.registered_judge_program(GIT_READER)
         || !registry.tracked_judge_program(PROFILE, rows.iter().find(|row| row.path == PROFILE))
-        || facts::host_owns(host, GIT_READER, &facts::indexed_tools_paths(host, rows)?)?
+        || facts::claimed_path(GIT_READER, &facts::indexed_tools_paths(host, rows)?)
     {
         return Ok(());
     }
@@ -248,7 +339,7 @@ pub(super) fn supply(
         .filter(|value| crate::policy::tools_release_digest(value.as_bytes()))
         .ok_or_else(|| format!("{DIGEST}: expected a SHA-256 digest"))?;
     let contents = reader(&package, expected)?;
-    facts::supply_published_with_modes(
+    supply_snapshot(
         &host,
         rows,
         [(GIT_READER.to_owned(), facts::Mode::Executable, contents)],
@@ -264,10 +355,9 @@ mod tests {
     };
     #[test]
     fn public_build_checks_version_platform_and_checksum_together() {
-        let [old, current] = PACKAGE.releases else {
-            panic!("expected both issued public builds")
-        };
-        for (release, other) in [(old, current), (current, old)] {
+        assert_eq!(PACKAGE.releases.len(), 5);
+        for release in PACKAGE.releases {
+            assert_eq!(release.assets.len(), 3);
             for &(platform, checksum, native) in release.assets {
                 assert_eq!(
                     PACKAGE
@@ -275,11 +365,15 @@ mod tests {
                         .unwrap(),
                     native
                 );
-                assert!(
-                    PACKAGE
-                        .native_digest(other.version, platform, checksum)
-                        .is_err()
-                );
+                for other in PACKAGE.releases {
+                    if release.version != other.version {
+                        assert!(
+                            PACKAGE
+                                .native_digest(other.version, platform, checksum)
+                                .is_err()
+                        );
+                    }
+                }
                 assert!(
                     PACKAGE
                         .native_digest("unissued", platform, checksum)
@@ -357,6 +451,115 @@ mod tests {
         fs::write(manifest, registration).unwrap();
         fs::write(fixture.path().join(sources[1].0), "changed").unwrap();
         assert!(source_files(&package, sources, &expected, label).is_err());
+    }
+
+    #[test]
+    fn staged_workspace_readers_cannot_use_the_private_revision() {
+        let fixture = tempfile::tempdir().unwrap();
+        let host = fixture.path();
+        assert!(
+            std::process::Command::new("git")
+                .args(["init", "-q"])
+                .current_dir(host)
+                .status()
+                .unwrap()
+                .success()
+        );
+        for path in [
+            "tools/scripts/worktree/lean_artifact_inventory.py",
+            "tools/lean-inspector/build_work.py",
+        ] {
+            let file = host.join(path);
+            fs::create_dir_all(file.parent().unwrap()).unwrap();
+            let inspect = |bytes: &[u8]| {
+                let mut rows = Vec::new();
+                workspace_package::supply_plain_snapshot(
+                    host,
+                    &mut rows,
+                    vec![(path.to_owned(), bytes.to_vec())],
+                )?;
+                Ok::<_, String>(rows.len())
+            };
+            assert_eq!(inspect(b"private").unwrap(), 1);
+            fs::write(&file, b"workspace").unwrap();
+            fs::set_permissions(&file, fs::Permissions::from_mode(0o644)).unwrap();
+            assert_eq!(inspect(b"workspace").unwrap(), 1);
+            assert!(
+                inspect(b"private")
+                    .unwrap_err()
+                    .contains("differs from its release")
+            );
+            fs::set_permissions(&file, fs::Permissions::from_mode(0o755)).unwrap();
+            assert!(inspect(b"workspace").is_err());
+        }
+    }
+
+    #[test]
+    fn ignored_build_copies_must_match_the_release_and_respect_staged_deletions() {
+        let fixture = tempfile::tempdir().unwrap();
+        let host = fixture.path();
+        let git = |args: &[&str]| {
+            assert!(
+                std::process::Command::new("git")
+                    .current_dir(host)
+                    .args(args)
+                    .status()
+                    .unwrap()
+                    .success()
+            );
+        };
+        git(&["init", "--quiet"]);
+        let copy = host.join(GIT_READER);
+        let bytes = b"verified reader";
+        let inspect = || {
+            let mut rows = Vec::new();
+            supply_snapshot(
+                host,
+                &mut rows,
+                [(
+                    GIT_READER.to_owned(),
+                    facts::Mode::Executable,
+                    bytes.to_vec(),
+                )],
+            )?;
+            Ok::<_, String>(rows)
+        };
+        assert_eq!(inspect().unwrap().len(), 1);
+        fs::create_dir_all(copy.parent().unwrap()).unwrap();
+        fs::write(host.join(".gitignore"), "/tools/\n").unwrap();
+        fs::write(&copy, bytes).unwrap();
+        fs::set_permissions(&copy, fs::Permissions::from_mode(0o755)).unwrap();
+        let rows = inspect().unwrap();
+        assert_eq!(rows.len(), 1);
+        assert_eq!(
+            rows[0].published_contents.as_deref(),
+            Some(bytes.as_slice())
+        );
+        fs::set_permissions(&copy, fs::Permissions::from_mode(0o644)).unwrap();
+        assert!(inspect().is_err());
+        fs::set_permissions(&copy, fs::Permissions::from_mode(0o755)).unwrap();
+        fs::write(&copy, b"modified").unwrap();
+        assert!(inspect().is_err());
+        fs::write(&copy, bytes).unwrap();
+        let target = host.join("reader");
+        fs::rename(&copy, &target).unwrap();
+        symlink(&target, &copy).unwrap();
+        assert!(inspect().is_err());
+        fs::remove_file(&copy).unwrap();
+        fs::rename(&target, &copy).unwrap();
+        git(&["add", "-f", GIT_READER]);
+        git(&[
+            "-c",
+            "user.name=test",
+            "-c",
+            "user.email=test@example.org",
+            "commit",
+            "--no-gpg-sign",
+            "-qm",
+            "stage reader",
+        ]);
+        git(&["rm", "--cached", "-q", GIT_READER]);
+        assert!(inspect().unwrap().is_empty());
     }
 
     #[test]

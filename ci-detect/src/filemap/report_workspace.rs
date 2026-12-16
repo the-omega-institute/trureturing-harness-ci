@@ -194,7 +194,7 @@ pub(super) fn supply(
             };
             if scope.includes(path)
                 && registry.registered_judge_program_pattern(path, registration)
-                && !facts::host_owns(root, path, &claimed)?
+                && !facts::claimed_path(path, &claimed)
             {
                 needed.insert(path);
             }
@@ -222,7 +222,7 @@ pub(super) fn supply(
                 .filter(|(path, _, _)| needed.contains(path.as_str())),
         );
     }
-    facts::supply_published_with_modes(root, rows, files)
+    workspace_package::supply_snapshot(root, rows, files)
 }
 
 const PREPARE_PROFILE: &str = "Meta/report-prepare-workspace/mise.toml";
@@ -294,6 +294,26 @@ const PREPARE_PACKAGE: workspace_package::Package = workspace_package::Package {
                 ),
             ],
         },
+        workspace_package::Release {
+            version: "0.1.0-alpha.9.pr.337",
+            assets: &[
+                (
+                    "linux-arm64",
+                    "sha256:dc7a58db961472521084137f196cff2c89dbc04f231627e8229527bfc6623552",
+                    "e8368f359dbdc4197535ccabecba4ebe84e2ee6529dc02606254a8d5ee6e0642",
+                ),
+                (
+                    "linux-x64",
+                    "sha256:ebd6c42f3c9e3265d09bd352a0a0fcc2c8899349ddab65cdd7e451ffdc40784d",
+                    "8e57f5ebafed0a402e58f9222ef7c310266934f894d4c4ac5926fff3e75da042",
+                ),
+                (
+                    "macos-arm64",
+                    "sha256:8aff54636b3b235a152e014ed114756e18ac835f648c5a78e9cc68304371d1d7",
+                    "03de8f138410c71078242c0e81c1cc5582fa7f2f694584be1134cad6254205aa",
+                ),
+            ],
+        },
     ],
 };
 
@@ -316,11 +336,7 @@ pub(super) fn supply_prepare(
     if !scope.includes(PREPARE_SCRIPT)
         || !registry.registered_judge_program(PREPARE_SCRIPT)
         || !preparation_registered(registry, rows)
-        || facts::host_owns(
-            host,
-            PREPARE_SCRIPT,
-            &facts::indexed_tools_paths(host, rows)?,
-        )?
+        || facts::claimed_path(PREPARE_SCRIPT, &facts::indexed_tools_paths(host, rows)?)
     {
         return Ok(());
     }
@@ -330,7 +346,7 @@ pub(super) fn supply_prepare(
         .to_str()
         .ok_or_else(|| format!("{PREPARE_DIGEST}: expected a SHA-256 digest"))?;
     let sources = members(&package, digest, PREPARE_DIGEST, &[(PREPARE_SCRIPT, 0o644)])?;
-    facts::supply_published_with_modes(&host, rows, sources)
+    workspace_package::supply_snapshot(&host, rows, sources)
 }
 
 const NATIVE: &str = "tools/lean-inspector/native.py";
@@ -392,7 +408,7 @@ pub(super) fn supply_native(
     if !scope.includes(NATIVE)
         || !registry.registered_judge_program(NATIVE)
         || !preparation_registered(registry, rows)
-        || facts::host_owns(host, NATIVE, &facts::indexed_tools_paths(host, rows)?)?
+        || facts::claimed_path(NATIVE, &facts::indexed_tools_paths(host, rows)?)
     {
         return Ok(());
     }
@@ -407,7 +423,7 @@ pub(super) fn supply_native(
         .filter(|value| crate::policy::tools_release_digest(value.as_bytes()))
         .ok_or_else(|| format!("{NATIVE_DIGEST}: expected a SHA-256 digest"))?;
     let source = native_program(&prepare, &workspace, &inspector, expected)?;
-    facts::supply_published_with_modes(&host, rows, [(NATIVE.to_owned(), Mode::Executable, source)])
+    workspace_package::supply_snapshot(&host, rows, [(NATIVE.to_owned(), Mode::Executable, source)])
 }
 
 #[cfg(test)]
@@ -500,7 +516,9 @@ mod tests {
             "0.1.0-alpha.5.pr.186",
             "0.1.0-alpha.6.pr.298",
             "0.1.0-alpha.7.pr.301",
+            "0.1.0-alpha.9.pr.337",
         ];
+        assert_eq!(versions.len(), PREPARE_PACKAGE.releases.len());
         for version in versions {
             let release = PREPARE_PACKAGE
                 .releases
@@ -515,6 +533,15 @@ mod tests {
                         .unwrap(),
                     executable
                 );
+                for &(other, _, _) in release.assets {
+                    if other != platform {
+                        assert!(
+                            PREPARE_PACKAGE
+                                .native_digest(version, other, checksum)
+                                .is_err()
+                        );
+                    }
+                }
                 for other in versions.into_iter().filter(|other| *other != version) {
                     assert!(
                         PREPARE_PACKAGE
