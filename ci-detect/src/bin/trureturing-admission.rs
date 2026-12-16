@@ -128,6 +128,25 @@ fn main() {
         eprintln!("{usage}");
         std::process::exit(2);
     }
+    if arguments[0] == "gate-authority" {
+        use trureturing_ci_detect::gate_authority::{Check, check};
+        match check(Path::new(".")) {
+            Ok(Check::Verified { roots, digest }) => {
+                println!("GATE_AUTHORITY_CHECK roots={roots} authority_sha256={digest}");
+                return;
+            }
+            Ok(Check::Stale(findings)) => {
+                for finding in findings {
+                    eprintln!("GATE_AUTHORITY_STALE {finding}");
+                }
+                std::process::exit(1);
+            }
+            Err(error) => {
+                eprintln!("GATE_AUTHORITY_INVALID {error}");
+                std::process::exit(2);
+            }
+        }
+    }
     let executable = env::current_exe().unwrap_or_else(|error| {
         eprintln!("INFRASTRUCTURE_FAILURE cannot locate current admission: {error}");
         std::process::exit(2);

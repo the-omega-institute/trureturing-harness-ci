@@ -229,9 +229,10 @@ jobs:
           entrypoint = "Makefile"
           TOML
           printf 'gate:\n' > Makefile
-          for state in valid stale invalid; do
+          for state in valid changed stale invalid; do
             case "$state" in
               valid) expected=0 ;;
+              changed) printf 'other:\n' > Makefile; expected=1 ;;
               stale) rm Makefile; expected=1 ;;
               invalid) echo 'schema = "unknown"' > Golden/gate-authority-roots.toml; expected=2 ;;
             esac
@@ -239,7 +240,7 @@ jobs:
               if test "$implementation" = original; then
                 command=(dotnet "$RUNNER_TEMP/admission-managed/StrataLint.dll")
               else
-                command=("$RUNNER_TEMP/installed/trureturing-admission")
+                command=(env PATH="$RUNNER_TEMP/no-runtime" "$RUNNER_TEMP/installed/trureturing-admission")
               fi
               rc=0
               "${command[@]}" gate-authority --check > "$implementation.out" 2> "$implementation.err" || rc=$?
