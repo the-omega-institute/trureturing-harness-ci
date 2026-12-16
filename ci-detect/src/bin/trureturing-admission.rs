@@ -164,6 +164,7 @@ fn main() {
         .env("TRURETURING_NATIVE_FIRST_FREEZE", "1")
         .env("TRURETURING_NATIVE_ENGINEERING", "1")
         .env("TRURETURING_NATIVE_COORDINATES", "1")
+        .env("TRURETURING_NATIVE_ADMISSION_PLANE", "1")
         .env("TRURETURING_NATIVE_REPORT_AGREEMENT", "1")
         .env("TRURETURING_NATIVE_TOWER", "1")
         .arg(managed)

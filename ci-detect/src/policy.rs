@@ -325,6 +325,30 @@ pub fn gate_catalog_ordered(count: usize, ordered: &[bool]) -> (valid: bool)
 {
     count > 0 && ordered.len() == count - 1 && first_missing_input(ordered).is_none()
 }
+
+pub fn plane_use_protected(current: bool, protected: bool) -> (deleted: bool)
+    ensures deleted == (!current && protected),
+{
+    !current && protected
+}
+
+// The first two bits record the planes already seen. A terminal failure is
+// returned before any later endpoint can change the diagnostic.
+pub fn plane_step(state: u32, matches: usize, policy_path: bool, judge: bool) -> (next: u32)
+    requires state <= 3,
+    ensures
+        next <= 5,
+        (next == 4) == (matches != 1),
+        (next == 5) == (matches == 1 && policy_path && !judge),
+        next < 4 ==> ((next == 1 || next == 3) == (judge || state == 1 || state == 3)),
+        next < 4 ==> ((next == 2 || next == 3) == (!judge || state == 2 || state == 3)),
+{
+    if matches != 1 { 4 }
+    else if policy_path && !judge { 5 }
+    else if judge { if state == 2 || state == 3 { 3 } else { 1 } }
+    else if state == 1 || state == 3 { 3 }
+    else { 2 }
+}
 pub enum CheckOutcome { Success, Timeout, Cancelled, Failure }
 
 pub fn check_outcome(code: u8) -> (outcome: CheckOutcome)
