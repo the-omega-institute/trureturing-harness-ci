@@ -247,6 +247,12 @@ pub fn first_missing_input(present: &[bool]) -> (missing: Option<usize>)
     None
 }
 
+pub fn retired_inspector(registered: bool, complete: bool, no_overlay: bool, matched: bool) -> (keep: bool)
+    ensures keep == (registered && complete && no_overlay && matched),
+{
+    registered && complete && no_overlay && matched
+}
+
 pub fn rule_build_input_available(present: bool, inventoried: bool, released: bool) -> (available: bool)
     ensures available == (present || (!inventoried && released)),
 {
