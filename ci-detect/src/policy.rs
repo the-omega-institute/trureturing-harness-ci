@@ -146,6 +146,22 @@ fn same_retirement_oid(actual: &[u8], expected: &[u8]) -> (same: bool)
     true
 }
 
+// Git authenticates the lock blob. Rust streams the original rows and the
+// deleted rows in file order, including their original line endings.
+pub fn reviewed_archive_removal(
+    lock: &[u8], expected_lock: &[u8],
+    inventory: &[u8], expected_inventory: &[u8],
+    removed: &[u8], expected_removed: &[u8],
+) -> (matches: bool)
+    ensures
+        matches == (lock@ =~= expected_lock@ && inventory@ =~= expected_inventory@
+            && removed@ =~= expected_removed@),
+{
+    same_retirement_oid(lock, expected_lock)
+        && same_retirement_oid(inventory, expected_inventory)
+        && same_retirement_oid(removed, expected_removed)
+}
+
 // The caller reads commit metadata from GitHub and supplies full Git object IDs.
 pub fn reviewed_retirement_merge(
     parents: usize,
