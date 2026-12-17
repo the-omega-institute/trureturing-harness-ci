@@ -129,6 +129,13 @@ fn main() {
         }
         return;
     }
+    if arguments.len() == 1 && arguments[0] == "retired-inspector" {
+        if let Err(error) = retired_inspector() {
+            eprintln!("{error}");
+            std::process::exit(1);
+        }
+        return;
+    }
     if arguments.len() == 1 && arguments[0] == "report-dependency-sources" {
         if let Err(error) = report_dependency_sources() {
             eprintln!("{error}");
@@ -229,6 +236,7 @@ fn main() {
         .env("TRURETURING_NATIVE_GIT_PROJECTION", "1")
         .env("TRURETURING_NATIVE_GIT_RELEASE", "1")
         .env("TRURETURING_NATIVE_REPORT_AGREEMENT", "1")
+        .env("TRURETURING_NATIVE_INSPECTOR_HANDOFF", "1")
         .env("TRURETURING_NATIVE_TOWER", "1")
         .env("TRURETURING_TOWER_SCHEMA", &executable)
         .env("TRURETURING_MATERIAL_SOURCES", &executable)
@@ -288,6 +296,19 @@ fn report_agreement() -> trureturing_ci_detect::Result<()> {
     let request: trureturing_ci_detect::report_agreement::Request =
         serde_json::from_reader(io::stdin().lock())?;
     request.check()
+}
+
+fn retired_inspector() -> trureturing_ci_detect::Result<()> {
+    let request: trureturing_ci_detect::report_sources::RetiredInspector =
+        serde_json::from_reader(io::stdin().lock())?;
+    let executable = env::current_exe()?;
+    let installation = executable.parent().ok_or("missing admission root")?;
+    let unchanged = request.unchanged(
+        &env::current_dir()?,
+        &installation.join("managed/tools-release-members"),
+    )?;
+    serde_json::to_writer(io::stdout().lock(), &unchanged)?;
+    Ok(())
 }
 
 fn report_dependency_sources() -> trureturing_ci_detect::Result<()> {
