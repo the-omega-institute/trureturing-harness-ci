@@ -303,6 +303,25 @@ pub fn material_source(local: bool, indexed: bool, analyzer: bool, issued: bool)
     else { 3 }
 }
 
+// Presence is observed in a duplicate-free YAML mapping, in schema key order.
+pub fn tower_keys(count: usize, present: &[bool]) -> (valid: bool)
+    ensures valid == (count == present.len() && forall|i: int| 0 <= i < present.len() ==> present[i]),
+{
+    if count != present.len() { return false; }
+    let mut i = 0usize;
+    while i < present.len()
+        invariant
+            i <= present.len(),
+            count == present.len(),
+            forall|j: int| 0 <= j < i ==> present[j],
+        decreases present.len() - i,
+    {
+        if !present[i] { return false; }
+        i += 1;
+    }
+    true
+}
+
 pub fn use_published_tower(
     indexed: bool, observed: bool, authenticated_member: Option<bool>,
 ) -> (published: bool)

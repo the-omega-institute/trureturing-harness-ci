@@ -16,6 +16,7 @@ pub mod report_agreement;
 pub mod report_sources;
 pub mod rule_build_inputs;
 pub mod topology_projects;
+pub mod tower;
 
 use serde::Deserialize;
 use serde::de::{self, MapAccess, Visitor};
