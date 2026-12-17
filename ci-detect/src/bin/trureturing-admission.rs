@@ -152,6 +152,13 @@ fn main() {
             }
         }
     }
+    if arguments.len() == 1 && arguments[0] == "tower-schema" {
+        if let Err(error) = tower_schema() {
+            eprintln!("{error}");
+            std::process::exit(2);
+        }
+        return;
+    }
     if arguments.len() == 1 && arguments[0] == "published-tower" {
         if let Err(error) = published_tower() {
             eprintln!("{error}");
@@ -223,6 +230,7 @@ fn main() {
         .env("TRURETURING_NATIVE_GIT_RELEASE", "1")
         .env("TRURETURING_NATIVE_REPORT_AGREEMENT", "1")
         .env("TRURETURING_NATIVE_TOWER", "1")
+        .env("TRURETURING_TOWER_SCHEMA", &executable)
         .env("TRURETURING_MATERIAL_SOURCES", &executable)
         .arg(managed)
         .args(arguments)
@@ -311,6 +319,13 @@ fn select_rule_build_inputs() -> trureturing_ci_detect::Result<()> {
     let request: RuleBuildInputs = serde_json::from_reader(io::stdin().lock())?;
     let inputs = request.select(installation)?;
     serde_json::to_writer(io::stdout().lock(), &inputs)?;
+    Ok(())
+}
+
+fn tower_schema() -> trureturing_ci_detect::Result<()> {
+    let text = io::read_to_string(io::stdin().lock())?;
+    let diagnostic = trureturing_ci_detect::tower::validate(&text).err();
+    serde_json::to_writer(io::stdout().lock(), &diagnostic)?;
     Ok(())
 }
 
