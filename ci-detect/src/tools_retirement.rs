@@ -283,9 +283,9 @@ fn is_pin_row(line: &[u8]) -> bool {
         .is_some_and(|rest| matches!(rest.trim_ascii_start().first(), Some(b',' | b'}')))
 }
 
-// Consumer 24b01d26, archive 865a9dbf. The inventory includes the pin
-// and all 360 tools rows. The deletion includes the pin and 214 of them.
-const ARCHIVE_LOCK: &str = "02ef4833e8be0c29590bef5bfc36ebb734e331d5";
+// Both archives have the same 360 tools rows. The pin and 214 rows retire together.
+const LOCK_CAE760EF: &str = "ef891ef59b41b99f7b88b4af4e9233b6bd00388e";
+const LOCK_865A9DBF: &str = "02ef4833e8be0c29590bef5bfc36ebb734e331d5";
 const INVENTORY: &str = "2a8606d7ebb5f5f1fdf78866cbc663b556d12c95890007f7b7d24b63ff3b4f91";
 const REMOVED: &str = "ac4ee8264c7c997339a5c6a1365d39c16f832e5d6b56db44d15a7034eafc8724";
 
@@ -332,16 +332,16 @@ fn check_filemap(
     if rows.next().is_some() {
         return Err("tools retirement must not append FILEMAP content".into());
     }
-    if (removed_tools || predecessor == ARCHIVE_LOCK)
-        && !policy::reviewed_archive_removal(
-            predecessor.as_bytes(),
-            ARCHIVE_LOCK.as_bytes(),
-            digest_hex(&original.finalize()).as_bytes(),
-            inventory.as_bytes(),
-            digest_hex(&deleted.finalize()).as_bytes(),
-            removed.as_bytes(),
-        )
-    {
+    if !policy::reviewed_archive_removal(
+        predecessor.as_bytes(),
+        LOCK_CAE760EF.as_bytes(),
+        LOCK_865A9DBF.as_bytes(),
+        removed_tools,
+        digest_hex(&original.finalize()).as_bytes(),
+        inventory.as_bytes(),
+        digest_hex(&deleted.finalize()).as_bytes(),
+        removed.as_bytes(),
+    ) {
         return Err("unreviewed FILEMAP archive retirement".into());
     }
     Ok(())
@@ -372,9 +372,7 @@ mod archive_tests {
                 &removed,
             )
         };
-        assert!(check(&before, &after, ARCHIVE_LOCK).is_ok());
-        assert!(check(&before, &after, "another lock").is_err());
-        for bad in [
+        let invalid_outputs = [
             before.replace(pin, ""),
             format!("{other}{kept}{end}]"),
             format!("{other}{old}]"),
@@ -383,17 +381,22 @@ mod archive_tests {
             format!("{kept}{other}]"),
             after.replace("*.txt", "*.md"),
             after.replace("\r\n", "\n"),
-        ] {
-            assert!(check(&before, &bad, ARCHIVE_LOCK).is_err(), "{bad}");
-        }
-        for bad in [
-            format!("{pin}{before}"),
-            before.replace("LICENSE", "license"),
-        ] {
-            assert!(check(&bad, &after, ARCHIVE_LOCK).is_err());
-        }
+        ];
         let changed = |text: &str| text.replace("*.txt", "*.md");
-        assert!(check(&changed(&before), &changed(&after), ARCHIVE_LOCK).is_err());
+        for lock in [
+            "02ef4833e8be0c29590bef5bfc36ebb734e331d5",
+            "ef891ef59b41b99f7b88b4af4e9233b6bd00388e",
+        ] {
+            assert!(check(&before, &after, lock).is_ok(), "{lock}");
+            for bad in &invalid_outputs {
+                assert!(check(&before, bad, lock).is_err(), "{lock} accepted {bad}");
+            }
+            assert!(check(&format!("{pin}{before}"), &after, lock).is_err());
+            assert!(check(&before.replace("LICENSE", "license"), &after, lock).is_err());
+            assert!(check(&changed(&before), &changed(&after), lock).is_err());
+        }
+        let unregistered = "ef891ef59b41b99f7b88b4af4e9233b6bd00388f";
+        assert!(check(&before, &after, unregistered).is_err());
         assert!(check(&before, &before.replace(pin, ""), "older lock").is_ok());
     }
 }
