@@ -5,6 +5,29 @@ use verus_builtin_macros::verus;
 use vstd::prelude::*;
 
 verus! {
+pub enum CheckedPin { Present, Retired, Mismatch, InvalidFile }
+
+pub fn checked_pin(tree_absent: bool, regular_blob: bool, file_absent: bool, file_regular: bool, matching: bool)
+    -> (outcome: CheckedPin)
+    ensures
+        (outcome is Retired) == (tree_absent && file_absent),
+        (outcome is Present) == (!tree_absent && regular_blob && file_regular && matching),
+        (outcome is InvalidFile) == ((tree_absent && !file_absent) || (!tree_absent && regular_blob && !file_regular)),
+        (outcome is Mismatch) == (!tree_absent && (!regular_blob || (file_regular && !matching))),
+{
+    if tree_absent {
+        if file_absent { CheckedPin::Retired } else { CheckedPin::InvalidFile }
+    } else if !regular_blob {
+        CheckedPin::Mismatch
+    } else if !file_regular {
+        CheckedPin::InvalidFile
+    } else if matching {
+        CheckedPin::Present
+    } else {
+        CheckedPin::Mismatch
+    }
+}
+
 pub enum CheckOutcome { Success, Timeout, Cancelled, Failure }
 
 pub fn check_outcome(code: u8) -> (outcome: CheckOutcome)
@@ -121,6 +144,29 @@ fn same_retirement_oid(actual: &[u8], expected: &[u8]) -> (same: bool)
         i += 1;
     }
     true
+}
+
+// Git authenticates the lock blob. Rust streams the original rows and the
+// deleted rows in file order, including their original line endings.
+pub fn reviewed_archive_removal(
+    lock: &[u8], current_lock: &[u8], previous_lock: &[u8],
+    removed_tools: bool,
+    inventory: &[u8], expected_inventory: &[u8],
+    removed: &[u8], expected_removed: &[u8],
+) -> (matches: bool)
+    ensures
+        matches == (if lock@ =~= current_lock@ || lock@ =~= previous_lock@ {
+            removed_tools && inventory@ =~= expected_inventory@ && removed@ =~= expected_removed@
+        } else {
+            !removed_tools
+        }),
+{
+    if same_retirement_oid(lock, current_lock) || same_retirement_oid(lock, previous_lock) {
+        removed_tools && same_retirement_oid(inventory, expected_inventory)
+            && same_retirement_oid(removed, expected_removed)
+    } else {
+        !removed_tools
+    }
 }
 
 // The caller reads commit metadata from GitHub and supplies full Git object IDs.

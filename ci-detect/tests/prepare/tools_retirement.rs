@@ -427,7 +427,105 @@ impl Fixture {
     }
 }
 
+fn classify_real_checkout() {
+    use std::os::unix::fs::PermissionsExt;
+
+    let sandbox = tempfile::tempdir().unwrap();
+    let root = sandbox.path().canonicalize().unwrap();
+    let meta = root.join("Meta");
+    let pin = root.join(PIN);
+    let git = |args: &[&str]| {
+        let result = Command::new("git")
+            .args(args)
+            .current_dir(&root)
+            .output()
+            .unwrap();
+        assert!(
+            result.status.success(),
+            "{}",
+            String::from_utf8_lossy(&result.stderr)
+        );
+        String::from_utf8(result.stdout)
+            .unwrap()
+            .trim_end()
+            .to_owned()
+    };
+    let commit = || {
+        git(&["add", "--all"]);
+        git(&[
+            "-c",
+            "user.name=Test",
+            "-c",
+            "user.email=test@example.invalid",
+            "-c",
+            "commit.gpgsign=false",
+            "commit",
+            "--allow-empty",
+            "-qm",
+            "Fixture",
+        ]);
+        git(&["rev-parse", "HEAD"])
+    };
+    let classify = |sha: &str, cwd: &Path, workspace: &Path, expected: Result<bool, i32>| {
+        let out = Command::new(env!("CARGO_BIN_EXE_trureturing-ci-check"))
+            .args(["current", "classify-tools-pin"])
+            .current_dir(cwd)
+            .env("GITHUB_WORKSPACE", workspace)
+            .env("GITHUB_SHA", sha)
+            .output()
+            .unwrap();
+        if let Ok(value) = expected {
+            assert!(
+                out.status.success(),
+                "{}",
+                String::from_utf8_lossy(&out.stderr)
+            );
+            assert_eq!(out.stdout, format!("retired={value}\n").as_bytes());
+        } else {
+            assert_eq!(out.status.code(), expected.err());
+            assert!(out.stdout.is_empty());
+        }
+    };
+
+    git(&["init", "-q"]);
+    let empty = commit();
+    classify(&empty, &root, &root, Ok(true));
+    fs::create_dir(&meta).unwrap();
+    fs::write(&pin, b"pin\n").unwrap();
+    classify(&empty, &root, &root, Err(2));
+    let tracked = commit();
+    classify(&tracked, &root, &root, Ok(false));
+    classify(&empty, &root, &root, Err(1));
+    classify(&tracked, &root, &meta, Err(1));
+    classify(&tracked, &meta, &root, Err(1));
+    fs::set_permissions(&pin, fs::Permissions::from_mode(0o755)).unwrap();
+    let executable = commit();
+    classify(&executable, &root, &root, Ok(false));
+    fs::write(&pin, b"changed\n").unwrap();
+    classify(&executable, &root, &root, Err(1));
+    fs::remove_file(&pin).unwrap();
+    classify(&executable, &root, &root, Err(2));
+    symlink("missing", &pin).unwrap();
+    classify(&executable, &root, &root, Err(2));
+    let link = commit();
+    classify(&link, &root, &root, Err(1));
+    fs::remove_file(&pin).unwrap();
+    fs::create_dir(&pin).unwrap();
+    fs::write(pin.join("child"), b"fixture").unwrap();
+    let directory = commit();
+    classify(&directory, &root, &root, Err(1));
+    fs::remove_dir_all(&meta).unwrap();
+    let retired = commit();
+    fs::create_dir(&meta).unwrap();
+    symlink("missing", &pin).unwrap();
+    classify(&retired, &root, &root, Err(2));
+    fs::remove_dir_all(&meta).unwrap();
+    symlink("missing", &meta).unwrap();
+    classify(&retired, &root, &root, Err(1));
+}
+
 pub fn exercise() {
+    classify_real_checkout();
     let root = tempfile::tempdir().unwrap();
     let cwd = root.path();
     for name in ["git", "gh"] {

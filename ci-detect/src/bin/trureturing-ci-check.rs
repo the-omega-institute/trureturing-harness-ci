@@ -363,7 +363,7 @@ fn pr_lean(scope: Option<&Path>) -> Result<u8> {
 
 fn run() -> Result<u8> {
     let args: Vec<_> = env::args_os().skip(1).collect();
-    let usage = "usage: trureturing-ci-check current prepare|build-judge|prerequisite|check-delta or current lean-plan|pr-lean --scope-file FILE or current verify-tools-retirement --event pull_request|push or unit NAME [--prepare] or local-unit NAME";
+    let usage = "usage: trureturing-ci-check current prepare|build-judge|prerequisite|check-delta or current lean-plan|pr-lean --scope-file FILE or current classify-tools-pin or current verify-tools-retirement --event pull_request|push or unit NAME [--prepare] or local-unit NAME";
     if let [command, phase, flag, event] = args.as_slice()
         && command == "current"
         && phase == "verify-tools-retirement"
@@ -429,6 +429,26 @@ fn run() -> Result<u8> {
             } else {
                 prepare_judge(&registry)
             }
+        }
+        Some("classify-tools-pin") => {
+            let retired = match tools_retirement::classify_pin() {
+                Ok(policy::CheckedPin::Retired) => true,
+                Ok(policy::CheckedPin::Present) => false,
+                Ok(policy::CheckedPin::Mismatch) => {
+                    eprintln!("CI_CHECK_ERROR tools pin differs from the checked-out tree");
+                    return Ok(1);
+                }
+                Ok(policy::CheckedPin::InvalidFile) => {
+                    eprintln!("CI_CHECK_ERROR inconsistent tools pin file in the workspace");
+                    return Ok(2);
+                }
+                Err(error) => {
+                    eprintln!("CI_CHECK_ERROR {error}");
+                    return Ok(1);
+                }
+            };
+            println!("retired={retired}");
+            Ok(0)
         }
         Some("build-judge") => build_judge(&current_registry()?),
         Some("check-delta") => {

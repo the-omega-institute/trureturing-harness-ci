@@ -1,10 +1,13 @@
 use crate::{Result, object, policy};
 use serde::{Deserialize, Deserializer, de::DeserializeOwned};
+use sha2::{Digest, Sha256};
 use std::collections::{BTreeSet, HashSet};
-use std::env;
 use std::fmt::Write as _;
+use std::io::ErrorKind;
 use std::io::Write;
+use std::path::Path;
 use std::process::{Command, Stdio};
+use std::{env, fs};
 
 const CONSUMER: &str = "the-omega-institute/trureturing";
 const TOOLS: &str = "the-omega-institute/trureturing-tools";
@@ -184,6 +187,62 @@ fn single_candidate(base: &str, head: &str) -> Result<bool> {
             .eq([head]))
 }
 
+fn file_type(path: &str) -> Result<Option<fs::FileType>> {
+    match fs::symlink_metadata(path) {
+        Ok(metadata) => Ok(Some(metadata.file_type())),
+        Err(error) if matches!(error.kind(), ErrorKind::NotFound | ErrorKind::NotADirectory) => {
+            Ok(None)
+        }
+        Err(error) => Err(error.into()),
+    }
+}
+
+pub fn classify_pin() -> Result<policy::CheckedPin> {
+    let workspace = env::var_os("GITHUB_WORKSPACE").ok_or("missing GITHUB_WORKSPACE")?;
+    let root = git(&["rev-parse", "--show-toplevel"])?;
+    if root.strip_suffix(b"\n") != Some(workspace.as_encoded_bytes())
+        || env::current_dir()? != Path::new(&workspace)
+    {
+        return Err("tools pin requires the checked-out workspace root".into());
+    }
+    let head = git(&["rev-parse", "--verify", "HEAD"])?;
+    let head = std::str::from_utf8(&head)?.trim_end();
+    if head != env::var("GITHUB_SHA")? {
+        return Err("tools pin checkout differs from GITHUB_SHA".into());
+    }
+    if file_type("Meta")?.is_some_and(|kind| kind.is_symlink()) {
+        return Err("symlinked Meta directory".into());
+    }
+
+    let entry = git(&[
+        "ls-tree",
+        "--format=%(objectmode) %(objecttype) %(objectname)",
+        head,
+        "--",
+        PIN,
+    ])?;
+    let entry = std::str::from_utf8(&entry)?.trim_end();
+    let working = file_type(PIN)?;
+    let blob = entry
+        .strip_prefix("100644 blob ")
+        .or_else(|| entry.strip_prefix("100755 blob "));
+    let matching = if let Some(expected) = blob
+        && working.is_some_and(|kind| kind.is_file())
+    {
+        let hash = git(&["hash-object", "--", PIN])?;
+        std::str::from_utf8(&hash)?.trim_end() == expected
+    } else {
+        false
+    };
+    Ok(policy::checked_pin(
+        entry.is_empty(),
+        blob.is_some(),
+        working.is_none(),
+        working.is_some_and(|kind| kind.is_file()),
+        matching,
+    ))
+}
+
 fn local_merge() -> Result<(String, String, String)> {
     // A shallow boundary omits the parents from revision walks, but the raw commit
     // still records all its parents. A depth-two checkout contains both parent trees.
@@ -224,6 +283,124 @@ fn is_pin_row(line: &[u8]) -> bool {
         .is_some_and(|rest| matches!(rest.trim_ascii_start().first(), Some(b',' | b'}')))
 }
 
+// Both archives have the same 360 tools rows. The pin and 214 rows retire together.
+const LOCK_CAE760EF: &str = "ef891ef59b41b99f7b88b4af4e9233b6bd00388e";
+const LOCK_865A9DBF: &str = "02ef4833e8be0c29590bef5bfc36ebb734e331d5";
+const INVENTORY: &str = "2a8606d7ebb5f5f1fdf78866cbc663b556d12c95890007f7b7d24b63ff3b4f91";
+const REMOVED: &str = "ac4ee8264c7c997339a5c6a1365d39c16f832e5d6b56db44d15a7034eafc8724";
+
+fn digest_hex(bytes: &[u8]) -> String {
+    bytes.iter().map(|byte| format!("{byte:02x}")).collect()
+}
+
+fn check_filemap(
+    before: &[u8],
+    after: &[u8],
+    predecessor: &str,
+    inventory: &str,
+    removed: &str,
+) -> Result<()> {
+    let mut rows = after.split_inclusive(|byte| *byte == b'\n').peekable();
+    let mut original = Sha256::new();
+    let mut deleted = Sha256::new();
+    let source = before.split_inclusive(|byte| *byte == b'\n');
+    match source.clone().filter(|row| is_pin_row(row)).count() {
+        0 => return Err("missing FILEMAP pin row".into()),
+        1 => (),
+        _ => return Err("multiple FILEMAP pin rows".into()),
+    }
+    let mut removed_tools = false;
+    for row in source {
+        let pin = is_pin_row(row);
+        let tool = row.starts_with(b"  { pattern = \"tools/");
+        if pin || tool {
+            original.update(row);
+        }
+        if !pin && rows.next_if_eq(&row).is_some() {
+            continue;
+        }
+        if tool {
+            removed_tools = true;
+        } else if !pin {
+            return Err(
+                "tools retirement must remove exactly the FILEMAP pin row or reviewed archive rows"
+                    .into(),
+            );
+        }
+        deleted.update(row);
+    }
+    if rows.next().is_some() {
+        return Err("tools retirement must not append FILEMAP content".into());
+    }
+    if !policy::reviewed_archive_removal(
+        predecessor.as_bytes(),
+        LOCK_CAE760EF.as_bytes(),
+        LOCK_865A9DBF.as_bytes(),
+        removed_tools,
+        digest_hex(&original.finalize()).as_bytes(),
+        inventory.as_bytes(),
+        digest_hex(&deleted.finalize()).as_bytes(),
+        removed.as_bytes(),
+    ) {
+        return Err("unreviewed FILEMAP archive retirement".into());
+    }
+    Ok(())
+}
+
+#[cfg(test)]
+mod archive_tests {
+    use super::*;
+
+    #[test]
+    fn only_reviewed_deletions_preserve_independent_and_unrelated_rows() {
+        let pin = "  { pattern = \"Meta/tools-release.json\" },\n";
+        let old = "  { pattern = \"tools/Makefile\" },\n";
+        let kept = "  { pattern = \"tools/Architecture/*.txt\" },\n";
+        let other = "  { pattern = \"Meta/current.toml\" },\r\n";
+        let end = "  { pattern = \"tools/LICENSE\" },\n";
+        let before = format!("{pin}{other}{old}{kept}{end}]");
+        let after = format!("{other}{kept}]");
+        let digest = |text: String| digest_hex(&Sha256::digest(text.as_bytes()));
+        let inventory = digest(format!("{pin}{old}{kept}{end}"));
+        let removed = digest(format!("{pin}{old}{end}"));
+        let check = |input: &str, output: &str, lock| {
+            check_filemap(
+                input.as_bytes(),
+                output.as_bytes(),
+                lock,
+                &inventory,
+                &removed,
+            )
+        };
+        let invalid_outputs = [
+            before.replace(pin, ""),
+            format!("{other}{kept}{end}]"),
+            format!("{other}{old}]"),
+            format!("{other}]"),
+            format!("{after}\n"),
+            format!("{kept}{other}]"),
+            after.replace("*.txt", "*.md"),
+            after.replace("\r\n", "\n"),
+        ];
+        let changed = |text: &str| text.replace("*.txt", "*.md");
+        for lock in [
+            "02ef4833e8be0c29590bef5bfc36ebb734e331d5",
+            "ef891ef59b41b99f7b88b4af4e9233b6bd00388e",
+        ] {
+            assert!(check(&before, &after, lock).is_ok(), "{lock}");
+            for bad in &invalid_outputs {
+                assert!(check(&before, bad, lock).is_err(), "{lock} accepted {bad}");
+            }
+            assert!(check(&format!("{pin}{before}"), &after, lock).is_err());
+            assert!(check(&before.replace("LICENSE", "license"), &after, lock).is_err());
+            assert!(check(&changed(&before), &changed(&after), lock).is_err());
+        }
+        let unregistered = "ef891ef59b41b99f7b88b4af4e9233b6bd00388f";
+        assert!(check(&before, &after, unregistered).is_err());
+        assert!(check(&before, &before.replace(pin, ""), "older lock").is_ok());
+    }
+}
+
 fn check_patch(base_tree: &str, result_tree: &str) -> Result<String> {
     let raw = git(&[
         "diff-tree",
@@ -262,18 +439,7 @@ fn check_patch(base_tree: &str, result_tree: &str) -> Result<String> {
 
     let before = consumer_blob(old)?;
     let after = consumer_blob(new)?;
-    let mut offset = 0;
-    let mut deleted = None;
-    for row in before.split_inclusive(|byte| *byte == b'\n') {
-        if is_pin_row(row) && deleted.replace((offset, offset + row.len())).is_some() {
-            return Err("multiple FILEMAP pin rows".into());
-        }
-        offset += row.len();
-    }
-    let (start, end) = deleted.ok_or("missing FILEMAP pin row")?;
-    if after.strip_prefix(&before[..start]) != Some(&before[end..]) {
-        return Err("tools retirement must remove exactly the FILEMAP pin row".into());
-    }
+    check_filemap(&before, &after, predecessor, INVENTORY, REMOVED)?;
     Ok(oid(predecessor)?.into())
 }
 
