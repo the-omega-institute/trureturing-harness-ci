@@ -57,3 +57,38 @@ pub fn collect_exit(has_arguments: bool, has_status: bool, has_worktree: bool) -
 pub fn report_unavailable_query(available: bool, succeeded: bool) -> bool {
     available && !succeeded
 }
+
+/// Limits count Unicode scalars in the rendered field, including escape sequences.
+#[cfg_attr(verus_keep_ghost, verus_spec(result => ensures
+    result <= length, result <= limit,
+    (length <= limit ==> result == length),
+    (length > limit ==> result == limit),
+))]
+pub fn prefix_length(length: usize, limit: usize) -> usize {
+    if length <= limit {
+        length
+    } else {
+        limit
+    }
+}
+
+pub enum Detail {
+    Omit,
+    Trail,
+    Notes,
+}
+
+#[cfg_attr(verus_keep_ghost, verus_spec(result => ensures
+    (result is Omit) == deposited,
+    (result is Trail) == (!deposited && has_trail),
+    (result is Notes) == (!deposited && !has_trail),
+))]
+pub fn detail(deposited: bool, has_trail: bool) -> Detail {
+    if deposited {
+        Detail::Omit
+    } else if has_trail {
+        Detail::Trail
+    } else {
+        Detail::Notes
+    }
+}

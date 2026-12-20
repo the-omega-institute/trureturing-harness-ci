@@ -12,7 +12,6 @@ const STATUS_KEYS: [&str; 4] = [
     "\"duration_seconds\"",
 ];
 const SCOPE: [&str; 5] = ["D5/", "Blueprint/", "Golden/", "Reg/", "Evidence/"];
-const REPORT: &str = include_str!("collect_envelope.py");
 
 fn git(tree: &Path, args: &[&str]) -> String {
     match Command::new("git")
@@ -134,12 +133,9 @@ pub fn run(args: &[String]) -> u8 {
     let envelope = dir.join("result.json");
     if envelope.is_file() {
         println!("=== envelope");
-        // The operator report uses Python's original JSON and scalar formatting.
-        crate::execute(
-            Command::new("python3")
-                .args(["-X", "utf8", "-c", REPORT])
-                .arg(envelope),
-        );
+        if let Err(error) = crate::envelope::report(&envelope) {
+            eprintln!("{}: {error}", envelope.display());
+        }
     } else {
         println!("=== envelope ABSENT");
     }
