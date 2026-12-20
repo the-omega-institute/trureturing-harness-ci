@@ -70,6 +70,17 @@ fn limits_apply_after_escaping() {
 }
 
 #[test]
+fn slice_list_fields_before_printing() {
+    let rendered = output(json!({"atoms":[
+        {"atom_id":["A","B"],"mathlib_trail":["a","b"],"gid":[1,2]},
+        {"atom_id":"X","notes":["x","y"]}
+    ]}));
+    assert!(rendered.contains("  ['A', 'B'] None  [1, 2] \n     ['a', 'b']\n"));
+    assert!(rendered.contains("     ['x', 'y']\n"));
+    assert!(rendered.ends_with("ksd: [null, null]\n"));
+}
+
+#[test]
 fn malformed_shapes_stop_before_the_summary() {
     for atoms in [
         json!(null),

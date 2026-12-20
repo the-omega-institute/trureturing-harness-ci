@@ -118,13 +118,23 @@ fn scalar(v: &Value) -> String {
     }
 }
 
-fn field(v: &Value, width: usize) -> io::Result<&str> {
-    if !truthy(v) {
-        return Ok("");
+fn slice(v: &Value, width: usize) -> io::Result<String> {
+    match v {
+        Value::String(text) => Ok(prefix(text, width).to_owned()),
+        Value::Array(items) => {
+            let count = prefix_length(items.len(), width);
+            Ok(Style::Repr.render(&Value::Array(items[..count].to_vec())))
+        }
+        _ => Err(io::Error::other("expected a string or list field")),
     }
-    v.as_str()
-        .map(|s| prefix(s, width))
-        .ok_or_else(|| io::Error::other("expected a string field"))
+}
+
+fn field(v: &Value, width: usize) -> io::Result<String> {
+    if truthy(v) {
+        slice(v, width)
+    } else {
+        Ok(String::new())
+    }
 }
 
 fn display(root: &Value, mut out: impl Write) -> io::Result<()> {
@@ -160,9 +170,8 @@ fn display(root: &Value, mut out: impl Write) -> io::Result<()> {
             .as_object()
             .ok_or_else(|| io::Error::other("expected atom object"))?;
         let id = match a.get("atom_id") {
-            None => "",
-            Some(Value::String(s)) => prefix(s, 28),
-            _ => return Err(io::Error::other("expected atom_id string")),
+            None => String::new(),
+            Some(value) => slice(value, 28)?,
         };
         let class = &atom["ejection_class"];
         writeln!(
