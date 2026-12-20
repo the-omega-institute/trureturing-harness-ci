@@ -18,6 +18,14 @@ The report also shows the worktree, its changes against `origin/dev`, the local 
 `COLLECT_OK` signals that the collector reached the end of its report. Inspect the recorded lane outcome and diagnostics separately.
 Missing arguments exit 64, missing status exits 65, and an invalid worktree exits 66.
 
+The Rust collector reads the optional result directly. No Python interpreter is required.
+It preserves the input order of JSON keys and truncates the rendered fields by Unicode
+scalar count. A malformed result produces a diagnostic with its path on stderr. The
+collector continues with the tree and PR sections even if the result is unreadable.
+Verus checks the refusal order, prefix length and the selection of trail or notes.
+File I/O, JSON decoding and formatting, UTF-8 iteration and external commands are
+outside those proofs.
+
 ## Read the status of a research lane
 
 From the operator's checkout, run the command with the repository containing the

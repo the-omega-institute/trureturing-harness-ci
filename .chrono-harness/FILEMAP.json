@@ -1230,7 +1230,19 @@
       ]
     },
     {
-      "path": "research-deposit/src/collect_envelope.py",
+      "path": "research-deposit/src/envelope.rs",
+      "owner": "research-deposit",
+      "surface": "product",
+      "cost": "unmeasured",
+      "edges": [
+        {
+          "kind": "test-execution",
+          "to": "test:research-deposit-tests"
+        }
+      ]
+    },
+    {
+      "path": "research-deposit/src/envelope/tests.rs",
       "owner": "research-deposit",
       "surface": "product",
       "cost": "unmeasured",
@@ -1279,6 +1291,18 @@
     },
     {
       "path": "research-deposit/tests/collect.py",
+      "owner": "research-deposit-tests",
+      "surface": "product",
+      "cost": "unmeasured",
+      "edges": [
+        {
+          "kind": "test-execution",
+          "to": "test:research-deposit-tests"
+        }
+      ]
+    },
+    {
+      "path": "research-deposit/tests/collect_native.rs",
       "owner": "research-deposit-tests",
       "surface": "product",
       "cost": "unmeasured",
