@@ -22,6 +22,8 @@
       "ci-detect-tests",
       "operator-await-tests",
       "tool-headroom-tests",
+      "transcript-selfaudit-tests",
+      "nyx-broker-tests",
       "tool-host-cleanup-tests",
       "operator-transfer-tests",
       "research-deposit-tests",

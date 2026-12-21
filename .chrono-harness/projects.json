@@ -10,6 +10,10 @@
     "operator-await",
     "tool-headroom",
     "tool-headroom-tests",
+    "transcript-selfaudit",
+    "transcript-selfaudit-tests",
+    "nyx-broker",
+    "nyx-broker-tests",
     "tool-host-cleanup",
     "tool-host-cleanup-tests",
     "operator-transfer",
@@ -128,6 +132,80 @@
           "argv": [
             "-c",
             "cd tool-host-cleanup && exec cargo test --locked"
+          ]
+        }
+      }
+    },
+    {
+      "id": "nyx-broker",
+      "kind": "production",
+      "language": "rust",
+      "root": "nyx-broker",
+      "test_project": "nyx-broker-tests",
+      "actions": {
+        "build": {
+          "operation": "build.nyx-broker",
+          "tool": "sh",
+          "argv": [
+            "-c",
+            "cd nyx-broker && exec cargo build --release --locked"
+          ]
+        }
+      }
+    },
+    {
+      "id": "nyx-broker-tests",
+      "kind": "test",
+      "language": "rust",
+      "root": "nyx-broker/tests",
+      "tests_for": "nyx-broker",
+      "test_groups": {
+        "nyx-broker-tests": "execute"
+      },
+      "actions": {
+        "execute": {
+          "operation": "test.nyx-broker",
+          "tool": "sh",
+          "argv": [
+            "-c",
+            "cd nyx-broker && exec cargo test --locked"
+          ]
+        }
+      }
+    },
+    {
+      "id": "transcript-selfaudit",
+      "kind": "production",
+      "language": "rust",
+      "root": "transcript-selfaudit",
+      "test_project": "transcript-selfaudit-tests",
+      "actions": {
+        "build": {
+          "operation": "build.transcript-selfaudit",
+          "tool": "sh",
+          "argv": [
+            "-c",
+            "cd transcript-selfaudit && exec cargo build --release --locked"
+          ]
+        }
+      }
+    },
+    {
+      "id": "transcript-selfaudit-tests",
+      "kind": "test",
+      "language": "rust",
+      "root": "transcript-selfaudit/tests",
+      "tests_for": "transcript-selfaudit",
+      "test_groups": {
+        "transcript-selfaudit-tests": "execute"
+      },
+      "actions": {
+        "execute": {
+          "operation": "test.transcript-selfaudit",
+          "tool": "sh",
+          "argv": [
+            "-c",
+            "cd transcript-selfaudit && exec cargo test --locked"
           ]
         }
       }
