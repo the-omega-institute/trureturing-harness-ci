@@ -46,7 +46,7 @@ fn rows<'a>(value: &'a Value, key: &str) -> Result<&'a [Value]> {
     Ok(field(value, key)?.as_array().ok_or("expected array")?)
 }
 
-fn members<'a>(scope: &Scope, selection: &'a Value) -> Result<Vec<&'a str>> {
+pub(super) fn members<'a>(scope: &Scope, selection: &'a Value) -> Result<Vec<&'a str>> {
     let mut names = rows(selection, "modules")?
         .iter()
         .map(module_name)
@@ -61,7 +61,7 @@ fn members<'a>(scope: &Scope, selection: &'a Value) -> Result<Vec<&'a str>> {
     Ok(names)
 }
 
-fn truthy(value: &Value) -> bool {
+pub(super) fn truthy(value: &Value) -> bool {
     match value {
         Value::Null => false,
         Value::Bool(flag) => *flag,
@@ -161,7 +161,7 @@ fn compiler_files(
     Ok(files)
 }
 
-fn produce(area: &Path, output: &Path, state: &Path, archive: &mut Archive) -> Result<()> {
+pub(super) fn clear_state(state: &Path, archive: &mut Archive) -> Result<()> {
     for name in ["modules", "judge-inputs", "inputs", "report-candidates"] {
         let path = state.join(name);
         if path.exists() {
@@ -176,6 +176,11 @@ fn produce(area: &Path, output: &Path, state: &Path, archive: &mut Archive) -> R
             Err(e) => return Err(file_error(&path, e).into()),
         }
     }
+    Ok(())
+}
+
+fn produce(area: &Path, output: &Path, state: &Path, archive: &mut Archive) -> Result<()> {
+    clear_state(state, archive)?;
     mkdir(output)?;
     make_report(area, output, true)
 }
@@ -197,12 +202,14 @@ pub(super) fn make_report(area: &Path, output: &Path, lake_reference: bool) -> R
     Ok(())
 }
 
+pub(super) const MODULE_PARTS: [&str; 3] = [".zip", ".zip.hash", ".zip.trace"];
+
 fn local(area: &Path, state: &Path, names: &[&str], archive: &mut Archive) -> Result<()> {
     let local = area.join("local");
     mkdir(&local)?;
     let mut copies = Vec::new();
     for name in names {
-        for suffix in [".zip", ".zip.hash", ".zip.trace"] {
+        for suffix in MODULE_PARTS {
             let file = format!("{name}{suffix}");
             copies.push((state.join("modules").join(&file), local.join(file)));
         }

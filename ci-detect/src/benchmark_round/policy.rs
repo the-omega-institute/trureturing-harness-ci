@@ -122,6 +122,27 @@ pub fn historical_omission(typed: bool, earlier_same_kind: usize, count: usize)
     else { count > 0 && earlier_same_kind < count - 1 }
 }
 
+// The pinned historical issuer runs only Lake/1, once for each scenario.
+pub fn historical_slot(repeat: usize, slot: usize) -> (scenario: Option<usize>)
+    ensures
+        scenario.is_some() == (repeat < 5 && slot < 4),
+        scenario.is_some() ==> scenario.unwrap() as int == (repeat as int + slot as int) % 4,
+{
+    if repeat < 5 && slot < 4 { Some((repeat + slot) % 4) } else { None }
+}
+
+pub fn historical_extraction(actions_match: bool, listed_match: bool) -> (accepted: bool)
+    ensures accepted == (actions_match && listed_match),
+{
+    actions_match && listed_match
+}
+
+pub fn historical_restoration(hits_match: bool, has_hits: bool, transferred: bool) -> (accepted: bool)
+    ensures accepted == (hits_match && (has_hits == transferred)),
+{
+    hits_match && (has_hits == transferred)
+}
+
 pub fn trial_slot(repeat: usize, slot: usize, local_only: bool) -> (trial: Option<(usize, usize)>)
     ensures
         trial.is_some() == (repeat < 5 && (if local_only { repeat == 0 && slot < 3 } else { slot < 12 })),

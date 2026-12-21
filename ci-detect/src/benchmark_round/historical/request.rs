@@ -8,7 +8,7 @@ use super::{
 use serde::Deserialize;
 use serde_json::json;
 
-fn variable(key: &str) -> Result<String> {
+pub(super) fn variable(key: &str) -> Result<String> {
     Ok(env::var(key).map_err(|_| format!("KeyError: '{key}'"))?)
 }
 
@@ -38,12 +38,15 @@ fn restore(area: &Path, scenario: &str, names: &Value, archive: &mut Archive) ->
         "ValueError: missing immutable Actions artifact id",
     )?;
     let repo = variable("GITHUB_REPOSITORY")?;
-    with_download(area, |directory| {
+    with_temporary(area, |directory| {
         download(area, scenario, names, archive, directory, &repo, &artifact)
     })
 }
 
-fn with_download<T>(area: &Path, process: impl FnOnce(&Path) -> Result<T>) -> Result<T> {
+pub(super) fn with_temporary<T>(
+    area: &Path,
+    process: impl FnOnce(&Path) -> Result<T>,
+) -> Result<T> {
     let stage = tempfile::Builder::new()
         .prefix("tmp")
         .rand_bytes(8)
@@ -192,7 +195,7 @@ mod tests {
     fn cleanup_failure_precedes_success_and_restore_errors() -> Result<()> {
         for successful in [true, false] {
             let area = tempfile::tempdir()?;
-            let error = with_download(area.path(), |path| {
+            let error = with_temporary(area.path(), |path| {
                 fs::remove_dir(path)?;
                 fs::write(path, b"cannot remove as directory")?;
                 require(successful, "restore failed")
