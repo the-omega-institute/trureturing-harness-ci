@@ -21,6 +21,7 @@
       "oeis-readings/target/",
       "ci-detect/target/",
       "operator-await/target/",
+      "tool-headroom/target/",
       "operator-transfer/target/",
       "research-deposit/target/",
       "research-amend/target/"
@@ -46,6 +47,12 @@
           "test:ci-detect-tests"
         ],
         "report_path": ".chrono-harness/state/ci-detect-tests/check.json"
+      },
+      "tool-headroom-tests": {
+        "tests": [
+          "test:tool-headroom-tests"
+        ],
+        "report_path": ".chrono-harness/state/tool-headroom-tests/check.json"
       },
       "operator-await-tests": {
         "tests": [

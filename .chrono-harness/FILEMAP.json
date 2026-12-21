@@ -3,6 +3,135 @@
   "status": "active",
   "files": [
     {
+      "path": "tool-headroom/.gitignore",
+      "owner": "host",
+      "surface": "product",
+      "cost": "unmeasured",
+      "edges": []
+    },
+    {
+      "path": "tool-headroom/Cargo.lock",
+      "owner": "tool-headroom",
+      "surface": "product",
+      "cost": "unmeasured",
+      "edges": [
+        {
+          "kind": "test-execution",
+          "to": "test:tool-headroom-tests"
+        }
+      ]
+    },
+    {
+      "path": "tool-headroom/Cargo.toml",
+      "owner": "tool-headroom",
+      "surface": "product",
+      "cost": "unmeasured",
+      "edges": [
+        {
+          "kind": "test-execution",
+          "to": "test:tool-headroom-tests"
+        }
+      ]
+    },
+    {
+      "path": "tool-headroom/rust-toolchain.toml",
+      "owner": "tool-headroom",
+      "surface": "product",
+      "cost": "unmeasured",
+      "edges": [
+        {
+          "kind": "test-execution",
+          "to": "test:tool-headroom-tests"
+        }
+      ]
+    },
+    {
+      "path": "tool-headroom/src/git.rs",
+      "owner": "tool-headroom",
+      "surface": "product",
+      "cost": "unmeasured",
+      "edges": [
+        {
+          "kind": "test-execution",
+          "to": "test:tool-headroom-tests"
+        }
+      ]
+    },
+    {
+      "path": "tool-headroom/src/input.rs",
+      "owner": "tool-headroom",
+      "surface": "product",
+      "cost": "unmeasured",
+      "edges": [
+        {
+          "kind": "test-execution",
+          "to": "test:tool-headroom-tests"
+        }
+      ]
+    },
+    {
+      "path": "tool-headroom/src/main.rs",
+      "owner": "tool-headroom",
+      "surface": "product",
+      "cost": "unmeasured",
+      "edges": [
+        {
+          "kind": "test-execution",
+          "to": "test:tool-headroom-tests"
+        }
+      ]
+    },
+    {
+      "path": "tool-headroom/src/policy.rs",
+      "owner": "tool-headroom",
+      "surface": "product",
+      "cost": "unmeasured",
+      "edges": [
+        {
+          "kind": "test-execution",
+          "to": "test:tool-headroom-tests"
+        }
+      ]
+    },
+    {
+      "path": "tool-headroom/tests/command.rs",
+      "owner": "tool-headroom-tests",
+      "surface": "product",
+      "cost": "unmeasured",
+      "edges": [
+        {
+          "kind": "test-execution",
+          "to": "test:tool-headroom-tests"
+        }
+      ]
+    },
+    {
+      "path": "tool-headroom/LICENSE",
+      "owner": "host",
+      "surface": "documentation",
+      "cost": "unmeasured",
+      "edges": []
+    },
+    {
+      "path": ".github/scripts/check-tool-headroom.py",
+      "owner": "tool-headroom-tests",
+      "surface": "product",
+      "cost": "unmeasured",
+      "edges": [
+        {
+          "kind": "test-execution",
+          "to": "test:tool-headroom-tests"
+        }
+      ]
+    },
+    {
+      "path": ".github/workflows/tool-headroom.yml",
+      "owner": "host",
+      "surface": "product",
+      "cost": "unmeasured",
+      "edges": []
+    },
+    {
       "path": "restore-inputs/README.md",
       "owner": "host",
       "surface": "documentation",
@@ -1409,6 +1538,13 @@
       "timeout_seconds": 600,
       "output_limit_bytes": 2097152
     },
+    "test:tool-headroom-tests": {
+      "operations": [
+        "test.tool-headroom"
+      ],
+      "timeout_seconds": 600,
+      "output_limit_bytes": 2097152
+    },
     "test:operator-await-tests": {
       "operations": [
         "test.operator-await"
@@ -1448,6 +1584,10 @@
     }
   },
   "test_costs": [
+    {
+      "test": "tool-headroom-tests",
+      "cost": "unmeasured"
+    },
     {
       "test": "readings-tests",
       "cost": "unmeasured"
