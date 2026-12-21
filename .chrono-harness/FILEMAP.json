@@ -3,6 +3,30 @@
   "status": "active",
   "files": [
     {
+      "path": "tools-help/LICENSE",
+      "owner": "host",
+      "surface": "documentation",
+      "cost": "unmeasured",
+      "edges": [],
+      "verification": {"role": "data", "roots": []}
+    },
+    {
+      "path": "tools-help/README.md",
+      "owner": "host",
+      "surface": "documentation",
+      "cost": "unmeasured",
+      "edges": [],
+      "verification": {"role": "data", "roots": []}
+    },
+    {
+      "path": "tools-help/trureturing-tools-help.txt",
+      "owner": "host",
+      "surface": "documentation",
+      "cost": "unmeasured",
+      "edges": [],
+      "verification": {"role": "data", "roots": []}
+    },
+    {
       "path": ".chrono-harness/.gitignore",
       "owner": "host",
       "surface": "membership",
