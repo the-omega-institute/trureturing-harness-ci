@@ -36,10 +36,10 @@ def package(target, output):
     env.pop("TRURETURING_BENCHMARK_LAUNCHER_SHA", None)
     files = {}
     if system == "Linux":
-        launcher = target / "cgroup-launch"
+        launcher = target / "release" / "cgroup-launch"
         subprocess.run(
-            ["cc", "-O2", "-Wall", "-Werror", Path(__file__).with_name("cgroup_launch.c"), "-o", launcher],
-            check=True,
+            ["cargo", "build", "--locked", "--release", "--bin", "cgroup-launch"],
+            cwd=SOURCE / "ci-detect", env=env, check=True,
         )
         env["TRURETURING_BENCHMARK_LAUNCHER_SHA"] = hashlib.sha256(launcher.read_bytes()).hexdigest()
         files["cgroup-launch"] = launcher

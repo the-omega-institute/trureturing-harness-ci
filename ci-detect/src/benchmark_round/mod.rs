@@ -1,5 +1,6 @@
 #![cfg_attr(not(target_os = "linux"), allow(dead_code, unused_imports))]
 
+mod historical;
 mod inputs;
 mod json;
 mod policy;
@@ -32,6 +33,7 @@ const SOURCE: Option<&str> = option_env!("TRURETURING_BENCHMARK_SOURCE");
 const LAUNCHER_SHA: Option<&str> = option_env!("TRURETURING_BENCHMARK_LAUNCHER_SHA");
 const REPORT: &str = "scoped-lean-report.json";
 const LOCK: &str = "Meta/tools-release.json";
+const HISTORICAL_SHA: &str = "a2d75f29ea362eb61e56ac2d3fc2c39ba13e1953";
 const SCENARIOS: [&str; 4] = ["local", "remote", "partial", "cold"];
 const CONFIGS: [(&str, usize); 3] = [("lake", 1), ("direct", 1), ("direct", 2)];
 
@@ -39,7 +41,7 @@ const USAGE: &str = "usage:
   trureturing-benchmark-round identity
   trureturing-benchmark-round service {probe|qualify|start|stop|test-attachment|measure|measure-native} [ARG ...]
   trureturing-benchmark-round check-smoke {original|paired} EVIDENCE
-  trureturing-benchmark-round reviewed-round --area DIR --scope 218 --repeat 0 --evidence DIR --local-only --cgroup-parent DIR
+  trureturing-benchmark-round reviewed-round --area DIR --scope 218|219|373 --repeat 0..4 --evidence DIR [--local-only] [--cgroup-parent DIR]
   trureturing-benchmark-round round --area DIR --scope 218|219|373 --repeat 0..4 --evidence DIR [--local-only] [--cgroup-parent DIR]
   trureturing-benchmark-round request --area DIR --output DIR --scenario local|remote|partial|cold";
 
@@ -53,7 +55,7 @@ fn identity() -> Result<Issuer> {
     let source_sha = SOURCE.ok_or("benchmark issuer was built without its source commit")?;
     require(hex(source_sha, 40), "invalid embedded issuer commit")?;
     require(
-        source_sha != "a2d75f29ea362eb61e56ac2d3fc2c39ba13e1953",
+        source_sha != HISTORICAL_SHA,
         "issuer must be the CI package",
     )?;
     Ok(Issuer {
@@ -204,12 +206,61 @@ impl Flags {
     }
 }
 
+fn historical_failure(error: Box<dyn std::error::Error>) -> ! {
+    if let Some(status) = error.downcast_ref::<historical::LibraryExit>() {
+        std::process::exit(status.0);
+    }
+    eprintln!("{error}");
+    std::process::exit(1);
+}
+
 pub(super) fn run() -> Result<()> {
     let mut args = env::args_os().skip(1);
     match args.next().as_deref().and_then(|value| value.to_str()) {
         Some("--help" | "-h") if args.next().is_none() => println!("{USAGE}"),
         Some("identity") if args.next().is_none() => {
             println!("{}", serde_json::to_string(&identity()?)?);
+        }
+        Some(
+            operation @ ("historical-plan" | "historical-seed" | "historical-request"
+            | "historical-round"),
+        ) => {
+            // Both archived drivers import the checkout's libraries before
+            // parsing arguments or touching the historical state.
+            let mut archive = match historical::Archive::open() {
+                Ok(archive) => archive,
+                Err(error) => historical_failure(error),
+            };
+            let result = if operation == "historical-request" {
+                historical::request(args, &mut archive)
+            } else if operation == "historical-round" {
+                let flags = Flags::parse(
+                    args,
+                    &[
+                        "--area",
+                        "--scope",
+                        "--repeat",
+                        "--evidence",
+                        "--protocol",
+                        "--cgroup-parent",
+                    ],
+                    true,
+                )?;
+                historical::round(&flags, &mut archive)
+            } else {
+                let flags = Flags::parse(args, &["--area", "--scope"], false)?;
+                let scope = inputs::Scope::select(flags.text("--scope")?.parse()?)?;
+                let area = Path::new(flags.value("--area")?);
+                if operation == "historical-plan" {
+                    historical::plan(area, &scope)
+                } else {
+                    historical::seed(area, &scope, &mut archive)
+                }
+            };
+            drop(archive);
+            if let Err(error) = result {
+                historical_failure(error);
+            }
         }
         Some("check-smoke") => {
             let mode = args.next().ok_or(USAGE)?;
@@ -220,19 +271,24 @@ pub(super) fn run() -> Result<()> {
         }
         #[cfg(target_os = "linux")]
         Some("service") => service::run(args.collect())?,
-        Some(operation @ ("request" | "reviewed-local-request")) => {
+        Some(operation @ ("request" | "reviewed-request" | "reviewed-local-request")) => {
             identity()?;
             let flags = Flags::parse(args, &["--area", "--output", "--scenario"], false)?;
-            let execute = if operation == "reviewed-local-request" {
-                request::reviewed_local
-            } else {
+            let scenario = scenario(flags.text("--scenario")?)?;
+            require(
+                operation != "reviewed-local-request" || scenario == 0,
+                "invalid reviewed local request",
+            )?;
+            let execute = if operation == "request" {
                 request::run
+            } else {
+                request::reviewed
             };
             execute(
                 &env::current_dir()?,
                 &flags.directory("--area")?,
                 &flags.directory("--output")?,
-                scenario(flags.text("--scenario")?)?,
+                scenario,
             )?;
         }
         Some(operation @ ("round" | "reviewed-round")) => {

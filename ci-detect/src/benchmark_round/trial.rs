@@ -392,13 +392,14 @@ impl Round {
         let pair = inputs::comparison(&root, &area, &scope, reviewed)?;
         let (checkout, pin) = if reviewed {
             require(
-                policy::reviewed_local(
-                    flags.local_only,
-                    flags.values.contains_key("--cgroup-parent"),
-                    scope.size,
-                    repeat,
-                ),
-                "reviewed round requires the delegated 218 local smoke",
+                !flags.local_only
+                    || policy::reviewed_local(
+                        flags.local_only,
+                        flags.values.contains_key("--cgroup-parent"),
+                        scope.size,
+                        repeat,
+                    ),
+                "reviewed smoke requires the delegated 218 local round",
             )?;
             (None, inputs::reviewed_pin(&root)?)
         } else {
@@ -520,7 +521,7 @@ fn trial(run: &Round, scenario: usize, config: usize, parent: Option<&Path>) -> 
     let mut command = Command::new(env::current_exe()?);
     command
         .arg(if reviewed {
-            "reviewed-local-request"
+            "reviewed-request"
         } else {
             "request"
         })

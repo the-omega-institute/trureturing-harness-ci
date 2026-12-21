@@ -6,6 +6,47 @@ use vstd::prelude::*;
 
 verus! {
 
+pub fn historical_root_count(scope: usize, count: usize) -> (valid: bool)
+    ensures valid == (((scope == 218 || scope == 219) && count == 20)
+        || (scope == 373 && count == 28)),
+{
+    match scope {
+        218 | 219 => count == 20,
+        373 => count == 28,
+        _ => false,
+    }
+}
+
+pub fn historical_pin_error(head_matches: bool, marker_matches: bool) -> (failure: Option<bool>)
+    ensures
+        failure == Some(true) <==> !head_matches,
+        failure == Some(false) <==> head_matches && !marker_matches,
+        failure.is_none() <==> head_matches && marker_matches,
+{
+    if !head_matches { Some(true) }
+    else if !marker_matches { Some(false) }
+    else { None }
+}
+
+// The kernel supplies the wait status. Only EINTR retries a failed wait.
+#[allow(dead_code)]
+pub fn launcher_wait(failed: bool, interrupted: bool, exited: bool, code: u8, signal: u8)
+    -> (result: Option<i32>)
+    ensures
+        result.is_none() == (failed && interrupted),
+        failed && !interrupted ==> result == Some(125i32),
+        !failed && exited ==> result == Some(code as i32),
+        !failed && !exited ==> result.is_some() && result.unwrap() == 128 + signal as int,
+{
+    if failed {
+        if interrupted { None } else { Some(125) }
+    } else if exited {
+        Some(code as i32)
+    } else {
+        Some(128 + signal as i32)
+    }
+}
+
 pub fn smoke_paths(original: bool, count: usize, single: bool, all_four: bool) -> (accept: bool)
     ensures accept == if original { count == 1 && single } else { count == 4 && all_four },
 {
@@ -35,6 +76,88 @@ pub fn omission_count(scope: usize) -> (count: Option<usize>)
         373 => Some(19),
         _ => None,
     }
+}
+
+pub fn historical_remote(scenario: usize) -> (download: bool)
+    ensures download == (scenario == 1 || scenario == 2),
+{
+    scenario == 1 || scenario == 2
+}
+
+// CPython supplies the Unicode decimal conversion. Keep the original
+// spelling for the Actions request, including any leading zeroes.
+pub fn historical_artifact(decimal: bool, zero: bool) -> (valid: bool)
+    ensures valid == (decimal && !zero),
+{
+    decimal && !zero
+}
+
+pub fn historical_archive(count: usize, index: bool, report: bool) -> (valid: bool)
+    ensures valid == (count == 2 && index && report),
+{
+    count == 2 && index && report
+}
+
+pub fn historical_members(scope: usize, actual: usize, unique: bool, matches: bool)
+    -> (accept: bool)
+    ensures accept == (actual == scope && unique && matches),
+{
+    actual == scope && unique && matches
+}
+
+pub fn historical_cold(extracted_match: bool, compiled: bool) -> (accept: bool)
+    ensures accept == (extracted_match && !compiled),
+{
+    extracted_match && !compiled
+}
+
+// The historical slice takes at most count - 1 ordinary members. It does
+// not reject a short slice when both kinds of members are present.
+pub fn historical_omission(typed: bool, earlier_same_kind: usize, count: usize)
+    -> (omit: bool)
+    ensures omit == if typed { earlier_same_kind == 0 }
+        else { earlier_same_kind as int + 1 < count as int },
+{
+    if typed { earlier_same_kind == 0 }
+    else { count > 0 && earlier_same_kind < count - 1 }
+}
+
+// The pinned historical issuer runs only Lake/1, once for each scenario.
+pub fn historical_slot(repeat: usize, slot: usize) -> (scenario: Option<usize>)
+    ensures
+        scenario.is_some() == (repeat < 5 && slot < 4),
+        scenario.is_some() ==> scenario.unwrap() as int == (repeat as int + slot as int) % 4,
+{
+    if repeat < 5 && slot < 4 { Some((repeat + slot) % 4) } else { None }
+}
+
+pub fn historical_extraction(actions_match: bool, listed_match: bool) -> (accepted: bool)
+    ensures accepted == (actions_match && listed_match),
+{
+    actions_match && listed_match
+}
+
+pub fn historical_restoration(hits_match: bool, has_hits: bool, transferred: bool) -> (accepted: bool)
+    ensures accepted == (hits_match && (has_hits == transferred)),
+{
+    hits_match && (has_hits == transferred)
+}
+
+pub fn historical_swap(vm_unchanged: bool, out_unchanged: bool, no_peak: bool, no_charges: bool) -> (accepted: bool)
+    ensures accepted == (vm_unchanged || (out_unchanged && no_peak && no_charges)),
+{
+    vm_unchanged || (out_unchanged && no_peak && no_charges)
+}
+
+pub fn historical_slots(scope: usize, repeat: usize, early: bool, grouped: bool, local: bool) -> (count: Option<usize>)
+    ensures
+        count.is_some() == (repeat < 5 && !(early && grouped)
+            && (!local || (grouped && scope == 218 && repeat == 0))),
+        count.is_some() ==> count.unwrap() == if local { 1usize } else { 4usize },
+{
+    if repeat >= 5 || (early && grouped) || (local && (!grouped || scope != 218 || repeat != 0)) {
+        None
+    } else if local { Some(1) } else { Some(4) }
 }
 
 pub fn trial_slot(repeat: usize, slot: usize, local_only: bool) -> (trial: Option<(usize, usize)>)
@@ -187,4 +310,23 @@ pub fn all_report_members(matches: &[bool]) -> (accepted: bool)
     matches.len() == 5 && matches[0] && matches[1] && matches[2] && matches[3] && matches[4]
 }
 
+}
+
+#[cfg(test)]
+#[test]
+fn only_interrupted_waits_retry_and_child_status_is_preserved() {
+    assert_eq!(launcher_wait(true, true, false, 0, 0), None);
+    assert_eq!(launcher_wait(true, false, true, 0, 0), Some(125));
+    for code in 0..=u8::MAX {
+        assert_eq!(
+            launcher_wait(false, false, true, code, 0),
+            Some(i32::from(code))
+        );
+    }
+    for signal in 1..=127 {
+        assert_eq!(
+            launcher_wait(false, false, false, 0, signal),
+            Some(128 + i32::from(signal))
+        );
+    }
 }

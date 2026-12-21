@@ -31,6 +31,7 @@ fn restore(
     scenario: &str,
     artifact: &str,
     driver: &str,
+    reviewed: bool,
 ) -> Result<Restored> {
     let repo = env::var("GITHUB_REPOSITORY")?;
     require(
@@ -69,11 +70,17 @@ fn restore(
         )?;
     }
     fs::remove_file(archive)?;
-    let result = output(
-        Command::new(program("BENCH_ROUND_RESTORE")?)
+    let mut restore = Command::new(program("BENCH_ROUND_RESTORE")?);
+    if reviewed {
+        restore.arg("reviewed-restore").arg(root);
+    } else {
+        restore
             .arg("restore")
             .arg(root)
-            .arg(program("BENCH_ROUND_WORKSPACE")?)
+            .arg(program("BENCH_ROUND_WORKSPACE")?);
+    }
+    let result = output(
+        restore
             .arg(area.join("reference.json"))
             .arg(directory)
             .arg(area.join(format!("{scenario}.sha256")))
@@ -129,7 +136,14 @@ pub(super) fn run(root: &Path, area: &Path, directory: &Path, scenario: usize) -
             bytes: 0,
         }
     } else {
-        restore(root, area, super::SCENARIOS[scenario], &artifact, &driver)?
+        restore(
+            root,
+            area,
+            super::SCENARIOS[scenario],
+            &artifact,
+            &driver,
+            false,
+        )?
     };
     write_new(&directory.join("restored.json"), &restored)?;
     checked(
@@ -145,25 +159,16 @@ pub(super) fn run(root: &Path, area: &Path, directory: &Path, scenario: usize) -
 }
 
 /// The selected historical Makefile owns the report producer and its registered inputs.
-pub(super) fn reviewed_local(
-    root: &Path,
-    area: &Path,
-    directory: &Path,
-    scenario: usize,
-) -> Result<()> {
+pub(super) fn reviewed(root: &Path, area: &Path, directory: &Path, scenario: usize) -> Result<()> {
     inputs::reviewed_pin(root)?;
     let driver = env::var("STRATALINT_SCOPED_REPORT_DRIVER")?;
     let workers = env::var("STRATALINT_NATIVE_REPORT_WORKERS")?.parse()?;
+    let artifact = env::var("BENCH_ARTIFACT")?;
     require(
-        scenario == 0
-            && matches!(driver.as_str(), "direct" | "lake")
-            && policy::request_mode(
-                scenario,
-                driver == "direct",
-                workers,
-                !env::var("BENCH_ARTIFACT")?.is_empty(),
-            ),
-        "invalid reviewed local request",
+        matches!(driver.as_str(), "direct" | "lake")
+            && policy::request_mode(scenario, driver == "direct", workers, !artifact.is_empty())
+            && (artifact.is_empty() || artifact_id(&artifact)),
+        "invalid reviewed request",
     )?;
     let targets = fs::read_to_string(area.join("targets"))?;
     require(
@@ -173,13 +178,22 @@ pub(super) fn reviewed_local(
         "empty targets or reused reviewed output",
     )?;
     let _: serde_json::Value = super::read(&area.join("reference.json"))?;
-    write_new(
-        &directory.join("restored.json"),
-        &Restored {
+    let restored = if artifact.is_empty() {
+        Restored {
             hits: Vec::new(),
             bytes: 0,
-        },
-    )?;
+        }
+    } else {
+        restore(
+            root,
+            area,
+            super::SCENARIOS[scenario],
+            &artifact,
+            &driver,
+            true,
+        )?
+    };
+    write_new(&directory.join("restored.json"), &restored)?;
     checked(
         Command::new("make")
             .current_dir(root)

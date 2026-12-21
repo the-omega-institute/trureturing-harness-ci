@@ -436,12 +436,25 @@ fn launch(command: &mut Command, leaf: Option<&Leaf>) -> Result<(Child, u32)> {
         let pid = child.id();
         return Ok((child, pid));
     };
+    launch_placed(command, &leaf.group.0, &launcher()?, false)
+}
+
+pub(super) fn launcher() -> Result<PathBuf> {
     let launcher = env::current_exe()?.with_file_name("cgroup-launch");
     require(
         Some(digest(&launcher)?.as_str()) == LAUNCHER_SHA,
         "packaged cgroup launcher checksum differs",
     )?;
-    let group = File::open(&leaf.group.0)?;
+    Ok(launcher)
+}
+
+pub(super) fn launch_placed(
+    command: &mut Command,
+    path: &Path,
+    launcher: &Path,
+    historical: bool,
+) -> Result<(Child, u32)> {
+    let group = File::open(path)?;
     let (reader, writer) = UnixStream::pair()?;
     let group_fd = group.as_raw_fd();
     let writer_fd = writer.as_raw_fd();
@@ -474,6 +487,15 @@ fn launch(command: &mut Command, leaf: Option<&Leaf>) -> Result<(Child, u32)> {
         Ok(pid) if pid > 0 => Ok((child, pid)),
         _ => {
             let status = child.wait()?;
+            if historical {
+                let code = status
+                    .code()
+                    .unwrap_or_else(|| -status.signal().unwrap_or(1));
+                return Err(format!(
+                    "RuntimeError: atomic request placement failed (launcher exit {code})"
+                )
+                .into());
+            }
             Err(format!("atomic request placement failed ({status})").into())
         }
     }

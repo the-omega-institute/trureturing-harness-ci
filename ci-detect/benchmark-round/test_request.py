@@ -126,9 +126,9 @@ def reviewed(binary, root):
     )
     env = dict(os.environ, STRATALINT_SCOPED_REPORT_DRIVER="direct",
                STRATALINT_NATIVE_REPORT_WORKERS="2", BENCH_ARTIFACT="")
-    def request(scenario):
+    def request(scenario, command="reviewed-local-request"):
         destination = Path(tempfile.mkdtemp(dir=root))
-        result = subprocess.run([binary, "reviewed-local-request", "--area", area,
+        result = subprocess.run([binary, command, "--area", area,
             "--output", destination, "--scenario", scenario], cwd=root, env=env, capture_output=True)
         return result, destination
 
@@ -143,6 +143,32 @@ def reviewed(binary, root):
     assert result.returncode == 0, result.stderr
     assert json.loads((dest / "restored.json").read_bytes()) == {"hits": [], "bytes": 0}
     assert (dest / "scoped-lean-report.json").read_text() == "selected-report\n"
+
+    contents = root / "stored.zip"
+    with zipfile.ZipFile(contents, "w") as outer:
+        outer.writestr("index.json", "{}")
+        outer.writestr("report.tar.gz", "release archive")
+    for scenario in ("remote", "partial"):
+        (area / (scenario + ".sha256")).write_text("anchor")
+    executable(root / "gh", "import sys\nfrom pathlib import Path\nsys.stdout.buffer.write(Path('stored.zip').read_bytes())\n")
+    restore = root / "restore"
+    executable(restore, """import sys
+from pathlib import Path
+assert len(sys.argv) == 8 and sys.argv[1] == 'reviewed-restore'
+assert Path(sys.argv[2]) == Path.cwd()
+assert Path(sys.argv[3]).name == 'reference.json'
+assert (Path(sys.argv[4]) / 'report.tar.gz').read_bytes() == b'release archive'
+assert Path(sys.argv[5]).read_text() == 'anchor' and sys.argv[7] == 'direct'
+print('["D5.First"]' if sys.argv[6] == 'partial' else '["D5.First","Reg.Second"]')
+""")
+    env.update(PATH=str(root) + os.pathsep + env["PATH"], BENCH_ROUND_RESTORE=str(restore), GITHUB_REPOSITORY="owner/project")
+    for scenario in ("local","remote","partial","cold"):
+        network = scenario in ("remote", "partial")
+        env["BENCH_ARTIFACT"] = "19" if network else ""
+        result, dest = request(scenario,"reviewed-request")
+        assert result.returncode == 0, result.stderr
+        names = ["D5.First","Reg.Second"] if scenario == "remote" else ["D5.First"] if scenario == "partial" else []
+        assert json.loads((dest / "restored.json").read_bytes()) == {"hits": names, "bytes": contents.stat().st_size if network else 0}
 
 
 if __name__ == "__main__":
