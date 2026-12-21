@@ -78,6 +78,26 @@ pub fn omission_count(scope: usize) -> (count: Option<usize>)
     }
 }
 
+pub fn historical_remote(scenario: usize) -> (download: bool)
+    ensures download == (scenario == 1 || scenario == 2),
+{
+    scenario == 1 || scenario == 2
+}
+
+// CPython supplies the Unicode decimal conversion. Keep the original
+// spelling for the Actions request, including any leading zeroes.
+pub fn historical_artifact(decimal: bool, zero: bool) -> (valid: bool)
+    ensures valid == (decimal && !zero),
+{
+    decimal && !zero
+}
+
+pub fn historical_archive(count: usize, index: bool, report: bool) -> (valid: bool)
+    ensures valid == (count == 2 && index && report),
+{
+    count == 2 && index && report
+}
+
 pub fn historical_members(scope: usize, actual: usize, unique: bool, matches: bool)
     -> (accept: bool)
     ensures accept == (actual == scope && unique && matches),
