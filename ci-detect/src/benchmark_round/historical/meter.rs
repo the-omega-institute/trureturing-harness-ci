@@ -1,9 +1,11 @@
 //! Historical request sampling without a delegated cgroup.
 use super::super::Result;
 use super::file_error;
+use serde_json::{Value, value::to_raw_value};
 use std::{
     collections::BTreeMap,
-    fs, io,
+    fs,
+    io::{self, Write},
     os::unix::process::ExitStatusExt,
     path::Path,
     process::{Child, Command, ExitStatus},
@@ -18,6 +20,7 @@ pub(super) struct Measurement {
     pub peak: u64,
     pub before: Pages,
     pub after: Pages,
+    pub group: Option<Value>,
 }
 
 // CPython converts the combined integer timestamp before subtracting.
@@ -51,7 +54,7 @@ fn read_text(path: &Path) -> Result<String> {
     Ok(fs::read_to_string(path).map_err(|e| file_error(path, e))?)
 }
 
-fn integer(value: &str) -> Result<i64> {
+pub(super) fn integer(value: &str) -> Result<i64> {
     Ok(value.parse().map_err(|_| {
         format!(
             "ValueError: invalid literal for int() with base 10: {}",
@@ -129,8 +132,21 @@ fn parse_pages(text: &str) -> Result<Pages> {
     Ok(values)
 }
 
-fn swap_pages() -> Result<Pages> {
+pub(super) fn swap_pages() -> Result<Pages> {
     parse_pages(&read_text(Path::new("/proc/vmstat"))?)
+}
+
+fn return_code(status: ExitStatus) -> i32 {
+    status
+        .code()
+        .unwrap_or_else(|| -status.signal().unwrap_or(1))
+}
+
+fn successful(code: i32) -> Result<()> {
+    super::require(
+        code == 0,
+        format!("ValueError: scoped request failed: {code}"),
+    )
 }
 
 fn final_swap(
@@ -139,21 +155,12 @@ fn final_swap(
     read: impl FnOnce() -> Result<Pages>,
 ) -> Result<Pages> {
     // Only the later driver samples vmstat on a failed request.
-    let code = status
-        .code()
-        .unwrap_or_else(|| -status.signal().unwrap_or(1));
-    let check = || {
-        super::require(
-            code == 0,
-            format!("ValueError: scoped request failed: {code}"),
-        )
-    };
     if early {
-        check()?;
+        successful(return_code(status))?;
     }
     let after = read()?;
     if !early {
-        check()?;
+        successful(return_code(status))?;
     }
     Ok(after)
 }
@@ -213,14 +220,58 @@ fn wait_interval(child: &mut Child) -> io::Result<()> {
     Ok(())
 }
 
+fn complete_group(
+    mut data: Value,
+    code: i32,
+    finish: impl FnOnce(&mut Value) -> Result<()>,
+    stderr: &mut impl Write,
+) -> Result<Value> {
+    finish(&mut data)?;
+    if code != 0 {
+        stderr.write_all(&super::json::historical_line(&to_raw_value(&data)?)?)?;
+        stderr.flush()?;
+    }
+    successful(code)?;
+    Ok(data)
+}
+
 #[cfg(target_os = "linux")]
-pub(super) fn observe(command: &mut Command, early: bool) -> Result<Measurement> {
+pub(super) fn observe(
+    command: &mut Command,
+    early: bool,
+    parent: Option<&Path>,
+) -> Result<Measurement> {
+    match parent {
+        None => measure(command, early, None),
+        Some(parent) => {
+            let launcher = super::super::linux::launcher()?;
+            super::cgroup::sample(parent, |path, data| {
+                measure(command, false, Some((path, data, &launcher)))
+            })
+        }
+    }
+}
+
+#[cfg(target_os = "linux")]
+fn measure(
+    command: &mut Command,
+    early: bool,
+    group: Option<(&Path, Value, &Path)>,
+) -> Result<Measurement> {
     let before = swap_pages()?;
     let start = monotonic()?;
-    let mut child = command
-        .spawn()
-        .map_err(|e| file_error(Path::new(command.get_program()), e))?;
-    let pid = child.id();
+    let (mut child, pid) = match &group {
+        Some((path, _, launcher)) => {
+            super::super::linux::launch_placed(command, path, launcher, true)?
+        }
+        None => {
+            let child = command
+                .spawn()
+                .map_err(|e| file_error(Path::new(command.get_program()), e))?;
+            let pid = child.id();
+            (child, pid)
+        }
+    };
     let sample = || tree_rss(Path::new("/proc"), pid);
     let sampled = (|| -> Result<u64> {
         let mut peak = sample()?;
@@ -234,24 +285,66 @@ pub(super) fn observe(command: &mut Command, early: bool) -> Result<Measurement>
     let status = child.wait()?;
     let peak = sampled?;
     let elapsed = monotonic()? - start;
-    let after = final_swap(early, status, swap_pages)?;
-    Ok(Measurement {
+    let after = if group.is_some() {
+        swap_pages()?
+    } else {
+        final_swap(early, status, swap_pages)?
+    };
+    let mut observation = Measurement {
         start,
         elapsed,
         peak,
         before,
         after,
-    })
+        group: None,
+    };
+    if let Some((path, data, _)) = group {
+        let code = return_code(status);
+        observation.group = Some(complete_group(
+            data,
+            code,
+            |data| super::cgroup::finish(path, data, pid, code, &observation),
+            &mut io::stderr(),
+        )?);
+    }
+    Ok(observation)
 }
 
 #[cfg(not(target_os = "linux"))]
-pub(super) fn observe(_: &mut Command, _: bool) -> Result<Measurement> {
+pub(super) fn observe(_: &mut Command, _: bool, _: Option<&Path>) -> Result<Measurement> {
     Err("historical Linux sampling is unavailable on this platform".into())
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn accounting_precedes_request_failure_and_only_failed_requests_print() -> Result<()> {
+        let mut stderr = Vec::new();
+        let data = serde_json::json!({"z":1});
+        let err =
+            complete_group(data.clone(), 7, |_| Err("accounting".into()), &mut stderr).unwrap_err();
+        assert_eq!(err.to_string(), "accounting");
+        assert_eq!(
+            complete_group(data.clone(), 0, |_| Ok(()), &mut stderr)?,
+            data
+        );
+        assert!(stderr.is_empty());
+        let err = complete_group(
+            data,
+            7,
+            |row| {
+                row["status"] = Value::from(7);
+                Ok(())
+            },
+            &mut stderr,
+        )
+        .unwrap_err();
+        assert_eq!(err.to_string(), "ValueError: scoped request failed: 7");
+        assert_eq!(stderr, b"{\"status\": 7, \"z\": 1}\n");
+        Ok(())
+    }
 
     #[test]
     fn historical_clock_matches_python_conversion_before_subtraction() {
@@ -346,7 +439,7 @@ mod tests {
     #[test]
     fn request_exit_and_signal_use_python_return_codes() {
         for (script, code) in [("exit 7", 7), ("kill -TERM $$", -15)] {
-            let error = observe(Command::new("sh").args(["-c", script]), false).unwrap_err();
+            let error = observe(Command::new("sh").args(["-c", script]), false, None).unwrap_err();
             assert_eq!(
                 error.to_string(),
                 format!("ValueError: scoped request failed: {code}")

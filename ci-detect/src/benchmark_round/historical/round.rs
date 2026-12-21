@@ -5,7 +5,7 @@ use super::super::{
     inputs::{STATE, SUFFIXES},
 };
 use super::{
-    Archive, LOCK, Result, Scope,
+    Archive, LOCK, Result, Scope, attribution,
     consumers::consumers,
     decode, file_error, json, meter, pinned, policy,
     request::{variable, with_temporary},
@@ -28,6 +28,7 @@ struct Round<'a> {
     scope: &'a Scope,
     repeat: usize,
     early: bool,
+    parent: Option<&'a Path>,
 }
 
 fn existing_directory(path: &Path) -> Result<()> {
@@ -42,15 +43,28 @@ fn historical(root: &Path) -> Result<bool> {
     Ok(field(&read(&root.join(LOCK))?, "source_sha")? == HISTORICAL_SHA)
 }
 
+fn early_protocol(revision: &str) -> Result<bool> {
+    match revision {
+        "early" | "b7062135467cc337e57338f468bcf0e21922de7f" => Ok(true),
+        "late" | "3373e894cdaeb3e07213614ffdd695dcd764bb02" => Ok(false),
+        _ => Err("expected early or late historical protocol".into()),
+    }
+}
+
 pub(in super::super) fn round(flags: &Flags, archive: &mut Archive) -> Result<()> {
     let scope = Scope::select(flags.text("--scope")?.parse()?)?;
     let repeat: usize = flags.text("--repeat")?.parse()?;
     require(repeat < 5, "unknown repetition")?;
-    let early = match flags.text("--protocol")? {
-        "early" => true,
-        "late" => false,
-        _ => return Err("expected early or late historical protocol".into()),
-    };
+    let early = early_protocol(flags.text("--protocol")?)?;
+    let parent = flags.values.get("--cgroup-parent").map(Path::new);
+    let slots = policy::historical_slots(
+        scope.size,
+        repeat,
+        early,
+        parent.is_some(),
+        flags.local_only,
+    )
+    .ok_or("invalid historical cgroup or smoke arguments")?;
     let root = env::current_dir()?;
     let round = Round {
         root: &root,
@@ -59,6 +73,7 @@ pub(in super::super) fn round(flags: &Flags, archive: &mut Archive) -> Result<()
         scope: &scope,
         repeat,
         early,
+        parent,
     };
     pinned(&scope)?;
     require(
@@ -69,9 +84,27 @@ pub(in super::super) fn round(flags: &Flags, archive: &mut Archive) -> Result<()
     existing_directory(round.evidence)?;
     // Only the three a2d75f29 checkouts run through this command.
     require(historical(&root)?, "expected historical tools checkout")?;
-    for slot in 0..SCENARIOS.len() {
+    for slot in 0..slots {
         let scenario = policy::historical_slot(repeat, slot).ok_or("invalid historical trial")?;
         round.trial(scenario, archive)?;
+    }
+    if flags.local_only {
+        let mut rows = Vec::new();
+        for file in fs::read_dir(round.evidence)? {
+            let path = file?.path();
+            if path
+                .extension()
+                .is_some_and(|extension| extension == "json")
+            {
+                rows.push(read(&path)?);
+            }
+        }
+        attribution::validate_set(&rows)?;
+        let original = Path::new(&variable("RUNNER_TEMP")?).join("original-results");
+        super::super::smoke::check(round.evidence, round.evidence == original)?;
+        if round.evidence != original {
+            println!("Four local requests validated under the same delegated service");
+        }
     }
     Ok(())
 }
@@ -228,7 +261,7 @@ impl Round<'_> {
                 .env("STRATALINT_SCOPED_REPORT_DRIVER", "lake")
                 .env("STRATALINT_NATIVE_REPORT_WORKERS", "1")
                 .env("BENCH_ARTIFACT", &id);
-            let measured = meter::observe(&mut command, self.early)?;
+            let measured = meter::observe(&mut command, self.early, self.parent)?;
             self.finish(output, &manifest, &names, index, &id, measured)
         })
     }
@@ -283,7 +316,7 @@ impl Round<'_> {
         let scope = self.scope.size;
         let repeat = self.repeat;
         let scenario = SCENARIOS[index];
-        let row = json!({
+        let mut row = json!({
             "scope":scope, "snapshot":self.scope.head, "round":repeat,
             "scenario":scenario, "driver":"historical", "workers":1,
             "seconds":measured.elapsed, "through_consumers_seconds":through,
@@ -302,6 +335,12 @@ impl Round<'_> {
             "image":env::var("ImageVersion").ok(), "run":variable("GITHUB_RUN_ID")?,
             "integration":variable("GITHUB_SHA")?,
         });
+        if let Some(sample) = measured.group {
+            row["request_cgroup"] = sample;
+            // The original trial validates attribution but only the summary
+            // applies the boolean swap verdict.
+            attribution::attributed(&row)?;
+        }
         save(
             &self
                 .evidence
@@ -318,6 +357,46 @@ impl Round<'_> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn exact_historical_driver_objects_preserve_ordering() -> Result<()> {
+        assert!(early_protocol("b7062135467cc337e57338f468bcf0e21922de7f")?);
+        assert!(!early_protocol("3373e894cdaeb3e07213614ffdd695dcd764bb02")?);
+        Ok(())
+    }
+
+    #[test]
+    fn a_prefix_or_unknown_driver_has_no_default_protocol() {
+        for id in ["", "3373e894", "b7062135467cc337e57338f468bcf0e21922de70"] {
+            assert!(early_protocol(id).is_err());
+        }
+    }
+
+    #[test]
+    fn only_late_delegated_runs_have_a_local_smoke_trial() {
+        for scope in [218, 219, 373] {
+            for repeat in 0..5 {
+                for early in [true, false] {
+                    assert_eq!(
+                        policy::historical_slots(scope, repeat, early, false, false),
+                        Some(4)
+                    );
+                    assert_eq!(
+                        policy::historical_slots(scope, repeat, early, false, true),
+                        None
+                    );
+                    assert_eq!(
+                        policy::historical_slots(scope, repeat, early, true, false),
+                        (!early).then_some(4)
+                    );
+                    assert_eq!(
+                        policy::historical_slots(scope, repeat, early, true, true),
+                        (!early && scope == 218 && repeat == 0).then_some(1)
+                    );
+                }
+            }
+        }
+    }
 
     #[test]
     fn each_repeat_rotates_four_historical_requests() {
