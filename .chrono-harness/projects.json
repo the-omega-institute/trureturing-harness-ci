@@ -10,6 +10,8 @@
     "operator-await",
     "tool-headroom",
     "tool-headroom-tests",
+    "tool-host-cleanup",
+    "tool-host-cleanup-tests",
     "operator-transfer",
     "operator-await-tests",
     "operator-transfer-tests",
@@ -89,6 +91,43 @@
           "argv": [
             "-c",
             "cd ci-detect && MISE_TRUSTED_CONFIG_PATHS=\"$PWD\" MISE_ACTIVATE_AGGRESSIVE=1 exec mise exec http:chrono-ci -- cargo test --locked"
+          ]
+        }
+      }
+    },
+    {
+      "id": "tool-host-cleanup",
+      "kind": "production",
+      "language": "rust",
+      "root": "tool-host-cleanup",
+      "test_project": "tool-host-cleanup-tests",
+      "actions": {
+        "build": {
+          "operation": "build.tool-host-cleanup",
+          "tool": "sh",
+          "argv": [
+            "-c",
+            "cd tool-host-cleanup && exec cargo build --release --locked"
+          ]
+        }
+      }
+    },
+    {
+      "id": "tool-host-cleanup-tests",
+      "kind": "test",
+      "language": "rust",
+      "root": "tool-host-cleanup/tests",
+      "tests_for": "tool-host-cleanup",
+      "test_groups": {
+        "tool-host-cleanup-tests": "execute"
+      },
+      "actions": {
+        "execute": {
+          "operation": "test.tool-host-cleanup",
+          "tool": "sh",
+          "argv": [
+            "-c",
+            "cd tool-host-cleanup && exec cargo test --locked"
           ]
         }
       }

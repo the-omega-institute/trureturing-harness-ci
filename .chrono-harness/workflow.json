@@ -22,6 +22,7 @@
       "ci-detect-tests",
       "operator-await-tests",
       "tool-headroom-tests",
+      "tool-host-cleanup-tests",
       "operator-transfer-tests",
       "research-deposit-tests",
       "research-amend-tests"
