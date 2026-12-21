@@ -3,6 +3,231 @@
   "status": "active",
   "files": [
     {
+      "path": ".github/workflows/tool-host-cleanup.yml",
+      "owner": "host",
+      "surface": "product",
+      "cost": "unmeasured",
+      "edges": []
+    },
+    {
+      "path": "tool-host-cleanup/.gitignore",
+      "owner": "host",
+      "surface": "product",
+      "cost": "unmeasured",
+      "edges": []
+    },
+    {
+      "path": "tool-host-cleanup/Cargo.lock",
+      "owner": "tool-host-cleanup",
+      "surface": "product",
+      "cost": "unmeasured",
+      "edges": [
+        {
+          "kind": "test-execution",
+          "to": "test:tool-host-cleanup-tests"
+        }
+      ]
+    },
+    {
+      "path": "tool-host-cleanup/Cargo.toml",
+      "owner": "tool-host-cleanup",
+      "surface": "product",
+      "cost": "unmeasured",
+      "edges": [
+        {
+          "kind": "test-execution",
+          "to": "test:tool-host-cleanup-tests"
+        }
+      ]
+    },
+    {
+      "path": "tool-host-cleanup/LICENSE",
+      "owner": "host",
+      "surface": "documentation",
+      "cost": "unmeasured",
+      "edges": []
+    },
+    {
+      "path": "tool-host-cleanup/rust-toolchain.toml",
+      "owner": "tool-host-cleanup",
+      "surface": "product",
+      "cost": "unmeasured",
+      "edges": [
+        {
+          "kind": "test-execution",
+          "to": "test:tool-host-cleanup-tests"
+        }
+      ]
+    },
+    {
+      "path": "tool-host-cleanup/src/activity.rs",
+      "owner": "tool-host-cleanup",
+      "surface": "product",
+      "cost": "unmeasured",
+      "edges": [
+        {
+          "kind": "test-execution",
+          "to": "test:tool-host-cleanup-tests"
+        }
+      ]
+    },
+    {
+      "path": "tool-host-cleanup/src/cache.rs",
+      "owner": "tool-host-cleanup",
+      "surface": "product",
+      "cost": "unmeasured",
+      "edges": [
+        {
+          "kind": "test-execution",
+          "to": "test:tool-host-cleanup-tests"
+        }
+      ]
+    },
+    {
+      "path": "tool-host-cleanup/src/dispose.rs",
+      "owner": "tool-host-cleanup",
+      "surface": "product",
+      "cost": "unmeasured",
+      "edges": [
+        {
+          "kind": "test-execution",
+          "to": "test:tool-host-cleanup-tests"
+        }
+      ]
+    },
+    {
+      "path": "tool-host-cleanup/src/inventory.rs",
+      "owner": "tool-host-cleanup",
+      "surface": "product",
+      "cost": "unmeasured",
+      "edges": [
+        {
+          "kind": "test-execution",
+          "to": "test:tool-host-cleanup-tests"
+        }
+      ]
+    },
+    {
+      "path": "tool-host-cleanup/src/lib.rs",
+      "owner": "tool-host-cleanup",
+      "surface": "product",
+      "cost": "unmeasured",
+      "edges": [
+        {
+          "kind": "test-execution",
+          "to": "test:tool-host-cleanup-tests"
+        }
+      ]
+    },
+    {
+      "path": "tool-host-cleanup/src/main.rs",
+      "owner": "tool-host-cleanup",
+      "surface": "product",
+      "cost": "unmeasured",
+      "edges": [
+        {
+          "kind": "test-execution",
+          "to": "test:tool-host-cleanup-tests"
+        }
+      ]
+    },
+    {
+      "path": "tool-host-cleanup/src/policy.rs",
+      "owner": "tool-host-cleanup",
+      "surface": "product",
+      "cost": "unmeasured",
+      "edges": [
+        {
+          "kind": "test-execution",
+          "to": "test:tool-host-cleanup-tests"
+        }
+      ]
+    },
+    {
+      "path": "tool-host-cleanup/src/repository.rs",
+      "owner": "tool-host-cleanup",
+      "surface": "product",
+      "cost": "unmeasured",
+      "edges": [
+        {
+          "kind": "test-execution",
+          "to": "test:tool-host-cleanup-tests"
+        }
+      ]
+    },
+    {
+      "path": "tool-host-cleanup/src/snapshot.rs",
+      "owner": "tool-host-cleanup",
+      "surface": "product",
+      "cost": "unmeasured",
+      "edges": [
+        {
+          "kind": "test-execution",
+          "to": "test:tool-host-cleanup-tests"
+        }
+      ]
+    },
+    {
+      "path": "tool-host-cleanup/src/sweep.rs",
+      "owner": "tool-host-cleanup",
+      "surface": "product",
+      "cost": "unmeasured",
+      "edges": [
+        {
+          "kind": "test-execution",
+          "to": "test:tool-host-cleanup-tests"
+        }
+      ]
+    },
+    {
+      "path": "tool-host-cleanup/tests/automatic_cleanup.py",
+      "owner": "tool-host-cleanup-tests",
+      "surface": "product",
+      "cost": "unmeasured",
+      "edges": [
+        {
+          "kind": "test-execution",
+          "to": "test:tool-host-cleanup-tests"
+        }
+      ]
+    },
+    {
+      "path": "tool-host-cleanup/tests/hosted.py",
+      "owner": "tool-host-cleanup-tests",
+      "surface": "product",
+      "cost": "unmeasured",
+      "edges": [
+        {
+          "kind": "test-execution",
+          "to": "test:tool-host-cleanup-tests"
+        }
+      ]
+    },
+    {
+      "path": "tool-host-cleanup/tests/policy.rs",
+      "owner": "tool-host-cleanup-tests",
+      "surface": "product",
+      "cost": "unmeasured",
+      "edges": [
+        {
+          "kind": "test-execution",
+          "to": "test:tool-host-cleanup-tests"
+        }
+      ]
+    },
+    {
+      "path": "tool-host-cleanup/tests/worktree.json",
+      "owner": "tool-host-cleanup-tests",
+      "surface": "product",
+      "cost": "unmeasured",
+      "edges": [
+        {
+          "kind": "test-execution",
+          "to": "test:tool-host-cleanup-tests"
+        }
+      ]
+    },
+    {
       "path": "tool-headroom/.gitignore",
       "owner": "host",
       "surface": "product",
@@ -1538,6 +1763,13 @@
       "timeout_seconds": 600,
       "output_limit_bytes": 2097152
     },
+    "test:tool-host-cleanup-tests": {
+      "operations": [
+        "test.tool-host-cleanup"
+      ],
+      "timeout_seconds": 600,
+      "output_limit_bytes": 2097152
+    },
     "test:tool-headroom-tests": {
       "operations": [
         "test.tool-headroom"
@@ -1584,6 +1816,10 @@
     }
   },
   "test_costs": [
+    {
+      "test": "tool-host-cleanup-tests",
+      "cost": "unmeasured"
+    },
     {
       "test": "tool-headroom-tests",
       "cost": "unmeasured"
