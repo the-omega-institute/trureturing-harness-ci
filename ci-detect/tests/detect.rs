@@ -699,7 +699,6 @@ fn bound_current_admission_preserves_the_delta_command_and_first_failure() {
     use std::os::unix::fs::PermissionsExt;
     let directory = tempfile::tempdir().unwrap();
     let root = directory.path();
-    fs::write(root.join("changed list"), b"Meta/tools-release.json\0").unwrap();
     fs::write(root.join("plan"), r#"{"targets":[],"programs":[]}"#).unwrap();
     let judge = root.join("dotnet");
     let current = root.join("bound admission");
@@ -732,16 +731,28 @@ fn bound_current_admission_preserves_the_delta_command_and_first_failure() {
             .output()
             .unwrap()
     };
-    assert_eq!(invoke(&current).status.code(), Some(17));
-    let observed = fs::read_to_string(root.join("current.args")).unwrap();
-    assert!(
-        observed.starts_with(
+    for (path, needs_base) in [
+        ("Meta/tools-release.json", true),
+        (
+            "Golden/Frozen/state/D5/S3/Quantum/FiniteDimensional.lean.json",
+            true,
+        ),
+        ("D5/S3/Quantum/NewResult.lean", false),
+    ] {
+        fs::write(root.join("changed list"), format!("{path}\0")).unwrap();
+        assert_eq!(invoke(&current).status.code(), Some(17));
+        let observed = fs::read_to_string(root.join("current.args")).unwrap();
+        assert!(observed.starts_with(
             "check-current\n--changed-paths-from\nchanged list\n--scoped-reports-from\n"
-        )
-    );
-    assert!(observed.ends_with("\n--scope-base\nbase commit\n"));
-    let delta = fs::read_to_string(root.join("delta.args")).unwrap();
-    assert!(delta.starts_with("tools/StrataLint.Cli/bin/Release/net10.0/StrataLint.dll\ncheck-delta\n--protected-base\nbase commit\n"));
+        ));
+        assert_eq!(
+            observed.ends_with("\n--scope-base\nbase commit\n"),
+            needs_base,
+            "unexpected Current scope-base forwarding for {path}"
+        );
+        let delta = fs::read_to_string(root.join("delta.args")).unwrap();
+        assert!(delta.starts_with("tools/StrataLint.Cli/bin/Release/net10.0/StrataLint.dll\ncheck-delta\n--protected-base\nbase commit\n"));
+    }
     fs::remove_file(root.join("delta.args")).unwrap();
     assert_eq!(
         invoke(&root.join("absent admission")).status.code(),
