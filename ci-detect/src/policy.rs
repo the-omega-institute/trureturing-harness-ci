@@ -43,6 +43,27 @@ pub fn delta_directory(touched: bool, present: &[bool], limit: usize) -> (level:
     match first_missing_input(present) { Some(_) => 2, None => 1 }
 }
 
+// Accumulate two independent existential facts over the changed paths.
+// 1 means an implementation changed, 2 means capacity is affected.
+pub fn source_impact(previous: u32, registered: bool, project: bool, rules: bool,
+    csharp: bool, special: bool, docs: bool, manifest: bool, backfill: bool,
+    digestion: bool, frozen: bool, blueprint: bool, markdown: bool) -> (mask: u32)
+    requires previous <= 3,
+    ensures
+        mask <= 3,
+        (mask == 1 || mask == 3) == (previous == 1 || previous == 3
+            || registered || project || (rules && csharp) || special),
+        (mask >= 2) == (previous >= 2 || !(docs || manifest || backfill
+            || digestion || frozen || (blueprint && markdown))),
+{
+    let implementation = previous == 1 || previous == 3 || registered || project
+        || (rules && csharp) || special;
+    let excluded = docs || manifest || backfill || digestion || frozen || (blueprint && markdown);
+    if previous >= 2 || !excluded {
+        if implementation { 3 } else { 2 }
+    } else if implementation { 1 } else { 0 }
+}
+
 // Stages after the unconditional current SL-003 pass. 1 is delta SL-003, 2 is SL-015.
 pub fn source_stages(protected: bool, recheck: bool, changed: bool, affected: bool)
     -> (plan: Vec<u8>)

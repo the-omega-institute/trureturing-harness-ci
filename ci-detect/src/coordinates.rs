@@ -108,9 +108,119 @@ pub unsafe extern "C" fn trureturing_coordinates_v1(
     .unwrap_or(INVALID)
 }
 
+/// # Safety
+/// The source catalog pins the changed path as `len` readable UTF-16 units.
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn trureturing_source_impact_v1(
+    data: *const u16,
+    len: i32,
+    previous: u32,
+    registered: u32,
+) -> u32 {
+    if data.is_null() || !data.is_aligned() || len < 0 || previous > 3 || registered > 1 {
+        return INVALID;
+    }
+    let units = unsafe { std::slice::from_raw_parts(data, len as usize) };
+    // All literals are ASCII. A non-ASCII unit cannot match any literal,
+    // including an unpaired surrogate in an otherwise matching path.
+    std::panic::catch_unwind(|| {
+        let path = String::from_utf16_lossy(units);
+        policy::source_impact(
+            previous,
+            registered == 1,
+            path == "tools/StrataLint.Engine/StrataLint.Engine.csproj",
+            path.starts_with("tools/StrataLint.Engine/Rules/"),
+            path.ends_with(".cs"),
+            matches!(
+                path.as_str(),
+                "tools/StrataLint.Engine/Authorization/HeartsAuthorizationLedger.cs"
+                    | "tools/StrataLint.Engine/Coordinates/RepositoryPathPolicy.cs"
+                    | "tools/StrataLint.Engine/Coordinates/RepositoryPathPolicy.Paths.cs"
+            ),
+            path.starts_with("docs/develop/"),
+            path == "lake-manifest.json",
+            path == "Meta/BACKFILL.yaml",
+            path.starts_with("Meta/Digestion/backfill/")
+                || path.starts_with("Meta/Digestion/atoms/sha256/"),
+            path.starts_with("Golden/Frozen/state/"),
+            path.starts_with("Blueprint/"),
+            path.ends_with(".md"),
+        )
+    })
+    .unwrap_or(INVALID)
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    fn impact(path: &str, previous: u32, registered: bool) -> u32 {
+        let units: Vec<_> = path.encode_utf16().collect();
+        unsafe {
+            trureturing_source_impact_v1(
+                units.as_ptr(),
+                units.len() as i32,
+                previous,
+                registered.into(),
+            )
+        }
+    }
+
+    #[test]
+    fn source_impact_uses_structural_exclusions_only() {
+        for path in [
+            "docs/develop/x",
+            "lake-manifest.json",
+            "Meta/BACKFILL.yaml",
+            "Meta/Digestion/backfill/x",
+            "Meta/Digestion/atoms/sha256/x",
+            "Golden/Frozen/state/D5/a.lean.json",
+            "Blueprint/a/b.md",
+        ] {
+            assert_eq!(impact(path, 0, false), 0, "{path}");
+            assert_eq!(impact(path, 0, true), 1, "{path}");
+            assert_eq!(impact(path, 2, true), 3, "{path}");
+        }
+        for path in [
+            "Problems/a-b.md",
+            "Library/A.MD",
+            "Blueprint/x.MD",
+            "Blueprint/x.md.cs",
+            "docs/developer/x",
+            "lake-manifest.json.old",
+            "Meta/backfill.yaml",
+            "Meta/Digestion/atoms/x",
+            "Golden/Frozen/stateful/x",
+            "tools/StrataLint.Engine/Other.cs",
+            "tools/StrataLint.Engine/Rules/x.CS",
+        ] {
+            assert_eq!(impact(path, 0, false), 2, "{path}");
+            assert_eq!(impact(path, 0, true), 3, "{path}");
+        }
+    }
+
+    #[test]
+    fn implementation_and_capacity_accumulate_across_distinct_changes() {
+        for path in [
+            "tools/StrataLint.Engine/StrataLint.Engine.csproj",
+            "tools/StrataLint.Engine/Rules/nested/x.cs",
+            "tools/StrataLint.Engine/Authorization/HeartsAuthorizationLedger.cs",
+            "tools/StrataLint.Engine/Coordinates/RepositoryPathPolicy.cs",
+            "tools/StrataLint.Engine/Coordinates/RepositoryPathPolicy.Paths.cs",
+        ] {
+            assert_eq!(impact(path, 0, false), 3, "{path}");
+        }
+        for mask in 0..=3 {
+            assert_eq!(impact("Blueprint/a.md", mask, false), mask);
+            assert_eq!(impact("README.md", mask, false), mask | 2);
+            assert_eq!(impact("lake-manifest.json", mask, true), mask | 1);
+        }
+        assert_eq!(impact("README.md", 4, false), INVALID);
+        assert_eq!(
+            unsafe { trureturing_source_impact_v1(std::ptr::null(), 0, 0, 0) },
+            INVALID
+        );
+    }
 
     fn call(operation: u32, value: &str, count: i32, flags: u32) -> u32 {
         let data: Vec<_> = value.encode_utf16().collect();
