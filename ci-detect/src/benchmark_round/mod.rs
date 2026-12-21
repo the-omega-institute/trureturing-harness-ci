@@ -1,5 +1,6 @@
 #![cfg_attr(not(target_os = "linux"), allow(dead_code, unused_imports))]
 
+mod historical;
 mod inputs;
 mod json;
 mod policy;
@@ -210,6 +211,15 @@ pub(super) fn run() -> Result<()> {
         Some("--help" | "-h") if args.next().is_none() => println!("{USAGE}"),
         Some("identity") if args.next().is_none() => {
             println!("{}", serde_json::to_string(&identity()?)?);
+        }
+        Some("historical-plan") => {
+            let flags = Flags::parse(args, &["--area", "--scope"], false)?;
+            let scope = inputs::Scope::select(flags.text("--scope")?.parse()?)?;
+            let area = Path::new(flags.value("--area")?);
+            if let Err(error) = historical::plan(area, &scope) {
+                eprintln!("{error}");
+                std::process::exit(1);
+            }
         }
         Some("check-smoke") => {
             let mode = args.next().ok_or(USAGE)?;
