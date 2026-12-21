@@ -1,5 +1,9 @@
-//! Plan the pinned historical checkout, including the paired comparison.
+//! Replay the pinned historical checkout, including the paired comparison.
+mod archive;
+mod seed;
 use super::{LOCK, Result, inputs::Scope, json, policy, require};
+pub(super) use archive::Archive;
+pub(super) use seed::seed;
 use serde_json::{Value, value::RawValue};
 use std::{
     collections::BTreeMap,
@@ -26,6 +30,7 @@ fn quote(text: &str) -> String {
 fn file_error(path: &Path, error: io::Error) -> String {
     let class = match error.kind() {
         io::ErrorKind::IsADirectory => "IsADirectoryError",
+        io::ErrorKind::AlreadyExists => "FileExistsError",
         io::ErrorKind::NotADirectory => "NotADirectoryError",
         io::ErrorKind::NotFound => "FileNotFoundError",
         io::ErrorKind::PermissionDenied => "PermissionError",
@@ -79,9 +84,9 @@ fn failure_status(status: std::process::ExitStatus) -> String {
 }
 
 // ci_contract inherits stdout and receives a Path argument. Git and Scribe
-// return text on stdout and receive string arguments in the original driver.
+// return text on stdout. Make inherits stdout and receives string arguments.
 fn execute(command: &mut Command, contract: bool) -> Result<Vec<u8>> {
-    if contract {
+    if contract || command.get_program() == "make" {
         command.stdout(Stdio::inherit());
     }
     let result = command

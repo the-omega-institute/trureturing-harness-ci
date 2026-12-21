@@ -212,11 +212,20 @@ pub(super) fn run() -> Result<()> {
         Some("identity") if args.next().is_none() => {
             println!("{}", serde_json::to_string(&identity()?)?);
         }
-        Some("historical-plan") => {
+        Some(operation @ ("historical-plan" | "historical-seed")) => {
+            // Both archived drivers import the checkout's libraries before
+            // parsing arguments or touching the historical state.
+            let mut archive = historical::Archive::open()?;
             let flags = Flags::parse(args, &["--area", "--scope"], false)?;
             let scope = inputs::Scope::select(flags.text("--scope")?.parse()?)?;
             let area = Path::new(flags.value("--area")?);
-            if let Err(error) = historical::plan(area, &scope) {
+            let result = if operation == "historical-plan" {
+                historical::plan(area, &scope)
+            } else {
+                historical::seed(area, &scope, &mut archive)
+            };
+            drop(archive);
+            if let Err(error) = result {
                 eprintln!("{error}");
                 std::process::exit(1);
             }

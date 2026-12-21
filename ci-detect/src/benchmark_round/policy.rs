@@ -78,6 +78,30 @@ pub fn omission_count(scope: usize) -> (count: Option<usize>)
     }
 }
 
+pub fn historical_members(scope: usize, actual: usize, unique: bool, matches: bool)
+    -> (accept: bool)
+    ensures accept == (actual == scope && unique && matches),
+{
+    actual == scope && unique && matches
+}
+
+pub fn historical_cold(extracted_match: bool, compiled: bool) -> (accept: bool)
+    ensures accept == (extracted_match && !compiled),
+{
+    extracted_match && !compiled
+}
+
+// The historical slice takes at most count - 1 ordinary members. It does
+// not reject a short slice when both kinds of members are present.
+pub fn historical_omission(typed: bool, earlier_same_kind: usize, count: usize)
+    -> (omit: bool)
+    ensures omit == if typed { earlier_same_kind == 0 }
+        else { earlier_same_kind as int + 1 < count as int },
+{
+    if typed { earlier_same_kind == 0 }
+    else { count > 0 && earlier_same_kind < count - 1 }
+}
+
 pub fn trial_slot(repeat: usize, slot: usize, local_only: bool) -> (trial: Option<(usize, usize)>)
     ensures
         trial.is_some() == (repeat < 5 && (if local_only { repeat == 0 && slot < 3 } else { slot < 12 })),
