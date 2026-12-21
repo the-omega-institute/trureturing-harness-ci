@@ -38,11 +38,37 @@ fn restore(area: &Path, scenario: &str, names: &Value, archive: &mut Archive) ->
         "ValueError: missing immutable Actions artifact id",
     )?;
     let repo = variable("GITHUB_REPOSITORY")?;
+    with_download(area, |directory| {
+        download(area, scenario, names, archive, directory, &repo, &artifact)
+    })
+}
+
+fn with_download<T>(area: &Path, process: impl FnOnce(&Path) -> Result<T>) -> Result<T> {
     let stage = tempfile::Builder::new()
         .prefix("tmp")
         .rand_bytes(8)
         .tempdir_in(area)?;
-    let directory = stage.path();
+    let result = process(stage.path());
+    let path = stage.path().to_owned();
+    // TemporaryDirectory exits before restored.json is written. A cleanup
+    // error takes precedence even when the download itself failed.
+    if let Err(error) = stage.close()
+        && error.kind() != std::io::ErrorKind::NotFound
+    {
+        return Err(file_error(&path, error).into());
+    }
+    result
+}
+
+fn download(
+    area: &Path,
+    scenario: &str,
+    names: &Value,
+    archive: &mut Archive,
+    directory: &Path,
+    repo: &str,
+    artifact: &str,
+) -> Result<Restored> {
     let outer = directory.join("download.zip");
     let stream = fs::File::create(&outer).map_err(|e| file_error(&outer, e))?;
     execute(
@@ -103,7 +129,10 @@ pub(in super::super) fn request(
     archive: &mut Archive,
 ) -> Result<()> {
     let keys = ["--area", "--output", "--scenario"];
-    let flags = Flags::parse(args, &keys, false)?;
+    let flags = Flags::parse(args, &keys, false).map_err(|error| {
+        eprintln!("scoped benchmark: {error}");
+        super::LibraryExit(2)
+    })?;
     let scenario = if let Ok(raw) = flags.text("--scenario") {
         Some(super::super::scenario(raw).map_err(|_| {
             usage_error(format!(
@@ -158,6 +187,24 @@ fn run(area: &Path, output: &Path, scenario: usize, archive: &mut Archive) -> Re
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn cleanup_failure_precedes_success_and_restore_errors() -> Result<()> {
+        for successful in [true, false] {
+            let area = tempfile::tempdir()?;
+            let error = with_download(area.path(), |path| {
+                fs::remove_dir(path)?;
+                fs::write(path, b"cannot remove as directory")?;
+                require(successful, "restore failed")
+            })
+            .unwrap_err();
+            assert!(
+                error.to_string().starts_with("NotADirectoryError:"),
+                "{error}"
+            );
+        }
+        Ok(())
+    }
 
     #[test]
     fn only_remote_and_partial_use_artifacts() {

@@ -205,6 +205,14 @@ impl Flags {
     }
 }
 
+fn historical_failure(error: Box<dyn std::error::Error>) -> ! {
+    if let Some(status) = error.downcast_ref::<historical::LibraryExit>() {
+        std::process::exit(status.0);
+    }
+    eprintln!("{error}");
+    std::process::exit(1);
+}
+
 pub(super) fn run() -> Result<()> {
     let mut args = env::args_os().skip(1);
     match args.next().as_deref().and_then(|value| value.to_str()) {
@@ -215,10 +223,13 @@ pub(super) fn run() -> Result<()> {
         Some(operation @ ("historical-plan" | "historical-seed" | "historical-request")) => {
             // Both archived drivers import the checkout's libraries before
             // parsing arguments or touching the historical state.
-            let result = historical::Archive::open().and_then(|mut archive| {
-                if operation == "historical-request" {
-                    return historical::request(args, &mut archive);
-                }
+            let mut archive = match historical::Archive::open() {
+                Ok(archive) => archive,
+                Err(error) => historical_failure(error),
+            };
+            let result = if operation == "historical-request" {
+                historical::request(args, &mut archive)
+            } else {
                 let flags = Flags::parse(args, &["--area", "--scope"], false)?;
                 let scope = inputs::Scope::select(flags.text("--scope")?.parse()?)?;
                 let area = Path::new(flags.value("--area")?);
@@ -227,13 +238,10 @@ pub(super) fn run() -> Result<()> {
                 } else {
                     historical::seed(area, &scope, &mut archive)
                 }
-            });
+            };
+            drop(archive);
             if let Err(error) = result {
-                if let Some(status) = error.downcast_ref::<historical::LibraryExit>() {
-                    std::process::exit(status.0);
-                }
-                eprintln!("{error}");
-                std::process::exit(1);
+                historical_failure(error);
             }
         }
         Some("check-smoke") => {
