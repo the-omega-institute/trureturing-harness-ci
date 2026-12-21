@@ -588,7 +588,7 @@
       ]
     },
     {
-      "path": "ci-detect/benchmark-round/cgroup_launch.c",
+      "path": "ci-detect/benchmark-round/package.py",
       "owner": "ci-detect",
       "surface": "product",
       "cost": "unmeasured",
@@ -600,9 +600,9 @@
       ]
     },
     {
-      "path": "ci-detect/benchmark-round/package.py",
-      "owner": "ci-detect",
-      "surface": "product",
+      "path": "ci-detect/benchmark-round/test_launcher.rs",
+      "owner": "ci-detect-tests",
+      "surface": "test",
       "cost": "unmeasured",
       "edges": [
         {
@@ -793,6 +793,18 @@
     },
     {
       "path": "ci-detect/src/benchmark_round/workspace.rs",
+      "owner": "ci-detect",
+      "surface": "product",
+      "cost": "unmeasured",
+      "edges": [
+        {
+          "kind": "test-execution",
+          "to": "test:ci-detect-tests"
+        }
+      ]
+    },
+    {
+      "path": "ci-detect/src/bin/cgroup-launch.rs",
       "owner": "ci-detect",
       "surface": "product",
       "cost": "unmeasured",
