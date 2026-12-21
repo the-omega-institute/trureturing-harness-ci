@@ -56,6 +56,22 @@ where
     deserializer.deserialize_map(Unique(std::marker::PhantomData))
 }
 
+// The historical plan uses json.dumps(sort_keys=True), including ensure_ascii.
+pub(super) fn historical_line(value: &RawValue) -> Result<Vec<u8>> {
+    let mut utf8 = Vec::new();
+    canonical(value, &mut utf8)?;
+    let mut line = Vec::with_capacity(utf8.len() + 1);
+    for unit in std::str::from_utf8(&utf8)?.encode_utf16() {
+        if unit < 127 {
+            line.push(unit as u8);
+        } else {
+            write!(line, "\\u{unit:04x}")?;
+        }
+    }
+    line.push(b'\n');
+    Ok(line)
+}
+
 fn canonical(value: &RawValue, output: &mut Vec<u8>) -> Result<()> {
     let token = value.get();
     match token.as_bytes()[0] {

@@ -6,6 +6,28 @@ use vstd::prelude::*;
 
 verus! {
 
+pub fn historical_root_count(scope: usize, count: usize) -> (valid: bool)
+    ensures valid == (((scope == 218 || scope == 219) && count == 20)
+        || (scope == 373 && count == 28)),
+{
+    match scope {
+        218 | 219 => count == 20,
+        373 => count == 28,
+        _ => false,
+    }
+}
+
+pub fn historical_pin_error(head_matches: bool, marker_matches: bool) -> (failure: Option<bool>)
+    ensures
+        failure == Some(true) <==> !head_matches,
+        failure == Some(false) <==> head_matches && !marker_matches,
+        failure.is_none() <==> head_matches && marker_matches,
+{
+    if !head_matches { Some(true) }
+    else if !marker_matches { Some(false) }
+    else { None }
+}
+
 // The kernel supplies the wait status. Only EINTR retries a failed wait.
 #[allow(dead_code)]
 pub fn launcher_wait(failed: bool, interrupted: bool, exited: bool, code: u8, signal: u8)
