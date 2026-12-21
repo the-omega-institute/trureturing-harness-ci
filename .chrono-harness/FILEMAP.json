@@ -3,6 +3,276 @@
   "status": "active",
   "files": [
     {
+      "path": ".github/workflows/transcript-selfaudit.yml",
+      "owner": "host",
+      "surface": "product",
+      "cost": "unmeasured",
+      "edges": []
+    },
+    {
+      "path": "transcript-selfaudit/.gitignore",
+      "owner": "host",
+      "surface": "product",
+      "cost": "unmeasured",
+      "edges": []
+    },
+    {
+      "path": "transcript-selfaudit/Cargo.lock",
+      "owner": "transcript-selfaudit",
+      "surface": "product",
+      "cost": "unmeasured",
+      "edges": [
+        {
+          "kind": "test-execution",
+          "to": "test:transcript-selfaudit-tests"
+        }
+      ]
+    },
+    {
+      "path": "transcript-selfaudit/Cargo.toml",
+      "owner": "transcript-selfaudit",
+      "surface": "product",
+      "cost": "unmeasured",
+      "edges": [
+        {
+          "kind": "test-execution",
+          "to": "test:transcript-selfaudit-tests"
+        }
+      ]
+    },
+    {
+      "path": "transcript-selfaudit/LICENSE",
+      "owner": "host",
+      "surface": "documentation",
+      "cost": "unmeasured",
+      "edges": []
+    },
+    {
+      "path": "transcript-selfaudit/rust-toolchain.toml",
+      "owner": "transcript-selfaudit",
+      "surface": "product",
+      "cost": "unmeasured",
+      "edges": [
+        {
+          "kind": "test-execution",
+          "to": "test:transcript-selfaudit-tests"
+        }
+      ]
+    },
+    {
+      "path": "transcript-selfaudit/src/main.rs",
+      "owner": "transcript-selfaudit",
+      "surface": "product",
+      "cost": "unmeasured",
+      "edges": [
+        {
+          "kind": "test-execution",
+          "to": "test:transcript-selfaudit-tests"
+        }
+      ]
+    },
+    {
+      "path": "transcript-selfaudit/src/matcher.rs",
+      "owner": "transcript-selfaudit",
+      "surface": "product",
+      "cost": "unmeasured",
+      "edges": [
+        {
+          "kind": "test-execution",
+          "to": "test:transcript-selfaudit-tests"
+        }
+      ]
+    },
+    {
+      "path": "transcript-selfaudit/src/policy.rs",
+      "owner": "transcript-selfaudit",
+      "surface": "product",
+      "cost": "unmeasured",
+      "edges": [
+        {
+          "kind": "test-execution",
+          "to": "test:transcript-selfaudit-tests"
+        }
+      ]
+    },
+    {
+      "path": "transcript-selfaudit/src/selftest.rs",
+      "owner": "transcript-selfaudit",
+      "surface": "product",
+      "cost": "unmeasured",
+      "edges": [
+        {
+          "kind": "test-execution",
+          "to": "test:transcript-selfaudit-tests"
+        }
+      ]
+    },
+    {
+      "path": "transcript-selfaudit/src/transcript.rs",
+      "owner": "transcript-selfaudit",
+      "surface": "product",
+      "cost": "unmeasured",
+      "edges": [
+        {
+          "kind": "test-execution",
+          "to": "test:transcript-selfaudit-tests"
+        }
+      ]
+    },
+    {
+      "path": "transcript-selfaudit/tests/original_parity.py",
+      "owner": "transcript-selfaudit-tests",
+      "surface": "product",
+      "cost": "unmeasured",
+      "edges": [
+        {
+          "kind": "test-execution",
+          "to": "test:transcript-selfaudit-tests"
+        }
+      ]
+    },
+    {
+      "path": ".github/workflows/nyx-broker.yml",
+      "owner": "host",
+      "surface": "product",
+      "cost": "unmeasured",
+      "edges": []
+    },
+    {
+      "path": "nyx-broker/Cargo.lock",
+      "owner": "nyx-broker",
+      "surface": "product",
+      "cost": "unmeasured",
+      "edges": [
+        {
+          "kind": "test-execution",
+          "to": "test:nyx-broker-tests"
+        }
+      ]
+    },
+    {
+      "path": "nyx-broker/Cargo.toml",
+      "owner": "nyx-broker",
+      "surface": "product",
+      "cost": "unmeasured",
+      "edges": [
+        {
+          "kind": "test-execution",
+          "to": "test:nyx-broker-tests"
+        }
+      ]
+    },
+    {
+      "path": "nyx-broker/LICENSE",
+      "owner": "host",
+      "surface": "documentation",
+      "cost": "unmeasured",
+      "edges": []
+    },
+    {
+      "path": "nyx-broker/README.md",
+      "owner": "host",
+      "surface": "documentation",
+      "cost": "unmeasured",
+      "edges": []
+    },
+    {
+      "path": "nyx-broker/rust-toolchain.toml",
+      "owner": "nyx-broker",
+      "surface": "product",
+      "cost": "unmeasured",
+      "edges": [
+        {
+          "kind": "test-execution",
+          "to": "test:nyx-broker-tests"
+        }
+      ]
+    },
+    {
+      "path": "nyx-broker/src/artifacts.rs",
+      "owner": "nyx-broker",
+      "surface": "product",
+      "cost": "unmeasured",
+      "edges": [
+        {
+          "kind": "test-execution",
+          "to": "test:nyx-broker-tests"
+        }
+      ]
+    },
+    {
+      "path": "nyx-broker/src/main.rs",
+      "owner": "nyx-broker",
+      "surface": "product",
+      "cost": "unmeasured",
+      "edges": [
+        {
+          "kind": "test-execution",
+          "to": "test:nyx-broker-tests"
+        }
+      ]
+    },
+    {
+      "path": "nyx-broker/src/policy.rs",
+      "owner": "nyx-broker",
+      "surface": "product",
+      "cost": "unmeasured",
+      "edges": [
+        {
+          "kind": "test-execution",
+          "to": "test:nyx-broker-tests"
+        }
+      ]
+    },
+    {
+      "path": "nyx-broker/src/stream.rs",
+      "owner": "nyx-broker",
+      "surface": "product",
+      "cost": "unmeasured",
+      "edges": [
+        {
+          "kind": "test-execution",
+          "to": "test:nyx-broker-tests"
+        }
+      ]
+    },
+    {
+      "path": "nyx-broker/src/transport.rs",
+      "owner": "nyx-broker",
+      "surface": "product",
+      "cost": "unmeasured",
+      "edges": [
+        {
+          "kind": "test-execution",
+          "to": "test:nyx-broker-tests"
+        }
+      ]
+    },
+    {
+      "path": "nyx-broker/tests/command.rs",
+      "owner": "nyx-broker-tests",
+      "surface": "product",
+      "cost": "unmeasured",
+      "edges": [
+        {
+          "kind": "test-execution",
+          "to": "test:nyx-broker-tests"
+        }
+      ]
+    },
+    {
+      "path": "nyx-broker/tests/original_parity.py",
+      "owner": "nyx-broker-tests",
+      "surface": "product",
+      "cost": "unmeasured",
+      "edges": [
+        {
+          "kind": "test-execution",
+          "to": "test:nyx-broker-tests"
+        }
+      ]
+    },
+    {
       "path": ".github/workflows/tool-host-cleanup.yml",
       "owner": "host",
       "surface": "product",
@@ -1770,6 +2040,20 @@
       "timeout_seconds": 600,
       "output_limit_bytes": 2097152
     },
+    "test:nyx-broker-tests": {
+      "operations": [
+        "test.nyx-broker"
+      ],
+      "timeout_seconds": 600,
+      "output_limit_bytes": 2097152
+    },
+    "test:transcript-selfaudit-tests": {
+      "operations": [
+        "test.transcript-selfaudit"
+      ],
+      "timeout_seconds": 600,
+      "output_limit_bytes": 2097152
+    },
     "test:tool-headroom-tests": {
       "operations": [
         "test.tool-headroom"
@@ -1816,6 +2100,14 @@
     }
   },
   "test_costs": [
+    {
+      "test": "transcript-selfaudit-tests",
+      "cost": "unmeasured"
+    },
+    {
+      "test": "nyx-broker-tests",
+      "cost": "unmeasured"
+    },
     {
       "test": "tool-host-cleanup-tests",
       "cost": "unmeasured"
