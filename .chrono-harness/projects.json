@@ -8,6 +8,8 @@
     "ci-detect",
     "ci-detect-tests",
     "operator-await",
+    "tool-headroom",
+    "tool-headroom-tests",
     "operator-transfer",
     "operator-await-tests",
     "operator-transfer-tests",
@@ -87,6 +89,43 @@
           "argv": [
             "-c",
             "cd ci-detect && MISE_TRUSTED_CONFIG_PATHS=\"$PWD\" MISE_ACTIVATE_AGGRESSIVE=1 exec mise exec http:chrono-ci -- cargo test --locked"
+          ]
+        }
+      }
+    },
+    {
+      "id": "tool-headroom",
+      "kind": "production",
+      "language": "rust",
+      "root": "tool-headroom",
+      "test_project": "tool-headroom-tests",
+      "actions": {
+        "build": {
+          "operation": "build.tool-headroom",
+          "tool": "sh",
+          "argv": [
+            "-c",
+            "cd tool-headroom && exec cargo build --release --locked"
+          ]
+        }
+      }
+    },
+    {
+      "id": "tool-headroom-tests",
+      "kind": "test",
+      "language": "rust",
+      "root": "tool-headroom/tests",
+      "tests_for": "tool-headroom",
+      "test_groups": {
+        "tool-headroom-tests": "execute"
+      },
+      "actions": {
+        "execute": {
+          "operation": "test.tool-headroom",
+          "tool": "sh",
+          "argv": [
+            "-c",
+            "cd tool-headroom && exec cargo test --locked"
           ]
         }
       }
