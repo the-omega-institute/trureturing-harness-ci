@@ -11,11 +11,11 @@ use super::{
 use serde::Serialize;
 use serde_json::{json, value::to_raw_value};
 
-fn read(path: &Path) -> Result<Value> {
+pub(super) fn read(path: &Path) -> Result<Value> {
     decode(&fs::read(path).map_err(|e| file_error(path, e))?)
 }
 
-fn save(path: &Path, value: &impl Serialize) -> Result<()> {
+pub(super) fn save(path: &Path, value: &impl Serialize) -> Result<()> {
     write_file(path, json::historical_line(&to_raw_value(value)?)?)
 }
 
@@ -23,14 +23,14 @@ fn mkdir(path: &Path) -> Result<()> {
     Ok(fs::create_dir(path).map_err(|e| file_error(path, e))?)
 }
 
-fn sha(path: &Path) -> Result<String> {
+pub(super) fn sha(path: &Path) -> Result<String> {
     digest(path).map_err(|e| match e.downcast::<io::Error>() {
         Ok(error) => file_error(path, *error).into(),
         Err(other) => other,
     })
 }
 
-fn field<'a>(value: &'a Value, key: &str) -> Result<&'a Value> {
+pub(super) fn field<'a>(value: &'a Value, key: &str) -> Result<&'a Value> {
     value
         .get(key)
         .ok_or_else(|| format!("KeyError: {}", quote(key)).into())
@@ -177,13 +177,19 @@ fn produce(area: &Path, output: &Path, state: &Path, archive: &mut Archive) -> R
         }
     }
     mkdir(output)?;
+    make_report(area, output, true)
+}
+
+pub(super) fn make_report(area: &Path, output: &Path, lake_reference: bool) -> Result<()> {
     let path = area.join("targets");
     let targets = fs::read_to_string(&path).map_err(|e| file_error(&path, e))?;
+    let mut make = Command::new("make");
+    if lake_reference {
+        make.env("STRATALINT_SCOPED_REPORT_DRIVER", "lake");
+    }
     execute(
-        Command::new("make")
-            .arg("lean-report-scoped")
+        make.arg("lean-report-scoped")
             .arg(format!("LEAN_TARGETS={}", targets.trim()))
-            .env("STRATALINT_SCOPED_REPORT_DRIVER", "lake")
             .env("LEAN_REPORT", output.join(REPORT))
             .env("STRATALINT_LEAN_REPORT_LOG_DIR", output.join("logs")),
         false,

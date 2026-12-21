@@ -12,7 +12,7 @@ use std::{
 // Only fixed library calls and wire conversion belong here. All inputs are
 // JSON data, never source. Leave stdout and stderr to the historical tools.
 const BINDINGS: &str = r#"
-import json, shutil, socket, sys
+import json, os, shutil, socket, sys, zipfile
 from pathlib import Path
 root = Path.cwd()
 tools = root / 'tools'
@@ -27,7 +27,8 @@ wire = socket.socket(fileno=0)
 def reply(value):
     wire.sendall(json.dumps(value).encode() + b'\n')
 reply(None)
-for line in wire.makefile('rb'):
+stream = wire.makefile('rb')
+for line in stream:
     method, args = json.loads(line)
     if method == 'production_origin':
         reply(public.production_origin(root, Path(args)))
@@ -42,6 +43,30 @@ for line in wire.makefile('rb'):
         reply(str(shutil.copytree(*map(Path, args))))
     elif method == 'rmtree':
         reply(shutil.rmtree(Path(args)))
+    elif method == 'decimal':
+        reply(str(int(args)) if args.isdecimal() else None)
+    elif method == 'zip_open':
+        bundle = zipfile.ZipFile(Path(args))
+        reply(bundle.namelist())
+    elif method == 'zip_extract':
+        with bundle:
+            bundle.extractall(Path(args))
+        reply(None)
+    elif method == 'restore_targets':
+        modules, targets = cache.checkout_targets(root, kind='report', requested=args)
+        reply(None)
+    elif method == 'restore_artifacts':
+        names, index, build, options = args
+        class DownloadedShard:
+            def download(self, row, path):
+                reply({'matches': row == index['shards']['scope']})
+                answer = json.loads(next(stream))
+                if 'error' in answer:
+                    raise ValueError(answer['error'])
+                os.link(Path(answer['source']), path)
+        hits = cache.restore_artifacts(root, modules, targets, index, set(names),
+            DownloadedShard(), Path(build), 'report', **options)
+        reply({'hits': list(hits)})
     elif method == 'pack_shard':
         members, output = args
         fingerprint = cache.shard_fingerprint(cache.publication_mathlib(root)[0], targets, members, 'report')
@@ -55,6 +80,18 @@ pub(in super::super) struct Archive {
     child: Child,
     wire: BufReader<UnixStream>,
 }
+
+// The interpreter has already emitted the diagnostic. Unwind any temporary
+// download directory before passing its status to the command boundary.
+#[derive(Debug)]
+pub(in super::super) struct LibraryExit(pub i32);
+
+impl std::fmt::Display for LibraryExit {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        write!(f, "historical library exited with status {}", self.0)
+    }
+}
+impl std::error::Error for LibraryExit {}
 
 impl Archive {
     fn interpreter() -> Command {
@@ -84,7 +121,7 @@ impl Archive {
         if self.wire.read_until(b'\n', &mut line)? == 0 {
             // A library exception has already printed its diagnostic to stderr.
             let status = self.child.wait()?;
-            std::process::exit(status.code().filter(|&code| code != 0).unwrap_or(1));
+            return Err(LibraryExit(status.code().filter(|&code| code != 0).unwrap_or(1)).into());
         }
         Ok(serde_json::from_slice(&line)?)
     }
@@ -94,7 +131,11 @@ impl Archive {
         method: &str,
         args: impl Serialize,
     ) -> Result<T> {
-        let mut data = serde_json::to_vec(&(method, args))?;
+        self.exchange((method, args))
+    }
+
+    pub(super) fn exchange<T: DeserializeOwned>(&mut self, message: impl Serialize) -> Result<T> {
+        let mut data = serde_json::to_vec(&message)?;
         data.push(b'\n');
         self.wire.get_mut().write_all(&data)?;
         self.receive()
