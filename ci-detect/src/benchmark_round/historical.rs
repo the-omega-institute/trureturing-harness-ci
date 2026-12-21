@@ -47,6 +47,37 @@ fn write_file(path: &Path, data: impl AsRef<[u8]>) -> Result<()> {
     Ok(fs::write(path, data).map_err(|e| file_error(path, e))?)
 }
 
+fn failure_status(status: std::process::ExitStatus) -> String {
+    use std::os::unix::process::ExitStatusExt;
+    if let Some(code) = status.code() {
+        return format!("returned non-zero exit status {code}.");
+    }
+    // subprocess.CalledProcessError formats signal.Signals by its first alias.
+    #[cfg(target_os = "linux")]
+    let names = [
+        "", "HUP", "INT", "QUIT", "ILL", "TRAP", "ABRT", "BUS", "FPE", "KILL", "USR1", "SEGV",
+        "USR2", "PIPE", "ALRM", "TERM", "STKFLT", "CHLD", "CONT", "STOP", "TSTP", "TTIN", "TTOU",
+        "URG", "XCPU", "XFSZ", "VTALRM", "PROF", "WINCH", "IO", "PWR", "SYS", "", "", "RTMIN",
+    ];
+    #[cfg(not(target_os = "linux"))]
+    let names = [
+        "", "HUP", "INT", "QUIT", "ILL", "TRAP", "ABRT", "EMT", "FPE", "KILL", "BUS", "SEGV",
+        "SYS", "PIPE", "ALRM", "TERM", "URG", "STOP", "TSTP", "CONT", "CHLD", "TTIN", "TTOU", "IO",
+        "XCPU", "XFSZ", "VTALRM", "PROF", "WINCH", "INFO", "USR1", "USR2",
+    ];
+    let signal = status.signal().unwrap_or_default();
+    let name = match signal {
+        #[cfg(target_os = "linux")]
+        64 => "RTMAX",
+        _ => names.get(signal as usize).copied().unwrap_or(""),
+    };
+    if name.is_empty() {
+        format!("died with unknown signal {signal}.")
+    } else {
+        format!("died with <Signals.SIG{name}: {signal}>.")
+    }
+}
+
 // ci_contract inherits stdout and receives a Path argument. Git and Scribe
 // return text on stdout and receive string arguments in the original driver.
 fn execute(command: &mut Command, contract: bool) -> Result<Vec<u8>> {
@@ -61,9 +92,6 @@ fn execute(command: &mut Command, contract: bool) -> Result<Vec<u8>> {
     if result.status.success() {
         return Ok(result.stdout);
     }
-    let Some(code) = result.status.code() else {
-        return Err(format!("{command:?} exited with {}", result.status).into());
-    };
     let mut argv = std::iter::once(command.get_program())
         .chain(command.get_args())
         .map(|s| quote(&s.to_string_lossy()))
@@ -72,8 +100,9 @@ fn execute(command: &mut Command, contract: bool) -> Result<Vec<u8>> {
         *last = format!("PosixPath({last})");
     }
     Err(format!(
-        "subprocess.CalledProcessError: Command '[{}]' returned non-zero exit status {code}.",
-        argv.join(", ")
+        "subprocess.CalledProcessError: Command '[{}]' {}",
+        argv.join(", "),
+        failure_status(result.status)
     )
     .into())
 }
@@ -133,9 +162,11 @@ fn pinned(scope: &Scope) -> Result<()> {
     let matches = head == scope.head;
     // A wrong checkout must fail before even reading a missing or malformed lock.
     let marker = if matches {
-        let pin: Value = decode(&fs::read(LOCK).map_err(|e| file_error(Path::new(LOCK), e))?)?;
-        let path = Path::new("tools/.release-sha256");
-        let installed = fs::read_to_string(path).map_err(|e| file_error(path, e))?;
+        let root = env::current_dir()?;
+        let lock = root.join(LOCK);
+        let pin: Value = decode(&fs::read(&lock).map_err(|e| file_error(&lock, e))?)?;
+        let path = root.join("tools/.release-sha256");
+        let installed = fs::read_to_string(&path).map_err(|e| file_error(&path, e))?;
         Some(installed.trim()) == pin.get("sha256").ok_or("KeyError: 'sha256'")?.as_str()
     } else {
         false
@@ -223,6 +254,20 @@ pub(super) fn plan(area: &Path, scope: &Scope) -> Result<()> {
 mod tests {
     use super::*;
     use serde_json::json;
+
+    #[test]
+    fn command_exit_and_signal_have_different_diagnostics() {
+        use std::os::unix::process::ExitStatusExt;
+        use std::process::ExitStatus;
+        assert_eq!(
+            failure_status(ExitStatus::from_raw(15)),
+            "died with <Signals.SIGTERM: 15>."
+        );
+        assert_eq!(
+            failure_status(ExitStatus::from_raw(15 << 8)),
+            "returned non-zero exit status 15."
+        );
+    }
 
     #[test]
     fn json_offsets_count_characters_even_after_multibyte_text() {
