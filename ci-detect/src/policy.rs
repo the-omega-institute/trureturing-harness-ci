@@ -127,6 +127,19 @@ pub fn inspector_enabled(reg: bool, omega: bool) -> (required: bool)
     reg || omega
 }
 
+pub fn inspector_revision(text: &[u8]) -> (valid: bool)
+    ensures valid == (text.len() == 40 && forall|i:int| 0 <= i < text.len()
+        ==> (48 <= #[trigger] text@[i] <= 57 || 97 <= text@[i] <= 102)),
+{
+    hex_identifier(text, 40, false)
+}
+
+pub fn inspector_inheritance(git: bool, inherited: bool) -> (valid: bool)
+    ensures valid == (git ==> inherited),
+{
+    !git || inherited
+}
+
 pub fn inspector_omega(count: usize, dir: bool, git: bool, no_subdir: bool,
     oid: bool, tagged: bool) -> (valid: bool)
     ensures valid == (count == 1 && dir && git && no_subdir && oid && tagged),
@@ -531,17 +544,25 @@ pub fn release_hex(text: &[u8], digest: bool) -> (valid: bool)
         && forall|i:int| 0 <= i < text.len() ==> (48 <= #[trigger] text@[i] <= 57
             || 97 <= text@[i] <= 102 || (!digest && 65 <= text@[i] <= 70))),
 {
-    if text.len() != (if digest { 64 } else { 40 }) { return false; }
+    hex_identifier(text, if digest { 64 } else { 40 }, !digest)
+}
+
+fn hex_identifier(text: &[u8], length: usize, uppercase: bool) -> (valid: bool)
+    ensures valid == (text.len() == length
+        && forall|i:int| 0 <= i < text.len() ==> (48 <= #[trigger] text@[i] <= 57
+            || 97 <= text@[i] <= 102 || (uppercase && 65 <= text@[i] <= 70))),
+{
+    if text.len() != length { return false; }
     let mut i = 0;
     while i < text.len()
         invariant i <= text.len(),
             forall|j:int| 0 <= j < i ==> (48 <= #[trigger] text@[j] <= 57
-                || 97 <= text@[j] <= 102 || (!digest && 65 <= text@[j] <= 70)),
+                || 97 <= text@[j] <= 102 || (uppercase && 65 <= text@[j] <= 70)),
         decreases text.len() - i,
     {
         let c = text[i];
         if !(48 <= c && c <= 57 || 97 <= c && c <= 102
-            || (!digest && 65 <= c && c <= 70)) { return false; }
+            || (uppercase && 65 <= c && c <= 70)) { return false; }
         i += 1;
     }
     true
