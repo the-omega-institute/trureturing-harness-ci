@@ -67,10 +67,7 @@ fn root_omega(root: &Value, items: &[Value]) -> Result<bool, String> {
     let git = directory && v["type"] == "git";
     let no_subdir = git && nullable(v, "subDir")?.is_none();
     let oid = if no_subdir { text(v, "rev")? } else { "" };
-    let resolved = oid.len() == 40
-        && oid
-            .bytes()
-            .all(|c| c.is_ascii_hexdigit() && !c.is_ascii_uppercase());
+    let resolved = policy::inspector_revision(oid.as_bytes());
     if !policy::inspector_omega(
         entries.len(),
         directory,
@@ -167,9 +164,9 @@ fn validate(request: Request) -> Result<(), String> {
                 .into(),
         );
     }
-    if items
+    if !items
         .iter()
-        .any(|v| v["type"] == "git" && v["inherited"] != true)
+        .all(|v| policy::inspector_inheritance(v["type"] == "git", v["inherited"] == true))
     {
         return Err("REG-MANIFEST-INHERITED: every Reg git package must be inherited".into());
     }
@@ -294,6 +291,69 @@ mod tests {
                 run(workspace, root(), host.clone())
                     .unwrap_err()
                     .starts_with("REG-MANIFEST-PATH-AGREEMENT")
+            );
+        }
+    }
+
+    #[test]
+    fn resolved_revision_and_release_hex_keep_distinct_alphabets() {
+        for byte in 0..=u8::MAX {
+            for length in [39, 40, 41, 63, 64, 65] {
+                let mut id = vec![b'0'; length];
+                id[length - 1] = byte;
+                let hex = byte.is_ascii_hexdigit();
+                let lower = hex && !byte.is_ascii_uppercase();
+                assert_eq!(policy::inspector_revision(&id), length == 40 && lower);
+                assert_eq!(policy::release_hex(&id, false), length == 40 && hex);
+                assert_eq!(policy::release_hex(&id, true), length == 64 && lower);
+            }
+        }
+    }
+
+    #[test]
+    fn invalid_revision_precedes_missing_input_revision() {
+        let mut manifest = root();
+        manifest["packages"][0]
+            .as_object_mut()
+            .unwrap()
+            .remove("inputRev");
+        manifest["packages"][0]["rev"] = "A".repeat(40).into();
+        assert!(
+            run(INTERFACE, manifest.clone(), inspector())
+                .unwrap_err()
+                .starts_with("REG-MANIFEST-INVALID: root omegamath requires one")
+        );
+        manifest["packages"][0]["rev"] = "a".repeat(40).into();
+        assert_eq!(
+            run(INTERFACE, manifest, inspector()).unwrap_err(),
+            "REG-MANIFEST-INVALID: missing inputRev"
+        );
+    }
+
+    #[test]
+    fn only_git_requires_boolean_true_before_path_agreement() {
+        let mut root = root();
+        let mut host = inspector();
+        root["packages"].as_array_mut().unwrap().push(package());
+        host["packages"].as_array_mut().unwrap().push(package());
+        assert!(run(INTERFACE, root.clone(), host.clone()).is_ok());
+        host["packages"][0]["dir"] = "wrong".into();
+        host["packages"][1]
+            .as_object_mut()
+            .unwrap()
+            .remove("inherited");
+        for value in [
+            None,
+            Some(json!(null)),
+            Some(json!("true")),
+            Some(json!(false)),
+        ] {
+            if let Some(value) = value {
+                host["packages"][1]["inherited"] = value;
+            }
+            assert_eq!(
+                run(INTERFACE, root.clone(), host.clone()).unwrap_err(),
+                "REG-MANIFEST-INHERITED: every Reg git package must be inherited"
             );
         }
     }
