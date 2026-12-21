@@ -12,7 +12,7 @@ use std::{
 
 pub(super) const BUILD: &str = ".lake/build";
 pub(super) const STATE: &str = ".lake/build/lean-inspector";
-const SUFFIXES: [&str; 5] = [
+pub(super) const SUFFIXES: [&str; 5] = [
     "",
     ".sha256",
     ".input.attestation",
