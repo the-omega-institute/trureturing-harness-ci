@@ -143,6 +143,23 @@ pub fn historical_restoration(hits_match: bool, has_hits: bool, transferred: boo
     hits_match && (has_hits == transferred)
 }
 
+pub fn historical_swap(vm_unchanged: bool, out_unchanged: bool, no_peak: bool, no_charges: bool) -> (accepted: bool)
+    ensures accepted == (vm_unchanged || (out_unchanged && no_peak && no_charges)),
+{
+    vm_unchanged || (out_unchanged && no_peak && no_charges)
+}
+
+pub fn historical_slots(scope: usize, repeat: usize, early: bool, grouped: bool, local: bool) -> (count: Option<usize>)
+    ensures
+        count.is_some() == (repeat < 5 && !(early && grouped)
+            && (!local || (grouped && scope == 218 && repeat == 0))),
+        count.is_some() ==> count.unwrap() == if local { 1usize } else { 4usize },
+{
+    if repeat >= 5 || (early && grouped) || (local && (!grouped || scope != 218 || repeat != 0)) {
+        None
+    } else if local { Some(1) } else { Some(4) }
+}
+
 pub fn trial_slot(repeat: usize, slot: usize, local_only: bool) -> (trial: Option<(usize, usize)>)
     ensures
         trial.is_some() == (repeat < 5 && (if local_only { repeat == 0 && slot < 3 } else { slot < 12 })),

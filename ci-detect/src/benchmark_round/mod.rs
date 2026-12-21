@@ -236,8 +236,15 @@ pub(super) fn run() -> Result<()> {
             } else if operation == "historical-round" {
                 let flags = Flags::parse(
                     args,
-                    &["--area", "--scope", "--repeat", "--evidence", "--protocol"],
-                    false,
+                    &[
+                        "--area",
+                        "--scope",
+                        "--repeat",
+                        "--evidence",
+                        "--protocol",
+                        "--cgroup-parent",
+                    ],
+                    true,
                 )?;
                 historical::round(&flags, &mut archive)
             } else {

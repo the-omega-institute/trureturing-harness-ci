@@ -1,5 +1,7 @@
 //! Replay the pinned historical checkout, including the paired comparison.
 mod archive;
+mod attribution;
+mod cgroup;
 mod consumers;
 mod meter;
 mod request;
