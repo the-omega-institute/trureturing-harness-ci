@@ -402,8 +402,10 @@ fn execute(
         .arg(changed)
         .arg("--scoped-reports-from")
         .arg(&list);
-    if paths.contains(&"Meta/tools-release.json")
-        && let Some(base) = base
+    if let Some(base) = base
+        && paths.iter().any(|path| {
+            *path == "Meta/tools-release.json" || path.starts_with("Golden/Frozen/state/")
+        })
     {
         current.arg("--scope-base").arg(base);
     }
