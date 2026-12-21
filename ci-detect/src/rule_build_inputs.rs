@@ -1,4 +1,7 @@
-use crate::policy::{first_missing_input, rule_build_input_available};
+use crate::policy::{
+    first_missing_input, rule_admission_profile, rule_build_input_available, rule_material_lookup,
+    rule_retirement_binding,
+};
 use serde::Deserialize;
 use sha2::{Digest, Sha256};
 use std::collections::{BTreeMap, HashSet};
@@ -56,18 +59,20 @@ impl RuleBuildInputs {
         }
         let mut verified_replacements = HashSet::new();
         if let Some(retirement) = &self.retirement {
-            if self.paths.contains(LEGACY_PIN)
-                || retirement.inventoried.contains(LEGACY_PIN)
-                || !self.paths.contains(BINDING)
-            {
+            if !rule_retirement_binding(
+                self.paths.contains(LEGACY_PIN),
+                retirement.inventoried.contains(LEGACY_PIN),
+                self.paths.contains(BINDING),
+            ) {
                 return Err(format!(
                     "invalid protected rule build input binding: {BINDING}"
                 ));
             }
             retirement.validate_binding()?;
-            if !self.paths.contains(ADMISSION_PROFILE)
-                || !retirement.inventoried.contains(ADMISSION_PROFILE)
-            {
+            if !rule_admission_profile(
+                self.paths.contains(ADMISSION_PROFILE),
+                retirement.inventoried.contains(ADMISSION_PROFILE),
+            ) {
                 return Err(format!(
                     "registered admission profile is absent or not a tracked regular file: {ADMISSION_PROFILE}"
                 ));
@@ -78,7 +83,10 @@ impl RuleBuildInputs {
                 })?;
             verified_replacements.insert(LEGACY_PIN.to_owned());
             for path in &self.inputs {
-                if self.paths.contains(path) || retirement.inventoried.contains(path) {
+                if !rule_material_lookup(
+                    self.paths.contains(path),
+                    retirement.inventoried.contains(path),
+                ) {
                     continue;
                 }
                 if let Some(material) = materials.get(path) {
@@ -240,6 +248,47 @@ mod tests {
                 .unwrap_err()
                 .starts_with(&format!("invalid published rule build input: {LOCK}: "))
         );
+    }
+
+    #[test]
+    fn retirement_guard_order_matches_the_installed_selector() {
+        let installation = tempfile::tempdir().unwrap();
+        for mask in 0u8..128 {
+            let mut request = retirement_request();
+            let retirement = request.retirement.as_mut().unwrap();
+            if mask & 1 != 0 {
+                request.paths.remove(MANIFEST);
+            }
+            if mask & 2 != 0 {
+                request.paths.insert(LEGACY_PIN.into());
+            }
+            if mask & 4 != 0 {
+                retirement.inventoried.insert(LEGACY_PIN.into());
+            }
+            if mask & 8 != 0 {
+                request.paths.remove(BINDING);
+            }
+            if mask & 16 != 0 {
+                retirement.binding = r#"{"schema":"other"}"#.into();
+            }
+            if mask & 32 != 0 {
+                request.paths.remove(ADMISSION_PROFILE);
+            }
+            if mask & 64 != 0 {
+                retirement.inventoried.remove(ADMISSION_PROFILE);
+            }
+            let error = request
+                .select_with_catalog(installation.path(), "{")
+                .unwrap_err();
+            let expected = match mask.trailing_zeros() {
+                0 => "missing engineering project registration:",
+                1..=3 => "invalid protected rule build input binding:",
+                4 => "invalid protected rule build input binding schema:",
+                5..=6 => "registered admission profile is absent or not a tracked regular file:",
+                _ => "invalid packaged rule build material catalog:",
+            };
+            assert!(error.starts_with(expected), "mask {mask}: {error}");
+        }
     }
 
     #[test]

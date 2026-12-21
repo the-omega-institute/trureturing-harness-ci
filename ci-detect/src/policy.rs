@@ -253,10 +253,31 @@ pub fn retired_inspector(registered: bool, complete: bool, no_overlay: bool, mat
     registered && complete && no_overlay && matched
 }
 
+// The binding is parsed only after the legacy pin has disappeared from both views.
+pub fn rule_retirement_binding(pin_read: bool, pin_listed: bool, binding_read: bool)
+    -> (allowed: bool)
+    ensures allowed == (!pin_read && !pin_listed && binding_read),
+{
+    !pin_read && !pin_listed && binding_read
+}
+
+pub fn rule_admission_profile(readable: bool, inventoried: bool) -> (available: bool)
+    ensures available == (readable && inventoried),
+{
+    readable && inventoried
+}
+
+// A listed but unreadable path must never be replaced by packaged bytes.
+pub fn rule_material_lookup(present: bool, inventoried: bool) -> (lookup: bool)
+    ensures lookup == (!present && !inventoried),
+{
+    !present && !inventoried
+}
+
 pub fn rule_build_input_available(present: bool, inventoried: bool, released: bool) -> (available: bool)
     ensures available == (present || (!inventoried && released)),
 {
-    present || (!inventoried && released)
+    present || (rule_material_lookup(present, inventoried) && released)
 }
 
 pub fn use_published_project(observed: bool, tracked_on_other_side: bool) -> (use_digest: bool)
