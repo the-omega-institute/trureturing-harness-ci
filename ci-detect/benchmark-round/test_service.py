@@ -44,7 +44,7 @@ with tempfile.TemporaryDirectory() as name:
         subprocess.run(["rustc", "--edition=2024", Path(__file__).with_name("test_launcher.rs"), "-o", launcher_test], check=True)
         try:
             service("start")
-            service("measure-native", launcher_test, binary.with_name("cgroup-launch"))
+            service("measure-native", launcher_test, binary.with_name("cgroup-launch"), env=environment | {"SMOKE":"false"})
             attachments=[json.loads(service("test-attachment").stdout) for _ in range(2)]
             assert attachments[0]["attachment"]==attachments[1]["attachment"]
             assert attachments[0]["workload"]["name"]!=attachments[1]["workload"]["name"]
