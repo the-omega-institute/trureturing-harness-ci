@@ -57,9 +57,17 @@ pub(in super::super) struct Archive {
 }
 
 impl Archive {
+    fn interpreter() -> Command {
+        // The host invokes both historical drivers with python3 -B, even
+        // before the checkout has passed its pin checks.
+        let mut command = Command::new(interpreter());
+        command.arg("-B");
+        command
+    }
+
     pub(in super::super) fn open() -> Result<Self> {
         let (parent, child) = UnixStream::pair()?;
-        let child = Command::new(interpreter())
+        let child = Self::interpreter()
             .args(["-c", BINDINGS])
             .stdin(Stdio::from(OwnedFd::from(child)))
             .spawn()?;
@@ -98,4 +106,21 @@ impl Drop for Archive {
         let _ = self.wire.get_mut().shutdown(Shutdown::Write);
         let _ = self.child.wait();
     }
+}
+
+#[cfg(test)]
+#[test]
+fn importing_a_checkout_module_does_not_write_bytecode() -> Result<()> {
+    let dir = tempfile::tempdir()?;
+    std::fs::write(dir.path().join("ci_pr_lean.py"), b"")?;
+    let status = Archive::interpreter()
+        .env_remove("PYTHONDONTWRITEBYTECODE")
+        .env_remove("PYTHONPYCACHEPREFIX")
+        .env_remove("PYTHONSAFEPATH")
+        .current_dir(dir.path())
+        .args(["-m", "ci_pr_lean"])
+        .status()?;
+    assert!(status.success());
+    assert!(!dir.path().join("__pycache__").exists());
+    Ok(())
 }
