@@ -4,6 +4,9 @@ mod inputs;
 mod json;
 mod policy;
 mod request;
+#[cfg(target_os = "linux")]
+mod service;
+mod smoke;
 mod trial;
 mod workspace;
 
@@ -34,6 +37,8 @@ const CONFIGS: [(&str, usize); 3] = [("lake", 1), ("direct", 1), ("direct", 2)];
 
 const USAGE: &str = "usage:
   trureturing-benchmark-round identity
+  trureturing-benchmark-round service {probe|qualify|start|stop|test-attachment|measure|measure-native} [ARG ...]
+  trureturing-benchmark-round check-smoke {original|paired} EVIDENCE
   trureturing-benchmark-round round --area DIR --scope 218|219|373 --repeat 0..4 --evidence DIR [--local-only] [--cgroup-parent DIR]
   trureturing-benchmark-round request --area DIR --output DIR --scenario local|remote|partial|cold";
 
@@ -205,6 +210,15 @@ pub(super) fn run() -> Result<()> {
         Some("identity") if args.next().is_none() => {
             println!("{}", serde_json::to_string(&identity()?)?);
         }
+        Some("check-smoke") => {
+            let mode = args.next().ok_or(USAGE)?;
+            require(mode == "original" || mode == "paired", USAGE)?;
+            let area = args.next().ok_or(USAGE)?;
+            require(args.next().is_none(), USAGE)?;
+            smoke::check(Path::new(&area), mode == "original")?;
+        }
+        #[cfg(target_os = "linux")]
+        Some("service") => service::run(args.collect())?,
         Some("request") => {
             identity()?;
             let flags = Flags::parse(args, &["--area", "--output", "--scenario"], false)?;

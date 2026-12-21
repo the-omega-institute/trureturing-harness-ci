@@ -6,6 +6,37 @@ use vstd::prelude::*;
 
 verus! {
 
+// The kernel supplies the wait status. Only EINTR retries a failed wait.
+#[allow(dead_code)]
+pub fn launcher_wait(failed: bool, interrupted: bool, exited: bool, code: u8, signal: u8)
+    -> (result: Option<i32>)
+    ensures
+        result.is_none() == (failed && interrupted),
+        failed && !interrupted ==> result == Some(125i32),
+        !failed && exited ==> result == Some(code as i32),
+        !failed && !exited ==> result.is_some() && result.unwrap() == 128 + signal as int,
+{
+    if failed {
+        if interrupted { None } else { Some(125) }
+    } else if exited {
+        Some(code as i32)
+    } else {
+        Some(128 + signal as i32)
+    }
+}
+
+pub fn smoke_paths(original: bool, count: usize, single: bool, all_four: bool) -> (accept: bool)
+    ensures accept == if original { count == 1 && single } else { count == 4 && all_four },
+{
+    if original { count == 1 && single } else { count == 4 && all_four }
+}
+
+pub fn observer_admitted(user: bool, saved_identity: bool, expected_domain: bool, same_affinity: bool, same_controls: bool) -> (admit: bool)
+    ensures admit == (user && saved_identity && expected_domain && same_affinity && same_controls),
+{
+    user && saved_identity && expected_domain && same_affinity && same_controls
+}
+
 /// Restore the saved directory entry, remove a temporary entry, or keep the
 /// original where it is if its atomic rename has not happened (or was restored).
 pub fn restore_workspace_path(original: bool, saved: bool) -> (action: Option<bool>)
@@ -169,4 +200,23 @@ pub fn all_report_members(matches: &[bool]) -> (accepted: bool)
     matches.len() == 5 && matches[0] && matches[1] && matches[2] && matches[3] && matches[4]
 }
 
+}
+
+#[cfg(test)]
+#[test]
+fn only_interrupted_waits_retry_and_child_status_is_preserved() {
+    assert_eq!(launcher_wait(true, true, false, 0, 0), None);
+    assert_eq!(launcher_wait(true, false, true, 0, 0), Some(125));
+    for code in 0..=u8::MAX {
+        assert_eq!(
+            launcher_wait(false, false, true, code, 0),
+            Some(i32::from(code))
+        );
+    }
+    for signal in 1..=127 {
+        assert_eq!(
+            launcher_wait(false, false, false, 0, signal),
+            Some(128 + i32::from(signal))
+        );
+    }
 }

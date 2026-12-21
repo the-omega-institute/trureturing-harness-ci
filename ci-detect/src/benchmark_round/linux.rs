@@ -24,7 +24,7 @@ const MOUNT: &str = "/sys/fs/cgroup";
 const PAGING: [&str; 2] = ["pswpin", "pswpout"];
 const OPTIONAL: [&str; 5] = ["zswpin", "zswpout", "zswpwb", "swpin_zero", "swpout_zero"];
 const OOM: [&str; 3] = ["oom", "oom_kill", "oom_group_kill"];
-const CONTROLS: &[&str] = &[
+pub(super) const CONTROLS: &[&str] = &[
     "cgroup.type",
     "cgroup.controllers",
     "cpu.max",
@@ -57,7 +57,7 @@ type Counters = BTreeMap<String, u64>;
 type Controls = BTreeMap<String, String>;
 type Ancestors = BTreeMap<String, Controls>;
 
-fn counters(text: &str, keys: &[&str]) -> Result<Counters> {
+pub(super) fn counters(text: &str, keys: &[&str]) -> Result<Counters> {
     let mut values = Counters::new();
     for line in text.lines() {
         let mut columns = line.split_whitespace();
@@ -90,7 +90,7 @@ pub(super) fn swap_delta(before: &Counters, after: &Counters) -> Result<Counters
         .collect()
 }
 
-fn control(path: &Path) -> Result<Option<String>> {
+pub(super) fn control(path: &Path) -> Result<Option<String>> {
     match fs::read_to_string(path) {
         Ok(value) => Ok(Some(value.trim().into())),
         Err(error) if error.kind() == io::ErrorKind::NotFound => Ok(None),
@@ -222,7 +222,7 @@ impl Snapshot {
     }
 }
 
-fn own_cgroup() -> Result<PathBuf> {
+pub(super) fn own_cgroup() -> Result<PathBuf> {
     let groups = fs::read_to_string("/proc/self/cgroup")?;
     let path = groups
         .lines()
@@ -285,7 +285,7 @@ fn wait_event(fd: RawFd, events: i16, timeout: Duration) -> Result<bool> {
     }
 }
 
-fn empty(group: &Path, kill: bool) -> Result<()> {
+pub(super) fn empty(group: &Path, kill: bool) -> Result<()> {
     let mut events = File::open(group.join("cgroup.events"))?;
     let mut text = String::new();
     events.read_to_string(&mut text)?;

@@ -588,18 +588,6 @@
       ]
     },
     {
-      "path": "ci-detect/benchmark-round/cgroup_launch.c",
-      "owner": "ci-detect",
-      "surface": "product",
-      "cost": "unmeasured",
-      "edges": [
-        {
-          "kind": "test-execution",
-          "to": "test:ci-detect-tests"
-        }
-      ]
-    },
-    {
       "path": "ci-detect/benchmark-round/package.py",
       "owner": "ci-detect",
       "surface": "product",
@@ -612,7 +600,31 @@
       ]
     },
     {
+      "path": "ci-detect/benchmark-round/test_launcher.rs",
+      "owner": "ci-detect-tests",
+      "surface": "test",
+      "cost": "unmeasured",
+      "edges": [
+        {
+          "kind": "test-execution",
+          "to": "test:ci-detect-tests"
+        }
+      ]
+    },
+    {
       "path": "ci-detect/benchmark-round/test_request.py",
+      "owner": "ci-detect-tests",
+      "surface": "test",
+      "cost": "unmeasured",
+      "edges": [
+        {
+          "kind": "test-execution",
+          "to": "test:ci-detect-tests"
+        }
+      ]
+    },
+    {
+      "path": "ci-detect/benchmark-round/test_service.py",
       "owner": "ci-detect-tests",
       "surface": "test",
       "cost": "unmeasured",
@@ -744,6 +756,30 @@
       ]
     },
     {
+      "path": "ci-detect/src/benchmark_round/service.rs",
+      "owner": "ci-detect",
+      "surface": "product",
+      "cost": "unmeasured",
+      "edges": [
+        {
+          "kind": "test-execution",
+          "to": "test:ci-detect-tests"
+        }
+      ]
+    },
+    {
+      "path": "ci-detect/src/benchmark_round/smoke.rs",
+      "owner": "ci-detect",
+      "surface": "product",
+      "cost": "unmeasured",
+      "edges": [
+        {
+          "kind": "test-execution",
+          "to": "test:ci-detect-tests"
+        }
+      ]
+    },
+    {
       "path": "ci-detect/src/benchmark_round/trial.rs",
       "owner": "ci-detect",
       "surface": "product",
@@ -757,6 +793,18 @@
     },
     {
       "path": "ci-detect/src/benchmark_round/workspace.rs",
+      "owner": "ci-detect",
+      "surface": "product",
+      "cost": "unmeasured",
+      "edges": [
+        {
+          "kind": "test-execution",
+          "to": "test:ci-detect-tests"
+        }
+      ]
+    },
+    {
+      "path": "ci-detect/src/bin/cgroup-launch.rs",
       "owner": "ci-detect",
       "surface": "product",
       "cost": "unmeasured",
