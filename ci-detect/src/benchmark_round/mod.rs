@@ -33,6 +33,7 @@ const SOURCE: Option<&str> = option_env!("TRURETURING_BENCHMARK_SOURCE");
 const LAUNCHER_SHA: Option<&str> = option_env!("TRURETURING_BENCHMARK_LAUNCHER_SHA");
 const REPORT: &str = "scoped-lean-report.json";
 const LOCK: &str = "Meta/tools-release.json";
+const HISTORICAL_SHA: &str = "a2d75f29ea362eb61e56ac2d3fc2c39ba13e1953";
 const SCENARIOS: [&str; 4] = ["local", "remote", "partial", "cold"];
 const CONFIGS: [(&str, usize); 3] = [("lake", 1), ("direct", 1), ("direct", 2)];
 
@@ -54,7 +55,7 @@ fn identity() -> Result<Issuer> {
     let source_sha = SOURCE.ok_or("benchmark issuer was built without its source commit")?;
     require(hex(source_sha, 40), "invalid embedded issuer commit")?;
     require(
-        source_sha != "a2d75f29ea362eb61e56ac2d3fc2c39ba13e1953",
+        source_sha != HISTORICAL_SHA,
         "issuer must be the CI package",
     )?;
     Ok(Issuer {
@@ -220,7 +221,10 @@ pub(super) fn run() -> Result<()> {
         Some("identity") if args.next().is_none() => {
             println!("{}", serde_json::to_string(&identity()?)?);
         }
-        Some(operation @ ("historical-plan" | "historical-seed" | "historical-request")) => {
+        Some(
+            operation @ ("historical-plan" | "historical-seed" | "historical-request"
+            | "historical-round"),
+        ) => {
             // Both archived drivers import the checkout's libraries before
             // parsing arguments or touching the historical state.
             let mut archive = match historical::Archive::open() {
@@ -229,6 +233,13 @@ pub(super) fn run() -> Result<()> {
             };
             let result = if operation == "historical-request" {
                 historical::request(args, &mut archive)
+            } else if operation == "historical-round" {
+                let flags = Flags::parse(
+                    args,
+                    &["--area", "--scope", "--repeat", "--evidence", "--protocol"],
+                    false,
+                )?;
+                historical::round(&flags, &mut archive)
             } else {
                 let flags = Flags::parse(args, &["--area", "--scope"], false)?;
                 let scope = inputs::Scope::select(flags.text("--scope")?.parse()?)?;

@@ -1,10 +1,14 @@
 //! Replay the pinned historical checkout, including the paired comparison.
 mod archive;
+mod consumers;
+mod meter;
 mod request;
+mod round;
 mod seed;
 use super::{LOCK, Result, inputs::Scope, json, policy, require};
 pub(super) use archive::{Archive, LibraryExit};
 pub(super) use request::request;
+pub(super) use round::round;
 pub(super) use seed::seed;
 use serde_json::{Value, value::RawValue};
 use std::{
