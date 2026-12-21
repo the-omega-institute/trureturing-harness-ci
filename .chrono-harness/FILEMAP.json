@@ -3,6 +3,14 @@
   "status": "active",
   "files": [
     {
+      "path": "restore-inputs/README.md",
+      "owner": "host",
+      "surface": "documentation",
+      "cost": "unmeasured",
+      "edges": [],
+      "verification": {"role": "data", "roots": []}
+    },
+    {
       "path": "tools-help/LICENSE",
       "owner": "host",
       "surface": "documentation",
