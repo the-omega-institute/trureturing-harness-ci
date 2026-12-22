@@ -23,7 +23,7 @@ pub open spec fn occurs(path: Seq<u16>, pattern: Seq<u16>, ignore: bool, start: 
         folded(path[start + i], ignore) == folded(#[trigger] pattern[i], ignore)
 }
 
-fn matches_at(path: &[u16], pattern: &[u16], ignore: bool, start: usize) -> (hit: bool)
+pub(super) fn matches_at(path: &[u16], pattern: &[u16], ignore: bool, start: usize) -> (hit: bool)
     requires start + pattern.len() <= path.len(),
     ensures hit == occurs(path@, pattern@, ignore, start as int),
 {
