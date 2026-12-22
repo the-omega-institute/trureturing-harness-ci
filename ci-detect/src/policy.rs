@@ -24,6 +24,8 @@ pub mod lean_closure;
 pub mod mirror;
 #[path = "reg_policy.rs"]
 pub mod reg;
+#[path = "registration_policy.rs"]
+pub mod registration;
 #[path = "semantic_policy.rs"]
 pub mod semantic;
 #[path = "snapshot_policy.rs"]
