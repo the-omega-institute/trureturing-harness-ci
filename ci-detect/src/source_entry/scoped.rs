@@ -6,7 +6,7 @@ pub use reports::{Bundle, Evidence, Reports};
 use super::dependencies::{self, Sources};
 use super::{Output, Prepared, Result, git, manifest, read_changed_paths, render, snapshot, timed};
 use crate::policy::{add_check_option, check_options_complete, source_catalog};
-use std::{borrow::Cow, ffi::OsString, path::Path};
+use std::{borrow::Cow, collections::HashSet, ffi::OsString, path::Path};
 
 pub const USAGE: &str = "INFRASTRUCTURE_FAILURE USAGE: check-current [--scope-base SHA] | check-delta --protected-base SHA. Supply --changed-paths-from FILE [--scoped-reports-from FILE]";
 
@@ -124,6 +124,33 @@ impl Inputs {
     }
 }
 
+// Scope projection needs only changed frozen paths, including deletions.
+// All other paths remain in the inventory even when their bytes are absent.
+fn frozen_baseline(
+    changes: &[String],
+    project: impl FnOnce(&HashSet<&str>) -> Result<snapshot::Snapshot>,
+) -> Result<Option<snapshot::Snapshot>> {
+    let selected: HashSet<_> = changes
+        .iter()
+        .map(String::as_str)
+        .filter(|path| {
+            crate::policy::hearts_delta::under_frozen_root(&path.encode_utf16().collect::<Vec<_>>())
+        })
+        .collect();
+    if selected.is_empty() {
+        return Ok(None);
+    }
+    timed(
+        "frozen-scope-base",
+        || {
+            let snapshot = project(&selected)?;
+            snapshot.decode()?;
+            Ok(Some(snapshot))
+        },
+        |_| false,
+    )
+}
+
 struct Read<'a, F> {
     root: &'a Path,
     managed: &'a Path,
@@ -208,6 +235,34 @@ impl<F: FnOnce(&str) -> Result<Vec<String>>> Read<'_, F> {
                     self.archive.take().ok_or("manifest already consumed")?,
                 )?
             }
+            8 => {
+                data.unchanged_inspector = dependencies::installed(&data.current, root, managed)
+                    .unchanged(
+                        std::env::var_os("TRURETURING_NATIVE_INSPECTOR_HANDOFF").as_deref()
+                            == Some("1".as_ref()),
+                        data.prepared.as_ref(),
+                        &data.paths,
+                    )?;
+            }
+            9 => {
+                let baseline = data.baseline.as_ref().ok_or("missing protected snapshot")?;
+                timed("snapshot-load-base", || baseline.decode(), |_| false)?;
+            }
+            10 => {
+                let comparison = data
+                    .prepared
+                    .as_ref()
+                    .ok_or("missing protected comparison")?;
+                data.baseline = frozen_baseline(&data.paths, |paths| {
+                    snapshot::projected_baseline(
+                        root,
+                        managed,
+                        &comparison.revision,
+                        None,
+                        |name| paths.contains(name),
+                    )
+                })?;
+            }
             _ => return Err("invalid scoped input step".into()),
         }
         Ok(())
@@ -246,15 +301,6 @@ impl Options<'_> {
             failure: None,
         };
         if !steps.is_empty() && source_catalog::execute(&steps, &mut read) {
-            let data = &mut read.inputs;
-            data.unchanged_inspector = dependencies::installed(&data.current, root, managed)
-                .unchanged(
-                    std::env::var_os("TRURETURING_NATIVE_INSPECTOR_HANDOFF").as_deref()
-                        == Some("1".as_ref()),
-                    data.prepared.as_ref(),
-                    &data.paths,
-                )
-                .map_err(|e| data.failure(e))?;
             Ok(read.inputs)
         } else {
             Err(read.failure.unwrap_or_else(|| {
@@ -269,6 +315,96 @@ impl Options<'_> {
 mod tests {
     use super::*;
     use std::{fs, process::Command};
+
+    #[test]
+    fn frozen_scope_uses_only_exact_changed_keys_including_deletions() {
+        let mut paths = vec![
+            "Golden/Frozen/state".into(),
+            "Golden/Frozen/stateX/file".into(),
+            "Golden/Frozen/State/x".into(),
+            "Hearts.md".into(),
+            "D5/A.lean".into(),
+        ];
+        assert!(
+            frozen_baseline(&paths, |_| panic!("no lookup"))
+                .unwrap()
+                .is_none()
+        );
+        let deleted = "Golden/Frozen/state/D5/A.lean.json";
+        let other = "Golden/Frozen/state/other";
+        paths.extend([deleted.into(), other.into(), deleted.into()]);
+        assert!(
+            frozen_baseline(&paths, |keys| {
+                assert_eq!(*keys, HashSet::from([deleted, other]));
+                Ok(snapshot::Snapshot::default())
+            })
+            .unwrap()
+            .is_some()
+        );
+    }
+
+    #[test]
+    fn projection_rejects_a_bad_selected_body_and_recovers() {
+        let name = "Golden/Frozen/state/D5/Test.lean.json";
+        let paths = [name.to_owned()];
+        let read = |bytes: &[u8]| {
+            frozen_baseline(&paths, |_| {
+                let mut snapshot = snapshot::Snapshot::default();
+                snapshot.files.insert(
+                    name.into(),
+                    snapshot::Entry {
+                        mode: "100644",
+                        body: Some(bytes.into()),
+                        identity: None,
+                    },
+                );
+                Ok(snapshot)
+            })
+        };
+        assert_eq!(
+            read(&[255]).err().unwrap(),
+            format!("Repository file must be strict UTF-8: {name}.")
+        );
+        assert!(read(b"{}").unwrap().is_some());
+    }
+
+    #[test]
+    fn delta_decodes_the_existing_snapshot_after_the_inspector_step() {
+        let options = Options {
+            delta: true,
+            base: Some("a".into()),
+            manifest: Path::new("unused"),
+            reports: None,
+        };
+        let mut baseline = snapshot::Snapshot::default();
+        baseline.files.insert(
+            "D5/X.lean".into(),
+            snapshot::Entry {
+                mode: "100644",
+                body: Some([255u8].as_slice().into()),
+                identity: None,
+            },
+        );
+        let mut read = Read {
+            root: Path::new("unused"),
+            managed: Path::new("unused"),
+            options: &options,
+            archive: Some(|_: &str| -> Result<Vec<String>> { panic!("no archive read") }),
+            inputs: Inputs {
+                baseline: Some(baseline),
+                ..Inputs::default()
+            },
+            failure: None,
+        };
+        read.step(8).unwrap();
+        assert_eq!(
+            read.step(9).unwrap_err(),
+            "Repository file must be strict UTF-8: D5/X.lean."
+        );
+        read.inputs.baseline.as_mut().unwrap().files["D5/X.lean"].body =
+            Some(b"ok".as_slice().into());
+        read.step(9).unwrap();
+    }
 
     #[test]
     fn reports_reauthenticate_the_original_paths_only_when_artifacts_exist() {
@@ -339,11 +475,14 @@ mod tests {
             assert_eq!(opts.reports, Some(Path::new("reports")));
         }
         assert!(source_catalog::scoped_inputs(true, false).is_empty());
-        assert_eq!(source_catalog::scoped_inputs(false, false), [1, 5, 7]);
-        assert_eq!(source_catalog::scoped_inputs(false, true), [1, 5, 6, 7]);
+        assert_eq!(source_catalog::scoped_inputs(false, false), [1, 5, 7, 8]);
+        assert_eq!(
+            source_catalog::scoped_inputs(false, true),
+            [1, 5, 6, 7, 8, 10]
+        );
         assert_eq!(
             source_catalog::scoped_inputs(true, true),
-            [1, 2, 3, 4, 5, 7]
+            [1, 2, 3, 4, 5, 7, 8, 9]
         );
     }
 

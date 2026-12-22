@@ -29,14 +29,15 @@ pub fn command(count: usize, current: bool, protected: bool) -> (steps: Vec<u8>)
 }
 
 
-// Through ChangedPaths only. The protected plane uses raw snapshots.
-// A current scope base is resolved after decoding and never runs the plane.
+// The protected plane sees raw snapshots. ChangedPaths (7) precedes the
+// Inspector handoff (8), which precedes decoding the protected snapshot (9)
+// or selecting a frozen projection for a current scope base (10).
 pub fn scoped_inputs(delta: bool, base: bool) -> (steps: Vec<u8>)
     ensures
         delta && !base ==> steps@ == Seq::<u8>::empty(),
-        delta && base ==> steps@ == seq![1u8, 2u8, 3u8, 4u8, 5u8, 7u8],
-        !delta && base ==> steps@ == seq![1u8, 5u8, 6u8, 7u8],
-        !delta && !base ==> steps@ == seq![1u8, 5u8, 7u8],
+        delta && base ==> steps@ == seq![1u8, 2u8, 3u8, 4u8, 5u8, 7u8, 8u8, 9u8],
+        !delta && base ==> steps@ == seq![1u8, 5u8, 6u8, 7u8, 8u8, 10u8],
+        !delta && !base ==> steps@ == seq![1u8, 5u8, 7u8, 8u8],
 {
     let mut steps = Vec::new();
     if delta && !base { return steps; }
@@ -49,6 +50,9 @@ pub fn scoped_inputs(delta: bool, base: bool) -> (steps: Vec<u8>)
     steps.push(5);
     if !delta && base { steps.push(6); }
     steps.push(7);
+    steps.push(8);
+    if delta { steps.push(9); }
+    else if base { steps.push(10); }
     steps
 }
 

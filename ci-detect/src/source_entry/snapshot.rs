@@ -354,7 +354,10 @@ fn collect(
     read_body: fn(&str) -> bool,
 ) -> Result<Snapshot> {
     let (tracked, untracked) = git::index(root, paths)?;
-    if metadata(&root.join(git::PIN), false)?.is_some() {
+    let pin = root.join(git::PIN);
+    if pin.is_file() {
+        let bytes = fs::read(&pin).map_err(|e| super::read_error(&pin, e))?;
+        super::retired::verify_pin(root, &bytes)?;
         return Err("native tools release expansion unavailable".into());
     }
     let paths: Vec<_> = tracked
@@ -414,13 +417,24 @@ pub(super) fn baseline(
     revision: &str,
     retired: Option<&[String]>,
 ) -> Result<Snapshot> {
+    projected_baseline(root, managed, revision, retired, wants)
+}
+
+pub(super) fn projected_baseline(
+    root: &Path,
+    managed: &Path,
+    revision: &str,
+    retired: Option<&[String]>,
+    requested: impl Fn(&str) -> bool,
+) -> Result<Snapshot> {
     let rows = git::tree(root, revision)?;
-    let plan = projection(&rows, false)?;
+    let plan = projection(&rows, requested)?;
     let blobs = git::batch(root, &rows, &plan)?;
     let mut snapshot = Snapshot::default();
     snapshot.append(rows, plan, &blobs)?;
     snapshot.links(managed, None)?;
     if snapshot.files.contains_key(git::PIN) && retired.is_none() {
+        super::retired::verify_revision(root, &snapshot)?;
         return Err("native tools release expansion unavailable".into());
     }
     if let Some(paths) = retired {
@@ -489,14 +503,17 @@ impl Snapshot {
     }
 }
 
-pub(super) fn projection(rows: &[git::Row], full: bool) -> Result<git_projection::ProjectionPlan> {
+pub(super) fn projection(
+    rows: &[git::Row],
+    requested: impl Fn(&str) -> bool,
+) -> Result<git_projection::ProjectionPlan> {
     git_projection::project_rows(git_projection::Projection {
         rows: rows
             .iter()
             .map(|r| git_projection::Row {
                 path: r.path.clone(),
                 oid: r.oid.clone(),
-                requested: full || wants(&r.path),
+                requested: requested(&r.path),
                 link: r.mode == "120000",
             })
             .collect(),
@@ -509,6 +526,43 @@ pub(super) fn projection(rows: &[git::Row], full: bool) -> Result<git_projection
 mod tests {
     use super::*;
     use std::os::unix::fs::symlink;
+
+    #[test]
+    fn frozen_projection_keeps_the_inventory_and_reads_only_required_bodies() {
+        let frozen = "Golden/Frozen/state/changed";
+        let rows = [
+            ("D5/alias.lean", 1, "100644"),
+            (frozen, 1, "100644"),
+            ("Golden/Frozen/state/other", 2, "100644"),
+            ("Meta/FILEMAP.toml", 3, "100644"),
+            (git::PIN, 4, "100644"),
+            ("link", 5, "120000"),
+        ]
+        .into_iter()
+        .map(|(path, id, mode)| git::Row {
+            path: path.into(),
+            oid: format!("{id:040x}"),
+            mode: mode.into(),
+            kind: "blob".into(),
+            size: 1,
+        })
+        .collect::<Vec<_>>();
+        let plan = projection(&rows, |p| p == frozen).unwrap();
+        assert_eq!(plan.objects, [0, 3, 4, 5]);
+        let mut snapshot = Snapshot::default();
+        let mut bytes = vec![None; rows.len()];
+        for &i in &plan.retain {
+            bytes[i] = Some(b"a".as_slice().into());
+        }
+        snapshot.append(rows, plan, &bytes).unwrap();
+        assert_eq!(snapshot.inventory.len(), 6);
+        assert_eq!(snapshot.files[frozen].bytes(), b"a");
+        assert!(snapshot.files["Golden/Frozen/state/other"].body.is_none());
+        assert!(snapshot.files["D5/alias.lean"].body.is_none());
+        for name in ["Meta/FILEMAP.toml", git::PIN, "link"] {
+            assert_eq!(snapshot.files[name].bytes(), b"a");
+        }
+    }
 
     #[test]
     fn ordinal_paths_use_simple_uppercase_and_keep_expansions_distinct() {
