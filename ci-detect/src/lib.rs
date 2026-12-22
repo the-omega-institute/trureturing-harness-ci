@@ -22,6 +22,7 @@ mod rule_dispatch;
 mod source_catalog;
 mod stage;
 mod stage_json;
+mod topology_debt;
 pub mod topology_projects;
 pub mod tower;
 

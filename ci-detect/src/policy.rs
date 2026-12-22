@@ -24,6 +24,8 @@ pub mod stage;
 pub mod stage_json;
 #[path = "target_policy.rs"]
 pub mod target;
+#[path = "topology_policy.rs"]
+pub mod topology;
 
 verus! {
 
