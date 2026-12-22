@@ -5,6 +5,49 @@ use vstd::prelude::*;
 
 verus! {
 
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum ImportZone { Short, Frontier, Assumptions, Certificates, Stratum(u16), Other }
+
+// The root tests for the frontier component anywhere in the target path.
+// Ordinary sources compare just the second component after checking depth.
+pub fn import_allowed(root: bool, contains_frontier: bool, source: ImportZone, target: ImportZone)
+    -> (allowed: bool)
+    ensures
+        root ==> (allowed == !contains_frontier),
+        !root ==> (allowed == (
+            !(source is Short) && !(target is Short) && (
+                source is Frontier ||
+                (source is Certificates && (target is Stratum || target is Assumptions)) ||
+                (source is Stratum && (target is Assumptions ||
+                    (target is Stratum && target->Stratum_0 <= source->Stratum_0)))
+            ))),
+{
+    if root { return !contains_frontier; }
+    match (source, target) {
+        (ImportZone::Short, _) | (_, ImportZone::Short) => false,
+        (ImportZone::Frontier, _) => true,
+        (ImportZone::Certificates, ImportZone::Stratum(_)) |
+        (ImportZone::Certificates, ImportZone::Assumptions) |
+        (ImportZone::Stratum(_), ImportZone::Assumptions) => true,
+        (ImportZone::Stratum(from), ImportZone::Stratum(to)) => to <= from,
+        _ => false,
+    }
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum ImportFinding { Missing, Forbidden, None }
+
+pub fn import_finding(present: bool, allowed: bool) -> (finding: ImportFinding)
+    ensures
+        (finding is Missing) == !present,
+        (finding is Forbidden) == (present && !allowed),
+        (finding is None) == (present && allowed),
+{
+    if !present { ImportFinding::Missing }
+    else if !allowed { ImportFinding::Forbidden }
+    else { ImportFinding::None }
+}
+
 pub fn missing_owner(scoped: bool, nonempty: bool, registered: bool, present: bool)
     -> (missing: bool)
     ensures missing == (scoped && nonempty && registered && !present),
