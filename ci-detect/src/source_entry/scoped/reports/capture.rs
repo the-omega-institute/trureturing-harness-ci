@@ -9,13 +9,8 @@ use std::{
 use tempfile::{Builder, TempDir};
 
 const PROVENANCE: &str = ".provenance.json";
-pub(super) const SUFFIXES: [&str; 5] = [
-    "",
-    ".sha256",
-    ".input.attestation",
-    PROVENANCE,
-    ".materials.zip",
-];
+pub(super) const MATERIALS: &str = ".materials.zip";
+pub(super) const SUFFIXES: [&str; 5] = ["", ".sha256", ".input.attestation", PROVENANCE, MATERIALS];
 
 /// Keep the same files alive through provenance, loading and verification.
 /// Use `finish` with the consumer result to propagate disposal failures.
