@@ -1,6 +1,6 @@
 //! CanReadHistoricalClosure. Only a reachable tool with an unread body
 //! disqualifies the historical projection. Normal rule errors stay deferred.
-mod imports;
+pub(super) mod imports;
 use super::snapshot::Snapshot;
 use crate::{git_release, policy};
 use indexmap::IndexSet;

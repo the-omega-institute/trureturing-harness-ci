@@ -1,7 +1,10 @@
 //! Native current/delta input stage. The installed commands still run
 //! the complete managed admission pipeline after validating their arguments.
+mod consumers;
 mod reports;
 mod seeds;
+mod utility;
+pub use consumers::LeanPlan;
 pub use reports::{Bundle, Evidence, Reports};
 pub use seeds::Seeds;
 
@@ -212,7 +215,7 @@ impl<F: FnOnce(&str) -> Result<Vec<String>>> Read<'_, F> {
                 timed(
                     "admission-plane",
                     || {
-                        Ok(manifest::plane(
+                        Ok::<_, String>(manifest::plane(
                             &data.current,
                             baseline,
                             &prepared.changes,

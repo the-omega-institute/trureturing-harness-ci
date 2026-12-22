@@ -161,6 +161,29 @@ fn parse(value: &str) -> Option<Address<'_>> {
     })
 }
 
+pub(crate) fn utility_declaration_path(value: &str) -> Option<String> {
+    use unicode_general_category::{GeneralCategory as C, get_general_category};
+
+    // ParseIssuedTarget checks Char.IsLetter on UTF-16 units before the native parser.
+    if !value.chars().all(|ch| {
+        ch.is_ascii()
+            || (ch.len_utf16() == 1
+                && matches!(
+                    get_general_category(ch),
+                    C::UppercaseLetter
+                        | C::LowercaseLetter
+                        | C::TitlecaseLetter
+                        | C::ModifierLetter
+                        | C::OtherLetter
+                ))
+    }) {
+        return None;
+    }
+    let address = parse(value)?;
+    (address.plane == "F" && address.selector.is_some() && address.print() == value)
+        .then_some(address.path)
+}
+
 #[derive(Serialize, Debug)]
 #[serde(rename_all = "PascalCase")]
 struct Description<'a> {
