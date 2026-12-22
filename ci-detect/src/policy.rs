@@ -573,6 +573,46 @@ pub fn scoped_roots_allowed(first: &[usize], requested: usize) -> (allowed: bool
     true
 }
 
+// The accumulated table and each individual report are unique by RepoPath.
+// A new row gets -1. A shared dependency refers to its first retained row.
+pub fn scoped_module_rows(first: &[usize], previous: usize) -> (out: Option<Vec<i32>>)
+    requires previous <= first.len() <= i32::MAX,
+    ensures match out {
+        Some(rows) => rows.len() == first.len() - previous
+            && (forall|j: int| 0 <= j < previous ==> #[trigger] first@[j] == j)
+            && (forall|j: int| 0 <= j < rows.len() ==>
+                ((#[trigger] rows@[j] == -1 && first@[previous + j] == previous + j)
+                || (0 <= rows@[j] < previous && rows@[j] == first@[previous + j]))),
+        None => exists|i: int| 0 <= i < first.len() && #[trigger] first@[i] != i
+            && (i < previous || first@[i] >= previous),
+    },
+{
+    let mut rows: Vec<i32> = Vec::new();
+    let mut i = 0usize;
+    while i < first.len()
+        invariant
+            previous <= first.len() <= i32::MAX, i <= first.len(),
+            rows.len() == (if i < previous { 0int } else { i - previous }),
+            forall|j: int| 0 <= j < previous && j < i ==> #[trigger] first@[j] == j,
+            forall|j: int| 0 <= j < rows.len() ==>
+                ((#[trigger] rows@[j] == -1 && first@[previous + j] == previous + j)
+                || (0 <= rows@[j] < previous && rows@[j] == first@[previous + j])),
+        decreases first.len() - i,
+    {
+        if i < previous {
+            if first[i] != i { return None; }
+        } else if first[i] == i {
+            rows.push(-1);
+        } else if first[i] < previous {
+            rows.push(first[i] as i32);
+        } else {
+            return None;
+        }
+        i += 1;
+    }
+    Some(rows)
+}
+
 // The adapter sorts and deduplicates the requested and observed root names.
 pub fn report_roots_equal(requested: &[Vec<u8>], seen: &[Vec<u8>]) -> (equal: bool)
     ensures equal == (requested.len() == seen.len() &&
