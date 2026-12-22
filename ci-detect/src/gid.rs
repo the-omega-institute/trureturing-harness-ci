@@ -2,6 +2,8 @@ use crate::coordinates::{Issue, PathRule};
 use crate::policy;
 use serde::Serialize;
 
+#[path = "canonical_headers.rs"]
+mod canonical_headers;
 #[path = "mirror_checks.rs"]
 mod mirror_checks;
 #[path = "reg_path.rs"]

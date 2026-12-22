@@ -8,6 +8,10 @@ use vstd::prelude::*;
 pub mod blueprint;
 #[path = "bootstrap_policy.rs"]
 pub mod bootstrap;
+#[path = "canonical_headers_policy.rs"]
+pub mod canonical_headers;
+#[path = "constructor_budget_policy.rs"]
+pub mod constructor_budget;
 #[path = "dispatch_policy.rs"]
 pub mod dispatch;
 #[path = "duplicate_policy.rs"]
@@ -18,6 +22,8 @@ pub mod finding;
 pub mod generality;
 #[path = "lean_closure_policy.rs"]
 pub mod lean_closure;
+#[path = "ledger_policy.rs"]
+pub mod ledger;
 #[path = "mirror_policy.rs"]
 pub mod mirror;
 #[path = "reg_policy.rs"]
