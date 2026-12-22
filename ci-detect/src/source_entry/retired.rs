@@ -138,18 +138,27 @@ pub(super) fn archive_digest(
 // for an archive requiring actual expansion.
 pub(super) fn compare_archive(root: &Path, managed: &Path, revision: &str) -> Result<()> {
     let previous = git::release_entries(git::ReleaseRead::Archive, root, managed, revision)?;
-    const UNAVAILABLE: &str = "native tools release comparison unavailable";
-    match source(&previous) {
-        0 => return Err(UNAVAILABLE.into()),
+    verify_revision(root, &previous)?;
+    Err("native tools release comparison unavailable".into())
+}
+
+// A frozen projection does not inherit the earlier selector's members.
+// Read the pin in the projected tree and authenticate before decoding it.
+pub(super) fn verify_revision(root: &Path, previous: &Snapshot) -> Result<()> {
+    match source(previous) {
+        0 => return Ok(()),
         1 => (),
         _ => return Err("revision contains both tracked tools and a tools release pin".into()),
     }
-    let digest = digest(previous.files[PIN].bytes())?;
+    verify_pin(root, previous.files[PIN].bytes())
+}
+
+pub(super) fn verify_pin(root: &Path, pin: &[u8]) -> Result<()> {
+    let digest = digest(pin)?;
     let archive = root
         .join("build/tools-releases")
         .join(format!("{digest}.tar.gz"));
-    authenticate(&archive, &digest)?;
-    Err(UNAVAILABLE.into())
+    authenticate(&archive, &digest)
 }
 
 fn authenticate(archive: &Path, digest: &str) -> Result<()> {

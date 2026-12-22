@@ -609,7 +609,7 @@ impl ReleaseRead {
         snapshot: &mut Snapshot,
     ) -> Result<()> {
         validate_rows(&rows)?;
-        let plan = snapshot::projection(&rows, true)?;
+        let plan = snapshot::projection(&rows, |_| true)?;
         let mut blobs = vec![None; rows.len()];
         let mut missing = Vec::new();
         let mut limit = 0;
@@ -789,7 +789,7 @@ mod tests {
     #[test]
     fn selected_reads_share_bodies_and_keep_first_representatives_in_git_order() {
         let rows = records(&b"100644 blob z 1\ttools/z\x00100755 blob a 1\ttools/a\x00100644 blob z 1\tMeta/tools-release.json\0"[..], true).unwrap();
-        let plan = snapshot::projection(&rows, true).unwrap();
+        let plan = snapshot::projection(&rows, |_| true).unwrap();
         assert_eq!(plan.request, "z\na\n");
         let mut blobs = vec![None; rows.len()];
         selected_frames(
