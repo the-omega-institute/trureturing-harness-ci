@@ -182,7 +182,7 @@ fn exempt(path: &str) -> bool {
     )
 }
 
-fn decision(path: &str, operation: u32) -> u32 {
+pub(super) fn decision(path: &str, operation: u32) -> u32 {
     let family = path.split('/').next().unwrap_or_default();
     match operation {
         0 => u32::from(exempt(path)),

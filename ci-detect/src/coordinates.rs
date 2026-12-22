@@ -63,19 +63,23 @@ fn repository_entry(path: &str, count: usize, flags: u32) -> u32 {
     )
 }
 
+fn scope(zone: &str, depth: usize, controlled: bool) -> EvidenceScope {
+    policy::evidence_scope(
+        depth,
+        zone == "experiments",
+        zone == "kernels",
+        matches!(zone, "X_Assumptions" | "X_Certificates" | "X_Frontier"),
+        controlled,
+    )
+}
+
 fn evaluate(operation: u32, value: &str, count: usize, flags: u32) -> u32 {
     match operation {
         0 => repository_entry(value, count, flags),
         1 | 2 if count == 0 && flags == 0 => {
             u32::from(policy::coordinate_segment(value.as_bytes(), operation == 2))
         }
-        3 if flags <= 1 => match policy::evidence_scope(
-            count,
-            value == "experiments",
-            value == "kernels",
-            matches!(value, "X_Assumptions" | "X_Certificates" | "X_Frontier"),
-            flags == 1,
-        ) {
+        3 if flags <= 1 => match scope(value, count, flags == 1) {
             EvidenceScope::Invalid => 0,
             EvidenceScope::Experiments => 1,
             EvidenceScope::Kernels => 2,
@@ -83,6 +87,173 @@ fn evaluate(operation: u32, value: &str, count: usize, flags: u32) -> u32 {
             EvidenceScope::Formal => 4,
         },
         _ => INVALID,
+    }
+}
+
+// The managed owner supplies facts from the original policy on demand. No
+// snapshot, callback, text or manifest handle survives a path-rule invocation.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+#[repr(i32)]
+pub(crate) enum Event {
+    Shape = 0,
+    Scope = 1,
+    Match,
+    Letters,
+    Domain,
+    Artifact,
+    PathSelector,
+    Policy = 15,
+}
+
+pub(crate) type Exchange =
+    extern "C" fn(Event, i32, *const u8, i32, *const u8, i32, *mut i32, *mut i32) -> i32;
+
+pub(crate) struct PathRule {
+    pub(crate) index: i32,
+    pub(crate) exchange: Exchange,
+    pub(crate) severity: i32,
+    pub(crate) effect: i32,
+}
+
+pub(crate) type Issue = policy::PathIssue<String>;
+
+impl PathRule {
+    fn query(&self, event: Event, x: &str, y: &str) -> Result<(u32, i32, i32), ()> {
+        self.call(event, x, y, 0, 0)
+    }
+
+    fn call(
+        &self,
+        event: Event,
+        x: &str,
+        y: &str,
+        mut first: i32,
+        mut second: i32,
+    ) -> Result<(u32, i32, i32), ()> {
+        let code = (self.exchange)(
+            event,
+            self.index,
+            x.as_ptr(),
+            i32::try_from(x.len()).map_err(|_| ())?,
+            y.as_ptr(),
+            i32::try_from(y.len()).map_err(|_| ())?,
+            &mut first,
+            &mut second,
+        );
+        // A negative response means the caller captured an exception. Do
+        // not ask for another fact or issue a diagnostic after that point.
+        Ok((u32::try_from(code).map_err(|_| ())?, first, second))
+    }
+
+    pub(crate) fn selected(&self) -> Result<bool, ()> {
+        Ok(self.query(Event::Scope, "", "")?.0 == 1)
+    }
+
+    pub(crate) fn emit(&self, issue: Issue) -> Result<(), ()> {
+        let (rule, severity, effect) = policy::path_metadata(&issue, self.severity, self.effect);
+        let (event, title) = match rule {
+            0 => (Event::Shape, "Repository entry shape"),
+            15 => (Event::Policy, ""), // The caller retains the original UTF-16 title and ID.
+            _ => return Err(()),
+        };
+        let message = match &issue {
+            Issue::Shape(message) => message.as_str(),
+            Issue::Outside => {
+                "path is outside the FILEMAP Evidence policy or controlled domain vocabulary"
+            }
+            Issue::Composition => "Blueprint composition root allows at most one direct .csproj",
+        };
+        self.call(event, message, title, severity, effect)?;
+        Ok(())
+    }
+
+    pub(crate) fn letters(&self, text: &str) -> Result<bool, ()> {
+        Ok(text.is_ascii() || self.query(Event::Letters, text, "")?.0 == 1)
+    }
+
+    // The CLR owns Enum.TryParse and DomainId. An absent registration must
+    // stay distinct from a registered S0, even when both ordinals are zero.
+    pub(crate) fn domain(&self, parts: &[&str]) -> Result<(bool, bool), ()> {
+        let [zone, bucket, ..] = parts else {
+            return Err(());
+        };
+        let (flags, parsed, registered) = self.query(Event::Domain, zone, bucket)?;
+        let stratum = flags & 1 != 0;
+        Ok((
+            stratum,
+            policy::target::controlled(parts.len(), stratum, flags & 2 != 0, parsed, registered),
+        ))
+    }
+
+    pub(crate) fn library(&self, parts: &[&str]) -> Result<bool, ()> {
+        let found = parts.len() == 2 && self.query(Event::Domain, "", parts[0])?.0 & 2 != 0;
+        Ok(policy::target::library(parts.len(), found))
+    }
+
+    pub(crate) fn evidence(&self, parts: &[&str], tag: &str, field: &str) -> Result<bool, ()> {
+        let flags = self.query(Event::Artifact, tag, field)?.0;
+        let (kind, selector) = (flags & 1 != 0, flags & 2 != 0);
+        if policy::target::evidence(kind, selector, false, false) == 0 {
+            return Ok(false);
+        }
+        let controlled = parts.len() >= 3 && self.domain(parts)?.1;
+        let selected = match scope(parts[0], parts.len(), controlled) {
+            EvidenceScope::Experiments => "experiments",
+            EvidenceScope::Kernels => "kernels",
+            EvidenceScope::Special => "special",
+            EvidenceScope::Formal => "formal",
+            EvidenceScope::Invalid => return Ok(false),
+        };
+        let hit = self.query(Event::PathSelector, tag, selected)?.0 == 1;
+        Ok(policy::target::evidence(kind, selector, true, hit) == 2)
+    }
+
+    pub(crate) fn validate(&self, units: &[u16]) -> Result<Option<Issue>, ()> {
+        // Match the original pinned name first, including ill-formed units.
+        let (flags, count, _) = self.query(Event::Match, "", "")?;
+        let path = String::from_utf16(units).map_err(|_| ())?;
+        self.entry(&path, count, flags)
+    }
+
+    pub(crate) fn owner(&self, path: &str) -> Result<bool, ()> {
+        let (flags, count, _) = self.query(Event::Match, path, "")?;
+        Ok(self.entry(path, count, flags)?.is_none())
+    }
+
+    fn entry(&self, path: &str, count: i32, flags: u32) -> Result<Option<Issue>, ()> {
+        use policy::PathRoute;
+        let entry = repository_entry(path, usize::try_from(count).map_err(|_| ())?, flags);
+        let reg = path.starts_with("Reg/");
+        let semantic = entry == 1 && !reg;
+        let exempt = semantic && crate::gid::exempt(path);
+        let blueprint = if semantic && !exempt {
+            crate::gid::blueprint_file(path)
+        } else {
+            0
+        };
+        let message = match policy::path_route(entry, reg, exempt, blueprint) {
+            PathRoute::Accept => return Ok(None),
+            PathRoute::Declaration => {
+                if self.declaration(path)? {
+                    return Ok(None);
+                }
+                "noncanonical Reg declaration artifact".to_owned()
+            }
+            PathRoute::Describe => return self.coordinate(path),
+            PathRoute::EntryFailure => match entry {
+                2 => concat!(
+                    "experimental programs, data and reports belong in the separate ",
+                    "trureturing-experiments repository; only the reports entrypoint, ",
+                    "licenses and notices may remain here"
+                )
+                .to_owned(),
+                3 => format!("path must match exactly one FILEMAP entry; matches={count}"),
+                4 => "root files and agent charters require an exact FILEMAP entry".to_owned(),
+                5 => "strict sources must be Lean-verified mathematical source files".to_owned(),
+                _ => return Err(()),
+            },
+        };
+        Ok(Some(Issue::Shape(message)))
     }
 }
 

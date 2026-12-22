@@ -1,7 +1,7 @@
 use super::{camel, describe, parse};
 use crate::policy::reg;
 
-fn classify(path: &str) -> u32 {
+pub(super) fn classify(path: &str) -> u32 {
     let stem = path.strip_suffix(".lean");
     let auxiliary = stem.and_then(|value| {
         value

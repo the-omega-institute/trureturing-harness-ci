@@ -1,3 +1,4 @@
+use crate::coordinates::{Issue, PathRule};
 use crate::policy;
 use serde::Serialize;
 
@@ -223,6 +224,116 @@ fn describe(path: &str) -> Option<Description<'_>> {
         reason: gid.is_none().then_some(reason),
         gid,
     })
+}
+
+pub(crate) fn exempt(path: &str) -> bool {
+    semantic_path::decision(path, 0) == 1
+}
+
+impl Address<'_> {
+    fn print(&self) -> String {
+        let coordinates = self.coordinates.join("/");
+        match self.plane {
+            "F" => match self.selector {
+                Some(name) => format!("D5/{coordinates}.{name}"),
+                None => format!("D5/{coordinates}"),
+            },
+            "E" => format!(
+                "D5/E/{coordinates}.{}--{}",
+                self.selector.unwrap_or_default(),
+                self.tag.unwrap_or_default()
+            ),
+            "P" if self.tag == Some("frozen") => format!("D5/P/{coordinates}--frozen"),
+            plane => format!("D5/{plane}/{coordinates}"),
+        }
+    }
+
+    fn allowed(&self, rule: &PathRule) -> Result<bool, ()> {
+        match self.plane {
+            "F" | "B" => {
+                let (stratum, controlled) = rule.domain(&self.coordinates)?;
+                Ok(policy::target::formal(true, stratum, controlled))
+            }
+            "L" => rule.library(&self.coordinates),
+            "E" => rule.evidence(
+                &self.coordinates,
+                self.tag.ok_or(())?,
+                self.selector.ok_or(())?,
+            ),
+            "C" | "P" => Ok(true),
+            _ => Err(()),
+        }
+    }
+}
+
+impl PathRule {
+    pub(crate) fn declaration(&self, path: &str) -> Result<bool, ()> {
+        let kind = reg_path::classify(path);
+        let (mut owner, mut domain) = (0, 0);
+        loop {
+            match policy::reg::step(kind, owner, domain) {
+                0 => return Ok(false),
+                1 => return Ok(true),
+                // The owner is a fresh FILEMAP lookup, not a snapshot membership test.
+                2 => owner = 1 + u32::from(self.owner(path.strip_prefix("Reg/").ok_or(())?)?),
+                3 => {
+                    let suffix = path.strip_prefix("Reg/D5/").ok_or(())?;
+                    let parts: Vec<_> = suffix.split('/').collect();
+                    domain = 1 + u32::from(self.domain(&parts)?.1);
+                }
+                _ => return Err(()),
+            }
+        }
+    }
+
+    pub(crate) fn coordinate(&self, path: &str) -> Result<Option<Issue>, ()> {
+        use policy::AddressCheck;
+        let description = describe(path);
+        let reason = description.as_ref().and_then(|d| d.reason);
+        let gid = description.as_ref().and_then(|d| d.gid.as_deref());
+        let address = match gid {
+            Some(text) if self.letters(text)? => parse(text),
+            _ => None,
+        };
+        let check = policy::address_check(
+            description.is_some(),
+            reason.is_some(),
+            address.is_some(),
+            address
+                .as_ref()
+                .is_some_and(|a| Some(a.print().as_str()) == gid),
+            address.as_ref().is_some_and(|a| a.path == path),
+        );
+        let message = match check {
+            AddressCheck::Target => {
+                return Ok((!address.ok_or(())?.allowed(self)?).then_some(Issue::Outside));
+            }
+            AddressCheck::Unknown => match semantic_path::decision(path, 2) {
+                4 => "unknown GitHub control artifact",
+                5 => "unknown Meta artifact",
+                6 => "unknown tools artifact",
+                7 => "unknown top-level artifact",
+                _ => return Err(()),
+            }
+            .to_owned(),
+            AddressCheck::Explicit | AddressCheck::Inferred => {
+                let label = description.ok_or(())?.label;
+                let detail = match check {
+                    AddressCheck::Explicit => reason.ok_or(())?,
+                    _ => match semantic_path::decision(path, 1) {
+                        1 => "formal module must be CamelCase",
+                        2 => {
+                            "formal address must be Sn/Domain[/SubDomain...]/Module or X_Zone/Module"
+                        }
+                        3 => "path is not a canonical semantic artifact",
+                        _ => return Err(()),
+                    },
+                };
+                format!("noncanonical {label} artifact: {detail}")
+            }
+        };
+        Ok(Some(Issue::Shape(message)))
+    }
 }
 
 fn blueprint_round_trip(stem: &str) -> bool {
