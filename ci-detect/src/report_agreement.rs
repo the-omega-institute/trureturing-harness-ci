@@ -2,6 +2,71 @@ use crate::policy;
 use serde::Deserialize;
 use std::collections::{BTreeMap, BTreeSet};
 
+// The outer call visits the manifest. Capture re-enters this driver in
+// bundle mode inside the owner's using scopes. No row, pointer or callback
+// is retained between calls, including when verification or disposal fails.
+fn drive(
+    bundle: bool,
+    artifacts: usize,
+    targets: usize,
+    changes: bool,
+    mut perform: impl FnMut(policy::ScopedStep, i32) -> i32,
+) -> Result<(), ()> {
+    use policy::ScopedStep::*;
+    let mut step = policy::scoped_start(bundle, artifacts, targets, changes);
+    let mut index = 0;
+    let mut limit = artifacts;
+    let mut first = -1;
+    loop {
+        let argument = match step {
+            Done => return Ok(()),
+            Failed => return Err(()),
+            Repeat => first,
+            _ => i32::try_from(index).map_err(|_| ())?,
+        };
+        let reply = perform(step, argument);
+        match step {
+            Origins if reply >= 0 => limit = reply as usize,
+            Digest => first = reply,
+            _ => {}
+        }
+        (step, index) = policy::scoped_advance(step, index, limit, reply);
+    }
+}
+
+/// The callback handles managed resources synchronously and returns -2 for
+/// a captured exception. Only the outer pass can invoke report-agreement.
+#[unsafe(no_mangle)]
+pub extern "C" fn trureturing_scoped_reader_v1(
+    bundle: i32,
+    artifacts: i32,
+    targets: i32,
+    changes: i32,
+    perform: Option<extern "C" fn(i32, i32) -> i32>,
+) -> i32 {
+    let Some(perform) = perform else { return -1 };
+    if !matches!(bundle, 0 | 1)
+        || !matches!(changes, 0 | 1)
+        || artifacts < 0
+        || targets < 0
+        || (bundle == 1 && (artifacts != 0 || targets != 0 || changes != 0))
+    {
+        return -1;
+    }
+    match std::panic::catch_unwind(|| {
+        drive(
+            bundle == 1,
+            artifacts as usize,
+            targets as usize,
+            changes == 1,
+            |step, index| perform(step as i32, index),
+        )
+    }) {
+        Ok(Ok(())) => 0,
+        _ => -1,
+    }
+}
+
 /// A prefix of -1 checks the normalized artifact list. Otherwise the prefix
 /// contains the requested targets, followed by the roots from one bundle.
 ///
@@ -319,6 +384,81 @@ impl Request {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    // Replay a successful trace and each prefix ending in a callback error.
+    fn check_reader(
+        bundle: bool,
+        artifacts: usize,
+        targets: usize,
+        changes: bool,
+        trace: &[(policy::ScopedStep, i32, i32)],
+    ) {
+        for stop in 0..=trace.len() {
+            let mut calls = 0;
+            let result = drive(bundle, artifacts, targets, changes, |step, index| {
+                let (expected, argument, reply) = trace[calls];
+                assert_eq!((step as i32, index), (expected as i32, argument));
+                calls += 1;
+                if calls == stop + 1 { -2 } else { reply }
+            });
+            assert_eq!(result.is_ok(), stop == trace.len());
+            assert_eq!(calls, (stop + 1).min(trace.len()));
+        }
+    }
+
+    #[test]
+    fn scoped_reader_projects_once_and_checks_agreement_only_after_all_captures() {
+        use policy::ScopedStep::*;
+        let trace = [
+            (Project, 0, 0),
+            (Workspace, 0, 0),
+            (Capture, 0, 0),
+            (Workspace, 1, 0),
+            (Capture, 1, 0),
+            (Workspace, 2, 0),
+            (Capture, 2, 0),
+            (Agreement, 0, 0),
+        ];
+        check_reader(false, 3, 2, true, &trace);
+        check_reader(false, 3, 0, false, &trace[1..]);
+        check_reader(false, 0, 2, true, &trace[7..]);
+        check_reader(false, 0, 0, true, &[]);
+    }
+
+    #[test]
+    fn scoped_reader_verifies_before_observing_and_repeats_first_row_indices() {
+        use policy::ScopedStep::*;
+        let mut trace = [
+            (Roots, 0, 0),
+            (Load, 0, 0),
+            (Verify, 0, 0),
+            (Observe, 0, 0),
+            (Origins, 0, 3),
+            (Digest, 0, -1),
+            (Retain, 0, 0),
+            (Digest, 1, 5),
+            (Repeat, 5, 0),
+            (Digest, 2, 0),
+            (Repeat, 0, 0),
+        ];
+        check_reader(true, 0, 0, false, &trace);
+        trace[4].2 = 0;
+        check_reader(true, 0, 0, false, &trace[..5]);
+    }
+
+    #[test]
+    fn scoped_reader_rejects_invalid_call_and_unexpected_callback_status() {
+        extern "C" fn ok(_: i32, _: i32) -> i32 {
+            0
+        }
+        assert_eq!(trureturing_scoped_reader_v1(0, 0, 0, 0, None), -1);
+        assert_eq!(trureturing_scoped_reader_v1(0, -1, 0, 0, Some(ok)), -1);
+        assert_eq!(trureturing_scoped_reader_v1(1, 1, 0, 0, Some(ok)), -1);
+        assert_eq!(trureturing_scoped_reader_v1(1, 0, 0, 0, Some(ok)), 0);
+        for reply in [-1, 1] {
+            assert!(drive(false, 1, 1, false, |_, _| reply).is_err());
+        }
+    }
 
     #[test]
     fn shared_roots_and_modules_must_agree() {

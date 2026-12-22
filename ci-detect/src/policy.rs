@@ -659,6 +659,82 @@ pub fn scoped_module_rows(first: &[usize], previous: usize) -> (out: Option<Vec<
     Some(rows)
 }
 
+// The outer cursor counts artifacts. A capture callback owns a nested
+// cursor over that bundle, so returning from Capture also closes the bundle.
+#[derive(Clone, Copy)]
+pub enum ScopedStep {
+    Project, Workspace, Capture, Agreement,
+    Roots, Load, Verify, Observe, Origins, Digest, Retain, Repeat,
+    Done, Failed,
+}
+
+pub fn scoped_start(bundle: bool, artifacts: usize, targets: usize, changes: bool)
+    -> (step: ScopedStep)
+    ensures
+        (step is Roots) == bundle,
+        (step is Project) == (!bundle && artifacts > 0 && changes),
+        (step is Workspace) == (!bundle && artifacts > 0 && !changes),
+        (step is Agreement) == (!bundle && artifacts == 0 && targets > 0),
+        (step is Done) == (!bundle && artifacts == 0 && targets == 0),
+{
+    if bundle { ScopedStep::Roots }
+    else if artifacts == 0 {
+        if targets == 0 { ScopedStep::Done } else { ScopedStep::Agreement }
+    }
+    else if changes { ScopedStep::Project }
+    else { ScopedStep::Workspace }
+}
+
+// Origins returns the authenticated row count. Digest returns the index
+// computed by scoped_module_rows (-1 for a new row). Errors return -2.
+pub fn scoped_advance(step: ScopedStep, index: usize, limit: usize, reply: i32)
+    -> (next: (ScopedStep, usize))
+    requires index < usize::MAX,
+    ensures
+        next.1 < usize::MAX,
+        reply < -1 ==> next.0 is Failed,
+        reply == -1 && !(step is Digest) ==> next.0 is Failed,
+        reply > 0 && !(step is Origins || step is Digest) ==> next.0 is Failed,
+        (next.0 is Agreement) == (step is Capture && reply == 0 && index + 1 >= limit),
+        (next.0 is Done) == (reply == 0 && (step is Agreement || step is Origins ||
+            ((step is Retain || step is Repeat) && index + 1 >= limit))),
+        reply == 0 && step is Project ==> next.0 is Workspace && next.1 == 0,
+        reply == 0 && step is Workspace ==> next.0 is Capture && next.1 == index,
+        reply == 0 && step is Capture ==> (
+            if index + 1 < limit { next.0 is Workspace && next.1 == index + 1 }
+            else { next.0 is Agreement && next.1 == 0 }),
+        reply == 0 && step is Roots ==> next.0 is Load,
+        reply == 0 && step is Load ==> next.0 is Verify,
+        reply == 0 && step is Verify ==> next.0 is Observe,
+        reply == 0 && step is Observe ==> next.0 is Origins,
+        reply > 0 && step is Origins ==> next.0 is Digest && next.1 == 0,
+        reply == -1 && step is Digest ==> next.0 is Retain && next.1 == index,
+        reply >= 0 && step is Digest ==> next.0 is Repeat && next.1 == index,
+        reply == 0 && (step is Retain || step is Repeat) ==> (
+            if index + 1 < limit { next.0 is Digest && next.1 == index + 1 }
+            else { next.0 is Done }),
+{
+    use self::ScopedStep::*;
+    if reply < -1 || (reply == -1 && !matches!(step, Digest))
+        || (reply > 0 && !matches!(step, Origins | Digest)) {
+        return (Failed, 0);
+    }
+    match step {
+        Project => (Workspace, 0),
+        Workspace => (Capture, index),
+        Capture => if index + 1 < limit { (Workspace, index + 1) } else { (Agreement, 0) },
+        Agreement => (Done, 0),
+        Roots => (Load, 0),
+        Load => (Verify, 0),
+        Verify => (Observe, 0),
+        Observe => (Origins, 0),
+        Origins => if reply == 0 { (Done, 0) } else { (Digest, 0) },
+        Digest => if reply == -1 { (Retain, index) } else { (Repeat, index) },
+        Retain | Repeat => if index + 1 < limit { (Digest, index + 1) } else { (Done, 0) },
+        Done | Failed => (Failed, 0),
+    }
+}
+
 // The adapter sorts and deduplicates the requested and observed root names.
 pub fn report_roots_equal(requested: &[Vec<u8>], seen: &[Vec<u8>]) -> (equal: bool)
     ensures equal == (requested.len() == seen.len() &&
