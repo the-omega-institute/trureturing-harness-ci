@@ -2,6 +2,8 @@ use crate::finding_order::valid_span;
 use crate::policy::bootstrap::matches;
 use crate::policy::ledger::{self, Format, Route};
 
+mod slots;
+
 fn classify(path: &[u16], resolved: bool) -> Route {
     ledger::route(
         matches(path, &b"tools/TOWER.yaml".map(u16::from), 0, false),
