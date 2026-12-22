@@ -108,6 +108,41 @@ pub unsafe extern "C" fn trureturing_coordinates_v1(
     .unwrap_or(INVALID)
 }
 
+/// # Safety
+/// Both strings must remain pinned with their indicated UTF-16 lengths.
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn trureturing_bootstrap_match_v1(
+    path: *const u16,
+    len: i32,
+    pattern: *const u16,
+    size: i32,
+    kind: u32,
+    comparison: u32,
+) -> u32 {
+    if path.is_null()
+        || !path.is_aligned()
+        || len < 0
+        || pattern.is_null()
+        || !pattern.is_aligned()
+        || size < 0
+        || kind > 3
+        || comparison > 1
+    {
+        return INVALID;
+    }
+    let path = unsafe { std::slice::from_raw_parts(path, len as usize) };
+    let pattern = unsafe { std::slice::from_raw_parts(pattern, size as usize) };
+    if comparison == 1 && pattern.iter().any(|&unit| unit > 127) {
+        return INVALID;
+    }
+    u32::from(policy::bootstrap::matches(
+        path,
+        pattern,
+        kind,
+        comparison == 1,
+    ))
+}
+
 // Flags encode already-observed lookup results, not the authorization decision.
 #[unsafe(no_mangle)]
 pub extern "C" fn trureturing_target_policy_v1(
@@ -173,6 +208,57 @@ pub unsafe extern "C" fn trureturing_source_impact_v1(
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    fn bootstrap(path: &[u16], pattern: &[u16], kind: u32, comparison: u32) -> u32 {
+        unsafe {
+            trureturing_bootstrap_match_v1(
+                path.as_ptr(),
+                path.len() as i32,
+                pattern.as_ptr(),
+                pattern.len() as i32,
+                kind,
+                comparison,
+            )
+        }
+    }
+
+    #[test]
+    fn bootstrap_preserves_utf16_boundaries_and_comparison_modes() {
+        let path = [0xd800, 0, 65, 66, 65];
+        for (pattern, expected) in [
+            (&path[..], [1, 1, 1, 1]),
+            (&path[..2], [0, 1, 0, 1]),
+            (&path[2..4], [0, 0, 0, 1]),
+            (&path[3..], [0, 0, 1, 1]),
+            (&path[..0], [0, 1, 1, 1]),
+        ] {
+            for (kind, hit) in expected.into_iter().enumerate() {
+                assert_eq!(bootstrap(&path, pattern, kind as u32, 0), hit);
+            }
+        }
+        assert_eq!(bootstrap(&path, &[98, 97], 2, 0), 0);
+        assert_eq!(bootstrap(&path, &[98, 97], 2, 1), 1);
+        assert_eq!(bootstrap(&[0x131], &[73], 0, 1), 0);
+        assert_eq!(bootstrap(&[], &path, 3, 0), 0);
+    }
+
+    #[test]
+    fn bootstrap_rejects_invalid_inputs_separately_from_a_miss() {
+        assert_eq!(bootstrap(&[], &[], 4, 0), INVALID);
+        assert_eq!(bootstrap(&[], &[], 0, 2), INVALID);
+        assert_eq!(bootstrap(&[], &[128], 1, 1), INVALID);
+        let p = [65u16];
+        unsafe {
+            assert_eq!(
+                trureturing_bootstrap_match_v1(p.as_ptr(), -1, p.as_ptr(), 1, 0, 0),
+                INVALID
+            );
+            assert_eq!(
+                trureturing_bootstrap_match_v1(p.as_ptr(), 1, std::ptr::null(), 0, 0, 0),
+                INVALID
+            );
+        }
+    }
 
     fn impact(path: &str, previous: u32, registered: bool) -> u32 {
         let units: Vec<_> = path.encode_utf16().collect();

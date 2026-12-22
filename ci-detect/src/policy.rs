@@ -6,6 +6,8 @@ use vstd::prelude::*;
 
 #[path = "blueprint_policy.rs"]
 pub mod blueprint;
+#[path = "bootstrap_policy.rs"]
+pub mod bootstrap;
 #[path = "dispatch_policy.rs"]
 pub mod dispatch;
 #[path = "finding_policy.rs"]
