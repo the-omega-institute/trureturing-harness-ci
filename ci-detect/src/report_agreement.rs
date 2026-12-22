@@ -3,6 +3,82 @@ use serde::Deserialize;
 use std::collections::BTreeSet;
 
 /// # Safety
+/// Pin both tables and all individual UTF-16 paths for this call. Each
+/// pointer must cover its declared length in one readable allocation.
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn trureturing_protected_paths_v1(
+    paths: *const *const u16,
+    lengths: *const i32,
+    count: i32,
+    split: i32,
+) -> i32 {
+    use crate::finding_order::valid_span;
+    if split < 0 || split > count {
+        return -1;
+    }
+    if count == 0 {
+        return i32::from(policy::report_roots_equal(&[], &[]));
+    }
+    let count = count as usize;
+    if !valid_span(paths, count) || !valid_span(lengths, count) {
+        return -1;
+    }
+    std::panic::catch_unwind(|| {
+        let paths = unsafe { std::slice::from_raw_parts(paths, count) };
+        let lengths = unsafe { std::slice::from_raw_parts(lengths, count) };
+        let mut sets = [BTreeSet::new(), BTreeSet::new()];
+        for (i, (&ptr, &len)) in paths.iter().zip(lengths).enumerate() {
+            if len <= 0 || !valid_span(ptr, len as usize) {
+                return -1;
+            }
+            // Keep ordinal equality even for unpaired UTF-16 units.
+            let units = unsafe { std::slice::from_raw_parts(ptr, len as usize) };
+            sets[usize::from(i >= split as usize)].insert(units);
+        }
+        let [expected, supplied] = sets.map(|set| {
+            set.into_iter()
+                .map(|path| {
+                    path.iter()
+                        .flat_map(|u| u.to_le_bytes())
+                        .collect::<Vec<_>>()
+                })
+                .collect::<Vec<_>>()
+        });
+        i32::from(policy::report_roots_equal(&expected, &supplied))
+    })
+    .unwrap_or(-1)
+}
+
+#[test]
+fn protected_delta_uses_exact_unordered_paths() {
+    let compare = |rows: &[&[u16]], split| {
+        let pointers: Vec<_> = rows.iter().map(|s| s.as_ptr()).collect();
+        let sizes: Vec<_> = rows.iter().map(|s| s.len() as i32).collect();
+        unsafe {
+            trureturing_protected_paths_v1(
+                pointers.as_ptr(),
+                sizes.as_ptr(),
+                rows.len() as i32,
+                split,
+            )
+        }
+    };
+    assert_eq!(compare(&[], 0), 1);
+    assert_eq!(compare(&[&[65], &[66], &[66], &[65]], 2), 1);
+    assert_eq!(compare(&[&[65], &[97]], 1), 0);
+    assert_eq!(compare(&[&[0xd800], &[0xd801]], 1), 0);
+    assert_eq!(compare(&[&[65]], 1), 0);
+    assert_eq!(compare(&[&[65]], 0), 0);
+    assert_eq!(compare(&[&[65]], 2), -1);
+    assert_eq!(compare(&[&[]], 0), -1);
+    assert_eq!(compare(&[], -1), -1);
+    assert_eq!(
+        unsafe { trureturing_protected_paths_v1(std::ptr::null(), std::ptr::null(), 1, 0) },
+        -1
+    );
+}
+
+/// # Safety
 /// The caller supplies len pinned UTF-16 units for the duration of this call.
 #[unsafe(no_mangle)]
 pub unsafe extern "C" fn trureturing_path_manifest_v1(data: *const u16, len: i32) -> u32 {
