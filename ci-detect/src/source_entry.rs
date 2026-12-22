@@ -1,0 +1,200 @@
+//! Native check-source candidate. Keep the installed dispatcher unchanged
+//! until historical releases and the remaining policy grammar are qualified.
+mod git;
+mod manifest;
+mod materials;
+mod process;
+mod render;
+mod rules;
+mod snapshot;
+
+use crate::{git_release::Changes, policy::source_catalog};
+use snapshot::Snapshot;
+use std::{ffi::OsString, path::Path, time::Instant};
+
+type Result<T> = std::result::Result<T, String>;
+
+#[derive(Default)]
+pub struct Output {
+    pub exit: i32,
+    pub stdout: Vec<u8>,
+    pub stderr: String,
+}
+
+struct Command<'a> {
+    root: &'a Path,
+    managed: &'a Path,
+    base: &'a str,
+    revision: String,
+    changes: Changes,
+    current: Snapshot,
+    baseline: Option<Snapshot>,
+    policy: Option<manifest::Policy>,
+    observations: Vec<render::Diagnostic>,
+    output: Option<Output>,
+}
+
+fn timed<T>(
+    name: &str,
+    action: impl FnOnce() -> Result<T>,
+    blocked: impl FnOnce(&T) -> bool,
+) -> Result<T> {
+    let start = Instant::now();
+    let result = action();
+    let elapsed = start.elapsed();
+    if elapsed.as_secs() >= 1 {
+        let status = if result.as_ref().map(blocked).unwrap_or(true) {
+            "failed"
+        } else {
+            "passed"
+        };
+        eprintln!(
+            "{}",
+            serde_json::json!({"event":"gate_stage_timing","level":"information",
+            "scope":"admission-check","stage":name,"status":status,"elapsed_seconds":elapsed.as_secs_f64()})
+        );
+    }
+    result
+}
+
+impl Command<'_> {
+    fn step(&mut self, step: u8) -> Result<()> {
+        match step {
+            1 => {
+                self.current = timed(
+                    "repository-read",
+                    || snapshot::current(self.root, self.managed),
+                    |_| false,
+                )?
+            }
+            2 => (self.revision, self.changes) = git::prepare(self.root, self.managed, self.base)?,
+            3 => self.baseline = Some(snapshot::baseline(self.root, self.managed, &self.revision)?),
+            4 => manifest::plane(
+                &self.current,
+                self.baseline.as_ref().ok_or("missing protected snapshot")?,
+                &self.changes,
+                &mut self.observations,
+            )?,
+            5 => self.current.decode()?,
+            6 => self.policy = Some(manifest::load(&self.current)?),
+            7 => {
+                let stage = timed(
+                    "source-prerequisite",
+                    || {
+                        if let Some(base) = &self.baseline {
+                            base.decode()?;
+                        }
+                        rules::evaluate(
+                            &self.current,
+                            self.baseline.as_ref(),
+                            &self.changes,
+                            self.policy.as_ref().ok_or("missing repository policy")?,
+                            self.managed,
+                        )
+                    },
+                    |stage| stage.blocked(),
+                )?;
+                self.output = Some(render::completed(stage, &self.observations)?);
+            }
+            _ => return Err("unknown native source step".into()),
+        }
+        Ok(())
+    }
+}
+
+impl source_catalog::SourceSteps for Command<'_> {
+    fn visit(&mut self, step: u8) -> bool {
+        if let Err(message) = self.step(step) {
+            self.output = Some(render::failure(&self.observations, step == 4, message));
+            return false;
+        }
+        true
+    }
+}
+
+/// Arguments following check-source. Managed is the directory containing
+/// the installed materials and native link checker.
+pub fn check_source(root: &Path, managed: &Path, options: &[OsString]) -> Output {
+    let steps = source_catalog::command(
+        options.len(),
+        options.first().is_some_and(|s| s == "--current"),
+        options.get(1).is_some_and(|s| s == "--protected-base"),
+    );
+    if steps.is_empty() {
+        return render::failure(
+            &[],
+            false,
+            "USAGE: StrataLint check-source --current [--protected-base SHA]".into(),
+        );
+    }
+    let mut command = Command {
+        root,
+        managed,
+        base: options.get(2).and_then(|s| s.to_str()).unwrap_or_default(),
+        revision: String::new(),
+        changes: Changes::new(),
+        current: Snapshot::default(),
+        baseline: None,
+        policy: None,
+        observations: vec![],
+        output: None,
+    };
+    source_catalog::execute(&steps, &mut command);
+    command
+        .output
+        .unwrap_or_else(|| render::failure(&[], false, "incomplete native source sequence".into()))
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[derive(Default)]
+    struct Recorder {
+        fail: Option<u8>,
+        seen: Vec<u8>,
+    }
+    impl source_catalog::SourceSteps for Recorder {
+        fn visit(&mut self, step: u8) -> bool {
+            self.seen.push(step);
+            self.fail != Some(step)
+        }
+    }
+
+    #[test]
+    fn both_command_forms_stop_at_the_first_failure_and_can_run_again() {
+        for (count, expected) in [(1, &[1, 5, 6, 7][..]), (3, &[1, 2, 3, 4, 5, 6, 7])] {
+            let steps = source_catalog::command(count, true, count == 3);
+            assert_eq!(steps, expected);
+            for (i, &fail) in expected.iter().enumerate() {
+                let mut reader = Recorder {
+                    fail: Some(fail),
+                    seen: vec![],
+                };
+                assert!(!source_catalog::execute(&steps, &mut reader));
+                assert_eq!(reader.seen, expected[..=i]);
+                reader.fail = None;
+                assert!(source_catalog::execute(&steps, &mut reader));
+                assert_eq!(reader.seen[i + 1..], *expected);
+            }
+        }
+    }
+
+    #[test]
+    fn bad_options_fail_before_repository_or_package_access() {
+        for options in [
+            &[][..],
+            &["--current", "--protected-base"],
+            &["--current", "--scope-base", "rev"],
+        ] {
+            let args: Vec<_> = options.iter().map(OsString::from).collect();
+            let out = check_source(Path::new("missing"), Path::new("missing"), &args);
+            assert_eq!(out.exit, 2);
+            assert!(out.stdout.is_empty());
+            assert_eq!(
+                out.stderr,
+                "INFRASTRUCTURE_FAILURE USAGE: StrataLint check-source --current [--protected-base SHA]\n"
+            );
+        }
+    }
+}

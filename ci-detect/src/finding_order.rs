@@ -121,6 +121,34 @@ fn evaluate(
     severity: i32,
     effect: i32,
 ) -> Result<(), ()> {
+    evaluate_with(
+        mode,
+        names,
+        &|event, index, x, y, mut first, mut second| {
+            let code = exchange(
+                event,
+                index,
+                x.as_ptr(),
+                i32::try_from(x.len()).map_err(|_| ())?,
+                y.as_ptr(),
+                i32::try_from(y.len()).map_err(|_| ())?,
+                &mut first,
+                &mut second,
+            );
+            Ok((u32::try_from(code).map_err(|_| ())?, first, second))
+        },
+        severity,
+        effect,
+    )
+}
+
+pub(crate) fn evaluate_with(
+    mode: u32,
+    names: &[&[u16]],
+    exchange: &crate::coordinates::Facts<'_>,
+    severity: i32,
+    effect: i32,
+) -> Result<(), ()> {
     let rule = |index| PathRule {
         index,
         exchange,

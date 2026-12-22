@@ -3,7 +3,7 @@ use crate::policy;
 use regex::Regex;
 use serde::Deserialize;
 
-mod manifest;
+pub(crate) mod manifest;
 
 // Same wildcard language as the FILEMAP producer's entry::Pattern (#451).
 // At this stage only exclusions must be safe repository patterns.
@@ -58,27 +58,27 @@ impl Pattern {
 
 #[derive(Deserialize)]
 #[serde(deny_unknown_fields)]
-struct Row {
-    pattern: String,
-    judge: bool,
-    exclude: Vec<String>,
+pub(crate) struct Row {
+    pub(crate) pattern: String,
+    pub(crate) judge: bool,
+    pub(crate) exclude: Vec<String>,
 }
 
 #[derive(Deserialize)]
 #[serde(deny_unknown_fields)]
-struct Endpoint {
-    path: String,
-    current: bool,
-    protected: bool,
-    policy: bool,
+pub(crate) struct Endpoint {
+    pub(crate) path: String,
+    pub(crate) current: bool,
+    pub(crate) protected: bool,
+    pub(crate) policy: bool,
 }
 
 #[derive(Deserialize)]
 #[serde(deny_unknown_fields)]
-struct Request {
-    candidate: Vec<Row>,
-    baseline: Option<Vec<Row>>,
-    endpoints: Vec<Endpoint>,
+pub(crate) struct Request {
+    pub(crate) candidate: Vec<Row>,
+    pub(crate) baseline: Option<Vec<Row>>,
+    pub(crate) endpoints: Vec<Endpoint>,
 }
 
 struct Rule {
@@ -110,7 +110,7 @@ fn compile(rows: Vec<Row>, strict: bool) -> Result<Vec<Rule>, String> {
 }
 
 // Return the classification, or the first failing endpoint and its exact match count.
-fn evaluate(request: Request) -> Result<[u32; 3], String> {
+pub(crate) fn evaluate(request: Request) -> Result<[u32; 3], String> {
     let current = compile(request.candidate, false)?;
     let protected = request
         .baseline

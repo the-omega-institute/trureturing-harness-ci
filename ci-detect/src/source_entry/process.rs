@@ -1,0 +1,367 @@
+use super::Result;
+use rustix::{
+    event::{PollFd, PollFlags, poll},
+    fs::{OFlags, fcntl_getfl, fcntl_setfl},
+};
+use std::{
+    io::{self, BufReader, Read, Write},
+    os::{
+        fd::AsFd,
+        unix::{net::UnixStream, process::ExitStatusExt},
+    },
+    path::Path,
+    process::{ChildStdout, Command, Stdio},
+    sync::{Arc, mpsc},
+    thread,
+    time::{Duration, Instant},
+};
+mod observations;
+mod tree;
+use observations::Observations;
+
+pub(super) type Reader = Pipe<ChildStdout>;
+pub(super) fn strict(bytes: &[u8]) -> Result<&str> {
+    std::str::from_utf8(bytes).map_err(|error| {
+        let index = error.valid_up_to();
+        let bad = &bytes[index..index+error.error_len().unwrap_or(bytes.len()-index)];
+        let message: String = bad.iter().map(|b| format!("[{b:02X}]")).collect();
+        format!("Unable to translate bytes {message} at index {index} from specified code page to Unicode.")
+    })
+}
+
+// The reader and writer can still have open descriptors after the child exits.
+// Closing the drain socket wakes every poll without closing a descriptor in use.
+pub(super) struct Pipe<T> {
+    stream: T,
+    cancel: Arc<UnixStream>,
+    observations: Observations,
+    channel: &'static str,
+}
+impl<T: AsFd> Pipe<T> {
+    fn ready(&self, flags: PollFlags) -> io::Result<()> {
+        let mut fds = [
+            PollFd::new(&self.stream, flags),
+            PollFd::new(&*self.cancel, PollFlags::IN),
+        ];
+        loop {
+            match poll(&mut fds, None) {
+                Err(rustix::io::Errno::INTR) => continue,
+                Err(e) => return Err(e.into()),
+                Ok(_) if !fds[1].revents().is_empty() => return Err(io::ErrorKind::TimedOut.into()),
+                Ok(_) => return Ok(()),
+            }
+        }
+    }
+}
+impl<T: Read + AsFd> Read for Pipe<T> {
+    fn read(&mut self, buf: &mut [u8]) -> io::Result<usize> {
+        if buf.is_empty() {
+            return Ok(0);
+        }
+        self.ready(PollFlags::IN)?;
+        let n = self.stream.read(buf)?;
+        self.observations.read(self.channel, n);
+        Ok(n)
+    }
+}
+impl<T: Write + AsFd> Pipe<T> {
+    fn send(&mut self, mut bytes: &[u8]) -> io::Result<()> {
+        fcntl_setfl(&self.stream, fcntl_getfl(&self.stream)? | OFlags::NONBLOCK)?;
+        let total = bytes.len();
+        while !bytes.is_empty() {
+            self.ready(PollFlags::OUT)?;
+            match self.stream.write(bytes) {
+                Ok(0) => return Err(io::ErrorKind::WriteZero.into()),
+                Ok(n) => bytes = &bytes[n..],
+                Err(e)
+                    if matches!(
+                        e.kind(),
+                        io::ErrorKind::WouldBlock | io::ErrorKind::Interrupted
+                    ) => {}
+                Err(e) => return Err(e),
+            }
+        }
+        self.observations
+            .record("stdin.write", format!("completed(bytes={total})"));
+        self.stream.flush()?;
+        self.observations.record("stdin.flush", "completed");
+        Ok(())
+    }
+}
+pub(super) const GIT_LIMIT: usize = 64 * 1024 * 1024;
+pub(super) const GIT_SECONDS: u64 = 120;
+
+pub(super) struct Output<T> {
+    pub code: i32,
+    pub data: T,
+    pub error: Vec<u8>,
+}
+impl<T> Output<T> {
+    pub fn success(self, fallback: &str) -> Result<T> {
+        if self.code == 0 {
+            return Ok(self.data);
+        }
+        let msg = strict(&self.error)?.trim();
+        Err(if msg.is_empty() { fallback } else { msg }.to_owned())
+    }
+}
+pub(super) fn bounded(input: impl Read, limit: usize) -> Result<Vec<u8>> {
+    let mut bytes = Vec::new();
+    input
+        .take(limit as u64 + 1)
+        .read_to_end(&mut bytes)
+        .map_err(|e| e.to_string())?;
+    if bytes.len() > limit {
+        return Err(format!("process output exceeded {limit} bytes"));
+    }
+    Ok(bytes)
+}
+fn start_error(program: &str, path: &Path, error: io::Error) -> String {
+    let root = path.display().to_string();
+    let suffix = if Path::new(program).is_absolute() && !root.ends_with('/') {
+        "/"
+    } else {
+        ""
+    };
+    let raw = error.to_string();
+    let message = raw.split(" (os error ").next().unwrap_or(&raw);
+    format!(
+        "An error occurred trying to start process '{program}' with working directory '{root}{suffix}'. {message}"
+    )
+}
+pub(super) fn run<T: Send>(
+    path: &Path,
+    program: &str,
+    args: &[&str],
+    input: &[u8],
+    seconds: u64,
+    limit: usize,
+    read: impl FnOnce(BufReader<Reader>) -> Result<T> + Send,
+) -> Result<Output<T>> {
+    let (cancel, drain) = UnixStream::pair().map_err(|e| e.to_string())?;
+    let cancel = Arc::new(cancel);
+    let mut child = Command::new(program)
+        .current_dir(path)
+        .args(args)
+        .stdin(if input.is_empty() {
+            Stdio::inherit()
+        } else {
+            Stdio::piped()
+        })
+        .stdout(Stdio::piped())
+        .stderr(Stdio::piped())
+        .spawn()
+        .map_err(|e| start_error(program, path, e))?;
+    let deadline = Instant::now() + Duration::from_secs(seconds);
+    let streaming = program == "git"
+        && matches!(
+            args,
+            ["ls-tree" | "cat-file", ..] | ["ls-files", "--stage", ..]
+        );
+    let observations = Observations::new(streaming, input.is_empty());
+    let stdin = child.stdin.take();
+    let stdout = child.stdout.take().ok_or("process has no stdout")?;
+    let stderr = child.stderr.take().ok_or("process has no stderr")?;
+    thread::scope(|scope| {
+        let (tx, rx) = mpsc::channel();
+        let signal = tx.clone();
+        let out_pipe = Pipe {
+            stream: stdout,
+            cancel: cancel.clone(),
+            observations: observations.clone(),
+            channel: "stdout",
+        };
+        let out = scope.spawn(move || {
+            let obs = out_pipe.observations.clone();
+            let data = read(BufReader::new(out_pipe));
+            if data.is_ok() {
+                obs.record("stdout.complete", "completed");
+            }
+            let _ = signal.send(data.as_ref().err().cloned());
+            data
+        });
+        let signal = tx.clone();
+        let err_pipe = Pipe {
+            stream: stderr,
+            cancel: cancel.clone(),
+            observations: observations.clone(),
+            channel: "stderr",
+        };
+        let err = scope.spawn(move || {
+            let obs = err_pipe.observations.clone();
+            let data = bounded(err_pipe, limit);
+            if data.is_ok() {
+                obs.record("stderr.complete", "completed");
+            }
+            let _ = signal.send(data.as_ref().err().cloned());
+            data
+        });
+        let obs = observations.clone();
+        let writer = scope.spawn(move || {
+            if let Some(stream) = stdin {
+                let mut pipe = Pipe {
+                    stream,
+                    cancel,
+                    observations: obs.clone(),
+                    channel: "stdin",
+                };
+                // The child may intentionally close stdin. Its completed
+                // output and exit code still control the result.
+                if pipe.send(input).is_err() {
+                    obs.record("stdin.write", "threw(System.IO.IOException)");
+                }
+                drop(pipe);
+                obs.record("stdin.close", "completed");
+            }
+            let _ = tx.send(None);
+        });
+        let mut status = None;
+        let mut pending = 3;
+        let result = (|| {
+            loop {
+                if status.is_none() {
+                    status = child.try_wait().map_err(|e| e.to_string())?;
+                    if status.is_some() {
+                        observations.record("exit-wait.complete", "completed");
+                    }
+                }
+                if let Some(exit) = status
+                    && pending == 0
+                {
+                    return Ok(exit);
+                }
+                let left = deadline.saturating_duration_since(Instant::now());
+                if left.is_zero() {
+                    return Err(observations.timeout(program, seconds, status.is_some()));
+                }
+                let wait = left.min(Duration::from_millis(1));
+                if pending == 0 {
+                    thread::sleep(wait);
+                    continue;
+                }
+                match rx.recv_timeout(wait) {
+                    Ok(error) => {
+                        pending -= 1;
+                        if let Some(error) = error {
+                            return Err(error);
+                        }
+                    }
+                    Err(mpsc::RecvTimeoutError::Timeout) => (),
+                    Err(_) => return Err("process reader failed".into()),
+                }
+            }
+        })();
+        if result.is_err() {
+            if status.is_none() {
+                tree::terminate(&mut child);
+            }
+            let _ = child.wait();
+            let end = Instant::now() + Duration::from_secs(5);
+            while pending != 0
+                && rx
+                    .recv_timeout(end.saturating_duration_since(Instant::now()))
+                    .is_ok()
+            {
+                pending -= 1;
+            }
+        }
+        drop(drain);
+        let status = result?;
+        let data = out.join().map_err(|_| "process reader failed")??;
+        let error = err.join().map_err(|_| "process error reader failed")??;
+        writer.join().map_err(|_| "process writer failed")?;
+        let code = status
+            .code()
+            .or_else(|| status.signal().map(|n| 128 + n))
+            .ok_or("process terminated by signal")?;
+        Ok(Output { code, data, error })
+    })
+}
+pub(super) fn helper(
+    root: &Path,
+    name: &str,
+    args: &[&str],
+    input: &[u8],
+    limit: usize,
+) -> Result<Output<Vec<u8>>> {
+    run(root, name, args, input, 300, limit, |r| bounded(r, limit))
+}
+#[cfg(test)]
+mod tests {
+    use super::*;
+    #[test]
+    fn bounded_limit() {
+        assert_eq!(bounded(&b"abc"[..], 3).unwrap(), b"abc");
+        assert!(bounded(&b"abc!"[..], 3).is_err());
+    }
+
+    #[test]
+    fn child_verdict_survives_closed_stdin_and_signals() {
+        let cwd = tempfile::tempdir().unwrap();
+        let result = helper(
+            cwd.path(),
+            "/bin/sh",
+            &["-c", "exec 0<&-; printf ok; printf marker >&2; exit 7"],
+            &vec![0; 1024 * 1024],
+            64,
+        )
+        .unwrap();
+        assert_eq!(
+            (result.code, &result.data[..], &result.error[..]),
+            (7, &b"ok"[..], &b"marker"[..])
+        );
+        let result = helper(
+            cwd.path(),
+            "/bin/sh",
+            &["-c", "printf marker >&2; kill -TERM $$"],
+            &[],
+            64,
+        )
+        .unwrap();
+        assert_eq!(result.code, 143);
+        assert_eq!(result.success("failed").unwrap_err(), "marker");
+        assert_eq!(
+            strict(b"bad\xff").unwrap_err(),
+            "Unable to translate bytes [FF] at index 3 from specified code page to Unicode."
+        );
+    }
+
+    #[test]
+    fn reader_failure_stops_a_live_process_tree() {
+        let cwd = tempfile::tempdir().unwrap();
+        let result = run(
+            cwd.path(),
+            "/bin/sh",
+            &["-c", "sleep 8 & printf x; wait"],
+            &[],
+            10,
+            64,
+            |mut reader| {
+                let mut start = [0u8; 1];
+                reader.read_exact(&mut start).unwrap();
+                Err::<(), _>("bad frame".into())
+            },
+        );
+        assert_eq!(result.err().as_deref(), Some("bad frame"));
+    }
+
+    #[test]
+    fn timeout_observes_the_child_before_cleanup() {
+        let cwd = tempfile::tempdir().unwrap();
+        let result = run(
+            cwd.path(),
+            "/bin/sh",
+            &["-c", "printf marker >&2; sleep 8"],
+            &[],
+            1,
+            64,
+            |r| bounded(r, 64),
+        );
+        let error = result.err().unwrap();
+        assert!(error.starts_with("/bin/sh timed out after 1 seconds; completion observations ["));
+        assert!(error.contains("stderr.bytes.before-cancel=6#"));
+        assert!(error.contains("has-exited.before-cleanup=false("));
+        assert!(error.contains("stdin=not-redirected#"));
+        assert!(error.ends_with("exit-wait=Canceled]"));
+    }
+}

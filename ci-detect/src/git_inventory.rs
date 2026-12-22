@@ -76,7 +76,7 @@ fn scopes(request: Scope, limit: usize) -> Result<Vec<Vec<String>>, i32> {
     Ok(batches)
 }
 
-fn untracked(mut data: &[u8]) -> Result<Vec<&str>, i32> {
+pub(crate) fn untracked(mut data: &[u8]) -> Result<Vec<&str>, i32> {
     let mut paths = Vec::new();
     while !data.is_empty() {
         let end = policy::git_record_end(data).unwrap_or(data.len());
@@ -89,14 +89,14 @@ fn untracked(mut data: &[u8]) -> Result<Vec<&str>, i32> {
 }
 
 #[derive(Deserialize)]
-struct Inventory {
-    paths: Vec<String>,
-    tracked: usize,
-    pinned: usize,
+pub(crate) struct Inventory {
+    pub(crate) paths: Vec<String>,
+    pub(crate) tracked: usize,
+    pub(crate) pinned: usize,
 }
 
 // The probe order is StringComparer.Ordinal (UTF-16), including supplementary characters.
-fn merge(input: Inventory) -> Result<Vec<usize>, i32> {
+pub(crate) fn merge(input: Inventory) -> Result<Vec<usize>, i32> {
     let end = input
         .tracked
         .checked_add(input.pinned)
@@ -118,12 +118,26 @@ fn merge(input: Inventory) -> Result<Vec<usize>, i32> {
     Ok(first.into_values().collect())
 }
 
+fn scope_limit() -> usize {
+    if cfg!(windows) { 16 * 1024 } else { 64 * 1024 }
+}
+
+pub(crate) fn literal_scopes(paths: Vec<String>) -> Result<Vec<Vec<String>>, i32> {
+    // Only literal paths and FILEMAP documents. No shallow glob expansion.
+    scopes(
+        Scope {
+            root: None,
+            paths: Some(paths),
+        },
+        scope_limit(),
+    )
+}
+
 fn run(operation: i32, data: &[u8]) -> Result<Vec<u8>, i32> {
     match operation {
         0 => {
             let input = serde_json::from_slice(data).map_err(|_| -1)?;
-            let limit = if cfg!(windows) { 16 * 1024 } else { 64 * 1024 };
-            serde_json::to_vec(&scopes(input, limit)?)
+            serde_json::to_vec(&scopes(input, scope_limit())?)
         }
         1 => serde_json::to_vec(&untracked(data)?),
         2 => {

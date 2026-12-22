@@ -5,7 +5,7 @@ const INVALID: i64 = -1;
 const UTF8: i64 = -2;
 const TOO_LARGE: i64 = -3;
 
-fn frame(
+pub(crate) fn frame(
     data: &[u8],
     oid: &[u16],
     expected: i64,

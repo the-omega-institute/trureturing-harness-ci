@@ -22,16 +22,16 @@ pub(crate) fn document(path: &str) -> bool {
 }
 
 #[derive(Deserialize)]
-struct Row {
-    path: String,
-    oid: String,
-    requested: bool,
-    link: bool,
+pub(crate) struct Row {
+    pub(crate) path: String,
+    pub(crate) oid: String,
+    pub(crate) requested: bool,
+    pub(crate) link: bool,
 }
 #[derive(Deserialize)]
-struct Projection {
-    rows: Vec<Row>,
-    hashing: bool,
+pub(crate) struct Projection {
+    pub(crate) rows: Vec<Row>,
+    pub(crate) hashing: bool,
 }
 
 fn project(input: &Projection) -> [Vec<usize>; 2] {
@@ -69,14 +69,14 @@ fn project(input: &Projection) -> [Vec<usize>; 2] {
 
 #[derive(Serialize)]
 #[serde(rename_all = "PascalCase")]
-struct ProjectionPlan {
-    objects: Vec<usize>,
-    retain: Vec<usize>,
-    request: String,
-    rows: Vec<policy::snapshot::Delivery>,
+pub(crate) struct ProjectionPlan {
+    pub(crate) objects: Vec<usize>,
+    pub(crate) retain: Vec<usize>,
+    pub(crate) request: String,
+    pub(crate) rows: Vec<policy::snapshot::Delivery>,
 }
 
-fn project_rows(input: Projection) -> Result<ProjectionPlan, i32> {
+pub(crate) fn project_rows(input: Projection) -> Result<ProjectionPlan, i32> {
     use policy::snapshot::{PathFacts, batch, deliveries};
 
     let [kept, objects] = project(&input);

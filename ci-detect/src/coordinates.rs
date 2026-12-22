@@ -108,16 +108,19 @@ pub(crate) enum Event {
 pub(crate) type Exchange =
     extern "C" fn(Event, i32, *const u8, i32, *const u8, i32, *mut i32, *mut i32) -> i32;
 
-pub(crate) struct PathRule {
+pub(crate) type Facts<'a> =
+    dyn Fn(Event, i32, &str, &str, i32, i32) -> Result<(u32, i32, i32), ()> + 'a;
+
+pub(crate) struct PathRule<'a> {
     pub(crate) index: i32,
-    pub(crate) exchange: Exchange,
+    pub(crate) exchange: &'a Facts<'a>,
     pub(crate) severity: i32,
     pub(crate) effect: i32,
 }
 
 pub(crate) type Issue = policy::PathIssue<String>;
 
-impl PathRule {
+impl PathRule<'_> {
     fn query(&self, event: Event, x: &str, y: &str) -> Result<(u32, i32, i32), ()> {
         self.call(event, x, y, 0, 0)
     }
@@ -127,22 +130,10 @@ impl PathRule {
         event: Event,
         x: &str,
         y: &str,
-        mut first: i32,
-        mut second: i32,
+        first: i32,
+        second: i32,
     ) -> Result<(u32, i32, i32), ()> {
-        let code = (self.exchange)(
-            event,
-            self.index,
-            x.as_ptr(),
-            i32::try_from(x.len()).map_err(|_| ())?,
-            y.as_ptr(),
-            i32::try_from(y.len()).map_err(|_| ())?,
-            &mut first,
-            &mut second,
-        );
-        // A negative response means the caller captured an exception. Do
-        // not ask for another fact or issue a diagnostic after that point.
-        Ok((u32::try_from(code).map_err(|_| ())?, first, second))
+        (self.exchange)(event, self.index, x, y, first, second)
     }
 
     pub(crate) fn selected(&self) -> Result<bool, ()> {
@@ -389,22 +380,26 @@ pub unsafe extern "C" fn trureturing_source_impact_v1(
     // including an unpaired surrogate in an otherwise matching path.
     std::panic::catch_unwind(|| {
         let path = String::from_utf16_lossy(units);
-        policy::source_impact(
-            previous,
-            registered == 1,
-            path == "tools/StrataLint.Engine/StrataLint.Engine.csproj",
-            path.starts_with("tools/StrataLint.Engine/Rules/"),
-            path.ends_with(".cs"),
-            matches!(
-                path.as_str(),
-                "tools/StrataLint.Engine/Authorization/HeartsAuthorizationLedger.cs"
-                    | "tools/StrataLint.Engine/Coordinates/RepositoryPathPolicy.cs"
-                    | "tools/StrataLint.Engine/Coordinates/RepositoryPathPolicy.Paths.cs"
-            ),
-            crate::capacity_facts::structural_exclusion(&path),
-        )
+        source_impact(&path, previous, registered == 1)
     })
     .unwrap_or(INVALID)
+}
+
+pub(crate) fn source_impact(path: &str, previous: u32, registered: bool) -> u32 {
+    policy::source_impact(
+        previous,
+        registered,
+        path == "tools/StrataLint.Engine/StrataLint.Engine.csproj",
+        path.starts_with("tools/StrataLint.Engine/Rules/"),
+        path.ends_with(".cs"),
+        matches!(
+            path,
+            "tools/StrataLint.Engine/Authorization/HeartsAuthorizationLedger.cs"
+                | "tools/StrataLint.Engine/Coordinates/RepositoryPathPolicy.cs"
+                | "tools/StrataLint.Engine/Coordinates/RepositoryPathPolicy.Paths.cs"
+        ),
+        crate::capacity_facts::structural_exclusion(path),
+    )
 }
 
 #[cfg(test)]

@@ -52,6 +52,8 @@ pub mod semantic;
 pub mod snapshot;
 #[path = "source_catalog_policy.rs"]
 pub mod source_catalog;
+#[path = "source_entry/manifest/decisions.rs"]
+pub mod source_manifest;
 #[path = "stage_policy.rs"]
 pub mod stage;
 #[path = "stage_json_policy.rs"]

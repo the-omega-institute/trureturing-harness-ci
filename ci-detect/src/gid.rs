@@ -9,7 +9,7 @@ mod mirror_checks;
 #[path = "reg_path.rs"]
 mod reg_path;
 #[path = "semantic_path.rs"]
-mod semantic_path;
+pub(crate) mod semantic_path;
 
 fn camel(s: &str) -> bool {
     policy::coordinate_segment(s.as_bytes(), true)
@@ -270,7 +270,7 @@ impl Address<'_> {
     }
 }
 
-impl PathRule {
+impl PathRule<'_> {
     pub(crate) fn declaration(&self, path: &str) -> Result<bool, ()> {
         let kind = reg_path::classify(path);
         let (mut owner, mut domain) = (0, 0);

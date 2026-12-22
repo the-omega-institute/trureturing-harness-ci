@@ -59,7 +59,7 @@ fn opaque_atom(path: &str) -> bool {
         .is_some_and(|hash| policy::release_hex(hash.as_bytes(), true))
 }
 
-fn trusted_blob(value: &str) -> bool {
+pub(crate) fn trusted_blob(value: &str) -> bool {
     let id = before_lf(value);
     if let Some(hex) = id.strip_prefix("git-sha1:") {
         policy::inspector_revision(hex.as_bytes())
@@ -104,7 +104,7 @@ pub unsafe extern "C" fn trureturing_snapshot_body_v1(
     semantic::snapshot_body(opaque == 1, utf8, valid_oid)
 }
 
-fn historical(path: &str) -> u32 {
+pub(crate) fn historical(path: &str) -> u32 {
     semantic::historical(
         path.starts_with("docs/develop/theory/"),
         path == "Meta/BACKFILL.yaml" || path.starts_with("Meta/Digestion/backfill/"),

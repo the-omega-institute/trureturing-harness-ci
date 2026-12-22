@@ -4,14 +4,14 @@ use crate::policy;
 #[repr(C)]
 #[derive(Default)]
 pub struct Record {
-    mode: [i32; 2],
-    kind: [i32; 2],
-    oid: [i32; 2],
-    path: [i32; 2],
-    size: i64,
+    pub(crate) mode: [i32; 2],
+    pub(crate) kind: [i32; 2],
+    pub(crate) oid: [i32; 2],
+    pub(crate) path: [i32; 2],
+    pub(crate) size: i64,
 }
 
-fn decode(tree: bool, data: &[u8], scanned: usize, row: &mut Record) -> i32 {
+pub(crate) fn decode(tree: bool, data: &[u8], scanned: usize, row: &mut Record) -> i32 {
     let Some(offset) = policy::git_record_end(&data[scanned..]) else {
         return 0;
     };

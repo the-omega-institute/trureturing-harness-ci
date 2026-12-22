@@ -28,6 +28,51 @@ pub fn command(count: usize, current: bool, protected: bool) -> (steps: Vec<u8>)
     steps
 }
 
+
+pub trait SourceSteps {
+    spec fn calls(&self) -> Seq<(u8, bool)>;
+    fn visit(&mut self, step: u8) -> (ok: bool)
+        ensures self.calls() == old(self).calls().push((step, ok));
+}
+
+// A plane rejection precedes decoding and a failed candidate read precedes
+// resolution of the base. No reader is called after the first rejection.
+pub fn execute<R: SourceSteps>(steps: &[u8], reader: &mut R) -> (ok: bool)
+    ensures ({
+        let start = old(reader).calls().len() as int;
+        let n = reader.calls().len() - start;
+        &&& 0 <= n <= steps.len()
+        &&& ok ==> n == steps.len()
+        &&& !ok ==> (n > 0 && reader.calls().last() == (steps@[n-1], false))
+        &&& forall|j: int| 0 <= j < (if ok { n } else { n - 1 }) ==>
+            #[trigger] reader.calls()[start + j] == (steps@[j], true)
+    }),
+{
+    let ghost start = reader.calls().len() as int;
+    let mut i = 0usize;
+    while i < steps.len()
+        invariant
+            i <= steps.len(),
+            start == old(reader).calls().len(),
+            reader.calls().len() == start + i,
+            forall|j: int| 0 <= j < i ==>
+                #[trigger] reader.calls()[start + j] == (steps@[j], true),
+        decreases steps.len() - i,
+    {
+        let ghost previous = reader.calls();
+        if !reader.visit(steps[i]) {
+            assert(reader.calls()[start + i] == (steps@[i as int], false));
+            assert forall|j: int| 0 <= j < i implies
+                #[trigger] reader.calls()[start + j] == (steps@[j], true) by {
+                assert(previous[start + j] == (steps@[j], true));
+            }
+            return false;
+        }
+        i += 1;
+    }
+    true
+}
+
 pub open spec fn valid_stages(stages: Seq<i32>) -> bool {
     stages == Seq::<i32>::empty().push(2)
         || stages == Seq::<i32>::empty().push(1).push(2)

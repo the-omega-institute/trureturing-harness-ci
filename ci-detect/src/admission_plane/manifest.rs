@@ -3,7 +3,7 @@ use super::{Row, Rule, compile};
 use crate::policy;
 use std::collections::HashMap;
 
-struct Manifest {
+pub(crate) struct Manifest {
     rules: Vec<Rule>,
     rooted: HashMap<String, Vec<usize>>,
     global: Vec<usize>,
@@ -14,7 +14,7 @@ fn root(path: &str) -> &str {
 }
 
 impl Manifest {
-    fn new(rows: Vec<Row>) -> Result<Self, String> {
+    pub(crate) fn new(rows: Vec<Row>) -> Result<Self, String> {
         let rules = compile(rows, true)?;
         let mut rooted: HashMap<String, Vec<usize>> = HashMap::new();
         let mut global = Vec::new();
@@ -37,7 +37,7 @@ impl Manifest {
         })
     }
 
-    fn matches(&self, path: &str) -> Vec<usize> {
+    pub(crate) fn matches(&self, path: &str) -> Vec<usize> {
         let candidates = self.rooted.get(root(path)).unwrap_or(&self.global);
         candidates
             .iter()

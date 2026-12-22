@@ -4,7 +4,7 @@ use serde::{Deserialize, Serialize};
 use std::collections::HashSet;
 
 // The original Git order is observable in the pre-substitution Inspector manifest.
-type Changes = indexmap::IndexMap<String, u8>;
+pub(crate) type Changes = indexmap::IndexMap<String, u8>;
 
 fn tool(path: &str) -> bool {
     path.starts_with("tools/")
@@ -14,7 +14,7 @@ fn valid(path: &str) -> bool {
     policy::repository_path(&path.encode_utf16().collect::<Vec<_>>())
 }
 
-fn status(data: &[u8]) -> Result<Changes, i32> {
+pub(crate) fn status(data: &[u8]) -> Result<Changes, i32> {
     let text = std::str::from_utf8(data).map_err(|_| -2)?;
     let mut fields = text.split('\0').filter(|s| !s.is_empty());
     let mut changes = Changes::new();

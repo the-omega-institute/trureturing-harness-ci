@@ -1,0 +1,616 @@
+use super::{
+    Result,
+    process::{self, GIT_LIMIT, GIT_SECONDS, Output},
+};
+use crate::{
+    git_batch, git_inventory, git_records,
+    git_release::{self, Changes},
+    policy,
+};
+use std::{
+    collections::{HashMap, HashSet},
+    io::{BufRead, BufReader, Read},
+    path::Path,
+    sync::Arc,
+};
+pub(super) const PIN: &str = "Meta/tools-release.json";
+const OTHERS: &[&str] = &["ls-files", "--others", "--exclude-standard", "-z"];
+const TREE_UTF8: &str = "git tree emitted invalid UTF-8";
+const BATCH_UTF8: &str = "invalid UTF-8 in Git batch header";
+
+fn inventory_error(code: i32) -> &'static str {
+    match code {
+        -2 => "git inventory contains invalid UTF-8",
+        -5 => "git diff emitted invalid name-status metadata",
+        _ => "invalid native Git inventory",
+    }
+}
+
+fn run<T: Send>(
+    root: &Path,
+    args: &[&str],
+    input: &[u8],
+    read: impl FnOnce(BufReader<process::Reader>) -> Result<T> + Send,
+) -> Result<Output<T>> {
+    process::run(root, "git", args, input, GIT_SECONDS, GIT_LIMIT, read)
+}
+fn gateway_error(args: &[&str], detail: String) -> String {
+    // GitStreaming lets DecoderFallbackException escape without wrapping it.
+    if matches!(detail.as_str(), TREE_UTF8 | BATCH_UTF8) {
+        return detail;
+    }
+    let kind = if detail.starts_with("git timed out") {
+        "timeout"
+    } else {
+        "process"
+    };
+    format!(
+        "Git infrastructure failure: git {} [{kind}, detail: {detail}]",
+        args.join(" ")
+    )
+}
+
+fn gateway<T: Send>(
+    root: &Path,
+    args: &[&str],
+    input: &[u8],
+    probe: bool,
+    read: impl FnOnce(BufReader<process::Reader>) -> Result<T> + Send,
+) -> Result<Output<T>> {
+    let output = run(root, args, input, read).map_err(|detail| gateway_error(args, detail))?;
+    if output.code == 0 || probe && policy::comparison_probe(output.code) == 1 {
+        return Ok(output);
+    }
+    let err = String::from_utf8_lossy(&output.error);
+    let suffix = if err.trim().is_empty() {
+        String::new()
+    } else {
+        format!(", stderr: {}", err.trim())
+    };
+    Err(format!(
+        "Git infrastructure failure: git {} [nonzero-exit, exit {}{suffix}]",
+        args.join(" "),
+        output.code
+    ))
+}
+fn bytes(root: &Path, args: &[&str]) -> Result<Vec<u8>> {
+    Ok(gateway(root, args, &[], false, |r| process::bounded(r, GIT_LIMIT))?.data)
+}
+fn text(root: &Path, args: &[&str]) -> Result<String> {
+    Ok(process::strict(&bytes(root, args)?)?.trim().to_owned())
+}
+fn matches(root: &Path, head: &str) -> Result<bool> {
+    for args in [
+        &[
+            "diff",
+            "--cached",
+            "--quiet",
+            "--no-ext-diff",
+            "--no-textconv",
+            head,
+            "--",
+        ][..],
+        &[
+            "diff",
+            "--quiet",
+            "--no-ext-diff",
+            "--no-textconv",
+            head,
+            "--",
+        ][..],
+    ] {
+        if gateway(root, args, &[], true, |r| process::bounded(r, GIT_LIMIT))?.code == 1 {
+            return Ok(false);
+        }
+    }
+    Ok(true)
+}
+fn name_status(root: &Path, revision: &str) -> Result<Vec<u8>> {
+    let head = text(root, &["rev-parse", "HEAD"])?;
+    if matches(root, &head)? {
+        let dir = text(root, &["rev-parse", "--absolute-git-dir"])?;
+        let status = bytes(
+            Path::new(&dir),
+            &[
+                &format!("--git-dir={dir}"),
+                "--bare",
+                "diff-tree",
+                "--no-commit-id",
+                "-r",
+                "--name-status",
+                "-z",
+                "-M",
+                "-C",
+                "--find-copies-harder",
+                revision,
+                &head,
+                "--",
+            ],
+        )?;
+        if matches(root, &head)? {
+            return Ok(status);
+        }
+    }
+    bytes(
+        root,
+        &[
+            "diff",
+            "--name-status",
+            "-z",
+            "-M",
+            "-C",
+            "--find-copies-harder",
+            revision,
+            "--",
+        ],
+    )
+}
+fn change_paths(data: &[u8]) -> Result<Vec<&str>> {
+    git_inventory::untracked(data).map_err(|code| {
+        // ReadUntrackedChanges reports the byte offset within the offending field.
+        data.split(|&b| b == 0)
+            .find_map(|part| process::strict(part).err())
+            .unwrap_or_else(|| inventory_error(code).into())
+    })
+}
+
+pub(super) fn prepare(root: &Path, managed: &Path, base: &str) -> Result<(String, Changes)> {
+    if !policy::release_hex(base.as_bytes(), false) {
+        return Err("delta requires an explicit 40-hex base commit SHA".into());
+    }
+    let revision = text(
+        root,
+        &["rev-parse", "--verify", &format!("{base}^{{commit}}")],
+    )?;
+    if !policy::protected_commit(base.as_bytes(), revision.as_bytes()) {
+        return Err("base must name the commit itself".into());
+    }
+    let mut changes =
+        git_release::status(&name_status(root, &revision)?).map_err(inventory_error)?;
+    let mut kept = indexmap::IndexSet::new();
+    for path in change_paths(&bytes(root, OTHERS)?)? {
+        let (kind, retained) = policy::git_untracked(changes.get(path).copied());
+        if retained {
+            kept.insert(path.to_owned());
+        }
+        changes.insert(path.to_owned(), kind);
+    }
+    if !kept.is_empty() {
+        reconcile(root, managed, &revision, kept, &mut changes)?;
+    }
+    if changes.contains_key(PIN) {
+        return Err("native tools release comparison unavailable".into());
+    }
+    changes.sort_by(|a, _, b, _| a.encode_utf16().cmp(b.encode_utf16()));
+    Ok((revision, changes))
+}
+fn blob_matches(oid: &str, body: &[u8]) -> bool {
+    use sha2::Digest;
+    fn git_oid<D: Digest>(body: &[u8]) -> String {
+        let id = D::new()
+            .chain_update(format!("blob {}\0", body.len()))
+            .chain_update(body)
+            .finalize();
+        id.iter().map(|b| format!("{b:02x}")).collect()
+    }
+    if oid.len() == 40 {
+        git_oid::<sha1::Sha1>(body) == oid
+    } else {
+        git_oid::<sha2::Sha256>(body) == oid
+    }
+}
+
+// Only build the retained dictionary after the entire ls-tree call succeeded.
+fn retained_entries(
+    rows: Vec<Row>,
+    kept: &indexmap::IndexSet<String>,
+) -> Result<HashMap<String, (String, String)>> {
+    let mut originals = HashMap::new();
+    for row in rows {
+        if let Some(path) = kept.get(&row.path)
+            && originals.insert(row.path, (row.mode, row.oid)).is_some()
+        {
+            return Err(format!(
+                "An item with the same key has already been added. Key: {path}"
+            ));
+        }
+    }
+    Ok(originals)
+}
+
+// An index deletion may leave a nonignored file at the same path. Read it
+// again in the scoped snapshot, including raw bytes omitted by projection.
+fn reconcile(
+    root: &Path,
+    managed: &Path,
+    revision: &str,
+    kept: indexmap::IndexSet<String>,
+    changes: &mut Changes,
+) -> Result<()> {
+    let originals = retained_entries(read_tree(root, revision)?, &kept)?;
+    let current = super::snapshot::retained(root, managed, kept.iter())?;
+    for (path, file) in current.files {
+        if !kept.contains(&path) {
+            continue;
+        }
+        let (mode, oid) = originals
+            .get(&path)
+            .ok_or_else(|| format!("The given key '{path}' was not present in the dictionary."))?;
+        let same_body = blob_matches(oid, file.bytes());
+        match policy::release_change(true, true, file.mode == mode, same_body) {
+            Some(kind) => {
+                changes.insert(path, kind);
+            }
+            None => {
+                changes.shift_remove(&path);
+            }
+        }
+    }
+    Ok(())
+}
+
+pub(super) struct Row {
+    pub path: String,
+    pub mode: String,
+    pub kind: String,
+    pub oid: String,
+    pub size: i64,
+}
+impl Row {
+    pub fn valid(&self, tree: bool) -> bool {
+        policy::git_entry_mode(
+            self.mode == "100644",
+            self.mode == "100755",
+            self.mode == "120000",
+            !tree || self.kind == "blob",
+            !tree || self.size >= 0,
+        )
+    }
+}
+fn records(mut input: impl BufRead, tree: bool) -> Result<Vec<Row>> {
+    let source = if tree { "tree" } else { "index" };
+    let mut rows = vec![];
+    let mut seen = HashSet::new();
+    let mut data = Vec::new();
+    loop {
+        data.clear();
+        if input.read_until(0, &mut data).map_err(|e| e.to_string())? == 0 {
+            break;
+        }
+        let mut row = git_records::Record::default();
+        if data.len() > i32::MAX as usize {
+            return Err("invalid native Git record result".into());
+        }
+        let decoded = git_records::decode(tree, &data, 0, &mut row);
+        let part = |[offset, len]: [i32; 2]| -> Result<String> {
+            std::str::from_utf8(&data[offset as usize..][..len as usize])
+                .map(str::to_owned)
+                .map_err(|_| format!("git {source} emitted invalid UTF-8"))
+        };
+        match decoded {
+            0 => return Err(format!("git {source} emitted an unterminated entry")),
+            -1 => return Err(format!("git {source} emitted invalid metadata")),
+            -2 if tree => return Err(TREE_UTF8.into()),
+            -2 => return Err("git index emitted invalid UTF-8".into()),
+            _ => (),
+        }
+        let path = part(row.path)?;
+        if decoded == -3 || (!tree && !seen.insert(path.clone())) {
+            return Err(if tree {
+                format!("git tree emitted invalid entry: {path}")
+            } else {
+                format!("unmerged or duplicate repository entry: {path}")
+            });
+        }
+        rows.push(Row {
+            path,
+            mode: part(row.mode)?,
+            kind: part(row.kind)?,
+            oid: part(row.oid)?,
+            size: row.size,
+        });
+    }
+    Ok(rows)
+}
+pub(super) fn index(root: &Path, paths: Option<Vec<String>>) -> Result<(Vec<Row>, Vec<String>)> {
+    let scopes = match paths {
+        None => vec![vec![]],
+        Some(paths) => {
+            git_inventory::literal_scopes(paths).map_err(|_| "invalid native Git scope")?
+        }
+    };
+    let mut tracked = Vec::<Row>::new();
+    let mut previous = std::collections::HashMap::<String, usize>::new();
+    for scope in &scopes {
+        let mut args = vec!["ls-files", "--stage", "-z"];
+        args.extend(scope.iter().map(String::as_str));
+        let rows =
+            run(root, &args, &[], |r| records(r, false))?.success("git ls-files --stage failed")?;
+        if scopes.len() == 1 {
+            tracked = rows;
+            break;
+        }
+        for row in rows {
+            let i = *previous.entry(row.path.clone()).or_insert(tracked.len());
+            if let Some(old) = tracked.get_mut(i) {
+                if policy::git_inventory_conflict(true, false, old.mode != row.mode) {
+                    return Err(format!(
+                        "git index mode changed during enumeration: {}",
+                        row.path
+                    ));
+                }
+                *old = row;
+            } else {
+                tracked.push(row);
+            }
+        }
+    }
+    let mut paths = vec![];
+    for scope in &scopes {
+        let mut args = OTHERS.to_vec();
+        args.extend(scope.iter().map(String::as_str));
+        let data = run(root, &args, &[], |r| process::bounded(r, GIT_LIMIT))?
+            .success("git command failed")?;
+        paths.extend(
+            git_inventory::untracked(&data)
+                .map_err(inventory_error)?
+                .into_iter()
+                .map(str::to_owned),
+        );
+    }
+    Ok((tracked, paths))
+}
+fn read_tree(root: &Path, revision: &str) -> Result<Vec<Row>> {
+    Ok(gateway(
+        root,
+        &["ls-tree", "-r", "-l", "-z", revision],
+        &[],
+        false,
+        |r| records(r, true),
+    )?
+    .data)
+}
+pub(super) fn tree(root: &Path, revision: &str) -> Result<Vec<Row>> {
+    let mut rows = read_tree(root, revision)?;
+    rows.sort_by(|a, b| a.path.encode_utf16().cmp(b.path.encode_utf16()));
+    for row in &rows {
+        if !row.valid(true) {
+            return Err(format!(
+                "protected base has non-regular entry {} ({} {})",
+                row.path, row.mode, row.kind
+            ));
+        }
+    }
+    Ok(rows)
+}
+type Bodies = Vec<Option<Arc<[u8]>>>;
+fn frames(mut input: impl BufRead, rows: &[Row], objects: &[usize]) -> Result<Bodies> {
+    let mut bodies = vec![None; rows.len()];
+    let mut header = Vec::new();
+    for &index in objects {
+        let row = &rows[index];
+        let invalid = || {
+            format!(
+                "git cat-file --batch emitted invalid data for object {}",
+                row.oid
+            )
+        };
+        header.clear();
+        input
+            .by_ref()
+            .take(257)
+            .read_until(b'\n', &mut header)
+            .map_err(|e| e.to_string())?;
+        let (size, _) = git_batch::frame(
+            &header,
+            &row.oid.encode_utf16().collect::<Vec<_>>(),
+            row.size,
+            true,
+            true,
+        )
+        .map_err(|code| match code {
+            -2 => BATCH_UTF8.into(),
+            -3 => format!(
+                "revision file exceeds the supported body size: {}",
+                row.path
+            ),
+            _ => invalid(),
+        })?;
+        let mut bytes = vec![0; size as usize];
+        input.read_exact(&mut bytes).map_err(|_| invalid())?;
+        let mut next = [0];
+        let complete = input.read(&mut next).map_err(|e| e.to_string())? == 1;
+        if !policy::git_batch_boundary(false, complete, next[0].into()) {
+            return Err(invalid());
+        }
+        bodies[index] = Some(Arc::from(bytes));
+    }
+    let mut byte = [0];
+    let next = if input.read(&mut byte).map_err(|e| e.to_string())? == 0 {
+        -1
+    } else {
+        byte[0].into()
+    };
+    if !policy::git_batch_boundary(true, true, next) {
+        return Err("git cat-file --batch emitted trailing data".into());
+    }
+    Ok(bodies)
+}
+pub(super) fn batch(
+    root: &Path,
+    rows: &[Row],
+    plan: &crate::git_projection::ProjectionPlan,
+) -> Result<Bodies> {
+    if plan.objects.is_empty() {
+        return Ok(vec![None; rows.len()]);
+    }
+    if plan.objects != plan.retain {
+        return Err("invalid native source projection".into());
+    }
+    Ok(gateway(
+        root,
+        &["cat-file", "--batch"],
+        plan.request.as_bytes(),
+        false,
+        |r| frames(r, rows, &plan.objects),
+    )?
+    .data)
+}
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn retained_duplicates_follow_complete_tree_parsing_and_tree_order() {
+        let kept = indexmap::IndexSet::from(["a".to_owned(), "z".to_owned()]);
+        let read = |bytes: &[u8]| retained_entries(records(bytes, true)?, &kept);
+        let mut data = b"100644 blob x 1\tA\0".repeat(2);
+        data.extend_from_slice(b"100644 blob x 1\tz\0");
+        assert_eq!(read(&data).unwrap().len(), 1);
+        data.extend_from_slice(b"100644 blob x 1\ta\0");
+        data.extend_from_slice(b"100644 blob x 1\tz\0");
+        data.extend_from_slice(b"100644 blob x 1\ta\0");
+        assert_eq!(
+            read(&data).unwrap_err(),
+            "An item with the same key has already been added. Key: z"
+        );
+        data.extend_from_slice(b"broken");
+        assert_eq!(
+            read(&data).unwrap_err(),
+            "git tree emitted an unterminated entry"
+        );
+    }
+
+    #[test]
+    fn inventory_errors_and_change_path_offsets_are_distinct() {
+        assert_eq!(
+            git_release::status(b"D\0")
+                .map_err(inventory_error)
+                .unwrap_err(),
+            "git diff emitted invalid name-status metadata"
+        );
+        let paths = b"ok\0\0bad\xff\0";
+        assert_eq!(
+            git_release::status(paths)
+                .map_err(inventory_error)
+                .unwrap_err(),
+            "git inventory contains invalid UTF-8"
+        );
+        assert_eq!(
+            git_inventory::untracked(paths)
+                .map_err(inventory_error)
+                .unwrap_err(),
+            "git inventory contains invalid UTF-8"
+        );
+        assert_eq!(
+            change_paths(paths).unwrap_err(),
+            "Unable to translate bytes [FF] at index 3 from specified code page to Unicode."
+        );
+        assert_eq!(change_paths(b"a\0\0b").unwrap(), ["a", "b"]);
+    }
+
+    #[test]
+    fn streaming_only_propagates_decoder_failures_unwrapped() {
+        let args = ["ls-tree", "-r", "-l", "-z", "base"];
+        let tree_error = |bytes: &[u8]| gateway_error(&args, records(bytes, true).err().unwrap());
+        assert_eq!(
+            tree_error(b"100644 blob x 1\tbad\xff\0"),
+            "git tree emitted invalid UTF-8"
+        );
+        assert_eq!(
+            tree_error(b"broken\0"),
+            "Git infrastructure failure: git ls-tree -r -l -z base [process, detail: git tree emitted invalid metadata]"
+        );
+        let rows = records(&b"100644 blob x 1\ta\0"[..], true).unwrap();
+        let error = frames(&b"x blob \xff\n"[..], &rows, &[0]).unwrap_err();
+        assert_eq!(
+            gateway_error(&["cat-file", "--batch"], error),
+            "invalid UTF-8 in Git batch header"
+        );
+    }
+
+    #[test]
+    fn compares_git_blob_identities_including_binary_content() {
+        for oid in [
+            "20b5be91886d0b6f26dc98a225c0dac05fe2c86e",
+            "156f8d6ce2159c6f8d083e1e0386671ea6672a4af651e5998b11d02697a40647",
+        ] {
+            assert!(blob_matches(oid, b"a\0b"));
+            assert!(!blob_matches(oid, b"a\0b\n"));
+        }
+    }
+
+    #[test]
+    fn index_deletions_reconcile_actual_mode_and_unprojected_bytes() {
+        use std::{fs, os::unix::fs::PermissionsExt, process::Command};
+        let temp = tempfile::tempdir().unwrap();
+        let root = temp.path();
+        let git = |args: &[&str]| {
+            let out = Command::new("git")
+                .current_dir(root)
+                .args(args)
+                .output()
+                .unwrap();
+            assert!(
+                out.status.success(),
+                "{:?}: {}",
+                args,
+                String::from_utf8_lossy(&out.stderr)
+            );
+            String::from_utf8(out.stdout).unwrap().trim().to_string()
+        };
+        git(&["init", "-q", "--object-format=sha1"]);
+        let path = "docs/develop/theory/old[1].txt";
+        fs::create_dir_all(root.join("docs/develop/theory")).unwrap();
+        for p in [path, "changed", "mode", "absent"] {
+            fs::write(root.join(p), b"bytes\r\n").unwrap();
+            fs::set_permissions(root.join(p), fs::Permissions::from_mode(0o644)).unwrap();
+        }
+        git(&["add", "--", "."]);
+        git(&[
+            "-c",
+            "user.email=fixture@example.invalid",
+            "-c",
+            "user.name=Fixture",
+            "-c",
+            "commit.gpgSign=false",
+            "commit",
+            "-qm",
+            "base",
+        ]);
+        let base = git(&["rev-parse", "HEAD"]);
+        git(&["rm", "--cached", "-r", "--", "."]);
+        fs::write(root.join("changed"), b"bytes\n").unwrap();
+        fs::set_permissions(root.join("mode"), fs::Permissions::from_mode(0o755)).unwrap();
+        fs::remove_file(root.join("absent")).unwrap();
+        let (_, changes) = prepare(root, root, &base).unwrap();
+        assert_eq!(changes.len(), 3);
+        assert_eq!(changes["changed"], 1);
+        assert_eq!(changes["mode"], 1);
+        assert_eq!(changes["absent"], 2);
+        assert!(!changes.contains_key(path));
+        fs::write(root.join(path), b"\0").unwrap();
+        assert_eq!(prepare(root, root, &base).unwrap().1[path], 1);
+    }
+
+    #[test]
+    fn verifies_record_and_frame_boundaries() {
+        let rows = records(&b"100644 blob abc      3\tfile\0"[..], true).unwrap();
+        assert!(records(&b"100644 abc 0\tpath"[..], false).is_err());
+        assert!(records(&b"100644 abc 0\tx\x00100644 abc 0\tx\0"[..], false).is_err());
+        for bad in [
+            "def blob 3\nabc\n",
+            "abc blob 3\nab",
+            "abc blob 3\nabc#",
+            "abc blob 3\nabc\nx",
+        ] {
+            assert!(frames(bad.as_bytes(), &rows, &[0]).is_err());
+        }
+        assert_eq!(
+            &**frames(&b"abc blob 3\nabc\n"[..], &rows, &[0]).unwrap()[0]
+                .as_ref()
+                .unwrap(),
+            b"abc"
+        );
+    }
+}
