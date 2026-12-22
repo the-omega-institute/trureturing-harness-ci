@@ -6,6 +6,11 @@ mod anchor_references;
 mod blueprint_stems;
 mod constructor_budget;
 mod domains;
+mod frozen;
+mod hearts_delta;
+mod judge_inputs;
+mod ledger_scan;
+mod module_state;
 mod stratum_imports;
 mod utility_selection;
 

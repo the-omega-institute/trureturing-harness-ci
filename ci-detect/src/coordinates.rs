@@ -314,6 +314,37 @@ pub unsafe extern "C" fn trureturing_bootstrap_match_v1(
     ))
 }
 
+// The callback uses the existing registered matcher on the managed path.
+// A matched path is delivered synchronously at its raw index.
+struct BootstrapPaths(extern "C" fn(i32, i32) -> i32);
+
+impl policy::bootstrap::ChangedPaths for BootstrapPaths {
+    fn protected(&mut self, index: i32) -> i32 {
+        (self.0)(0, index)
+    }
+
+    fn emit(&mut self, index: i32) -> i32 {
+        (self.0)(1, index)
+    }
+}
+
+#[unsafe(no_mangle)]
+pub extern "C" fn trureturing_bootstrap_select_v1(
+    mode: i32,
+    count: i32,
+    visit: Option<extern "C" fn(i32, i32) -> i32>,
+) -> i32 {
+    use policy::bootstrap::Selection;
+    let Some(visit) = visit else { return -1 };
+    let selection = match mode {
+        0 => Selection::Any,
+        1 => Selection::AllProtected,
+        2 => Selection::Collect,
+        _ => return -1,
+    };
+    policy::bootstrap::select(selection, count, &mut BootstrapPaths(visit))
+}
+
 // Flags encode already-observed lookup results, not the authorization decision.
 #[unsafe(no_mangle)]
 pub extern "C" fn trureturing_target_policy_v1(
@@ -428,6 +459,85 @@ mod tests {
                 trureturing_bootstrap_match_v1(p.as_ptr(), 1, std::ptr::null(), 0, 0, 0),
                 INVALID
             );
+        }
+    }
+
+    #[test]
+    fn bootstrap_selection_stops_at_first_decision_or_failure_in_raw_order() {
+        use policy::bootstrap::{ChangedPaths, Selection::*, select};
+
+        #[derive(Default)]
+        struct Reader {
+            bits: u32,
+            calls: Vec<(i32, bool)>,
+            fail_at: Option<usize>,
+        }
+        impl ChangedPaths for Reader {
+            fn protected(&mut self, index: i32) -> i32 {
+                self.calls.push((index, false));
+                if self.fail_at == Some(self.calls.len()) {
+                    return -1;
+                }
+                ((self.bits >> index) & 1) as i32
+            }
+
+            fn emit(&mut self, index: i32) -> i32 {
+                self.calls.push((index, true));
+                i32::from(self.fail_at != Some(self.calls.len()))
+            }
+        }
+        for count in 0..=8 {
+            for bits in 0..1u32 << count {
+                let protected = |i: i32| bits & (1u32 << i) != 0;
+                for mode in [Any, AllProtected, Collect] {
+                    let mut expected = vec![];
+                    let check = |i| {
+                        expected.push((i, false));
+                        protected(i)
+                    };
+                    let hit = match mode {
+                        Any => (0..count).any(check),
+                        AllProtected => count != 0 && (0..count).all(check),
+                        Collect => {
+                            for i in 0..count {
+                                expected.push((i, false));
+                                if protected(i) {
+                                    expected.push((i, true));
+                                }
+                            }
+                            bits != 0
+                        }
+                    };
+                    let mut reader = Reader {
+                        bits,
+                        ..Default::default()
+                    };
+                    for pos in 1..=expected.len() {
+                        reader.calls.clear();
+                        reader.fail_at = Some(pos);
+                        assert_eq!(select(mode, count, &mut reader), -1);
+                        assert_eq!(reader.calls, expected[..pos]);
+                    }
+                    reader.calls.clear();
+                    reader.fail_at = None;
+                    assert_eq!(select(mode, count, &mut reader), i32::from(hit));
+                    assert_eq!(reader.calls, expected);
+                }
+            }
+        }
+    }
+
+    #[test]
+    fn bootstrap_invalid_abi_arguments_and_callback_codes_never_mean_clear() {
+        extern "C" fn invalid(_: i32, _: i32) -> i32 {
+            2
+        }
+        assert_eq!(trureturing_bootstrap_select_v1(3, 0, Some(invalid)), -1);
+        assert_eq!(trureturing_bootstrap_select_v1(0, 1, None), -1);
+        for mode in 0..3 {
+            assert_eq!(trureturing_bootstrap_select_v1(mode, -1, Some(invalid)), -1);
+            assert_eq!(trureturing_bootstrap_select_v1(mode, 1, Some(invalid)), -1);
+            assert_eq!(trureturing_bootstrap_select_v1(mode, 0, Some(invalid)), 0);
         }
     }
 

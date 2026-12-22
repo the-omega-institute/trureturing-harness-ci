@@ -1,0 +1,125 @@
+#[cfg(not(verus_keep_ghost))]
+use verus_builtin_macros::verus;
+#[cfg(verus_keep_ghost)]
+use vstd::prelude::*;
+
+verus! {
+
+// The current rule enters through authorization. An explicit selection
+// (including Scribe's) enters at the second phase without reading the ledger.
+#[repr(i32)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Step {
+    Authorization, BadAuthorization, Resolve, Path, Record, Module, Scoped, Owner,
+    State, Report, Inventory, Statements, Pin,
+    BadPath, BadRecord, MissingModule, NotClosed, MissingReport,
+    InventoryMismatch, StatementError, PinMismatch,
+    Select, Next, Done,
+}
+
+// StatementId is a sealed record whose only field is the original tagged
+// string. Neither reparse the digest nor normalize either value.
+pub fn pin_matches(stored: &[u16], actual: &[u16]) -> (equal: bool)
+    ensures equal == (stored@ == actual@),
+{
+    super::finding::ordinal(stored, actual) == 0
+}
+
+// A negative reply (captured exception) can never become a rule diagnostic.
+// Resolve and emission require acknowledgement, not a predicate result.
+pub fn accepts(step: Step, answer: i32) -> (ok: bool)
+    ensures
+        answer < 0 ==> !ok,
+        step == Step::State ==> (ok == (0 <= answer <= 4)),
+        step == Step::Select || step == Step::Next || step == Step::Done ==> !ok,
+        step == Step::Authorization || step == Step::Path || step == Step::Record
+            || step == Step::Module || step == Step::Scoped || step == Step::Owner
+            || step == Step::Report || step == Step::Inventory || step == Step::Statements
+            || step == Step::Pin ==> (ok == (answer == 0 || answer == 1)),
+        step == Step::Resolve || step == Step::BadAuthorization || step == Step::BadPath
+            || step == Step::BadRecord || step == Step::MissingModule || step == Step::NotClosed
+            || step == Step::MissingReport || step == Step::InventoryMismatch
+            || step == Step::StatementError || step == Step::PinMismatch ==> (ok == (answer == 1)),
+{
+    match step {
+        Step::State => matches!(answer, 0..=4),
+        Step::Select | Step::Next | Step::Done => false,
+        Step::Authorization | Step::Path | Step::Record | Step::Module | Step::Scoped
+            | Step::Owner | Step::Report | Step::Inventory | Step::Statements | Step::Pin =>
+            matches!(answer, 0 | 1),
+        _ => answer == 1,
+    }
+}
+
+pub fn start(authorization: bool, count: usize) -> (step: Step)
+    ensures
+        (step == Step::Authorization) == authorization,
+        (step == Step::Resolve) == (!authorization && count > 0),
+        (step == Step::Done) == (!authorization && count == 0),
+{
+    if authorization { Step::Authorization }
+    else if count == 0 { Step::Done }
+    else { Step::Resolve }
+}
+
+// The sorted indices retain the caller's individual file handles, including
+// repeated paths. Only Next consumes one; Resolve precedes the first Path.
+pub fn take(order: &[i32], used: usize) -> (item: Option<(usize, i32)>)
+    requires used <= order.len(),
+    ensures
+        item.is_none() == (used == order.len()),
+        match item {
+            Some((next, index)) => next == used + 1 && next <= order.len()
+                && index == order@[used as int],
+            None => true,
+        },
+{
+    if used == order.len() { None } else { Some((used + 1, order[used])) }
+}
+
+// A successful state lookup returns 1 + (int)TruthState. A miss returns
+// zero, distinct from a present Closed even though both render as Closed.
+pub fn advance(step: Step, answer: i32) -> (next: Step)
+    ensures
+        step == Step::Authorization ==> next == (if answer == 1 { Step::Select } else { Step::BadAuthorization }),
+        step == Step::BadAuthorization ==> next == Step::Done,
+        step == Step::Resolve ==> next == Step::Next,
+        step == Step::Path ==> next == (if answer == 1 { Step::Record } else { Step::BadPath }),
+        step == Step::Record ==> next == (if answer == 1 { Step::Module } else { Step::BadRecord }),
+        step == Step::Module ==> next == (if answer == 1 { Step::Scoped } else { Step::MissingModule }),
+        step == Step::Scoped ==> next == (if answer == 1 { Step::Owner } else { Step::State }),
+        step == Step::Owner ==> next == (if answer == 1 { Step::State } else { Step::Next }),
+        step == Step::State ==> next == (if answer == 1 { Step::Report } else { Step::NotClosed }),
+        step == Step::Report ==> next == (if answer == 1 { Step::Inventory } else { Step::MissingReport }),
+        step == Step::Inventory ==> next == (if answer == 1 { Step::Statements } else { Step::InventoryMismatch }),
+        step == Step::InventoryMismatch ==> next == Step::Statements,
+        step == Step::Statements ==> next == (if answer == 1 { Step::Pin } else { Step::StatementError }),
+        step == Step::StatementError ==> next == Step::Pin,
+        step == Step::Pin ==> next == (if answer == 1 { Step::Next } else { Step::PinMismatch }),
+        step == Step::BadPath || step == Step::BadRecord || step == Step::MissingModule
+            || step == Step::NotClosed || step == Step::MissingReport || step == Step::PinMismatch
+            ==> next == Step::Next,
+{
+    let yes = answer == 1;
+    match step {
+        Step::Authorization => if yes { Step::Select } else { Step::BadAuthorization },
+        Step::Resolve => Step::Next,
+        Step::Path => if yes { Step::Record } else { Step::BadPath },
+        Step::Record => if yes { Step::Module } else { Step::BadRecord },
+        Step::Module => if yes { Step::Scoped } else { Step::MissingModule },
+        Step::Scoped => if yes { Step::Owner } else { Step::State },
+        Step::Owner => if yes { Step::State } else { Step::Next },
+        Step::State => if yes { Step::Report } else { Step::NotClosed },
+        Step::Report => if yes { Step::Inventory } else { Step::MissingReport },
+        Step::Inventory => if yes { Step::Statements } else { Step::InventoryMismatch },
+        Step::InventoryMismatch => Step::Statements,
+        Step::Statements => if yes { Step::Pin } else { Step::StatementError },
+        Step::StatementError => Step::Pin,
+        Step::Pin => if yes { Step::Next } else { Step::PinMismatch },
+        Step::BadPath | Step::BadRecord | Step::MissingModule | Step::NotClosed
+            | Step::MissingReport | Step::PinMismatch => Step::Next,
+        Step::BadAuthorization | Step::Select | Step::Next | Step::Done => Step::Done,
+    }
+}
+
+} // verus!

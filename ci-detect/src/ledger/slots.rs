@@ -2,7 +2,7 @@ use crate::finding_order::valid_span;
 use crate::policy::address::{self, Key, Slot};
 use crate::policy::bootstrap::matches;
 
-const SLOTS: [Slot; 15] = {
+pub(super) const SLOTS: [Slot; 15] = {
     use Slot::*;
     [
         None,
