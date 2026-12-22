@@ -137,14 +137,7 @@ pub unsafe extern "C" fn trureturing_source_impact_v1(
                     | "tools/StrataLint.Engine/Coordinates/RepositoryPathPolicy.cs"
                     | "tools/StrataLint.Engine/Coordinates/RepositoryPathPolicy.Paths.cs"
             ),
-            path.starts_with("docs/develop/"),
-            path == "lake-manifest.json",
-            path == "Meta/BACKFILL.yaml",
-            path.starts_with("Meta/Digestion/backfill/")
-                || path.starts_with("Meta/Digestion/atoms/sha256/"),
-            path.starts_with("Golden/Frozen/state/"),
-            path.starts_with("Blueprint/"),
-            path.ends_with(".md"),
+            crate::capacity_facts::structural_exclusion(&path),
         )
     })
     .unwrap_or(INVALID)
