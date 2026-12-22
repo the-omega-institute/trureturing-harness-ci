@@ -237,7 +237,7 @@ fn blueprint_round_trip(stem: &str) -> bool {
     })
 }
 
-fn blueprint_file(path: &str) -> u32 {
+pub(crate) fn blueprint_file(path: &str) -> u32 {
     let leaf = path.strip_prefix("Blueprint/").unwrap_or_default();
     let definition = path
         .strip_suffix(".scribe.cs")
