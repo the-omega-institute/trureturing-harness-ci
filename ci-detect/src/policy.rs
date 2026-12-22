@@ -16,6 +16,8 @@ pub mod semantic;
 pub mod source_catalog;
 #[path = "stage_policy.rs"]
 pub mod stage;
+#[path = "stage_json_policy.rs"]
+pub mod stage_json;
 #[path = "target_policy.rs"]
 pub mod target;
 
