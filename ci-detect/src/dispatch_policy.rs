@@ -1,0 +1,48 @@
+#[cfg(not(verus_keep_ghost))]
+use verus_builtin_macros::verus;
+#[cfg(verus_keep_ghost)]
+use vstd::prelude::*;
+
+verus! {
+
+// The caller supplies sorted copies. Execution itself follows the original priority.
+pub fn exact(expected: &[u8], supplied: &[u8]) -> (ok: bool)
+    ensures ok == (expected@ == supplied@ &&
+        forall|i: int| 1 <= i < supplied.len() ==> #[trigger] supplied@[i] > supplied@[i - 1]),
+{
+    if expected.len() != supplied.len() { return false; }
+    let mut i = 0;
+    while i < supplied.len()
+        invariant
+            expected.len() == supplied.len(), i <= supplied.len(),
+            forall|j: int| 0 <= j < i ==> #[trigger] supplied@[j] == expected@[j],
+            forall|j: int| 1 <= j < i ==> #[trigger] supplied@[j] > supplied@[j - 1],
+        decreases supplied.len() - i,
+    {
+        if expected[i] != supplied[i] { return false; }
+        if i > 0 && supplied[i] <= supplied[i - 1] {
+            assert(supplied@[i as int] <= supplied@[i - 1]);
+            return false;
+        }
+        i += 1;
+    }
+    assert(expected@ =~= supplied@);
+    true
+}
+
+// 1 runs current, 2 runs delta, 4 asks the caller to measure applicability.
+pub fn phases(include_current: bool, selected: bool, current: bool, delta: bool,
+    has_delta: bool, recheck: bool, changed: bool) -> (plan: i32)
+    ensures
+        0 <= plan <= 5,
+        (plan % 2 == 1) == (include_current && selected && current),
+        (plan / 2 == 1) == ((!include_current || selected) && delta && has_delta && recheck && changed),
+        (plan / 2 == 2) == ((!include_current || selected) && delta && has_delta && !(recheck && changed)),
+{
+    if include_current && !selected { return 0; }
+    let first = if include_current && current { 1i32 } else { 0i32 };
+    if !delta || !has_delta { return first; }
+    if recheck && changed { first + 2 } else { first + 4 }
+}
+
+}
