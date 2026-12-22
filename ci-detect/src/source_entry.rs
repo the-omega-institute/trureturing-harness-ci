@@ -4,6 +4,7 @@ mod archive;
 mod changed;
 mod delta;
 mod dependencies;
+mod frozen_record;
 mod git;
 mod manifest;
 mod materials;

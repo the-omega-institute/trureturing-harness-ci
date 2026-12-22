@@ -113,13 +113,13 @@ fn digest(hash: &str) -> bool {
 }
 // JsonDocument enumerates object members in declaration order, including
 // duplicate names. Do not deserialize the evidence into a last-wins map.
-pub(super) struct Members<'a>(pub(super) Vec<(String, &'a RawValue)>);
+pub(super) struct Members<'a, K = String>(pub(super) Vec<(K, &'a RawValue)>);
 
-impl<'de> Deserialize<'de> for Members<'de> {
+impl<'de, K: Deserialize<'de>> Deserialize<'de> for Members<'de, K> {
     fn deserialize<D: serde::Deserializer<'de>>(d: D) -> std::result::Result<Self, D::Error> {
-        struct Properties;
-        impl<'de> Visitor<'de> for Properties {
-            type Value = Members<'de>;
+        struct Properties<K>(std::marker::PhantomData<K>);
+        impl<'de, K: Deserialize<'de>> Visitor<'de> for Properties<K> {
+            type Value = Members<'de, K>;
             fn expecting(&self, f: &mut std::fmt::Formatter) -> std::fmt::Result {
                 f.write_str("a JSON object")
             }
@@ -134,7 +134,7 @@ impl<'de> Deserialize<'de> for Members<'de> {
                 Ok(Members(rows))
             }
         }
-        d.deserialize_map(Properties)
+        d.deserialize_map(Properties(std::marker::PhantomData))
     }
 }
 
@@ -384,19 +384,7 @@ pub(super) fn document_property<'a>(bytes: &'a [u8], name: &str) -> Result<&'a [
             std::str::from_utf8(&sanitized).map_err(|e| e.to_string())?
         }
     };
-    let mut reader = Prefix {
-        text,
-        rest: text,
-        original: Some(bytes),
-    };
-    reader.value(Shape::Skip, "", 0)?;
-    reader.whitespace();
-    if !reader.rest.is_empty() {
-        return Err(
-            reader.unexpected("is invalid after a single JSON value. Expected end of data.")
-        );
-    }
-    let raw = raw_document(text, Shape::Skip)?;
+    let raw = document_tokens(text, bytes)?;
     if !raw.get().starts_with('{') {
         return Err(element_type("Object", raw.get().as_bytes()));
     }
@@ -412,23 +400,66 @@ pub(super) fn document_property<'a>(bytes: &'a [u8], name: &str) -> Result<&'a [
     Ok(&bytes[start..start + token.len()])
 }
 
+pub(super) fn document(text: &str) -> Result<&RawValue> {
+    document_tokens(text, text.as_bytes())
+}
+
+fn document_tokens<'a>(text: &'a str, bytes: &[u8]) -> Result<&'a RawValue> {
+    let mut reader = Prefix {
+        text,
+        rest: text,
+        original: Some(bytes),
+    };
+    reader.value(Shape::Skip, "", 0)?;
+    reader.whitespace();
+    if !reader.rest.is_empty() {
+        return Err(
+            reader.unexpected("is invalid after a single JSON value. Expected end of data.")
+        );
+    }
+    raw_document(text, Shape::Skip)
+}
+
+// JSON string decoding happens on access. Skip escaped backslashes so
+// literal text such as "\\udfff" does not become a UTF-16 failure.
+fn surrogate_error(token: &str) -> Option<String> {
+    let mut chars = token.strip_prefix('"')?.chars();
+    let mut high = false;
+    while let Some(c) = chars.next() {
+        if c == '"' {
+            break;
+        }
+        if c != '\\' || chars.next()? != 'u' {
+            if high {
+                break;
+            }
+            continue;
+        }
+        let mut unit = 0;
+        for _ in 0..4 {
+            unit = unit * 16 + chars.next()?.to_digit(16)?;
+        }
+        if high != (0xdc00..=0xdfff).contains(&unit) {
+            return Some(format!(
+                "Cannot read invalid UTF-16 JSON text as string. Invalid surrogate value: '0x{unit:04X}'."
+            ));
+        }
+        high = (0xd800..=0xdbff).contains(&unit);
+    }
+    high.then(|| {
+        "Cannot read incomplete UTF-16 JSON text as string with missing low surrogate.".into()
+    })
+}
+
 pub(super) fn document_string(raw: &[u8]) -> Result<Option<String>> {
     match raw {
         b"null" => Ok(None),
         [b'"', ..] => {
             let text = std::str::from_utf8(raw)
                 .map_err(|_| "Cannot transcode invalid UTF-8 JSON text to UTF-16 string.")?;
-            serde_json::from_str::<String>(text).map_err(|error| {
-                if error
-                    .to_string()
-                    .starts_with("unexpected end of hex escape")
-                {
-                    "Cannot read incomplete UTF-16 JSON text as string with missing low surrogate."
-                        .to_owned()
-                } else {
-                    error.to_string()
-                }
-            }).map(Some)
+            serde_json::from_str::<String>(text)
+                .map(Some)
+                .map_err(|error| surrogate_error(text).unwrap_or_else(|| error.to_string()))
         }
         _ => Err(element_type("String", raw)),
     }
@@ -469,6 +500,8 @@ fn truncated_error(text: &str, shape: Shape, error: &serde_json::Error) -> Optio
     .err()
 }
 
+mod document;
+
 struct Prefix<'a> {
     text: &'a str,
     rest: &'a str,
@@ -484,7 +517,7 @@ impl Prefix<'_> {
     fn unexpected(&self, reason: &str) -> String {
         let offset = self.text.len() - self.rest.len();
         let byte = self.original.unwrap_or(self.text.as_bytes())[offset];
-        let display = if byte.is_ascii_graphic() {
+        let display = if byte.is_ascii_graphic() || byte == b' ' {
             (byte as char).to_string()
         } else {
             format!("0x{byte:02X}")
@@ -544,6 +577,8 @@ impl Prefix<'_> {
                 ));
             }
             literal
+        } else if self.original.is_some() && *first != b'"' {
+            self.number_token(depth)?
         } else {
             let mut tokens = serde_json::Deserializer::from_str(self.rest).into_iter::<&RawValue>();
             let Some(Ok(raw)) = tokens.next() else {
@@ -586,6 +621,12 @@ impl Prefix<'_> {
 
     fn unfinished(&mut self, path: &str) -> String {
         let token = self.rest;
+        if self.original.is_some()
+            && token.starts_with('"')
+            && let Some(error) = self.invalid_string()
+        {
+            return error;
+        }
         self.rest = "";
         if token.starts_with('"') {
             self.at(
@@ -659,11 +700,25 @@ impl Prefix<'_> {
                         self.unexpected("is an invalid start of a property name. Expected a '\"'.")
                     );
                 }
-                let mut keys = serde_json::Deserializer::from_str(self.rest).into_iter::<String>();
-                let Some(Ok(key)) = keys.next() else {
-                    return Err(self.unfinished(path));
+                // JsonDocument validates escapes first. Property.Name is decoded
+                // only on enumeration of the selected object.
+                let key = if self.original.is_some() {
+                    let mut keys =
+                        serde_json::Deserializer::from_str(self.rest).into_iter::<&RawValue>();
+                    let Some(Ok(_)) = keys.next() else {
+                        return Err(self.unfinished(path));
+                    };
+                    self.rest = &self.rest[keys.byte_offset()..];
+                    String::new()
+                } else {
+                    let mut keys =
+                        serde_json::Deserializer::from_str(self.rest).into_iter::<String>();
+                    let Some(Ok(key)) = keys.next() else {
+                        return Err(self.unfinished(path));
+                    };
+                    self.rest = &self.rest[keys.byte_offset()..];
+                    key
                 };
-                self.rest = &self.rest[keys.byte_offset()..];
                 self.whitespace();
                 if self.original.is_some() && !self.rest.is_empty() && !self.rest.starts_with(':') {
                     return Err(
@@ -1119,6 +1174,32 @@ mod tests {
     use super::*;
 
     const OPEN: &str = "Expected depth to be zero at the end of the JSON payload. There is an open JSON object or array that should be closed.";
+
+    #[test]
+    fn document_token_errors_keep_offsets_and_defer_value_transcoding() {
+        let diagnostic = document(r#"{"a":"\q"}"#).unwrap_err();
+        assert_eq!(
+            diagnostic,
+            "'q' is an invalid escapable character within a JSON string. The string should be correctly escaped. LineNumber: 0 | BytePositionInLine: 7."
+        );
+        assert!(document(r#"{"ignored":"\ud800"}"#).is_ok());
+        assert_eq!(
+            document_string(br#""\\udfff""#).unwrap().as_deref(),
+            Some(r"\udfff")
+        );
+        assert_eq!(
+            document_string(br#""\ud83d\ude80""#).unwrap().as_deref(),
+            Some("🚀")
+        );
+        assert_eq!(
+            document_string(br#""\udfff""#).unwrap_err(),
+            "Cannot read invalid UTF-16 JSON text as string. Invalid surrogate value: '0xDFFF'."
+        );
+        let missing =
+            "Cannot read incomplete UTF-16 JSON text as string with missing low surrogate.";
+        assert_eq!(document_string(br#""\ud801a""#).unwrap_err(), missing);
+        assert!(document(r#"{"\ud800":1}"#).is_ok());
+    }
 
     #[test]
     fn truncated_registration_keeps_the_finding_and_byte_position() {
