@@ -7,6 +7,7 @@ mod blueprint_stems;
 mod constructor_budget;
 mod domains;
 mod frozen;
+mod hearts_delta;
 mod judge_inputs;
 mod stratum_imports;
 
