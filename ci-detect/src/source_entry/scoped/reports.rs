@@ -2,7 +2,7 @@
 //! A bundle stays live through loading and verification. Only read_loaded
 //! returns rows, once all reports have passed agreement.
 mod body;
-pub use body::ReportBody;
+pub use body::{Declaration, Module, Refutation, ReportBody};
 mod capture;
 mod provenance;
 mod registration;

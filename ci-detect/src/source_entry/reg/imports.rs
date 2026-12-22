@@ -99,15 +99,28 @@ pub(super) fn header(text: &str) -> Option<IndexSet<String>> {
 }
 
 pub(in crate::source_entry) fn strict(text: &str) -> Result<IndexSet<String>, String> {
+    parse(text, false)
+}
+
+pub(in crate::source_entry) fn reported(text: &str) -> Result<Vec<String>, String> {
+    let mut imports: Vec<_> = parse(text, true)?.into_iter().collect();
+    imports.sort_by(|a, b| a.encode_utf16().cmp(b.encode_utf16()));
+    Ok(imports)
+}
+
+fn parse(text: &str, implicit_init: bool) -> Result<IndexSet<String>, String> {
     static PLAIN: LazyLock<Regex> = LazyLock::new(|| {
         Regex::new(r"«([\p{L}\p{Nl}_][\p{L}\p{Nl}\p{Nd}\p{Mn}\p{Mc}\p{No}_']*)»").unwrap()
     });
     let mut imports = IndexSet::new();
     let (mut word, mut rest) = token(text)?;
-    for keyword in ["module", "prelude"] {
-        if word == keyword {
-            (word, rest) = token(rest)?;
-        }
+    if word == "module" {
+        (word, rest) = token(rest)?;
+    }
+    if word == "prelude" {
+        (word, rest) = token(rest)?;
+    } else if implicit_init {
+        imports.insert("Init".to_owned());
     }
     loop {
         for keyword in ["public", "meta"] {

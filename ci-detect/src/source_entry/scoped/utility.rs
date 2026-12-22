@@ -14,6 +14,39 @@ pub(super) fn references(text: &str) -> Vec<String> {
 }
 
 pub(super) fn paths(text: &str, root: bool) -> Vec<String> {
+    use policy::lean_plan::{ReportReferences, report_references};
+    let Some(mut declaration) = header(text) else {
+        return Vec::new();
+    };
+    match report_references(
+        root,
+        declaration.refutes,
+        declaration.result.is_some(),
+        declaration.claim.is_some(),
+    ) {
+        ReportReferences::All => declaration.paths,
+        // UtilitySyntax requires the claim to be the last field.
+        ReportReferences::Claim => declaration.paths.pop().into_iter().collect(),
+        ReportReferences::None => Vec::new(),
+    }
+}
+
+struct Declaration<'a> {
+    paths: Vec<String>,
+    refutes: bool,
+    claim: Option<&'a str>,
+    result: Option<&'a str>,
+}
+
+pub(super) fn refutation(text: &str) -> Option<(&str, &str)> {
+    let d = header(text)?;
+    if !d.refutes {
+        return None;
+    }
+    Some((d.claim?, d.result?))
+}
+
+fn header(text: &str) -> Option<Declaration<'_>> {
     // Only the ordinary header can contribute references. The digest is greedy
     // within its line, and the header need not consume the rest of the file.
     static HEADER: LazyLock<Regex> = LazyLock::new(|| {
@@ -31,11 +64,10 @@ pub(super) fn paths(text: &str, root: bool) -> Vec<String> {
     HEADER
         .captures(text)
         .filter(|header| !header["digest"].trim().is_empty())
-        .and_then(|header| declaration(&header["utility"], root))
-        .unwrap_or_default()
+        .and_then(|header| declaration(header.name("utility")?.as_str()))
 }
 
-fn declaration(text: &str, root: bool) -> Option<Vec<String>> {
+fn declaration(text: &str) -> Option<Declaration<'_>> {
     let fields = text
         .split("; ")
         .map(|field| field.split_once('='))
@@ -83,20 +115,18 @@ fn declaration(text: &str, root: bool) -> Option<Vec<String>> {
             paths.push(gid::utility_declaration_path(value)?);
         }
     }
-    use policy::lean_plan::{ReportReferences, report_references};
-    Some(
-        match report_references(
-            root,
-            basis.starts_with("refutes="),
-            ids.contains(&4),
-            ids.contains(&5),
-        ) {
-            ReportReferences::All => paths,
-            // UtilitySyntax requires the claim to be the last field.
-            ReportReferences::Claim => vec![paths.pop()?],
-            ReportReferences::None => Vec::new(),
-        },
-    )
+    let field = |name: &str| {
+        optional
+            .iter()
+            .find(|(key, _)| *key == name)
+            .map(|&(_, value)| value)
+    };
+    Some(Declaration {
+        paths,
+        refutes: basis.starts_with("refutes="),
+        result: field("result"),
+        claim: field("claim"),
+    })
 }
 
 #[cfg(test)]

@@ -1,11 +1,13 @@
 //! The captured body is checked once before visiting any module or opening
 //! its statement materials. Keep the raw rows for protected source digests.
 mod canonical;
+mod rows;
 use super::{INVALID, Result, changed, process};
 use crate::{
     policy::lean_report::{self, Schema},
     source_entry::{materials, read_error},
 };
+pub use rows::{Declaration, Module, Refutation};
 use std::{
     collections::HashMap,
     fs,
