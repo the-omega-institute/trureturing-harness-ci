@@ -22,6 +22,8 @@ pub mod dispatch;
 pub mod duplicate;
 #[path = "finding_policy.rs"]
 pub mod finding;
+#[path = "frozen_policy.rs"]
+pub mod frozen;
 #[path = "generality_policy.rs"]
 pub mod generality;
 #[path = "judge_inputs_policy.rs"]

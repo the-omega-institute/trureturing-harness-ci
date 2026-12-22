@@ -6,6 +6,7 @@ mod anchor_references;
 mod blueprint_stems;
 mod constructor_budget;
 mod domains;
+mod frozen;
 mod judge_inputs;
 mod stratum_imports;
 
