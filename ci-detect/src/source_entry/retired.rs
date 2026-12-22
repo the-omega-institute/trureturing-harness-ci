@@ -1,6 +1,15 @@
-use super::{Result, git, process, snapshot::Snapshot};
+use super::{
+    Result, archive, git, process,
+    snapshot::{self, Snapshot},
+};
 use crate::{git_release, policy};
-use std::{fs, path::Path};
+use indexmap::IndexMap;
+use std::{
+    fs,
+    io::Seek,
+    path::Path,
+    sync::{Arc, Mutex},
+};
 
 const PIN: &str = git::PIN;
 const LIMIT: usize = 4 * 1024 * 1024;
@@ -133,35 +142,71 @@ pub(super) fn archive_digest(
     digest(previous.files[PIN].bytes()).map(Some)
 }
 
-// ToolsRelease.Changes uses the ordinary revision reader, with plain Git
-// errors. Authenticate a local archive, but never substitute empty members
-// for an archive requiring actual expansion.
-pub(super) fn compare_archive(root: &Path, managed: &Path, revision: &str) -> Result<()> {
-    let previous = git::release_entries(git::ReleaseRead::Archive, root, managed, revision)?;
-    verify_revision(root, &previous)?;
-    Err("native tools release comparison unavailable".into())
-}
-
-// A frozen projection does not inherit the earlier selector's members.
-// Read the pin in the projected tree and authenticate before decoding it.
-pub(super) fn verify_revision(root: &Path, previous: &Snapshot) -> Result<()> {
-    match source(previous) {
-        0 => return Ok(()),
-        1 => (),
-        _ => return Err("revision contains both tracked tools and a tools release pin".into()),
+// ToolsRelease.Changes reads both snapshots independently of the gateway.
+pub(super) fn compare_archive(
+    root: &Path,
+    managed: &Path,
+    revision: &str,
+) -> Result<git_release::Changes> {
+    if !policy::release_hex(revision.as_bytes(), false) {
+        return Err("a tools release change requires the full base commit SHA".into());
     }
-    verify_pin(root, previous.files[PIN].bytes())
+    let mut previous = git::release_entries(git::ReleaseRead::Archive, root, managed, revision)?;
+    previous.expand_release(root, false, |_| true)?;
+    let current = snapshot::selected(root, managed, vec!["tools".into()], |_| true)?;
+    Ok(compare(&previous, &current))
 }
 
-pub(super) fn verify_pin(root: &Path, pin: &[u8]) -> Result<()> {
+fn compare(previous: &Snapshot, current: &Snapshot) -> git_release::Changes {
+    let old = &previous.files;
+    let new = &current.files;
+    old.keys()
+        .chain(new.keys().filter(|p| !old.contains_key(*p)))
+        .filter(|p| git_release::tool(p))
+        .filter_map(|path| {
+            let before = old.get(path);
+            let after = new.get(path);
+            let pair = before.zip(after);
+            let mode = pair.is_some_and(|(a, b)| a.mode == b.mode);
+            let body = mode && pair.is_some_and(|(a, b)| a.bytes() == b.bytes());
+            policy::release_change(before.is_some(), after.is_some(), mode, body)
+                .map(|kind| (path.clone(), kind))
+        })
+        .collect()
+}
+
+type Release = Arc<IndexMap<String, archive::Member>>;
+type Cache = Mutex<Vec<(String, Release)>>;
+
+pub(super) fn load_pin(root: &Path, pin: &[u8]) -> Result<Release> {
+    static CACHE: Cache = Mutex::new(Vec::new());
+    read_cached(root, pin, &CACHE)
+}
+
+fn read_cached(root: &Path, pin: &[u8], cache: &Cache) -> Result<Release> {
     let digest = digest(pin)?;
     let archive = root
         .join("build/tools-releases")
         .join(format!("{digest}.tar.gz"));
-    authenticate(&archive, &digest)
+    // Every checkout must supply its own authenticated bytes, even on a hit.
+    let mut file = authenticate(&archive, &digest)?;
+    let mut entries = cache.lock().unwrap_or_else(|e| e.into_inner());
+    if let Some((_, release)) = entries.iter().find(|(key, _)| key == &digest) {
+        return Ok(Arc::clone(release));
+    }
+    file.rewind().map_err(|e| super::read_error(&archive, e))?;
+    let release = Arc::new(archive::parse(file)?);
+    let entry = (digest, Arc::clone(&release));
+    // Dictionary.Remove(Keys.First()) followed by insertion reuses slot zero.
+    if entries.len() == 2 {
+        entries[0] = entry;
+    } else {
+        entries.push(entry);
+    }
+    Ok(release)
 }
 
-fn authenticate(archive: &Path, digest: &str) -> Result<()> {
+fn authenticate(archive: &Path, digest: &str) -> Result<fs::File> {
     use sha2::{Digest, Sha256};
     let mut file = fs::File::open(archive).map_err(|e| super::read_error(archive, e))?;
     use std::io::{BufRead, BufReader};
@@ -185,8 +230,11 @@ fn authenticate(archive: &Path, digest: &str) -> Result<()> {
             archive.display()
         ));
     }
-    Ok(())
+    Ok(file)
 }
+
+#[cfg(test)]
+mod releases;
 
 #[cfg(test)]
 mod tests {
