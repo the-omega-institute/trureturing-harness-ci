@@ -436,7 +436,6 @@ evidence.artifact_kinds.txt={profile="opaque-text",selectors=["x"],path_selector
                 body: Some(text.as_bytes().into()),
                 identity: None,
                 mode: "100644",
-                indexed: true,
             },
         );
     }

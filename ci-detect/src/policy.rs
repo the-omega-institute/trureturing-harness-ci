@@ -442,6 +442,28 @@ pub fn first_missing_input(present: &[bool]) -> (missing: Option<usize>)
     None
 }
 
+// Caller side of the installed Inspector handoff. The pre-expansion Git
+// paths and the current index are independent of the expanded change set.
+pub fn inspector_candidate(enabled: bool, pin: bool, tool_change: bool,
+                           has_inventory: bool, active: bool) -> (candidate: bool)
+    ensures candidate == (enabled && pin && !tool_change && has_inventory && !active),
+{
+    enabled && pin && !tool_change && has_inventory && !active
+}
+
+pub fn inspector_registration(indexed: bool, regular: bool, read: bool,
+                              retired: bool, plain: bool, changed: bool) -> (usable: bool)
+    ensures usable == (indexed && regular && read && (!retired || (plain && !changed))),
+{
+    indexed && regular && read && (!retired || (plain && !changed))
+}
+
+pub fn inspector_supplement(body: bool, present: bool, indexed: bool, changed: bool) -> (valid: bool)
+    ensures valid == (body && !present && !indexed && !changed),
+{
+    body && rule_material_lookup(present, indexed) && !changed
+}
+
 pub fn retired_inspector(registered: bool, complete: bool, no_overlay: bool, matched: bool) -> (keep: bool)
     ensures keep == (registered && complete && no_overlay && matched),
 {
