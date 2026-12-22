@@ -123,6 +123,52 @@ pub fn count_member(excluded: bool, audit: bool, duplicate: bool) -> (include: b
     !excluded && (audit || !duplicate)
 }
 
+// Each row names the original material/change and the optional body to read.
+// Only current applies line exclusions. Delta retains even deletions and misses.
+pub open spec fn capacity_prefix(delta: bool, inputs: Seq<(u32, Option<usize>)>, n: nat)
+    -> Seq<(usize, Option<usize>)>
+    decreases n
+{
+    if n == 0 { Seq::empty() }
+    else {
+        let prior = capacity_prefix(delta, inputs, (n - 1) as nat);
+        let i = (n - 1) as usize;
+        if delta { prior.push((i, inputs[n - 1].1)) }
+        else if inputs[n - 1].0 < 2 { prior.push((i, Some(i))) }
+        else { prior }
+    }
+}
+
+pub fn capacity_inputs(delta: bool, inputs: &[(u32, Option<usize>)])
+    -> (rows: Vec<(usize, Option<usize>)>)
+    ensures rows@ == capacity_prefix(delta, inputs@, inputs.len() as nat),
+        rows.len() <= inputs.len(),
+        delta ==> rows.len() == inputs.len(),
+        forall|j: int| 0 <= j < rows.len() ==> (#[trigger] rows@[j]).0 < inputs.len(),
+        forall|j: int| 1 <= j < rows.len() ==> rows@[j - 1].0 < (#[trigger] rows@[j]).0,
+{
+    let mut rows: Vec<(usize, Option<usize>)> = Vec::new();
+    let mut i = 0usize;
+    while i < inputs.len()
+        invariant
+            i <= inputs.len(), rows.len() <= i,
+            delta ==> rows.len() == i,
+            rows@ == capacity_prefix(delta, inputs@, i as nat),
+            forall|j: int| 0 <= j < rows.len() ==> (#[trigger] rows@[j]).0 < i,
+            forall|j: int| 1 <= j < rows.len() ==> rows@[j - 1].0 < (#[trigger] rows@[j]).0,
+        decreases inputs.len() - i,
+    {
+        if delta {
+            rows.push((i, inputs[i].1));
+        } else if inputs[i].0 < 2 {
+            rows.push((i, Some(i)));
+        }
+        proof { reveal_with_fuel(capacity_prefix, 2); }
+        i += 1;
+    }
+    rows
+}
+
 // Accumulate two independent existential facts over the changed paths.
 // 1 means an implementation changed, 2 means capacity is affected.
 pub fn source_impact(previous: u32, registered: bool, project: bool, rules: bool,
