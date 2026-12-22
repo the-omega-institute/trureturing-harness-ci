@@ -59,6 +59,51 @@ fn opaque_atom(path: &str) -> bool {
         .is_some_and(|hash| policy::release_hex(hash.as_bytes(), true))
 }
 
+fn trusted_blob(value: &str) -> bool {
+    let id = before_lf(value);
+    if let Some(hex) = id.strip_prefix("git-sha1:") {
+        policy::inspector_revision(hex.as_bytes())
+    } else {
+        id.strip_prefix("git-sha256:")
+            .is_some_and(|hex| policy::release_hex(hex.as_bytes(), true))
+    }
+}
+
+/// # Safety
+/// Supply len readable bytes and oid_len pinned UTF-16 units when present.
+/// An absent identity uses -1, distinct from an empty string.
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn trureturing_snapshot_body_v1(
+    data: *const u8,
+    len: i32,
+    opaque: u32,
+    oid: *const u16,
+    oid_len: i32,
+) -> u32 {
+    if len < 0
+        || (len > 0 && data.is_null())
+        || opaque > 1
+        || oid_len < -1
+        || (oid_len > 0 && (oid.is_null() || !oid.is_aligned()))
+    {
+        return u32::MAX;
+    }
+    let utf8 = opaque == 0
+        && (len == 0
+            || std::str::from_utf8(unsafe { std::slice::from_raw_parts(data, len as usize) })
+                .is_ok());
+    let valid_oid = match oid_len {
+        -1 => true,
+        // At most "git-sha256:", 64 digits and the optional LF.
+        1..=76 => {
+            let units = unsafe { std::slice::from_raw_parts(oid, oid_len as usize) };
+            String::from_utf16(units).is_ok_and(|id| trusted_blob(&id))
+        }
+        _ => false,
+    };
+    semantic::snapshot_body(opaque == 1, utf8, valid_oid)
+}
+
 fn historical(path: &str) -> u32 {
     semantic::historical(
         path.starts_with("docs/develop/theory/"),
@@ -175,6 +220,78 @@ pub unsafe extern "C" fn trureturing_semantic_path_v1(
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    fn decode(data: &[u8], opaque: bool, id: Option<&[u16]>) -> u32 {
+        unsafe {
+            trureturing_snapshot_body_v1(
+                data.as_ptr(),
+                data.len() as i32,
+                u32::from(opaque),
+                id.map_or(std::ptr::null(), |v| v.as_ptr()),
+                id.map_or(-1, |v| v.len() as i32),
+            )
+        }
+    }
+
+    #[test]
+    fn blob_identity_is_optional_and_lowercase() {
+        assert_eq!(decode(b"", false, None), 0);
+        assert_eq!(decode(b"", false, Some(&[])), 2);
+        assert_eq!(decode(b"", false, Some(&[0xd800])), 2);
+        for (tag, width) in [("git-sha1:", 40), ("git-sha256:", 64)] {
+            let value = format!("{tag}{}", "a".repeat(width));
+            for (suffix, status) in [("", 0), ("\n", 0), ("\r\n", 2), ("\n\n", 2), ("\0", 2)] {
+                let id: Vec<_> = format!("{value}{suffix}").encode_utf16().collect();
+                assert_eq!(decode(b"", false, Some(&id)), status);
+            }
+            for bad in [
+                "A".repeat(width),
+                "0".repeat(width - 1),
+                "0".repeat(width + 1),
+            ] {
+                let id: Vec<_> = format!("{tag}{bad}").encode_utf16().collect();
+                assert_eq!(decode(b"", false, Some(&id)), 2);
+            }
+        }
+    }
+
+    #[test]
+    fn snapshot_body_preserves_validation_order() {
+        for bad in [
+            &b"\xff"[..],
+            b"\xc0\x80",
+            b"\xed\xa0\x80",
+            b"\xf4\x90\x80\x80",
+            b"\xe2",
+        ] {
+            assert_eq!(decode(bad, false, Some(&[])), 1);
+            assert_eq!(decode(bad, false, None), 1);
+            assert_eq!(decode(bad, true, Some(&[])), 2);
+            assert_eq!(decode(bad, true, None), 0);
+        }
+        assert_eq!(decode(b"\xef\xbb\xbf\0\xf4\x8f\xbf\xbf", false, None), 0);
+    }
+
+    #[test]
+    fn snapshot_abi_handles_empty_and_rejects_invalid_slices() {
+        let empty = std::ptr::null();
+        for (len, opaque, oid_len, status) in [
+            (0, 0, -1, 0),
+            (0, 0, 0, 2),
+            (0, 1, -2, u32::MAX),
+            (-1, 0, -1, u32::MAX),
+            (1, 0, -1, u32::MAX),
+            (0, 0, 1, u32::MAX),
+            (0, 2, -1, u32::MAX),
+        ] {
+            assert_eq!(
+                unsafe {
+                    trureturing_snapshot_body_v1(empty, len, opaque, std::ptr::null(), oid_len)
+                },
+                status
+            );
+        }
+    }
 
     fn call(op: u32, path: &str) -> u32 {
         let units: Vec<_> = path.encode_utf16().collect();

@@ -19,6 +19,19 @@ pub fn historical(theory: bool, backfill: bool, atoms: bool, digest: bool) -> (k
     else { 0 }
 }
 
+// Preserve the first error reported by SnapshotDecoder.
+pub fn snapshot_body(opaque: bool, utf8: bool, valid_oid: bool) -> (status: u32)
+    ensures
+        status <= 2,
+        (status == 0) == ((opaque || utf8) && valid_oid),
+        (status == 1) == (!opaque && !utf8),
+        (status == 2) == ((opaque || utf8) && !valid_oid),
+{
+    if !opaque && !utf8 { 1 }
+    else if !valid_oid { 2 }
+    else { 0 }
+}
+
 // Theory numbers are lexical. D05 is a future coordinate even though D5 is not.
 pub fn future_number(number: &[u8]) -> (accepted: bool)
     ensures accepted == (number@.len() > 0
