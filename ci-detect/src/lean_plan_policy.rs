@@ -67,6 +67,39 @@ pub fn frozen(owner: bool, present: bool, report: bool, both_read: bool) -> (ste
     else { Frozen::Propagate }
 }
 
+// UtilitySyntax needs kind and basis in front, then a strictly ordered
+// subsequence of instance, premises, result, claim. Unknown keys map to 6.
+pub fn utility_fields(keys: &[usize]) -> (ok: bool)
+    ensures ok == (keys.len() >= 2 && keys@[0] == 0 && keys@[1] == 1
+        && forall|i:int| 0 <= i < keys@.len() ==> (#[trigger] keys@[i] < 6
+            && (i == 0 || keys@[i-1] < keys@[i]))),
+{
+    keys.len() >= 2 && keys[0] == 0 && keys[1] == 1 && super::manifest_order(keys, 6)
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Affected { Target, Program, Missing, Removed }
+
+pub fn affected(source: Source, frozen: bool) -> (action: Affected)
+    ensures
+        (action == Affected::Target) == (source == Source::Report),
+        (action == Affected::Program) == (source != Source::Report && source != Source::Other),
+        (action == Affected::Missing) == (source == Source::Other && frozen),
+        (action == Affected::Removed) == (source == Source::Other && !frozen),
+{
+    match source {
+        Source::Report => Affected::Target,
+        Source::Other => if frozen { Affected::Missing } else { Affected::Removed },
+        _ => Affected::Program,
+    }
+}
+
+pub fn include_debt(targets: usize, present: bool) -> (add: bool)
+    ensures add == (targets > 0 && present),
+{
+    targets != 0 && present
+}
+
 pub fn annotation_candidate(before: &[u8], after: &[u8]) -> (inspect: bool)
     ensures inspect == (before@ != after@),
 {

@@ -60,11 +60,11 @@ struct Command<'a> {
     output: Option<Output>,
 }
 
-fn timed<T>(
+fn timed<T, E>(
     name: &str,
-    action: impl FnOnce() -> Result<T>,
+    action: impl FnOnce() -> std::result::Result<T, E>,
     blocked: impl FnOnce(&T) -> bool,
-) -> Result<T> {
+) -> std::result::Result<T, E> {
     let start = Instant::now();
     let result = action();
     let elapsed = start.elapsed();

@@ -1,0 +1,188 @@
+//! Utility dependencies for PullRequestLeanChecks.AddAffectedModules.
+//! A malformed declaration contributes no edges, even after a valid basis.
+use super::seeds;
+use crate::{gid, policy};
+use regex::Regex;
+use std::sync::LazyLock;
+
+pub(super) fn references(text: &str) -> Vec<String> {
+    // Only the ordinary header can contribute references. The digest is greedy
+    // within its line, and the header need not consume the rest of the file.
+    static HEADER: LazyLock<Regex> = LazyLock::new(|| {
+        Regex::new(concat!(
+            r"\A/- GID: [^\n]+\n",
+            r"   generality: [GIE]\n",
+            r"   mirror-B: [^\n]+\n",
+            r"   mirror-E: [^\n]+\n",
+            r"   anchors: \[[^\n]*\]\n",
+            r"   utility: (?<utility>[^\n]*)\n",
+            r"   digest: (?<digest>[^\n]+) -/",
+        ))
+        .expect("canonical Lean header with utility")
+    });
+    HEADER
+        .captures(text)
+        .filter(|header| !header["digest"].trim().is_empty())
+        .and_then(|header| declaration(&header["utility"]))
+        .unwrap_or_default()
+}
+
+fn module(value: &str) -> Option<String> {
+    let path = gid::utility_declaration_path(value)?;
+    Some(seeds::module(&path)?.1)
+}
+
+fn declaration(text: &str) -> Option<Vec<String>> {
+    let fields = text
+        .split("; ")
+        .map(|field| field.split_once('='))
+        .collect::<Option<Vec<_>>>()?;
+    const KEYS: [&str; 6] = ["kind", "basis", "instance", "premises", "result", "claim"];
+    let ids: Vec<_> = fields
+        .iter()
+        .map(|(field, _)| {
+            KEYS.iter()
+                .position(|key| key == field)
+                .unwrap_or(KEYS.len())
+        })
+        .collect();
+    if !policy::lean_plan::utility_fields(&ids) || fields.iter().any(|(_, value)| value.is_empty())
+    {
+        return None;
+    }
+    let [(_, kind), (_, basis), optional @ ..] = fields.as_slice() else {
+        return None;
+    };
+    if !matches!(
+        *kind,
+        "bounded-enumeration" | "checker" | "numeric-reduction" | "certified-instance"
+    ) {
+        return None;
+    }
+
+    let mut modules = Vec::new();
+    match basis.split_once('=')? {
+        ("consumer", value) => modules.push(module(value)?),
+        ("refutes" | "terminal", target) => match target.split_once(':')? {
+            ("gid", value) => modules.push(module(value)?),
+            ("atom", id) if policy::release_hex(id.as_bytes(), true) => (),
+            ("task", code) if policy::gid_digits(code.strip_prefix("D5-T")?.as_bytes(), 4) => (),
+            _ => return None,
+        },
+        _ => return None,
+    }
+    for (key, value) in optional {
+        if *key == "premises" {
+            for premise in value.split(',') {
+                modules.push(module(premise)?);
+            }
+        } else {
+            modules.push(module(value)?);
+        }
+    }
+    Some(modules)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::references;
+
+    const GID: &str = "D5/S0/Carrier/Ring.goldenRing";
+
+    fn header(utility: &str) -> String {
+        format!(
+            "/- GID: owner\n   generality: G\n   mirror-B: none\n   mirror-E: none\n   anchors: []\n   utility: {utility}\n   digest: x -/"
+        )
+    }
+
+    #[test]
+    fn references_follow_declaration_order_with_repetitions() {
+        let text = header(&format!(
+            "kind=checker; basis=refutes=gid:{GID}; instance=D5/X_Frontier/Probe._x2; premises=D5/S3/Zeros/GRH.α,{GID},{GID}; result=D5/S1/A/R.界; claim=D5/S0/A/C.z"
+        ));
+        assert_eq!(
+            references(&text),
+            [
+                "D5.S0.Carrier.Ring",
+                "D5.X_Frontier.Probe",
+                "D5.S3.Zeros.GRH",
+                "D5.S0.Carrier.Ring",
+                "D5.S0.Carrier.Ring",
+                "D5.S1.A.R",
+                "D5.S0.A.C",
+            ]
+        );
+    }
+
+    #[test]
+    fn non_gid_targets_are_checked_but_only_optional_gids_add_edges() {
+        for (kind, target) in [
+            ("bounded-enumeration", "terminal=task:D5-T0000".to_owned()),
+            (
+                "certified-instance",
+                format!("refutes=atom:{}", "af01".repeat(16)),
+            ),
+        ] {
+            let text = header(&format!("kind={kind}; basis={target}; claim={GID}"));
+            assert_eq!(references(&text), ["D5.S0.Carrier.Ring"]);
+        }
+        for target in [
+            format!("refutes=atom:{}", "A".repeat(64)),
+            format!("terminal=atom:{}", "0".repeat(63)),
+            "terminal=task:D5-T123４".into(),
+            "refutes=task:D5-T00000".into(),
+            format!("consumer=gid:{GID}"),
+            format!("terminal={GID}"),
+        ] {
+            let text = header(&format!("kind=checker; basis={target}; result={GID}"));
+            assert!(references(&text).is_empty(), "{target}");
+        }
+    }
+
+    #[test]
+    fn invalid_late_fields_discard_every_reference() {
+        let valid = format!("kind=numeric-reduction; basis=consumer={GID}");
+        assert_eq!(references(&header(&valid)), ["D5.S0.Carrier.Ring"]);
+        for suffix in [
+            format!("; claim={GID}; result={GID}"),
+            format!("; instance={GID}; instance={GID}"),
+            format!("; premises={GID},"),
+            format!("; premises={GID}, {GID}"),
+            format!("; result={GID},{GID}"),
+            format!("; result={GID}; claim=D5/S0/Carrier/Ring"),
+            format!("; other={GID}"),
+            format!(";claim={GID}"),
+            "; claim=D5/E/kernels/Foo.value--json".into(),
+            "; claim=D5/S0/A/A/B.x".into(),
+            "; claim=D5/S0/A/B.Ⅷ".into(),
+            "; claim=D5/S0/A/B.𐐀".into(),
+            "; claim=D5/S0/A/B.α\u{345}".into(),
+        ] {
+            assert!(
+                references(&header(&format!("{valid}{suffix}"))).is_empty(),
+                "{suffix}"
+            );
+        }
+    }
+
+    #[test]
+    fn only_an_ordinary_header_at_byte_zero_with_a_nonblank_digest_counts() {
+        let text = header(&format!("kind=checker; basis=consumer={GID}"));
+        let greedy = text.replace("x -/", "  -/ later -/suffix");
+        assert_eq!(references(&greedy), ["D5.S0.Carrier.Ring"]);
+        for malformed in [
+            format!("\u{feff}{text}"),
+            text.replace('\n', "\r\n"),
+            text.replace("[]", "[a,\n    b]"),
+            text.replace("G\n", "g\n"),
+            text.replace("x -/", "\u{3000}\t -/"),
+            text.replace("checker", "Checker"),
+            text.replace("; ", ";  "),
+            header("none"),
+            header("EDIT-ME"),
+            header(""),
+        ] {
+            assert!(references(&malformed).is_empty(), "{malformed}");
+        }
+    }
+}

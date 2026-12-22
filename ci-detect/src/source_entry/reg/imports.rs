@@ -1,5 +1,5 @@
-//! Only consume the Lean module header. A malformed header defers the
-//! diagnostic to the rule, just like malformed package metadata.
+//! Read the Lean module header lazily. Planning reports the first failure,
+//! while the historical closure probe defers it to the rule.
 use indexmap::IndexSet;
 use regex::Regex;
 use std::sync::LazyLock;
@@ -29,7 +29,7 @@ fn part(ch: char) -> bool {
             ))
 }
 
-fn token(mut text: &str) -> Option<(&str, &str)> {
+fn token(mut text: &str) -> Result<(&str, &str), &'static str> {
     loop {
         text = text.trim_start();
         if let Some(rest) = text.strip_prefix("--") {
@@ -45,7 +45,11 @@ fn token(mut text: &str) -> Option<(&str, &str)> {
                     depth -= 1;
                     text = rest;
                 } else {
-                    text = &text[text.chars().next()?.len_utf8()..];
+                    let ch = text
+                        .chars()
+                        .next()
+                        .ok_or("Lean block comment is unterminated.")?;
+                    text = &text[ch.len_utf8()..];
                 }
             }
         } else {
@@ -53,41 +57,48 @@ fn token(mut text: &str) -> Option<(&str, &str)> {
         }
     }
     let Some(first) = text.chars().next() else {
-        return Some(("", ""));
+        return Ok(("", ""));
     };
     if first == '"' {
         let mut chars = text.char_indices().skip(1);
         while let Some((i, ch)) = chars.next() {
             match ch {
                 '\\' => {
-                    chars.next()?;
+                    chars.next();
                 }
-                '"' => return Some(text.split_at(i + 1)),
+                '"' => return Ok(text.split_at(i + 1)),
                 _ => (),
             }
         }
-        return None;
+        return Err("Lean string literal is unterminated.");
     }
     if matches!(first, ')' | ']' | '}') {
-        return None;
+        return Err("Lean delimiters are unbalanced.");
     }
     if !start(first) && first != '«' {
-        return Some(text.split_at(first.len_utf8()));
+        return Ok(text.split_at(first.len_utf8()));
     }
     let mut rest = text;
     while let Some(c) = rest.chars().next() {
         if c == '«' {
-            rest = rest.split_once('»')?.1;
+            rest = rest
+                .split_once('»')
+                .ok_or("Lean quoted identifier is unterminated.")?
+                .1;
         } else if part(c) {
             rest = &rest[c.len_utf8()..];
         } else {
             break;
         }
     }
-    Some(text.split_at(text.len() - rest.len()))
+    Ok(text.split_at(text.len() - rest.len()))
 }
 
 pub(super) fn header(text: &str) -> Option<IndexSet<String>> {
+    strict(text).ok()
+}
+
+pub(in crate::source_entry) fn strict(text: &str) -> Result<IndexSet<String>, String> {
     static PLAIN: LazyLock<Regex> = LazyLock::new(|| {
         Regex::new(r"«([\p{L}\p{Nl}_][\p{L}\p{Nl}\p{Nd}\p{Mn}\p{Mc}\p{No}_']*)»").unwrap()
     });
@@ -105,21 +116,22 @@ pub(super) fn header(text: &str) -> Option<IndexSet<String>> {
             }
         }
         if word != "import" {
-            return Some(imports);
+            return Ok(imports);
         }
         (word, rest) = token(rest)?;
         if word == "all" {
             (word, rest) = token(rest)?;
         }
-        let first = word.chars().next()?;
-        if !start(first) && first.is_ascii() {
-            return None;
-        }
+        let first = word
+            .chars()
+            .next()
+            .filter(|&ch| start(ch) || !ch.is_ascii())
+            .ok_or("Lean import requires a module identifier.")?;
         // The original tokenizer consumes one UTF-16 code unit for a symbol.
         // A lone high surrogate cannot name a repository file. Its trailing
         // low surrogate then ends the import header before the next command.
         if first.len_utf16() == 2 {
-            return Some(imports);
+            return Ok(imports);
         }
         let name = PLAIN.replace_all(word, |parts: &regex::Captures<'_>| {
             // .NET tests letter categories one UTF-16 code unit at a time.
@@ -139,28 +151,67 @@ mod tests {
     #[test]
     fn supplementary_characters_follow_utf16_header_boundaries() {
         let text = "import «Ω».«𝒜»\nimport «A𝒜»\nimport 𝒜\nimport Later";
-        assert_eq!(
-            header(text).unwrap().into_iter().collect::<Vec<_>>(),
-            ["Ω.«𝒜»", "«A𝒜»"]
-        );
+        for parsed in [header(text).unwrap(), strict(text).unwrap()] {
+            assert_eq!(parsed.into_iter().collect::<Vec<_>>(), ["Ω.«𝒜»", "«A𝒜»"]);
+        }
     }
 
     #[test]
     fn only_the_header_is_consumed() {
         let text = "module prelude /- /- a -/ -/ public meta import all «Reg».Foo\n-- comment\nimport Reg.Foo\nimport A.«b.c»\nimport Ω.δ\ndef f := /-";
-        assert_eq!(
-            header(text).unwrap().into_iter().collect::<Vec<_>>(),
-            ["Reg.Foo", "A.«b.c»", "Ω.δ"]
-        );
-        for text in [
-            "import",
-            "import 3",
-            "import A /-",
-            "import «X",
-            "import A )",
-            "import A \"",
+        for parsed in [header(text).unwrap(), strict(text).unwrap()] {
+            assert_eq!(
+                parsed.into_iter().collect::<Vec<_>>(),
+                ["Reg.Foo", "A.«b.c»", "Ω.δ"]
+            );
+        }
+    }
+
+    #[test]
+    fn planning_reports_the_first_error_and_the_historical_probe_defers_it() {
+        let identifier = "Lean import requires a module identifier.";
+        let literal = "Lean string literal is unterminated.";
+        let brackets = "Lean delimiters are unbalanced.";
+        let comment = "Lean block comment is unterminated.";
+        for (text, message) in [
+            ("import", identifier),
+            ("import\n", identifier),
+            ("import 3", identifier),
+            ("import 3 /-", identifier),
+            ("import all -- missing", identifier),
+            ("import (", identifier),
+            ("import A /-", comment),
+            ("import A /- /-inner-/", comment),
+            ("import «X", "Lean quoted identifier is unterminated."),
+            ("import A.«B", "Lean quoted identifier is unterminated."),
+            ("import A )", brackets),
+            ("import B public meta ]", brackets),
+            ("import all }", brackets),
+            ("import A \"", literal),
+            ("import \"escape\\", literal),
+            ("import \"closed\"", identifier),
         ] {
+            assert_eq!(strict(text).unwrap_err(), message, "{text}");
             assert!(header(text).is_none(), "{text}");
         }
+    }
+
+    #[test]
+    fn planning_stops_after_the_first_non_import_token() {
+        for suffix in [
+            "def broken := /-",
+            "(",
+            "\"escaped\\\"quote\" )",
+            "theorem «",
+        ] {
+            let text =
+                format!("import First\npublic meta import all «First»\nimport Next\n{suffix}");
+            assert_eq!(
+                strict(&text).unwrap().into_iter().collect::<Vec<_>>(),
+                ["First", "Next"],
+                "{suffix}"
+            );
+        }
+        assert!(strict("module prelude -- no imports").unwrap().is_empty());
     }
 }
