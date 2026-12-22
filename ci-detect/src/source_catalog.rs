@@ -9,6 +9,27 @@ fn valid_span<T>(data: *const T, len: usize) -> bool {
 }
 
 /// # Safety
+/// The caller supplies a writable output buffer of at least capacity bytes.
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn trureturing_source_command_v1(
+    count: i32,
+    current: u32,
+    protected: u32,
+    output: *mut u8,
+    capacity: i32,
+) -> i32 {
+    if count < 0 || current > 1 || protected > 1 || capacity < 0 {
+        return -1;
+    }
+    let steps = source_catalog::command(count as usize, current == 1, protected == 1);
+    if steps.len() > capacity as usize || !valid_span(output, steps.len()) {
+        return -1;
+    }
+    unsafe { ptr::copy_nonoverlapping(steps.as_ptr(), output, steps.len()) };
+    steps.len() as i32
+}
+
+/// # Safety
 /// The input tables contain the stated readable entries and `output` contains
 /// `capacity` writable i32 entries for the duration of this call. No pointer
 /// escapes the call and the output table is disjoint from both inputs.
@@ -69,6 +90,41 @@ pub unsafe extern "C" fn trureturing_stamp_v1(
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn source_command_checks_shape_before_reading_and_checks_the_plane_before_decoding() {
+        let mut output = [0; 7];
+        for count in 0..=5 {
+            for current in [0, 1] {
+                for protected in [0, 1] {
+                    let n = unsafe {
+                        trureturing_source_command_v1(
+                            count,
+                            current,
+                            protected,
+                            output.as_mut_ptr(),
+                            7,
+                        )
+                    };
+                    let expected: &[u8] = match (count, current, protected) {
+                        (1, 1, _) => &[1, 5, 6, 7],
+                        (3, 1, 1) => &[1, 2, 3, 4, 5, 6, 7],
+                        _ => &[],
+                    };
+                    assert_eq!(n as usize, expected.len());
+                    assert_eq!(&output[..n as usize], expected);
+                }
+            }
+        }
+        for (count, flag, capacity) in [(-1, 1, 7), (1, 2, 7), (3, 1, 6), (1, 1, -1)] {
+            output.fill(42);
+            let result = unsafe {
+                trureturing_source_command_v1(count, flag, 1, output.as_mut_ptr(), capacity)
+            };
+            assert_eq!(result, -1);
+            assert_eq!(output, [42; 7]);
+        }
+    }
 
     fn plan(stages: &[i32], priority: &[u8], output: &mut [i32]) -> i32 {
         unsafe {
