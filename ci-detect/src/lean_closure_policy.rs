@@ -5,6 +5,44 @@ use vstd::prelude::*;
 
 verus! {
 
+pub fn missing_owner(scoped: bool, nonempty: bool, registered: bool, present: bool)
+    -> (missing: bool)
+    ensures missing == (scoped && nonempty && registered && !present),
+{
+    scoped && nonempty && registered && !present
+}
+
+pub fn report_sorry(frontier: bool, reg: bool, found: bool) -> (emit: bool)
+    ensures emit == (found && (!frontier || reg)),
+{
+    found && (reg || !frontier)
+}
+
+pub fn unexpected(sorry: bool, direct: bool, registered: bool, standard: bool) -> (extra: bool)
+    ensures extra == (!sorry && !direct && !registered && !standard),
+{
+    !(sorry || direct || registered || standard)
+}
+
+// SL-020 emits inspection failure alone, otherwise direct violations before extra closure.
+pub fn axiom_findings(failed: bool, owner: bool, direct: bool, extra: bool)
+    -> (order: Vec<u8>)
+    ensures
+        failed ==> order@ == seq![1u8],
+        !failed && !owner && direct && extra ==> order@ == seq![2u8, 3u8],
+        !failed && !owner && direct && !extra ==> order@ == seq![2u8],
+        !failed && (owner || !direct) && extra ==> order@ == seq![3u8],
+        !failed && (owner || !direct) && !extra ==> order.len() == 0,
+{
+    let mut order = Vec::new();
+    if failed { order.push(1); }
+    else {
+        if !owner && direct { order.push(2); }
+        if extra { order.push(3); }
+    }
+    order
+}
+
 pub fn report_member(root: bool, d5: bool, reg: bool, lean: bool) -> (member: bool)
     ensures member == (root || (d5 && lean) || (reg && lean)),
 {
