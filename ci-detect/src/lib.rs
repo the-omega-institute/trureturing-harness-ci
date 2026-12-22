@@ -17,6 +17,7 @@ pub mod policy;
 pub mod report_agreement;
 pub mod report_sources;
 pub mod rule_build_inputs;
+mod source_catalog;
 mod stage;
 pub mod topology_projects;
 pub mod tower;
