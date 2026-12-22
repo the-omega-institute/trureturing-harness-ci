@@ -45,6 +45,13 @@ fn status(data: &[u8]) -> Result<Changes, i32> {
 #[derive(Deserialize)]
 #[serde(tag = "op", rename_all = "snake_case", deny_unknown_fields)]
 enum Request {
+    ProtectedCommit {
+        base: String,
+        resolved: String,
+    },
+    ComparisonProbe {
+        exit: i32,
+    },
     Hex {
         text: Option<String>,
         digest: bool,
@@ -104,6 +111,11 @@ pub(super) fn run(operation: i32, data: &[u8]) -> Result<Vec<u8>, i32> {
     }
     use Request::*;
     match serde_json::from_slice(data).map_err(|_| -1)? {
+        ProtectedCommit { base, resolved } => encode(
+            policy::release_hex(base.as_bytes(), false)
+                && policy::protected_commit(base.as_bytes(), resolved.as_bytes()),
+        ),
+        ComparisonProbe { exit } => encode(policy::comparison_probe(exit)),
         Hex { text, digest } => {
             encode(text.is_some_and(|s| policy::release_hex(s.as_bytes(), digest)))
         }
@@ -177,6 +189,25 @@ pub(super) fn run(operation: i32, data: &[u8]) -> Result<Vec<u8>, i32> {
             active,
             registration,
         )),
+    }
+}
+
+#[test]
+fn protected_comparisons_preserve_case_and_probe_failures() {
+    let compare = |base: &str, resolved: &str| {
+        let request = serde_json::json!({"op":"protected_commit","base":base,"resolved":resolved});
+        serde_json::from_slice::<bool>(&run(9, &serde_json::to_vec(&request).unwrap()).unwrap())
+            .unwrap()
+    };
+    let base = "ABcd012345".repeat(4);
+    assert!(compare(&base, &base.to_ascii_lowercase()));
+    assert!(!compare(&base, &"a".repeat(40)));
+    assert!(!compare(&base, &base[..39]));
+    assert!(!compare(&"g".repeat(40), &"g".repeat(40)));
+    for (exit, expected) in [(0, 0), (1, 1), (-1, 2), (2, 2), (128, 2), (i32::MAX, 2)] {
+        let request = serde_json::json!({"op":"comparison_probe","exit":exit});
+        let result = run(9, &serde_json::to_vec(&request).unwrap()).unwrap();
+        assert_eq!(serde_json::from_slice::<i32>(&result).unwrap(), expected);
     }
 }
 

@@ -703,6 +703,41 @@ pub fn release_hex(text: &[u8], digest: bool) -> (valid: bool)
     hex_identifier(text, if digest { 64 } else { 40 }, !digest)
 }
 
+fn hex_fold(byte: u8) -> (value: u8)
+    ensures value == (if 65 <= byte <= 70 { byte + 32 } else { byte as int }),
+{
+    if 65 <= byte && byte <= 70 { byte + 32 } else { byte }
+}
+
+pub fn protected_commit(base: &[u8], resolved: &[u8]) -> (same: bool)
+    ensures same == (base.len() == 40 && resolved.len() == 40 &&
+        forall|i:int| 0 <= i < 40 ==>
+            (if 65 <= #[trigger] base@[i] <= 70 { base@[i] + 32 } else { base@[i] as int })
+            == (if 65 <= #[trigger] resolved@[i] <= 70 { resolved@[i] + 32 } else { resolved@[i] as int })),
+{
+    if base.len() != 40 || resolved.len() != 40 { return false; }
+    let mut i = 0;
+    while i < 40
+        invariant
+            i <= 40, base.len() == 40, resolved.len() == 40,
+            forall|j:int| 0 <= j < i ==>
+                (if 65 <= #[trigger] base@[j] <= 70 { base@[j] + 32 } else { base@[j] as int })
+                == (if 65 <= #[trigger] resolved@[j] <= 70 { resolved@[j] + 32 } else { resolved@[j] as int }),
+        decreases 40 - i,
+    {
+        if hex_fold(base[i]) != hex_fold(resolved[i]) { return false; }
+        i += 1;
+    }
+    true
+}
+
+// Probe results select immutable tree comparison, working tree diff or failure.
+pub fn comparison_probe(exit: i32) -> (action: u8)
+    ensures action == (if exit == 0 { 0u8 } else if exit == 1 { 1u8 } else { 2u8 }),
+{
+    if exit == 0 { 0 } else if exit == 1 { 1 } else { 2 }
+}
+
 fn hex_identifier(text: &[u8], length: usize, uppercase: bool) -> (valid: bool)
     ensures valid == (text.len() == length
         && forall|i:int| 0 <= i < text.len() ==> (48 <= #[trigger] text@[i] <= 57
