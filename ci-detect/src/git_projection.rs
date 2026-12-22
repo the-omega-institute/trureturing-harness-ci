@@ -192,9 +192,62 @@ pub unsafe extern "C" fn trureturing_git_projection_mode_v1(
     ) as i32
 }
 
+#[unsafe(no_mangle)]
+pub extern "C" fn trureturing_git_snapshot_v1(operation: u32, flags: u32, oid_units: u32) -> u32 {
+    use policy::snapshot;
+    let bit = |mask| flags & mask != 0;
+    match operation {
+        0 if flags < 32 && oid_units == 0 => {
+            snapshot::current(bit(1), bit(2), bit(4), bit(8), bit(16))
+        }
+        1 if flags < 8 && oid_units == 0 => snapshot::read(bit(1), bit(2), bit(4)),
+        2 if flags < 8 && oid_units == 0 => u32::from(snapshot::retain(bit(1), bit(2), bit(4))),
+        3 if flags < 2 => snapshot::protected(bit(1), oid_units),
+        _ => u32::MAX,
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn snapshot_classifies_in_probe_order_and_rejects_unknown_facts() {
+        let plan = trureturing_git_snapshot_v1;
+        for flags in 0..32 {
+            let expected = match flags {
+                n if n & 1 != 0 => 0,
+                n if n & 2 != 0 => 1,
+                n if n & 4 == 0 => 2,
+                12 | 28 => 3,
+                4 => 4,
+                20 => 5,
+                _ => unreachable!(),
+            };
+            assert_eq!(plan(0, flags, 0), expected);
+        }
+        for (op, invalid) in [(0, 32), (1, 8), (2, 8), (3, 2), (4, 0)] {
+            assert_eq!(plan(op, invalid, 0), u32::MAX);
+        }
+        assert_eq!(plan(0, 0, 1), u32::MAX);
+    }
+
+    #[test]
+    fn snapshot_preserves_hash_only_reads_and_per_path_retention() {
+        let plan = trureturing_git_snapshot_v1;
+        for flags in 0..8 {
+            assert_eq!(
+                plan(1, flags, 0),
+                if flags % 2 == 0 { 0 } else { flags / 2 }
+            );
+            assert_eq!(plan(2, flags, 0), u32::from(flags != 1));
+        }
+        for len in [0, 39, 40, 41, 64] {
+            for retain in [0, 1] {
+                assert_eq!(plan(3, retain, len), retain + 2 * u32::from(len == 40));
+            }
+        }
+    }
     #[test]
     fn shared_objects_keep_first_representative_without_retaining_other_paths() {
         let mut request = serde_json::json!({"rows":[

@@ -18,6 +18,8 @@ pub mod lean_closure;
 pub mod reg;
 #[path = "semantic_policy.rs"]
 pub mod semantic;
+#[path = "snapshot_policy.rs"]
+pub mod snapshot;
 #[path = "source_catalog_policy.rs"]
 pub mod source_catalog;
 #[path = "stage_policy.rs"]
