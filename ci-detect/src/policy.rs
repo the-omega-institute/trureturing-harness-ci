@@ -8,6 +8,8 @@ use vstd::prelude::*;
 pub mod blueprint;
 #[path = "bootstrap_policy.rs"]
 pub mod bootstrap;
+#[path = "canonical_headers_policy.rs"]
+pub mod canonical_headers;
 #[path = "dispatch_policy.rs"]
 pub mod dispatch;
 #[path = "duplicate_policy.rs"]
