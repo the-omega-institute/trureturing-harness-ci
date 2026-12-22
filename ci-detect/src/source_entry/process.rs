@@ -132,19 +132,16 @@ impl Failure {
     }
 }
 
-fn start_error(program: &str, executable: &Path, path: &Path, error: io::Error) -> Failure {
-    let root = path.display().to_string();
-    let suffix = if Path::new(program).is_absolute() && !root.ends_with('/') {
-        "/"
-    } else {
-        ""
-    };
+fn start_error(executable: &Path, path: &Path, error: io::Error) -> Failure {
+    // Directory spelling comes from the caller. AppContext.BaseDirectory
+    // includes its trailing separator, the repository root normally does not.
+    let root = path.display();
     let raw = error.to_string();
     let message = raw.split(" (os error ").next().unwrap_or(&raw);
     Failure {
         native_error: error.raw_os_error(),
         detail: format!(
-            "An error occurred trying to start process '{}' with working directory '{root}{suffix}'. {message}",
+            "An error occurred trying to start process '{}' with working directory '{root}'. {message}",
             executable.display()
         ),
     }
@@ -167,7 +164,6 @@ fn git_command(path: &Path, args: &[&str]) -> std::result::Result<Command, Failu
     });
     let Some(executable) = executable else {
         return Err(start_error(
-            "git",
             Path::new("git"),
             path,
             rustix::io::Errno::NOENT.into(),
@@ -178,7 +174,7 @@ fn git_command(path: &Path, args: &[&str]) -> std::result::Result<Command, Failu
             io::ErrorKind::InvalidInput,
             "nul byte found in provided data",
         );
-        start_error("git", &executable, path, error)
+        start_error(&executable, path, error)
     };
     let file = CString::new(executable.as_os_str().as_bytes()).map_err(invalid)?;
     let words = std::iter::once("git")
@@ -262,7 +258,7 @@ pub(super) fn run_detailed<T: Send>(
         .stdout(Stdio::piped())
         .stderr(Stdio::piped())
         .spawn()
-        .map_err(|e| start_error(program, Path::new(command.get_program()), path, e))?;
+        .map_err(|e| start_error(Path::new(command.get_program()), path, e))?;
     let deadline = Instant::now() + Duration::from_secs(seconds);
     let (streaming, limit) = match capture {
         Capture::Bounded(limit) => (false, limit),

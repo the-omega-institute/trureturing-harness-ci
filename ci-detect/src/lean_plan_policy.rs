@@ -94,6 +94,70 @@ pub fn affected(source: Source, frozen: bool) -> (action: Affected)
     }
 }
 
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum ProjectionFile { Null, Bytes, Missing }
+
+pub fn projection_file(input: bool, projects: bool, producer: bool, read: bool) -> (action: ProjectionFile)
+    ensures
+        (action == ProjectionFile::Null) == !(input || projects || producer),
+        (action == ProjectionFile::Bytes) == ((input || projects || producer) && read),
+        (action == ProjectionFile::Missing) == ((input || projects || producer) && !read),
+{
+    if !(input || projects || producer) { ProjectionFile::Null }
+    else if read { ProjectionFile::Bytes }
+    else { ProjectionFile::Missing }
+}
+
+// A byte outside ASCII cannot decode to a letter of the two allowed
+// responses or a line ending, even with UTF-8 replacement enabled.
+pub open spec fn answer(bytes: Seq<u8>, word: Seq<u8>) -> bool {
+    bytes.len() >= word.len()
+    && (forall|i: int| 0 <= i < word.len() ==> #[trigger] bytes[i] == word[i])
+    && (forall|i: int| word.len() <= i < bytes.len() ==> #[trigger] bytes[i] == 13 || bytes[i] == 10)
+}
+
+fn accepts(bytes: &[u8], word: &[u8]) -> (ok: bool)
+    ensures ok == answer(bytes@, word@),
+{
+    if bytes.len() < word.len() { return false; }
+    let mut i = 0;
+    while i < bytes.len()
+        invariant
+            i <= bytes.len(), word.len() <= bytes.len(),
+            forall|j:int| 0 <= j < i && j < word.len() ==> #[trigger] bytes@[j] == word@[j],
+            forall|j:int| word.len() <= j < i ==> #[trigger] bytes@[j] == 13 || bytes@[j] == 10,
+        decreases bytes.len() - i,
+    {
+        if i < word.len() {
+            if bytes[i] != word[i] { return false; }
+        } else if bytes[i] != 13 && bytes[i] != 10 { return false; }
+        i += 1;
+    }
+    true
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum ProjectionReply { Exit, Affected, Unaffected, Invalid }
+
+// Literal ASCII true and false, including only trailing CR and LF.
+pub fn projection_reply(code: i32, output: &[u8]) -> (step: ProjectionReply)
+    ensures
+        (step == ProjectionReply::Exit) == (code != 0),
+        (step == ProjectionReply::Affected) == (code == 0 && answer(output@, seq![116u8, 114u8, 117u8, 101u8])),
+        (step == ProjectionReply::Unaffected) == (code == 0 && answer(output@, seq![102u8, 97u8, 108u8, 115u8, 101u8])),
+        (step == ProjectionReply::Invalid) == (code == 0
+            && !answer(output@, seq![116u8, 114u8, 117u8, 101u8])
+            && !answer(output@, seq![102u8, 97u8, 108u8, 115u8, 101u8])),
+{
+    if code != 0 { ProjectionReply::Exit }
+    else if accepts(output, &[116, 114, 117, 101]) {
+        assert(output[0] == 116);
+        ProjectionReply::Affected
+    }
+    else if accepts(output, &[102, 97, 108, 115, 101]) { ProjectionReply::Unaffected }
+    else { ProjectionReply::Invalid }
+}
+
 pub fn include_debt(targets: usize, present: bool) -> (add: bool)
     ensures add == (targets > 0 && present),
 {

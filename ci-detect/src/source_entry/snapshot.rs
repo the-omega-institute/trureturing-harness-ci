@@ -99,7 +99,7 @@ impl Snapshot {
         .map_err(|e| e.to_string())?;
         let checker = managed.join("trureturing-ci-check");
         let reply = process::helper(
-            managed,
+            &managed.join(""),
             checker.to_str().ok_or("invalid checker path")?,
             &["filemap-snapshot-links"],
             &request,
