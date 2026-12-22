@@ -3,6 +3,7 @@ use crate::policy::{blueprint, finding};
 use std::{mem, ptr, slice};
 
 mod blueprint_stems;
+mod stratum_imports;
 
 pub(crate) fn valid_span<T>(data: *const T, len: usize) -> bool {
     !data.is_null()
