@@ -14,8 +14,12 @@ pub mod dispatch;
 pub mod duplicate;
 #[path = "finding_policy.rs"]
 pub mod finding;
+#[path = "generality_policy.rs"]
+pub mod generality;
 #[path = "lean_closure_policy.rs"]
 pub mod lean_closure;
+#[path = "mirror_policy.rs"]
+pub mod mirror;
 #[path = "reg_policy.rs"]
 pub mod reg;
 #[path = "semantic_policy.rs"]
