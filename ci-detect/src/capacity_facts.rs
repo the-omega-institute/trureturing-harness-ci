@@ -15,14 +15,10 @@ pub(crate) fn structural_exclusion(path: &str) -> bool {
     )
 }
 
-fn exclusions(units: &[u16]) -> u32 {
-    // Only ASCII patterns are compared here. Grouping uses the original UTF-16.
-    let path = String::from_utf16_lossy(units);
-    let structural = structural_exclusion(&path);
+pub(crate) fn problem_dossier(path: &str) -> bool {
     // The original regex ends in '$', which accepts a single terminal LF.
-    let dossier = path
-        .strip_suffix('\n')
-        .unwrap_or(&path)
+    path.strip_suffix('\n')
+        .unwrap_or(path)
         .strip_prefix("Problems/")
         .and_then(|s| s.strip_suffix(".md"))
         .is_some_and(|s| {
@@ -32,7 +28,14 @@ fn exclusions(units: &[u16]) -> u32 {
                         .bytes()
                         .all(|b| b.is_ascii_lowercase() || b.is_ascii_digit())
             })
-        });
+        })
+}
+
+fn exclusions(units: &[u16]) -> u32 {
+    // Only ASCII patterns are compared here. Grouping uses the original UTF-16.
+    let path = String::from_utf16_lossy(units);
+    let structural = structural_exclusion(&path);
+    let dossier = problem_dossier(&path);
     let extension = path.rsplit_once('.').map_or("", |(_, ext)| ext);
     let library = path.starts_with("Library/") && extension.eq_ignore_ascii_case("md");
     let data = matches!(

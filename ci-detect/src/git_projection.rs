@@ -5,7 +5,7 @@ use std::collections::HashSet;
 
 const PIN: &str = "Meta/tools-release.json";
 
-fn document(path: &str) -> bool {
+pub(crate) fn document(path: &str) -> bool {
     if path == "Meta/FILEMAP.toml" {
         return true;
     }

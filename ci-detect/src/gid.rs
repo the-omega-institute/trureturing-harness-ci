@@ -1,6 +1,9 @@
 use crate::policy;
 use serde::Serialize;
 
+#[path = "semantic_path.rs"]
+mod semantic_path;
+
 fn camel(s: &str) -> bool {
     policy::coordinate_segment(s.as_bytes(), true)
 }
