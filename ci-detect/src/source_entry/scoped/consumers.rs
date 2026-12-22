@@ -76,7 +76,7 @@ impl Graph {
 impl Inputs {
     /// Both readers operate on the original inputs. A successful projection
     /// distinguishes an unaffected snapshot (None) from no fixture roots.
-    pub fn plan_with(
+    pub(super) fn plan_with(
         &self,
         scribe: impl FnOnce(&IndexSet<String>) -> Result<IndexMap<String, Vec<String>>>,
         projection: impl FnOnce() -> Result<Option<Vec<String>>>,

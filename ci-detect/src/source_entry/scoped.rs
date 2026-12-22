@@ -1,6 +1,7 @@
 //! Native current/delta input stage. The installed commands still run
 //! the complete managed admission pipeline after validating their arguments.
 mod consumers;
+mod projection;
 mod reports;
 mod seeds;
 mod utility;
@@ -69,6 +70,7 @@ pub struct Inputs {
     current: snapshot::Snapshot,
     baseline: Option<snapshot::Snapshot>,
     prepared: Option<Prepared>,
+    projection: Option<OsString>,
     observations: Vec<render::Diagnostic>,
     pub paths: Vec<String>,
     /// Only the extra modules authenticated before planning, never the report snapshot.
@@ -241,6 +243,9 @@ impl<F: FnOnce(&str) -> Result<Vec<String>>> Read<'_, F> {
                 )?
             }
             8 => {
+                // Capture after reading the manifest, before the Inspector handoff.
+                data.projection =
+                    projection::binding(self.options.delta, |key| std::env::var_os(key));
                 data.unchanged_inspector = dependencies::installed(&data.current, root, managed)
                     .unchanged(
                         std::env::var_os("TRURETURING_NATIVE_INSPECTOR_HANDOFF").as_deref()

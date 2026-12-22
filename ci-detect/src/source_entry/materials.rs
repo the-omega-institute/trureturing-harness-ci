@@ -930,7 +930,7 @@ fn select(
         }
         let data = json!({"paths":available.collect::<Vec<_>>(),"materials":includes,"material_excludes":excludes});
         let result = process::helper(
-            managed,
+            &managed.join(""),
             &selector,
             &["registered-check-materials", "SL-003"],
             data.to_string().as_bytes(),

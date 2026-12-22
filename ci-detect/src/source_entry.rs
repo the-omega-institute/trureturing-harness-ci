@@ -6,6 +6,7 @@ mod delta;
 mod dependencies;
 mod frozen_record;
 mod git;
+mod managed_json;
 mod manifest;
 mod materials;
 mod process;
