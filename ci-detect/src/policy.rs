@@ -24,6 +24,8 @@ pub mod duplicate;
 pub mod finding;
 #[path = "generality_policy.rs"]
 pub mod generality;
+#[path = "judge_inputs_policy.rs"]
+pub mod judge_inputs;
 #[path = "lean_closure_policy.rs"]
 pub mod lean_closure;
 #[path = "ledger_policy.rs"]
