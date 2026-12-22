@@ -40,4 +40,47 @@ pub fn evidence(kind: bool, selector: bool, checked: bool, path_selector: bool)
     else { 0 }
 }
 
+// SL-011 accepts any file extension. Only a Blueprint path changes
+// the unknown-domain label. Evidence uses the same text as D5.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum DomainScope { Skip, Regular, Mirror }
+
+pub fn domain_scope(d5: bool, blueprint: bool, evidence: bool, nested_d5: bool,
+    depth: usize, stratum: &[u16]) -> (scope: DomainScope)
+    ensures
+        (scope != DomainScope::Skip) == (
+            ((d5 && depth >= 4) || ((blueprint || evidence) && nested_d5 && depth >= 5))
+            && stratum.len() == 2 && stratum@[0] == 83 && 48 <= stratum@[1] <= 52),
+        (scope == DomainScope::Mirror) == (scope != DomainScope::Skip && !d5 && blueprint),
+{
+    if stratum.len() != 2 || stratum[0] != 83 || stratum[1] < 48 || stratum[1] > 52 {
+        DomainScope::Skip
+    } else if d5 && depth >= 4 {
+        DomainScope::Regular
+    } else if nested_d5 && depth >= 5 && (blueprint || evidence) {
+        if blueprint { DomainScope::Mirror } else { DomainScope::Regular }
+    } else {
+        DomainScope::Skip
+    }
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum DomainFinding { None, Unknown, UnknownMirror, WrongStratum }
+
+pub fn domain_finding(scope: DomainScope, present: bool, equal: bool) -> (result: DomainFinding)
+    ensures
+        (result == DomainFinding::None) == (scope == DomainScope::Skip || (present && equal)),
+        (result == DomainFinding::Unknown) == (scope == DomainScope::Regular && !present),
+        (result == DomainFinding::UnknownMirror) == (scope == DomainScope::Mirror && !present),
+        (result == DomainFinding::WrongStratum) == (scope != DomainScope::Skip && present && !equal),
+{
+    match scope {
+        DomainScope::Skip => DomainFinding::None,
+        _ if present && equal => DomainFinding::None,
+        _ if present => DomainFinding::WrongStratum,
+        DomainScope::Mirror => DomainFinding::UnknownMirror,
+        DomainScope::Regular => DomainFinding::Unknown,
+    }
+}
+
 }

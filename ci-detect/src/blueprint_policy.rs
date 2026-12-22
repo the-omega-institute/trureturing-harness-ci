@@ -5,6 +5,15 @@ use vstd::prelude::*;
 
 verus! {
 
+// SL-023 consumes the shared Scribe contract's classification. Whether
+// LaTeX is itself valid is not part of this admission decision.
+pub fn describe_blocks(required: bool, failed: bool, origin: &[u16], derived: &[u16])
+    -> (block: bool)
+    ensures block == (required && !failed && origin@ != derived@),
+{
+    required && !failed && super::finding::ordinal(origin, derived) != 0
+}
+
 // SL-025 is lexical, including empty stems. SL-015's definition parser
 // would reject some of these paths and cannot be used for membership.
 pub fn stem_kind(path: &[u16], root: &[u16], markdown: &[u16], source: &[u16]) -> (kind: u8)

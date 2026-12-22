@@ -114,6 +114,52 @@ unsafe extern "C" fn trureturing_blueprint_stems_v1(
     .unwrap_or(-1)
 }
 
+type Emit = extern "C" fn(*const u16, i32) -> i32;
+
+/// # Safety
+/// The caller pins each UTF-16 field and the two tables for this call.
+/// The synchronous callback copies the message and cannot unwind.
+#[unsafe(no_mangle)]
+unsafe extern "C" fn trureturing_describe_latex_v1(
+    names: *const *const u16,
+    lengths: *const i32,
+    count: i32,
+    required: i32,
+    failed: i32,
+    emit: Option<Emit>,
+) -> i32 {
+    std::panic::catch_unwind(|| {
+        // SAFETY: fields are borrowed only for this invocation.
+        let fields = unsafe { super::paths(names, lengths, count) }?;
+        match (fields.as_slice(), emit) {
+            ([path], None) => Ok(i32::from(matches!(entry(path), Some(Entry::Source(_))))),
+            ([node, origin], Some(emit)) if matches!(required | failed, 0 | 1) => {
+                if !blueprint::describe_blocks(
+                    required == 1,
+                    failed == 1,
+                    origin,
+                    &b"lean-derived".map(u16::from),
+                ) {
+                    return Ok(0);
+                }
+                let mut message: Vec<u16> = "theorem-class Describe ".encode_utf16().collect();
+                message.extend_from_slice(node);
+                message
+                    .extend(" is projectable and its formula must be Lean-derived".encode_utf16());
+                let len = i32::try_from(message.len()).map_err(|_| ())?;
+                if emit(message.as_ptr(), len) != 0 {
+                    return Err(());
+                }
+                Ok(1)
+            }
+            _ => Err(()),
+        }
+    })
+    .ok()
+    .and_then(Result::ok)
+    .unwrap_or(-1)
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -121,6 +167,45 @@ mod tests {
 
     fn units(name: &str) -> Vec<u16> {
         name.encode_utf16().collect()
+    }
+
+    #[test]
+    fn describe_preserves_raw_node_units_and_stops_on_emit_failure() {
+        extern "C" fn reject(message: *const u16, len: i32) -> i32 {
+            // SAFETY: the producing call lends this buffer until return.
+            let data = unsafe { std::slice::from_raw_parts(message, len as usize) };
+            if data.windows(3).any(|part| part == [0xd800, 0, 0xdc00]) {
+                -1
+            } else {
+                0
+            }
+        }
+        let node = [0xd800u16, 0, 0xdc00];
+        for (origin, required, failed, expected) in [
+            ("lean-derived", 1, 0, 0),
+            ("lean-derived\0", 1, 0, -1),
+            ("Lean-derived", 1, 0, -1),
+            ("", 0, 0, 0),
+            ("", 1, 1, 0),
+            ("", 1, 0, -1),
+            ("lean-derived", 2, 0, -1),
+        ] {
+            let origin = units(origin);
+            let fields = [node.as_ptr(), origin.as_ptr()];
+            let lengths = [3, origin.len() as i32];
+            // SAFETY: the fields and both tables outlive the synchronous call.
+            let result = unsafe {
+                trureturing_describe_latex_v1(
+                    fields.as_ptr(),
+                    lengths.as_ptr(),
+                    2,
+                    required,
+                    failed,
+                    Some(reject),
+                )
+            };
+            assert_eq!(result, expected);
+        }
     }
 
     #[test]
