@@ -5,6 +5,69 @@ use vstd::prelude::*;
 
 verus! {
 
+// SL-025 is lexical, including empty stems. SL-015's definition parser
+// would reject some of these paths and cannot be used for membership.
+pub fn stem_kind(path: &[u16], root: &[u16], markdown: &[u16], source: &[u16]) -> (kind: u8)
+    ensures
+        kind <= 2,
+        (kind == 1) == (super::bootstrap::occurs(path@, root@, false, 0)
+            && super::bootstrap::occurs(path@, markdown@, false, path.len() - markdown.len())),
+        (kind == 2) == (super::bootstrap::occurs(path@, root@, false, 0)
+            && !super::bootstrap::occurs(path@, markdown@, false, path.len() - markdown.len())
+            && super::bootstrap::occurs(path@, source@, false, path.len() - source.len())),
+{
+    if !super::bootstrap::matches(path, root, 1, false) { 0 }
+    else if super::bootstrap::matches(path, markdown, 2, false) { 1 }
+    else if super::bootstrap::matches(path, source, 2, false) { 2 }
+    else { 0 }
+}
+
+#[repr(i32)]
+#[derive(Clone, Copy, PartialEq, Eq, Debug)]
+pub enum StemStep {
+    Protected, MarkdownAffected, SourceAffected, Paired, InBaseline,
+    Changed, ProtectedGrowth, MissingSource, MissingProjection, Skip,
+}
+
+pub fn current_stem(source: bool, paired: bool, protected: bool) -> (step: StemStep)
+    ensures
+        (step == StemStep::MissingSource) == (!source && !paired),
+        (step == StemStep::MissingProjection) == (source && !paired && !protected),
+        (step == StemStep::Skip) == (paired || (source && protected)),
+{
+    if paired { StemStep::Skip }
+    else if !source { StemStep::MissingSource }
+    else if protected { StemStep::Skip }
+    else { StemStep::MissingProjection }
+}
+
+// One predicate at a time. Impact includes implementation rechecks, while
+// candidate-only growth requires an actual change to the source itself.
+pub fn delta_step(probe: StemStep, hit: bool) -> (next: StemStep)
+    ensures
+        (next == StemStep::MarkdownAffected) == (probe == StemStep::Protected && hit),
+        (next == StemStep::SourceAffected) == (probe == StemStep::MarkdownAffected && !hit),
+        (next == StemStep::Paired) == ((probe == StemStep::MarkdownAffected
+            || probe == StemStep::SourceAffected) && hit),
+        (next == StemStep::InBaseline) == (probe == StemStep::Paired && !hit),
+        (next == StemStep::Changed) == (probe == StemStep::InBaseline && !hit),
+        (next == StemStep::ProtectedGrowth) == (probe == StemStep::Changed && hit),
+        (next == StemStep::MissingProjection) == ((probe == StemStep::InBaseline && hit)
+            || ((probe == StemStep::Changed || probe == StemStep::ProtectedGrowth) && !hit)),
+        next != StemStep::Protected && next != StemStep::MissingSource,
+{
+    match probe {
+        StemStep::Protected => if hit { StemStep::MarkdownAffected } else { StemStep::Skip },
+        StemStep::MarkdownAffected => if hit { StemStep::Paired } else { StemStep::SourceAffected },
+        StemStep::SourceAffected => if hit { StemStep::Paired } else { StemStep::Skip },
+        StemStep::Paired => if hit { StemStep::Skip } else { StemStep::InBaseline },
+        StemStep::InBaseline => if hit { StemStep::MissingProjection } else { StemStep::Changed },
+        StemStep::Changed => if hit { StemStep::ProtectedGrowth } else { StemStep::MissingProjection },
+        StemStep::ProtectedGrowth => if hit { StemStep::Skip } else { StemStep::MissingProjection },
+        _ => StemStep::Skip,
+    }
+}
+
 // 1 is a direct supporting file, 2 a direct project, 3 a definition source.
 pub fn classify(direct: bool, support: bool, project_suffix: bool, stem: bool,
     definition: bool, round_trip: bool) -> (kind: u32)
