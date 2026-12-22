@@ -6,7 +6,9 @@ mod anchor_references;
 mod blueprint_stems;
 mod constructor_budget;
 mod domains;
+mod frozen;
 mod hearts_delta;
+mod judge_inputs;
 mod stratum_imports;
 
 pub(crate) fn valid_span<T>(data: *const T, len: usize) -> bool {
