@@ -187,7 +187,6 @@ mod tests {
                 body: body.map(|text| Arc::from(text.as_bytes())),
                 identity: None,
                 mode: "100644",
-                indexed: false,
             },
         );
     }

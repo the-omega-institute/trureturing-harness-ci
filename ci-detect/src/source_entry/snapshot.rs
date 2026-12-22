@@ -1,6 +1,6 @@
 use super::{Result, git, process};
 use crate::{gid::semantic_path, git_inventory, git_projection, policy};
-use indexmap::{IndexMap, IndexSet};
+use indexmap::IndexMap;
 use std::{
     collections::HashSet, fs, io, os::unix::fs::PermissionsExt, path::Path, sync::Arc, thread,
 };
@@ -9,7 +9,6 @@ pub(super) struct Entry {
     pub body: Option<Arc<[u8]>>,
     pub identity: Option<String>,
     pub mode: &'static str,
-    pub indexed: bool,
 }
 impl Entry {
     pub fn bytes(&self) -> &[u8] {
@@ -20,9 +19,14 @@ impl Entry {
 #[derive(Default)]
 pub(super) struct Snapshot {
     pub files: IndexMap<String, Entry>,
-    pub inventory: IndexSet<String>,
+    // Keep index mode even when a tracked path is absent from the worktree.
+    pub inventory: IndexMap<String, Option<String>>,
 }
 impl Snapshot {
+    pub fn index_mode(&self, path: &str) -> Option<&str> {
+        self.inventory.get(path)?.as_deref()
+    }
+
     pub fn text(&self, path: &str) -> Result<&str> {
         let bytes = self
             .files
@@ -129,7 +133,7 @@ impl Snapshot {
                 continue;
             }
             let prefix = format!("{target}/");
-            for member in &self.inventory {
+            for member in self.inventory.keys() {
                 if member.starts_with(&prefix)
                     && !self.files.contains_key(member)
                     && metadata(&root.join(member), false)?.is_some()
@@ -223,7 +227,7 @@ fn inspect(
     }
     Ok(())
 }
-fn load(root: &Path, path: &str, indexed: bool, read_body: bool) -> Result<Option<Entry>> {
+fn load(root: &Path, path: &str, read_body: bool) -> Result<Option<Entry>> {
     let full = root.join(path);
     let info = metadata(&full, false)?;
     let kind = policy::snapshot::current(
@@ -263,7 +267,6 @@ fn load(root: &Path, path: &str, indexed: bool, read_body: bool) -> Result<Optio
         body,
         identity: None,
         mode,
-        indexed,
     }))
 }
 fn target(root: &Path, path: &str) -> Result<Arc<[u8]>> {
@@ -333,7 +336,7 @@ pub(super) fn selected(
         .iter()
         .filter(|(_, file)| file.mode == "120000")
         .filter_map(|(path, file)| referent(path, std::str::from_utf8(file.bytes()).ok()?))
-        .filter(|path| !snapshot.inventory.contains(path))
+        .filter(|path| !snapshot.inventory.contains_key(path))
         .collect();
     if !missing.is_empty() {
         missing.sort_by(|a, b| a.encode_utf16().cmp(b.encode_utf16()));
@@ -381,17 +384,10 @@ fn collect(
         thread::scope(|scope| {
             for (rows, results) in window.chunks(chunk).zip(probes.chunks_mut(chunk)) {
                 let paths = &paths;
-                let count = tracked.len();
-                let tracked_modes = &tracked;
                 scope.spawn(move || {
                     for (&i, out) in rows.iter().zip(results) {
                         if out.is_ok() {
-                            *out = load(
-                                root,
-                                &paths[i],
-                                i < count && tracked_modes[i].mode == "100644",
-                                read_body(&paths[i]),
-                            );
+                            *out = load(root, &paths[i], read_body(&paths[i]));
                         }
                     }
                 });
@@ -399,7 +395,9 @@ fn collect(
         });
         for (&i, result) in window.iter().zip(probes) {
             let path = &paths[i];
-            snapshot.inventory.insert(path.clone());
+            snapshot
+                .inventory
+                .insert(path.clone(), tracked.get(i).map(|row| row.mode.clone()));
             if let Some(mut file) = result? {
                 if file.mode == "120000" {
                     file.body = Some(target(root, path)?);
@@ -445,7 +443,6 @@ impl Snapshot {
                     body: None,
                     identity: None,
                     mode: "100644",
-                    indexed: false,
                 },
             );
         }
@@ -481,9 +478,8 @@ impl Snapshot {
                 body,
                 identity: Some(format!("{algorithm}{}", row.oid)),
                 mode,
-                indexed: true,
             };
-            self.inventory.insert(row.path.clone());
+            self.inventory.insert(row.path.clone(), Some(row.mode));
             if self.files.insert(row.path.clone(), entry).is_some() {
                 return Err(format!("duplicate repository entry: {}", row.path));
             }
@@ -536,19 +532,20 @@ mod tests {
     fn retired_members_sort_with_entries_without_entering_git_inventory() {
         let mut snapshot = Snapshot::default();
         let pin = git::PIN.to_owned();
-        snapshot.inventory.insert(pin.clone());
+        snapshot
+            .inventory
+            .insert(pin.clone(), Some("100644".into()));
         snapshot.files.insert(
             pin.clone(),
             Entry {
                 body: Some(Arc::from(b"pin".as_slice())),
                 identity: Some("git-sha1:original".to_owned()),
                 mode: "100644",
-                indexed: true,
             },
         );
         let members = ["tools/\u{e000}".to_owned(), "tools/\u{10000}".to_owned()];
         snapshot.add_retired(&members).unwrap();
-        assert_eq!(snapshot.inventory.iter().collect::<Vec<_>>(), [&pin]);
+        assert_eq!(snapshot.inventory.keys().collect::<Vec<_>>(), [&pin]);
         assert_eq!(
             snapshot.files.keys().collect::<Vec<_>>(),
             [&pin, &members[1], &members[0]]
@@ -556,7 +553,11 @@ mod tests {
         assert_eq!(snapshot.files[&pin].bytes(), b"pin");
         for path in &members {
             let entry = &snapshot.files[path];
-            assert!(entry.body.is_none() && entry.identity.is_none() && !entry.indexed);
+            assert!(
+                entry.body.is_none()
+                    && entry.identity.is_none()
+                    && !snapshot.inventory.contains_key(path)
+            );
         }
     }
 
@@ -570,13 +571,17 @@ mod tests {
             fs::create_dir(root.join(target)).unwrap();
             let file = format!("{target}/present");
             fs::write(root.join(&file), "body").unwrap();
-            let entry = load(root, &file, true, true).unwrap().unwrap();
-            snapshot.inventory.insert(file.clone());
+            let entry = load(root, &file, true).unwrap().unwrap();
+            snapshot
+                .inventory
+                .insert(file.clone(), Some("100644".into()));
             snapshot.files.insert(file, entry);
-            snapshot.inventory.insert(format!("{target}/missing"));
+            snapshot
+                .inventory
+                .insert(format!("{target}/missing"), Some("100644".into()));
         }
         fs::write(root.join("skills-other"), "").unwrap();
-        snapshot.inventory.insert("skills-other".into());
+        snapshot.inventory.insert("skills-other".into(), None);
         snapshot.recheck_directories(root, &links).unwrap();
 
         let missing = root.join("skills/missing");
@@ -611,7 +616,7 @@ mod tests {
                 "The path '{}' is too long, or a component of the specified path is too long.",
                 root.join(&path).display()
             );
-            assert_eq!(load(root, &path, false, true).err(), Some(expected));
+            assert_eq!(load(root, &path, true).err(), Some(expected));
         }
     }
 }

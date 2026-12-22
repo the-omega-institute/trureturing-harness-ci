@@ -26,7 +26,7 @@ fn removed(before: &Snapshot, current: &Snapshot) -> bool {
         return false;
     };
     old.mode == "100644"
-        && new.indexed
+        && current.index_mode(MAP) == Some(old.mode)
         && new.mode == old.mode
         && old
             .body
@@ -38,7 +38,7 @@ fn removed(before: &Snapshot, current: &Snapshot) -> bool {
 fn active(snapshot: &Snapshot) -> bool {
     snapshot
         .inventory
-        .iter()
+        .keys()
         .chain(snapshot.files.keys())
         .any(|p| p == PIN || p == "tools" || git_release::tool(p))
 }
@@ -245,13 +245,13 @@ mod tests {
     fn registration_needs_both_modes_original_bytes_and_an_index_entry() {
         let make = |body: &[u8]| {
             let mut snapshot = Snapshot::default();
+            snapshot.inventory.insert(MAP.into(), Some("100644".into()));
             snapshot.files.insert(
                 MAP.into(),
                 Entry {
                     body: Some(Arc::from(body)),
                     identity: None,
                     mode: "100644",
-                    indexed: true,
                 },
             );
             snapshot
@@ -259,9 +259,11 @@ mod tests {
         let old = make(b"files = [\n {pattern = 'Meta/tools-release.json'},\n]\n");
         let mut new = make(b"files = [\n]\n");
         assert!(removed(&old, &new));
-        new.files[MAP].indexed = false;
+        new.inventory[MAP] = None;
         assert!(!removed(&old, &new));
-        new.files[MAP].indexed = true;
+        new.inventory[MAP] = Some("100755".into());
+        assert!(!removed(&old, &new));
+        new.inventory[MAP] = Some("100644".into());
         new.files[MAP].mode = "100755";
         assert!(!removed(&old, &new));
         new.files[MAP].mode = "100644";
@@ -288,7 +290,7 @@ mod tests {
         let mut snapshot = Snapshot::default();
         for path in [PIN, "tools", "tools/late.lean", "toolshed/x"] {
             snapshot.inventory.clear();
-            snapshot.inventory.insert(path.into());
+            snapshot.inventory.insert(path.into(), None);
             assert_eq!(active(&snapshot), path != "toolshed/x");
         }
     }

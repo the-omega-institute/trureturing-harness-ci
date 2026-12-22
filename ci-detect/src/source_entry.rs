@@ -2,6 +2,7 @@
 //! until historical releases and the remaining policy grammar are qualified.
 mod changed;
 mod delta;
+mod dependencies;
 mod git;
 mod manifest;
 mod materials;

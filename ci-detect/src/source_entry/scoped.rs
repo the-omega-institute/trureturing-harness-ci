@@ -1,5 +1,6 @@
 //! Native current/delta input stage. The installed commands still run
 //! the complete managed admission pipeline after validating their arguments.
+use super::dependencies::{self, Sources};
 use super::{Output, Prepared, Result, git, manifest, read_changed_paths, render, snapshot, timed};
 use crate::policy::{add_check_option, check_options_complete, source_catalog};
 use std::{borrow::Cow, ffi::OsString, path::Path};
@@ -62,10 +63,48 @@ pub struct Inputs {
     prepared: Option<Prepared>,
     observations: Vec<render::Diagnostic>,
     pub paths: Vec<String>,
+    /// Only the extra modules authenticated before planning, never the report snapshot.
+    pub unchanged_inspector: Sources,
     pub historical_projects: Option<std::collections::BTreeMap<String, String>>,
 }
 
 impl Inputs {
+    /// Run at the Project step after the report artifact names are validated.
+    /// Even if planning kept Inspector modules, authenticate the original view
+    /// again. A second read may fail independently.
+    pub fn report_dependencies(
+        &self,
+        root: &Path,
+        managed: &Path,
+        artifacts: usize,
+    ) -> std::result::Result<Sources, Output> {
+        self.project(artifacts, |paths| {
+            dependencies::installed(&self.current, root, managed).read(paths)
+        })
+    }
+
+    fn project(
+        &self,
+        artifacts: usize,
+        read: impl FnOnce(&[&str]) -> Result<Sources>,
+    ) -> std::result::Result<Sources, Output> {
+        if !matches!(
+            crate::policy::scoped_start(false, artifacts, 0, true),
+            crate::policy::ScopedStep::Project
+        ) {
+            return Ok(Sources::new());
+        }
+        let git = self
+            .prepared
+            .as_ref()
+            .and_then(|p| p.git_changes_before_release_expansion.as_ref());
+        let paths: Vec<_> = match git {
+            Some(git) => git.keys().map(String::as_str).collect(),
+            None => self.paths.iter().map(String::as_str).collect(),
+        };
+        read(&paths).map_err(|e| self.failure(e))
+    }
+
     /// Later infrastructure errors keep any mixed-plane observation.
     pub fn failure(&self, message: String) -> Output {
         render::failure(&self.observations, false, message)
@@ -194,6 +233,15 @@ impl Options<'_> {
             failure: None,
         };
         if !steps.is_empty() && source_catalog::execute(&steps, &mut read) {
+            let data = &mut read.inputs;
+            data.unchanged_inspector = dependencies::installed(&data.current, root, managed)
+                .unchanged(
+                    std::env::var_os("TRURETURING_NATIVE_INSPECTOR_HANDOFF").as_deref()
+                        == Some("1".as_ref()),
+                    data.prepared.as_ref(),
+                    &data.paths,
+                )
+                .map_err(|e| data.failure(e))?;
             Ok(read.inputs)
         } else {
             Err(read.failure.unwrap_or_else(|| {
@@ -208,6 +256,52 @@ impl Options<'_> {
 mod tests {
     use super::*;
     use std::{fs, process::Command};
+
+    #[test]
+    fn reports_reauthenticate_the_original_paths_only_when_artifacts_exist() {
+        let mut inputs = Inputs {
+            paths: vec!["expanded.lean".into()],
+            prepared: Some(Prepared {
+                revision: "ab".repeat(20),
+                git_changes_before_release_expansion: Some(
+                    [(git::PIN.to_owned(), 2)].into_iter().collect(),
+                ),
+                changes: Default::default(),
+                retired_archive: None,
+                retired: None,
+            }),
+            ..Inputs::default()
+        };
+        inputs
+            .unchanged_inspector
+            .insert("expanded.lean".into(), b"old".as_slice().into());
+        assert!(
+            inputs
+                .project(0, |_| panic!("unexpected reader"))
+                .is_ok_and(|s| s.is_empty())
+        );
+        let failure = inputs
+            .project(2, |paths| {
+                assert_eq!(paths, [git::PIN]);
+                Err("second read failed".into())
+            })
+            .unwrap_err();
+        assert_eq!(failure.exit, 2);
+        assert_eq!(
+            failure.stderr,
+            "INFRASTRUCTURE_FAILURE second read failed\n"
+        );
+        assert_eq!(&*inputs.unchanged_inspector["expanded.lean"], b"old");
+        inputs.prepared = None;
+        assert!(
+            inputs
+                .project(1, |paths| {
+                    assert_eq!(paths, ["expanded.lean"]);
+                    Ok(Sources::new())
+                })
+                .is_ok_and(|s| s.is_empty())
+        );
+    }
 
     #[test]
     fn scope_and_delta_preserve_option_roles_and_order() {

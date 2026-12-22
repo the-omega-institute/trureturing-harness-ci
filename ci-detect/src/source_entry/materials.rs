@@ -113,7 +113,7 @@ fn digest(hash: &str) -> bool {
 }
 // JsonDocument enumerates object members in declaration order, including
 // duplicate names. Do not deserialize the evidence into a last-wins map.
-struct Members<'a>(Vec<(String, &'a RawValue)>);
+pub(super) struct Members<'a>(pub(super) Vec<(String, &'a RawValue)>);
 
 impl<'de> Deserialize<'de> for Members<'de> {
     fn deserialize<D: serde::Deserializer<'de>>(d: D) -> std::result::Result<Self, D::Error> {
@@ -231,7 +231,7 @@ fn location(prefix: &str, path: &str) -> String {
     format!("{path}LineNumber: {line} | BytePositionInLine: {column}.")
 }
 
-fn conversion(text: &str, raw: &RawValue, kind: &str, path: &str) -> String {
+pub(super) fn conversion(text: &str, raw: &RawValue, kind: &str, path: &str) -> String {
     // raw is a borrowed JSON token in text. Arrays and objects fail at the
     // opening token, scalar tokens at the end of the value.
     let token = raw.get();
@@ -412,6 +412,28 @@ pub(super) fn document_property<'a>(bytes: &'a [u8], name: &str) -> Result<&'a [
     Ok(&bytes[start..start + token.len()])
 }
 
+pub(super) fn document_string(raw: &[u8]) -> Result<Option<String>> {
+    match raw {
+        b"null" => Ok(None),
+        [b'"', ..] => {
+            let text = std::str::from_utf8(raw)
+                .map_err(|_| "Cannot transcode invalid UTF-8 JSON text to UTF-16 string.")?;
+            serde_json::from_str::<String>(text).map_err(|error| {
+                if error
+                    .to_string()
+                    .starts_with("unexpected end of hex escape")
+                {
+                    "Cannot read incomplete UTF-16 JSON text as string with missing low surrogate."
+                        .to_owned()
+                } else {
+                    error.to_string()
+                }
+            }).map(Some)
+        }
+        _ => Err(element_type("String", raw)),
+    }
+}
+
 pub(super) fn element_type(expected: &str, token: &[u8]) -> String {
     let actual = match token[0] {
         b'[' => "Array",
@@ -499,6 +521,29 @@ impl Prefix<'_> {
         }
         let token = if container {
             &self.rest[..1]
+        } else if let Some(literal) = ["true", "false", "null"]
+            .into_iter()
+            .find(|word| word.as_bytes().first() == Some(first))
+        {
+            // JsonDocument quotes the entire remaining input, but locates
+            // the error at the first byte that differs from the literal.
+            if !self.rest.starts_with(literal) {
+                let matched = self
+                    .rest
+                    .bytes()
+                    .zip(literal.bytes())
+                    .take_while(|(a, b)| a == b)
+                    .count();
+                let token = self.rest;
+                self.rest = &token[matched..];
+                return Err(self.at(
+                    path,
+                    &format!(
+                        "'{token}' is an invalid JSON literal. Expected the literal '{literal}'."
+                    ),
+                ));
+            }
+            literal
         } else {
             let mut tokens = serde_json::Deserializer::from_str(self.rest).into_iter::<&RawValue>();
             let Some(Ok(raw)) = tokens.next() else {
@@ -542,15 +587,6 @@ impl Prefix<'_> {
     fn unfinished(&mut self, path: &str) -> String {
         let token = self.rest;
         self.rest = "";
-        if let Some(literal) = ["true", "false", "null"]
-            .into_iter()
-            .find(|s| s.starts_with(token))
-        {
-            return self.at(
-                path,
-                &format!("'{token}' is an invalid JSON literal. Expected the literal '{literal}'."),
-            );
-        }
         if token.starts_with('"') {
             self.at(
                 path,
@@ -570,6 +606,10 @@ impl Prefix<'_> {
         loop {
             self.whitespace();
             if self.rest.starts_with(['}', ']']) {
+                if self.original.is_some() && self.rest.starts_with(if object { ']' } else { '}' })
+                {
+                    return Err(self.unexpected("is invalid without a matching open."));
+                }
                 self.rest = &self.rest[1..];
                 if let Shape::Record(kind) = shape {
                     check_required(kind, |key| seen.contains(key))?;
@@ -580,7 +620,23 @@ impl Prefix<'_> {
                 Shape::Array(_) => format!("{path}[{index}]"),
                 _ => path.to_owned(),
             };
+            if self.original.is_some()
+                && index > 0
+                && !self.rest.is_empty()
+                && !self.rest.starts_with(',')
+            {
+                return Err(
+                    self.unexpected("is invalid after a value. Expected either ',', '}', or ']'.")
+                );
+            }
             if let Some(after) = self.rest.strip_prefix(',') {
+                if self.original.is_some() && index == 0 {
+                    return Err(self.unexpected(if object {
+                        "is an invalid start of a property name. Expected a '\"'."
+                    } else {
+                        "is an invalid start of a value."
+                    }));
+                }
                 // A comma at EOF is reported at its own byte, unless the
                 // reader has already advanced into following whitespace.
                 if !after.is_empty() {
@@ -711,7 +767,9 @@ fn published(
 ) -> Result<indexmap::IndexMap<String, Arc<[u8]>>> {
     let enabled = literals.iter().any(|s| ANALYZERS.contains(&s.as_str()))
         && snapshot.files.contains_key(ANALYZER)
-        && !ANALYZERS.iter().any(|&p| snapshot.inventory.contains(p));
+        && !ANALYZERS
+            .iter()
+            .any(|&p| snapshot.inventory.contains_key(p));
     let mut result = indexmap::IndexMap::new();
     if !enabled && hashes.is_empty() {
         return Ok(result);
@@ -720,7 +778,7 @@ fn published(
     for p in literals.iter().filter(|p| !p.contains('*')) {
         let source = policy::material_source(
             snapshot.files.contains_key(p),
-            snapshot.inventory.contains(p),
+            snapshot.inventory.contains_key(p),
             enabled && ANALYZERS.contains(&p.as_str()),
             hashes.contains_key(p),
         );
@@ -800,7 +858,7 @@ fn select(
             .into());
         }
     }
-    let hashes = if path == REGISTRY && !snapshot.inventory.contains(super::git::PIN) {
+    let hashes = if path == REGISTRY && !snapshot.inventory.contains_key(super::git::PIN) {
         published_hashes(text)?
     } else {
         HashMap::new()
@@ -999,7 +1057,7 @@ fn validate(doc: &Value) -> Result<()> {
     Ok(())
 }
 pub(super) fn build_inputs(snapshot: &Snapshot, managed: &Path) -> Result<HashSet<String>> {
-    let retirement = snapshot.inventory.contains(BINDING);
+    let retirement = snapshot.inventory.contains_key(BINDING);
     let regular = |p: &str| {
         snapshot
             .files
@@ -1017,13 +1075,13 @@ pub(super) fn build_inputs(snapshot: &Snapshot, managed: &Path) -> Result<HashSe
     let doc = engineering_document(text)
         .map_err(|e| format!("invalid engineering project registration: {e}"))?;
     validate(&doc)?;
-    if retirement && (!regular(PROFILE) || !snapshot.files[PROFILE].indexed) {
+    if retirement && (!regular(PROFILE) || snapshot.index_mode(PROFILE) != Some("100644")) {
         return Err(format!(
             "registered admission profile is absent or not a tracked regular file: {PROFILE}"
         ));
     }
     let binding = if retirement {
-        json!({"binding":snapshot.text(BINDING)?,"inventoried":snapshot.inventory})
+        json!({"binding":snapshot.text(BINDING)?,"inventoried":snapshot.inventory.keys().collect::<Vec<_>>()})
     } else {
         Value::Null
     };
@@ -1072,7 +1130,6 @@ mod tests {
                     body: Some(Arc::from(&b"{"[..])),
                     identity: None,
                     mode: "100644",
-                    indexed: true,
                 },
             );
             let Err(Failure::Invalid(error)) = read(&snapshot, Path::new("")) else {

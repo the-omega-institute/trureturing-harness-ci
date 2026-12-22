@@ -31,25 +31,7 @@ pub(super) fn absent(path: &Path) -> bool {
 
 pub(super) fn digest(bytes: &[u8]) -> Result<String> {
     let raw = super::materials::document_property(bytes, "sha256")?;
-    let value = match raw {
-        b"null" => String::new(),
-        [b'"', ..] => {
-            let text = std::str::from_utf8(raw)
-                .map_err(|_| "Cannot transcode invalid UTF-8 JSON text to UTF-16 string.")?;
-            serde_json::from_str::<String>(text).map_err(|error| {
-                if error
-                    .to_string()
-                    .starts_with("unexpected end of hex escape")
-                {
-                    "Cannot read incomplete UTF-16 JSON text as string with missing low surrogate."
-                        .to_owned()
-                } else {
-                    error.to_string()
-                }
-            })?
-        }
-        _ => return Err(super::materials::element_type("String", raw)),
-    };
+    let value = super::materials::document_string(raw)?.unwrap_or_default();
     if !policy::release_hex(value.as_bytes(), true) {
         return Err(format!("invalid SHA-256 in {PIN}"));
     }

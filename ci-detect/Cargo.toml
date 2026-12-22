@@ -6,6 +6,7 @@ license = "Apache-2.0"
 publish = false
 
 [dependencies]
+base64 = "0.22.1"
 indexmap = { version = "2", features = ["serde"] }
 regex = "1"
 rustix = { version = "1", features = ["process", "event", "fs"] }
