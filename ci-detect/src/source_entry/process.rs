@@ -207,16 +207,19 @@ pub(super) fn run<T: Send>(
                 };
                 // The child may intentionally close stdin. Its completed
                 // output and exit code still control the result.
-                if pipe.send(input).is_err() {
+                let failed = pipe.send(input).is_err();
+                if failed {
                     obs.record("stdin.write", "threw(System.IO.IOException)");
                 }
                 drop(pipe);
-                obs.record("stdin.close", "completed");
+                obs.stdin_closed(failed);
             }
-            let _ = tx.send(None);
+            // Keep the channel open for failure cleanup without making stdin
+            // part of the timed wait for the readers and child exit.
+            drop(tx);
         });
         let mut status = None;
-        let mut pending = 3;
+        let mut pending_readers = 2;
         let result = (|| {
             loop {
                 if status.is_none() {
@@ -226,7 +229,7 @@ pub(super) fn run<T: Send>(
                     }
                 }
                 if let Some(exit) = status
-                    && pending == 0
+                    && pending_readers == 0
                 {
                     return Ok(exit);
                 }
@@ -235,13 +238,13 @@ pub(super) fn run<T: Send>(
                     return Err(observations.timeout(program, seconds, status.is_some()));
                 }
                 let wait = left.min(Duration::from_millis(1));
-                if pending == 0 {
+                if pending_readers == 0 {
                     thread::sleep(wait);
                     continue;
                 }
                 match rx.recv_timeout(wait) {
                     Ok(error) => {
-                        pending -= 1;
+                        pending_readers -= 1;
                         if let Some(error) = error {
                             return Err(error);
                         }
@@ -257,18 +260,18 @@ pub(super) fn run<T: Send>(
             }
             let _ = child.wait();
             let end = Instant::now() + Duration::from_secs(5);
-            while pending != 0
-                && rx
-                    .recv_timeout(end.saturating_duration_since(Instant::now()))
-                    .is_ok()
-            {
-                pending -= 1;
-            }
+            // All three workers release their senders when done.
+            while rx
+                .recv_timeout(end.saturating_duration_since(Instant::now()))
+                .is_ok()
+            {}
+            drop(drain);
         }
-        drop(drain);
         let status = result?;
         let data = out.join().map_err(|_| "process reader failed")??;
         let error = err.join().map_err(|_| "process error reader failed")??;
+        // A descendant may still own the read end. Settle stdin after the
+        // verdict without cancelling it at the execution deadline.
         writer.join().map_err(|_| "process writer failed")?;
         let code = status
             .code()
@@ -293,6 +296,66 @@ mod tests {
     fn bounded_limit() {
         assert_eq!(bounded(&b"abc"[..], 3).unwrap(), b"abc");
         assert!(bounded(&b"abc!"[..], 3).is_err());
+    }
+
+    // Re-enter this Rust test in an isolated directory. The extra exact filter
+    // identifies the fixture role without changing the parent's environment.
+    fn stdin_case(inherit: bool) -> Result<Output<Vec<u8>>> {
+        use std::os::unix::process::CommandExt;
+        let exe = std::env::current_exe().unwrap();
+        let current = thread::current();
+        let test = current.name().unwrap();
+        match std::env::args().next_back().as_deref() {
+            Some("fixture-hold") => {
+                thread::sleep(Duration::from_secs(2));
+                std::fs::write("released", []).unwrap();
+                std::process::exit(0);
+            }
+            Some("fixture-child") => {
+                let mut hold = Command::new(&exe);
+                hold.args(["--exact", test, "fixture-hold"]);
+                if !inherit {
+                    // Close stdin while the direct child remains alive.
+                    panic!("{}", hold.stdin(Stdio::null()).exec());
+                }
+                hold.stdout(Stdio::null())
+                    .stderr(Stdio::null())
+                    .spawn()
+                    .unwrap();
+                eprint!("marker");
+                std::process::exit(7);
+            }
+            _ => {}
+        }
+        let cwd = tempfile::tempdir().unwrap();
+        let result = run(
+            cwd.path(),
+            exe.to_str().unwrap(),
+            &["--exact", test, "--nocapture", "fixture-child"],
+            &vec![0; 1024 * 1024],
+            1,
+            1024,
+            |r| bounded(r, 1024),
+        );
+        if inherit {
+            assert!(cwd.path().join("released").exists());
+        }
+        result
+    }
+
+    #[test]
+    fn inherited_stdin_outlives_the_child_verdict() {
+        let result = stdin_case(true).unwrap();
+        assert_eq!(result.code, 7);
+        assert_eq!(result.error, b"marker");
+    }
+
+    #[test]
+    fn timeout_preserves_the_stdin_write_failure_after_close() {
+        let error = stdin_case(false).err().unwrap();
+        assert!(error.contains("stdin.write=threw(System.IO.IOException)"));
+        assert!(error.contains("stdin.close=completed"));
+        assert!(error.ends_with("stdin=Faulted, exit-wait=Canceled]"));
     }
 
     #[test]

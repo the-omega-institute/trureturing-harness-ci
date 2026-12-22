@@ -67,6 +67,132 @@ pub(super) fn tables<'a>(
     Ok(rows)
 }
 
+// The installed TOML reader counts scalar values, including astral characters.
+fn position(text: &str, pos: usize) -> (usize, usize) {
+    let before = &text[..pos];
+    let column = before
+        .rsplit('\n')
+        .next()
+        .unwrap_or_default()
+        .chars()
+        .count();
+    (before.matches('\n').count() + 1, column + 1)
+}
+
+// Recover spans for diagnostics only. A duplicate cannot be represented in
+// Document, so rename the second key in a scratch copy. Nothing from that
+// copy is returned to policy evaluation.
+fn duplicate(at: &str, text: &str, span: std::ops::Range<usize>) -> Option<String> {
+    let key = text.get(span.clone())?.parse::<toml_edit::Key>().ok()?;
+    let marker = format!("__duplicate_at_{}", span.start);
+    let mut scratch = text.to_owned();
+    scratch.replace_range(span.clone(), &marker);
+    let doc = Document::parse(scratch.as_str()).ok()?;
+    let mut table: &dyn TableLike = doc.as_table();
+    let mut path = String::new();
+    let mut inline = false;
+    // Table spans can describe just the header. Find the renamed key
+    // itself for those rows, and use value spans for inline arrays.
+    let has_key = |t: &dyn TableLike| {
+        t.key(&marker).and_then(|k| k.span()).map(|s| s.start) == Some(span.start)
+    };
+    while !has_key(table) {
+        let (name, item) = table.iter().find(|(_, item)| {
+            item.span().is_some_and(|r| r.contains(&span.start))
+                || item.as_table_like().is_some_and(has_key)
+                || item
+                    .as_array_of_tables()
+                    .is_some_and(|rows| rows.iter().any(|t| has_key(t)))
+        })?;
+        path.push_str(name);
+        path.push('.');
+        if let Some(tables) = item.as_array_of_tables() {
+            let (index, row) = tables.iter().enumerate().find(|(_, t)| has_key(*t))?;
+            if index != 0 {
+                path.push_str(&format!("[{index}]."));
+            }
+            table = row;
+        } else if let Some(values) = item.as_array() {
+            // The original renderer accumulates indices while visiting
+            // successive inline rows in an array.
+            let (index, value) = values
+                .iter()
+                .enumerate()
+                .find(|(_, v)| v.span().is_some_and(|r| r.contains(&span.start)))?;
+            for i in 0..=index {
+                path.push_str(&format!("[{i}]."));
+            }
+            table = value.as_inline_table()?;
+            inline = true;
+        } else {
+            inline = item.is_inline_table();
+            table = item.as_table_like()?;
+        }
+    }
+    let key = key.get();
+    let prior = table.key(key)?.span()?.start;
+    let end = table.get(key)?.span()?.end;
+    let (row, col) = position(text, span.start);
+    let (first_row, first_col) = position(text, prior);
+    let previous = if inline {
+        let suffix = text.get(end..span.start)?;
+        let spaces = suffix.len() - suffix.trim_start_matches([' ', '\t']).len();
+        &text[prior..end + spaces]
+    } else {
+        let start = text[..prior].rfind('\n').map_or(0, |p| p + 1);
+        let tail = text.get(end..span.start)?;
+        let mut size = 0;
+        for (i, line) in tail.split_inclusive('\n').enumerate() {
+            let trimmed = line.trim_start();
+            if i > 0 && !trimmed.is_empty() && !trimmed.starts_with('#') {
+                size += line.len() - trimmed.len();
+                break;
+            }
+            size += line.len();
+        }
+        text[start..end + size].trim_end_matches('\n')
+    };
+    let previous = previous.replace('\n', "␤");
+    Some(format!(
+        "{at}({row},{col}) : error : The key `{path}{key}` is already defined at ({first_row},{first_col}) with `{previous}` and cannot be redefined\n"
+    ))
+}
+
+// Distinguish a missing value from a missing delimiter using the same
+// grammar, including comments, trailing commas and nested arrays.
+fn array_eof(at: &str, text: &str) -> Option<String> {
+    let mut closed = format!("{text}\n");
+    let mut previous = None;
+    loop {
+        closed.push(']');
+        match Document::parse(closed.as_str()) {
+            Ok(_) => break,
+            Err(e) if e.message().contains("unclosed array") => {
+                let pos = e.span()?.start;
+                if pos < text.len() || previous.is_some_and(|p| pos <= p) {
+                    return None;
+                }
+                previous = Some(pos);
+            }
+            Err(_) => return None,
+        }
+    }
+    let depth = closed.len() - text.len() - 1;
+    closed.insert(text.len() + 1, '0');
+    let (row, col) = position(text, text.len());
+    let mut out = String::new();
+    let mut location = (row, col);
+    if Document::parse(closed.as_str()).is_ok() {
+        out.push_str(&format!(
+            "{at}({row},{col}) : error : Unexpected token `<eof>` for a value\n"
+        ));
+        location = (1, 1);
+    }
+    let (row, col) = location;
+    out.push_str(&format!("{at}({row},{col}) : error : Unexpected token `<eof>` (token: `Eof`). Expecting a closing `]` for an array\n").repeat(depth));
+    Some(out)
+}
+
 fn syntax(at: &str, text: &str, error: toml_edit::TomlError) -> String {
     let offset = error.span().map_or(text.len(), |s| s.start);
     let (number, line) = text
@@ -80,26 +206,15 @@ fn syntax(at: &str, text: &str, error: toml_edit::TomlError) -> String {
         .map_or((text.lines().count() + 1, ""), |(n, s, _)| {
             (n, s.trim_end_matches('\n'))
         });
-    let indent = |s: &str| s.len() - s.trim_start().len() + 1;
     if error.message().contains("duplicate key")
-        && let Some((raw, _)) = line.split_once('=')
+        && let Some(s) = error.span().and_then(|s| duplicate(at, text, s))
     {
-        let key = raw.trim();
-        if let Some((n, prior)) = text
-            .lines()
-            .take(number - 1)
-            .enumerate()
-            .filter(|(_, s)| s.split_once('=').is_some_and(|(k, _)| k.trim() == key))
-            .last()
-        {
-            return format!(
-                "{at}({number},{}) : error : The key `{key}` is already defined at ({},{}) with `{}` and cannot be redefined\n",
-                indent(line),
-                n + 1,
-                indent(prior),
-                prior.trim()
-            );
-        }
+        return s;
+    }
+    if error.message().contains("unclosed array")
+        && let Some(s) = array_eof(at, text)
+    {
+        return s;
     }
     if let Some(header) = line.trim_start().strip_prefix('[')
         && !header.contains(']')
@@ -242,6 +357,72 @@ evidence.artifact_kinds.txt={profile="opaque-text",selectors=["x"],path_selector
 "#;
     const YAML: &str = "domains: {A: {stratum: S2, definition: text}}";
     const A: &str = "Meta/FILEMAP.a.toml";
+
+    #[test]
+    fn truncated_arrays_report_both_the_missing_value_and_the_unclosed_delimiters() {
+        let close =
+            "Unexpected token `<eof>` (token: `Eof`). Expecting a closing `]` for an array\n";
+        for (path, text) in [
+            (MAP, "schema_version = 6\nfiles = [\n"),
+            (A, "files = [1,\n# unfinished\n"),
+        ] {
+            let err = toml_edit::Document::parse(text).unwrap_err();
+            assert_eq!(
+                super::syntax(path, text, err),
+                format!(
+                    "{path}(3,1) : error : Unexpected token `<eof>` for a value\n{path}(1,1) : error : {close}"
+                )
+            );
+        }
+        let text = "files = [[1 # trailing comma in a comment,\n";
+        let err = toml_edit::Document::parse(text).unwrap_err();
+        assert_eq!(
+            super::syntax(MAP, text, err),
+            format!("{MAP}(2,1) : error : {close}").repeat(2)
+        );
+    }
+
+    #[test]
+    fn duplicate_keys_report_their_table_path_and_original_declaration() {
+        for (text, key, at, first, original) in [
+            (
+                "\"schema_version\" = 6\nschema_version = 6\n",
+                "schema_version",
+                "2,1",
+                "1,1",
+                "\"schema_version\" = 6",
+            ),
+            (
+                "schema_version = 6\nfiles = [{pattern=\"x\",pattern=\"y\"}]\n",
+                "files.[0].pattern",
+                "2,23",
+                "2,11",
+                "pattern=\"x\"",
+            ),
+            (
+                "schema_version = 6\nfiles = [{pattern = '😺',pattern='y'}]\n",
+                "files.[0].pattern",
+                "2,25",
+                "2,11",
+                "pattern = '😺'",
+            ),
+            (
+                "[[files]]\npattern = 'a'\n[[files]]\npattern = 'b'\npattern = 'c'\n",
+                "files.[1].pattern",
+                "5,1",
+                "4,1",
+                "pattern = 'b'",
+            ),
+        ] {
+            let err = toml_edit::Document::parse(text).unwrap_err();
+            assert_eq!(
+                super::syntax(MAP, text, err),
+                format!(
+                    "{MAP}({at}) : error : The key `{key}` is already defined at ({first}) with `{original}` and cannot be redefined\n"
+                )
+            );
+        }
+    }
 
     fn put(snapshot: &mut Snapshot, path: &str, text: &str) {
         snapshot.files.insert(

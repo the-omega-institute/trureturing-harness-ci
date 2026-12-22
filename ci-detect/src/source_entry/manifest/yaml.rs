@@ -7,6 +7,7 @@ use std::iter::Peekable;
 use std::str::SplitInclusive;
 
 const ROOT: &str = "domain vocabulary must contain exactly one mapping document.";
+const DOCUMENT_START: &str = "Did not find expected <document start>.";
 const BLOCK: &str = "While parsing a block mapping, did not find expected key.";
 const NODE: &str = "While parsing a node, did not find expected node content.";
 const TAB: &str = "While scanning a mapping, found invalid tab as indentation.";
@@ -131,6 +132,12 @@ fn properties(mut s: &str) -> Result<&str> {
     if tag {
         return Err("YAML custom tag is forbidden in domains.yaml.".into());
     }
+    if s.starts_with(['@', '`', '%']) {
+        return Err(
+            "While scanning for the next token, found character that cannot start any token."
+                .into(),
+        );
+    }
     Ok(s)
 }
 
@@ -171,6 +178,7 @@ impl<'a> Reader<'a> {
         let mut explicit = None;
         let mut start = true;
         let mut directive = false;
+        let mut version_seen = false;
         while let Some(line) = self.lines.next() {
             let line = line.strip_suffix('\n').unwrap_or(line);
             let mut s = line.trim_start_matches(' ');
@@ -185,10 +193,20 @@ impl<'a> Reader<'a> {
                 return Err(BLOCK.into());
             }
             if indent == 0 && s.starts_with('%') {
-                if let Some(version) = s.strip_prefix("%YAML ")
-                    && !matches!(version.split_whitespace().next(), Some("1.1" | "1.2"))
+                if let Some(version) = s
+                    .strip_prefix("%YAML")
+                    .and_then(|tail| tail.strip_prefix([' ', '\t']))
                 {
-                    return Err("Found incompatible YAML document.".into());
+                    if version_seen {
+                        return Err(
+                            "While scanning a version directive, did not find preceding <document end>."
+                                .into(),
+                        );
+                    }
+                    if !matches!(version.split_whitespace().next(), Some("1.1" | "1.2")) {
+                        return Err("Found incompatible YAML document.".into());
+                    }
+                    version_seen = true;
                 }
                 directive = true;
                 continue;
@@ -206,8 +224,12 @@ impl<'a> Reader<'a> {
                     continue;
                 }
             } else if directive {
-                return Err("Did not find expected <document start>.".into());
+                return Err(DOCUMENT_START.into());
             } else if indent == 0 && marker(s, "...") {
+                if !empty(white(&s[3..])) {
+                    return Err(DOCUMENT_START.into());
+                }
+                version_seen = false;
                 start = true;
                 stack.clear();
                 explicit = None;
@@ -299,7 +321,7 @@ impl<'a> Reader<'a> {
             }
         }
         if directive {
-            return Err("Did not find expected <document start>.".into());
+            return Err(DOCUMENT_START.into());
         }
         Ok(roots)
     }
@@ -632,5 +654,58 @@ impl<'a> Reader<'a> {
             }
         }
         Ok(s)
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::super::domains::parse;
+
+    const DEFINITION: &str = "domains:\n  Algebra:\n    stratum: S3\n    definition: ";
+
+    #[test]
+    fn reserved_indicators_cannot_start_plain_nodes_in_block_or_flow() {
+        let error =
+            "While scanning for the next token, found character that cannot start any token.";
+        for value in ["@foo", "`foo", "%foo"] {
+            assert_eq!(parse(&format!("{DEFINITION}{value}\n")).unwrap_err(), error);
+            let flow = format!("domains: {{Algebra: {{stratum: S3, definition: {value}}}}}\n");
+            assert_eq!(parse(&flow).unwrap_err(), error);
+        }
+    }
+
+    #[test]
+    fn reserved_indicators_in_scalar_content_are_preserved() {
+        for value in [
+            "\"@foo\"",
+            "'`foo'",
+            "'%foo'",
+            "x@foo `bar %baz",
+            ">-\n      @one\n      %two",
+        ] {
+            assert_eq!(
+                parse(&format!("{DEFINITION}{value}\n")).unwrap()["Algebra"],
+                3
+            );
+        }
+        let flow = "domains: {Algebra: {stratum: S3, definition: '@foo'}}\n";
+        assert_eq!(parse(flow).unwrap()["Algebra"], 3);
+    }
+
+    #[test]
+    fn version_directive_and_end_marker_obey_document_boundaries() {
+        let body = format!("{DEFINITION}words\n");
+        assert_eq!(
+            parse(&format!("%YAML 1.2\n%YAML 1.2\n---\n{body}")).unwrap_err(),
+            "While scanning a version directive, did not find preceding <document end>."
+        );
+        assert_eq!(
+            parse(&format!("{body}... extra\n")).unwrap_err(),
+            "Did not find expected <document start>."
+        );
+        let valid = format!("%YAML 1.2\n%TAG !e! tag:example.org,2024:\n---\n{body}... \t# end\n");
+        assert_eq!(parse(&valid).unwrap()["Algebra"], 3);
+        let next = format!("{valid}%YAML 1.2\n---\n{body}");
+        assert_eq!(parse(&next).unwrap_err(), super::ROOT);
     }
 }

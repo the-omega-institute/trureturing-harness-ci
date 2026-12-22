@@ -14,6 +14,7 @@ struct State {
     sequence: u64,
     fields: HashMap<&'static str, String>,
     bytes: HashMap<&'static str, usize>,
+    stdin_failed: bool,
 }
 impl State {
     fn record(&mut self, key: &'static str, value: impl std::fmt::Display, cancelled: bool) {
@@ -48,6 +49,11 @@ impl Observations {
     }
     pub(super) fn record(&self, key: &'static str, value: impl std::fmt::Display) {
         self.0.lock().unwrap().record(key, value, false);
+    }
+    pub(super) fn stdin_closed(&self, failed: bool) {
+        let mut state = self.0.lock().unwrap();
+        state.record("stdin.close", "completed", false);
+        state.stdin_failed = failed;
     }
     pub(super) fn read(&self, channel: &'static str, n: usize) {
         let mut state = self.0.lock().unwrap();
@@ -102,7 +108,9 @@ impl Observations {
         .map(|k| format!("{k}={}", state.get(k)))
         .collect::<Vec<_>>()
         .join("; ");
-        let stdin = if state.fields.contains_key("stdin") {
+        let stdin = if state.stdin_failed {
+            "Faulted"
+        } else if state.fields.contains_key("stdin") {
             "RanToCompletion"
         } else {
             state.status("stdin.close")
