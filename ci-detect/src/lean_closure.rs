@@ -2,6 +2,7 @@ use crate::policy::lean_closure;
 
 mod findings;
 mod generality;
+mod registration;
 
 fn member(path: &[u16]) -> bool {
     let starts = |s: &str| path.iter().copied().take(s.len()).eq(s.encode_utf16());
