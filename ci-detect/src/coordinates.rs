@@ -108,6 +108,33 @@ pub unsafe extern "C" fn trureturing_coordinates_v1(
     .unwrap_or(INVALID)
 }
 
+// Flags encode already-observed lookup results, not the authorization decision.
+#[unsafe(no_mangle)]
+pub extern "C" fn trureturing_target_policy_v1(
+    operation: u32,
+    depth: i32,
+    flags: u32,
+    parsed: i32,
+    registered: i32,
+) -> u32 {
+    if depth < 0 {
+        return INVALID;
+    }
+    let depth = depth as usize;
+    let first = flags & 1 != 0;
+    let second = flags & 2 != 0;
+    let third = flags & 4 != 0;
+    match operation {
+        0 if flags <= 3 => u32::from(policy::target::controlled(
+            depth, first, second, parsed, registered,
+        )),
+        1 if flags <= 1 => u32::from(policy::target::library(depth, first)),
+        2 if flags <= 7 => u32::from(policy::target::formal(first, second, third)),
+        3 if flags <= 15 => policy::target::evidence(first, second, third, flags & 8 != 0),
+        _ => INVALID,
+    }
+}
+
 /// # Safety
 /// The source catalog pins the changed path as `len` readable UTF-16 units.
 #[unsafe(no_mangle)]
@@ -213,6 +240,39 @@ mod tests {
             unsafe { trureturing_source_impact_v1(std::ptr::null(), 0, 0, 0) },
             INVALID
         );
+    }
+
+    #[test]
+    fn target_permissions_require_registration_and_preserve_scope_order() {
+        let decide = trureturing_target_policy_v1;
+        for depth in 0..=4 {
+            for flags in 0..4 {
+                assert_eq!(
+                    decide(0, depth, flags, 0, 0),
+                    u32::from(depth >= 3 && flags == 3)
+                );
+                assert_eq!(decide(0, depth, flags, 0, 1), 0);
+            }
+            assert_eq!(decide(1, depth, 0, 0, 0), u32::from(depth == 1));
+            assert_eq!(
+                decide(1, depth, 1, 0, 0),
+                u32::from(depth == 1 || depth == 2)
+            );
+        }
+        for flags in 0..8 {
+            assert_eq!(decide(2, 0, flags, 0, 0), u32::from(flags != 3));
+        }
+        for flags in 0..16 {
+            let expected = match flags {
+                3 | 11 => 1,
+                15 => 2,
+                _ => 0,
+            };
+            assert_eq!(decide(3, 0, flags, 0, 0), expected);
+        }
+        assert_eq!(decide(0, -1, 0, 0, 0), INVALID);
+        assert_eq!(decide(4, 0, 0, 0, 0), INVALID);
+        assert_eq!(decide(3, 0, 16, 0, 0), INVALID);
     }
 
     fn call(operation: u32, value: &str, count: i32, flags: u32) -> u32 {
