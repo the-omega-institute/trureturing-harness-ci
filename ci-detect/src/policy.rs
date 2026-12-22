@@ -149,6 +149,19 @@ pub fn lean_plan_admission_exit(current: u8, delta: u8) -> (code: u8)
     first_failure(current, protected_only_exit(true, delta))
 }
 
+pub enum TestHistory { Fetch, Inventory, Disagree }
+
+pub fn test_history(scribe: bool, admission: bool, equal_members: bool) -> (action: TestHistory)
+    ensures
+        (action is Fetch) == (!scribe || !admission),
+        (action is Inventory) == (scribe && admission && equal_members),
+        (action is Disagree) == (scribe && admission && !equal_members),
+{
+    if !scribe || !admission { TestHistory::Fetch }
+    else if equal_members { TestHistory::Inventory }
+    else { TestHistory::Disagree }
+}
+
 pub fn valid_local_identity(id: &[u8], tree: bool) -> (valid: bool)
     ensures valid == ((id.len() == 40 || (!tree && id.len() == 64))
         && forall|i: int| 0 <= i < id.len() ==> (0x30 <= #[trigger] id@[i] <= 0x39 || 0x61 <= id@[i] <= 0x66)),

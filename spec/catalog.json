@@ -29,6 +29,19 @@
       "evidence": [
         "https://github.com/the-omega-institute/trureturing-harness-ci/issues/77"
       ]
+    },
+    {
+      "id": "ci/test-historical-prefetch",
+      "title": "Prefetch inputs for historical Make tests",
+      "behavior": "The installed CI command validates the base revision and historical release pin. It uses a verified archive or matching installed inventories and delegates archive recovery to the existing transport.",
+      "acceptance": [
+        "Compare both prior and revised public Make entries against known and unknown releases, corrupt cache recovery, damage rejection and single-component rollbacks.",
+        "Publish the three tested packages and exercise the default host command on a clean checkout."
+      ],
+      "requires": [],
+      "evidence": [
+        "https://github.com/the-omega-institute/trureturing-harness-ci/issues/131"
+      ]
     }
   ],
   "deliveries": []
