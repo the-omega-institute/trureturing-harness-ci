@@ -1,4 +1,4 @@
-//! The caller owns decoding and validating report rows. No row escapes
+//! The caller authenticates materials for the decoded rows. No row escapes
 //! until the workspace verifier and the final agreement command succeed.
 use super::{
     Bundle, Evidence, INVALID, Inputs, Output, Reports, Result, ScopedStep, capture, policy,
@@ -19,10 +19,10 @@ impl Reports<'_> {
     pub fn read_loaded<T>(
         &self,
         inputs: &Inputs,
-        mut decode: impl FnMut(
+        mut authenticate: impl FnMut(
             &Path,
             &super::ReportScope<'_>,
-            &super::ReportBody<'_>,
+            IndexMap<String, super::Module>,
         ) -> Result<IndexMap<String, T>>,
     ) -> std::result::Result<IndexMap<String, T>, Output> {
         let mut files = IndexMap::new();
@@ -32,7 +32,8 @@ impl Reports<'_> {
                 let scope = super::ReportScope::project(inputs, bundle.supplemental, roots)?;
                 let bytes = super::body::read(path)?;
                 let report = super::ReportBody::parse(&bytes)?;
-                let files = decode(path, &scope, &report)?;
+                let rows = report.rows(&scope)?;
+                let files = authenticate(path, &scope, rows)?;
                 let targets = scope
                     .targets
                     .iter()
