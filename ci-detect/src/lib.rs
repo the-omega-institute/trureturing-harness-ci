@@ -16,6 +16,7 @@ pub mod historical_delta;
 pub mod inspector;
 mod lean_closure;
 mod ledger;
+mod ledger_anomaly;
 mod literature;
 pub mod policy;
 pub mod report_agreement;
