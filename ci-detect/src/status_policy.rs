@@ -89,6 +89,64 @@ fn skip_spaces(s: &[u16], start: usize) -> (end: usize)
     i
 }
 
+// Ledger matches are unanchored. Capture the eight code units only,
+// including the first four digits of a longer decimal sequence.
+pub open spec fn task_at(s: Seq<u16>, i: int, code: int) -> bool {
+    0 <= i && i + 4 < code && code + 8 <= s.len()
+        && s[i] == 84 && s[i + 1] == 65 && s[i + 2] == 83 && s[i + 3] == 75
+        && code == after_spaces(s, i + 4)
+        && s[code] == 68 && s[code + 1] == 53 && s[code + 2] == 45 && s[code + 3] == 84
+        && 48 <= s[code + 4] <= 57 && 48 <= s[code + 5] <= 57
+        && 48 <= s[code + 6] <= 57 && 48 <= s[code + 7] <= 57
+}
+
+fn capture(s: &[u16], i: usize) -> (pos: Option<usize>)
+    requires i <= s.len(),
+    ensures
+        match pos {
+            Some(k) => task_at(s@, i as int, k as int),
+            None => forall|k: int| !#[trigger] task_at(s@, i as int, k),
+        },
+{
+    if s.len() - i < 4 || s[i] != 84 || s[i + 1] != 65 || s[i + 2] != 83 || s[i + 3] != 75 {
+        return None;
+    }
+    let k = skip_spaces(s, i + 4);
+    if k == i + 4 || s.len() - k < 8 || s[k] != 68 || s[k + 1] != 53
+        || s[k + 2] != 45 || s[k + 3] != 84
+        || !matches!(s[k + 4], 48..=57) || !matches!(s[k + 5], 48..=57)
+        || !matches!(s[k + 6], 48..=57) || !matches!(s[k + 7], 48..=57) {
+        return None;
+    }
+    Some(k)
+}
+
+pub fn next_task(s: &[u16], start: usize) -> (pos: Option<usize>)
+    requires start <= s.len(),
+    ensures
+        match pos {
+            Some(k) => start < k && k + 8 <= s.len()
+                && exists|i: int| start <= i && #[trigger] task_at(s@, i, k as int)
+                    && (forall|j: int, p: int| start <= j < i ==> !#[trigger] task_at(s@, j, p)),
+            None => forall|j: int, p: int| start <= j ==> !#[trigger] task_at(s@, j, p),
+        },
+{
+    let mut i = start;
+    while i < s.len()
+        invariant
+            start <= i <= s.len(),
+            forall|j: int, p: int| start <= j < i ==> !#[trigger] task_at(s@, j, p),
+        decreases s.len() - i,
+    {
+        if let Some(k) = capture(s, i) {
+            assert(task_at(s@, i as int, k as int));
+            return Some(k);
+        }
+        i += 1;
+    }
+    None
+}
+
 pub struct Clause {
     pub label: Vec<u16>,
     pub values: Vec<Vec<u16>>,
