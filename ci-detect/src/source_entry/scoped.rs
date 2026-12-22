@@ -62,6 +62,7 @@ pub struct Inputs {
     prepared: Option<Prepared>,
     observations: Vec<render::Diagnostic>,
     pub paths: Vec<String>,
+    pub historical_projects: Option<std::collections::BTreeMap<String, String>>,
 }
 
 impl Inputs {
@@ -95,11 +96,16 @@ impl<F: FnOnce(&str) -> Result<Vec<String>>> Read<'_, F> {
                 )?
             }
             2 => {
-                data.prepared = Some(timed(
+                let (prepared, historical) = timed(
                     "repository-prepare",
                     || git::prepare_delta(root, managed, base, &data.current),
                     |_| false,
-                )?)
+                )?;
+                data.prepared = Some(prepared);
+                if let Some(inputs) = historical {
+                    data.baseline = Some(inputs.snapshot);
+                    data.historical_projects = Some(inputs.projects);
+                }
             }
             3 => {
                 let prepared = data
@@ -108,7 +114,10 @@ impl<F: FnOnce(&str) -> Result<Vec<String>>> Read<'_, F> {
                     .ok_or("missing protected comparison")?;
                 data.baseline = Some(timed(
                     "repository-read-base",
-                    || snapshot::baseline(root, managed, &prepared.revision, None),
+                    || match data.baseline.take() {
+                        Some(snapshot) => Ok(snapshot),
+                        None => snapshot::baseline(root, managed, &prepared.revision, None),
+                    },
                     |_| false,
                 )?);
             }

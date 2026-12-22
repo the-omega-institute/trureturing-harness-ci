@@ -223,7 +223,7 @@ fn inspect(
     }
     Ok(())
 }
-fn load(root: &Path, path: &str, indexed: bool, read_all: bool) -> Result<Option<Entry>> {
+fn load(root: &Path, path: &str, indexed: bool, read_body: bool) -> Result<Option<Entry>> {
     let full = root.join(path);
     let info = metadata(&full, false)?;
     let kind = policy::snapshot::current(
@@ -251,11 +251,7 @@ fn load(root: &Path, path: &str, indexed: bool, read_all: bool) -> Result<Option
         _ => "100755",
     };
     let body = if kind != 0
-        && policy::snapshot::read(
-            true,
-            read_all || wants(path) || git_projection::document(path),
-            false,
-        ) == 1
+        && policy::snapshot::read(true, read_body || git_projection::document(path), false) == 1
     {
         Some(Arc::from(
             fs::read(&full).map_err(|e| format!("{}: {e}", full.display()))?,
@@ -284,7 +280,7 @@ fn target(root: &Path, path: &str) -> Result<Arc<[u8]>> {
     Ok(Arc::from(data))
 }
 pub(super) fn current(root: &Path, managed: &Path) -> Result<Snapshot> {
-    let snapshot = collect(root, None)?;
+    let snapshot = collect(root, None, wants)?;
     snapshot.links(managed, Some(root))?;
     Ok(snapshot)
 }
@@ -320,7 +316,16 @@ pub(super) fn retained<'a>(
 ) -> Result<Snapshot> {
     let mut specs: Vec<_> = paths.map(|p| format!(":(literal){p}")).collect();
     specs.extend(["Meta/FILEMAP.toml".into(), "Meta/FILEMAP.*.toml".into()]);
-    let mut snapshot = collect(root, Some(specs.clone()))?;
+    selected(root, managed, specs, |_| true)
+}
+
+pub(super) fn selected(
+    root: &Path,
+    managed: &Path,
+    mut specs: Vec<String>,
+    read_body: fn(&str) -> bool,
+) -> Result<Snapshot> {
+    let mut snapshot = collect(root, Some(specs.clone()), read_body)?;
     // Scoped links may point outside the initial enumeration. The FILEMAP
     // validator disallows chains, so the reader widens the scope only once.
     let mut missing: Vec<_> = snapshot
@@ -334,14 +339,17 @@ pub(super) fn retained<'a>(
         missing.sort_by(|a, b| a.encode_utf16().cmp(b.encode_utf16()));
         missing.dedup();
         specs.extend(missing.iter().map(|p| format!(":(literal){p}")));
-        snapshot = collect(root, Some(specs))?;
+        snapshot = collect(root, Some(specs), read_body)?;
     }
     snapshot.links(managed, Some(root))?;
     Ok(snapshot)
 }
 
-fn collect(root: &Path, paths: Option<Vec<String>>) -> Result<Snapshot> {
-    let full = paths.is_some();
+fn collect(
+    root: &Path,
+    paths: Option<Vec<String>>,
+    read_body: fn(&str) -> bool,
+) -> Result<Snapshot> {
     let (tracked, untracked) = git::index(root, paths)?;
     if metadata(&root.join(git::PIN), false)?.is_some() {
         return Err("native tools release expansion unavailable".into());
@@ -382,7 +390,7 @@ fn collect(root: &Path, paths: Option<Vec<String>>) -> Result<Snapshot> {
                                 root,
                                 &paths[i],
                                 i < count && tracked_modes[i].mode == "100644",
-                                full,
+                                read_body(&paths[i]),
                             );
                         }
                     }

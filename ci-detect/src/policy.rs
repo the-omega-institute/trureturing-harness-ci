@@ -1014,6 +1014,38 @@ pub fn git_untracked(previous: Option<u8>) -> (result: (u8, bool))
     match previous { Some(kind) => (kind, kind == 2), None => (0, false) }
 }
 
+// A missing tool body disables projection only when the package actually
+// needs to read it. Implementation imports belong to the ordinary rule.
+pub fn historical_body(tool: bool, read: bool) -> (available: bool)
+    ensures available == (!tool || read),
+{
+    !tool || read
+}
+
+pub fn historical_edge(implementation: bool, inspector: bool, resolved: bool, required: bool) -> (action: u8)
+    ensures
+        action == 1 <==> !implementation && !inspector && resolved,
+        action == 2 <==> !implementation && !inspector && !resolved && required,
+        action <= 2,
+{
+    if implementation || inspector { 0 }
+    else if resolved { 1 }
+    else if required { 2 }
+    else { 0 }
+}
+
+pub fn delta_declaration(change_count: usize, map_kind: Option<u8>) -> (selected: bool)
+    ensures selected == (change_count == 2 && map_kind == Some(1u8)),
+{
+    change_count == 2 && matches!(map_kind, Some(1))
+}
+
+pub fn delta_selector_unavailable(removed: bool, code: i32, empty: bool, unknown: bool) -> (fallback: bool)
+    ensures fallback == (removed && code == 1 && empty && unknown),
+{
+    removed && code == 1 && empty && unknown
+}
+
 pub fn retired_eligible(available: bool, pin_absent: bool, active: bool, registration_ok: bool)
     -> (eligible: bool)
     ensures eligible == (available && pin_absent && !active && registration_ok),

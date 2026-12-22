@@ -92,6 +92,8 @@ mod tests {
                 .map(|&(p, k)| (p.to_owned(), k))
                 .collect::<Changes>(),
             retired: None,
+            git_changes_before_release_expansion: None,
+            retired_archive: None,
         }
     }
 

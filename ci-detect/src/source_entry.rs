@@ -1,10 +1,13 @@
 //! Native check-source candidate. Keep the installed dispatcher unchanged
 //! until historical releases and the remaining policy grammar are qualified.
 mod changed;
+mod delta;
 mod git;
 mod manifest;
 mod materials;
 mod process;
+mod reg;
+mod registration;
 mod render;
 mod retired;
 mod rules;
