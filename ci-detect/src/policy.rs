@@ -4,6 +4,9 @@ use verus_builtin_macros::verus;
 #[cfg(verus_keep_ghost)]
 use vstd::prelude::*;
 
+#[path = "blueprint_policy.rs"]
+pub mod blueprint;
+
 verus! {
 
 // 0 is within limits, 1 observes an artifact, 2 blocks an artifact or directory.

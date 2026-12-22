@@ -220,6 +220,58 @@ fn describe(path: &str) -> Option<Description<'_>> {
     })
 }
 
+fn blueprint_round_trip(stem: &str) -> bool {
+    let markdown = format!("{stem}.md");
+    let Some(gid) = describe(&markdown).and_then(|candidate| candidate.gid) else {
+        return false;
+    };
+    parse(&gid).is_some_and(|address| {
+        address.plane == "B"
+            && format!("D5/B/{}", address.coordinates.join("/")) == gid
+            && address.path == markdown
+    })
+}
+
+fn blueprint_file(path: &str) -> u32 {
+    let leaf = path.strip_prefix("Blueprint/").unwrap_or_default();
+    let definition = path
+        .strip_suffix(".scribe.cs")
+        .filter(|_| leaf.starts_with("D5/"));
+    policy::blueprint::classify(
+        !leaf.is_empty() && !leaf.contains('/'),
+        matches!(leaf, "Program.cs" | "packages.lock.json"),
+        leaf.ends_with(".csproj"),
+        leaf.len() > ".csproj".len(),
+        definition.is_some(),
+        definition.is_some_and(blueprint_round_trip),
+    )
+}
+
+/// # Safety
+/// The caller pins exactly len readable UTF-16 code units during this call.
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn trureturing_blueprint_file_v1(data: *const u16, len: i32) -> u32 {
+    if data.is_null() || !data.is_aligned() || len < 0 {
+        return u32::MAX;
+    }
+    let units = unsafe { std::slice::from_raw_parts(data, len as usize) };
+    // Unpaired units can occur in project stems. They never match an ASCII GID.
+    std::panic::catch_unwind(|| blueprint_file(&String::from_utf16_lossy(units)))
+        .unwrap_or(u32::MAX)
+}
+
+#[unsafe(no_mangle)]
+pub extern "C" fn trureturing_blueprint_composition_v1(
+    count: i32,
+    inspected: i32,
+    hit: u32,
+) -> u32 {
+    if inspected < 0 || inspected > count || hit > 1 || (hit == 1 && inspected == 0) {
+        return u32::MAX;
+    }
+    policy::blueprint::composition(count as usize, inspected as usize, hit == 1)
+}
+
 fn response(operation: u32, value: &str) -> Option<Vec<u8>> {
     match operation {
         0 => serde_json::to_vec(&parse(value)?).ok(),
@@ -275,6 +327,57 @@ pub unsafe extern "C" fn trureturing_gid_v1(
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn blueprint_composition_only_accepts_direct_registered_artifacts() {
+        for (path, expected) in [
+            ("Blueprint/Program.cs", 1),
+            ("Blueprint/packages.lock.json", 1),
+            ("Blueprint/A.B.csproj", 2),
+            ("Blueprint/..csproj", 2),
+            ("Blueprint/.csproj", 0),
+            ("Blueprint/A.CSPROJ", 0),
+            ("Blueprint/D5/A.csproj", 0),
+            ("Blueprint/program.cs", 0),
+            ("Blueprint/A/Program.cs", 0),
+            ("Blueprint/Program.cs/", 0),
+            ("Program.cs", 0),
+            ("Blueprint/D5/X_Frontier/Probe.scribe.cs", 3),
+            ("Blueprint/D5/S3/Graph/Ring.scribe.cs", 3),
+            ("Blueprint/D5/S3/Graph/Graph/Ring.scribe.cs", 0),
+            ("Blueprint/D5/S3/Graph/ring.scribe.cs", 0),
+            ("Blueprint/D5/S3/Graph/Ring.extra.scribe.cs", 0),
+            ("Blueprint/D5/S3/Graph/Ring.md", 0),
+            ("Blueprint/D6/S3/Graph/Ring.scribe.cs", 0),
+        ] {
+            let units: Vec<_> = path.encode_utf16().collect();
+            assert_eq!(
+                unsafe { trureturing_blueprint_file_v1(units.as_ptr(), units.len() as i32) },
+                expected,
+                "{path}"
+            );
+        }
+        assert_eq!(
+            unsafe { trureturing_blueprint_file_v1(std::ptr::null(), 0) },
+            u32::MAX
+        );
+    }
+
+    #[test]
+    fn composition_stops_at_first_hit_and_skips_singletons() {
+        let step = trureturing_blueprint_composition_v1;
+        for count in [0, 1] {
+            assert_eq!(step(count, 0, 0), 0);
+        }
+        for inspected in 0..3 {
+            assert_eq!(step(3, inspected, 0), 1);
+            assert_eq!(step(3, inspected + 1, 1), 2);
+        }
+        assert_eq!(step(3, 3, 0), 0);
+        for (count, inspected, hit) in [(2, 0, 1), (1, 2, 0), (3, -1, 0), (2, 1, 2)] {
+            assert_eq!(step(count, inspected, hit), u32::MAX);
+        }
+    }
 
     #[test]
     fn repository_addresses_are_inverses_in_all_planes() {
