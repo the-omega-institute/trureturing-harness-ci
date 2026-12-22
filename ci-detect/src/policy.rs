@@ -1191,4 +1191,54 @@ pub fn repository_entry(
         _ => 3,
     }
 }
+
+pub enum PathRoute { Accept, EntryFailure, Declaration, Describe }
+
+pub enum PathIssue<T> { Shape(T), Outside, Composition }
+
+// SL-000 always blocks. Both SL-015 cases inherit the complete descriptor,
+// even when its enum values are not among today's named variants.
+pub fn path_metadata<T>(issue: &PathIssue<T>, severity: i32, effect: i32)
+    -> (stamp: (i32, i32, i32))
+    ensures
+        (issue is Shape) ==> stamp == (0i32, 2i32, 1i32),
+        !(issue is Shape) ==> stamp == (15i32, severity, effect),
+{
+    match issue {
+        PathIssue::Shape(_) => (0, 2, 1),
+        PathIssue::Outside | PathIssue::Composition => (15, severity, effect),
+    }
+}
+
+// Entry results 0 and 2..5 are terminal even on coordinate paths.
+pub fn path_route(entry: u32, reg: bool, exempt: bool, blueprint: u32) -> (route: PathRoute)
+    ensures
+        (route is EntryFailure) == (entry > 1),
+        (route is Declaration) == (entry == 1 && reg),
+        (route is Describe) == (entry == 1 && !reg && !exempt && blueprint == 0),
+        (route is Accept) == (entry == 0 || (entry == 1 && !reg && (exempt || blueprint != 0))),
+{
+    if entry > 1 { PathRoute::EntryFailure }
+    else if entry == 0 { PathRoute::Accept }
+    else if reg { PathRoute::Declaration }
+    else if exempt || blueprint != 0 { PathRoute::Accept }
+    else { PathRoute::Describe }
+}
+
+pub enum AddressCheck { Unknown, Explicit, Inferred, Target }
+
+// Target permissions are queried only after both inverses succeed.
+pub fn address_check(described: bool, explicit: bool, parsed: bool, printed: bool,
+    same_path: bool) -> (check: AddressCheck)
+    ensures
+        (check is Unknown) == !described,
+        (check is Explicit) == (described && explicit),
+        (check is Inferred) == (described && !explicit && !(parsed && printed && same_path)),
+        (check is Target) == (described && !explicit && parsed && printed && same_path),
+{
+    if !described { AddressCheck::Unknown }
+    else if explicit { AddressCheck::Explicit }
+    else if !parsed || !printed || !same_path { AddressCheck::Inferred }
+    else { AddressCheck::Target }
+}
 }
