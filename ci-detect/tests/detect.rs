@@ -596,11 +596,8 @@ fn failed_local_toolchain_blocks_dependency_preparation_and_unit() {
     assert!(!stdout.contains("restore:"));
 }
 
-#[test]
-fn local_plan_binds_the_dirty_candidate_and_observed_registry_before_execution() {
-    let tmp = tempfile::tempdir().unwrap();
-    let root = tmp.path();
-    let git = |args: &[&str]| {
+fn fixture_git(root: &std::path::Path) -> impl Fn(&[&str]) -> String + '_ {
+    move |args: &[&str]| {
         let out = Command::new("git")
             .args([
                 "-c",
@@ -620,7 +617,65 @@ fn local_plan_binds_the_dirty_candidate_and_observed_registry_before_execution()
             String::from_utf8_lossy(&out.stderr)
         );
         String::from_utf8(out.stdout).unwrap().trim_end().to_owned()
+    }
+}
+
+#[test]
+fn prefetch_reads_the_committed_pin_without_a_checkout_installer() {
+    let tmp = tempfile::tempdir().unwrap();
+    let root = tmp.path();
+    let git = fixture_git(root);
+    git(&["init", "-q", "--object-format=sha1"]);
+    git(&["commit", "-qm", "no pin", "--allow-empty"]);
+    let absent = git(&["rev-parse", "HEAD"]);
+    let pin = "Meta/tools-release.json";
+    fs::create_dir(root.join("Meta")).unwrap();
+    let digest: String = Sha256::digest(b"archive")
+        .iter()
+        .map(|b| format!("{b:02x}"))
+        .collect();
+    let value = json!({"version":"v1.2.3","sha256":digest});
+    fs::write(root.join(pin), value.to_string()).unwrap();
+    git(&["add", "-f", pin]);
+    git(&["commit", "-qm", "regular pin"]);
+    let regular = git(&["rev-parse", "HEAD"]);
+    git(&["update-index", "--chmod=+x", pin]);
+    git(&["commit", "-qm", "executable pin"]);
+    let executable = git(&["rev-parse", "HEAD"]);
+    fs::remove_file(root.join(pin)).unwrap();
+    std::os::unix::fs::symlink("invalid", root.join(pin)).unwrap();
+    git(&["add", pin]);
+    git(&["commit", "-qm", "symbolic link"]);
+    let symlink = git(&["rev-parse", "HEAD"]);
+
+    let cache = root.join("build/tools-releases");
+    fs::create_dir_all(&cache).unwrap();
+    fs::write(cache.join(format!("{digest}.tar.gz")), b"archive").unwrap();
+    let invoke = |base: &str| {
+        Command::new(env!("CARGO_BIN_EXE_trureturing-ci-check"))
+            .args(["prefetch-test-history", base, "unused"])
+            .env_remove("TRURETURING_ADMISSION")
+            .current_dir(root)
+            .output()
+            .unwrap()
     };
+    let hit = format!("CI_TEST_HISTORY cached-archive {digest}\n");
+    let bad = invoke(&symlink);
+    assert_eq!(bad.status.code(), Some(2));
+    assert!(bad.stdout.is_empty());
+    for (base, expected) in [(&absent, ""), (&regular, &hit), (&executable, &hit)] {
+        let result = invoke(base);
+        assert!(result.status.success(), "{result:?}");
+        assert_eq!(result.stdout, expected.as_bytes());
+        assert!(result.stderr.is_empty());
+    }
+}
+
+#[test]
+fn local_plan_binds_the_dirty_candidate_and_observed_registry_before_execution() {
+    let tmp = tempfile::tempdir().unwrap();
+    let root = tmp.path();
+    let git = fixture_git(root);
     git(&["init", "-q"]);
     fs::create_dir(root.join("Meta")).unwrap();
     let path = root.join("Meta/ci-units.json");

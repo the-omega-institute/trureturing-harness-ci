@@ -29,6 +29,75 @@ fn installer(base: &OsStr) -> Command {
     command
 }
 
+// Deriving a struct rejects duplicate keys, including escaped aliases. An
+// optional pin field may be omitted, but an explicit null is not a string.
+#[derive(serde::Deserialize)]
+#[serde(deny_unknown_fields)]
+struct HistoricalPin {
+    version: String,
+    sha256: String,
+    #[serde(default, deserialize_with = "present_string")]
+    workflow_sha: Option<String>,
+    #[serde(default, deserialize_with = "present_string")]
+    previous_pin: Option<String>,
+    #[serde(default, deserialize_with = "present_string")]
+    source_sha: Option<String>,
+}
+
+fn present_string<'de, D: serde::Deserializer<'de>>(
+    d: D,
+) -> std::result::Result<Option<String>, D::Error> {
+    <String as serde::Deserialize>::deserialize(d).map(Some)
+}
+
+fn valid_version(version: &str, source: Option<&str>) -> bool {
+    let Some(version) = version.strip_prefix('v') else {
+        return false;
+    };
+    let (core, suffix) = match version.split_once('-') {
+        Some((core, suffix)) => (core, Some(suffix)),
+        None => (version, None),
+    };
+    let mut parts = core.split('.');
+    let decimal = |s: &str| policy::version_part(s.as_bytes(), false, false);
+    if !(0..3).all(|_| parts.next().is_some_and(decimal)) || parts.next().is_some() {
+        return false;
+    }
+    let Some(source) = source else {
+        return suffix.is_none_or(|s| policy::version_part(s.as_bytes(), true, false));
+    };
+    let Some(preview) = suffix.and_then(|s| s.strip_prefix("pr.")) else {
+        return false;
+    };
+    let mut fields = preview.split('.');
+    let number = |s: &str| policy::version_part(s.as_bytes(), false, true);
+    fields.next().is_some_and(number)
+        && fields.next().is_some_and(number)
+        && fields
+            .next()
+            .and_then(|s| s.strip_prefix('g'))
+            .is_some_and(|short| {
+                policy::preview_source_matches(source.as_bytes(), short.as_bytes())
+            })
+        && fields.next().is_none()
+}
+
+fn pin_digest(data: &[u8]) -> Option<String> {
+    let data = data.strip_prefix(b"\xef\xbb\xbf").unwrap_or(data);
+    // serde also accepts positional structs. A release pin is always an object.
+    if !data.trim_ascii_start().starts_with(b"{") {
+        return None;
+    }
+    let pin: HistoricalPin = serde_json::from_slice(data).ok()?;
+    let git_id = |id: &str| policy::valid_local_identity(id.as_bytes(), true);
+    (pin.sha256.len() == 64
+        && policy::valid_local_identity(pin.sha256.as_bytes(), false)
+        && pin.workflow_sha.as_deref().is_none_or(git_id)
+        && pin.previous_pin.as_deref().is_none_or(git_id)
+        && valid_version(&pin.version, pin.source_sha.as_deref()))
+    .then_some(pin.sha256)
+}
+
 fn historical_digest(base: &OsStr) -> Result<Option<String>> {
     if !policy::valid_local_identity(base.as_encoded_bytes(), true) {
         return Err("historical prefetch requires a full base commit SHA".into());
@@ -44,7 +113,39 @@ fn historical_digest(base: &OsStr) -> Result<Option<String>> {
         return Err("historical prefetch base must identify the commit itself".into());
     }
 
-    // Reuse the legacy transport's reader for the Git entry and complete pin contract.
+    let mut revision = base.to_owned();
+    revision.push("^{tree}");
+    let tree = output(
+        Command::new("git")
+            .args(["rev-parse", "--verify", "--end-of-options"])
+            .arg(revision),
+    )?;
+    let entry = output(
+        Command::new("git")
+            .args(["ls-tree", "--full-tree"])
+            .arg(std::str::from_utf8(&tree)?.trim())
+            .args(["--", PIN]),
+    )?;
+    if entry.is_empty() {
+        return Ok(None);
+    }
+    let header = entry.split(|&b| b == b'\t').next().unwrap_or_default();
+    if let Some(oid) = header
+        .strip_prefix(b"100644 blob ")
+        .or_else(|| header.strip_prefix(b"100755 blob "))
+    {
+        let data =
+            output(Command::new("git").args(["cat-file", "blob", std::str::from_utf8(oid)?]))?;
+        if let Some(digest) = pin_digest(&data) {
+            return Ok(Some(digest));
+        }
+    }
+    // Preserve the original rejection diagnostics and uncommon historical
+    // encodings. Never treat a malformed entry as a missing pin.
+    legacy_digest(base)
+}
+
+fn legacy_digest(base: &OsStr) -> Result<Option<String>> {
     let reader = "\
 import runpy
 import sys
@@ -269,6 +370,83 @@ mod tests {
     use std::fs;
     use std::os::unix::process::ExitStatusExt;
     use std::process::ExitStatus;
+
+    #[test]
+    fn historical_versions_keep_the_installer_grammar() {
+        for version in [
+            "v0.0.0",
+            "v01.02.03",
+            "v1.2.3-a.B-7",
+            "v1.2.3--",
+            "v1.2.3-pr.0",
+        ] {
+            assert!(valid_version(version, None), "{version}");
+        }
+        for version in [
+            "v",
+            "v.1.2",
+            "v1.2",
+            "V1.2.3",
+            "v1.2.3.",
+            "v1.2.3-",
+            "v1.2.3-a_b",
+            "v1.2.3+build",
+            "v１.2.3",
+            "v1.2.3-π",
+        ] {
+            assert!(!valid_version(version, None), "{version}");
+        }
+        let source = "0123456789abcdef0123456789abcdef01234567";
+        let version = "v0.1.1-pr.23.456.g0123456789ab";
+        assert!(valid_version(version, Some(source)));
+        for bad in [
+            version.replace(".23.", ".0."),
+            version.replace(".456.", ".0456."),
+            version.replace("ab", "af"),
+            format!("{version}.extra"),
+            "v0.1.1".to_owned(),
+        ] {
+            assert!(!valid_version(&bad, Some(source)), "{bad}");
+        }
+        for bad in [
+            &source[..39],
+            &source.to_uppercase(),
+            &source.replace("ef", "g0"),
+        ] {
+            assert!(!valid_version(version, Some(bad)));
+        }
+    }
+
+    #[test]
+    fn historical_pin_requires_unique_string_fields_and_exact_digest() {
+        let sha = "a".repeat(64);
+        let fields = format!(r#""version":"v1.0.0","sha256":"{sha}""#);
+        let read = |extra: &str| pin_digest(format!("{{{fields}{extra}}}").as_bytes());
+        assert_eq!(read(""), Some(sha.clone()));
+        let id = "1".repeat(40);
+        assert_eq!(
+            read(&format!(r#","workflow_sha":"{id}","previous_pin":"{id}""#)),
+            Some(sha.clone())
+        );
+        for extra in [
+            r#","version":"v1.0.0""#,
+            r#","vers\u0069on":"v1.0.0""#,
+            r#","unknown":"value""#,
+            r#","workflow_sha":null"#,
+            r#","source_sha":false"#,
+            r#","previous_pin":"""#,
+            r#","workflow_sha":"bad""#,
+        ] {
+            assert!(read(extra).is_none(), "{extra}");
+        }
+        for bad in [id, sha.to_uppercase(), format!("{sha}0")] {
+            assert!(
+                pin_digest(format!(r#"{{"version":"v1.0.0","sha256":"{bad}"}}"#).as_bytes())
+                    .is_none()
+            );
+        }
+        assert!(pin_digest(format!(r#"["v1.0.0","{sha}"]"#).as_bytes()).is_none());
+    }
 
     #[test]
     fn prefetch_requires_matching_installed_membership() {

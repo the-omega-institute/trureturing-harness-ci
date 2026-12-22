@@ -184,6 +184,51 @@ pub fn valid_local_identity(id: &[u8], tree: bool) -> (valid: bool)
     true
 }
 
+pub open spec fn version_byte(b: u8, suffix: bool) -> bool {
+    (48 <= b <= 57) || (suffix && ((65 <= b <= 90) || (97 <= b <= 122) || b == 45 || b == 46))
+}
+
+pub fn version_part(part: &[u8], suffix: bool, positive: bool) -> (ok: bool)
+    ensures ok == (part.len() > 0 && (!positive || part@[0] != 48)
+        && forall|i: int| 0 <= i < part.len() ==> version_byte(#[trigger] part@[i], suffix)),
+{
+    if part.len() == 0 || (positive && part[0] == 48) { return false; }
+    let mut i = 0;
+    while i < part.len()
+        invariant
+            i <= part.len(),
+            forall|j: int| 0 <= j < i ==> version_byte(#[trigger] part@[j], suffix),
+        decreases part.len() - i,
+    {
+        let b = part[i];
+        if !(48 <= b && b <= 57 || suffix && (65 <= b && b <= 90 || 97 <= b && b <= 122
+            || b == 45 || b == 46)) { return false; }
+        i += 1;
+    }
+    true
+}
+
+// PR previews bind the short Git identity in the version to the full source.
+pub fn preview_source_matches(source: &[u8], short: &[u8]) -> (matches: bool)
+    ensures matches == (source.len() == 40 && short.len() == 12
+        && (forall|i: int| 0 <= i < source.len() ==>
+            0x30 <= #[trigger] source@[i] <= 0x39 || 0x61 <= source@[i] <= 0x66)
+        && (forall|i: int| 0 <= i < short.len() ==> #[trigger] short@[i] == source@[i])),
+{
+    if !valid_local_identity(source, true) || short.len() != 12 { return false; }
+    let mut i = 0;
+    while i < short.len()
+        invariant
+            i <= short.len(), short.len() == 12, source.len() == 40,
+            forall|j: int| 0 <= j < i ==> #[trigger] short@[j] == source@[j],
+        decreases short.len() - i,
+    {
+        if short[i] != source[i] { return false; }
+        i += 1;
+    }
+    true
+}
+
 pub fn builds_lean(targets: usize, programs: usize) -> (builds: bool)
     ensures builds == (targets > 0 || programs > 0),
 {
