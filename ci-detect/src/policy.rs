@@ -32,6 +32,8 @@ pub mod ledger;
 pub mod literature;
 #[path = "mirror_policy.rs"]
 pub mod mirror;
+#[path = "module_state_policy.rs"]
+pub mod module_state;
 #[path = "reg_policy.rs"]
 pub mod reg;
 #[path = "registration_policy.rs"]
