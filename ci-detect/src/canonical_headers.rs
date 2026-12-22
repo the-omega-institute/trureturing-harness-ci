@@ -258,7 +258,7 @@ mod tests {
             run(&[
                 ("D5/S0/A/One.lean", true, "D5/S0/A/Other", true),
                 ("D5/S0/A/Two.lean", true, "D5/S0/A/Other", true),
-                ("x", true, "bad", false),
+                ("D5/S0/A/Three.lean", true, "bad", false),
             ])
             .is_empty()
         );
@@ -266,6 +266,17 @@ mod tests {
 
     #[test]
     fn empty_and_invalid_callback_inputs_fail_closed() {
+        // FormalFiles never supplies this malformed path. An invalid length
+        // must not be sliced or passed to the parser.
+        DATA.set(Fixture {
+            rows: vec![(vec![120], true, vec![65], false)],
+            ..Fixture::default()
+        });
+        assert_eq!(
+            unsafe { trureturing_canonical_headers_v1(1, Some(read), Some(emit)) },
+            -1
+        );
+        assert!(!DATA.take().calls.iter().any(|(f, _)| *f == Field::Parse));
         DATA.set(Fixture {
             rows: vec![("D5/A.lean".encode_utf16().collect(), true, vec![], true)],
             fail_at: Some(0),
