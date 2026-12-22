@@ -32,6 +32,8 @@ pub mod hearts_delta;
 pub mod judge_inputs;
 #[path = "lean_closure_policy.rs"]
 pub mod lean_closure;
+#[path = "lean_plan_policy.rs"]
+pub mod lean_plan;
 #[path = "ledger_policy.rs"]
 pub mod ledger;
 #[path = "ledger_scan_policy.rs"]

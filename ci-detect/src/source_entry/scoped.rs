@@ -1,7 +1,9 @@
 //! Native current/delta input stage. The installed commands still run
 //! the complete managed admission pipeline after validating their arguments.
 mod reports;
+mod seeds;
 pub use reports::{Bundle, Evidence, Reports};
+pub use seeds::Seeds;
 
 use super::dependencies::{self, Sources};
 use super::{Output, Prepared, Result, git, manifest, read_changed_paths, render, snapshot, timed};
