@@ -1,5 +1,9 @@
 //! The report stage begins only once the caller has a successful Lean plan.
-//! The capture callback owns the bundle and its provenance until it returns.
+//! A bundle stays live through loading and verification. Only read_loaded
+//! returns rows, once all reports have passed agreement.
+mod capture;
+mod provenance;
+mod verified;
 use super::{Inputs, Output, Result, Sources, timed};
 use crate::{
     policy::{self, ScopedStep},
@@ -10,6 +14,7 @@ use std::{
     collections::BTreeSet,
     path::{Path, PathBuf},
 };
+pub use verified::Loaded;
 
 const INVALID: &str = "invalid native scoped report reader";
 const WORKSPACE: &str = "scoped reports require an absolute TRURETURING_ADMISSION_REPORT_WORKSPACE";
@@ -31,9 +36,9 @@ pub struct Bundle<'a> {
 }
 
 #[derive(Default)]
-pub struct Evidence {
-    pub roots: Vec<String>,
-    pub repeated: Vec<[String; 3]>,
+struct Evidence {
+    roots: Vec<String>,
+    repeated: Vec<[String; 3]>,
 }
 
 fn artifacts(root: &Path, manifest: Option<&Path>) -> Result<Vec<PathBuf>> {
@@ -54,7 +59,7 @@ fn artifacts(root: &Path, manifest: Option<&Path>) -> Result<Vec<PathBuf>> {
 }
 
 impl Reports<'_> {
-    pub fn read(
+    fn read(
         &self,
         inputs: &Inputs,
         capture: impl FnMut(Bundle<'_>) -> Result<Evidence>,

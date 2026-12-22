@@ -370,21 +370,42 @@ fn raw_document(text: &str, shape: Shape) -> Result<&RawValue> {
         .map_err(|e| truncated_error(text, shape, &e).unwrap_or_else(|| e.to_string()))
 }
 
-// JsonDocument tokenizes byte strings before GetString transcodes a selected
-// property. Keep offsets into the original bytes, including skipped strings.
+// JsonDocument tokenizes strings before GetString transcodes them. Use a
+// byte-aligned view for syntax and retain the original bytes of each token.
+fn document_text(bytes: &[u8]) -> std::borrow::Cow<'_, str> {
+    if let Ok(text) = std::str::from_utf8(bytes) {
+        return text.into();
+    }
+    let mut text = String::new();
+    for chunk in bytes.utf8_chunks() {
+        text.push_str(chunk.valid());
+        text.extend(std::iter::repeat_n('?', chunk.invalid().len()));
+    }
+    text.into()
+}
+
+fn original_token<'a>(bytes: &'a [u8], text: &str, raw: &RawValue) -> &'a [u8] {
+    let token = raw.get();
+    let start = token.as_ptr().addr() - text.as_ptr().addr();
+    &bytes[start..start + token.len()]
+}
+
+pub(super) fn document_array(bytes: &[u8]) -> Result<Vec<&[u8]>> {
+    let text = document_text(bytes);
+    let raw = document_tokens(&text, bytes)?;
+    if !raw.get().starts_with('[') {
+        return Err(element_type("Array", raw.get().as_bytes()));
+    }
+    let array: Vec<&RawValue> = serde_json::from_str(raw.get()).map_err(|e| e.to_string())?;
+    Ok(array
+        .into_iter()
+        .map(|item| original_token(bytes, &text, item))
+        .collect())
+}
+
 pub(super) fn document_property<'a>(bytes: &'a [u8], name: &str) -> Result<&'a [u8]> {
-    let mut sanitized = Vec::new();
-    let text = match std::str::from_utf8(bytes) {
-        Ok(text) => text,
-        Err(_) => {
-            for chunk in bytes.utf8_chunks() {
-                sanitized.extend_from_slice(chunk.valid().as_bytes());
-                sanitized.resize(sanitized.len() + chunk.invalid().len(), b'?');
-            }
-            std::str::from_utf8(&sanitized).map_err(|e| e.to_string())?
-        }
-    };
-    let raw = document_tokens(text, bytes)?;
+    let text = document_text(bytes);
+    let raw = document_tokens(&text, bytes)?;
     if !raw.get().starts_with('{') {
         return Err(element_type("Object", raw.get().as_bytes()));
     }
@@ -395,9 +416,7 @@ pub(super) fn document_property<'a>(bytes: &'a [u8], name: &str) -> Result<&'a [
         .rev()
         .find(|(key, _)| key == name)
         .ok_or("The given key was not present in the dictionary.")?;
-    let token = raw.get();
-    let start = token.as_ptr().addr() - text.as_ptr().addr();
-    Ok(&bytes[start..start + token.len()])
+    Ok(original_token(bytes, &text, raw))
 }
 
 pub(super) fn document(text: &str) -> Result<&RawValue> {

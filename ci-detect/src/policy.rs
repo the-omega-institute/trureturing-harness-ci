@@ -665,6 +665,21 @@ pub fn scoped_artifacts_unique(first: &[usize]) -> (unique: bool)
     true
 }
 
+// PrecomputedLeanReportSource.VerificationBudget uses 384 KiB/s and
+// TimeSpan ticks (100 ns). Clamp before multiplication so large files
+// cannot overflow the intermediate result.
+pub fn scoped_verification_ticks(bytes: u64) -> (ticks: u64)
+    ensures
+        3_000_000_000 <= ticks <= 6_000_000_000,
+        bytes <= 117_964_800 ==> ticks == 3_000_000_000,
+        bytes >= 235_929_600 ==> ticks == 6_000_000_000,
+        117_964_800 <= bytes <= 235_929_600 ==> ticks == (bytes as int * 10_000_000) / 393_216,
+{
+    if bytes <= 117_964_800 { 3_000_000_000 }
+    else if bytes >= 235_929_600 { 6_000_000_000 }
+    else { bytes * 10_000_000 / 393_216 }
+}
+
 pub fn scoped_roots_allowed(first: &[usize], requested: usize) -> (allowed: bool)
     ensures allowed == (requested < first.len() &&
         forall|j: int| requested <= j < first.len() ==> #[trigger] first@[j] < requested),

@@ -239,6 +239,27 @@ pub(super) fn run_detailed<T: Send>(
     capture: Capture,
     read: impl FnOnce(BufReader<Reader<'_>>) -> Result<T> + Send,
 ) -> std::result::Result<Output<T>, Failure> {
+    run_for(
+        path,
+        program,
+        args,
+        input,
+        Duration::from_secs(seconds),
+        capture,
+        read,
+    )
+}
+
+// Some callers derive a fractional TimeSpan from the size of captured data.
+pub(super) fn run_for<T: Send>(
+    path: &Path,
+    program: &str,
+    args: &[&str],
+    input: &[u8],
+    timeout: Duration,
+    capture: Capture,
+    read: impl FnOnce(BufReader<Reader<'_>>) -> Result<T> + Send,
+) -> std::result::Result<Output<T>, Failure> {
     let (cancel, drain) = UnixStream::pair().map_err(|e| Failure::other(e.to_string()))?;
     let cancel = Arc::new(cancel);
     let mut command = if program == "git" {
@@ -259,7 +280,7 @@ pub(super) fn run_detailed<T: Send>(
         .stderr(Stdio::piped())
         .spawn()
         .map_err(|e| start_error(Path::new(command.get_program()), path, e))?;
-    let deadline = Instant::now() + Duration::from_secs(seconds);
+    let deadline = Instant::now() + timeout;
     let (streaming, limit) = match capture {
         Capture::Bounded(limit) => (false, limit),
         Capture::Streaming(limit) => (true, limit),
@@ -350,7 +371,12 @@ pub(super) fn run_detailed<T: Send>(
                 }
                 let left = deadline.saturating_duration_since(Instant::now());
                 if left.is_zero() {
-                    return Err(observations.timeout(program, seconds, status.is_some()));
+                    return Err(observations.timeout(
+                        program,
+                        // BoundedProcessRunner formats TotalSeconds with "0".
+                        timeout.as_secs_f64().round() as u64,
+                        status.is_some(),
+                    ));
                 }
                 let wait = left.min(Duration::from_millis(1));
                 if pending_readers == 0 {
