@@ -3,6 +3,7 @@ mod capacity_facts;
 mod coordinates;
 pub mod current_capacity;
 mod engineering;
+mod finding_order;
 pub mod gate_authority;
 mod gid;
 mod git_batch;
