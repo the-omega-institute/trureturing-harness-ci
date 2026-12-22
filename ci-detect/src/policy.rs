@@ -10,6 +10,8 @@ pub mod blueprint;
 pub mod dispatch;
 #[path = "finding_policy.rs"]
 pub mod finding;
+#[path = "lean_closure_policy.rs"]
+pub mod lean_closure;
 #[path = "reg_policy.rs"]
 pub mod reg;
 #[path = "semantic_policy.rs"]

@@ -13,6 +13,7 @@ mod git_records;
 mod git_release;
 pub mod historical_delta;
 pub mod inspector;
+mod lean_closure;
 pub mod policy;
 pub mod report_agreement;
 pub mod report_sources;
