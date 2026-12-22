@@ -16,6 +16,8 @@ pub mod duplicate;
 pub mod finding;
 #[path = "lean_closure_policy.rs"]
 pub mod lean_closure;
+#[path = "mirror_policy.rs"]
+pub mod mirror;
 #[path = "reg_policy.rs"]
 pub mod reg;
 #[path = "semantic_policy.rs"]
