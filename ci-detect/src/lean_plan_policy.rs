@@ -169,5 +169,57 @@ pub fn annotation_candidate(before: &[u8], after: &[u8]) -> (inspect: bool)
 {
     !super::report_bytes_equal(before, after)
 }
+// Check each include after exclusions. A required registration is empty
+// even if a previous, overlapping include already contributed a source.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Registration { EmptyRequired, Invalid(usize), Accepted }
 
+pub fn dependency_registration(optional: bool, lean: &[bool]) -> (result: Registration)
+    ensures
+        (result is EmptyRequired) == (!optional && lean.len() == 0),
+        (result is Accepted) == ((optional || lean.len() > 0)
+            && forall|i: int| 0 <= i < lean.len() ==> #[trigger] lean@[i]),
+        match result {
+            Registration::Invalid(index) => index < lean.len() && !lean@[index as int]
+                && forall|i: int| 0 <= i < index ==> #[trigger] lean@[i],
+            _ => true,
+        },
+{
+    if !optional && lean.is_empty() { return Registration::EmptyRequired; }
+    match super::first_missing_input(lean) {
+        Some(index) => Registration::Invalid(index),
+        None => Registration::Accepted,
+    }
+}
+
+// Root declarations contribute every reference in declaration order. A
+// transitive refutation contributes only its claim when it has a result.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum ReportReferences { All, Claim, None }
+
+pub fn report_references(root: bool, refutes: bool, result: bool, claim: bool)
+    -> (choice: ReportReferences)
+    ensures
+        (choice is All) == root,
+        (choice is Claim) == (!root && refutes && result && claim),
+        (choice is None) == (!root && !(refutes && result && claim)),
+{
+    if root { ReportReferences::All }
+    else if refutes && result && claim { ReportReferences::Claim }
+    else { ReportReferences::None }
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum ReportImport { Follow, Missing, External }
+
+pub fn report_import(registered: bool, repository: bool) -> (action: ReportImport)
+    ensures
+        (action is Follow) == registered,
+        (action is Missing) == (!registered && repository),
+        (action is External) == (!registered && !repository),
+{
+    if registered { ReportImport::Follow }
+    else if repository { ReportImport::Missing }
+    else { ReportImport::External }
+}
 }

@@ -3,6 +3,9 @@
 //! returns rows, once all reports have passed agreement.
 mod capture;
 mod provenance;
+mod registration;
+mod scope;
+pub use scope::ReportScope;
 mod verified;
 use super::{Inputs, Output, Result, Sources, timed};
 use crate::{
@@ -14,7 +17,6 @@ use std::{
     collections::BTreeSet,
     path::{Path, PathBuf},
 };
-pub use verified::Loaded;
 
 const INVALID: &str = "invalid native scoped report reader";
 const WORKSPACE: &str = "scoped reports require an absolute TRURETURING_ADMISSION_REPORT_WORKSPACE";

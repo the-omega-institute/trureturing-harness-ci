@@ -10,7 +10,7 @@ use std::{path::Path, time::Duration};
 
 /// Targets are the scope's canonical module names, in source path order.
 /// Files retain the verified report iteration order, keyed by repository path.
-pub struct Loaded<T> {
+struct Loaded<T> {
     pub targets: Vec<String>,
     pub files: IndexMap<String, T>,
 }
@@ -19,11 +19,21 @@ impl Reports<'_> {
     pub fn read_loaded<T>(
         &self,
         inputs: &Inputs,
-        mut load: impl FnMut(&Bundle<'_>, &Path, &[String]) -> Result<Loaded<T>>,
+        mut decode: impl FnMut(&Path, &super::ReportScope<'_>) -> Result<IndexMap<String, T>>,
     ) -> std::result::Result<IndexMap<String, T>, Output> {
         let mut files = IndexMap::new();
         self.read(inputs, |bundle| {
             let copy = bundle.capture()?;
+            let mut load = |bundle: &Bundle<'_>, path: &Path, roots: &[String]| {
+                let scope = super::ReportScope::project(inputs, bundle.supplemental, roots)?;
+                let files = decode(path, &scope)?;
+                let targets = scope
+                    .targets
+                    .iter()
+                    .map(|p| super::scope::module(p))
+                    .collect();
+                Ok(Loaded { targets, files })
+            };
             let result = bundle.consume(self.root, &copy, &mut load, &mut files);
             copy.finish(result)
         })?;
@@ -146,11 +156,7 @@ impl Bundle<'_> {
 }
 
 fn digest(origins: &[u8], path: &str) -> Result<String> {
-    let stem = path
-        .strip_prefix("tools/lean-inspector/")
-        .or_else(|| path.strip_prefix("tools/lean-inspector-interface/"))
-        .unwrap_or(path);
-    let module = stem.strip_suffix(".lean").unwrap_or(stem).replace('/', ".");
+    let module = super::scope::module(path);
     let row = materials::document_property(origins, &module)?;
     let token = materials::document_property(row, "report_sha256")?;
     materials::document_string(token)?.ok_or_else(|| "missing scoped report module digest".into())
