@@ -1,6 +1,8 @@
 use crate::policy;
 use serde::Serialize;
 
+#[path = "reg_path.rs"]
+mod reg_path;
 #[path = "semantic_path.rs"]
 mod semantic_path;
 
