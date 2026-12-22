@@ -62,6 +62,8 @@ pub mod status;
 pub mod target;
 #[path = "topology_policy.rs"]
 pub mod topology;
+#[path = "utility_classification_policy.rs"]
+pub(crate) mod utility_classification;
 #[path = "utility_selection_policy.rs"]
 pub(crate) mod utility_selection;
 

@@ -1,3 +1,4 @@
+use crate::policy::utility_classification::{self as classification, Query};
 use crate::policy::utility_selection::{self as policy, Source, Step};
 use std::{ptr, slice};
 
@@ -6,7 +7,7 @@ type Exchange = extern "C" fn(Step, i32, *mut *const u8, *mut *const u8, *mut i3
 struct Reader(Exchange);
 
 // SAFETY: positive lengths borrow a single pinned allocation until the
-// next callback. Empty raw byte spans may have a null address.
+// next callback. Empty spans may have a null address.
 unsafe fn view<'a, T>(p: *const T, length: i32) -> Result<&'a [T], ()> {
     let len = usize::try_from(length).map_err(|_| ())?;
     if len == 0 {
@@ -95,10 +96,153 @@ unsafe extern "C" fn trureturing_utility_selection_v1(
     .unwrap_or(-1)
 }
 
+type Classification =
+    extern "C" fn(Query, *mut *const u16, *mut i32, *mut *const u16, *mut i32) -> i32;
+
+struct Classifier(Classification);
+
+impl classification::Source for Classifier {
+    fn ask(&mut self, query: Query) -> Result<bool, ()> {
+        let (mut old, mut new) = (ptr::null(), ptr::null());
+        let (mut a, mut b) = (0, 0);
+        let status = (self.0)(query, &mut old, &mut a, &mut new, &mut b);
+        match (query, status) {
+            (Query::After | Query::Bodies, 1) => {
+                // SAFETY: both spans remain pinned until this answer is consumed.
+                unsafe {
+                    Ok(classification::compare_text(
+                        query,
+                        view(old, a)?,
+                        view(new, b)?,
+                    ))
+                }
+            }
+            (Query::OldKind | Query::NewKind, 1) => Ok(classification::check_kind(query, a)),
+            (
+                Query::Baseline
+                | Query::Current
+                | Query::OldHeader
+                | Query::NewHeader
+                | Query::OldUtility
+                | Query::NewUtility,
+                0,
+            ) => Ok(false),
+            (_, 1) => Ok(true),
+            _ => Err(()),
+        }
+    }
+}
+
+/// # Safety
+/// The synchronous callback must not unwind. Text replies borrow two pinned
+/// UTF-16 spans through the next callback or the end of this invocation.
+#[unsafe(no_mangle)]
+unsafe extern "C" fn trureturing_utility_classification_v1(
+    direct: i32,
+    exchange: Option<Classification>,
+) -> i32 {
+    let (0 | 1, Some(exchange)) = (direct, exchange) else {
+        return -1;
+    };
+    std::panic::catch_unwind(|| classification::run(&mut Classifier(exchange), direct == 1))
+        .ok()
+        .and_then(Result::ok)
+        .map_or(-1, i32::from)
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
     use Step::*;
+
+    #[test]
+    fn classification_preserves_ordinal_units_and_utility_kinds() {
+        for kind in [i32::MIN, -1, 0, 1, 2, 3, 4, 5, i32::MAX] {
+            assert_eq!(
+                classification::check_kind(Query::OldKind, kind),
+                matches!(kind, 1 | 4)
+            );
+            assert_eq!(
+                classification::check_kind(Query::NewKind, kind),
+                !matches!(kind, 1 | 4)
+            );
+        }
+        for (old, new, equal) in [
+            (&[][..], &[][..], true),
+            (&[0, 0xd800], &[0, 0xd800], true),
+            (&[0, 0xd800], &[0, 0xd801], false),
+            (&[0xd800], &[0xfffd], false),
+            (&[65, 0], &[65], false),
+        ] {
+            assert_eq!(classification::compare_text(Query::Bodies, old, new), equal);
+            assert_eq!(classification::compare_text(Query::After, old, new), !equal);
+        }
+    }
+
+    #[test]
+    fn classification_stops_at_the_first_failure_and_restarts_in_both_modes() {
+        use Query::*;
+        use std::cell::{Cell, RefCell};
+        thread_local! {
+            static LOG: RefCell<Vec<Query>> = const { RefCell::new(Vec::new()) };
+            static FAIL: Cell<Option<Query>> = const { Cell::new(None) };
+        }
+        extern "C" fn respond(
+            q: Query,
+            old: *mut *const u16,
+            a: *mut i32,
+            new: *mut *const u16,
+            b: *mut i32,
+        ) -> i32 {
+            LOG.with_borrow_mut(|calls| calls.push(q));
+            if FAIL.get() == Some(q) {
+                return -1;
+            }
+            // SAFETY: the reader supplies distinct writable slots and reads static data.
+            unsafe {
+                match q {
+                    After | Bodies => {
+                        static BEFORE: [u16; 1] = [0xd800];
+                        static AFTER: [u16; 1] = [0xd801];
+                        *old = BEFORE.as_ptr();
+                        *new = if q == After { AFTER.as_ptr() } else { *old };
+                        *a = 1;
+                        *b = 1;
+                    }
+                    OldKind => *a = 4,
+                    NewKind => *a = 0,
+                    _ => (),
+                }
+            }
+            1
+        }
+        let all = [
+            Baseline, Current, Before, After, Observe, OldHeader, NewHeader, OldUtility,
+            NewUtility, OldKind, NewKind, Bodies,
+        ];
+        for direct in [0, 1] {
+            let expected = if direct == 0 { &all[..] } else { &all[5..] };
+            let run = |failure| {
+                FAIL.set(failure);
+                let answer =
+                    unsafe { trureturing_utility_classification_v1(direct, Some(respond)) };
+                (answer, LOG.take())
+            };
+            for (i, q) in expected.iter().enumerate() {
+                assert_eq!(run(Some(*q)), (-1, expected[..=i].to_vec()));
+                assert_eq!(run(None), (1, expected.to_vec()));
+            }
+        }
+        assert_eq!(
+            unsafe { trureturing_utility_classification_v1(0, None) },
+            -1
+        );
+        assert_eq!(
+            unsafe { trureturing_utility_classification_v1(2, Some(respond)) },
+            -1
+        );
+        assert!(LOG.take().is_empty());
+    }
 
     #[test]
     fn exact_lexical_routes_leave_pin_conversion_to_the_reader() {
