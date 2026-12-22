@@ -314,4 +314,243 @@ pub fn yaml_tick(s: YamlState, reply: i32, stack: &mut Vec<YamlStep>, limit: usi
     next
 }
 
+// The lexer and the ordinal tables stay with their owner. A word is read
+// only at the current cursor, never for a skipped value or a verb operand.
+#[repr(i32)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum CommandQuery { Word, Keyword, Flag, Value, Name, Glued, Verb }
+
+#[repr(i32)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Dispatch { Ignore, UnknownOption, DynamicVerb, Managed, Failed }
+
+#[derive(Clone, Copy)]
+pub struct CommandWord {
+    pub len: usize,
+    pub name: usize,
+    pub assignment: bool,
+    pub bang: bool,
+    pub time: bool,
+    pub coproc: bool,
+    pub git: bool,
+    pub dollar: bool,
+    pub dash: bool,
+}
+
+pub open spec fn identifier(c: u16, i: int) -> bool {
+    65 <= c <= 90 || 97 <= c <= 122 || c == 95 || (i > 0 && 48 <= c <= 57)
+}
+
+// Stop at the first '='. The option name is the whole word if there is
+// no nonempty prefix. Assignment identifiers use ASCII code units only.
+fn before_equals(word: &[u16]) -> (result: (usize, bool))
+    ensures
+        result.0 <= word.len(),
+        result.0 < word.len() ==> word@[result.0 as int] == 61,
+        forall|j: int| 0 <= j < result.0 ==> #[trigger] word@[j] != 61,
+        result.1 == (0 < result.0 < word.len()
+            && forall|j: int| 0 <= j < result.0 ==> identifier(#[trigger] word@[j], j)),
+{
+    let mut i = 0usize;
+    let mut valid = true;
+    while i < word.len() && word[i] != 61
+        invariant
+            i <= word.len(),
+            forall|j: int| 0 <= j < i ==> #[trigger] word@[j] != 61,
+            valid == (forall|j: int| 0 <= j < i ==> identifier(#[trigger] word@[j], j)),
+        decreases word.len() - i,
+    {
+        let c = word[i];
+        valid = valid && (matches!(c, 65..=90 | 97..=122 | 95) || (i > 0 && matches!(c, 48..=57)));
+        i += 1;
+    }
+    (i, valid && i > 0 && i < word.len())
+}
+
+pub fn command_word(word: &[u16]) -> (w: CommandWord)
+    ensures
+        w.len == word.len(), w.name <= w.len,
+        word.len() > 0 && word@[0] == 61 ==> w.name == w.len,
+        w.name < w.len ==> 0 < w.name && word@[w.name as int] == 61,
+        word.len() > 0 && word@[0] != 61 ==>
+            forall|j: int| 0 <= j < w.name ==> #[trigger] word@[j] != 61,
+        w.assignment == (w.name < w.len
+            && forall|j: int| 0 <= j < w.name ==> identifier(#[trigger] word@[j], j)),
+        w.bang == (word.len() == 1 && word@[0] == 33),
+        w.time == (word@ == seq![116u16, 105, 109, 101]),
+        w.coproc == (word@ == seq![99u16, 111, 112, 114, 111, 99]),
+        w.git == (word@ == seq![103u16, 105, 116]
+            || occurs(word@, seq![47u16, 103, 105, 116], false, word.len() - 4)),
+        w.dollar == (exists|i: int| #[trigger] occurs(word@, seq![36u16], false, i)),
+        w.dash == (word.len() > 0 && word@[0] == 45),
+{
+    let (equals, assignment) = before_equals(word);
+    let marker = [36u16];
+    assert(marker@ =~= seq![36u16]);
+    CommandWord {
+        len: word.len(),
+        name: if equals > 0 { equals } else { word.len() },
+        assignment,
+        bang: word.len() == 1 && word[0] == 33,
+        time: ordinal(word, &[116u16, 105, 109, 101]) == 0,
+        coproc: ordinal(word, &[99u16, 111, 112, 114, 111, 99]) == 0,
+        git: ordinal(word, &[103u16, 105, 116]) == 0 || matches(word, &[47u16, 103, 105, 116], 2, false),
+        dollar: matches(word, &marker, 3, false),
+        dash: !word.is_empty() && word[0] == 45,
+    }
+}
+
+pub trait CommandReader {
+    spec fn token(&self, index: i32) -> Option<CommandWord>;
+    spec fn answer(&self, query: CommandQuery, index: i32, len: usize) -> i32;
+
+    fn word(&self, index: i32) -> (w: Option<CommandWord>)
+        requires index >= 0,
+        ensures w == self.token(index);
+
+    fn lookup(&self, query: CommandQuery, index: i32, len: usize) -> (reply: i32)
+        requires index >= 0, query != CommandQuery::Word,
+        ensures reply == self.answer(query, index, len);
+}
+
+#[derive(Clone, Copy)]
+enum Phase { Prefix, Time, Coproc, Literal, Dynamic }
+
+#[derive(Clone, Copy)]
+enum Move { Next(Phase), SkipValue, End(Dispatch) }
+
+spec fn option_route<R: CommandReader>(reader: &R, i: i32, w: CommandWord, phase: Phase) -> Move {
+    let flag = reader.answer(CommandQuery::Flag, i, w.len);
+    let value = reader.answer(CommandQuery::Value, i, w.len);
+    let name = reader.answer(CommandQuery::Name, i, w.name);
+    let glued = reader.answer(CommandQuery::Glued, i, 2);
+    if flag == 1 { Move::Next(phase) }
+    else if flag != 0 { Move::End(Dispatch::Failed) }
+    else if value == 1 { Move::SkipValue }
+    else if value != 0 { Move::End(Dispatch::Failed) }
+    else if name == 1 { Move::Next(phase) }
+    else if name != 0 { Move::End(Dispatch::Failed) }
+    else if w.len > 2 && glued == 1 { Move::Next(phase) }
+    else if w.len > 2 && glued != 0 { Move::End(Dispatch::Failed) }
+    else if phase == Phase::Dynamic { Move::End(Dispatch::Ignore) }
+    else { Move::End(Dispatch::UnknownOption) }
+}
+
+fn option<R: CommandReader>(reader: &R, i: i32, w: CommandWord, phase: Phase) -> (m: Move)
+    requires i >= 0,
+    ensures m == option_route(reader, i, w, phase),
+{
+    match reader.lookup(CommandQuery::Flag, i, w.len) {
+        0 => (), 1 => return Move::Next(phase), _ => return Move::End(Dispatch::Failed),
+    }
+    match reader.lookup(CommandQuery::Value, i, w.len) {
+        0 => (), 1 => return Move::SkipValue, _ => return Move::End(Dispatch::Failed),
+    }
+    match reader.lookup(CommandQuery::Name, i, w.name) {
+        0 => (), 1 => return Move::Next(phase), _ => return Move::End(Dispatch::Failed),
+    }
+    if w.len > 2 {
+        match reader.lookup(CommandQuery::Glued, i, 2) {
+            0 => (), 1 => return Move::Next(phase), _ => return Move::End(Dispatch::Failed),
+        }
+    }
+    Move::End(if matches!(phase, Phase::Dynamic) { Dispatch::Ignore } else { Dispatch::UnknownOption })
+}
+
+spec fn route<R: CommandReader>(reader: &R, i: i32, more: bool, p: Phase) -> Move {
+    match reader.token(i) {
+        None => Move::End(Dispatch::Failed),
+        Some(w) => {
+            let prefix = reader.answer(CommandQuery::Keyword, i, w.len);
+            let verb = reader.answer(CommandQuery::Verb, i, w.len);
+            if p == Phase::Literal || p == Phase::Dynamic {
+                if w.dash { option_route(reader, i, w, p) }
+                else if p == Phase::Literal && w.dollar { Move::End(Dispatch::DynamicVerb) }
+                else if verb == 1 { Move::End(Dispatch::Managed) }
+                else if verb == 0 { Move::End(Dispatch::Ignore) }
+                else { Move::End(Dispatch::Failed) }
+            } else if p == Phase::Time && w.dash { Move::Next(Phase::Time) }
+            else if p == Phase::Coproc && more && !w.git && !w.dash { Move::Next(Phase::Prefix) }
+            else if w.bang || w.assignment { Move::Next(Phase::Prefix) }
+            else if w.time { Move::Next(Phase::Time) }
+            else if w.coproc { Move::Next(Phase::Coproc) }
+            else if prefix == 1 { Move::Next(Phase::Prefix) }
+            else if prefix != 0 { Move::End(Dispatch::Failed) }
+            else if w.git { Move::Next(Phase::Literal) }
+            else if w.dollar { Move::Next(Phase::Dynamic) }
+            else { Move::End(Dispatch::Ignore) }
+        },
+    }
+}
+
+fn command_move<R: CommandReader>(reader: &R, i: i32, more: bool, p: Phase) -> (m: Move)
+    requires i >= 0,
+    ensures m == route(reader, i, more, p),
+{
+    let Some(w) = reader.word(i) else { return Move::End(Dispatch::Failed); };
+    match p {
+        Phase::Literal | Phase::Dynamic => {
+            if w.dash { return option(reader, i, w, p); }
+            if matches!(p, Phase::Literal) && w.dollar { return Move::End(Dispatch::DynamicVerb); }
+            Move::End(match reader.lookup(CommandQuery::Verb, i, w.len) {
+                0 => Dispatch::Ignore, 1 => Dispatch::Managed, _ => Dispatch::Failed,
+            })
+        },
+        Phase::Time if w.dash => Move::Next(Phase::Time),
+        Phase::Coproc if more && !w.git && !w.dash => Move::Next(Phase::Prefix),
+        _ if w.bang || w.assignment => Move::Next(Phase::Prefix),
+        _ if w.time => Move::Next(Phase::Time),
+        _ if w.coproc => Move::Next(Phase::Coproc),
+        _ => match reader.lookup(CommandQuery::Keyword, i, w.len) {
+            1 => Move::Next(Phase::Prefix),
+            0 if w.git => Move::Next(Phase::Literal),
+            0 if w.dollar => Move::Next(Phase::Dynamic),
+            0 => Move::End(Dispatch::Ignore),
+            _ => Move::End(Dispatch::Failed),
+        },
+    }
+}
+
+// An exact value option consumes its next word without inspecting it.
+// A terminal result carries the original index, including on first failure.
+spec fn selection<R: CommandReader>(reader: &R, i: i32, count: i32, p: Phase) -> (Dispatch, i32)
+    decreases count - i,
+{
+    if i >= count { (Dispatch::Ignore, count) }
+    else { match route(reader, i, i + 1 < count, p) {
+        Move::End(result) => (result, i),
+        Move::Next(next) => selection(reader, (i + 1) as i32, count, next),
+        Move::SkipValue => if i + 1 < count { selection(reader, (i + 2) as i32, count, p) }
+            else { (Dispatch::Ignore, count) },
+    } }
+}
+
+pub closed spec fn command_selection<R: CommandReader>(reader: &R, count: i32) -> (Dispatch, i32) {
+    selection(reader, 0, count, Phase::Prefix)
+}
+
+pub fn judge_command<R: CommandReader>(reader: &R, count: i32) -> (out: (Dispatch, i32))
+    requires count >= 0,
+    ensures
+        out == command_selection(reader, count),
+        0 <= out.1 <= count,
+        out.0 != Dispatch::Ignore ==> out.1 < count,
+{
+    let mut i = 0i32;
+    let mut phase = Phase::Prefix;
+    while i < count
+        invariant
+            0 <= i <= count,
+            selection(reader, 0, count, Phase::Prefix) == selection(reader, i, count, phase),
+        decreases count - i,
+    {
+        match command_move(reader, i, i + 1 < count, phase) {
+            Move::End(result) => return (result, i),
+            Move::Next(next) => { phase = next; i += 1; },
+            Move::SkipValue => { i += 1; if i < count { i += 1; } },
+        }
+    }
+    (Dispatch::Ignore, count)
+}
+
 }

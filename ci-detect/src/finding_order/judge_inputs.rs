@@ -1,8 +1,64 @@
-use crate::policy::judge_inputs::{self, Step, YamlState, YamlStep};
+use crate::policy::judge_inputs::{
+    self, CommandQuery, CommandReader, CommandWord, Dispatch, Step, YamlState, YamlStep,
+};
 
 type Exchange = extern "C" fn(Step, i32) -> i32;
 
 type YamlExchange = extern "C" fn(YamlStep, i32, *mut *const u16) -> i32;
+
+type CommandExchange = extern "C" fn(CommandQuery, i32, i32, *mut *const u16) -> i32;
+
+// Constructed only for the duration of trureturing_judge_command_v1.
+struct Words(CommandExchange);
+
+impl CommandReader for Words {
+    fn word(&self, index: i32) -> Option<CommandWord> {
+        let mut data = std::ptr::null();
+        let len = usize::try_from((self.0)(CommandQuery::Word, index, 0, &mut data)).ok()?;
+        if !super::valid_span(data, len) {
+            return None;
+        }
+        // SAFETY: finish reading before another callback can release the pin.
+        let word = unsafe { std::slice::from_raw_parts(data, len) };
+        Some(judge_inputs::command_word(word))
+    }
+
+    fn lookup(&self, query: CommandQuery, index: i32, len: usize) -> i32 {
+        let Ok(len) = i32::try_from(len) else {
+            return -1;
+        };
+        let mut unused = std::ptr::null();
+        (self.0)(query, index, len, &mut unused)
+    }
+}
+
+/// # Safety
+/// The callback supplies a pinned UTF-16 word until the next call and
+/// answers ordinal lookups over its requested prefix. Exceptions return
+/// failure. The caller provides one disjoint writable index.
+#[unsafe(no_mangle)]
+unsafe extern "C" fn trureturing_judge_command_v1(
+    count: i32,
+    exchange: Option<CommandExchange>,
+    selected: *mut i32,
+) -> i32 {
+    let Some(exchange) = exchange else {
+        return -1;
+    };
+    if count < 0 || !super::valid_span(selected, 1) {
+        return -1;
+    }
+    std::panic::catch_unwind(|| {
+        let (action, index) = judge_inputs::judge_command(&Words(exchange), count);
+        if action == Dispatch::Failed {
+            return -1;
+        }
+        // SAFETY: one validated output slot, after all callbacks have returned.
+        unsafe { selected.write(index) };
+        action as i32
+    })
+    .unwrap_or(-1)
+}
 
 fn walk_yaml(limit: usize, mut ask: impl FnMut(YamlStep, i32) -> i32) -> i32 {
     let mut stack = Vec::new();
@@ -105,6 +161,114 @@ mod tests {
 
     fn wide(s: &str) -> Vec<u16> {
         s.encode_utf16().collect()
+    }
+
+    #[test]
+    fn command_uses_ordinal_units_and_only_ascii_assignment_names() {
+        let word = |s: &str| judge_inputs::command_word(&wide(s));
+        for s in ["_=", "X9=é", "z_=a=b", "A=\0"] {
+            assert!(word(s).assignment);
+        }
+        for s in ["", "=x", "9x=", "a９=", "é=", "a-b=", "_"] {
+            assert!(!word(s).assignment);
+        }
+        assert_eq!(word("--😀=a=b").name, 4);
+        assert!(word("$x/git").git && word("$x/git").dollar);
+        assert!(judge_inputs::command_word(&[0xdfff, 47, 103, 105, 116]).git);
+        for s in ["Git", "notgit", r"x\git", "git/", "/git\0"] {
+            assert!(!word(s).git);
+        }
+    }
+
+    #[test]
+    fn command_queries_stop_on_first_error_without_reading_skipped_values_or_operands() {
+        use CommandQuery::*;
+        let words = [
+            "!",
+            "time",
+            "--",
+            "coproc",
+            "name",
+            "git",
+            "-p",
+            "-C",
+            "-",
+            "-cX",
+            "--git-dir=x",
+            "show",
+            "operand",
+        ];
+        let calls = [
+            (Word, 0, 0),
+            (Word, 1, 0),
+            (Word, 2, 0),
+            (Word, 3, 0),
+            (Word, 4, 0),
+            (Word, 5, 0),
+            (Keyword, 5, 3),
+            (Word, 6, 0),
+            (Flag, 6, 2),
+            (Word, 7, 0),
+            (Flag, 7, 2),
+            (Value, 7, 2),
+            (Word, 9, 0),
+            (Flag, 9, 3),
+            (Value, 9, 3),
+            (Name, 9, 3),
+            (Glued, 9, 2),
+            (Word, 10, 0),
+            (Flag, 10, 11),
+            (Value, 10, 11),
+            (Name, 10, 9),
+            (Word, 11, 0),
+            (Verb, 11, 4),
+        ];
+        struct Script<'a> {
+            words: &'a [&'a str],
+            expected: &'a [(CommandQuery, i32, usize)],
+            used: std::cell::Cell<usize>,
+        }
+        impl Script<'_> {
+            fn accept(&self, query: CommandQuery, index: i32, len: usize) -> bool {
+                let n = self.used.get();
+                self.used.set(n + 1);
+                if n == self.expected.len() {
+                    return false;
+                }
+                assert_eq!(self.expected[n], (query, index, len));
+                true
+            }
+        }
+        impl CommandReader for Script<'_> {
+            fn word(&self, index: i32) -> Option<CommandWord> {
+                self.accept(Word, index, 0)
+                    .then(|| judge_inputs::command_word(&wide(self.words[index as usize])))
+            }
+
+            fn lookup(&self, query: CommandQuery, index: i32, len: usize) -> i32 {
+                if !self.accept(query, index, len) {
+                    return -1;
+                }
+                i32::from(matches!(
+                    (query, index),
+                    (Flag, 6) | (Value, 7) | (Glued, 9) | (Name, 10) | (Verb, 11)
+                ))
+            }
+        }
+        for n in 0..=calls.len() {
+            let reader = Script {
+                words: &words,
+                expected: &calls[..n],
+                used: std::cell::Cell::new(0),
+            };
+            let answer = judge_inputs::judge_command(&reader, words.len() as i32);
+            if n == calls.len() {
+                assert_eq!(answer, (Dispatch::Managed, 11));
+            } else {
+                assert_eq!(answer, (Dispatch::Failed, calls[n].1));
+            }
+            assert_eq!(reader.used.get(), (n + 1).min(calls.len()));
+        }
     }
 
     #[test]
