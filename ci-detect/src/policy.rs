@@ -28,6 +28,8 @@ pub mod source_catalog;
 pub mod stage;
 #[path = "stage_json_policy.rs"]
 pub mod stage_json;
+#[path = "status_policy.rs"]
+pub mod status;
 #[path = "target_policy.rs"]
 pub mod target;
 #[path = "topology_policy.rs"]
