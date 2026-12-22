@@ -14,6 +14,124 @@ pub fn describe_blocks(required: bool, failed: bool, origin: &[u16], derived: &[
     required && !failed && super::finding::ordinal(origin, derived) != 0
 }
 
+// SL-032. A group identifies one exact byte string. Absence of a body
+// is distinct from a group for an empty byte string.
+#[derive(Clone, Copy)]
+pub struct Narrative {
+    pub source: bool,
+    pub current: bool,
+    pub kind: i32,
+    pub group: Option<usize>,
+}
+
+pub fn narrative_body(row: Narrative, deleted: bool) -> (read: bool)
+    ensures read == (row.source && (if deleted { row.kind == 2 } else { row.kind == 0 })),
+{
+    row.source && row.kind == (if deleted { 2 } else { 0 })
+}
+
+pub open spec fn occurrences(rows: Seq<Narrative>, n: nat, group: usize, kind: i32) -> nat
+    decreases n
+{
+    if n == 0 { 0 }
+    else {
+        let row = rows[n - 1];
+        occurrences(rows, (n - 1) as nat, group, kind)
+            + if row.group == Some(group) && row.kind == kind { 1nat } else { 0nat }
+    }
+}
+
+pub open spec fn unique_move(rows: Seq<Narrative>, row: Narrative) -> bool {
+    row.kind == 0 && match row.group {
+        None => false,
+        Some(g) => occurrences(rows, rows.len(), g, 2) == 1
+            && occurrences(rows, rows.len(), g, 0) == 1,
+    }
+}
+
+pub open spec fn scan_prefix(rows: Seq<Narrative>, n: nat) -> Seq<usize>
+    decreases n
+{
+    if n == 0 { Seq::empty() }
+    else {
+        let prior = scan_prefix(rows, (n - 1) as nat);
+        let row = rows[n - 1];
+        if row.source && row.current && !unique_move(rows, row) {
+            prior.push((n - 1) as usize)
+        } else { prior }
+    }
+}
+
+pub fn narrative_plan(rows: &[Narrative], groups: usize) -> (plan: Vec<usize>)
+    requires forall|i: int| 0 <= i < rows.len() ==> match #[trigger] rows@[i].group {
+        Some(g) => g < groups,
+        None => true,
+    },
+    ensures plan@ == scan_prefix(rows@, rows@.len()),
+{
+    let mut counts: Vec<(usize, usize)> = Vec::new();
+    while counts.len() < groups
+        invariant counts.len() <= groups,
+            forall|g: int| 0 <= g < counts.len() ==> #[trigger] counts@[g] == (0usize, 0usize),
+        decreases groups - counts.len(),
+    {
+        counts.push((0usize, 0usize));
+    }
+    let mut i = 0usize;
+    while i < rows.len()
+        invariant
+            i <= rows.len(), counts.len() == groups,
+            forall|k: int| 0 <= k < rows.len() ==> match #[trigger] rows@[k].group {
+                Some(g) => g < groups, None => true,
+            },
+            forall|g: usize| g < groups ==> {
+                &&& (#[trigger] counts@[g as int]).0 == occurrences(rows@, i as nat, g, 2)
+                &&& counts@[g as int].1 == occurrences(rows@, i as nat, g, 0)
+                &&& counts@[g as int].0 <= i && counts@[g as int].1 <= i
+            },
+        decreases rows.len() - i,
+    {
+        let row = rows[i];
+        if let Some(g) = row.group {
+            assert(rows@[i as int].group == Some(g));
+            assert(g < groups);
+            let (deleted, added) = counts[g];
+            counts[g] = (if row.kind == 2 { deleted + 1 } else { deleted },
+                if row.kind == 0 { added + 1 } else { added });
+        }
+        proof { reveal_with_fuel(occurrences, 2); }
+        i += 1;
+    }
+    let mut plan = Vec::new();
+    let mut j = 0usize;
+    while j < rows.len()
+        invariant
+            j <= rows.len(), counts.len() == groups,
+            forall|k: int| 0 <= k < rows.len() ==> match #[trigger] rows@[k].group {
+                Some(g) => g < groups, None => true,
+            },
+            plan@ == scan_prefix(rows@, j as nat),
+            forall|g: usize| g < groups ==> {
+                &&& (#[trigger] counts@[g as int]).0 == occurrences(rows@, rows@.len(), g, 2)
+                &&& counts@[g as int].1 == occurrences(rows@, rows@.len(), g, 0)
+            },
+        decreases rows.len() - j,
+    {
+        let row = rows[j];
+        let moved = row.kind == 0 && match row.group {
+            None => false,
+            Some(g) => {
+                assert(rows@[j as int].group == Some(g));
+                counts[g].0 == 1 && counts[g].1 == 1
+            },
+        };
+        if row.source && row.current && !moved { plan.push(j); }
+        proof { reveal_with_fuel(scan_prefix, 2); }
+        j += 1;
+    }
+    plan
+}
+
 // SL-025 is lexical, including empty stems. SL-015's definition parser
 // would reject some of these paths and cannot be used for membership.
 pub fn stem_kind(path: &[u16], root: &[u16], markdown: &[u16], source: &[u16]) -> (kind: u8)

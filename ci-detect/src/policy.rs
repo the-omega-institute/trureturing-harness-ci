@@ -4,10 +4,14 @@ use verus_builtin_macros::verus;
 #[cfg(verus_keep_ghost)]
 use vstd::prelude::*;
 
+#[path = "address_policy.rs"]
+pub mod address;
 #[path = "blueprint_policy.rs"]
 pub mod blueprint;
 #[path = "bootstrap_policy.rs"]
 pub mod bootstrap;
+#[path = "canonical_headers_policy.rs"]
+pub mod canonical_headers;
 #[path = "constructor_budget_policy.rs"]
 pub mod constructor_budget;
 #[path = "dispatch_policy.rs"]
@@ -22,6 +26,8 @@ pub mod generality;
 pub mod lean_closure;
 #[path = "ledger_policy.rs"]
 pub mod ledger;
+#[path = "literature_policy.rs"]
+pub mod literature;
 #[path = "mirror_policy.rs"]
 pub mod mirror;
 #[path = "reg_policy.rs"]
