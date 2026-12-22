@@ -22,8 +22,14 @@ pub mod dispatch;
 pub mod duplicate;
 #[path = "finding_policy.rs"]
 pub mod finding;
+#[path = "frozen_policy.rs"]
+pub mod frozen;
 #[path = "generality_policy.rs"]
 pub mod generality;
+#[path = "hearts_delta_policy.rs"]
+pub mod hearts_delta;
+#[path = "judge_inputs_policy.rs"]
+pub mod judge_inputs;
 #[path = "lean_closure_policy.rs"]
 pub mod lean_closure;
 #[path = "ledger_policy.rs"]
