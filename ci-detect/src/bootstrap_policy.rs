@@ -5,6 +5,133 @@ use vstd::prelude::*;
 
 verus! {
 
+// SL-022 has three different consumers of the same protected-path predicate.
+// Only Collect emits raw paths. Profile validation requires at least one path.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Selection { Any, AllProtected, Collect }
+
+pub enum Action { Reject, Stop(i32), Skip, Emit }
+
+pub fn action(mode: Selection, reply: i32) -> (a: Action)
+    ensures
+        (a == Action::Reject) == (reply != 0 && reply != 1),
+        (a == Action::Stop(1)) == (mode == Selection::Any && reply == 1),
+        (a == Action::Stop(0)) == (mode == Selection::AllProtected && reply == 0),
+        (a == Action::Emit) == (mode == Selection::Collect && reply == 1),
+        (a == Action::Skip) == ((mode != Selection::AllProtected && reply == 0)
+            || (mode == Selection::AllProtected && reply == 1)),
+        match a { Action::Stop(v) => v == reply, _ => true },
+{
+    match reply {
+        0 => if matches!(mode, Selection::AllProtected) { Action::Stop(0) } else { Action::Skip },
+        1 => match mode {
+            Selection::Any => Action::Stop(1),
+            Selection::Collect => Action::Emit,
+            Selection::AllProtected => Action::Skip,
+        },
+        _ => Action::Reject,
+    }
+}
+
+// One trace record per raw input, with the optional delivery acknowledgement.
+// Neither the match nor the acknowledgement is assumed to succeed.
+pub trait ChangedPaths {
+    spec fn trace(&self) -> Seq<(i32, i32, Option<i32>)>;
+
+    fn protected(&mut self, index: i32) -> (hit: i32)
+        requires index >= 0,
+        ensures self.trace() == old(self).trace().push((index, hit, None));
+
+    fn emit(&mut self, index: i32) -> (ack: i32)
+        requires
+            0 < old(self).trace().len(),
+            old(self).trace().last() == (index, 1i32, None::<i32>),
+        ensures self.trace() == old(self).trace().drop_last().push((index, 1i32, Some(ack)));
+}
+
+pub open spec fn passed(mode: Selection, calls: Seq<(i32, i32, Option<i32>)>) -> bool {
+    forall|j: int| 0 <= j < calls.len() ==> {
+        let c = #[trigger] calls[j];
+        c.0 == j && match mode {
+            Selection::Any => c.1 == 0 && c.2.is_none(),
+            Selection::AllProtected => c.1 == 1 && c.2.is_none(),
+            Selection::Collect => (c.1 == 0 && c.2.is_none()) || (c.1 == 1 && c.2 == Some(1i32)),
+        }
+    }
+}
+
+pub open spec fn sent(calls: Seq<(i32, i32, Option<i32>)>) -> bool {
+    exists|j: int| 0 <= j < calls.len() && (#[trigger] calls[j]).2.is_some()
+}
+
+pub open spec fn stopped(mode: Selection, last: (i32, i32, Option<i32>), result: i32) -> bool {
+    if last.1 != 0 && last.1 != 1 { result == -1 && last.2.is_none() }
+    else {
+        match mode {
+            Selection::Any => result == 1 && last.1 == 1 && last.2.is_none(),
+            Selection::AllProtected => result == 0 && last.1 == 0 && last.2.is_none(),
+            Selection::Collect => result == -1 && last.1 == 1 && last.2.is_some() && last.2 != Some(1i32),
+        }
+    }
+}
+
+// A reader error is distinct from a miss. Emit must acknowledge each path
+// before the next match is requested. No later reply can mask an error.
+pub fn select<R: ChangedPaths>(mode: Selection, count: i32, paths: &mut R) -> (result: i32)
+    ensures
+        -1 <= result <= 1,
+        count < 0 ==> result == -1,
+        count == 0 ==> result == 0,
+        result == 1 ==> count > 0,
+        ({
+            let calls = paths.trace().skip(old(paths).trace().len() as int);
+            if count < 0 { calls.len() == 0 } else {
+                (calls.len() == count && passed(mode, calls)
+                    && (result == if sent(calls) || (count > 0 && mode == Selection::AllProtected) { 1i32 } else { 0i32 }))
+                || (0 < calls.len() <= count && passed(mode, calls.drop_last())
+                    && calls.last().0 == calls.len() - 1 && stopped(mode, calls.last(), result))
+            }
+        }),
+{
+    let ghost offset = paths.trace().len() as int;
+    if count < 0 { return -1; }
+    let mut i = 0i32;
+    let mut emitted = false;
+    while i < count
+        invariant
+            0 <= i <= count,
+            emitted ==> i > 0 && mode == Selection::Collect,
+            offset == old(paths).trace().len(),
+            paths.trace().len() == offset + i,
+            passed(mode, paths.trace().skip(offset)),
+            emitted == sent(paths.trace().skip(offset)),
+        decreases count - i,
+    {
+        let ghost before = paths.trace().skip(offset);
+        let reply = paths.protected(i);
+        assert(paths.trace().last() == (i, reply, None::<i32>));
+        assert(paths.trace().skip(offset) =~= before.push((i, reply, None::<i32>)));
+        assert(paths.trace().skip(offset).last() == (i, reply, None::<i32>));
+        assert(paths.trace().skip(offset).drop_last() =~= before);
+        match action(mode, reply) {
+            Action::Reject => return -1,
+            Action::Stop(value) => return value,
+            Action::Skip => {},
+            Action::Emit => {
+                let ack = paths.emit(i);
+                assert(paths.trace().skip(offset) =~= before.push((i, 1i32, Some(ack))));
+                assert(paths.trace().skip(offset).last() == (i, 1i32, Some(ack)));
+                assert(paths.trace().skip(offset).drop_last() =~= before);
+                if ack != 1 { return -1; }
+                assert(paths.trace().skip(offset)[i as int].2 == Some(1i32));
+                emitted = true;
+            },
+        }
+        i += 1;
+    }
+    if emitted || (count > 0 && matches!(mode, Selection::AllProtected)) { 1 } else { 0 }
+}
+
 // Only ASCII literals are registered for OrdinalIgnoreCase. Other UTF-16
 // units in the path remain distinct from every ASCII letter.
 pub open spec fn folded(c: u16, ignore: bool) -> int {
