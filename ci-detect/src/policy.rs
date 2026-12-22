@@ -12,6 +12,8 @@ pub mod finding;
 pub mod reg;
 #[path = "semantic_policy.rs"]
 pub mod semantic;
+#[path = "stage_policy.rs"]
+pub mod stage;
 #[path = "target_policy.rs"]
 pub mod target;
 
