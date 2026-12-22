@@ -45,6 +45,8 @@ unsafe fn paths<'a>(
         .collect()
 }
 
+mod instantiation;
+
 fn ordered(paths: &[&[u16]], mode: u32) -> Vec<i32> {
     let kinds: Vec<_> = paths
         .iter()
