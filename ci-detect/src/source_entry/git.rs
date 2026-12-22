@@ -186,6 +186,21 @@ pub struct Prepared {
     pub revision: String,
     pub changes: Changes,
     pub retired: Option<Vec<String>>,
+    pub git_changes_before_release_expansion: Option<Changes>,
+    pub retired_archive: Option<String>,
+}
+
+fn inspector_changes(changes: &Changes) -> Result<Option<Changes>> {
+    if changes.get(PIN) != Some(&2) {
+        return Ok(None);
+    }
+    // A copy source is provenance. Keep the kinds and original Git order of
+    // the remaining paths before the release comparison substitutes members.
+    let git: Changes = git_release::changed_paths(changes)
+        .map(|path| (path.clone(), changes[path]))
+        .collect();
+    validate_changes(git.keys())?;
+    Ok(Some(git))
 }
 
 pub(super) fn prepare_source(
@@ -194,7 +209,7 @@ pub(super) fn prepare_source(
     base: &str,
     current: &Snapshot,
 ) -> Result<Prepared> {
-    prepare(root, managed, base, current, false)
+    prepare(root, managed, base, current, false).map(|(prepared, _)| prepared)
 }
 
 pub(super) fn prepare_delta(
@@ -202,7 +217,7 @@ pub(super) fn prepare_delta(
     managed: &Path,
     base: &str,
     current: &Snapshot,
-) -> Result<Prepared> {
+) -> Result<(Prepared, Option<super::delta::Baseline>)> {
     prepare(root, managed, base, current, true)
 }
 
@@ -212,7 +227,7 @@ fn prepare(
     base: &str,
     current: &Snapshot,
     delta: bool,
-) -> Result<Prepared> {
+) -> Result<(Prepared, Option<super::delta::Baseline>)> {
     if !policy::release_hex(base.as_bytes(), false) {
         return Err("delta requires an explicit 40-hex base commit SHA".into());
     }
@@ -236,21 +251,22 @@ fn prepare(
     if !kept.is_empty() {
         reconcile(root, managed, &revision, kept, &mut changes)?;
     }
-    let deleted = changes.get(PIN) == Some(&2);
-    if deleted {
-        // The pre-substitution Inspector set excludes copies and uses Git order.
-        validate_changes(git_release::changed_paths(&changes))?;
-    }
+    let git_changes_before_release_expansion = inspector_changes(&changes)?;
+    let mut baseline = None;
     let retired = if changes.contains_key(PIN) {
-        // A protected delta needs authenticated projects and sources.
-        // A source-only list must never stand in for that projection.
-        if delta {
-            return Err("native historical delta projection unavailable".into());
-        }
-        let paths = super::retired::read(root, managed, &revision, current)?;
+        let paths = if delta {
+            super::delta::read(root, managed, &revision, current, &changes)?.map(
+                |(paths, projection)| {
+                    baseline = Some(projection);
+                    paths
+                },
+            )
+        } else {
+            super::retired::read(root, managed, &revision, current)?
+        };
         if let Some(paths) = &paths {
             git_release::retire(&mut changes, paths.iter().cloned());
-        } else if deleted {
+        } else if git_changes_before_release_expansion.is_some() {
             super::retired::compare_archive(root, managed, &revision)?;
         } else {
             return Err("native tools release comparison unavailable".into());
@@ -260,16 +276,23 @@ fn prepare(
         None
     };
     order_and_validate(&mut changes)?;
-    if deleted {
+    let retired_archive = if git_changes_before_release_expansion.is_some() {
         // Prepare also populates RetiredArchive for Inspector. Its independent
         // read can fail even though the selector already accepted the first pin.
-        super::retired::archive_digest(root, managed, &revision)?;
-    }
-    Ok(Prepared {
-        revision,
-        changes,
-        retired,
-    })
+        super::retired::archive_digest(root, managed, &revision)?
+    } else {
+        None
+    };
+    Ok((
+        Prepared {
+            revision,
+            changes,
+            retired,
+            git_changes_before_release_expansion,
+            retired_archive,
+        },
+        baseline,
+    ))
 }
 
 // PreparedRepository validates every final Git delta before reading FILEMAP
@@ -507,6 +530,7 @@ fn validate_rows(rows: &[Row]) -> Result<()> {
 #[derive(Clone, Copy)]
 pub(super) enum ReleaseRead {
     Gateway,
+    WithDeclaration,
     Archive,
 }
 
@@ -517,7 +541,7 @@ pub(super) fn release_entries(
     revision: &str,
 ) -> Result<Snapshot> {
     let rows = match reader {
-        ReleaseRead::Gateway => read_tree(root, revision)?,
+        ReleaseRead::Gateway | ReleaseRead::WithDeclaration => read_tree(root, revision)?,
         ReleaseRead::Archive => run(root, &["ls-tree", "-r", "-l", "-z", revision], &[], |r| {
             records(r, true)
         })
@@ -528,8 +552,13 @@ pub(super) fn release_entries(
         r.path == "tools"
             || git_release::tool(&r.path)
             || r.path == PIN
-            || matches!(reader, ReleaseRead::Gateway)
+            || !matches!(reader, ReleaseRead::Archive)
                 && r.path.strip_prefix(PIN).is_some_and(|s| s.starts_with('/'))
+            || matches!(reader, ReleaseRead::WithDeclaration)
+                && (r.path == super::delta::MAP
+                    || r.path
+                        .strip_prefix(super::delta::MAP)
+                        .is_some_and(|s| s.starts_with('/')))
     });
     if selected.iter().any(|r| r.mode == "120000") {
         let mut seen = HashSet::new();
@@ -609,7 +638,9 @@ impl ReleaseRead {
                 |reader| process::bounded(reader, limit as usize),
             );
             let bytes = match self {
-                ReleaseRead::Gateway => gateway_result(&args, false, result)?.data,
+                ReleaseRead::Gateway | ReleaseRead::WithDeclaration => {
+                    gateway_result(&args, false, result)?.data
+                }
                 ReleaseRead::Archive => result
                     .map_err(|e| e.detail)?
                     .success("git command failed")?,
@@ -732,6 +763,28 @@ pub(super) fn batch(
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn inspector_preserves_git_changes_before_member_substitution() {
+        let mut changes = Changes::from([
+            ("tools/z.lean".into(), 1),
+            ("copy.lean".into(), 3),
+            ("a.lean".into(), 0),
+        ]);
+        assert!(inspector_changes(&changes).unwrap().is_none());
+        changes.insert(PIN.into(), 2);
+        let git = inspector_changes(&changes).unwrap().unwrap();
+        git_release::retire(&mut changes, ["tools/old.lean".into()]);
+        assert_eq!(
+            git.iter()
+                .map(|(k, v)| (k.as_str(), *v))
+                .collect::<Vec<_>>(),
+            [("tools/z.lean", 1), ("a.lean", 0), (PIN, 2)]
+        );
+        assert!(!changes.contains_key("tools/z.lean"));
+        changes.insert("A.lean".into(), 1);
+        assert!(inspector_changes(&changes).is_err());
+    }
 
     #[test]
     fn selected_reads_share_bodies_and_keep_first_representatives_in_git_order() {

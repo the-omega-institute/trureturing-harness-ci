@@ -5,7 +5,7 @@ use std::{fs, path::Path};
 const PIN: &str = git::PIN;
 const LIMIT: usize = 4 * 1024 * 1024;
 
-fn absent(path: &Path) -> bool {
+pub(super) fn absent(path: &Path) -> bool {
     let mut probe = Some(path);
     while let Some(current) = probe {
         match fs::symlink_metadata(current) {
@@ -29,7 +29,7 @@ fn absent(path: &Path) -> bool {
     false
 }
 
-fn digest(bytes: &[u8]) -> Result<String> {
+pub(super) fn digest(bytes: &[u8]) -> Result<String> {
     let raw = super::materials::document_property(bytes, "sha256")?;
     let value = match raw {
         b"null" => String::new(),
@@ -132,7 +132,7 @@ pub(super) fn read(
     }
 }
 
-fn source(previous: &Snapshot) -> u8 {
+pub(super) fn source(previous: &Snapshot) -> u8 {
     policy::release_source(
         previous.files.contains_key(PIN),
         previous.files.keys().any(|path| git_release::tool(path)),
