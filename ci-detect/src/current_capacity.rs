@@ -3,7 +3,9 @@ use serde::{Deserialize, Serialize};
 use std::collections::HashSet;
 use std::io::{Read, Write};
 
-#[derive(Deserialize)]
+mod snapshot;
+
+#[derive(Deserialize, Serialize)]
 #[serde(deny_unknown_fields)]
 struct Counts {
     soft: u32,
@@ -13,7 +15,7 @@ struct Counts {
     directories: Vec<Row>,
 }
 
-#[derive(Deserialize)]
+#[derive(Deserialize, Serialize)]
 #[serde(deny_unknown_fields)]
 struct Row {
     path: String,
@@ -66,13 +68,13 @@ pub fn run(input: impl Read, output: impl Write) -> Result<(), Box<dyn std::erro
     Ok(())
 }
 
-#[derive(Deserialize)]
+#[derive(Deserialize, Serialize)]
 #[serde(deny_unknown_fields)]
-struct Delta {
+struct Delta<K = Kind> {
     document: u32,
     limit: usize,
     tolerance: usize,
-    changes: Vec<Change>,
+    changes: Vec<Change<K>>,
     directories: Vec<Directory>,
 }
 
@@ -84,17 +86,17 @@ enum Kind {
     Copied,
 }
 
-#[derive(Deserialize)]
+#[derive(Deserialize, Serialize)]
 #[serde(deny_unknown_fields)]
-struct Change {
+struct Change<K = Kind> {
     path: String,
-    kind: Kind,
+    kind: K,
     // Require an explicit null when the candidate body is missing.
     #[serde(deserialize_with = "Option::deserialize")]
     lines: Option<u32>,
 }
 
-#[derive(Deserialize)]
+#[derive(Deserialize, Serialize)]
 #[serde(deny_unknown_fields)]
 struct Directory {
     path: String,
@@ -108,7 +110,7 @@ pub fn run_delta(input: impl Read, output: impl Write) -> Result<(), Box<dyn std
         tolerance,
         changes,
         directories,
-    } = serde_json::from_reader(input)?;
+    }: Delta = serde_json::from_reader(input)?;
     if limit > tolerance {
         return Err("invalid directory capacity limits".into());
     }

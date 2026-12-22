@@ -31,7 +31,7 @@ pub(crate) fn problem_dossier(path: &str) -> bool {
         })
 }
 
-fn exclusions(units: &[u16]) -> u32 {
+pub(crate) fn exclusions(units: &[u16]) -> u32 {
     // Only ASCII patterns are compared here. Grouping uses the original UTF-16.
     let path = String::from_utf16_lossy(units);
     let structural = structural_exclusion(&path);
@@ -74,22 +74,22 @@ pub unsafe extern "C" fn trureturing_capacity_fact_v1(op: u32, data: *const u16,
 }
 
 #[derive(Default)]
-struct Directory {
+pub(crate) struct Directory {
     first: usize,
     parent: Option<usize>,
-    count: usize,
-    present: Vec<bool>,
+    pub(crate) count: usize,
+    pub(crate) present: Vec<bool>,
 }
 
-fn directories(paths: &[&[u16]], current: usize, mode: u32, out: &mut [i32]) -> Option<i32> {
-    if current > paths.len() || mode > 2 || (mode != 1 && current != paths.len()) {
-        return None;
-    }
-    let baseline: HashSet<_> = paths[current..].iter().copied().collect();
+pub(crate) fn groups<'a>(
+    current: &[&'a [u16]],
+    baseline: Option<&[&[u16]]>,
+    audit: bool,
+) -> IndexMap<&'a [u16], Directory> {
+    let baseline = baseline.map(|paths| paths.iter().copied().collect::<HashSet<_>>());
     let mut seen = HashSet::new();
     let mut groups = IndexMap::new();
-    for (first, &path) in paths[..current].iter().enumerate() {
-        let audit = mode == 2;
+    for (first, &path) in current.iter().enumerate() {
         let excluded = exclusions(path) & 1 != 0;
         if !policy::count_member(excluded, audit, !audit && !seen.insert(path)) {
             continue;
@@ -102,13 +102,25 @@ fn directories(paths: &[&[u16]], current: usize, mode: u32, out: &mut [i32]) -> 
             ..Default::default()
         });
         group.count += 1;
-        if mode == 1 {
+        if let Some(baseline) = &baseline {
             group.present.push(baseline.contains(path));
         }
     }
-    if mode == 2 {
+    if audit {
         groups.sort_keys();
     }
+    groups
+}
+
+fn directories(paths: &[&[u16]], current: usize, mode: u32, out: &mut [i32]) -> Option<i32> {
+    if current > paths.len() || mode > 2 || (mode != 1 && current != paths.len()) {
+        return None;
+    }
+    let groups = groups(
+        &paths[..current],
+        (mode == 1).then_some(&paths[current..]),
+        mode == 2,
+    );
     let mut used = 0;
     for row in groups.into_values() {
         out[used] = row.first as i32;
