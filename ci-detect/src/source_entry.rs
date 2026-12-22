@@ -8,6 +8,7 @@ mod process;
 mod render;
 mod retired;
 mod rules;
+pub mod scoped;
 mod snapshot;
 
 use crate::{git_release::Changes, policy::source_catalog};

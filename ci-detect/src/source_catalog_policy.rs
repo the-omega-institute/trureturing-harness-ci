@@ -29,6 +29,29 @@ pub fn command(count: usize, current: bool, protected: bool) -> (steps: Vec<u8>)
 }
 
 
+// Through ChangedPaths only. The protected plane uses raw snapshots.
+// A current scope base is resolved after decoding and never runs the plane.
+pub fn scoped_inputs(delta: bool, base: bool) -> (steps: Vec<u8>)
+    ensures
+        delta && !base ==> steps@ == Seq::<u8>::empty(),
+        delta && base ==> steps@ == seq![1u8, 2u8, 3u8, 4u8, 5u8, 7u8],
+        !delta && base ==> steps@ == seq![1u8, 5u8, 6u8, 7u8],
+        !delta && !base ==> steps@ == seq![1u8, 5u8, 7u8],
+{
+    let mut steps = Vec::new();
+    if delta && !base { return steps; }
+    steps.push(1);
+    if delta {
+        steps.push(2);
+        steps.push(3);
+        steps.push(4);
+    }
+    steps.push(5);
+    if !delta && base { steps.push(6); }
+    steps.push(7);
+    steps
+}
+
 pub trait SourceSteps {
     spec fn calls(&self) -> Seq<(u8, bool)>;
     fn visit(&mut self, step: u8) -> (ok: bool)
