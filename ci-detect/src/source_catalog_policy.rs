@@ -5,6 +5,29 @@ use vstd::prelude::*;
 
 verus! {
 
+// Read current, optionally prepare/read/check the protected plane, then
+// decode current, load policy and run the timed prerequisite.
+pub fn command(count: usize, current: bool, protected: bool) -> (steps: Vec<u8>)
+    ensures
+        (!current || !(count == 1 || (count == 3 && protected))) ==> steps@.len() == 0,
+        current && count == 1 ==> steps@ == seq![1u8, 5u8, 6u8, 7u8],
+        current && count == 3 && protected ==> steps@ == seq![1u8, 2u8, 3u8, 4u8, 5u8, 6u8, 7u8],
+{
+    let mut steps = Vec::new();
+    if super::source_options_complete(count, current, protected) {
+        steps.push(1);
+        if count == 3 {
+            steps.push(2);
+            steps.push(3);
+            steps.push(4);
+        }
+        steps.push(5);
+        steps.push(6);
+        steps.push(7);
+    }
+    steps
+}
+
 pub open spec fn valid_stages(stages: Seq<i32>) -> bool {
     stages == Seq::<i32>::empty().push(2)
         || stages == Seq::<i32>::empty().push(1).push(2)
