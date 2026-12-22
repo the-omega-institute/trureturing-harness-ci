@@ -78,24 +78,8 @@ struct Directory {
     present: Vec<bool>,
 }
 
-fn directories(
-    input: &[u16],
-    lengths: &[i32],
-    current: usize,
-    mode: u32,
-    out: &mut [i32],
-) -> Option<i32> {
-    if current > lengths.len() || mode > 2 || (mode != 1 && current != lengths.len()) {
-        return None;
-    }
-    let mut paths = Vec::with_capacity(lengths.len());
-    let mut rest = input;
-    for &len in lengths {
-        let (path, tail) = rest.split_at_checked(usize::try_from(len).ok()?)?;
-        paths.push(path);
-        rest = tail;
-    }
-    if !rest.is_empty() {
+fn directories(paths: &[&[u16]], current: usize, mode: u32, out: &mut [i32]) -> Option<i32> {
+    if current > paths.len() || mode > 2 || (mode != 1 && current != paths.len()) {
         return None;
     }
     let baseline: HashSet<_> = paths[current..].iter().copied().collect();
@@ -140,13 +124,12 @@ fn directories(
 /// baseline paths after current paths. Each output row names a representative
 /// input, parent length (-1 for root), count and, for delta, one bit per member.
 /// # Safety
-/// Buffers are disjoint and pinned with the stated element counts. The input
-/// and lengths must be readable and the initialized output must be writable.
+/// Both input arrays have n readable entries. Each path is pinned for its
+/// stated UTF-16 length. The initialized output is writable and disjoint.
 #[unsafe(no_mangle)]
-pub unsafe extern "C" fn trureturing_capacity_directories_v1(
+pub unsafe extern "C" fn trureturing_capacity_directories_v2(
     mode: u32,
-    data: *const u16,
-    len: i32,
+    data: *const *const u16,
     lengths: *const i32,
     n: i32,
     current: i32,
@@ -155,7 +138,6 @@ pub unsafe extern "C" fn trureturing_capacity_directories_v1(
 ) -> i32 {
     if data.is_null()
         || !data.is_aligned()
-        || len < 0
         || lengths.is_null()
         || !lengths.is_aligned()
         || n <= 0
@@ -166,11 +148,18 @@ pub unsafe extern "C" fn trureturing_capacity_directories_v1(
     {
         return -1;
     }
-    let input = unsafe { std::slice::from_raw_parts(data, len as usize) };
+    let input = unsafe { std::slice::from_raw_parts(data, n as usize) };
     let sizes = unsafe { std::slice::from_raw_parts(lengths, n as usize) };
     let out = unsafe { std::slice::from_raw_parts_mut(output, capacity as usize) };
     std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
-        directories(input, sizes, current as usize, mode, out)
+        let mut paths = Vec::with_capacity(input.len());
+        for (&ptr, &len) in input.iter().zip(sizes) {
+            if ptr.is_null() || !ptr.is_aligned() || len < 0 {
+                return None;
+            }
+            paths.push(unsafe { std::slice::from_raw_parts(ptr, len as usize) });
+        }
+        directories(&paths, current as usize, mode, out)
     }))
     .ok()
     .flatten()
@@ -246,17 +235,17 @@ mod tests {
     }
 
     fn rows(names: &[&str], current: usize, mode: u32) -> Vec<i32> {
-        let data: Vec<_> = names.concat().encode_utf16().collect();
+        let units: Vec<Vec<_>> = names.iter().map(|p| p.encode_utf16().collect()).collect();
+        let data: Vec<_> = units.iter().map(|p| p.as_ptr()).collect();
         let sizes: Vec<_> = names
             .iter()
             .map(|p| p.encode_utf16().count() as i32)
             .collect();
         let mut out = vec![0; 4 * current];
         let used = unsafe {
-            trureturing_capacity_directories_v1(
+            trureturing_capacity_directories_v2(
                 mode,
                 data.as_ptr(),
-                data.len() as i32,
                 sizes.as_ptr(),
                 sizes.len() as i32,
                 current as i32,
@@ -307,13 +296,18 @@ mod tests {
             unsafe { trureturing_capacity_fact_v1(0, std::ptr::null(), 0) },
             -1
         );
-        for (mode, len, cap) in [(3, 1, 4), (1, -1, 4), (0, 0, 4), (2, 1, 3), (1, 2, 4)] {
+        let path = [97u16];
+        for (mode, len, cap) in [(3, 1, 4), (1, -1, 4), (0, 0, 4), (2, 1, 3)] {
+            let ptr = if len == 0 {
+                std::ptr::null()
+            } else {
+                path.as_ptr()
+            };
             assert_eq!(
                 unsafe {
-                    trureturing_capacity_directories_v1(
+                    trureturing_capacity_directories_v2(
                         mode,
-                        [97].as_ptr(),
-                        1,
+                        [ptr].as_ptr(),
                         [len].as_ptr(),
                         1,
                         1,
