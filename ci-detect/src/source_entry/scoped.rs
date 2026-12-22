@@ -6,7 +6,7 @@ mod reports;
 mod seeds;
 mod utility;
 pub use consumers::LeanPlan;
-pub use reports::{ReportScope, Reports};
+pub use reports::{ReportBody, ReportScope, Reports};
 pub use seeds::Seeds;
 
 use super::dependencies::{self, Sources};

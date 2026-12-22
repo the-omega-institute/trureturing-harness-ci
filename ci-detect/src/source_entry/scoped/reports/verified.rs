@@ -19,14 +19,20 @@ impl Reports<'_> {
     pub fn read_loaded<T>(
         &self,
         inputs: &Inputs,
-        mut decode: impl FnMut(&Path, &super::ReportScope<'_>) -> Result<IndexMap<String, T>>,
+        mut decode: impl FnMut(
+            &Path,
+            &super::ReportScope<'_>,
+            &super::ReportBody<'_>,
+        ) -> Result<IndexMap<String, T>>,
     ) -> std::result::Result<IndexMap<String, T>, Output> {
         let mut files = IndexMap::new();
         self.read(inputs, |bundle| {
             let copy = bundle.capture()?;
             let mut load = |bundle: &Bundle<'_>, path: &Path, roots: &[String]| {
                 let scope = super::ReportScope::project(inputs, bundle.supplemental, roots)?;
-                let files = decode(path, &scope)?;
+                let bytes = super::body::read(path)?;
+                let report = super::ReportBody::parse(&bytes)?;
+                let files = decode(path, &scope, &report)?;
                 let targets = scope
                     .targets
                     .iter()
