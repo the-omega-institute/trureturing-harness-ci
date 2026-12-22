@@ -6,6 +6,14 @@ use regex::Regex;
 use std::sync::LazyLock;
 
 pub(super) fn references(text: &str) -> Vec<String> {
+    paths(text, true)
+        .iter()
+        .map(|path| seeds::module(path).map(|(_, name)| name))
+        .collect::<Option<_>>()
+        .unwrap_or_default()
+}
+
+pub(super) fn paths(text: &str, root: bool) -> Vec<String> {
     // Only the ordinary header can contribute references. The digest is greedy
     // within its line, and the header need not consume the rest of the file.
     static HEADER: LazyLock<Regex> = LazyLock::new(|| {
@@ -23,16 +31,11 @@ pub(super) fn references(text: &str) -> Vec<String> {
     HEADER
         .captures(text)
         .filter(|header| !header["digest"].trim().is_empty())
-        .and_then(|header| declaration(&header["utility"]))
+        .and_then(|header| declaration(&header["utility"], root))
         .unwrap_or_default()
 }
 
-fn module(value: &str) -> Option<String> {
-    let path = gid::utility_declaration_path(value)?;
-    Some(seeds::module(&path)?.1)
-}
-
-fn declaration(text: &str) -> Option<Vec<String>> {
+fn declaration(text: &str, root: bool) -> Option<Vec<String>> {
     let fields = text
         .split("; ")
         .map(|field| field.split_once('='))
@@ -60,11 +63,11 @@ fn declaration(text: &str) -> Option<Vec<String>> {
         return None;
     }
 
-    let mut modules = Vec::new();
+    let mut paths = Vec::new();
     match basis.split_once('=')? {
-        ("consumer", value) => modules.push(module(value)?),
+        ("consumer", value) => paths.push(gid::utility_declaration_path(value)?),
         ("refutes" | "terminal", target) => match target.split_once(':')? {
-            ("gid", value) => modules.push(module(value)?),
+            ("gid", value) => paths.push(gid::utility_declaration_path(value)?),
             ("atom", id) if policy::release_hex(id.as_bytes(), true) => (),
             ("task", code) if policy::gid_digits(code.strip_prefix("D5-T")?.as_bytes(), 4) => (),
             _ => return None,
@@ -74,13 +77,26 @@ fn declaration(text: &str) -> Option<Vec<String>> {
     for (key, value) in optional {
         if *key == "premises" {
             for premise in value.split(',') {
-                modules.push(module(premise)?);
+                paths.push(gid::utility_declaration_path(premise)?);
             }
         } else {
-            modules.push(module(value)?);
+            paths.push(gid::utility_declaration_path(value)?);
         }
     }
-    Some(modules)
+    use policy::lean_plan::{ReportReferences, report_references};
+    Some(
+        match report_references(
+            root,
+            basis.starts_with("refutes="),
+            ids.contains(&4),
+            ids.contains(&5),
+        ) {
+            ReportReferences::All => paths,
+            // UtilitySyntax requires the claim to be the last field.
+            ReportReferences::Claim => vec![paths.pop()?],
+            ReportReferences::None => Vec::new(),
+        },
+    )
 }
 
 #[cfg(test)]
