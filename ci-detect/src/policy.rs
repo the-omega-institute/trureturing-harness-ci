@@ -34,6 +34,8 @@ pub mod judge_inputs;
 pub mod lean_closure;
 #[path = "ledger_policy.rs"]
 pub mod ledger;
+#[path = "ledger_scan_policy.rs"]
+pub mod ledger_scan;
 #[path = "literature_policy.rs"]
 pub mod literature;
 #[path = "mirror_policy.rs"]
