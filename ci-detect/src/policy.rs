@@ -6,6 +6,8 @@ use vstd::prelude::*;
 
 #[path = "address_policy.rs"]
 pub mod address;
+#[path = "anchor_policy.rs"]
+pub mod anchor;
 #[path = "blueprint_policy.rs"]
 pub mod blueprint;
 #[path = "bootstrap_policy.rs"]
@@ -24,6 +26,8 @@ pub mod finding;
 pub mod frozen;
 #[path = "generality_policy.rs"]
 pub mod generality;
+#[path = "judge_inputs_policy.rs"]
+pub mod judge_inputs;
 #[path = "lean_closure_policy.rs"]
 pub mod lean_closure;
 #[path = "ledger_policy.rs"]
