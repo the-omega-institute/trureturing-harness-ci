@@ -19,6 +19,7 @@ pub mod report_sources;
 pub mod rule_build_inputs;
 mod source_catalog;
 mod stage;
+mod stage_json;
 pub mod topology_projects;
 pub mod tower;
 
