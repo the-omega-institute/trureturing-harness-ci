@@ -3,6 +3,7 @@ use crate::policy::{blueprint, finding};
 use std::{mem, ptr, slice};
 
 mod blueprint_stems;
+mod constructor_budget;
 mod domains;
 mod stratum_imports;
 
