@@ -7,12 +7,11 @@ use std::{
     process::Command,
 };
 use trureturing_ci_detect::policy::{
-    add_check_option, check_options_complete, gate_authority_options_complete,
-    report_workspace_allowed, source_options_complete,
+    gate_authority_options_complete, report_workspace_allowed, source_options_complete,
 };
 use trureturing_ci_detect::rule_build_inputs::RuleBuildInputs;
+use trureturing_ci_detect::source_entry::scoped::{self, USAGE};
 
-const USAGE: &str = "INFRASTRUCTURE_FAILURE USAGE: check-current [--scope-base SHA] | check-delta --protected-base SHA. Supply --changed-paths-from FILE [--scoped-reports-from FILE]";
 const SOURCE_USAGE: &str =
     "INFRASTRUCTURE_FAILURE USAGE: StrataLint check-source --current [--protected-base SHA]";
 
@@ -36,25 +35,7 @@ fn accepts(arguments: &[OsString]) -> bool {
             options.get(1).is_some_and(|arg| arg == "--protected-base"),
         );
     }
-    let delta = command == "check-delta";
-    if !delta && command != "check-current" {
-        return false;
-    }
-    let mut seen = 0;
-    for pair in options.chunks(2) {
-        let flag = match pair[0].to_str() {
-            Some("--changed-paths-from") => 1,
-            Some("--scoped-reports-from") => 2,
-            Some("--scope-base") if !delta => 4,
-            Some("--protected-base") if delta => 4,
-            _ => 0,
-        };
-        let supplied = pair
-            .get(1)
-            .is_some_and(|s| !s.to_string_lossy().trim().is_empty());
-        seen = add_check_option(seen, flag, supplied);
-    }
-    check_options_complete(seen, delta)
+    scoped::parse(arguments).is_some()
 }
 
 const REPORT_WORKSPACE: &str = "TRURETURING_ADMISSION_REPORT_WORKSPACE";

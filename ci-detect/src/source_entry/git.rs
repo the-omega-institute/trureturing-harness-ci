@@ -194,6 +194,25 @@ pub(super) fn prepare_source(
     base: &str,
     current: &Snapshot,
 ) -> Result<Prepared> {
+    prepare(root, managed, base, current, false)
+}
+
+pub(super) fn prepare_delta(
+    root: &Path,
+    managed: &Path,
+    base: &str,
+    current: &Snapshot,
+) -> Result<Prepared> {
+    prepare(root, managed, base, current, true)
+}
+
+fn prepare(
+    root: &Path,
+    managed: &Path,
+    base: &str,
+    current: &Snapshot,
+    delta: bool,
+) -> Result<Prepared> {
     if !policy::release_hex(base.as_bytes(), false) {
         return Err("delta requires an explicit 40-hex base commit SHA".into());
     }
@@ -223,6 +242,11 @@ pub(super) fn prepare_source(
         validate_changes(git_release::changed_paths(&changes))?;
     }
     let retired = if changes.contains_key(PIN) {
+        // A protected delta needs authenticated projects and sources.
+        // A source-only list must never stand in for that projection.
+        if delta {
+            return Err("native historical delta projection unavailable".into());
+        }
         let paths = super::retired::read(root, managed, &revision, current)?;
         if let Some(paths) = &paths {
             git_release::retire(&mut changes, paths.iter().cloned());
