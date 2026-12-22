@@ -3,6 +3,8 @@ use verus_builtin_macros::verus;
 #[cfg(verus_keep_ghost)]
 use vstd::prelude::*;
 
+use super::address::Slot;
+
 verus! {
 
 // Adjacent equal keys are allowed. The caller decodes every property name
@@ -207,6 +209,153 @@ pub fn resume(stack: &mut Vec<Frame>) -> (r: Option<Frame>)
         },
 {
     stack.pop()
+}
+
+// Embedded containers use UTF-8 byte positions. Only JSON whitespace may
+// precede a possible first token. A closing delimiter never starts a value.
+pub open spec fn json_space(c: u8) -> bool {
+    c == 32 || c == 9 || c == 13 || c == 10
+}
+
+pub open spec fn token(open: u8, c: u8) -> bool {
+    (open == 123 && c == 34) || (open == 91 &&
+        (c == 34 || c == 123 || c == 91 || c == 45 || c == 116 || c == 102 || c == 110 || 48 <= c <= 57))
+}
+
+pub open spec fn first_token(bytes: Seq<u8>, start: int, j: int) -> bool {
+    0 <= start < j < bytes.len() && token(bytes[start], bytes[j])
+        && forall|k: int| start < k < j ==> json_space(#[trigger] bytes[k])
+}
+
+pub fn container(bytes: &[u8], start: usize) -> (yes: bool)
+    requires start < bytes.len(),
+    ensures yes == (exists|j: int| #[trigger] first_token(bytes@, start as int, j)),
+{
+    let open = bytes[start];
+    if open != 123 && open != 91 { return false; }
+    let mut i = start + 1;
+    while i < bytes.len() && matches!(bytes[i], 32 | 9 | 13 | 10)
+        invariant
+            start < i <= bytes.len(),
+            forall|k: int| start < k < i ==> json_space(#[trigger] bytes@[k]),
+        decreases bytes.len() - i,
+    {
+        i += 1;
+    }
+    assert forall|j: int| #[trigger] first_token(bytes@, start as int, j) implies j == i by {
+        if j < i { assert(json_space(bytes@[j])); }
+        if j > i { assert(json_space(bytes@[i as int])); }
+    }
+    if i == bytes.len() { return false; }
+    let c = bytes[i];
+    // Objects require a quote. Arrays also accept { [ - t f n and decimal digits.
+    let yes = c == 34 || (open == 91 && matches!(c, 123 | 91 | 45 | 116 | 102 | 110 | 48..=57));
+    assert(yes ==> first_token(bytes@, start as int, i as int));
+    yes
+}
+
+#[repr(i32)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum ScalarStep { Parse, Probe, Visit, Suffix, Bearing, Schema }
+
+// Parse returns BytesConsumed or zero. Visit includes disposal. Suffix
+// materializes and unescapes the residue even when a probe already matched.
+// No callback is assumed to succeed.
+pub trait ScalarReader {
+    fn read(&mut self, step: ScalarStep, index: usize, cursor: usize) -> i32
+        requires cursor <= index <= i32::MAX;
+}
+
+pub enum Progress { Reject, Skip, Probe, Visit(usize) }
+
+pub fn progress(index: usize, len: usize, consumed: i32, slot: Slot, malformed: bool) -> (p: Progress)
+    requires index < len,
+    ensures
+        (p == Progress::Reject) == (consumed < 0 || index + consumed > len),
+        (p == Progress::Probe) == (consumed == 0 && slot == Slot::WorkflowStepScalar && !malformed),
+        (p == Progress::Skip) == (consumed == 0 && (slot != Slot::WorkflowStepScalar || malformed)),
+        match p {
+            Progress::Visit(end) => index < end <= len && end == index + consumed,
+            _ => !(0 < consumed && index + consumed <= len),
+        },
+{
+    if consumed < 0 || consumed as usize > len - index { Progress::Reject }
+    else if consumed > 0 { Progress::Visit(index + consumed as usize) }
+    else if matches!(slot, Slot::WorkflowStepScalar) && !malformed { Progress::Probe }
+    else { Progress::Skip }
+}
+
+// Even a malformed record must finish materializing the suffix. Only an
+// acknowledged suffix without a malformed record requests the bearing regex.
+pub fn after_suffix(reply: i32, malformed: bool) -> (r: Option<i32>)
+    ensures
+        (r == Some(-1i32)) == (reply != 1),
+        (r == Some(1i32)) == (reply == 1 && malformed),
+        r.is_none() == (reply == 1 && !malformed),
+{
+    if reply != 1 { Some(-1) }
+    else if malformed { Some(1) }
+    else { None }
+}
+
+// None requests the schema regex. The slot exemption applies only after a
+// successful match of the bearing regex, never to the schema regex.
+pub fn after_bearing(reply: i32, slot: Slot) -> (r: Option<i32>)
+    ensures
+        (r == Some(-1i32)) == (reply != 0 && reply != 1),
+        (r == Some(1i32)) == (reply == 1 && slot != Slot::WorkflowStepScalar),
+        r.is_none() == (reply == 0 || (reply == 1 && slot == Slot::WorkflowStepScalar)),
+{
+    match reply {
+        1 if !matches!(slot, Slot::WorkflowStepScalar) => Some(1),
+        0 | 1 => None,
+        _ => Some(-1),
+    }
+}
+
+// cursor is the end of the last successfully visited document. A failed
+// candidate leaves it untouched and advances index by exactly one byte.
+pub fn embedded<R: ScalarReader>(bytes: &[u8], slot: Slot, reader: &mut R) -> (result: i32)
+    requires bytes.len() <= i32::MAX,
+    ensures -1 <= result <= 1, bytes.len() == 0 ==> result == 0,
+{
+    if bytes.is_empty() { return 0; }
+    let mut cursor = 0usize;
+    let mut index = 0usize;
+    let mut malformed = false;
+    while index < bytes.len()
+        invariant cursor <= index <= bytes.len() <= i32::MAX,
+        decreases bytes.len() - index,
+    {
+        if container(bytes, index) {
+            let consumed = reader.read(ScalarStep::Parse, index, cursor);
+            match progress(index, bytes.len(), consumed, slot, malformed) {
+                Progress::Reject => return -1,
+                Progress::Skip => {},
+                Progress::Probe => match reader.read(ScalarStep::Probe, index, cursor) {
+                    0 => {},
+                    1 => malformed = true,
+                    _ => return -1,
+                },
+                Progress::Visit(end) => {
+                    if reader.read(ScalarStep::Visit, index, cursor) != 1 { return -1; }
+                    cursor = end;
+                    index = end;
+                    continue;
+                },
+            }
+        }
+        index += 1;
+    }
+    let suffix = reader.read(ScalarStep::Suffix, index, cursor);
+    if let Some(result) = after_suffix(suffix, malformed) { return result; }
+    let bearing = reader.read(ScalarStep::Bearing, index, cursor);
+    if let Some(result) = after_bearing(bearing, slot) { return result; }
+    match reader.read(ScalarStep::Schema, index, cursor) {
+        0 => 0,
+        1 => 1,
+        _ => -1,
+    }
 }
 
 } // verus!
