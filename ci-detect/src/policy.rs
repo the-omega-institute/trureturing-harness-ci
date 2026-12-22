@@ -989,6 +989,16 @@ pub fn release_change(before: bool, after: bool, same_mode: bool, same_body: boo
     } else if before && !(same_mode && same_body) { Some(1) } else { None }
 }
 
+// The source of a pure copy contributes provenance, not a changed path.
+// If the source also changed, git_preferred_change retains that change.
+pub fn manifest_change(kind: u8) -> (included: bool)
+    ensures
+        included == (kind != 3),
+        kind <= 3 ==> (included == (kind == 0 || kind == 1 || kind == 2)),
+{
+    kind != 3
+}
+
 pub fn git_preferred_change(first: u8, second: u8) -> (kind: u8)
     requires first <= 3, second <= 3,
     ensures kind == (if first == 2 || second == 2 { 2u8 } else if first == 0 || second == 0 { 0u8 }

@@ -6,6 +6,14 @@ use std::collections::HashSet;
 // The original Git order is observable in the pre-substitution Inspector manifest.
 pub(crate) type Changes = indexmap::IndexMap<String, u8>;
 
+// A copy source is provenance. Its destination is a separate addition.
+pub(crate) fn changed_paths(changes: &Changes) -> impl Iterator<Item = &String> {
+    changes
+        .iter()
+        .filter(|(_, kind)| policy::manifest_change(**kind))
+        .map(|(path, _)| path)
+}
+
 pub(crate) fn tool(path: &str) -> bool {
     path.starts_with("tools/")
 }

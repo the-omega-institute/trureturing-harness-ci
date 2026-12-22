@@ -182,7 +182,7 @@ fn change_paths(data: &[u8]) -> Result<Vec<&str>> {
     })
 }
 
-pub(super) struct Prepared {
+pub struct Prepared {
     pub revision: String,
     pub changes: Changes,
     pub retired: Option<Vec<String>>,
@@ -220,12 +220,7 @@ pub(super) fn prepare_source(
     let deleted = changes.get(PIN) == Some(&2);
     if deleted {
         // The pre-substitution Inspector set excludes copies and uses Git order.
-        validate_changes(
-            changes
-                .iter()
-                .filter(|(_, kind)| **kind != 3)
-                .map(|(path, _)| path),
-        )?;
+        validate_changes(git_release::changed_paths(&changes))?;
     }
     let retired = if changes.contains_key(PIN) {
         let paths = super::retired::read(root, managed, &revision, current)?;
@@ -240,10 +235,7 @@ pub(super) fn prepare_source(
     } else {
         None
     };
-    changes.sort_by(|a, _, b, _| a.encode_utf16().cmp(b.encode_utf16()));
-    if changes.contains_key(PIN) {
-        validate_changes(changes.keys())?;
-    }
+    order_and_validate(&mut changes)?;
     if deleted {
         // Prepare also populates RetiredArchive for Inspector. Its independent
         // read can fail even though the selector already accepted the first pin.
@@ -256,7 +248,14 @@ pub(super) fn prepare_source(
     })
 }
 
-fn validate_changes<'a>(paths: impl Iterator<Item = &'a String>) -> Result<()> {
+// PreparedRepository validates every final Git delta before reading FILEMAP
+// or the caller's manifest, including renames with no release pin.
+fn order_and_validate(changes: &mut Changes) -> Result<()> {
+    changes.sort_by(|a, _, b, _| a.encode_utf16().cmp(b.encode_utf16()));
+    validate_changes(changes.keys())
+}
+
+pub(super) fn validate_changes<'a>(paths: impl Iterator<Item = &'a String>) -> Result<()> {
     let mut seen = HashSet::new();
     for path in paths {
         if !git_release::valid(path) {
@@ -962,8 +961,34 @@ mod tests {
         assert_eq!(changes["mode"], 1);
         assert_eq!(changes["absent"], 2);
         assert!(!changes.contains_key(path));
+        let manifest = root.join(".git/paths");
+        let read = || {
+            let prepared = prepare_source(root, root, &base, &current).unwrap();
+            super::super::read_changed_paths(&manifest, Some(&prepared), |_| unreachable!())
+        };
+        fs::write(&manifest, b"mode\0absent\0changed\0").unwrap();
+        assert_eq!(read().unwrap(), ["mode", "absent", "changed"]);
         fs::write(root.join(path), b"\0").unwrap();
         assert_eq!(prepare()[path], 1);
+        assert_eq!(
+            read().unwrap_err(),
+            "changed-path manifest differs from the protected-base delta"
+        );
+        fs::write(&manifest, format!("mode\0{path}\0absent\0changed\0")).unwrap();
+        assert_eq!(read().unwrap(), ["mode", path, "absent", "changed"]);
+    }
+
+    #[test]
+    fn case_only_renames_fail_in_ordinal_order_without_a_pin() {
+        for data in [b"R100\0A.txt\0a.txt\0", b"R100\0a.txt\0A.txt\0"] {
+            let mut changes = git_release::status(data).unwrap();
+            assert_eq!(
+                order_and_validate(&mut changes).unwrap_err(),
+                "Duplicate or case-colliding changed path: a.txt (Parameter 'entries')"
+            );
+        }
+        let mut changes = git_release::status(b"R100\0A.txt\0b.txt\0").unwrap();
+        order_and_validate(&mut changes).unwrap();
     }
 
     #[test]

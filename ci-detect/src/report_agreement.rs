@@ -223,6 +223,20 @@ fn scoped_inputs_keep_ordinal_artifacts_and_per_bundle_membership() {
     );
 }
 
+pub(crate) fn protected_paths_match<T: AsRef<[u16]>>(sets: [BTreeSet<T>; 2]) -> bool {
+    let [expected, supplied] = sets.map(|set| {
+        set.into_iter()
+            .map(|path| {
+                path.as_ref()
+                    .iter()
+                    .flat_map(|u| u.to_le_bytes())
+                    .collect::<Vec<_>>()
+            })
+            .collect::<Vec<_>>()
+    });
+    policy::report_roots_equal(&expected, &supplied)
+}
+
 /// # Safety
 /// Pin both tables and all individual UTF-16 paths for this call. Each
 /// pointer must cover its declared length in one readable allocation.
@@ -256,16 +270,7 @@ pub unsafe extern "C" fn trureturing_protected_paths_v1(
             let units = unsafe { std::slice::from_raw_parts(ptr, len as usize) };
             sets[usize::from(i >= split as usize)].insert(units);
         }
-        let [expected, supplied] = sets.map(|set| {
-            set.into_iter()
-                .map(|path| {
-                    path.iter()
-                        .flat_map(|u| u.to_le_bytes())
-                        .collect::<Vec<_>>()
-                })
-                .collect::<Vec<_>>()
-        });
-        i32::from(policy::report_roots_equal(&expected, &supplied))
+        i32::from(protected_paths_match(sets))
     })
     .unwrap_or(-1)
 }

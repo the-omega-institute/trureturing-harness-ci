@@ -1,5 +1,6 @@
 //! Native check-source candidate. Keep the installed dispatcher unchanged
 //! until historical releases and the remaining policy grammar are qualified.
+mod changed;
 mod git;
 mod manifest;
 mod materials;
@@ -14,6 +15,9 @@ use snapshot::Snapshot;
 use std::{ffi::OsString, path::Path, time::Instant};
 
 type Result<T> = std::result::Result<T, String>;
+
+pub use changed::read_changed_paths;
+pub use git::Prepared;
 
 fn read_error(path: &Path, error: std::io::Error) -> String {
     use std::io::ErrorKind::*;
