@@ -10,6 +10,7 @@ mod frozen;
 mod hearts_delta;
 mod judge_inputs;
 mod ledger_scan;
+mod module_state;
 mod stratum_imports;
 
 pub(crate) fn valid_span<T>(data: *const T, len: usize) -> bool {
