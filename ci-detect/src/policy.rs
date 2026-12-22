@@ -18,6 +18,8 @@ pub mod finding;
 pub mod generality;
 #[path = "lean_closure_policy.rs"]
 pub mod lean_closure;
+#[path = "ledger_policy.rs"]
+pub mod ledger;
 #[path = "mirror_policy.rs"]
 pub mod mirror;
 #[path = "reg_policy.rs"]
