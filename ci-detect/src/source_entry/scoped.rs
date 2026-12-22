@@ -1,5 +1,8 @@
 //! Native current/delta input stage. The installed commands still run
 //! the complete managed admission pipeline after validating their arguments.
+mod reports;
+pub use reports::{Bundle, Evidence, Reports};
+
 use super::dependencies::{self, Sources};
 use super::{Output, Prepared, Result, git, manifest, read_changed_paths, render, snapshot, timed};
 use crate::policy::{add_check_option, check_options_complete, source_catalog};
@@ -78,9 +81,15 @@ impl Inputs {
         managed: &Path,
         artifacts: usize,
     ) -> std::result::Result<Sources, Output> {
-        self.project(artifacts, |paths| {
-            dependencies::installed(&self.current, root, managed).read(paths)
-        })
+        self.project(artifacts, self.reader(root, managed))
+    }
+
+    fn reader<'a>(
+        &'a self,
+        root: &'a Path,
+        managed: &'a Path,
+    ) -> impl FnOnce(&[&str]) -> Result<Sources> + 'a {
+        move |paths| dependencies::installed(&self.current, root, managed).read(paths)
     }
 
     fn project(
@@ -94,6 +103,10 @@ impl Inputs {
         ) {
             return Ok(Sources::new());
         }
+        self.read_sources(read).map_err(|e| self.failure(e))
+    }
+
+    fn read_sources(&self, read: impl FnOnce(&[&str]) -> Result<Sources>) -> Result<Sources> {
         let git = self
             .prepared
             .as_ref()
@@ -102,7 +115,7 @@ impl Inputs {
             Some(git) => git.keys().map(String::as_str).collect(),
             None => self.paths.iter().map(String::as_str).collect(),
         };
-        read(&paths).map_err(|e| self.failure(e))
+        read(&paths)
     }
 
     /// Later infrastructure errors keep any mixed-plane observation.
