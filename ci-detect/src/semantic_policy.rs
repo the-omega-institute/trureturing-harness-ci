@@ -1,0 +1,55 @@
+#[cfg(not(verus_keep_ghost))]
+use verus_builtin_macros::verus;
+#[cfg(verus_keep_ghost)]
+use vstd::prelude::*;
+
+verus! {
+
+// Theory numbers are lexical. D05 is a future coordinate even though D5 is not.
+pub fn future_number(number: &[u8]) -> (accepted: bool)
+    ensures accepted == (number@.len() > 0
+        && !(number@.len() == 1 && number@[0] == 53)
+        && forall|i: int| 0 <= i < number@.len() ==> 48 <= #[trigger] number@[i] <= 57),
+{
+    if number.is_empty() || (number.len() == 1 && number[0] == 53) { return false; }
+    let mut i = 0;
+    while i < number.len()
+        invariant i <= number.len(),
+            forall|j: int| 0 <= j < i ==> 48 <= #[trigger] number@[j] <= 57,
+        decreases number.len() - i,
+    {
+        if number[i] < 48 || number[i] > 57 { return false; }
+        i += 1;
+    }
+    true
+}
+
+pub fn exempt(fixed: bool, structured: bool, projection: bool, future: bool,
+    printed: bool, path_matches: bool, workflow: bool) -> (accepted: bool)
+    ensures accepted == (fixed || structured || projection
+        || (future && printed && path_matches) || workflow),
+{
+    fixed || structured || projection || (future && printed && path_matches) || workflow
+}
+
+// Called only if the description supplied no explicit failure.
+pub fn inferred(formal: bool, evidence: bool, blueprint: bool, camel: bool) -> (reason: u32)
+    ensures 1 <= reason <= 3,
+        (reason == 1) == (!camel && (formal || evidence)),
+        (reason == 2) == ((camel || !(formal || evidence)) && (formal || blueprint)),
+{
+    if !camel && (formal || evidence) { 1 }
+    else if formal || blueprint { 2 }
+    else { 3 }
+}
+
+pub fn unknown(github: bool, meta: bool, tools: bool) -> (reason: u32)
+    ensures 4 <= reason <= 7,
+        (reason == 4) == github,
+        (reason == 5) == (!github && meta),
+        (reason == 6) == (!github && !meta && tools),
+{
+    if github { 4 } else if meta { 5 } else if tools { 6 } else { 7 }
+}
+
+}

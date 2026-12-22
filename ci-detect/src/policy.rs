@@ -6,6 +6,8 @@ use vstd::prelude::*;
 
 #[path = "blueprint_policy.rs"]
 pub mod blueprint;
+#[path = "semantic_policy.rs"]
+pub mod semantic;
 
 verus! {
 
