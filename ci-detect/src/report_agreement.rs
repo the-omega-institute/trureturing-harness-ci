@@ -15,30 +15,13 @@ pub unsafe extern "C" fn trureturing_scoped_inputs_v1(
     count: i32,
     prefix: i32,
 ) -> i32 {
-    use crate::finding_order::valid_span;
     if count < 0 || prefix < -1 || prefix > count {
         return -1;
     }
-    let count = count as usize;
-    if count > 0 && (!valid_span(names, count) || !valid_span(lengths, count)) {
-        return -1;
-    }
     std::panic::catch_unwind(|| {
-        let mut indexes = BTreeMap::new();
-        let mut first = Vec::with_capacity(count);
-        for i in 0..count {
-            let len = unsafe { *lengths.add(i) };
-            let ptr = unsafe { *names.add(i) };
-            if len < 0 || (len != 0 && !valid_span(ptr, len as usize)) {
-                return -1;
-            }
-            let name = if len == 0 {
-                &[][..]
-            } else {
-                unsafe { std::slice::from_raw_parts(ptr, len as usize) }
-            };
-            first.push(*indexes.entry(name).or_insert(i));
-        }
+        let Some(first) = (unsafe { first_indices(names, lengths, count as usize) }) else {
+            return -1;
+        };
         i32::from(if prefix == -1 {
             policy::scoped_artifacts_unique(&first)
         } else {
@@ -46,6 +29,102 @@ pub unsafe extern "C" fn trureturing_scoped_inputs_v1(
         })
     })
     .unwrap_or(-1)
+}
+
+// Both callers pin the name table and UTF-16 buffers until the indices are copied.
+unsafe fn first_indices(
+    names: *const *const u16,
+    lengths: *const i32,
+    count: usize,
+) -> Option<Vec<usize>> {
+    use crate::finding_order::valid_span;
+    if count > 0 && (!valid_span(names, count) || !valid_span(lengths, count)) {
+        return None;
+    }
+    let mut indexes = BTreeMap::new();
+    let mut first = Vec::with_capacity(count);
+    for i in 0..count {
+        let len = unsafe { *lengths.add(i) };
+        let ptr = unsafe { *names.add(i) };
+        if len < 0 || (len != 0 && !valid_span(ptr, len as usize)) {
+            return None;
+        }
+        let name = if len == 0 {
+            &[][..]
+        } else {
+            unsafe { std::slice::from_raw_parts(ptr, len as usize) }
+        };
+        first.push(*indexes.entry(name).or_insert(i));
+    }
+    Some(first)
+}
+
+/// # Safety
+/// The inputs are pinned as for trureturing_scoped_inputs_v1. Output is a
+/// separate writable table of capacity i32 entries, one per incoming module.
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn trureturing_scoped_module_rows_v1(
+    names: *const *const u16,
+    lengths: *const i32,
+    count: i32,
+    previous: i32,
+    output: *mut i32,
+    capacity: i32,
+) -> i32 {
+    if previous < 0 || previous > count || capacity < count - previous {
+        return -1;
+    }
+    std::panic::catch_unwind(|| {
+        let Some(first) = (unsafe { first_indices(names, lengths, count as usize) }) else {
+            return -1;
+        };
+        let Some(rows) = policy::scoped_module_rows(&first, previous as usize) else {
+            return -1;
+        };
+        if !rows.is_empty() {
+            if !crate::finding_order::valid_span(output, rows.len()) {
+                return -1;
+            }
+            unsafe { std::ptr::copy_nonoverlapping(rows.as_ptr(), output, rows.len()) };
+        }
+        rows.len() as i32
+    })
+    .unwrap_or(-1)
+}
+
+#[test]
+fn scoped_rows_refer_to_first_ordinal_modules_and_preserve_incoming_order() {
+    let check = |names: &[&[u16]], previous, output: &mut [i32]| {
+        let pointers: Vec<_> = names.iter().map(|s| s.as_ptr()).collect();
+        let sizes: Vec<_> = names.iter().map(|s| s.len() as i32).collect();
+        unsafe {
+            trureturing_scoped_module_rows_v1(
+                pointers.as_ptr(),
+                sizes.as_ptr(),
+                names.len() as i32,
+                previous,
+                output.as_mut_ptr(),
+                output.len() as i32,
+            )
+        }
+    };
+    let mut output = [42; 4];
+    let non_bmp = &[0xd800, 0xdc00];
+    assert_eq!(
+        check(
+            &[&[65], non_bmp, non_bmp, &[97], &[65], &[0xd800]],
+            2,
+            &mut output
+        ),
+        4
+    );
+    assert_eq!(output, [1, -1, 0, -1]);
+    assert_eq!(check(&[], 0, &mut []), 0);
+    assert_eq!(check(&[&[65]], 0, &mut []), -1);
+    assert_eq!(check(&[], -1, &mut []), -1);
+    assert_eq!(check(&[&[65], &[65]], 2, &mut output), -1);
+    assert_eq!(check(&[&[65], &[65]], 0, &mut output), -1);
+    assert_eq!(output, [1, -1, 0, -1]);
 }
 
 #[test]
