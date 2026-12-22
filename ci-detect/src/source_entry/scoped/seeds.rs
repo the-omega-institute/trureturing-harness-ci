@@ -117,9 +117,14 @@ impl Inputs {
         Ok(())
     }
 
+    /// Classify changed paths before module and import discovery.
+    pub fn plan_seeds(&self) -> std::result::Result<Seeds, Output> {
+        self.seeds(crate::source_entry::frozen_record::annotation_only)
+    }
+
     /// The record reader must validate the older bytes first. Never enter
     /// it without two distinct, observed bodies and a surviving report owner.
-    pub fn seeds(
+    fn seeds(
         &self,
         mut annotation_only: impl FnMut(&str, &[u8], &[u8]) -> Result<bool>,
     ) -> std::result::Result<Seeds, Output> {

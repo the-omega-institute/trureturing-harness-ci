@@ -25,6 +25,41 @@ pub fn pin_matches(stored: &[u16], actual: &[u16]) -> (equal: bool)
     super::finding::ordinal(stored, actual) == 0
 }
 
+// Measurement fields are validated on each side but do not participate
+// in identity. Compare every declaration in its original ordinal position.
+pub fn inventory_matches(old_rows: &[(&[u8], &[u8])], new_rows: &[(&[u8], &[u8])]) -> (same: bool)
+    ensures same == (old_rows.len() == new_rows.len()
+        && forall|j: int| 0 <= j < old_rows.len() ==>
+            (#[trigger] old_rows@[j].0@ == new_rows@[j].0@
+                && old_rows@[j].1@ == new_rows@[j].1@)),
+{
+    if old_rows.len() != new_rows.len() { return false; }
+    let mut i = 0usize;
+    while i < old_rows.len()
+        invariant
+            i <= old_rows.len(), old_rows.len() == new_rows.len(),
+            forall|j: int| 0 <= j < i ==>
+                (#[trigger] old_rows@[j].0@ == new_rows@[j].0@
+                    && old_rows@[j].1@ == new_rows@[j].1@),
+        decreases old_rows.len() - i,
+    {
+        if !super::report_bytes_equal(old_rows[i].0, new_rows[i].0)
+            || !super::report_bytes_equal(old_rows[i].1, new_rows[i].1) {
+            return false;
+        }
+        assert forall|j: int| 0 <= j <= i implies
+            (#[trigger] old_rows@[j].0@ == new_rows@[j].0@
+                && old_rows@[j].1@ == new_rows@[j].1@) by {
+            if j == i {
+                assert(old_rows@[j].0@ == new_rows@[j].0@);
+                assert(old_rows@[j].1@ == new_rows@[j].1@);
+            }
+        }
+        i += 1;
+    }
+    true
+}
+
 // A negative reply (captured exception) can never become a rule diagnostic.
 // Resolve and emission require acknowledgement, not a predicate result.
 pub fn accepts(step: Step, answer: i32) -> (ok: bool)
