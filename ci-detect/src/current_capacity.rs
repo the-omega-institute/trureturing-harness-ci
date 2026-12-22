@@ -3,7 +3,7 @@ use serde::{Deserialize, Serialize};
 use std::collections::HashSet;
 use std::io::{Read, Write};
 
-mod snapshot;
+pub(crate) mod snapshot;
 
 #[derive(Deserialize, Serialize)]
 #[serde(deny_unknown_fields)]

@@ -1,0 +1,1268 @@
+use super::{Result, Snapshot, process};
+use crate::{admission_plane::Pattern, engineering, policy, rule_build_inputs::RuleBuildInputs};
+use serde::{
+    Deserialize,
+    de::{MapAccess, Visitor},
+};
+use serde_json::{Value, json, value::RawValue};
+use sha2::{Digest, Sha256};
+use std::{
+    collections::{HashMap, HashSet},
+    fs,
+    path::Path,
+    sync::Arc,
+};
+const REGISTRY: &str = "Meta/ci-checks.json";
+const RELEASE_REGISTRY: &str = "tools/ci/ci-checks.json";
+pub(super) fn registry(snapshot: &Snapshot) -> &'static str {
+    if !snapshot.files.contains_key(REGISTRY) && snapshot.files.contains_key(RELEASE_REGISTRY) {
+        RELEASE_REGISTRY
+    } else {
+        REGISTRY
+    }
+}
+const ANALYZER: &str = "Meta/ReportProducers/managed-analyzer-inputs.json";
+const ANALYZERS: [&str; 3] = [
+    "tools/Architecture/BannedSymbols.txt",
+    "tools/Architecture/BannedSymbols.Determinism.txt",
+    "tools/Architecture/BannedSymbols.Guid.txt",
+];
+const PUBLISHED: [&str; 6] = [
+    "tools/StrataLint.Cli/packages.lock.json",
+    "tools/StrataLint.Engine/packages.lock.json",
+    "tools/StrataLint.Lean/packages.lock.json",
+    "tools/StrataLint.Scribe/packages.lock.json",
+    "tools/Trureturing.Truth/packages.lock.json",
+    "tools/TOWER.yaml",
+];
+pub(super) enum Failure {
+    Invalid(String),
+    Infrastructure(String),
+}
+impl From<String> for Failure {
+    fn from(message: String) -> Self {
+        Self::Invalid(message)
+    }
+}
+fn member(managed: &Path, path: &str, hash: &str, analyzer: bool) -> Result<Arc<[u8]>> {
+    let missing = "missing, empty or non-regular published member";
+    let read = || -> Result<_> {
+        if !managed.is_absolute() {
+            return Err("application directory must be absolute".into());
+        }
+        let relative = if analyzer {
+            format!("Scripting/{}", path.rsplit('/').next().ok_or(missing)?)
+        } else {
+            format!("CheckMaterials/{path}")
+        };
+        let mut target = managed.to_path_buf();
+        let mut parts = relative.split('/').peekable();
+        while let Some(part) = parts.next() {
+            target.push(part);
+            let info = fs::symlink_metadata(&target).map_err(|_| missing)?;
+            if if parts.peek().is_some() {
+                !info.is_dir()
+            } else {
+                !info.is_file() || info.len() == 0
+            } {
+                return Err(missing.into());
+            }
+        }
+        let raw = fs::read(target).map_err(|e| e.to_string())?;
+        let digest = Sha256::digest(&raw)
+            .iter()
+            .map(|byte| format!("{byte:02x}"))
+            .collect::<String>();
+        if digest != hash {
+            return Err("published member SHA-256 mismatch".into());
+        }
+        std::str::from_utf8(&raw).map_err(|e| e.to_string())?;
+        Ok(Arc::from(raw))
+    };
+    let label = if analyzer {
+        "published analyzer material"
+    } else {
+        "published material"
+    };
+    read().map_err(|e| format!("invalid {label}: {path}: {e}"))
+}
+fn patterns(items: Option<Vec<Option<String>>>) -> Result<(Vec<String>, Vec<Pattern>)> {
+    let invalid = "missing or duplicate registered execution/build inputs: SL-003";
+    let items = items.ok_or(invalid)?;
+    let mut seen = HashSet::new();
+    if items.iter().any(|item| !seen.insert(item)) {
+        return Err(invalid.into());
+    }
+    let mut names = Vec::new();
+    let mut globs = Vec::new();
+    for item in items {
+        let p = item.ok_or("invalid registered input: SL-003: ")?;
+        if p.contains(':') {
+            return Err(format!("invalid registered input: SL-003: {p}"));
+        }
+        globs.push(Pattern::parse(&p, true)?);
+        names.push(p);
+    }
+    Ok((names, globs))
+}
+fn digest(hash: &str) -> bool {
+    hash.len() == 64
+        && hash
+            .bytes()
+            .all(|b| b.is_ascii_digit() || (b'a'..=b'f').contains(&b))
+}
+// JsonDocument enumerates object members in declaration order, including
+// duplicate names. Do not deserialize the evidence into a last-wins map.
+struct Members<'a>(Vec<(String, &'a RawValue)>);
+
+impl<'de> Deserialize<'de> for Members<'de> {
+    fn deserialize<D: serde::Deserializer<'de>>(d: D) -> std::result::Result<Self, D::Error> {
+        struct Properties;
+        impl<'de> Visitor<'de> for Properties {
+            type Value = Members<'de>;
+            fn expecting(&self, f: &mut std::fmt::Formatter) -> std::fmt::Result {
+                f.write_str("a JSON object")
+            }
+            fn visit_map<M: MapAccess<'de>>(
+                self,
+                mut map: M,
+            ) -> std::result::Result<Self::Value, M::Error> {
+                let mut rows = vec![];
+                while let Some(pair) = map.next_entry()? {
+                    rows.push(pair);
+                }
+                Ok(Members(rows))
+            }
+        }
+        d.deserialize_map(Properties)
+    }
+}
+
+fn hashes(members: Members<'_>, analyzer: bool) -> Result<HashMap<String, String>> {
+    let mut result = HashMap::new();
+    for (key, raw) in members.0 {
+        if !analyzer && !PUBLISHED.contains(&key.as_str()) {
+            return Err(format!("unknown published_materials path: {key}"));
+        }
+        let kind = if analyzer {
+            "analyzer"
+        } else {
+            "published_materials"
+        };
+        let invalid = || format!("invalid or duplicate {kind} digest: {key}");
+        if analyzer && !ANALYZERS.contains(&key.as_str()) || result.contains_key(&key) {
+            return Err(invalid());
+        }
+        let hash = serde_json::from_str::<String>(raw.get())
+            .ok()
+            .filter(|s| digest(s))
+            .ok_or_else(invalid)?;
+        result.insert(key, hash);
+    }
+    if analyzer && result.len() != ANALYZERS.len() {
+        return Err("expected all three analyzer digests".into());
+    }
+    Ok(result)
+}
+
+fn published_hashes(text: &str) -> Result<HashMap<String, String>> {
+    let root: Members = serde_json::from_str(text).map_err(|e| e.to_string())?;
+    let mut values = root
+        .0
+        .into_iter()
+        .filter(|(name, _)| name == "published_materials");
+    let Some((_, raw)) = values.next() else {
+        return Ok(HashMap::new());
+    };
+    if values.next().is_some() {
+        return Err("duplicate published_materials declaration".into());
+    }
+    let rows =
+        serde_json::from_str(raw.get()).map_err(|_| "published_materials must be an object")?;
+    hashes(rows, false)
+}
+
+fn analyzer_hashes(text: &str) -> Result<HashMap<String, String>> {
+    let invalid = "expected managed-analyzer-inputs-v1 with files";
+    let root: Members = serde_json::from_str(text).map_err(|e| {
+        truncated_error(text, Shape::Skip, &e).unwrap_or_else(|| {
+            if e.is_data() {
+                invalid.to_owned()
+            } else {
+                e.to_string()
+            }
+        })
+    })?;
+    let get = |key| {
+        root.0
+            .iter()
+            .find(|(name, _)| name == key)
+            .map(|(_, value)| value.get())
+            .ok_or(invalid)
+    };
+    if root.0.len() != 2
+        || serde_json::from_str::<String>(get("schema")?)
+            .ok()
+            .as_deref()
+            != Some("managed-analyzer-inputs-v1")
+    {
+        return Err(invalid.into());
+    }
+    let rows = serde_json::from_str(get("files")?).map_err(|_| invalid)?;
+    hashes(rows, true)
+}
+
+// Named records have required constructor arguments, including nullable ones.
+// Serde's positional struct form would let arrays impersonate declarations.
+const MANIFEST: &str = "StrataLint.Engine.RegisteredCheckMaterials+Manifest";
+const DECLARATION: &str = "StrataLint.Engine.RegisteredCheckMaterials+MaterialDeclaration";
+const TOP: &str = "StrataLint.Engineering.EngineeringProjectManifest";
+const ROW: &str = "StrataLint.Engineering.EngineeringProjectRegistration";
+const OWNER: &str = "StrataLint.Engineering.EngineeringProjectOwner";
+
+fn location(prefix: &str, path: &str) -> String {
+    let line = prefix.bytes().filter(|b| *b == b'\n').count();
+    let column = prefix.rsplit('\n').next().unwrap_or_default().len();
+    let path = if path.is_empty() {
+        String::new() // JsonDocument has no serializer path.
+    } else {
+        format!("Path: {path} | ")
+    };
+    format!("{path}LineNumber: {line} | BytePositionInLine: {column}.")
+}
+
+fn conversion(text: &str, raw: &RawValue, kind: &str, path: &str) -> String {
+    // raw is a borrowed JSON token in text. Arrays and objects fail at the
+    // opening token, scalar tokens at the end of the value.
+    let token = raw.get();
+    let start = token.as_ptr().addr() - text.as_ptr().addr();
+    let end = start
+        + if token.starts_with(['[', '{']) {
+            1
+        } else {
+            token.len()
+        };
+    format!(
+        "The JSON value could not be converted to {kind}. {}",
+        location(&text[..end], path)
+    )
+}
+
+fn required(kind: &str) -> &'static [&'static str] {
+    match kind {
+        MANIFEST => &["schema", "checks"],
+        DECLARATION => &["id", "materials", "material_excludes"],
+        TOP => &[
+            "version",
+            "projects",
+            "historical_projects",
+            "rule_build_inputs",
+        ],
+        // The serializer visits the derived record before its base declaration.
+        ROW => &[
+            "include",
+            "exclude",
+            "root_namespace",
+            "namespace_exclude",
+            "global_namespace_exceptions",
+            "path",
+            "assembly",
+            "role",
+            "references",
+            "owner",
+            "owned_test_assembly",
+            "test_partition",
+        ],
+        OWNER => &["path", "assembly"],
+        _ => &[],
+    }
+}
+
+fn known_field(kind: &str, name: &str, duplicate: bool) -> Result<bool> {
+    if !required(kind).contains(&name) {
+        if matches!(kind, TOP | ROW | OWNER) {
+            return Err(format!(
+                "The JSON property '{name}' could not be mapped to any .NET member contained in type '{kind}'."
+            ));
+        }
+        return Ok(false);
+    }
+    if duplicate {
+        return Err(format!(
+            "Duplicate property '{name}' encountered during deserialization of type '{kind}'."
+        ));
+    }
+    Ok(true)
+}
+
+fn check_required(kind: &str, has: impl Fn(&str) -> bool) -> Result<()> {
+    let mut missing = String::new();
+    for name in required(kind).iter().filter(|name| !has(name)) {
+        if !missing.is_empty() {
+            missing.push_str(", ");
+        }
+        missing.push_str(&format!("'{name}'"));
+        // System.Text.Json stops listing names once the list reaches 60 characters.
+        if missing.len() >= 60 {
+            break;
+        }
+    }
+    if !missing.is_empty() {
+        return Err(format!(
+            "JSON deserialization for type '{kind}' was missing required properties including: {missing}."
+        ));
+    }
+    Ok(())
+}
+
+fn fields<'a>(
+    text: &str,
+    raw: &'a RawValue,
+    kind: &str,
+    path: &str,
+) -> Result<HashMap<String, &'a RawValue>> {
+    let members: Members =
+        serde_json::from_str(raw.get()).map_err(|_| conversion(text, raw, kind, path))?;
+    let mut result = HashMap::new();
+    for (name, value) in members.0 {
+        if known_field(kind, &name, result.contains_key(&name))? {
+            result.insert(name, value);
+        }
+    }
+    check_required(kind, |name| result.contains_key(name))?;
+    Ok(result)
+}
+
+// Only replay incomplete documents for diagnostics. JsonSerializer can reject
+// an earlier field before reading the missing suffix. Serde still determines
+// whether the input is complete, and supplies all string and scalar tokens.
+#[derive(Clone, Copy)]
+enum Shape {
+    Record(&'static str),
+    Array(&'static str),
+    Text(&'static str),
+    Version,
+    Skip,
+}
+
+impl Shape {
+    fn field(kind: &'static str, name: &str) -> Self {
+        match name {
+            "checks" => Self::Array(DECLARATION),
+            "projects" | "historical_projects" => Self::Array(ROW),
+            "owner" => Self::Record(OWNER),
+            "version" => Self::Version,
+            "materials"
+            | "material_excludes"
+            | "rule_build_inputs"
+            | "include"
+            | "exclude"
+            | "references"
+            | "namespace_exclude"
+            | "global_namespace_exceptions" => Self::Array("System.String"),
+            _ => Self::Text(kind),
+        }
+    }
+}
+
+fn raw_document(text: &str, shape: Shape) -> Result<&RawValue> {
+    serde_json::from_str(text)
+        .map_err(|e| truncated_error(text, shape, &e).unwrap_or_else(|| e.to_string()))
+}
+
+// JsonDocument tokenizes byte strings before GetString transcodes a selected
+// property. Keep offsets into the original bytes, including skipped strings.
+pub(super) fn document_property<'a>(bytes: &'a [u8], name: &str) -> Result<&'a [u8]> {
+    let mut sanitized = Vec::new();
+    let text = match std::str::from_utf8(bytes) {
+        Ok(text) => text,
+        Err(_) => {
+            for chunk in bytes.utf8_chunks() {
+                sanitized.extend_from_slice(chunk.valid().as_bytes());
+                sanitized.resize(sanitized.len() + chunk.invalid().len(), b'?');
+            }
+            std::str::from_utf8(&sanitized).map_err(|e| e.to_string())?
+        }
+    };
+    let mut reader = Prefix {
+        text,
+        rest: text,
+        original: Some(bytes),
+    };
+    reader.value(Shape::Skip, "", 0)?;
+    reader.whitespace();
+    if !reader.rest.is_empty() {
+        return Err(
+            reader.unexpected("is invalid after a single JSON value. Expected end of data.")
+        );
+    }
+    let raw = raw_document(text, Shape::Skip)?;
+    if !raw.get().starts_with('{') {
+        return Err(element_type("Object", raw.get().as_bytes()));
+    }
+    let members: Members = serde_json::from_str(raw.get()).map_err(|e| e.to_string())?;
+    let (_, raw) = members
+        .0
+        .into_iter()
+        .rev()
+        .find(|(key, _)| key == name)
+        .ok_or("The given key was not present in the dictionary.")?;
+    let token = raw.get();
+    let start = token.as_ptr().addr() - text.as_ptr().addr();
+    Ok(&bytes[start..start + token.len()])
+}
+
+pub(super) fn element_type(expected: &str, token: &[u8]) -> String {
+    let actual = match token[0] {
+        b'[' => "Array",
+        b'{' => "Object",
+        b'"' => "String",
+        b't' => "True",
+        b'f' => "False",
+        b'n' => "Null",
+        _ => "Number",
+    };
+    format!(
+        "The requested operation requires an element of type '{expected}', but the target element has type '{actual}'."
+    )
+}
+
+fn truncated_error(text: &str, shape: Shape, error: &serde_json::Error) -> Option<String> {
+    // RawValue reports a truncated exponent as syntax, and Members can reject
+    // a non-object before JsonDocument would have finished reading it.
+    if !error.is_eof() && !serde_json::from_str::<Value>(text).is_err_and(|e| e.is_eof()) {
+        return None;
+    }
+    let path = if matches!(shape, Shape::Skip) {
+        ""
+    } else {
+        "$"
+    };
+    Prefix {
+        text,
+        rest: text,
+        original: None,
+    }
+    .value(shape, path, 0)
+    .err()
+}
+
+struct Prefix<'a> {
+    text: &'a str,
+    rest: &'a str,
+    original: Option<&'a [u8]>,
+}
+
+impl Prefix<'_> {
+    fn at(&self, path: &str, message: &str) -> String {
+        let prefix = &self.text[..self.text.len() - self.rest.len()];
+        format!("{message} {}", location(prefix, path))
+    }
+
+    fn unexpected(&self, reason: &str) -> String {
+        let offset = self.text.len() - self.rest.len();
+        let byte = self.original.unwrap_or(self.text.as_bytes())[offset];
+        let display = if byte.is_ascii_graphic() {
+            (byte as char).to_string()
+        } else {
+            format!("0x{byte:02X}")
+        };
+        self.at("", &format!("'{display}' {reason}"))
+    }
+
+    fn whitespace(&mut self) {
+        self.rest = self.rest.trim_start_matches([' ', '\n', '\r', '\t']);
+    }
+
+    fn value(&mut self, shape: Shape, path: &str, depth: usize) -> Result<()> {
+        self.whitespace();
+        let Some(first) = self.rest.as_bytes().first() else {
+            let message = if depth == 0 {
+                "The input does not contain any JSON tokens. Expected the input to start with a valid JSON token, when isFinalBlock is true."
+            } else {
+                "Expected depth to be zero at the end of the JSON payload. There is an open JSON object or array that should be closed."
+            };
+            return Err(self.at(path, message));
+        };
+        if self.original.is_some()
+            && !matches!(
+                first,
+                b'{' | b'[' | b'"' | b't' | b'f' | b'n' | b'-' | b'0'..=b'9'
+            )
+        {
+            return Err(self.unexpected("is an invalid start of a value."));
+        }
+        let container = matches!(first, b'{' | b'[');
+        if container && depth == 64 {
+            let kind = if *first == b'{' { "object" } else { "array" };
+            return Err(self.at(path, &format!("The maximum configured depth of 64 has been exceeded. Cannot read next JSON {kind}.")));
+        }
+        let token = if container {
+            &self.rest[..1]
+        } else {
+            let mut tokens = serde_json::Deserializer::from_str(self.rest).into_iter::<&RawValue>();
+            let Some(Ok(raw)) = tokens.next() else {
+                return Err(self.unfinished(path));
+            };
+            let token = raw.get();
+            if depth > 0
+                && token.len() == self.rest.len()
+                && token.ends_with(|c: char| c.is_ascii_digit())
+            {
+                let digit = &token[token.len() - 1..];
+                self.rest = "";
+                return Err(self.at(
+                    path,
+                    &format!("'{digit}' is an invalid end of a number. Expected a delimiter."),
+                ));
+            }
+            token
+        };
+        self.rest = &self.rest[token.len()..];
+        if token == "null" && !matches!(shape, Shape::Version) {
+            return Ok(());
+        }
+        let kind = match shape {
+            Shape::Skip if !container => return Ok(()),
+            Shape::Skip => return self.children(shape, path, depth + 1, token == "{"),
+            Shape::Record(_) if token == "{" => return self.children(shape, path, depth + 1, true),
+            Shape::Array(_) if token == "[" => return self.children(shape, path, depth + 1, false),
+            Shape::Text(_) if serde_json::from_str::<String>(token).is_ok() => return Ok(()),
+            Shape::Version if token.parse::<i32>().is_ok() => return Ok(()),
+            Shape::Record(name) | Shape::Text(name) => name.to_owned(),
+            Shape::Array(name) => format!("{name}[]"),
+            Shape::Version => TOP.to_owned(),
+        };
+        Err(self.at(
+            path,
+            &format!("The JSON value could not be converted to {kind}."),
+        ))
+    }
+
+    fn unfinished(&mut self, path: &str) -> String {
+        let token = self.rest;
+        self.rest = "";
+        if let Some(literal) = ["true", "false", "null"]
+            .into_iter()
+            .find(|s| s.starts_with(token))
+        {
+            return self.at(
+                path,
+                &format!("'{token}' is an invalid JSON literal. Expected the literal '{literal}'."),
+            );
+        }
+        if token.starts_with('"') {
+            self.at(
+                path,
+                "Expected end of string, but instead reached end of data.",
+            )
+        } else {
+            self.at(
+                path,
+                "Expected a digit ('0'-'9'), but instead reached end of data.",
+            )
+        }
+    }
+
+    fn children(&mut self, shape: Shape, path: &str, depth: usize, object: bool) -> Result<()> {
+        let mut seen = HashSet::new();
+        let mut index = 0;
+        loop {
+            self.whitespace();
+            if self.rest.starts_with(['}', ']']) {
+                self.rest = &self.rest[1..];
+                if let Shape::Record(kind) = shape {
+                    check_required(kind, |key| seen.contains(key))?;
+                }
+                return Ok(());
+            }
+            let mut child = match shape {
+                Shape::Array(_) => format!("{path}[{index}]"),
+                _ => path.to_owned(),
+            };
+            if let Some(after) = self.rest.strip_prefix(',') {
+                // A comma at EOF is reported at its own byte, unless the
+                // reader has already advanced into following whitespace.
+                if !after.is_empty() {
+                    self.rest = after;
+                    self.whitespace();
+                }
+                if after.is_empty() || self.rest.is_empty() {
+                    return Err(self.at(&child, "Expected start of a property name or value, but instead reached end of data."));
+                }
+                if self.original.is_some() && self.rest.starts_with(if object { '}' } else { ']' })
+                {
+                    let kind = if object { "object" } else { "array" };
+                    return Err(self.at("", &format!("The JSON {kind} contains a trailing comma at the end which is not supported in this mode. Change the reader options.")));
+                }
+            }
+            let mut next = Shape::Skip;
+            if object && !self.rest.is_empty() {
+                if self.original.is_some() && !self.rest.starts_with('"') {
+                    return Err(
+                        self.unexpected("is an invalid start of a property name. Expected a '\"'.")
+                    );
+                }
+                let mut keys = serde_json::Deserializer::from_str(self.rest).into_iter::<String>();
+                let Some(Ok(key)) = keys.next() else {
+                    return Err(self.unfinished(path));
+                };
+                self.rest = &self.rest[keys.byte_offset()..];
+                self.whitespace();
+                if self.original.is_some() && !self.rest.is_empty() && !self.rest.starts_with(':') {
+                    return Err(
+                        self.unexpected("is invalid after a property name. Expected a ':'.")
+                    );
+                }
+                self.rest = self.rest.strip_prefix(':').ok_or_else(|| {
+                    self.at(path, "Expected a value, but instead reached end of data.")
+                })?;
+                if let Shape::Record(kind) = shape {
+                    if key.contains(['.', ' ', '\'', '"', '[', ']', '/', '\\', '\n', '\r', '\t']) {
+                        child = format!("{path}['{key}']");
+                    } else {
+                        child = format!("{path}.{key}");
+                    }
+                    if known_field(kind, &key, seen.contains(&key))? {
+                        next = Shape::field(kind, &key);
+                        seen.insert(key);
+                    }
+                }
+            } else if let Shape::Array(item) = shape {
+                next = if item == "System.String" {
+                    Shape::Text(item)
+                } else {
+                    Shape::Record(item)
+                };
+            }
+            self.value(next, &child, depth)?;
+            index += 1;
+        }
+    }
+}
+
+struct Declaration {
+    materials: Option<Vec<Option<String>>>,
+    material_excludes: Option<Vec<Option<String>>>,
+}
+
+fn declaration(text: &str, path: &str) -> Result<Declaration> {
+    let invalid = || format!("invalid check material registration: {path}: SL-003");
+    let root = raw_document(text, Shape::Record(MANIFEST))?;
+    if root.get() == "null" {
+        return Err(invalid());
+    }
+    let doc = fields(text, root, MANIFEST, "$")?;
+    let schema: Option<String> = serde_json::from_str(doc["schema"].get())
+        .map_err(|_| conversion(text, doc["schema"], MANIFEST, "$.schema"))?;
+    let checks: Option<Vec<Option<&RawValue>>> = serde_json::from_str(doc["checks"].get())
+        .map_err(|_| conversion(text, doc["checks"], &format!("{DECLARATION}[]"), "$.checks"))?;
+    let mut valid = schema.as_deref() == Some("ci-check-input-registration-v2");
+    let mut seen = HashSet::new();
+    let mut selected = None;
+    for (index, item) in checks.ok_or_else(invalid)?.into_iter().enumerate() {
+        let Some(raw) = item else {
+            valid = false;
+            continue;
+        };
+        let at = format!("$.checks[{index}]");
+        let row = fields(text, raw, DECLARATION, &at)?;
+        let id: Option<String> = serde_json::from_str(row["id"].get())
+            .map_err(|_| conversion(text, row["id"], DECLARATION, &format!("{at}.id")))?;
+        let list = |key: &str| -> Result<Option<Vec<Option<String>>>> {
+            let values: Option<Vec<&RawValue>> =
+                serde_json::from_str(row[key].get()).map_err(|_| {
+                    conversion(text, row[key], "System.String[]", &format!("{at}.{key}"))
+                })?;
+            values
+                .map(|items| {
+                    items
+                        .into_iter()
+                        .enumerate()
+                        .map(|(i, v)| {
+                            serde_json::from_str(v.get()).map_err(|_| {
+                                conversion(text, v, "System.String", &format!("{at}.{key}[{i}]"))
+                            })
+                        })
+                        .collect()
+                })
+                .transpose()
+        };
+        let check = Declaration {
+            materials: list("materials")?,
+            material_excludes: list("material_excludes")?,
+        };
+        if id.as_deref() == Some("SL-003") {
+            selected = Some(check);
+        }
+        valid &= id.is_some_and(|s| !s.trim().is_empty() && seen.insert(s));
+    }
+    if !valid {
+        return Err(invalid());
+    }
+    selected.ok_or_else(|| format!("missing check material registration: {path}: SL-003"))
+}
+
+fn published(
+    snapshot: &Snapshot,
+    managed: &Path,
+    literals: &[String],
+    hashes: &HashMap<String, String>,
+) -> Result<indexmap::IndexMap<String, Arc<[u8]>>> {
+    let enabled = literals.iter().any(|s| ANALYZERS.contains(&s.as_str()))
+        && snapshot.files.contains_key(ANALYZER)
+        && !ANALYZERS.iter().any(|&p| snapshot.inventory.contains(p));
+    let mut result = indexmap::IndexMap::new();
+    if !enabled && hashes.is_empty() {
+        return Ok(result);
+    }
+    let mut analyzers = None;
+    for p in literals.iter().filter(|p| !p.contains('*')) {
+        let source = policy::material_source(
+            snapshot.files.contains_key(p),
+            snapshot.inventory.contains(p),
+            enabled && ANALYZERS.contains(&p.as_str()),
+            hashes.contains_key(p),
+        );
+        let hash = match source {
+            0 => continue,
+            1 => {
+                if analyzers.is_none() {
+                    analyzers =
+                        Some(analyzer_hashes(snapshot.text(ANALYZER)?).map_err(|e| {
+                            format!("invalid analyzer declaration: {ANALYZER}: {e}")
+                        })?);
+                }
+                analyzers
+                    .as_ref()
+                    .and_then(|a| a.get(p))
+                    .ok_or("missing analyzer digest")?
+            }
+            2 => &hashes[p],
+            _ => return Err(format!("registered input is absent: SL-003: {p}")),
+        };
+        result.insert(p.clone(), member(managed, p, hash, source == 1)?);
+    }
+    Ok(result)
+}
+
+type Materials = Vec<(String, Arc<[u8]>)>;
+pub(super) fn read(snapshot: &Snapshot, managed: &Path) -> std::result::Result<Materials, Failure> {
+    let path = registry(snapshot);
+    let text = snapshot.text(path).map_err(|_| {
+        Failure::Invalid(format!(
+            "missing check material registration: {path}: SL-003"
+        ))
+    })?;
+    select(snapshot, managed, path, text).map_err(|error| match error {
+        Failure::Invalid(message) => Failure::Invalid(format!(
+            "invalid check material registration: {path}: SL-003: {message}"
+        )),
+        other => other,
+    })
+}
+
+fn selected_paths(bytes: &[u8]) -> std::result::Result<Vec<String>, Failure> {
+    let selected: Option<Vec<Option<String>>> = serde_json::from_slice(bytes).map_err(|_| {
+        Failure::Infrastructure("registered check material selector returned invalid JSON".into())
+    })?;
+    let invalid = || {
+        Failure::Infrastructure(
+            "registered check material selector returned an invalid path array".into(),
+        )
+    };
+    let paths = selected
+        .and_then(|values| values.into_iter().collect::<Option<Vec<_>>>())
+        .ok_or_else(invalid)?;
+    if !paths
+        .windows(2)
+        .all(|pair| pair[0].encode_utf16().cmp(pair[1].encode_utf16()).is_lt())
+    {
+        return Err(invalid());
+    }
+    Ok(paths)
+}
+
+fn select(
+    snapshot: &Snapshot,
+    managed: &Path,
+    path: &str,
+    text: &str,
+) -> std::result::Result<Materials, Failure> {
+    let check = declaration(text, path)?;
+    let (includes, include) = patterns(check.materials)?;
+    let (excludes, exclude) = patterns(check.material_excludes)?;
+    for path in includes.iter().filter(|p| !p.contains('*')) {
+        if exclude.iter().any(|e| e.matches(path)) {
+            return Err(format!(
+                "conflicting required registered input and exclusion: SL-003: {path}"
+            )
+            .into());
+        }
+    }
+    let hashes = if path == REGISTRY && !snapshot.inventory.contains(super::git::PIN) {
+        published_hashes(text)?
+    } else {
+        HashMap::new()
+    };
+    let issued = published(snapshot, managed, &includes, &hashes)?;
+    let available = snapshot.files.keys().chain(issued.keys());
+    let paths = if let Ok(selector) = std::env::var("TRURETURING_CHECK_MATERIALS")
+        && !selector.is_empty()
+    {
+        if !Path::new(&selector).is_absolute() {
+            return Err(Failure::Infrastructure(
+                "registered check material selector needs an absolute executable path".into(),
+            ));
+        }
+        let data = json!({"paths":available.collect::<Vec<_>>(),"materials":includes,"material_excludes":excludes});
+        let result = process::helper(
+            managed,
+            &selector,
+            &["registered-check-materials", "SL-003"],
+            data.to_string().as_bytes(),
+            process::GIT_LIMIT,
+        )
+        .map_err(Failure::Infrastructure)?;
+        let err = String::from_utf8_lossy(&result.error);
+        if result.code == 1 {
+            return Err(err.strip_suffix('\n').unwrap_or(&err).to_owned().into());
+        }
+        if result.code != 0 {
+            return Err(Failure::Infrastructure(format!(
+                "registered check material selector failed ({}): {}",
+                result.code,
+                err.trim_end()
+            )));
+        }
+        selected_paths(&result.data)?
+    } else {
+        for name in includes.iter().filter(|p| !p.contains('*')) {
+            if !snapshot.files.contains_key(name) && !issued.contains_key(name) {
+                return Err(format!("registered input is absent: SL-003: {name}").into());
+            }
+        }
+        let mut selected: Vec<_> = available
+            .filter(|p| {
+                include.iter().any(|i| i.matches(p)) && !exclude.iter().any(|e| e.matches(p))
+            })
+            .cloned()
+            .collect();
+        selected.sort_by(|a, b| a.encode_utf16().cmp(b.encode_utf16()));
+        selected
+    };
+    paths
+        .into_iter()
+        .map(|path| {
+            let body = if let Some(file) = snapshot.files.get(&path) {
+                file.body.clone().unwrap_or_default()
+            } else {
+                issued.get(&path).cloned().ok_or_else(|| {
+                    Failure::Infrastructure(
+                        "registered check material selector returned an invalid path array".into(),
+                    )
+                })?
+            };
+            Ok((path, body))
+        })
+        .collect()
+}
+
+const ENGINEERING: &str = "Meta/engineering-projects.json";
+const BINDING: &str = "Meta/ReportProducers/source-rule-build-inputs.json";
+const PROFILE: &str = "Meta/current-admission/mise.toml";
+// Validate the complete wire shape before projecting to the fields consumed
+// by the installed engineering policy. Unknown and repeated keys are errors.
+fn engineering_document(text: &str) -> Result<Value> {
+    let root = raw_document(text, Shape::Record(TOP))?;
+    if root.get() == "null" {
+        return Ok(Value::Null);
+    }
+    let doc = fields(text, root, TOP, "$")?;
+    for key in ["projects", "historical_projects"] {
+        let entries: Option<Vec<&RawValue>> =
+            serde_json::from_str(doc[key].get()).map_err(|e| e.to_string())?;
+        for (i, entry) in entries.into_iter().flatten().enumerate() {
+            if entry.get() == "null" {
+                continue;
+            }
+            let at = format!("$.{key}[{i}]");
+            let row = fields(text, entry, ROW, &at)?;
+            if row["owner"].get() != "null" {
+                fields(text, row["owner"], OWNER, &format!("{at}.owner"))?;
+            }
+        }
+    }
+    serde_json::from_str(text).map_err(|e| e.to_string())
+}
+
+fn source_patterns(value: &Value, project: &str) -> Result<()> {
+    let invalid = || format!("missing or duplicate registered source patterns: {project}");
+    let items = value.as_array().ok_or_else(invalid)?;
+    let mut seen = HashSet::new();
+    if items.iter().any(|item| !seen.insert(item.as_str())) {
+        return Err(invalid());
+    }
+    for item in items {
+        let p = item.as_str().unwrap_or_default();
+        if !p.ends_with(".cs") || p.contains(':') {
+            return Err(format!("invalid registered source pattern: {project}: {p}"));
+        }
+        Pattern::parse(p, true)
+            .map_err(|e| format!("invalid engineering project registration: {e}"))?;
+    }
+    Ok(())
+}
+
+fn validate(doc: &Value) -> Result<()> {
+    let invalid = "invalid engineering project registration version or projects";
+    if doc["version"] != 1 || !doc["projects"].is_array() || !doc["historical_projects"].is_array()
+    {
+        return Err(invalid.into());
+    }
+    let inputs = doc["rule_build_inputs"]
+        .to_string()
+        .encode_utf16()
+        .collect::<Vec<_>>();
+    if engineering::evaluate(1, &inputs) != 0 {
+        return Err("invalid or duplicate input registration: rule_build_inputs".into());
+    }
+    let rows: Vec<_> = ["projects", "historical_projects"]
+        .iter()
+        .flat_map(|key| doc[*key].as_array().into_iter().flatten())
+        .collect();
+    let projects: Vec<_> = rows.iter().map(|row| {
+        if row.is_null() {return Value::Null;}
+        let owner = &row["owner"];
+        let owner = if owner.is_null() {Value::Null} else {
+            json!({"Path":owner["path"],"Assembly":owner["assembly"]})
+        };
+        json!({
+            "Path":row["path"], "Assembly":row["assembly"], "Role":row["role"],
+            "References":row["references"], "Owner":owner,
+            "OwnedTestAssembly":row["owned_test_assembly"], "TestPartition":row["test_partition"]
+        })
+    }).collect();
+    let wire = Value::Array(projects)
+        .to_string()
+        .encode_utf16()
+        .collect::<Vec<_>>();
+    let result = engineering::evaluate(2, &wire);
+    if result != 0 {
+        let row = rows
+            .get((result >> 8) as usize)
+            .ok_or("invalid engineering declaration decision")?;
+        let reason = match result & 255 {
+            1 => "invalid or duplicate engineering project registration",
+            2 => "invalid engineering identity or role",
+            3 => "invalid registered owned test identity",
+            4 => "invalid registered production owner",
+            5 => "invalid registered test partition",
+            6 => "invalid or duplicate registered project reference",
+            _ => return Err("unknown engineering declaration decision".into()),
+        };
+        return Err(format!(
+            "{reason}: {}",
+            row["path"].as_str().unwrap_or_default()
+        ));
+    }
+    for row in rows {
+        let path = row["path"].as_str().ok_or(invalid)?;
+        source_patterns(&row["include"], path)?;
+        source_patterns(&row["exclude"], path)?;
+        let namespace = row["root_namespace"].as_str().unwrap_or_default();
+        if !namespace.split('.').all(|part| {
+            let mut bytes = part.bytes();
+            bytes
+                .next()
+                .is_some_and(|b| b.is_ascii_alphabetic() || b == b'_')
+                && bytes.all(|b| b.is_ascii_alphanumeric() || b == b'_')
+        }) {
+            return Err(format!(
+                "invalid registered root_namespace: {path}: {namespace}"
+            ));
+        }
+        source_patterns(&row["namespace_exclude"], path)?;
+        let exceptions = &row["global_namespace_exceptions"];
+        source_patterns(exceptions, path)?;
+        if exceptions
+            .as_array()
+            .into_iter()
+            .flatten()
+            .any(|p| p.as_str().is_some_and(|s| s.contains('*')))
+        {
+            return Err(format!(
+                "registered global namespace exceptions must be exact source paths: {path}"
+            ));
+        }
+    }
+    Ok(())
+}
+pub(super) fn build_inputs(snapshot: &Snapshot, managed: &Path) -> Result<HashSet<String>> {
+    let retirement = snapshot.inventory.contains(BINDING);
+    let regular = |p: &str| {
+        snapshot
+            .files
+            .get(p)
+            .is_some_and(|f| f.mode != "120000" && f.body.is_some())
+    };
+    if retirement && !regular(BINDING) {
+        return Err(format!(
+            "invalid protected rule build input binding: {BINDING}"
+        ));
+    }
+    let text = snapshot
+        .text(ENGINEERING)
+        .map_err(|_| format!("missing engineering project registration: {ENGINEERING}"))?;
+    let doc = engineering_document(text)
+        .map_err(|e| format!("invalid engineering project registration: {e}"))?;
+    validate(&doc)?;
+    if retirement && (!regular(PROFILE) || !snapshot.files[PROFILE].indexed) {
+        return Err(format!(
+            "registered admission profile is absent or not a tracked regular file: {PROFILE}"
+        ));
+    }
+    let binding = if retirement {
+        json!({"binding":snapshot.text(BINDING)?,"inventoried":snapshot.inventory})
+    } else {
+        Value::Null
+    };
+    let paths: Vec<_> = snapshot
+        .files
+        .keys()
+        .filter(|p| !retirement || regular(p))
+        .collect();
+    let request: RuleBuildInputs = serde_json::from_value(
+        json!({"inputs":doc["rule_build_inputs"],"paths":paths,"retirement":binding}),
+    )
+    .map_err(|e| e.to_string())?;
+    let selected = request.select(managed.parent().ok_or("missing installation directory")?)?;
+    let set: HashSet<_> = selected.iter().cloned().collect();
+    if retirement {
+        let expected = doc["rule_build_inputs"]
+            .as_array()
+            .into_iter()
+            .flatten()
+            .filter_map(Value::as_str)
+            .chain([ENGINEERING, BINDING, PROFILE])
+            .collect::<HashSet<_>>();
+        if set.len() != selected.len()
+            || set.len() != expected.len()
+            || !expected.iter().all(|&p| set.contains(p))
+        {
+            return Err("rule build input selector returned an invalid selection".into());
+        }
+    }
+    Ok(set)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    const OPEN: &str = "Expected depth to be zero at the end of the JSON payload. There is an open JSON object or array that should be closed.";
+
+    #[test]
+    fn truncated_registration_keeps_the_finding_and_byte_position() {
+        for path in [REGISTRY, RELEASE_REGISTRY] {
+            let mut snapshot = Snapshot::default();
+            snapshot.files.insert(
+                path.into(),
+                super::super::snapshot::Entry {
+                    body: Some(Arc::from(&b"{"[..])),
+                    identity: None,
+                    mode: "100644",
+                    indexed: true,
+                },
+            );
+            let Err(Failure::Invalid(error)) = read(&snapshot, Path::new("")) else {
+                panic!("expected a blocking SL-003 finding");
+            };
+            assert_eq!(
+                error,
+                format!(
+                    "invalid check material registration: {path}: SL-003: {OPEN} Path: $ | LineNumber: 0 | BytePositionInLine: 1."
+                )
+            );
+        }
+        for (input, path, line, column) in [
+            ("{\r\n  ", "$", 1, 2),
+            (r#"{"schema":"中""#, "$", 0, 15),
+            (r#"{"checks":[{"id":"SL-003""#, "$.checks[0]", 0, 25),
+            (
+                r#"{"checks":[{"materials":["a""#,
+                "$.checks[0].materials[1]",
+                0,
+                28,
+            ),
+            (r#"{"a":[{"n":"#, "$.a", 0, 11),
+        ] {
+            assert_eq!(
+                declaration(input, REGISTRY).err().unwrap(),
+                format!("{OPEN} Path: {path} | LineNumber: {line} | BytePositionInLine: {column}.")
+            );
+        }
+    }
+
+    #[test]
+    fn truncated_registration_respects_the_first_unreadable_token() {
+        for (input, expected) in [
+            (
+                r#"{"checks":[null,"#,
+                "Expected start of a property name or value, but instead reached end of data. Path: $.checks[1] | LineNumber: 0 | BytePositionInLine: 15.",
+            ),
+            (
+                r#"{"schema":"a"#,
+                "Expected end of string, but instead reached end of data. Path: $.schema | LineNumber: 0 | BytePositionInLine: 12.",
+            ),
+            (
+                r#"{"schema""#,
+                "Expected a value, but instead reached end of data. Path: $ | LineNumber: 0 | BytePositionInLine: 9.",
+            ),
+            (
+                r#"{"schema":tru"#,
+                "'tru' is an invalid JSON literal. Expected the literal 'true'. Path: $.schema | LineNumber: 0 | BytePositionInLine: 13.",
+            ),
+            (
+                r#"{"schema":1"#,
+                "'1' is an invalid end of a number. Expected a delimiter. Path: $.schema | LineNumber: 0 | BytePositionInLine: 11.",
+            ),
+            (
+                r#"{"schema":1e-"#,
+                "Expected a digit ('0'-'9'), but instead reached end of data. Path: $.schema | LineNumber: 0 | BytePositionInLine: 13.",
+            ),
+            (
+                r#"{"schema":1,"#,
+                "The JSON value could not be converted to StrataLint.Engine.RegisteredCheckMaterials+Manifest. Path: $.schema | LineNumber: 0 | BytePositionInLine: 11.",
+            ),
+            (
+                r#"{"schema":null,"schema":"#,
+                "Duplicate property 'schema' encountered during deserialization of type 'StrataLint.Engine.RegisteredCheckMaterials+Manifest'.",
+            ),
+            (
+                r#"{"checks":[{}"#,
+                "JSON deserialization for type 'StrataLint.Engine.RegisteredCheckMaterials+MaterialDeclaration' was missing required properties including: 'id', 'materials', 'material_excludes'.",
+            ),
+        ] {
+            assert_eq!(
+                declaration(input, REGISTRY).err().unwrap(),
+                expected,
+                "{input}"
+            );
+        }
+        let valid = r#"{"schema":"ci-check-input-registration-v2","checks":[{"id":"SL-003","materials":[],"material_excludes":[]}]}"#;
+        assert!(declaration(valid, REGISTRY).is_ok());
+    }
+
+    #[test]
+    fn analyzer_document_omits_the_serializer_path_but_engineering_keeps_it() {
+        assert_eq!(
+            analyzer_hashes(r#"{"files":{"#).unwrap_err(),
+            format!("{OPEN} LineNumber: 0 | BytePositionInLine: 10.")
+        );
+        assert_eq!(
+            engineering_document(r#"{"projects":[{"owner":{"path":"hey""#).unwrap_err(),
+            format!("{OPEN} Path: $.projects[0].owner | LineNumber: 0 | BytePositionInLine: 35.")
+        );
+        assert_eq!(
+            engineering_document(r#"{"projects":[{}"#).unwrap_err(),
+            format!(
+                "JSON deserialization for type '{ROW}' was missing required properties including: 'include', 'exclude', 'root_namespace', 'namespace_exclude', 'global_namespace_exceptions'."
+            )
+        );
+    }
+
+    #[test]
+    fn registration_is_an_object_and_nullable_members_are_required() {
+        let text = r#"{"schema":"ci-check-input-registration-v2","checks":[["SL-003",[],[]]]}"#;
+        let error = declaration(text, REGISTRY).err().unwrap();
+        assert!(error.contains("Path: $.checks[0]"));
+        let missing = r#"{"schema":"ci-check-input-registration-v2","checks":[{"id":"SL-003","materials":[]}]}"#;
+        assert!(
+            declaration(missing, REGISTRY)
+                .err()
+                .unwrap()
+                .ends_with("including: 'material_excludes'.")
+        );
+        let null = missing.replace(
+            "\"materials\":[]",
+            "\"materials\":[],\"material_excludes\":null",
+        );
+        assert!(
+            declaration(&null, REGISTRY)
+                .unwrap()
+                .material_excludes
+                .is_none()
+        );
+    }
+
+    #[test]
+    fn published_members_keep_duplicates_and_the_first_error() {
+        let first = r#"{"published_materials":{"z":false,"a":false}}"#;
+        assert_eq!(
+            published_hashes(first).unwrap_err(),
+            "unknown published_materials path: z"
+        );
+        let repeated = r#"{"published_materials":null,"published_materials":{}}"#;
+        assert_eq!(
+            published_hashes(repeated).unwrap_err(),
+            "duplicate published_materials declaration"
+        );
+        let entry = format!(r#""{}":"{}""#, PUBLISHED[0], "0".repeat(64));
+        let text = format!(r#"{{"published_materials":{{{entry},{entry}}}}}"#);
+        assert_eq!(
+            published_hashes(&text).unwrap_err(),
+            format!(
+                "invalid or duplicate published_materials digest: {}",
+                PUBLISHED[0]
+            )
+        );
+        let entry = format!(r#""{}":"{}""#, ANALYZERS[0], "a".repeat(64));
+        let text =
+            format!(r#"{{"schema":"managed-analyzer-inputs-v1","files":{{{entry},{entry}}}}}"#);
+        assert_eq!(
+            analyzer_hashes(&text).unwrap_err(),
+            format!("invalid or duplicate analyzer digest: {}", ANALYZERS[0])
+        );
+    }
+
+    #[test]
+    fn selector_requires_non_null_strict_utf16_order() {
+        for bytes in [
+            &b"null"[..],
+            b"[null]",
+            br#"["x","x"]"#,
+            br#"["\ue000","\ud800\udc00"]"#,
+        ] {
+            assert!(
+                matches!(selected_paths(bytes),Err(Failure::Infrastructure(message)) if message.ends_with("invalid path array"))
+            );
+        }
+        assert!(
+            matches!(selected_paths(b"[3]"),Err(Failure::Infrastructure(message)) if message.ends_with("invalid JSON"))
+        );
+        assert!(selected_paths(br#"["\ud800\udc00","\ue000"]"#).is_ok());
+    }
+
+    #[test]
+    fn engineering_schema_precedes_input_and_declaration_decisions() {
+        let text = r#"{"version":1,"rule_build_inputs":[],"projects":[],"historical_projects":[]}"#;
+        assert!(validate(&engineering_document(text).unwrap()).is_ok());
+        let repeated = text.replace("\"version\":1", "\"version\":1,\"version\":1");
+        assert!(
+            engineering_document(&repeated)
+                .unwrap_err()
+                .contains("Duplicate property 'version'")
+        );
+        let unknown = text.replace("\"version\":1", "\"version\":1,\"extra\":null");
+        assert!(engineering_document(&unknown).is_err());
+        let invalid = text.replace(
+            "\"rule_build_inputs\":[]",
+            "\"rule_build_inputs\":[\"a\",\"a\"]",
+        );
+        assert_eq!(
+            validate(&engineering_document(&invalid).unwrap()).unwrap_err(),
+            "invalid or duplicate input registration: rule_build_inputs"
+        );
+    }
+}

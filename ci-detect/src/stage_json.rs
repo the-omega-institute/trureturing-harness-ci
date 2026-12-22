@@ -305,7 +305,7 @@ fn write_ids(sink: &mut Sink<'_>, input: &mut Input<'_>, count: usize) -> bool {
     true
 }
 
-fn render(facts: &[i32], text: &[u16], output: Option<&mut [u8]>) -> Option<usize> {
+pub(crate) fn render(facts: &[i32], text: &[u16], output: Option<&mut [u8]>) -> Option<usize> {
     let mut input = Input::new(facts, text)?;
     if !stage_json::output_enabled(input.mode, input.plane_diagnostics as i32) {
         return input.finish().then_some(0);

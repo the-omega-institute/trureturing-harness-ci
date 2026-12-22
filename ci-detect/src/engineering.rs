@@ -112,7 +112,7 @@ fn declarations(rows: &[Option<Declaration>]) -> u64 {
 
 const INVALID_REQUEST: u64 = u64::MAX;
 
-fn evaluate(operation: u32, units: &[u16]) -> u64 {
+pub(crate) fn evaluate(operation: u32, units: &[u16]) -> u64 {
     if operation == 0 {
         return u64::from(!policy::repository_path(units));
     }

@@ -49,7 +49,7 @@ fn encode(value: &impl Serialize) -> Option<Vec<u8>> {
     Some(bytes)
 }
 
-fn current(
+pub(crate) fn current(
     [soft, hard, tolerance]: [u32; 3],
     paths: &[&[u16]],
     materials: &[&[u16]],
@@ -82,7 +82,7 @@ fn current(
     })
 }
 
-fn delta(
+pub(crate) fn delta(
     [document, limit, tolerance]: [u32; 3],
     paths: &[&[u16]],
     baseline: &[&[u16]],
