@@ -2,6 +2,8 @@ use crate::coordinates::{Issue, PathRule};
 use crate::policy;
 use serde::Serialize;
 
+#[path = "mirror_checks.rs"]
+mod mirror_checks;
 #[path = "reg_path.rs"]
 mod reg_path;
 #[path = "semantic_path.rs"]
