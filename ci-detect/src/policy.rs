@@ -4,6 +4,8 @@ use verus_builtin_macros::verus;
 #[cfg(verus_keep_ghost)]
 use vstd::prelude::*;
 
+#[path = "address_policy.rs"]
+pub mod address;
 #[path = "blueprint_policy.rs"]
 pub mod blueprint;
 #[path = "bootstrap_policy.rs"]
