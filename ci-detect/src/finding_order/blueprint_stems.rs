@@ -4,6 +4,8 @@ use crate::policy::{
 };
 use indexmap::IndexMap;
 
+mod narrative;
+
 enum Entry<'a> {
     Markdown(&'a [u16]),
     Source(&'a [u16]),
