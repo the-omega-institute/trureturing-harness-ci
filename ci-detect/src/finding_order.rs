@@ -1,7 +1,7 @@
 use crate::policy::finding;
 use std::{mem, ptr, slice};
 
-fn valid_span<T>(data: *const T, len: usize) -> bool {
+pub(crate) fn valid_span<T>(data: *const T, len: usize) -> bool {
     !data.is_null()
         && data.is_aligned()
         && len <= isize::MAX as usize / mem::size_of::<T>()
