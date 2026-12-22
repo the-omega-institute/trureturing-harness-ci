@@ -104,4 +104,65 @@ pub fn ordinal(a: &[u16], b: &[u16]) -> (order: i32)
     }
 }
 
+// SL-021 takes exactly one component, skipping a leading Blueprint/ or
+// Evidence/ once. The prefixes include the slash.
+pub fn theory_bounds(path: &[u16], blueprint: &[u16], evidence: &[u16])
+    -> (bounds: (usize, usize))
+    ensures
+        bounds.0 <= bounds.1 <= path.len(),
+        bounds.0 == (if super::bootstrap::occurs(path@, blueprint@, false, 0) { blueprint.len() }
+            else if super::bootstrap::occurs(path@, evidence@, false, 0) { evidence.len() }
+            else { 0usize }),
+        forall|i: int| bounds.0 <= i < bounds.1 ==> #[trigger] path@[i] != 47,
+        bounds.1 < path.len() ==> path@[bounds.1 as int] == 47,
+{
+    let start = if super::bootstrap::matches(path, blueprint, 1, false) { blueprint.len() }
+        else if super::bootstrap::matches(path, evidence, 1, false) { evidence.len() }
+        else { 0usize };
+    let mut end = start;
+    while end < path.len() && path[end] != 47
+        invariant
+            start <= end <= path.len(),
+            forall|i: int| start <= i < end ==> #[trigger] path@[i] != 47,
+        decreases path.len() - end,
+    {
+        end += 1;
+    }
+    (start, end)
+}
+
+#[derive(Clone, Copy, PartialEq, Eq, Debug)]
+pub enum TheoryStep {
+    Skip,
+    Report,
+    Digit(usize),
+}
+
+// D5 alone is exempt. In particular, D05 and D followed by a different
+// decimal five still require the CLR's UTF-16 character facts.
+pub fn theory_start(theory: &[u16], metallic: &[u16], moduli: &[u16]) -> (step: TheoryStep)
+    ensures
+        (step == TheoryStep::Report) == (theory@ == metallic@ || theory@ == moduli@),
+        (step == TheoryStep::Digit(1)) == (theory@ != metallic@ && theory@ != moduli@
+            && theory.len() > 1 && theory@[0] == 68 && !(theory.len() == 2 && theory@[1] == 53)),
+        step == TheoryStep::Skip || step == TheoryStep::Report || step == TheoryStep::Digit(1),
+{
+    if ordinal(theory, metallic) == 0 || ordinal(theory, moduli) == 0 { TheoryStep::Report }
+    else if theory.len() > 1 && theory[0] == 68 && !(theory.len() == 2 && theory[1] == 53) {
+        TheoryStep::Digit(1)
+    } else { TheoryStep::Skip }
+}
+
+pub fn theory_digit(index: usize, length: usize, digit: bool) -> (step: TheoryStep)
+    requires 0 < index < length,
+    ensures
+        (step == TheoryStep::Skip) == !digit,
+        (step == TheoryStep::Report) == (digit && index + 1 == length),
+        digit && index + 1 < length ==> step == TheoryStep::Digit((index + 1) as usize),
+{
+    if !digit { TheoryStep::Skip }
+    else if index + 1 == length { TheoryStep::Report }
+    else { TheoryStep::Digit(index + 1) }
+}
+
 }
