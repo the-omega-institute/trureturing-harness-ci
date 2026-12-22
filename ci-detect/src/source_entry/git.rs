@@ -266,10 +266,9 @@ fn prepare(
         };
         if let Some(paths) = &paths {
             git_release::retire(&mut changes, paths.iter().cloned());
-        } else if git_changes_before_release_expansion.is_some() {
-            super::retired::compare_archive(root, managed, &revision)?;
         } else {
-            return Err("native tools release comparison unavailable".into());
+            let release = super::retired::compare_archive(root, managed, &revision)?;
+            git_release::replace(&mut changes, release);
         }
         paths
     } else {

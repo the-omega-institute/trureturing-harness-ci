@@ -7,6 +7,7 @@ publish = false
 
 [dependencies]
 base64 = "0.22.1"
+flate2 = "1.1.11"
 indexmap = { version = "2", features = ["serde"] }
 regex = "1"
 rustix = { version = "1", features = ["process", "event", "fs"] }
@@ -14,6 +15,7 @@ serde = { version = "1", features = ["derive"] }
 serde_json = { version = "1", features = ["raw_value", "preserve_order"] }
 sha1 = "0.11"
 sha2 = "0.11"
+tar = { version = "0.4.47", default-features = false }
 tempfile = "3"
 toml_edit = { version = "0.25", default-features = false, features = ["parse"] }
 unicode-general-category = "1"

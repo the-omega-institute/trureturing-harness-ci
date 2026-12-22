@@ -1,5 +1,6 @@
 //! Native check-source candidate. Keep the installed dispatcher unchanged
 //! until historical releases and the remaining policy grammar are qualified.
+mod archive;
 mod changed;
 mod delta;
 mod dependencies;

@@ -1,4 +1,4 @@
-use super::{Result, git, process};
+use super::{Result, archive, git, process, retired};
 use crate::{gid::semantic_path, git_inventory, git_projection, policy};
 use indexmap::IndexMap;
 use std::{
@@ -227,7 +227,29 @@ fn inspect(
     }
     Ok(())
 }
-fn load(root: &Path, path: &str, read_body: bool) -> Result<Option<Entry>> {
+// PathProbe records a failed read but checks the installed kind and mode
+// before raising BodyFailure. An unread body supplies no bytes to compare.
+fn checked_body(
+    path: &str,
+    kind: u32,
+    member: Option<&archive::Member>,
+    body: Result<Option<Arc<[u8]>>>,
+) -> Result<Option<Arc<[u8]>>> {
+    let observed = body.as_ref().ok().and_then(|data| data.as_deref());
+    if member.is_some_and(|file| !file.matches(kind, observed, None)) {
+        return Err(format!(
+            "installed file differs from pinned tools release: {path}"
+        ));
+    }
+    body
+}
+
+fn load(
+    root: &Path,
+    path: &str,
+    read_body: bool,
+    member: Option<&archive::Member>,
+) -> Result<Option<Entry>> {
     let full = root.join(path);
     let info = metadata(&full, false)?;
     let kind = policy::snapshot::current(
@@ -238,6 +260,16 @@ fn load(root: &Path, path: &str, read_body: bool) -> Result<Option<Entry>> {
         info.as_ref()
             .is_some_and(|m| m.permissions().mode() & 0o111 != 0),
     );
+    let body = if kind >= 4
+        && policy::snapshot::read(true, read_body || git_projection::document(path), false) == 1
+    {
+        fs::read(&full)
+            .map(|bytes| Some(Arc::from(bytes)))
+            .map_err(|e| super::read_error(&full, e))
+    } else {
+        Ok(None)
+    };
+    let body = checked_body(path, kind, member, body)?;
     let mode = match kind {
         0 => "120000",
         1 => {
@@ -253,15 +285,6 @@ fn load(root: &Path, path: &str, read_body: bool) -> Result<Option<Entry>> {
         }
         4 => "100644",
         _ => "100755",
-    };
-    let body = if kind != 0
-        && policy::snapshot::read(true, read_body || git_projection::document(path), false) == 1
-    {
-        Some(Arc::from(
-            fs::read(&full).map_err(|e| format!("{}: {e}", full.display()))?,
-        ))
-    } else {
-        None
     };
     Ok(Some(Entry {
         body,
@@ -353,24 +376,36 @@ fn collect(
     paths: Option<Vec<String>>,
     read_body: fn(&str) -> bool,
 ) -> Result<Snapshot> {
-    let (tracked, untracked) = git::index(root, paths)?;
+    let (tracked, untracked) = git::index(root, paths.clone())?;
     let pin = root.join(git::PIN);
-    if pin.is_file() {
+    let release = if pin.is_file() {
         let bytes = fs::read(&pin).map_err(|e| super::read_error(&pin, e))?;
-        super::retired::verify_pin(root, &bytes)?;
-        return Err("native tools release expansion unavailable".into());
-    }
+        Some(retired::load_pin(root, &bytes)?)
+    } else {
+        None
+    };
+    let selected = if let Some(files) = &release {
+        git_projection::select_members(files.keys().cloned().collect(), paths.unwrap_or_default())
+            .map_err(|_| "invalid native Git scope")?
+    } else {
+        Vec::new()
+    };
+    let pinned = selected.len();
     let paths: Vec<_> = tracked
         .iter()
         .map(|r| r.path.clone())
+        .chain(selected)
         .chain(untracked)
         .collect();
     let order = git_inventory::merge(git_inventory::Inventory {
         paths: paths.clone(),
         tracked: tracked.len(),
-        pinned: 0,
+        pinned,
     })
-    .map_err(|_| "invalid native Git inventory")?;
+    .map_err(|code| match code {
+        -3 => "candidate contains both tracked tools and a tools release pin",
+        _ => "invalid native Git inventory",
+    })?;
     let mut snapshot = Snapshot::default();
     let mut inspected = HashSet::new();
     for window in order.chunks(4096) {
@@ -387,10 +422,12 @@ fn collect(
         thread::scope(|scope| {
             for (rows, results) in window.chunks(chunk).zip(probes.chunks_mut(chunk)) {
                 let paths = &paths;
+                let release = release.as_deref();
                 scope.spawn(move || {
                     for (&i, out) in rows.iter().zip(results) {
                         if out.is_ok() {
-                            *out = load(root, &paths[i], read_body(&paths[i]));
+                            let member = release.and_then(|files| files.get(&paths[i]));
+                            *out = load(root, &paths[i], read_body(&paths[i]), member);
                         }
                     }
                 });
@@ -428,23 +465,59 @@ pub(super) fn projected_baseline(
     requested: impl Fn(&str) -> bool,
 ) -> Result<Snapshot> {
     let rows = git::tree(root, revision)?;
-    let plan = projection(&rows, requested)?;
+    let plan = projection(&rows, &requested)?;
     let blobs = git::batch(root, &rows, &plan)?;
     let mut snapshot = Snapshot::default();
     snapshot.append(rows, plan, &blobs)?;
     snapshot.links(managed, None)?;
-    if snapshot.files.contains_key(git::PIN) && retired.is_none() {
-        super::retired::verify_revision(root, &snapshot)?;
-        return Err("native tools release expansion unavailable".into());
-    }
     if let Some(paths) = retired {
         snapshot.add_retired(paths)?;
+    } else {
+        snapshot.expand_release(root, true, requested)?;
     }
     Ok(snapshot)
 }
 
 impl Snapshot {
-    // Release members only contribute paths. Git inventory and link checks
+    // AtRevision runs after validating links. A tools-only read needs the
+    // pin for authentication but does not expose it in the selected result.
+    pub(super) fn expand_release(
+        &mut self,
+        root: &Path,
+        keep_pin: bool,
+        requested: impl Fn(&str) -> bool,
+    ) -> Result<()> {
+        match retired::source(self) {
+            0 => return Ok(()),
+            1 => (),
+            _ => return Err("revision contains both tracked tools and a tools release pin".into()),
+        }
+        let files = retired::load_pin(root, self.files[git::PIN].bytes())?;
+        if !keep_pin {
+            self.files.shift_remove(git::PIN);
+            self.inventory.shift_remove(git::PIN);
+        } else if !requested(git::PIN) {
+            self.files[git::PIN].body = None;
+        }
+        for (path, member) in files.iter() {
+            self.files.insert(
+                path.clone(),
+                Entry {
+                    body: requested(path).then(|| Arc::clone(&member.body)),
+                    identity: None,
+                    mode: member.mode,
+                },
+            );
+            self.inventory.insert(path.clone(), None);
+        }
+        self.files
+            .sort_by(|a, _, b, _| a.encode_utf16().cmp(b.encode_utf16()));
+        self.inventory
+            .sort_by(|a, _, b, _| a.encode_utf16().cmp(b.encode_utf16()));
+        Ok(())
+    }
+
+    // Selector members only contribute paths. Git inventory and link checks
     // describe the projected revision before these placeholders are added.
     fn add_retired(&mut self, paths: &[String]) -> Result<()> {
         for path in paths {
@@ -526,6 +599,21 @@ pub(super) fn projection(
 mod tests {
     use super::*;
     use std::os::unix::fs::symlink;
+
+    #[test]
+    fn mode_mismatch_precedes_body_failure_but_a_matching_mode_surfaces_it() {
+        let executable = archive::Member {
+            mode: "100755",
+            body: Arc::from([]),
+            hash: [0; 32],
+        };
+        let denied = |kind| checked_body("tools/x", kind, Some(&executable), Err("denied".into()));
+        assert_eq!(
+            denied(4).unwrap_err(),
+            "installed file differs from pinned tools release: tools/x"
+        );
+        assert_eq!(denied(5).unwrap_err(), "denied");
+    }
 
     #[test]
     fn frozen_projection_keeps_the_inventory_and_reads_only_required_bodies() {
@@ -625,7 +713,7 @@ mod tests {
             fs::create_dir(root.join(target)).unwrap();
             let file = format!("{target}/present");
             fs::write(root.join(&file), "body").unwrap();
-            let entry = load(root, &file, true).unwrap().unwrap();
+            let entry = load(root, &file, true, None).unwrap().unwrap();
             snapshot
                 .inventory
                 .insert(file.clone(), Some("100644".into()));
@@ -670,7 +758,7 @@ mod tests {
                 "The path '{}' is too long, or a component of the specified path is too long.",
                 root.join(&path).display()
             );
-            assert_eq!(load(root, &path, true).err(), Some(expected));
+            assert_eq!(load(root, &path, true, None).err(), Some(expected));
         }
     }
 }

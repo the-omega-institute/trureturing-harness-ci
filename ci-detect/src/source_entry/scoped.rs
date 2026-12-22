@@ -284,6 +284,19 @@ impl<F: FnOnce(&str) -> Result<Vec<String>>> source_catalog::SourceSteps for Rea
 }
 
 impl Options<'_> {
+    /// The manifest comparison can observe a different archive from Prepare.
+    pub fn read_repository(
+        &self,
+        root: &Path,
+        managed: &Path,
+    ) -> std::result::Result<Inputs, Output> {
+        self.read(root, managed, |revision| {
+            Ok(super::retired::compare_archive(root, managed, revision)?
+                .into_keys()
+                .collect())
+        })
+    }
+
     /// The caller owns the independent physical archive read, when required.
     pub fn read(
         &self,
