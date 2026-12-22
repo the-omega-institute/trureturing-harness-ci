@@ -22,6 +22,8 @@ pub mod lean_closure;
 pub mod mirror;
 #[path = "reg_policy.rs"]
 pub mod reg;
+#[path = "registration_policy.rs"]
+pub mod registration;
 #[path = "semantic_policy.rs"]
 pub mod semantic;
 #[path = "snapshot_policy.rs"]
@@ -32,6 +34,8 @@ pub mod source_catalog;
 pub mod stage;
 #[path = "stage_json_policy.rs"]
 pub mod stage_json;
+#[path = "status_policy.rs"]
+pub mod status;
 #[path = "target_policy.rs"]
 pub mod target;
 #[path = "topology_policy.rs"]
