@@ -17,6 +17,7 @@ pub mod policy;
 pub mod report_agreement;
 pub mod report_sources;
 pub mod rule_build_inputs;
+mod rule_dispatch;
 mod source_catalog;
 mod stage;
 mod stage_json;
