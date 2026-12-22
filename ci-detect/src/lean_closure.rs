@@ -1,5 +1,7 @@
 use crate::policy::lean_closure;
 
+mod findings;
+
 fn member(path: &[u16]) -> bool {
     let starts = |s: &str| path.iter().copied().take(s.len()).eq(s.encode_utf16());
     lean_closure::report_member(
