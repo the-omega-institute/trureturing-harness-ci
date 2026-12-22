@@ -24,6 +24,8 @@ pub mod duplicate;
 pub mod finding;
 #[path = "generality_policy.rs"]
 pub mod generality;
+#[path = "hearts_delta_policy.rs"]
+pub mod hearts_delta;
 #[path = "lean_closure_policy.rs"]
 pub mod lean_closure;
 #[path = "ledger_policy.rs"]
