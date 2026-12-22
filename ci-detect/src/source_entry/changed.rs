@@ -9,7 +9,7 @@ use std::{
 
 // File.ReadAllBytes resolves dot segments before opening the file. Do not
 // canonicalize through symlinks or require the discarded segments to exist.
-fn full_path(path: &Path) -> Result<PathBuf> {
+pub(super) fn full_path(path: &Path) -> Result<PathBuf> {
     let absolute = std::path::absolute(path).map_err(|e| e.to_string())?;
     let mut full = PathBuf::new();
     for part in absolute.components() {
@@ -25,7 +25,7 @@ fn full_path(path: &Path) -> Result<PathBuf> {
     Ok(full)
 }
 
-fn read_manifest(path: &Path) -> Result<Vec<String>> {
+pub(super) fn read_manifest(path: &Path) -> Result<Vec<String>> {
     let full = full_path(path)?;
     let bytes = fs::read(&full).map_err(|error| super::read_error(&full, error))?;
     let text = process::strict(&bytes)?;
