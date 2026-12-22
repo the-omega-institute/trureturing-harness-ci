@@ -215,7 +215,23 @@ fn run<T: Send>(
     limit: usize,
     read: impl FnOnce(BufReader<Reader>) -> Result<T> + Send,
 ) -> Result<Output<T>> {
-    run_detailed(path, program, args, input, seconds, limit, read).map_err(|e| e.detail)
+    run_detailed(
+        path,
+        program,
+        args,
+        input,
+        seconds,
+        Capture::Bounded(limit),
+        read,
+    )
+    .map_err(|e| e.detail)
+}
+
+// Selected history and the full snapshot both invoke cat-file --batch.
+// Only the bounded reader observes stdout byte counts before cancellation.
+pub(super) enum Capture {
+    Bounded(usize),
+    Streaming(usize),
 }
 
 pub(super) fn run_detailed<T: Send>(
@@ -224,7 +240,7 @@ pub(super) fn run_detailed<T: Send>(
     args: &[&str],
     input: &[u8],
     seconds: u64,
-    limit: usize,
+    capture: Capture,
     read: impl FnOnce(BufReader<Reader>) -> Result<T> + Send,
 ) -> std::result::Result<Output<T>, Failure> {
     let (cancel, drain) = UnixStream::pair().map_err(|e| Failure::other(e.to_string()))?;
@@ -248,11 +264,10 @@ pub(super) fn run_detailed<T: Send>(
         .spawn()
         .map_err(|e| start_error(program, Path::new(command.get_program()), path, e))?;
     let deadline = Instant::now() + Duration::from_secs(seconds);
-    let streaming = program == "git"
-        && matches!(
-            args,
-            ["ls-tree" | "cat-file", ..] | ["ls-files", "--stage", ..]
-        );
+    let (streaming, limit) = match capture {
+        Capture::Bounded(limit) => (false, limit),
+        Capture::Streaming(limit) => (true, limit),
+    };
     let observations = Observations::new(streaming, input.is_empty());
     let stdin = child.stdin.take();
     let stdout = child

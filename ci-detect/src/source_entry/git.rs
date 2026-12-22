@@ -1,9 +1,10 @@
 use super::{
     Result,
     process::{self, GIT_LIMIT, GIT_SECONDS, Output},
+    snapshot::{self, Snapshot},
 };
 use crate::{
-    git_batch, git_inventory, git_records,
+    git_batch, git_inventory, git_projection, git_records,
     git_release::{self, Changes},
     policy,
 };
@@ -32,7 +33,13 @@ fn run<T: Send>(
     input: &[u8],
     read: impl FnOnce(BufReader<process::Reader>) -> Result<T> + Send,
 ) -> std::result::Result<Output<T>, process::Failure> {
-    process::run_detailed(root, "git", args, input, GIT_SECONDS, GIT_LIMIT, read)
+    let capture = match args {
+        ["ls-tree" | "cat-file", ..] | ["ls-files", "--stage", ..] => {
+            process::Capture::Streaming(GIT_LIMIT)
+        }
+        _ => process::Capture::Bounded(GIT_LIMIT),
+    };
+    process::run_detailed(root, "git", args, input, GIT_SECONDS, capture, read)
 }
 fn gateway_error(args: &[&str], detail: String) -> String {
     // GitStreaming lets DecoderFallbackException escape without wrapping it.
@@ -57,7 +64,15 @@ fn gateway<T: Send>(
     probe: bool,
     read: impl FnOnce(BufReader<process::Reader>) -> Result<T> + Send,
 ) -> Result<Output<T>> {
-    let output = run(root, args, input, read).map_err(|failure| {
+    gateway_result(args, probe, run(root, args, input, read))
+}
+
+fn gateway_result<T>(
+    args: &[&str],
+    probe: bool,
+    result: std::result::Result<Output<T>, process::Failure>,
+) -> Result<Output<T>> {
+    let output = result.map_err(|failure| {
         let Some(code) = failure.native_error else {
             return gateway_error(args, failure.detail);
         };
@@ -167,7 +182,18 @@ fn change_paths(data: &[u8]) -> Result<Vec<&str>> {
     })
 }
 
-pub(super) fn prepare(root: &Path, managed: &Path, base: &str) -> Result<(String, Changes)> {
+pub(super) struct Prepared {
+    pub revision: String,
+    pub changes: Changes,
+    pub retired: Option<Vec<String>>,
+}
+
+pub(super) fn prepare_source(
+    root: &Path,
+    managed: &Path,
+    base: &str,
+    current: &Snapshot,
+) -> Result<Prepared> {
     if !policy::release_hex(base.as_bytes(), false) {
         return Err("delta requires an explicit 40-hex base commit SHA".into());
     }
@@ -191,11 +217,60 @@ pub(super) fn prepare(root: &Path, managed: &Path, base: &str) -> Result<(String
     if !kept.is_empty() {
         reconcile(root, managed, &revision, kept, &mut changes)?;
     }
-    if changes.contains_key(PIN) {
-        return Err("native tools release comparison unavailable".into());
+    let deleted = changes.get(PIN) == Some(&2);
+    if deleted {
+        // The pre-substitution Inspector set excludes copies and uses Git order.
+        validate_changes(
+            changes
+                .iter()
+                .filter(|(_, kind)| **kind != 3)
+                .map(|(path, _)| path),
+        )?;
     }
+    let retired = if changes.contains_key(PIN) {
+        let paths = super::retired::read(root, managed, &revision, current)?;
+        if let Some(paths) = &paths {
+            git_release::retire(&mut changes, paths.iter().cloned());
+        } else if deleted {
+            super::retired::compare_archive(root, managed, &revision)?;
+        } else {
+            return Err("native tools release comparison unavailable".into());
+        }
+        paths
+    } else {
+        None
+    };
     changes.sort_by(|a, _, b, _| a.encode_utf16().cmp(b.encode_utf16()));
-    Ok((revision, changes))
+    if changes.contains_key(PIN) {
+        validate_changes(changes.keys())?;
+    }
+    if deleted {
+        // Prepare also populates RetiredArchive for Inspector. Its independent
+        // read can fail even though the selector already accepted the first pin.
+        super::retired::archive_digest(root, managed, &revision)?;
+    }
+    Ok(Prepared {
+        revision,
+        changes,
+        retired,
+    })
+}
+
+fn validate_changes<'a>(paths: impl Iterator<Item = &'a String>) -> Result<()> {
+    let mut seen = HashSet::new();
+    for path in paths {
+        if !git_release::valid(path) {
+            return Err(format!(
+                "Invalid raw changed path: {path} (Parameter 'entries')"
+            ));
+        }
+        if !seen.insert(snapshot::fold_path(path)) {
+            return Err(format!(
+                "Duplicate or case-colliding changed path: {path} (Parameter 'entries')"
+            ));
+        }
+    }
+    Ok(())
 }
 fn blob_matches(oid: &str, body: &[u8]) -> bool {
     use sha2::Digest;
@@ -388,7 +463,12 @@ fn read_tree(root: &Path, revision: &str) -> Result<Vec<Row>> {
 pub(super) fn tree(root: &Path, revision: &str) -> Result<Vec<Row>> {
     let mut rows = read_tree(root, revision)?;
     rows.sort_by(|a, b| a.path.encode_utf16().cmp(b.path.encode_utf16()));
-    for row in &rows {
+    validate_rows(&rows)?;
+    Ok(rows)
+}
+
+fn validate_rows(rows: &[Row]) -> Result<()> {
+    for row in rows {
         if !row.valid(true) {
             return Err(format!(
                 "protected base has non-regular entry {} ({} {})",
@@ -396,8 +476,163 @@ pub(super) fn tree(root: &Path, revision: &str) -> Result<Vec<Row>> {
             ));
         }
     }
-    Ok(rows)
+    Ok(())
 }
+
+// Selected reads preserve Git order and validate the complete bounded batch
+// after checking the process exit. Only the final projection streams frames.
+#[derive(Clone, Copy)]
+pub(super) enum ReleaseRead {
+    Gateway,
+    Archive,
+}
+
+pub(super) fn release_entries(
+    reader: ReleaseRead,
+    root: &Path,
+    managed: &Path,
+    revision: &str,
+) -> Result<Snapshot> {
+    let rows = match reader {
+        ReleaseRead::Gateway => read_tree(root, revision)?,
+        ReleaseRead::Archive => run(root, &["ls-tree", "-r", "-l", "-z", revision], &[], |r| {
+            records(r, true)
+        })
+        .map_err(|e| e.detail)?
+        .success("git command failed")?,
+    };
+    let (mut selected, mut rest): (Vec<_>, Vec<_>) = rows.into_iter().partition(|r| {
+        r.path == "tools"
+            || git_release::tool(&r.path)
+            || r.path == PIN
+            || matches!(reader, ReleaseRead::Gateway)
+                && r.path.strip_prefix(PIN).is_some_and(|s| s.starts_with('/'))
+    });
+    if selected.iter().any(|r| r.mode == "120000") {
+        let mut seen = HashSet::new();
+        let (documents, other): (Vec<_>, Vec<_>) = rest
+            .into_iter()
+            .partition(|r| git_projection::document(&r.path) && seen.insert(r.path.clone()));
+        selected.extend(documents);
+        rest = other;
+    }
+    let mut snapshot = Snapshot::default();
+    let mut loaded = HashMap::new();
+    reader.append(root, selected, &mut loaded, &mut snapshot)?;
+    let targets: HashSet<_> = snapshot
+        .files
+        .iter()
+        .filter(|(_, entry)| entry.mode == "120000")
+        .filter_map(|(path, entry)| {
+            snapshot::referent(path, std::str::from_utf8(entry.bytes()).ok()?)
+        })
+        .collect();
+    if !targets.is_empty() {
+        let extra = rest
+            .into_iter()
+            .filter(|r| {
+                let child = r
+                    .path
+                    .match_indices('/')
+                    .any(|(i, _)| targets.contains(&r.path[..i]));
+                policy::git_scope_referent(
+                    snapshot.files.contains_key(&r.path),
+                    targets.contains(&r.path),
+                    child,
+                )
+            })
+            .collect();
+        reader.append(root, extra, &mut loaded, &mut snapshot)?;
+    }
+    snapshot.links(managed, None)?;
+    Ok(snapshot)
+}
+
+impl ReleaseRead {
+    fn append(
+        self,
+        root: &Path,
+        rows: Vec<Row>,
+        loaded: &mut HashMap<String, Arc<[u8]>>,
+        snapshot: &mut Snapshot,
+    ) -> Result<()> {
+        validate_rows(&rows)?;
+        let plan = snapshot::projection(&rows, true)?;
+        let mut blobs = vec![None; rows.len()];
+        let mut missing = Vec::new();
+        let mut limit = 0;
+        for &i in &plan.objects {
+            let row = &rows[i];
+            if let Some(body) = loaded.get(&row.oid) {
+                blobs[i] = Some(body.clone());
+                continue;
+            }
+            limit = policy::git_batch_limit(limit, row.size, row.oid.encode_utf16().count() as i32);
+            if limit < 0 {
+                return Err("revision snapshot exceeds the supported batch size".into());
+            }
+            missing.push((i, row.oid.as_bytes(), true));
+        }
+        if !missing.is_empty() {
+            let (request, objects) = policy::snapshot::batch(&missing);
+            let args = ["cat-file", "--batch"];
+            let result = process::run_detailed(
+                root,
+                "git",
+                &args,
+                &request,
+                GIT_SECONDS,
+                process::Capture::Bounded(limit as usize),
+                |reader| process::bounded(reader, limit as usize),
+            );
+            let bytes = match self {
+                ReleaseRead::Gateway => gateway_result(&args, false, result)?.data,
+                ReleaseRead::Archive => result
+                    .map_err(|e| e.detail)?
+                    .success("git command failed")?,
+            };
+            selected_frames(&bytes, &rows, &objects, &mut blobs)?;
+        }
+        for &i in &plan.objects {
+            let body = blobs[i].as_ref().ok_or("missing projected object")?;
+            loaded.insert(rows[i].oid.clone(), body.clone());
+        }
+        snapshot.append(rows, plan, &blobs)
+    }
+}
+
+fn selected_frames(
+    mut bytes: &[u8],
+    rows: &[Row],
+    objects: &[usize],
+    blobs: &mut [Option<Arc<[u8]>>],
+) -> Result<()> {
+    for &i in objects {
+        let row = &rows[i];
+        let (length, start) = git_batch::frame(
+            bytes,
+            &row.oid.encode_utf16().collect::<Vec<_>>(),
+            row.size,
+            false,
+            true,
+        )
+        .map_err(|code| match code {
+            -2 => BATCH_UTF8.to_owned(),
+            _ => format!(
+                "git cat-file --batch emitted invalid data for object {}",
+                row.oid
+            ),
+        })?;
+        let end = start + length as usize;
+        blobs[i] = Some(Arc::from(&bytes[start..end]));
+        bytes = &bytes[end + 1..];
+    }
+    if !policy::git_batch_boundary(true, true, bytes.first().map_or(-1, |&b| b.into())) {
+        return Err("git cat-file --batch emitted trailing data".into());
+    }
+    Ok(())
+}
+
 type Bodies = Vec<Option<Arc<[u8]>>>;
 fn frames(mut input: impl BufRead, rows: &[Row], objects: &[usize]) -> Result<Bodies> {
     let mut bodies = vec![None; rows.len()];
@@ -474,6 +709,55 @@ pub(super) fn batch(
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn selected_reads_share_bodies_and_keep_first_representatives_in_git_order() {
+        let rows = records(&b"100644 blob z 1\ttools/z\x00100755 blob a 1\ttools/a\x00100644 blob z 1\tMeta/tools-release.json\0"[..], true).unwrap();
+        let plan = snapshot::projection(&rows, true).unwrap();
+        assert_eq!(plan.request, "z\na\n");
+        let mut blobs = vec![None; rows.len()];
+        selected_frames(
+            b"z blob 1\nZ\na blob 1\nA\n",
+            &rows,
+            &plan.objects,
+            &mut blobs,
+        )
+        .unwrap();
+        assert!(blobs[2].is_none());
+        let mut previous = Snapshot::default();
+        previous.append(rows, plan, &blobs).unwrap();
+        assert_eq!(previous.files[PIN].bytes(), b"Z");
+        assert!(Arc::ptr_eq(
+            previous.files[PIN].body.as_ref().unwrap(),
+            previous.files["tools/z"].body.as_ref().unwrap()
+        ));
+        assert_eq!(previous.files["tools/a"].mode, "100755");
+    }
+
+    #[test]
+    fn selected_frames_validate_each_boundary_and_recover() {
+        let rows = records(&b"100644 blob x 1\ttools/a\0"[..], true).unwrap();
+        let mut blobs = vec![None];
+        let mut parse = |bytes: &[u8]| selected_frames(bytes, &rows, &[0], &mut blobs);
+        assert_eq!(parse(b"x blob \xff\n").unwrap_err(), BATCH_UTF8);
+        assert_eq!(
+            parse(b"x blob 1\nZ\n?").unwrap_err(),
+            "git cat-file --batch emitted trailing data"
+        );
+        for bytes in [
+            b"x blob 1\nZ".as_slice(),
+            b"x blob 1\nZ!",
+            b"x blob 3\nZ\n",
+            b"y blob 1\nZ\n",
+        ] {
+            assert_eq!(
+                parse(bytes).unwrap_err(),
+                "git cat-file --batch emitted invalid data for object x"
+            );
+        }
+        parse(b"x blob 1\nZ\n").unwrap();
+        assert_eq!(blobs[0].as_deref(), Some(&b"Z"[..]));
+    }
 
     #[test]
     fn git_start_failures_keep_the_gateway_code_and_plain_index_detail() {
@@ -670,14 +954,16 @@ mod tests {
         fs::write(root.join("changed"), b"bytes\n").unwrap();
         fs::set_permissions(root.join("mode"), fs::Permissions::from_mode(0o755)).unwrap();
         fs::remove_file(root.join("absent")).unwrap();
-        let (_, changes) = prepare(root, root, &base).unwrap();
+        let current = Snapshot::default();
+        let prepare = || prepare_source(root, root, &base, &current).unwrap().changes;
+        let changes = prepare();
         assert_eq!(changes.len(), 3);
         assert_eq!(changes["changed"], 1);
         assert_eq!(changes["mode"], 1);
         assert_eq!(changes["absent"], 2);
         assert!(!changes.contains_key(path));
         fs::write(root.join(path), b"\0").unwrap();
-        assert_eq!(prepare(root, root, &base).unwrap().1[path], 1);
+        assert_eq!(prepare()[path], 1);
     }
 
     #[test]

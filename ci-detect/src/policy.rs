@@ -1011,6 +1011,22 @@ pub fn retired_eligible(available: bool, pin_absent: bool, active: bool, registr
     available && pin_absent && !active && registration_ok
 }
 
+// A silent exit 1 means the installed selector has no inventory for this
+// revision. A successful invocation still has to pass path validation.
+pub enum InventoryReply { Parse, Unavailable, Failed }
+
+pub fn inventory_reply(exit: i32, stdout_empty: bool, stderr_empty: bool) -> (reply: InventoryReply)
+    ensures
+        (reply is Parse) == (exit == 0 && stderr_empty),
+        (reply is Unavailable) == (exit == 1 && stdout_empty && stderr_empty),
+        (reply is Failed) == (!stderr_empty || (exit != 0 && (exit != 1 || !stdout_empty))),
+{
+    if !stderr_empty { InventoryReply::Failed }
+    else if exit == 0 { InventoryReply::Parse }
+    else if exit == 1 && stdout_empty { InventoryReply::Unavailable }
+    else { InventoryReply::Failed }
+}
+
 pub fn release_source(pin: bool, tools: bool) -> (source: u8)
     ensures source == (if !pin { 0u8 } else if tools { 2u8 } else { 1u8 }),
 {

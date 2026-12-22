@@ -38,19 +38,7 @@ impl Snapshot {
             if !valid(path) {
                 return Err(format!("Repository path is invalid: {path}."));
             }
-            let folded: String = path
-                .chars()
-                .map(|ch| {
-                    let mut upper = ch.to_uppercase();
-                    let first = upper.next().unwrap_or(ch);
-                    if upper.next().is_some() || matches!(ch, '\u{131}' | '\u{17f}') {
-                        ch
-                    } else {
-                        first
-                    }
-                })
-                .collect();
-            if !paths.insert(folded) {
+            if !paths.insert(fold_path(path)) {
                 return Err(format!(
                     "Repository path is duplicated or case-colliding: {path}."
                 ));
@@ -73,7 +61,7 @@ impl Snapshot {
         }
         Ok(())
     }
-    fn links(&self, managed: &Path, worktree: Option<&Path>) -> Result<()> {
+    pub(super) fn links(&self, managed: &Path, worktree: Option<&Path>) -> Result<()> {
         let mut links = vec![];
         for (path, entry) in &self.files {
             if entry.mode == "120000" {
@@ -154,6 +142,30 @@ impl Snapshot {
         }
         Ok(())
     }
+}
+pub(super) fn fold_path(path: &str) -> String {
+    path.chars()
+        .map(|ch| {
+            // OrdinalIgnoreCase uses simple uppercase. Rust expands Greek
+            // vowels with iota subscript to two or three code points instead.
+            match ch {
+                '\u{1f80}'..='\u{1f87}' | '\u{1f90}'..='\u{1f97}' | '\u{1fa0}'..='\u{1fa7}' => {
+                    return char::from_u32(ch as u32 + 8).unwrap_or(ch);
+                }
+                '\u{1fb3}' => return '\u{1fbc}',
+                '\u{1fc3}' => return '\u{1fcc}',
+                '\u{1ff3}' => return '\u{1ffc}',
+                _ => {}
+            }
+            let mut upper = ch.to_uppercase();
+            let first = upper.next().unwrap_or(ch);
+            if upper.next().is_some() || matches!(ch, '\u{131}' | '\u{17f}') {
+                ch
+            } else {
+                first
+            }
+        })
+        .collect()
 }
 fn valid(path: &str) -> bool {
     policy::repository_path(&path.encode_utf16().collect::<Vec<_>>())
@@ -390,62 +402,155 @@ fn collect(root: &Path, paths: Option<Vec<String>>) -> Result<Snapshot> {
     }
     Ok(snapshot)
 }
-pub(super) fn baseline(root: &Path, managed: &Path, revision: &str) -> Result<Snapshot> {
+pub(super) fn baseline(
+    root: &Path,
+    managed: &Path,
+    revision: &str,
+    retired: Option<&[String]>,
+) -> Result<Snapshot> {
     let rows = git::tree(root, revision)?;
-    let plan = git_projection::project_rows(git_projection::Projection {
+    let plan = projection(&rows, false)?;
+    let blobs = git::batch(root, &rows, &plan)?;
+    let mut snapshot = Snapshot::default();
+    snapshot.append(rows, plan, &blobs)?;
+    snapshot.links(managed, None)?;
+    if snapshot.files.contains_key(git::PIN) && retired.is_none() {
+        return Err("native tools release expansion unavailable".into());
+    }
+    if let Some(paths) = retired {
+        snapshot.add_retired(paths)?;
+    }
+    Ok(snapshot)
+}
+
+impl Snapshot {
+    // Release members only contribute paths. Git inventory and link checks
+    // describe the projected revision before these placeholders are added.
+    fn add_retired(&mut self, paths: &[String]) -> Result<()> {
+        for path in paths {
+            if self.files.contains_key(path) {
+                return Err(format!("duplicate repository entry: {path}"));
+            }
+            self.files.insert(
+                path.clone(),
+                Entry {
+                    body: None,
+                    identity: None,
+                    mode: "100644",
+                    indexed: false,
+                },
+            );
+        }
+        self.files
+            .sort_by(|a, _, b, _| a.encode_utf16().cmp(b.encode_utf16()));
+        Ok(())
+    }
+
+    pub(super) fn append(
+        &mut self,
+        rows: Vec<git::Row>,
+        plan: git_projection::ProjectionPlan,
+        blobs: &[Option<Arc<[u8]>>],
+    ) -> Result<()> {
+        for (row, delivery) in rows.into_iter().zip(plan.rows) {
+            let body = delivery
+                .body
+                .map(|i| blobs[i].clone().ok_or("missing projected object"))
+                .transpose()?;
+            let mode = if delivery.target.is_some() {
+                "120000"
+            } else if row.mode == "100755" {
+                "100755"
+            } else {
+                "100644"
+            };
+            let algorithm = if delivery.sha1 {
+                "git-sha1:"
+            } else {
+                "git-sha256:"
+            };
+            let entry = Entry {
+                body,
+                identity: Some(format!("{algorithm}{}", row.oid)),
+                mode,
+                indexed: true,
+            };
+            self.inventory.insert(row.path.clone());
+            if self.files.insert(row.path.clone(), entry).is_some() {
+                return Err(format!("duplicate repository entry: {}", row.path));
+            }
+        }
+
+        Ok(())
+    }
+}
+
+pub(super) fn projection(rows: &[git::Row], full: bool) -> Result<git_projection::ProjectionPlan> {
+    git_projection::project_rows(git_projection::Projection {
         rows: rows
             .iter()
             .map(|r| git_projection::Row {
                 path: r.path.clone(),
                 oid: r.oid.clone(),
-                requested: wants(&r.path),
+                requested: full || wants(&r.path),
                 link: r.mode == "120000",
             })
             .collect(),
         hashing: false,
     })
-    .map_err(|_| "invalid native Git projection")?;
-    let blobs = git::batch(root, &rows, &plan)?;
-    let mut snapshot = Snapshot::default();
-    for (row, delivery) in rows.into_iter().zip(plan.rows) {
-        let body = delivery
-            .body
-            .map(|i| blobs[i].clone().ok_or("missing projected object"))
-            .transpose()?;
-        let mode = if delivery.target.is_some() {
-            "120000"
-        } else if row.mode == "100755" {
-            "100755"
-        } else {
-            "100644"
-        };
-        let algorithm = if delivery.sha1 {
-            "git-sha1:"
-        } else {
-            "git-sha256:"
-        };
-        let entry = Entry {
-            body,
-            identity: Some(format!("{algorithm}{}", row.oid)),
-            mode,
-            indexed: true,
-        };
-        snapshot.inventory.insert(row.path.clone());
-        if snapshot.files.insert(row.path.clone(), entry).is_some() {
-            return Err(format!("duplicate repository entry: {}", row.path));
-        }
-    }
-    snapshot.links(managed, None)?;
-    if snapshot.files.contains_key(git::PIN) {
-        return Err("native tools release expansion unavailable".into());
-    }
-    Ok(snapshot)
+    .map_err(|_| "invalid native Git projection".into())
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
     use std::os::unix::fs::symlink;
+
+    #[test]
+    fn ordinal_paths_use_simple_uppercase_and_keep_expansions_distinct() {
+        for (lower, upper) in [
+            ("ᾀᾁᾂᾃᾄᾅᾆᾇ", "ᾈᾉᾊᾋᾌᾍᾎᾏ"),
+            ("ᾐᾑᾒᾓᾔᾕᾖᾗ", "ᾘᾙᾚᾛᾜᾝᾞᾟ"),
+            ("ᾠᾡᾢᾣᾤᾥᾦᾧ", "ᾨᾩᾪᾫᾬᾭᾮᾯ"),
+            ("ᾳῃῳ", "ᾼῌῼ"),
+            ("𐐨ςµ", "𐐀ΣΜ"),
+        ] {
+            assert_eq!(fold_path(lower), upper);
+            assert_eq!(fold_path(upper), upper);
+        }
+        for (left, right) in [("ı", "I"), ("ſ", "S"), ("ß", "ẞ"), ("ß", "SS"), ("ᾳ", "ΑΙ")]
+        {
+            assert_ne!(fold_path(left), fold_path(right));
+        }
+    }
+
+    #[test]
+    fn retired_members_sort_with_entries_without_entering_git_inventory() {
+        let mut snapshot = Snapshot::default();
+        let pin = git::PIN.to_owned();
+        snapshot.inventory.insert(pin.clone());
+        snapshot.files.insert(
+            pin.clone(),
+            Entry {
+                body: Some(Arc::from(b"pin".as_slice())),
+                identity: Some("git-sha1:original".to_owned()),
+                mode: "100644",
+                indexed: true,
+            },
+        );
+        let members = ["tools/\u{e000}".to_owned(), "tools/\u{10000}".to_owned()];
+        snapshot.add_retired(&members).unwrap();
+        assert_eq!(snapshot.inventory.iter().collect::<Vec<_>>(), [&pin]);
+        assert_eq!(
+            snapshot.files.keys().collect::<Vec<_>>(),
+            [&pin, &members[1], &members[0]]
+        );
+        assert_eq!(snapshot.files[&pin].bytes(), b"pin");
+        for path in &members {
+            let entry = &snapshot.files[path];
+            assert!(entry.body.is_none() && entry.identity.is_none() && !entry.indexed);
+        }
+    }
 
     #[test]
     fn directory_links_recheck_only_omitted_members_in_link_order() {

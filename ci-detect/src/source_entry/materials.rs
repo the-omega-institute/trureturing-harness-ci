@@ -370,6 +370,63 @@ fn raw_document(text: &str, shape: Shape) -> Result<&RawValue> {
         .map_err(|e| truncated_error(text, shape, &e).unwrap_or_else(|| e.to_string()))
 }
 
+// JsonDocument tokenizes byte strings before GetString transcodes a selected
+// property. Keep offsets into the original bytes, including skipped strings.
+pub(super) fn document_property<'a>(bytes: &'a [u8], name: &str) -> Result<&'a [u8]> {
+    let mut sanitized = Vec::new();
+    let text = match std::str::from_utf8(bytes) {
+        Ok(text) => text,
+        Err(_) => {
+            for chunk in bytes.utf8_chunks() {
+                sanitized.extend_from_slice(chunk.valid().as_bytes());
+                sanitized.resize(sanitized.len() + chunk.invalid().len(), b'?');
+            }
+            std::str::from_utf8(&sanitized).map_err(|e| e.to_string())?
+        }
+    };
+    let mut reader = Prefix {
+        text,
+        rest: text,
+        original: Some(bytes),
+    };
+    reader.value(Shape::Skip, "", 0)?;
+    reader.whitespace();
+    if !reader.rest.is_empty() {
+        return Err(
+            reader.unexpected("is invalid after a single JSON value. Expected end of data.")
+        );
+    }
+    let raw = raw_document(text, Shape::Skip)?;
+    if !raw.get().starts_with('{') {
+        return Err(element_type("Object", raw.get().as_bytes()));
+    }
+    let members: Members = serde_json::from_str(raw.get()).map_err(|e| e.to_string())?;
+    let (_, raw) = members
+        .0
+        .into_iter()
+        .rev()
+        .find(|(key, _)| key == name)
+        .ok_or("The given key was not present in the dictionary.")?;
+    let token = raw.get();
+    let start = token.as_ptr().addr() - text.as_ptr().addr();
+    Ok(&bytes[start..start + token.len()])
+}
+
+pub(super) fn element_type(expected: &str, token: &[u8]) -> String {
+    let actual = match token[0] {
+        b'[' => "Array",
+        b'{' => "Object",
+        b'"' => "String",
+        b't' => "True",
+        b'f' => "False",
+        b'n' => "Null",
+        _ => "Number",
+    };
+    format!(
+        "The requested operation requires an element of type '{expected}', but the target element has type '{actual}'."
+    )
+}
+
 fn truncated_error(text: &str, shape: Shape, error: &serde_json::Error) -> Option<String> {
     // RawValue reports a truncated exponent as syntax, and Members can reject
     // a non-object before JsonDocument would have finished reading it.
@@ -381,18 +438,36 @@ fn truncated_error(text: &str, shape: Shape, error: &serde_json::Error) -> Optio
     } else {
         "$"
     };
-    Prefix { text, rest: text }.value(shape, path, 0).err()
+    Prefix {
+        text,
+        rest: text,
+        original: None,
+    }
+    .value(shape, path, 0)
+    .err()
 }
 
 struct Prefix<'a> {
     text: &'a str,
     rest: &'a str,
+    original: Option<&'a [u8]>,
 }
 
 impl Prefix<'_> {
     fn at(&self, path: &str, message: &str) -> String {
         let prefix = &self.text[..self.text.len() - self.rest.len()];
         format!("{message} {}", location(prefix, path))
+    }
+
+    fn unexpected(&self, reason: &str) -> String {
+        let offset = self.text.len() - self.rest.len();
+        let byte = self.original.unwrap_or(self.text.as_bytes())[offset];
+        let display = if byte.is_ascii_graphic() {
+            (byte as char).to_string()
+        } else {
+            format!("0x{byte:02X}")
+        };
+        self.at("", &format!("'{display}' {reason}"))
     }
 
     fn whitespace(&mut self) {
@@ -409,6 +484,14 @@ impl Prefix<'_> {
             };
             return Err(self.at(path, message));
         };
+        if self.original.is_some()
+            && !matches!(
+                first,
+                b'{' | b'[' | b'"' | b't' | b'f' | b'n' | b'-' | b'0'..=b'9'
+            )
+        {
+            return Err(self.unexpected("is an invalid start of a value."));
+        }
         let container = matches!(first, b'{' | b'[');
         if container && depth == 64 {
             let kind = if *first == b'{' { "object" } else { "array" };
@@ -507,15 +590,30 @@ impl Prefix<'_> {
                 if after.is_empty() || self.rest.is_empty() {
                     return Err(self.at(&child, "Expected start of a property name or value, but instead reached end of data."));
                 }
+                if self.original.is_some() && self.rest.starts_with(if object { '}' } else { ']' })
+                {
+                    let kind = if object { "object" } else { "array" };
+                    return Err(self.at("", &format!("The JSON {kind} contains a trailing comma at the end which is not supported in this mode. Change the reader options.")));
+                }
             }
             let mut next = Shape::Skip;
             if object && !self.rest.is_empty() {
+                if self.original.is_some() && !self.rest.starts_with('"') {
+                    return Err(
+                        self.unexpected("is an invalid start of a property name. Expected a '\"'.")
+                    );
+                }
                 let mut keys = serde_json::Deserializer::from_str(self.rest).into_iter::<String>();
                 let Some(Ok(key)) = keys.next() else {
                     return Err(self.unfinished(path));
                 };
                 self.rest = &self.rest[keys.byte_offset()..];
                 self.whitespace();
+                if self.original.is_some() && !self.rest.is_empty() && !self.rest.starts_with(':') {
+                    return Err(
+                        self.unexpected("is invalid after a property name. Expected a ':'.")
+                    );
+                }
                 self.rest = self.rest.strip_prefix(':').ok_or_else(|| {
                     self.at(path, "Expected a value, but instead reached end of data.")
                 })?;

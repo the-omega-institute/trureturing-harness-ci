@@ -5,6 +5,7 @@ mod manifest;
 mod materials;
 mod process;
 mod render;
+mod retired;
 mod rules;
 mod snapshot;
 
@@ -13,6 +14,19 @@ use snapshot::Snapshot;
 use std::{ffi::OsString, path::Path, time::Instant};
 
 type Result<T> = std::result::Result<T, String>;
+
+fn read_error(path: &Path, error: std::io::Error) -> String {
+    use std::io::ErrorKind::*;
+    let name = path.display();
+    match error.kind() {
+        NotFound if path.parent().is_some_and(Path::is_dir) => {
+            format!("Could not find file '{name}'.")
+        }
+        NotFound | NotADirectory => format!("Could not find a part of the path '{name}'."),
+        PermissionDenied | IsADirectory => format!("Access to the path '{name}' is denied."),
+        _ => format!("{name}: {error}"),
+    }
+}
 
 #[derive(Default)]
 pub struct Output {
@@ -27,6 +41,7 @@ struct Command<'a> {
     base: &'a str,
     revision: String,
     changes: Changes,
+    retired: Option<Vec<String>>,
     current: Snapshot,
     baseline: Option<Snapshot>,
     policy: Option<manifest::Policy>,
@@ -67,8 +82,21 @@ impl Command<'_> {
                     |_| false,
                 )?
             }
-            2 => (self.revision, self.changes) = git::prepare(self.root, self.managed, self.base)?,
-            3 => self.baseline = Some(snapshot::baseline(self.root, self.managed, &self.revision)?),
+            2 => {
+                let prepared =
+                    git::prepare_source(self.root, self.managed, self.base, &self.current)?;
+                self.revision = prepared.revision;
+                self.changes = prepared.changes;
+                self.retired = prepared.retired;
+            }
+            3 => {
+                self.baseline = Some(snapshot::baseline(
+                    self.root,
+                    self.managed,
+                    &self.revision,
+                    self.retired.as_deref(),
+                )?)
+            }
             4 => manifest::plane(
                 &self.current,
                 self.baseline.as_ref().ok_or("missing protected snapshot")?,
@@ -133,6 +161,7 @@ pub fn check_source(root: &Path, managed: &Path, options: &[OsString]) -> Output
         base: options.get(2).and_then(|s| s.to_str()).unwrap_or_default(),
         revision: String::new(),
         changes: Changes::new(),
+        retired: None,
         current: Snapshot::default(),
         baseline: None,
         policy: None,

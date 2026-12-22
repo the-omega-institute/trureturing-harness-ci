@@ -6,12 +6,29 @@ use std::collections::HashSet;
 // The original Git order is observable in the pre-substitution Inspector manifest.
 pub(crate) type Changes = indexmap::IndexMap<String, u8>;
 
-fn tool(path: &str) -> bool {
+pub(crate) fn tool(path: &str) -> bool {
     path.starts_with("tools/")
 }
 
-fn valid(path: &str) -> bool {
+pub(crate) fn valid(path: &str) -> bool {
     policy::repository_path(&path.encode_utf16().collect::<Vec<_>>())
+}
+
+pub(crate) fn inventory(paths: &[String]) -> bool {
+    let mut unique = HashSet::new();
+    !paths.is_empty()
+        && paths
+            .iter()
+            .all(|path| tool(path) && valid(path) && unique.insert(path))
+}
+
+pub(crate) fn replace(changes: &mut Changes, replacement: impl IntoIterator<Item = (String, u8)>) {
+    changes.retain(|path, _| !tool(path));
+    changes.extend(replacement);
+}
+
+pub(crate) fn retire(changes: &mut Changes, paths: impl IntoIterator<Item = String>) {
+    replace(changes, paths.into_iter().map(|path| (path, 2)));
 }
 
 pub(crate) fn status(data: &[u8]) -> Result<Changes, i32> {
@@ -161,23 +178,14 @@ pub(super) fn run(operation: i32, data: &[u8]) -> Result<Vec<u8>, i32> {
             release,
             retired,
         } => {
-            changes.retain(|path, _| !tool(path));
             match (release, retired) {
-                (Some(released), None) => changes.extend(released),
-                (None, Some(paths)) => changes.extend(paths.into_iter().map(|path| (path, 2))),
+                (Some(released), None) => replace(&mut changes, released),
+                (None, Some(paths)) => retire(&mut changes, paths),
                 _ => return Err(-1),
             }
             encode(changes)
         }
-        Inventory { paths } => {
-            let mut unique = HashSet::new();
-            encode(
-                !paths.is_empty()
-                    && paths
-                        .iter()
-                        .all(|path| tool(path) && valid(path) && unique.insert(path)),
-            )
-        }
+        Inventory { paths } => encode(inventory(&paths)),
         Retirement {
             available,
             absent,
