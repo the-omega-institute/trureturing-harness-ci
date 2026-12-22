@@ -527,6 +527,42 @@ pub fn path_manifest(text: &[u16]) -> (status: u32)
     0
 }
 
+// The adapter maps every ordinal name to its first index. For root checks,
+// requested names occupy the prefix and the rest come from one bundle.
+pub fn scoped_artifacts_unique(first: &[usize]) -> (unique: bool)
+    ensures unique == (forall|j: int| 0 <= j < first.len() ==> #[trigger] first@[j] == j),
+{
+    let mut i = 0;
+    while i < first.len()
+        invariant
+            i <= first.len(),
+            forall|j: int| 0 <= j < i ==> #[trigger] first@[j] == j,
+        decreases first.len() - i,
+    {
+        if first[i] != i { return false; }
+        i += 1;
+    }
+    true
+}
+
+pub fn scoped_roots_allowed(first: &[usize], requested: usize) -> (allowed: bool)
+    ensures allowed == (requested < first.len() &&
+        forall|j: int| requested <= j < first.len() ==> #[trigger] first@[j] < requested),
+{
+    if requested >= first.len() { return false; }
+    let mut i = requested;
+    while i < first.len()
+        invariant
+            requested <= i <= first.len(),
+            forall|j: int| requested <= j < i ==> #[trigger] first@[j] < requested,
+        decreases first.len() - i,
+    {
+        if first[i] >= requested { return false; }
+        i += 1;
+    }
+    true
+}
+
 // The adapter sorts and deduplicates the requested and observed root names.
 pub fn report_roots_equal(requested: &[Vec<u8>], seen: &[Vec<u8>]) -> (equal: bool)
     ensures equal == (requested.len() == seen.len() &&

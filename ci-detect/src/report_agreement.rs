@@ -1,6 +1,83 @@
 use crate::policy;
 use serde::Deserialize;
-use std::collections::BTreeSet;
+use std::collections::{BTreeMap, BTreeSet};
+
+/// A prefix of -1 checks the normalized artifact list. Otherwise the prefix
+/// contains the requested targets, followed by the roots from one bundle.
+///
+/// # Safety
+/// Pin both tables and all UTF-16 names for the call. Each span must be
+/// readable in a single allocation. No pointer escapes the call.
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn trureturing_scoped_inputs_v1(
+    names: *const *const u16,
+    lengths: *const i32,
+    count: i32,
+    prefix: i32,
+) -> i32 {
+    use crate::finding_order::valid_span;
+    if count < 0 || prefix < -1 || prefix > count {
+        return -1;
+    }
+    let count = count as usize;
+    if count > 0 && (!valid_span(names, count) || !valid_span(lengths, count)) {
+        return -1;
+    }
+    std::panic::catch_unwind(|| {
+        let mut indexes = BTreeMap::new();
+        let mut first = Vec::with_capacity(count);
+        for i in 0..count {
+            let len = unsafe { *lengths.add(i) };
+            let ptr = unsafe { *names.add(i) };
+            if len < 0 || (len != 0 && !valid_span(ptr, len as usize)) {
+                return -1;
+            }
+            let name = if len == 0 {
+                &[][..]
+            } else {
+                unsafe { std::slice::from_raw_parts(ptr, len as usize) }
+            };
+            first.push(*indexes.entry(name).or_insert(i));
+        }
+        i32::from(if prefix == -1 {
+            policy::scoped_artifacts_unique(&first)
+        } else {
+            policy::scoped_roots_allowed(&first, prefix as usize)
+        })
+    })
+    .unwrap_or(-1)
+}
+
+#[test]
+fn scoped_inputs_keep_ordinal_artifacts_and_per_bundle_membership() {
+    let check = |names: &[&[u16]], prefix| {
+        let pointers: Vec<_> = names.iter().map(|s| s.as_ptr()).collect();
+        let sizes: Vec<_> = names.iter().map(|s| s.len() as i32).collect();
+        unsafe {
+            trureturing_scoped_inputs_v1(
+                pointers.as_ptr(),
+                sizes.as_ptr(),
+                names.len() as i32,
+                prefix,
+            )
+        }
+    };
+    assert_eq!(check(&[], -1), 1);
+    assert_eq!(check(&[&[65], &[97], &[65]], -1), 0);
+    assert_eq!(check(&[&[65], &[97], &[0xd800], &[0xd801]], -1), 1);
+    assert_eq!(check(&[], 0), 0);
+    assert_eq!(check(&[&[65]], 1), 0);
+    assert_eq!(check(&[&[65], &[66], &[66], &[66]], 2), 1);
+    assert_eq!(check(&[&[65], &[65], &[97]], 1), 0);
+    assert_eq!(check(&[&[65], &[]], 1), 0);
+    assert_eq!(check(&[&[], &[]], 1), 1);
+    assert_eq!(check(&[&[65]], -2), -1);
+    assert_eq!(check(&[&[65]], 2), -1);
+    assert_eq!(
+        unsafe { trureturing_scoped_inputs_v1(std::ptr::null(), std::ptr::null(), 1, 0) },
+        -1
+    );
+}
 
 /// # Safety
 /// Pin both tables and all individual UTF-16 paths for this call. Each
