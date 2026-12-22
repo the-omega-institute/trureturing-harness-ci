@@ -50,14 +50,33 @@ fn structured(path: &str) -> bool {
                 && part.bytes().all(|b| b.is_ascii_alphanumeric() || b == b'_')
         });
     }
-    let closed = before_lf(path);
-    if let Some(hash) = closed.strip_prefix("Meta/Digestion/atoms/sha256/") {
-        return hash.len() == 64
-            && hash
-                .bytes()
-                .all(|b| b.is_ascii_digit() || matches!(b, b'a'..=b'f'));
+    opaque_atom(path)
+}
+
+fn opaque_atom(path: &str) -> bool {
+    before_lf(path)
+        .strip_prefix("Meta/Digestion/atoms/sha256/")
+        .is_some_and(|hash| policy::release_hex(hash.as_bytes(), true))
+}
+
+fn historical(path: &str) -> u32 {
+    semantic::historical(
+        path.starts_with("docs/develop/theory/"),
+        path == "Meta/BACKFILL.yaml" || path.starts_with("Meta/Digestion/backfill/"),
+        path.starts_with("Meta/Digestion/atoms/"),
+        opaque_atom(path),
+    )
+}
+
+/// # Safety
+/// The caller supplies a pinned UTF-16 string with len readable units.
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn trureturing_historical_path_v1(data: *const u16, len: i32) -> u32 {
+    if data.is_null() || !data.is_aligned() || len < 0 {
+        return u32::MAX;
     }
-    false
+    let units = unsafe { std::slice::from_raw_parts(data, len as usize) };
+    std::panic::catch_unwind(|| historical(&String::from_utf16_lossy(units))).unwrap_or(u32::MAX)
 }
 
 fn future(path: &str) -> Option<(bool, bool)> {
@@ -186,6 +205,35 @@ mod tests {
         ] {
             assert_eq!(call(0, path), 0, "{path}");
         }
+    }
+
+    #[test]
+    fn history_distinguishes_projection_from_opaque_contents() {
+        for (value, kind) in [
+            ("docs/develop/theory/m", 3),
+            ("docs/develop/theory", 0),
+            ("Meta/Digestion/atoms/raw", 1),
+            ("Meta/Digestion/backfill/a", 1),
+            ("Meta/BACKFILL.yaml", 1),
+            ("Meta/BACKFILL.yaml\n", 0),
+        ] {
+            let units: Vec<_> = value.encode_utf16().collect();
+            assert_eq!(
+                unsafe { trureturing_historical_path_v1(units.as_ptr(), units.len() as i32) },
+                kind
+            );
+        }
+        let hash = format!("Meta/Digestion/atoms/sha256/{}", "f".repeat(64));
+        for (suffix, kind) in [("", 2), ("\n", 2), ("\n\n", 1), ("\r\n", 1), ("0", 1)] {
+            let path = format!("{hash}{suffix}");
+            assert_eq!(historical(&path), kind);
+            assert_eq!(structured(&path), kind == 2);
+        }
+        assert_eq!(
+            unsafe { trureturing_historical_path_v1(std::ptr::null(), 0) },
+            u32::MAX
+        );
+        assert_eq!(unsafe { trureturing_historical_path_v1(&0, -1) }, u32::MAX);
     }
 
     #[test]

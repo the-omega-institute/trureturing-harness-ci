@@ -5,6 +5,20 @@ use vstd::prelude::*;
 
 verus! {
 
+// 0 ordinary, 1 auxiliary only, 2 opaque atom, 3 theory document.
+pub fn historical(theory: bool, backfill: bool, atoms: bool, digest: bool) -> (kind: u32)
+    ensures
+        kind <= 3,
+        (kind == 3) == theory,
+        (kind >= 2) == (theory || (atoms && digest)),
+        (kind != 0) == (theory || backfill || atoms),
+{
+    if theory { 3 }
+    else if atoms && digest { 2 }
+    else if backfill || atoms { 1 }
+    else { 0 }
+}
+
 // Theory numbers are lexical. D05 is a future coordinate even though D5 is not.
 pub fn future_number(number: &[u8]) -> (accepted: bool)
     ensures accepted == (number@.len() > 0
