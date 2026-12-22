@@ -40,6 +40,8 @@ pub mod ledger_scan;
 pub mod literature;
 #[path = "mirror_policy.rs"]
 pub mod mirror;
+#[path = "module_state_policy.rs"]
+pub mod module_state;
 #[path = "reg_policy.rs"]
 pub mod reg;
 #[path = "registration_policy.rs"]
@@ -60,6 +62,10 @@ pub mod status;
 pub mod target;
 #[path = "topology_policy.rs"]
 pub mod topology;
+#[path = "utility_classification_policy.rs"]
+pub(crate) mod utility_classification;
+#[path = "utility_selection_policy.rs"]
+pub(crate) mod utility_selection;
 
 verus! {
 
