@@ -43,6 +43,36 @@ unsafe extern "C" fn trureturing_status_scope_v1(path: *const u16, length: i32) 
     .unwrap_or(-1)
 }
 
+type Capture = extern "C" fn(i32) -> i32;
+
+/// # Safety
+/// The caller pins the complete UTF-16 text until return. Capture takes
+/// only an offset, executes synchronously and must not unwind.
+#[unsafe(no_mangle)]
+unsafe extern "C" fn trureturing_task_codes_v1(
+    data: *const u16,
+    length: i32,
+    capture: Option<Capture>,
+) -> i32 {
+    let Some(capture) = capture else { return -1 };
+    if length < 0 || !valid_span(data, length as usize) {
+        return -1;
+    }
+    std::panic::catch_unwind(|| {
+        // SAFETY: the caller lends the pinned text for this invocation.
+        let text = unsafe { slice::from_raw_parts(data, length as usize) };
+        let mut start = 0;
+        while let Some(code) = crate::policy::status::next_task(text, start) {
+            if capture(code as i32) != 0 {
+                return -1;
+            }
+            start = code + 8;
+        }
+        0
+    })
+    .unwrap_or(-1)
+}
+
 type Exchange = extern "C" fn(Step, i32, *mut *const u16) -> i32;
 
 /// # Safety
@@ -88,6 +118,45 @@ unsafe extern "C" fn trureturing_status_badges_v1(count: i32, exchange: Option<E
 mod tests {
     use super::*;
     use std::cell::RefCell;
+
+    #[test]
+    fn task_capture_is_ordinal_and_nonoverlapping() {
+        let text = units("TASKD5-T0012TASK TASK\t\u{3000}D5-T12345TASK D5-T9999");
+        let first = crate::policy::status::next_task(&text, 0).unwrap();
+        assert_eq!(text[first..first + 8], units("D5-T1234"));
+        let second = crate::policy::status::next_task(&text, first + 8).unwrap();
+        assert_eq!(text[second..], units("D5-T9999"));
+        assert_eq!(crate::policy::status::next_task(&text, second + 8), None);
+        for value in [
+            "TASK D5-T123",
+            "task D5-T1234",
+            "TASK D5-T１２３４",
+            "TASK\u{200b}D5-T1234",
+        ] {
+            assert_eq!(crate::policy::status::next_task(&units(value), 0), None);
+        }
+    }
+
+    #[test]
+    fn rejected_task_capture_stops_the_scan_and_the_next_call_recovers() {
+        use std::sync::atomic::{AtomicUsize, Ordering};
+        static CALLS: AtomicUsize = AtomicUsize::new(0);
+        extern "C" fn visit(_: i32) -> i32 {
+            if CALLS.fetch_add(1, Ordering::Relaxed) == 0 {
+                -1
+            } else {
+                0
+            }
+        }
+        let text = units("TASK D5-T0012TASK D5-T0042");
+        // SAFETY: text is alive and immovable during both calls.
+        let run =
+            || unsafe { trureturing_task_codes_v1(text.as_ptr(), text.len() as i32, Some(visit)) };
+        assert_eq!(run(), -1);
+        assert_eq!(CALLS.load(Ordering::Relaxed), 1);
+        assert_eq!(run(), 0);
+        assert_eq!(CALLS.load(Ordering::Relaxed), 3);
+    }
 
     #[test]
     fn clr_badges_are_unanchored_and_brackets_are_literal() {
