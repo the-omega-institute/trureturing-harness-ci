@@ -1,7 +1,7 @@
 //! Protected tree selection. Returned indices reference the original Git rows.
 use crate::{admission_plane::Pattern, policy};
-use serde::Deserialize;
-use std::collections::HashSet;
+use serde::{Deserialize, Serialize};
+use std::collections::{HashMap, HashSet};
 
 const PIN: &str = "Meta/tools-release.json";
 
@@ -34,7 +34,7 @@ struct Projection {
     hashing: bool,
 }
 
-fn project(input: Projection) -> [Vec<usize>; 2] {
+fn project(input: &Projection) -> [Vec<usize>; 2] {
     let mut kept = vec![];
     let mut ids = HashSet::new();
     for (i, row) in input.rows.iter().enumerate() {
@@ -65,6 +65,54 @@ fn project(input: Projection) -> [Vec<usize>; 2] {
         })
         .collect();
     [kept, objects]
+}
+
+#[derive(Serialize)]
+#[serde(rename_all = "PascalCase")]
+struct ProjectionPlan {
+    objects: Vec<usize>,
+    retain: Vec<usize>,
+    request: String,
+    rows: Vec<policy::snapshot::Delivery>,
+}
+
+fn project_rows(input: Projection) -> Result<ProjectionPlan, i32> {
+    use policy::snapshot::{PathFacts, batch, deliveries};
+
+    let [kept, objects] = project(&input);
+    // As in the reader, retention is by path, even for repeated tree records.
+    // Digest-only objects go into the batch but never into the retained set.
+    let paths: HashSet<_> = kept.iter().map(|&i| &input.rows[i].path).collect();
+    let mut first = HashMap::new();
+    let mut retained = HashSet::new();
+    let mut facts = Vec::new();
+    for (i, row) in input.rows.iter().enumerate() {
+        let keep = paths.contains(&row.path);
+        if keep {
+            retained.insert(&row.oid);
+        }
+        facts.push(PathFacts {
+            first: *first.entry(&row.oid).or_insert(i),
+            retained: keep,
+            units: row.oid.encode_utf16().count().try_into().map_err(|_| -1)?,
+            link: row.link,
+        });
+    }
+
+    let ids: Vec<_> = objects
+        .iter()
+        .map(|&i| {
+            let id = &input.rows[i].oid;
+            (i, id.as_bytes(), retained.contains(id))
+        })
+        .collect();
+    let (request, retain) = batch(&ids);
+    Ok(ProjectionPlan {
+        objects,
+        retain,
+        request: String::from_utf8(request).map_err(|_| -1)?,
+        rows: deliveries(&facts, input.hashing).ok_or(-1)?,
+    })
 }
 
 #[derive(Deserialize)]
@@ -161,10 +209,14 @@ fn missing(input: Objects) -> Vec<usize> {
 
 pub(crate) fn run(operation: i32, data: &[u8]) -> Result<Vec<u8>, i32> {
     match operation {
-        4 => serde_json::to_vec(&project(serde_json::from_slice(data).map_err(|_| -1)?)),
+        4 => serde_json::to_vec(&project(&serde_json::from_slice(data).map_err(|_| -1)?)),
         5 => serde_json::to_vec(&select(serde_json::from_slice(data).map_err(|_| -1)?)),
         6 => serde_json::to_vec(&expand(serde_json::from_slice(data).map_err(|_| -1)?)),
         7 => serde_json::to_vec(&missing(serde_json::from_slice(data).map_err(|_| -1)?)),
+        11 => {
+            let input = serde_json::from_slice(data).map_err(|_| -1)?;
+            serde_json::to_vec(&project_rows(input)?)
+        }
         _ => return Err(-1),
     }
     .map_err(|_| -1)
@@ -210,6 +262,75 @@ pub extern "C" fn trureturing_git_snapshot_v1(operation: u32, flags: u32, oid_un
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn batch_and_deliveries_follow_the_two_projection_lists() {
+        let id = "a".repeat(40);
+        let wide = "c".repeat(64);
+        for hashing in [false, true] {
+            let input = serde_json::json!({"hashing":hashing,"rows":[
+                {"path":"A","oid":id,"requested":false,"link":false},
+                {"path":"Meta/FILEMAP.0.toml","oid":"skip","requested":false,"link":false},
+                {"path":"Meta/FILEMAP.docs.toml","oid":wide,"requested":false,"link":false},
+                {"path":"Meta/tools-release.json","oid":wide,"requested":false,"link":false},
+                {"path":"link","oid":"target","requested":false,"link":true},
+                {"path":"selected","oid":id,"requested":true,"link":false}
+            ]});
+            let bytes = serde_json::to_vec(&input).unwrap();
+            let [kept, objects]: [Vec<usize>; 2] =
+                serde_json::from_slice(&run(4, &bytes).unwrap()).unwrap();
+            let plan: serde_json::Value =
+                serde_json::from_slice(&run(11, &bytes).unwrap()).unwrap();
+            assert_eq!(plan["Objects"], serde_json::json!(objects));
+            assert_eq!(plan["Retain"], serde_json::json!([0, 2, 4]));
+            let extra = if hashing { "skip\n" } else { "" };
+            assert_eq!(plan["Request"], format!("{id}\n{extra}{wide}\ntarget\n"));
+            let rows = plan["Rows"].as_array().unwrap();
+            assert_eq!(rows.len(), 6);
+            for (i, first) in [0, 1, 2, 2, 4, 0].into_iter().enumerate() {
+                assert_eq!(
+                    rows[i],
+                    serde_json::json!({
+                        "Body": kept.contains(&i).then_some(first),
+                        "Sha1": i == 0 || i == 5,
+                        "Digest": hashing.then_some(first),
+                        "Target": (i == 4).then_some(first),
+                    })
+                );
+            }
+        }
+    }
+
+    #[test]
+    fn excluded_rows_need_no_batch_and_ids_use_utf16_length() {
+        for rows in [
+            vec![],
+            vec![serde_json::json!(
+                {"path":"excluded","oid":"x","requested":false,"link":false}
+            )],
+        ] {
+            let input = serde_json::json!({"rows":rows,"hashing":false});
+            let plan = project_rows(serde_json::from_value(input).unwrap()).unwrap();
+            assert!(plan.objects.is_empty() && plan.retain.is_empty() && plan.request.is_empty());
+            assert_eq!(plan.rows.len(), rows.len());
+            assert!(
+                plan.rows
+                    .iter()
+                    .all(|r| r.body.is_none() && r.digest.is_none())
+            );
+        }
+
+        let id = "𐀀".repeat(20);
+        let data = serde_json::json!({"hashing":true,"rows":[
+            {"path":"x","oid":id,"requested":false,"link":false}
+        ]});
+        let plan = project_rows(serde_json::from_value(data).unwrap()).unwrap();
+        assert_eq!(plan.request, format!("{id}\n"));
+        assert!(plan.rows[0].sha1);
+        assert!(plan.retain.is_empty());
+        assert_eq!(plan.rows[0].digest, Some(0));
+        assert!(run(11, br#"{"rows":[{}],"hashing":false}"#).is_err());
+    }
 
     #[test]
     fn snapshot_classifies_in_probe_order_and_rejects_unknown_facts() {
