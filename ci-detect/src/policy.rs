@@ -43,22 +43,72 @@ pub fn delta_directory(touched: bool, present: &[bool], limit: usize) -> (level:
     match first_missing_input(present) { Some(_) => 2, None => 1 }
 }
 
+pub fn structural_exclusion(docs: bool, manifest: bool, backfill: bool, digestion: bool,
+    frozen: bool, blueprint: bool, markdown: bool) -> (excluded: bool)
+    ensures excluded == (docs || manifest || backfill || digestion || frozen || (blueprint && markdown)),
+{
+    docs || manifest || backfill || digestion || frozen || (blueprint && markdown)
+}
+
+// Structural exclusions apply to both budgets. Dossiers only waive occupancy.
+pub fn capacity_exclusions(structural: bool, dossier: bool, library: bool,
+    claude: bool, data: bool) -> (flags: u32)
+    ensures flags <= 3,
+        (flags == 1 || flags == 3) == (structural || dossier),
+        (flags >= 2) == (structural || library || claude || data),
+{
+    let lines = structural || library || claude || data;
+    if structural || dossier {
+        if lines { 3 } else { 1 }
+    } else if lines { 2 } else { 0 }
+}
+
+pub open spec fn lf_count(text: Seq<u16>, n: nat) -> nat
+    decreases n
+{
+    if n == 0 { 0 }
+    else { lf_count(text, (n - 1) as nat) + (if text[n - 1] == 10 { 1nat } else { 0nat }) }
+}
+
+pub fn artifact_lines(text: &[u16]) -> (count: usize)
+    requires text.len() < usize::MAX,
+    ensures count == lf_count(text@, text.len() as nat)
+        + (if text.len() > 0 && text@[text.len() - 1] == 10 { 0int } else { 1int }),
+        count <= text.len() + 1,
+{
+    let mut i = 0;
+    let mut lines = 0usize;
+    while i < text.len()
+        invariant lines <= i <= text.len(), text.len() < usize::MAX,
+            lines == lf_count(text@, i as nat),
+        decreases text.len() - i,
+    {
+        if text[i] == 10 { lines += 1; }
+        proof { reveal_with_fuel(lf_count, 2); }
+        i += 1;
+    }
+    if i > 0 && text[i - 1] == 10 { lines } else { lines + 1 }
+}
+
+pub fn count_member(excluded: bool, audit: bool, duplicate: bool) -> (include: bool)
+    ensures include == (!excluded && (audit || !duplicate)),
+{
+    !excluded && (audit || !duplicate)
+}
+
 // Accumulate two independent existential facts over the changed paths.
 // 1 means an implementation changed, 2 means capacity is affected.
 pub fn source_impact(previous: u32, registered: bool, project: bool, rules: bool,
-    csharp: bool, special: bool, docs: bool, manifest: bool, backfill: bool,
-    digestion: bool, frozen: bool, blueprint: bool, markdown: bool) -> (mask: u32)
+    csharp: bool, special: bool, excluded: bool) -> (mask: u32)
     requires previous <= 3,
     ensures
         mask <= 3,
         (mask == 1 || mask == 3) == (previous == 1 || previous == 3
             || registered || project || (rules && csharp) || special),
-        (mask >= 2) == (previous >= 2 || !(docs || manifest || backfill
-            || digestion || frozen || (blueprint && markdown))),
+        (mask >= 2) == (previous >= 2 || !excluded),
 {
     let implementation = previous == 1 || previous == 3 || registered || project
         || (rules && csharp) || special;
-    let excluded = docs || manifest || backfill || digestion || frozen || (blueprint && markdown);
     if previous >= 2 || !excluded {
         if implementation { 3 } else { 2 }
     } else if implementation { 1 } else { 0 }
