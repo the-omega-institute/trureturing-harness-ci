@@ -1,4 +1,5 @@
 use crate::policy::finding;
+use crate::policy::generality::import_path as target;
 use crate::policy::lean_closure::{self, ImportFinding, ImportZone};
 use std::{ptr, slice};
 
@@ -47,19 +48,6 @@ fn allowed(source: &[u16], target: &[u16]) -> bool {
         root && target.windows(frontier.len()).any(|part| part == frontier),
         zone(source),
         zone(target),
-    )
-}
-
-fn target(module: &[u16]) -> Option<Vec<u16>> {
-    if !module.starts_with(&b"D5.".map(u16::from)) {
-        return None;
-    }
-    Some(
-        module
-            .iter()
-            .map(|&c| if c == 46 { 47 } else { c })
-            .chain(".lean".encode_utf16())
-            .collect(),
     )
 }
 
