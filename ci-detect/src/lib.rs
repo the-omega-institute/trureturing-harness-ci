@@ -2,6 +2,7 @@ mod admission_plane;
 mod capacity_facts;
 mod coordinates;
 pub mod current_capacity;
+mod duplicate_advisory;
 mod engineering;
 mod finding_order;
 pub mod gate_authority;

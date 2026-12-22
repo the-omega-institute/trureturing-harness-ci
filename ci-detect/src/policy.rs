@@ -10,6 +10,8 @@ pub mod blueprint;
 pub mod bootstrap;
 #[path = "dispatch_policy.rs"]
 pub mod dispatch;
+#[path = "duplicate_policy.rs"]
+pub mod duplicate;
 #[path = "finding_policy.rs"]
 pub mod finding;
 #[path = "lean_closure_policy.rs"]
