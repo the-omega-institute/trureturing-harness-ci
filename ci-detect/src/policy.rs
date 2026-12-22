@@ -497,6 +497,36 @@ pub fn report_bytes_equal(first: &[u8], next: &[u8]) -> (equal: bool)
     true
 }
 
+// 0 valid, 1 missing terminator, 2 empty path. Check termination first.
+pub fn path_manifest(text: &[u16]) -> (status: u32)
+    ensures
+        status <= 2,
+        (status == 1) == (text.len() > 0 && text@[text.len() - 1] != 0),
+        (status == 2) == (text.len() > 0 && text@[text.len() - 1] == 0 &&
+            exists|j: int| 0 <= j < text.len() && #[trigger] text@[j] == 0
+                && (j == 0 || text@[j - 1] == 0)),
+{
+    if text.is_empty() { return 0; }
+    if text[text.len() - 1] != 0 { return 1; }
+    let mut i = 0;
+    while i < text.len()
+        invariant
+            text.len() > 0,
+            text@[text.len() - 1] == 0,
+            i <= text.len(),
+            forall|j: int| 0 <= j < i && #[trigger] text@[j] == 0
+                ==> j > 0 && text@[j - 1] != 0,
+        decreases text.len() - i,
+    {
+        if text[i] == 0 && (i == 0 || text[i - 1] == 0) {
+            assert(text@[i as int] == 0);
+            return 2;
+        }
+        i += 1;
+    }
+    0
+}
+
 // The adapter sorts and deduplicates the requested and observed root names.
 pub fn report_roots_equal(requested: &[Vec<u8>], seen: &[Vec<u8>]) -> (equal: bool)
     ensures equal == (requested.len() == seen.len() &&

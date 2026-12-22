@@ -2,6 +2,49 @@ use crate::policy;
 use serde::Deserialize;
 use std::collections::BTreeSet;
 
+/// # Safety
+/// The caller supplies len pinned UTF-16 units for the duration of this call.
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn trureturing_path_manifest_v1(data: *const u16, len: i32) -> u32 {
+    if len == 0 {
+        return policy::path_manifest(&[]);
+    }
+    if len < 0 || data.is_null() || !data.is_aligned() {
+        return u32::MAX;
+    }
+    policy::path_manifest(unsafe { std::slice::from_raw_parts(data, len as usize) })
+}
+
+#[test]
+fn manifest_checks_termination_before_empty_fields() {
+    for (value, expected) in [
+        ("", 0),
+        ("a\0a\0", 0),
+        ("\u{1f680}\0", 0),
+        ("\n\0", 0),
+        ("a", 1),
+        ("\0a", 1),
+        ("a\0\0b", 1),
+        ("\0", 2),
+        ("a\0\0", 2),
+    ] {
+        let units: Vec<_> = value.encode_utf16().collect();
+        assert_eq!(
+            unsafe { trureturing_path_manifest_v1(units.as_ptr(), units.len() as i32) },
+            expected
+        );
+    }
+    assert_eq!(
+        unsafe { trureturing_path_manifest_v1(std::ptr::null(), 1) },
+        u32::MAX
+    );
+    assert_eq!(
+        unsafe { trureturing_path_manifest_v1(std::ptr::null(), 0) },
+        0
+    );
+    assert_eq!(unsafe { trureturing_path_manifest_v1(&0, -1) }, u32::MAX);
+}
+
 #[derive(Deserialize)]
 #[serde(deny_unknown_fields)]
 pub struct Request {
