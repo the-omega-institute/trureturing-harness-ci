@@ -36,6 +36,8 @@ pub mod lean_closure;
 pub mod lean_consumers;
 #[path = "lean_plan_policy.rs"]
 pub mod lean_plan;
+#[path = "lean_report_policy.rs"]
+pub mod lean_report;
 #[path = "ledger_policy.rs"]
 pub mod ledger;
 #[path = "ledger_scan_policy.rs"]

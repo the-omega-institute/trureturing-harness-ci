@@ -1,6 +1,8 @@
 //! The report stage begins only once the caller has a successful Lean plan.
 //! A bundle stays live through loading and verification. Only read_loaded
 //! returns rows, once all reports have passed agreement.
+mod body;
+pub use body::ReportBody;
 mod capture;
 mod provenance;
 mod registration;

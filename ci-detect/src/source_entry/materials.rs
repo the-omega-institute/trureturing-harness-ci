@@ -403,6 +403,28 @@ pub(super) fn document_array(bytes: &[u8]) -> Result<Vec<&[u8]>> {
         .collect())
 }
 
+// EnumerateObject preserves duplicate properties and defers string
+// transcoding until each property is read.
+pub(super) fn document_members(bytes: &[u8]) -> Result<Vec<(&[u8], &[u8])>> {
+    let text = document_text(bytes);
+    let root = document_tokens(&text, bytes)?;
+    if !root.get().starts_with('{') {
+        return Err(element_type("Object", root.get().as_bytes()));
+    }
+    let fields: Members<'_, &RawValue> =
+        serde_json::from_str(root.get()).map_err(|e| e.to_string())?;
+    Ok(fields
+        .0
+        .into_iter()
+        .map(|(k, v)| {
+            (
+                original_token(bytes, &text, k),
+                original_token(bytes, &text, v),
+            )
+        })
+        .collect())
+}
+
 pub(super) fn document_property<'a>(bytes: &'a [u8], name: &str) -> Result<&'a [u8]> {
     let text = document_text(bytes);
     let raw = document_tokens(&text, bytes)?;
@@ -460,7 +482,7 @@ fn surrogate_error(token: &str) -> Option<String> {
         }
         if high != (0xdc00..=0xdfff).contains(&unit) {
             return Some(format!(
-                "Cannot read invalid UTF-16 JSON text as string. Invalid surrogate value: '0x{unit:04X}'."
+                "Cannot read invalid UTF-16 JSON text as string. Invalid surrogate value: '0x{unit:X}'."
             ));
         }
         high = (0xd800..=0xdbff).contains(&unit);
