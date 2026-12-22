@@ -79,117 +79,90 @@ fn position(text: &str, pos: usize) -> (usize, usize) {
     (before.matches('\n').count() + 1, column + 1)
 }
 
-// Recover spans for diagnostics only. A duplicate cannot be represented in
-// Document, so rename the second key in a scratch copy. Nothing from that
-// copy is returned to policy evaluation.
-fn duplicate(at: &str, text: &str, span: std::ops::Range<usize>) -> Option<String> {
-    let key = text.get(span.clone())?.parse::<toml_edit::Key>().ok()?;
-    let marker = format!("__duplicate_at_{}", span.start);
-    let mut scratch = text.to_owned();
-    scratch.replace_range(span.clone(), &marker);
-    let doc = Document::parse(scratch.as_str()).ok()?;
-    let mut table: &dyn TableLike = doc.as_table();
-    let mut path = String::new();
-    let mut inline = false;
-    // Table spans can describe just the header. Find the renamed key
-    // itself for those rows, and use value spans for inline arrays.
-    let has_key = |t: &dyn TableLike| {
-        t.key(&marker).and_then(|k| k.span()).map(|s| s.start) == Some(span.start)
-    };
-    while !has_key(table) {
-        let (name, item) = table.iter().find(|(_, item)| {
-            item.span().is_some_and(|r| r.contains(&span.start))
-                || item.as_table_like().is_some_and(has_key)
-                || item
-                    .as_array_of_tables()
-                    .is_some_and(|rows| rows.iter().any(|t| has_key(t)))
-        })?;
-        path.push_str(name);
-        path.push('.');
-        if let Some(tables) = item.as_array_of_tables() {
-            let (index, row) = tables.iter().enumerate().find(|(_, t)| has_key(*t))?;
-            if index != 0 {
-                path.push_str(&format!("[{index}]."));
-            }
-            table = row;
-        } else if let Some(values) = item.as_array() {
-            // The original renderer accumulates indices while visiting
-            // successive inline rows in an array.
-            let (index, value) = values
-                .iter()
-                .enumerate()
-                .find(|(_, v)| v.span().is_some_and(|r| r.contains(&span.start)))?;
-            for i in 0..=index {
-                path.push_str(&format!("[{i}]."));
-            }
-            table = value.as_inline_table()?;
-            inline = true;
-        } else {
-            inline = item.is_inline_table();
-            table = item.as_table_like()?;
-        }
-    }
-    let key = key.get();
-    let prior = table.key(key)?.span()?.start;
-    let end = table.get(key)?.span()?.end;
-    let (row, col) = position(text, span.start);
-    let (first_row, first_col) = position(text, prior);
-    let previous = if inline {
-        let suffix = text.get(end..span.start)?;
-        let spaces = suffix.len() - suffix.trim_start_matches([' ', '\t']).len();
-        &text[prior..end + spaces]
-    } else {
-        let start = text[..prior].rfind('\n').map_or(0, |p| p + 1);
-        let tail = text.get(end..span.start)?;
-        let mut size = 0;
-        for (i, line) in tail.split_inclusive('\n').enumerate() {
-            let trimmed = line.trim_start();
-            if i > 0 && !trimmed.is_empty() && !trimmed.starts_with('#') {
-                size += line.len() - trimmed.len();
-                break;
-            }
-            size += line.len();
-        }
-        text[start..end + size].trim_end_matches('\n')
-    };
-    let previous = previous.replace('\n', "␤");
-    Some(format!(
-        "{at}({row},{col}) : error : The key `{path}{key}` is already defined at ({first_row},{first_col}) with `{previous}` and cannot be redefined\n"
-    ))
-}
+mod duplicates;
 
-// Distinguish a missing value from a missing delimiter using the same
-// grammar, including comments, trailing commas and nested arrays.
-fn array_eof(at: &str, text: &str) -> Option<String> {
-    let mut closed = format!("{text}\n");
+// Use the same grammar for recovery. Only report a delimiter when
+// closing it advances the parser. Syntactic faults precede key validation.
+fn delimiters(at: &str, text: &str, error: &toml_edit::TomlError) -> Option<String> {
+    let mut scratch = format!("{text}\n");
+    let mut message = error.message().to_owned();
+    let mut span = error.span()?;
+    let mut out = String::new();
+    let mut commas = 0;
+    let mut closers = String::new();
     let mut previous = None;
     loop {
-        closed.push(']');
-        match Document::parse(closed.as_str()) {
-            Ok(_) => break,
-            Err(e) if e.message().contains("unclosed array") => {
-                let pos = e.span()?.start;
-                if pos < text.len() || previous.is_some_and(|p| pos <= p) {
+        let start = span.start;
+        if message.contains("unclosed array") || message.contains("unclosed inline table") {
+            let close = if message.contains("array") { ']' } else { '}' };
+            closers.push(close);
+            scratch.push(close);
+        } else if message.contains("missing comma between array elements")
+            || message.contains("string values must be quoted")
+        {
+            let mut pos = start;
+            // Space-separated numbers on one line can be returned as a
+            // single bare token. Check the split using actual TOML values.
+            if message.contains("string values must be quoted") {
+                let raw = scratch.get(span.clone())?;
+                if !scratch[..start].trim_end().ends_with(['[', ',']) {
                     return None;
                 }
-                previous = Some(pos);
+                let token = raw.split_whitespace().next()?;
+                pos += token.len();
+                pos += scratch[pos..].len() - scratch[pos..].trim_start().len();
+                if pos >= span.end || Document::parse(format!("a=[{token}]").as_str()).is_err() {
+                    return None;
+                }
             }
-            Err(_) => return None,
+            let offset = pos.checked_sub(commas)?;
+            if offset >= text.len() || !text.is_char_boundary(offset) {
+                return None;
+            }
+            let (row, col) = position(text, offset);
+            out.push_str(&format!("{at}({row},{col}) : error : Missing a `,` (token: comma) to separate items in an array\n"));
+            scratch.insert(pos, ',');
+            commas += 1;
+        } else {
+            return None;
+        }
+        match Document::parse(scratch.as_str()) {
+            Ok(_) => break,
+            Err(e) if e.message().contains("duplicate key") => break,
+            Err(e) => {
+                span = e.span()?;
+                // Completing the array can expose a previously hidden
+                // malformed scalar. Stop if the same repair cannot advance.
+                let step = (span.start, e.message().to_owned());
+                if previous.as_ref() == Some(&step) {
+                    return None;
+                }
+                previous = Some(step);
+                message = e.message().to_owned();
+            }
         }
     }
-    let depth = closed.len() - text.len() - 1;
-    closed.insert(text.len() + 1, '0');
-    let (row, col) = position(text, text.len());
-    let mut out = String::new();
-    let mut location = (row, col);
-    if Document::parse(closed.as_str()).is_ok() {
-        out.push_str(&format!(
-            "{at}({row},{col}) : error : Unexpected token `<eof>` for a value\n"
-        ));
-        location = (1, 1);
+    let (mut row, mut col) = position(text, text.len());
+    if closers.starts_with(']') {
+        scratch.insert(scratch.len() - closers.len(), '0');
+        if Document::parse(scratch.as_str())
+            .err()
+            .is_none_or(|e| e.message().contains("duplicate key"))
+        {
+            out.push_str(&format!(
+                "{at}({row},{col}) : error : Unexpected token `<eof>` for a value\n"
+            ));
+            (row, col) = (1, 1);
+        }
     }
-    let (row, col) = location;
-    out.push_str(&format!("{at}({row},{col}) : error : Unexpected token `<eof>` (token: `Eof`). Expecting a closing `]` for an array\n").repeat(depth));
+    for ch in closers.chars() {
+        let detail = if ch == ']' {
+            "Unexpected token `<eof>` (token: `Eof`). Expecting a closing `]` for an array"
+        } else {
+            "Unexpected token `Eof` while parsing inline table. Expecting a bare key or string instead of `<eof>`"
+        };
+        out.push_str(&format!("{at}({row},{col}) : error : {detail}\n"));
+    }
     Some(out)
 }
 
@@ -207,13 +180,11 @@ fn syntax(at: &str, text: &str, error: toml_edit::TomlError) -> String {
             (n, s.trim_end_matches('\n'))
         });
     if error.message().contains("duplicate key")
-        && let Some(s) = error.span().and_then(|s| duplicate(at, text, s))
+        && let Some(s) = error.span().and_then(|s| duplicates::render(at, text, s))
     {
         return s;
     }
-    if error.message().contains("unclosed array")
-        && let Some(s) = array_eof(at, text)
-    {
+    if let Some(s) = delimiters(at, text, &error) {
         return s;
     }
     if let Some(header) = line.trim_start().strip_prefix('[')
@@ -357,6 +328,40 @@ evidence.artifact_kinds.txt={profile="opaque-text",selectors=["x"],path_selector
 "#;
     const YAML: &str = "domains: {A: {stratum: S2, definition: text}}";
     const A: &str = "Meta/FILEMAP.a.toml";
+
+    #[test]
+    fn key_diagnostics_survive_multiple_faults_and_nested_tables() {
+        for (text, path, count, location) in [
+            ("a=1\na=2\na=3\n__duplicate_at_4=9\n", "a", 2, "1,1"),
+            ("foo.a=42\nfoo.a=43\n", "foo.a", 1, "1,1"),
+            ("[foo.bar]\nx=1\nx=2\n", "foo.bar.x", 1, "2,1"),
+            ("a=[[{x=1,x=2}]]\n", "a.[0].[0].x", 1, "1,6"),
+        ] {
+            let err = toml_edit::Document::parse(text).unwrap_err();
+            let message = super::syntax(MAP, text, err);
+            assert_eq!(message.matches(&format!("The key `{path}`")).count(), count);
+            assert!(message.contains(&format!("is already defined at ({location})")));
+        }
+    }
+
+    #[test]
+    fn nested_delimiters_report_syntax_before_duplicate_keys() {
+        let text = "a=1\na=2\nfiles = [{pattern='a', exclude=['b',\n";
+        let err = toml_edit::Document::parse(text).unwrap_err();
+        let message = super::syntax(MAP, text, err);
+        let lines: Vec<_> = message.lines().collect();
+        assert_eq!(lines.len(), 4);
+        assert!(lines[0].ends_with("Unexpected token `<eof>` for a value"));
+        assert!(lines[1].ends_with("for an array"));
+        assert!(lines[2].contains("while parsing inline table"));
+        assert_eq!(lines[1], lines[3]);
+
+        let text = "files = [\n  1 2\n";
+        let err = toml_edit::Document::parse(text).unwrap_err();
+        let message = super::syntax(MAP, text, err);
+        assert!(message.starts_with(&format!("{MAP}(2,5) : error : Missing a `,`")));
+        assert!(message.ends_with("for an array\n"));
+    }
 
     #[test]
     fn truncated_arrays_report_both_the_missing_value_and_the_unclosed_delimiters() {

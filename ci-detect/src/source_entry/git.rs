@@ -31,8 +31,8 @@ fn run<T: Send>(
     args: &[&str],
     input: &[u8],
     read: impl FnOnce(BufReader<process::Reader>) -> Result<T> + Send,
-) -> Result<Output<T>> {
-    process::run(root, "git", args, input, GIT_SECONDS, GIT_LIMIT, read)
+) -> std::result::Result<Output<T>, process::Failure> {
+    process::run_detailed(root, "git", args, input, GIT_SECONDS, GIT_LIMIT, read)
 }
 fn gateway_error(args: &[&str], detail: String) -> String {
     // GitStreaming lets DecoderFallbackException escape without wrapping it.
@@ -57,7 +57,20 @@ fn gateway<T: Send>(
     probe: bool,
     read: impl FnOnce(BufReader<process::Reader>) -> Result<T> + Send,
 ) -> Result<Output<T>> {
-    let output = run(root, args, input, read).map_err(|detail| gateway_error(args, detail))?;
+    let output = run(root, args, input, read).map_err(|failure| {
+        let Some(code) = failure.native_error else {
+            return gateway_error(args, failure.detail);
+        };
+        let kind = match code {
+            2 | 3 => "executable-not-found",
+            _ => "process",
+        };
+        format!(
+            "Git infrastructure failure: git {} [{kind}, native-error {code}, detail: {}]",
+            args.join(" "),
+            failure.detail
+        )
+    })?;
     if output.code == 0 || probe && policy::comparison_probe(output.code) == 1 {
         return Ok(output);
     }
@@ -324,8 +337,9 @@ pub(super) fn index(root: &Path, paths: Option<Vec<String>>) -> Result<(Vec<Row>
     for scope in &scopes {
         let mut args = vec!["ls-files", "--stage", "-z"];
         args.extend(scope.iter().map(String::as_str));
-        let rows =
-            run(root, &args, &[], |r| records(r, false))?.success("git ls-files --stage failed")?;
+        let rows = run(root, &args, &[], |r| records(r, false))
+            .map_err(|e| e.detail)?
+            .success("git ls-files --stage failed")?;
         if scopes.len() == 1 {
             tracked = rows;
             break;
@@ -349,7 +363,8 @@ pub(super) fn index(root: &Path, paths: Option<Vec<String>>) -> Result<(Vec<Row>
     for scope in &scopes {
         let mut args = OTHERS.to_vec();
         args.extend(scope.iter().map(String::as_str));
-        let data = run(root, &args, &[], |r| process::bounded(r, GIT_LIMIT))?
+        let data = run(root, &args, &[], |r| process::bounded(r, GIT_LIMIT))
+            .map_err(|e| e.detail)?
             .success("git command failed")?;
         paths.extend(
             git_inventory::untracked(&data)
@@ -459,6 +474,78 @@ pub(super) fn batch(
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn git_start_failures_keep_the_gateway_code_and_plain_index_detail() {
+        use std::{fs, os::unix::fs::PermissionsExt, process::Command};
+
+        // Give only the fixture process an isolated PATH. No real Git runs.
+        const FIXTURE: &str = "fixture-git-start";
+        if std::env::args().next_back().as_deref() != Some(FIXTURE) {
+            let dir = tempfile::tempdir().unwrap();
+            let root = dir.path().canonicalize().unwrap();
+            let paths = std::env::join_paths([root.clone(), root.join("second")]).unwrap();
+            let output = Command::new(std::env::current_exe().unwrap())
+                .args(["--exact", std::thread::current().name().unwrap(), FIXTURE])
+                .current_dir(&root)
+                .env("PATH", paths)
+                .output()
+                .unwrap();
+            assert!(
+                output.status.success(),
+                "{}",
+                String::from_utf8_lossy(&output.stdout)
+            );
+            assert!(dir.path().join("git").exists());
+            return;
+        }
+
+        let root = std::env::current_dir().unwrap();
+        let git = root.join("git");
+        let missing = format!(
+            "An error occurred trying to start process 'git' with working directory '{}'. No such file or directory",
+            root.display()
+        );
+        let verify = ["rev-parse", "HEAD"];
+        let expected = format!(
+            "Git infrastructure failure: git rev-parse HEAD [executable-not-found, native-error 2, detail: {missing}]"
+        );
+        assert_eq!(index(&root, None).err().unwrap(), missing);
+        assert_eq!(bytes(&root, &verify).unwrap_err(), expected);
+        assert_eq!(
+            read_tree(&root, "base").err().unwrap(),
+            format!(
+                "Git infrastructure failure: git ls-tree -r -l -z base [executable-not-found, native-error 2, detail: {missing}]"
+            )
+        );
+
+        fs::write(&git, "#!/bin/sh\nprintf recovered").unwrap();
+        assert_eq!(bytes(&root, &verify).unwrap_err(), expected);
+        fs::create_dir("second").unwrap();
+        fs::write("second/git", "#!/bin/sh\nprintf fallback").unwrap();
+        fs::set_permissions("second/git", fs::Permissions::from_mode(0o700)).unwrap();
+        assert_eq!(bytes(&root, &verify).unwrap(), b"fallback");
+
+        fs::write(&git, []).unwrap();
+        fs::set_permissions(&git, fs::Permissions::from_mode(0o700)).unwrap();
+        assert_eq!(
+            bytes(&root, &verify).unwrap_err(),
+            format!(
+                "Git infrastructure failure: git rev-parse HEAD [process, native-error 8, detail: An error occurred trying to start process '{}' with working directory '{}'. Exec format error]",
+                git.display(),
+                root.display()
+            )
+        );
+        fs::write(&git, "#!/bin/sh\nprintf recovered").unwrap();
+        assert_eq!(
+            bytes(&git, &verify).unwrap_err(),
+            format!(
+                "Git infrastructure failure: git rev-parse HEAD [process, native-error 20, detail: An error occurred trying to start process '{0}' with working directory '{0}'. Not a directory]",
+                git.display()
+            )
+        );
+        assert_eq!(bytes(&root, &verify).unwrap(), b"recovered");
+    }
 
     #[test]
     fn retained_duplicates_follow_complete_tree_parsing_and_tree_order() {

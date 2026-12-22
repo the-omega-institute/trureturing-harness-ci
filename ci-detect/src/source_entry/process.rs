@@ -116,7 +116,23 @@ pub(super) fn bounded(input: impl Read, limit: usize) -> Result<Vec<u8>> {
     }
     Ok(bytes)
 }
-fn start_error(program: &str, path: &Path, error: io::Error) -> String {
+// Only a launch failure has a native error. Reader failures and child exit
+// codes retain their own diagnostics.
+pub(super) struct Failure {
+    pub native_error: Option<i32>,
+    pub detail: String,
+}
+
+impl Failure {
+    fn other(detail: impl Into<String>) -> Self {
+        Self {
+            native_error: None,
+            detail: detail.into(),
+        }
+    }
+}
+
+fn start_error(program: &str, executable: &Path, path: &Path, error: io::Error) -> Failure {
     let root = path.display().to_string();
     let suffix = if Path::new(program).is_absolute() && !root.ends_with('/') {
         "/"
@@ -125,11 +141,72 @@ fn start_error(program: &str, path: &Path, error: io::Error) -> String {
     };
     let raw = error.to_string();
     let message = raw.split(" (os error ").next().unwrap_or(&raw);
-    format!(
-        "An error occurred trying to start process '{program}' with working directory '{root}{suffix}'. {message}"
-    )
+    Failure {
+        native_error: error.raw_os_error(),
+        detail: format!(
+            "An error occurred trying to start process '{}' with working directory '{root}{suffix}'. {message}",
+            executable.display()
+        ),
+    }
 }
-pub(super) fn run<T: Send>(
+
+// Process.Start selects one executable. execvp can instead try a later PATH
+// entry or pass an unrecognised image to a shell, losing the launch errno.
+fn git_command(path: &Path, args: &[&str]) -> std::result::Result<Command, Failure> {
+    use std::ffi::{CString, c_char};
+    use std::os::unix::{ffi::OsStrExt, process::CommandExt};
+    unsafe extern "C" {
+        fn execv(file: *const c_char, argv: *const *const c_char) -> i32;
+    }
+
+    let executable = std::env::var_os("PATH").and_then(|paths| {
+        std::env::split_paths(&paths)
+            .filter(|d| !d.as_os_str().is_empty())
+            .map(|d| d.join("git"))
+            .find(|p| p.is_file() && rustix::fs::access(p, rustix::fs::Access::EXEC_OK).is_ok())
+    });
+    let Some(executable) = executable else {
+        return Err(start_error(
+            "git",
+            Path::new("git"),
+            path,
+            rustix::io::Errno::NOENT.into(),
+        ));
+    };
+    let invalid = |_| {
+        let error = io::Error::new(
+            io::ErrorKind::InvalidInput,
+            "nul byte found in provided data",
+        );
+        start_error("git", &executable, path, error)
+    };
+    let file = CString::new(executable.as_os_str().as_bytes()).map_err(invalid)?;
+    let words = std::iter::once("git")
+        .chain(args.iter().copied())
+        .map(CString::new)
+        .collect::<std::result::Result<Vec<_>, _>>()
+        .map_err(invalid)?;
+    let argv: Vec<_> = words
+        .iter()
+        .map(|s| s.as_ptr().expose_provenance())
+        .chain([0])
+        .collect();
+    let mut command = Command::new(executable);
+    // SAFETY: the Unix argv slots are pointer-sized and null-terminated. The
+    // closure owns every C string backing those addresses. All allocation is
+    // before fork. After Command sets up the cwd and pipes, the child calls
+    // only async-signal-safe execv and captures errno on failure.
+    unsafe {
+        command.pre_exec(move || {
+            let _keep_alive = &words;
+            execv(file.as_ptr(), argv.as_ptr().cast());
+            Err(io::Error::last_os_error())
+        });
+    }
+    Ok(command)
+}
+
+fn run<T: Send>(
     path: &Path,
     program: &str,
     args: &[&str],
@@ -138,11 +215,29 @@ pub(super) fn run<T: Send>(
     limit: usize,
     read: impl FnOnce(BufReader<Reader>) -> Result<T> + Send,
 ) -> Result<Output<T>> {
-    let (cancel, drain) = UnixStream::pair().map_err(|e| e.to_string())?;
+    run_detailed(path, program, args, input, seconds, limit, read).map_err(|e| e.detail)
+}
+
+pub(super) fn run_detailed<T: Send>(
+    path: &Path,
+    program: &str,
+    args: &[&str],
+    input: &[u8],
+    seconds: u64,
+    limit: usize,
+    read: impl FnOnce(BufReader<Reader>) -> Result<T> + Send,
+) -> std::result::Result<Output<T>, Failure> {
+    let (cancel, drain) = UnixStream::pair().map_err(|e| Failure::other(e.to_string()))?;
     let cancel = Arc::new(cancel);
-    let mut child = Command::new(program)
+    let mut command = if program == "git" {
+        git_command(path, args)?
+    } else {
+        let mut command = Command::new(program);
+        command.args(args);
+        command
+    };
+    let mut child = command
         .current_dir(path)
-        .args(args)
         .stdin(if input.is_empty() {
             Stdio::inherit()
         } else {
@@ -151,7 +246,7 @@ pub(super) fn run<T: Send>(
         .stdout(Stdio::piped())
         .stderr(Stdio::piped())
         .spawn()
-        .map_err(|e| start_error(program, path, e))?;
+        .map_err(|e| start_error(program, Path::new(command.get_program()), path, e))?;
     let deadline = Instant::now() + Duration::from_secs(seconds);
     let streaming = program == "git"
         && matches!(
@@ -160,9 +255,15 @@ pub(super) fn run<T: Send>(
         );
     let observations = Observations::new(streaming, input.is_empty());
     let stdin = child.stdin.take();
-    let stdout = child.stdout.take().ok_or("process has no stdout")?;
-    let stderr = child.stderr.take().ok_or("process has no stderr")?;
-    thread::scope(|scope| {
+    let stdout = child
+        .stdout
+        .take()
+        .ok_or_else(|| Failure::other("process has no stdout"))?;
+    let stderr = child
+        .stderr
+        .take()
+        .ok_or_else(|| Failure::other("process has no stderr"))?;
+    thread::scope(|scope| -> Result<Output<T>> {
         let (tx, rx) = mpsc::channel();
         let signal = tx.clone();
         let out_pipe = Pipe {
@@ -279,6 +380,7 @@ pub(super) fn run<T: Send>(
             .ok_or("process terminated by signal")?;
         Ok(Output { code, data, error })
     })
+    .map_err(Failure::other)
 }
 pub(super) fn helper(
     root: &Path,

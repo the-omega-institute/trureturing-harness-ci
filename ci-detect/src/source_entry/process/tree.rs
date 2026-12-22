@@ -71,3 +71,31 @@ pub(super) fn terminate(child: &mut Child) {
     }
     let _ = child.kill();
 }
+
+#[cfg(test)]
+#[test]
+fn children_include_a_process_started_by_another_thread() {
+    use std::process::{Command, Stdio};
+    use std::{sync::mpsc, thread};
+
+    thread::scope(|scope| {
+        let (send, receive) = mpsc::channel();
+        let worker = scope.spawn(move || {
+            let mut child = Command::new("/bin/cat")
+                .stdin(Stdio::piped())
+                .stdout(Stdio::null())
+                .spawn()
+                .unwrap();
+            // Keep the spawning task alive in wait() while the observer holds
+            // stdin open. On Linux this PID belongs to that task's children list.
+            let stdin = child.stdin.take().unwrap();
+            send.send((Pid::from_child(&child), stdin)).unwrap();
+            child.wait().unwrap()
+        });
+        let (pid, stdin) = receive.recv().unwrap();
+        let found = children(rustix::process::getpid());
+        drop(stdin);
+        assert!(worker.join().unwrap().success());
+        assert!(found.contains(&pid), "missing worker child {pid:?}");
+    });
+}
