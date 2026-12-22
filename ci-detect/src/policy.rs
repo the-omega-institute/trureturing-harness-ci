@@ -22,6 +22,8 @@ pub mod generality;
 pub mod lean_closure;
 #[path = "ledger_policy.rs"]
 pub mod ledger;
+#[path = "literature_policy.rs"]
+pub mod literature;
 #[path = "mirror_policy.rs"]
 pub mod mirror;
 #[path = "reg_policy.rs"]
