@@ -19,7 +19,7 @@ mod observations;
 mod tree;
 use observations::Observations;
 
-pub(super) type Reader = Pipe<ChildStdout>;
+pub(super) type Reader<'a> = Pipe<&'a mut ChildStdout>;
 pub(super) fn strict(bytes: &[u8]) -> Result<&str> {
     std::str::from_utf8(bytes).map_err(|error| {
         let index = error.valid_up_to();
@@ -209,7 +209,7 @@ fn run<T: Send>(
     input: &[u8],
     seconds: u64,
     limit: usize,
-    read: impl FnOnce(BufReader<Reader>) -> Result<T> + Send,
+    read: impl FnOnce(BufReader<Reader<'_>>) -> Result<T> + Send,
 ) -> Result<Output<T>> {
     run_detailed(
         path,
@@ -237,7 +237,7 @@ pub(super) fn run_detailed<T: Send>(
     input: &[u8],
     seconds: u64,
     capture: Capture,
-    read: impl FnOnce(BufReader<Reader>) -> Result<T> + Send,
+    read: impl FnOnce(BufReader<Reader<'_>>) -> Result<T> + Send,
 ) -> std::result::Result<Output<T>, Failure> {
     let (cancel, drain) = UnixStream::pair().map_err(|e| Failure::other(e.to_string()))?;
     let cancel = Arc::new(cancel);
@@ -266,11 +266,14 @@ pub(super) fn run_detailed<T: Send>(
     };
     let observations = Observations::new(streaming, input.is_empty());
     let stdin = child.stdin.take();
-    let stdout = child
+    // The process owns both read ends until failure cleanup has finished.
+    // Dropping a reader task must not break the writer's pipe before the
+    // arbiter sees its error and settles the other stream.
+    let mut stdout = child
         .stdout
         .take()
         .ok_or_else(|| Failure::other("process has no stdout"))?;
-    let stderr = child
+    let mut stderr = child
         .stderr
         .take()
         .ok_or_else(|| Failure::other("process has no stderr"))?;
@@ -278,7 +281,7 @@ pub(super) fn run_detailed<T: Send>(
         let (tx, rx) = mpsc::channel();
         let signal = tx.clone();
         let out_pipe = Pipe {
-            stream: stdout,
+            stream: &mut stdout,
             cancel: cancel.clone(),
             observations: observations.clone(),
             channel: "stdout",
@@ -294,7 +297,7 @@ pub(super) fn run_detailed<T: Send>(
         });
         let signal = tx.clone();
         let err_pipe = Pipe {
-            stream: stderr,
+            stream: &mut stderr,
             cancel: cancel.clone(),
             observations: observations.clone(),
             channel: "stderr",
@@ -500,6 +503,54 @@ mod tests {
             strict(b"bad\xff").unwrap_err(),
             "Unable to translate bytes [FF] at index 3 from specified code page to Unicode."
         );
+    }
+
+    #[test]
+    fn overflow_does_not_close_stdout_before_error_notification() {
+        use std::fs::File;
+        use std::io::BufRead;
+        let current = thread::current();
+        let test = current.name().unwrap();
+        // Serialize the second write behind the failed read, without clocks.
+        if std::env::args().next_back().as_deref() == Some("fixture-overflow") {
+            let done = File::open("done").unwrap();
+            done.lock().unwrap();
+            let mut stdout = io::stdout().lock();
+            stdout.write_all(b"@ab").unwrap();
+            stdout.flush().unwrap();
+            let gate = File::open("gate").unwrap();
+            gate.lock().unwrap();
+            if stdout.write_all(b"c").and_then(|_| stdout.flush()).is_ok() {
+                File::create("wrote").unwrap();
+            }
+            std::process::exit(0);
+        }
+
+        let cwd = tempfile::tempdir().unwrap();
+        let gate = File::create(cwd.path().join("gate")).unwrap();
+        let done = File::create(cwd.path().join("done")).unwrap();
+        gate.lock().unwrap();
+        let exe = std::env::current_exe().unwrap();
+        let result = run(
+            cwd.path(),
+            exe.to_str().unwrap(),
+            &["--exact", test, "--nocapture", "fixture-overflow"],
+            &[],
+            10,
+            1024,
+            |mut reader| {
+                reader.skip_until(b'@').unwrap();
+                let error = bounded(reader, 1);
+                gate.unlock().unwrap();
+                done.lock().unwrap();
+                error
+            },
+        );
+        assert_eq!(
+            result.err().as_deref(),
+            Some("process output exceeded 1 bytes")
+        );
+        assert!(cwd.path().join("wrote").exists());
     }
 
     #[test]

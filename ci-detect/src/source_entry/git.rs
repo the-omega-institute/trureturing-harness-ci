@@ -31,7 +31,7 @@ fn run<T: Send>(
     root: &Path,
     args: &[&str],
     input: &[u8],
-    read: impl FnOnce(BufReader<process::Reader>) -> Result<T> + Send,
+    read: impl FnOnce(BufReader<process::Reader<'_>>) -> Result<T> + Send,
 ) -> std::result::Result<Output<T>, process::Failure> {
     let capture = match args {
         ["ls-tree" | "cat-file", ..] | ["ls-files", "--stage", ..] => {
@@ -62,7 +62,7 @@ fn gateway<T: Send>(
     args: &[&str],
     input: &[u8],
     probe: bool,
-    read: impl FnOnce(BufReader<process::Reader>) -> Result<T> + Send,
+    read: impl FnOnce(BufReader<process::Reader<'_>>) -> Result<T> + Send,
 ) -> Result<Output<T>> {
     gateway_result(args, probe, run(root, args, input, read))
 }
