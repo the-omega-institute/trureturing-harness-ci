@@ -10,3 +10,7 @@ fancy-regex = "=0.20.2"
 serde_json = { version = "=1.0.157", features = ["arbitrary_precision"] }
 unicode-general-category = "=1.1.0"
 verus_builtin_macros = "=0.0.0-2026-11-22-0344"
+
+[[example]]
+name = "selfaudit-commands"
+path = "tests/fixtures/commands.rs"
