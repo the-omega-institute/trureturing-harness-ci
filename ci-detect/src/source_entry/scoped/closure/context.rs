@@ -9,6 +9,7 @@ mod blueprint;
 mod content;
 mod hearts;
 mod hearts_delta;
+mod manifests;
 mod module_state;
 mod utility;
 pub use affected::DeltaRule;

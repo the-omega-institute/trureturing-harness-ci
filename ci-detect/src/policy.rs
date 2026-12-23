@@ -22,6 +22,8 @@ pub mod dispatch;
 pub mod duplicate;
 #[path = "finding_policy.rs"]
 pub mod finding;
+#[path = "formula_policy.rs"]
+pub(crate) mod formula;
 #[path = "frozen_policy.rs"]
 pub mod frozen;
 #[path = "generality_policy.rs"]
@@ -307,6 +309,43 @@ pub fn gid_tag(plane: u8, present: bool, kind: bool, frozen: bool) -> (valid: bo
     if plane == 69 { present && kind }
     else if plane == 80 { !present || frozen }
     else { !present }
+}
+
+// SL-015. A component pin only delegates a complete Reg snapshot.
+pub fn reg_verifier(component: bool, root: bool, manifest: bool, lakefile: bool) -> (run: bool)
+    ensures run == (component && root && manifest && lakefile),
+{
+    component && root && manifest && lakefile
+}
+
+// A single tracked member keeps both inputs under the host's ownership.
+pub fn inspector_untracked(manifest: bool, lakefile: bool) -> (absent: bool)
+    ensures absent == (!manifest && !lakefile),
+{
+    !manifest && !lakefile
+}
+
+pub fn inspector_release(pin: bool, profile: bool) -> (read: bool)
+    ensures read == (!pin && profile),
+{
+    !pin && profile
+}
+
+// The Reg verifier trusts exit zero. Inspector requires silent success
+// and only recognizes a prefixed rejection on exit one.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum ManifestReply { Pass, Rejected, Invalid }
+
+pub fn manifest_reply(reg: bool, code: i32, silent: bool, tagged: bool) -> (reply: ManifestReply)
+    ensures
+        (reply is Pass) == (code == 0 && (reg || silent)),
+        (reply is Rejected) == (tagged && code != 0 && (reg || code == 1)),
+        (reply is Invalid) == (!(code == 0 && (reg || silent))
+            && !(tagged && code != 0 && (reg || code == 1))),
+{
+    if code == 0 && (reg || silent) { ManifestReply::Pass }
+    else if tagged && code != 0 && (reg || code == 1) { ManifestReply::Rejected }
+    else { ManifestReply::Invalid }
 }
 
 pub fn inspector_enabled(reg: bool, omega: bool) -> (required: bool)

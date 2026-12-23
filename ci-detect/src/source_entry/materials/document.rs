@@ -52,7 +52,15 @@ impl<'a> Prefix<'a> {
             .rest
             .starts_with([' ', '\n', '\r', '\t', ',', '}', ']', '/'])
         {
-            return Err(self.unexpected(reason));
+            let diagnostic = if self.formula_path.is_some()
+                && token.contains('.')
+                && !token.contains(['e', 'E'])
+            {
+                "is an invalid end of a number. Expected 'E' or 'e'."
+            } else {
+                reason
+            };
+            return Err(self.unexpected(diagnostic));
         }
         // The caller advances the cursor for every token, including numbers.
         self.rest = source;

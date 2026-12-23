@@ -356,3 +356,64 @@ fn evidence_keys_require_valid_kinds_and_paths_but_never_decode_text() {
     });
     assert_eq!(messages(scope.evidence_selectors().unwrap()), expected);
 }
+
+#[test]
+fn machine_fields_keep_all_six_passes_in_order_and_discard_rows_on_error() {
+    let mut scope = empty();
+    let mut map = FILEMAP.to_vec();
+    map.extend_from_slice(br#"evidence.artifact_kinds.csv={profile="opaque-text",selectors=["x"],path_selectors=["formal"]}
+"#);
+    let now = &mut scope.inputs.current;
+    put(now, "Meta/FILEMAP.toml", Some(&map));
+    scope.policy = manifest::load(now).unwrap();
+    for name in ["B", "A"] {
+        put(
+            now,
+            &format!("D5/S2/A/{name}.lean"),
+            Some(header("G").as_bytes()),
+        );
+    }
+    for kind in ["txt", "csv"] {
+        put(now, &format!("Evidence/D5/S2/A/Ring.x.{kind}"), Some(b""));
+    }
+    let bad = header("α").replace("[]", "[bad]");
+    put(now, "D5/S2/A/C.lean", Some(bad.as_bytes()));
+    let managed = Path::new("install/managed");
+    for fail in [false, true, false] {
+        if fail {
+            put(
+                &mut scope.inputs.current,
+                "Meta/ci-checks.json",
+                Some(b"\xff"),
+            );
+            assert!(scope.machine_fields(managed).unwrap_err().contains("[FF]"));
+            continue;
+        }
+        scope
+            .inputs
+            .current
+            .files
+            .shift_remove("Meta/ci-checks.json");
+        let rows = messages(scope.machine_fields(managed).unwrap());
+        assert_eq!(rows.len(), 11, "{rows:?}");
+        assert_eq!(rows[0].0, "Reg/lake-manifest.json");
+        assert!(
+            rows[1..4]
+                .iter()
+                .all(|(_, m)| m.contains("Inspector agreement command"))
+        );
+        assert!(
+            rows[4..6]
+                .iter()
+                .all(|(_, m)| m.starts_with("duplicate GID "))
+        );
+        assert!(
+            rows[6..8]
+                .iter()
+                .all(|(_, m)| m.starts_with("evidence selector "))
+        );
+        assert_eq!(rows[8].0, "Meta/ci-checks.json");
+        assert!(rows[9].1.starts_with("GID violates"));
+        assert!(rows[10].1.starts_with("anchor 'bad'"));
+    }
+}

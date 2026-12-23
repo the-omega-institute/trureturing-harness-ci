@@ -1,5 +1,4 @@
-//! Four SL-015 content delegates. Keep each pass separate: the manifest
-//! precedes collisions and formula validation runs before the two local checks.
+//! SL-015 finding edges. The catalog runs the path pre-pass before this body.
 use super::{CheckedScope, Result};
 use crate::{
     gid::{evidence_key, semantic_path},
@@ -30,6 +29,20 @@ fn collisions<K>(groups: IndexMap<K, Vec<&str>>, label: impl Fn(K) -> String) ->
 }
 
 impl CheckedScope {
+    // Keep the issued delegate order. An error discards all earlier rows.
+    pub(in super::super) fn machine_fields(
+        &self,
+        managed: &std::path::Path,
+    ) -> Result<Vec<Finding>> {
+        let mut rows = self.declaration_manifests(managed)?;
+        rows.extend(self.duplicate_gids()?);
+        rows.extend(self.evidence_selectors()?);
+        rows.extend(self.formula_findings(managed)?);
+        rows.extend(self.gid_character_set()?);
+        rows.extend(self.header_anchors()?);
+        Ok(rows)
+    }
+
     fn content_paths(&self) -> Vec<&str> {
         let mut paths: Vec<_> = self
             .inputs

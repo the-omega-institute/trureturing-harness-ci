@@ -23,7 +23,7 @@ const SCOPED: &str = "stratalint-scoped-lean-report-v2";
 const FACTS: &str = "stratalint-scoped-lean-report-facts-v1";
 const SELECTION: &str = "lean-report-fact-selection-v1";
 
-pub(super) fn read(path: &Path) -> Result<Vec<u8>> {
+pub(in crate::source_entry::scoped) fn read(path: &Path) -> Result<Vec<u8>> {
     let path = changed::full_path(path)?;
     SharedFile::read(&path).map_err(|error| read_error(&path, error))
 }

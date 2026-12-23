@@ -187,7 +187,7 @@ fn missing_registered_owner_stops_current_at_sl020_and_recovers() {
         );
         assert!(canonicalized);
         assert!(!visited.contains(&2) && !visited.contains(&20));
-        assert!(!visited.contains(&1));
+        assert!(!visited.contains(&1) && !visited.contains(&15));
         if missing {
             assert_eq!(out.exit, 2);
             assert!(out.stdout.is_empty());
@@ -208,10 +208,20 @@ fn missing_registered_owner_stops_current_at_sl020_and_recovers() {
                     .any(|id| id == "SL-001")
             );
             let rows = v["diagnostics"].as_array().unwrap();
-            assert_eq!(rows.len(), 4, "{v}");
+            assert_eq!(rows.len(), 9, "{v}");
+            assert!(
+                rows[4..]
+                    .iter()
+                    .all(|r| r["RuleId"]["Value"] == "SL-015" && r["AdmissionEffect"] == 1)
+            );
+            assert_eq!(
+                rows[4]["Message"],
+                "missing check material registration: Meta/ci-checks.json: SL-015"
+            );
+            assert_eq!(rows[5]["Path"], "Reg/lake-manifest.json");
             // Both fixture sources start with prelude. Their header findings
             // survive in ordinal order only after the axiom owner recovers.
-            for (row, path) in rows[2..]
+            for (row, path) in rows[2..4]
                 .iter()
                 .zip([AXIOM_DEBT, "D5/X_Assumptions/Example.lean"])
             {
