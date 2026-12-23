@@ -65,18 +65,25 @@ fn current_stamps_both_rules_even_without_lean_targets() {
         "Blueprint/Metallic/X.md",
         Some(b""),
     );
+    check_blocked(
+        &scope,
+        &[
+            ("SL-012", "D5/A.lean", INVALID),
+            (
+                "SL-021",
+                "Blueprint/Metallic/X.md",
+                "Metallic 未实例化(压力未至,D5-T0009)",
+            ),
+        ],
+    );
+}
+
+fn check_blocked(scope: &CheckedScope, expected: &[(&str, &str, &str)]) {
     let out = scope.current_rules(Path::new("install/managed"), Some(&[]), no_scribe_source);
     assert_eq!(out.exit, 1, "{}", out.stderr);
     let v: serde_json::Value = serde_json::from_slice(&out.stdout).unwrap();
     let rows = v["diagnostics"].as_array().unwrap();
-    for (id, path, message) in [
-        ("SL-012", "D5/A.lean", INVALID),
-        (
-            "SL-021",
-            "Blueprint/Metallic/X.md",
-            "Metallic 未实例化(压力未至,D5-T0009)",
-        ),
-    ] {
+    for &(id, path, message) in expected {
         let matches: Vec<_> = rows.iter().filter(|r| r["RuleId"]["Value"] == id).collect();
         assert_eq!(matches.len(), 1, "{v}");
         let row = matches[0];
@@ -153,19 +160,30 @@ fn trimmed_valid_headers_alone_contribute_to_ordinal_duplicate_counts() {
 
 #[test]
 fn ordinary_six_and_seven_line_headers_require_a_nonblank_digest_at_byte_zero() {
-    let mut scope = empty();
     let path = "D5/S0/A/M.lean";
     let good = header(GID);
-    for bad in [
-        format!("\u{feff}{good}"),
-        good.replace('\n', "\r\n"),
-        header(""),
-        good.replace("ok", " \t"),
-        good.replace("[]", "[lit/a2024a,\n   lit/b2024b]"),
+    let ring = "D5/S0/Carrier/Ring.lean";
+    let missing_space = header("D5/S0/Carrier/Ring")
+        .replace("   anchors: []\n", "   anchors: []\n   utility:none\n");
+    for (path, bad) in [
+        (path, format!("\u{feff}{good}")),
+        (path, good.replace('\n', "\r\n")),
+        (path, header("")),
+        (path, good.replace("ok", " \t")),
+        (path, good.replace("[]", "[lit/a2024a,\n   lit/b2024b]")),
+        (ring, missing_space),
     ] {
-        put(&mut scope.inputs.current, path, Some(bad.as_bytes()));
+        let scope = super::scope(&[(path, Some(bad.as_bytes()))]);
         check(&scope, &[(path, INVALID)]);
+        if path == ring {
+            assert_eq!(
+                crate::source_entry::scoped::utility::raw_header(&bad, false),
+                None
+            );
+            check_blocked(&scope, &[("SL-012", ring, INVALID)]);
+        }
     }
+    let mut scope = empty();
     for text in [
         good.clone(),
         good.replace("ok -/", "  -/ later -/suffix"),

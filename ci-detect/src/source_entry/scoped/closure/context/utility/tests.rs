@@ -48,6 +48,138 @@ fn text(anchors: &str, utility: Option<&str>) -> String {
 }
 
 #[test]
+fn selection_repeats_raw_byte_and_baseline_pin_checks_in_change_order() {
+    let raw = [
+        ("Golden/Frozen/state/invalid", 0),
+        ("D5/Z.lean", 1),
+        ("D5/Deleted.lean", 2),
+        ("D5/X.Lean", 0),
+        ("D5/Same.lean", 1),
+        ("D5/Pinned.lean", 1),
+        ("Golden/Frozen/state/D5/Repeat.lean.json", 1),
+        ("D5/.lean", 0),
+        ("D5/A.lean", 0),
+        ("D5/Empty.lean", 1),
+        ("Golden/Frozen/state/D5/A.lean.json", 0),
+        ("Golden/Frozen/stateful/other", 0),
+    ];
+    let mut now = snapshot(&raw.map(|(path, _)| (path, b"\xff\0".as_slice())));
+    now.files.shift_remove("D5/Deleted.lean");
+    now.files["D5/Empty.lean"].body = None;
+    let old = snapshot(&[
+        ("D5/Deleted.lean", b"\xff\x01"),
+        ("D5/Z.lean", b"\xff\x01"),
+        ("D5/Pinned.lean", b"\xff\x01"),
+        ("Golden/Frozen/state/D5/Repeat.lean.json", b"\xff\x01"),
+        ("D5/Same.lean", b"\xff\0"),
+        ("D5/Empty.lean", b""),
+        ("Golden/Frozen/state/D5/Pinned.lean.json", b""),
+        ("Golden/Frozen/state/D5/.lean.json", b""),
+    ]);
+    check(&now, &old, &raw, |ctx| {
+        let paths = ctx.changes().raw();
+        let count = i32::try_from(paths.len()).unwrap();
+        let mut reader = Reader { ctx, error: None };
+        for _ in 0..2 {
+            let mut start = 0;
+            for expected in [
+                "Golden/Frozen/state/invalid",
+                "D5/Z.lean",
+                "D5/.lean",
+                "D5/A.lean",
+                "Golden/Frozen/state/D5/A.lean.json",
+            ] {
+                let hit = selection::first(&mut reader, start, count, false).unwrap();
+                assert_eq!(paths.get_index(hit as usize).unwrap().0, expected);
+                start = hit + 1;
+            }
+            assert_eq!(
+                selection::first(&mut reader, start, count, false),
+                Ok(count)
+            );
+        }
+    });
+}
+
+#[test]
+fn frozen_body_and_implementation_edits_wake_utility_without_readmission() {
+    use crate::source_entry::{
+        materials::ENGINEERING,
+        scoped::{AuthenticatedModule, Declaration, DeltaRule},
+    };
+    let ring = "D5/S0/Carrier/Ring.lean";
+    let pin = "Golden/Frozen/state/D5/S0/Carrier/Ring.lean.json";
+    let implementation = "tools/StrataLint.Engine/Rules/TheoryGeneration/UtilityAdmissionRule.cs";
+    let registration =
+        br#"{"version":1,"projects":[],"historical_projects":[],"rule_build_inputs":[]}"#;
+    let header = text("", None).replace("owner", "D5/S0/Carrier/Ring");
+    let source = format!("{header}theorem goldenRing : True := trivial\n");
+    assert_eq!(raw_header(&source, false), Some(None));
+    let edited = format!("{source}-- body-only change\n");
+    let theorem = Declaration {
+        name: "goldenRing".into(),
+        name_key: "goldenRing".into(),
+        kind: "theorem".into(),
+        type_sha256: format!("sha256:{}", "a".repeat(64)),
+        statement_id: format!("sha256:{}", "b".repeat(64)),
+        axioms: vec![],
+        include_in_statement: true,
+    };
+    let files = admission::Files::from([(
+        ring.to_owned(),
+        AuthenticatedModule::duplicate_fixture(ring, vec![theorem]),
+    )]);
+    let dir = tempfile::tempdir().unwrap();
+    let managed = dir.path().canonicalize().unwrap();
+    for (path, kind) in [(ring, 1), (implementation, 0)] {
+        let mut entries = vec![
+            (ring, source.as_bytes()),
+            (ENGINEERING, registration.as_slice()),
+        ];
+        if path == ring {
+            entries.push((pin, b"{}"));
+        }
+        let old = snapshot(&entries);
+        if path == ring {
+            entries[0].1 = edited.as_bytes();
+        } else {
+            entries.push((implementation, b"// candidate rule implementation\n"));
+        }
+        let now = snapshot(&entries);
+        let changes = [(path.to_owned(), kind)].into();
+        let profile = Profile::evaluate(&changes).unwrap();
+        let ctx = DeltaRuleContext::create(
+            profile.view(&changes),
+            &now,
+            &old,
+            |p| files.contains_key(p),
+            &managed,
+        )
+        .unwrap();
+        assert_eq!(ctx.implementation_changed(), path == implementation);
+        assert_eq!(
+            templates::producers(&ctx),
+            if path == ring { vec![ring] } else { vec![] }
+        );
+        assert_eq!(affected(&ctx), Ok(path == ring));
+        assert_eq!(test_path(&ctx, path, false), Ok(false));
+        assert_eq!(test_path(&ctx, path, true), Ok(false));
+        let mut visits = 0;
+        ctx.visit_rules(|id, rule| {
+            if id == 31 {
+                assert_eq!(rule, Some(DeltaRule::Utility));
+                visits += 1;
+                assert!(ctx.utility_findings(&files, &managed)?.is_empty());
+            }
+            Ok(())
+        })
+        .unwrap();
+        assert_eq!(visits, 1);
+        assert!(files[ring].duplicate_materials_unread());
+    }
+}
+
+#[test]
 fn producer_and_selection_have_distinct_scopes() {
     let old = snapshot(&[(PIN, b"bad"), (OWNER, b"old"), (REG, b"old")]);
     for path in [OWNER, REG] {
@@ -377,4 +509,289 @@ fn changed_content_checks_the_first_reference_without_reading_materials() {
         Ok(None)
     );
     assert!(files[source].duplicate_materials_unread());
+}
+
+#[test]
+#[ignore = "current-admission builds the Rust deposit mock separately"]
+fn first_freeze_command_contract() {
+    use crate::source_entry::scoped::{AuthenticatedModule, Refutation};
+    use serde_json::{Value, json};
+    use std::{env, fs, path::PathBuf};
+
+    const RING: &str = "D5/S0/Carrier/Ring.lean";
+    const CONSUMER: &str = "D5/S0/Carrier/ValuesBinding.lean";
+    const MID: &str = "D5/S0/Carrier/Intermediate.lean";
+    const ABSENT: &str = "D5/S0/Carrier/Absent.lean";
+    const NEW: &str = "Golden/Frozen/state/D5/S0/Carrier/Ring.lean.json";
+    let dir = tempfile::tempdir().unwrap();
+    let managed = dir.path().canonicalize().unwrap();
+    let mock = PathBuf::from(env::var_os("RUNNER_TEMP").unwrap()).join("mock-first-freeze");
+    fs::copy(mock, managed.join("trureturing-lean-deposit")).unwrap();
+    let service = |code: u8, out: &str, err: &str| {
+        fs::write(managed.join("code"), code.to_string()).unwrap();
+        fs::write(managed.join("stdout"), out).unwrap();
+        fs::write(managed.join("stderr"), err).unwrap();
+    };
+    let request = || {
+        let path = managed.join("request");
+        let sent: Value = serde_json::from_slice(&fs::read(&path).unwrap()).unwrap();
+        fs::remove_file(path).unwrap();
+        sent
+    };
+    let fixture = AuthenticatedModule::utility_fixture;
+    let files = admission::Files::from([
+        (
+            RING.into(),
+            fixture(
+                RING,
+                &[],
+                Some(Refutation {
+                    claim: "Carrier.claim".into(),
+                    result: "Carrier.goldenRing".into(),
+                    is_closed_negation: true,
+                }),
+            ),
+        ),
+        (
+            CONSUMER.into(),
+            fixture(
+                CONSUMER,
+                &["D5.S0.Carrier.Absent", "D5.S0.Carrier.Intermediate"],
+                None,
+            ),
+        ),
+        (MID.into(), fixture(MID, &["D5.S0.Carrier.Ring"], None)),
+    ]);
+    let body = text(
+        "",
+        Some(
+            "kind=numeric-reduction; basis=consumer=D5/S0/Carrier/ValuesBinding.fixtureValue; premises=D5/S0/Carrier/Ring.goldenRing",
+        ),
+    );
+    let now = snapshot(&[
+        (RING, body.as_bytes()),
+        (CONSUMER, b""),
+        (MID, b""),
+        (ABSENT, b""),
+        (NEW, b"pin"),
+    ]);
+    let previous = snapshot(&[(RING, b"old")]);
+    let decision = |finding: Option<&str>| json!([{"target":RING,"finding":finding}]).to_string();
+    let block = format!("UTILITY-CONSUMER-UNREACHABLE module={RING} consumer_module={CONSUMER}");
+    let observation = format!(
+        "UTILITY-OBSERVED module={RING} kind=numeric-reduction basis=consumer target=D5/S0/Carrier/ValuesBinding.fixtureValue semantics=unverified-by-machine"
+    );
+
+    for changes in [[(NEW, 0), (RING, 1)], [(RING, 1), (NEW, 0)]] {
+        check(&now, &previous, &changes, |ctx| {
+            let run = || ctx.utility_findings(&files, &managed);
+            service(2, "[]", "broken \r\n");
+            assert_eq!(run().err().as_deref(), Some("first-freeze utility: broken"));
+            let sent = request();
+            assert_eq!(sent["modules"].as_array().unwrap().len(), 1);
+            assert_eq!(sent["modules"][0]["target"], RING);
+            let inputs = &sent["modules"][0]["inputs"];
+            assert_eq!(inputs["current"], body);
+            assert_eq!(inputs["tasks"], json!([]));
+            assert_eq!(inputs["frozen"], false);
+            assert_eq!(inputs["previous"], Value::Null);
+            let rows = inputs["report"].as_array().unwrap();
+            assert_eq!(rows.len(), 2);
+            assert_eq!(rows[0]["path"], RING);
+            assert_eq!(rows[1]["path"], CONSUMER);
+            assert_eq!(rows[0]["error"], false);
+            assert_eq!(
+                rows[0]["refutation"],
+                json!({"claim":"Carrier.claim","result":"Carrier.goldenRing","closed":true})
+            );
+            assert_eq!(rows[1]["refutation"], Value::Null);
+            assert_eq!(
+                rows[0]["declarations"],
+                json!([
+                    {"name":"Carrier.goldenRing","kind":"theorem","included":true,"axioms":["propext"]},
+                    {"name":"probe","kind":"axiom","included":false,"axioms":[]}
+                ])
+            );
+            assert_eq!(
+                sent["graph"],
+                json!([
+                    {"path":RING,"module":"D5.S0.Carrier.Ring","imports":[]},
+                    {"path":CONSUMER,"module":"D5.S0.Carrier.ValuesBinding","imports":["D5.S0.Carrier.Absent","D5.S0.Carrier.Intermediate"]},
+                    {"path":MID,"module":"D5.S0.Carrier.Intermediate","imports":["D5.S0.Carrier.Ring"]},
+                    {"path":ABSENT,"module":"D5.S0.Carrier.Absent","imports":null}
+                ])
+            );
+            service(0, "[]", "");
+            assert_eq!(
+                run().err().as_deref(),
+                Some("incomplete first-freeze utility decisions")
+            );
+            assert_eq!(request(), sent);
+            for finding in [Some(block.as_str()), None] {
+                service(0, &decision(finding), "");
+                let results = run().unwrap();
+                assert_eq!(request(), sent);
+                let visible: Vec<_> = results
+                    .iter()
+                    .map(|row| {
+                        assert_eq!(row.path.as_deref(), Some(wide(RING).as_slice()));
+                        (
+                            String::from_utf16(row.message.as_ref().unwrap()).unwrap(),
+                            row.effect,
+                        )
+                    })
+                    .filter(|(msg, effect)| {
+                        *effect != Some(0) || msg.starts_with("UTILITY-OBSERVED")
+                    })
+                    .collect();
+                let mut expected = vec![
+                    ("registration-marker".to_owned(), None),
+                    (observation.clone(), Some(0)),
+                ];
+                if let Some(message) = finding {
+                    expected.push((message.to_owned(), None));
+                }
+                assert_eq!(visible, expected);
+            }
+        });
+    }
+    assert!(
+        files
+            .values()
+            .all(AuthenticatedModule::duplicate_materials_unread)
+    );
+    // Batch order follows changed pins. Visible observations follow UTF-16 path order.
+    let task = format!(
+        "{}-- TASK D5-T0001\n",
+        text("", Some("kind=checker; basis=terminal=task:D5-T0001"))
+    );
+    let six = text("", None);
+    let now = snapshot(&[
+        (PIN, b"pin"),
+        (NEW, b"pin"),
+        (OWNER, task.as_bytes()),
+        (RING, six.as_bytes()),
+        (REG, b"TASK D5-T9999"),
+    ]);
+    check(&now, &Snapshot::default(), &[(PIN, 0), (NEW, 0)], |ctx| {
+        let response = json!([
+            {"target":OWNER,"finding": format!("UTILITY-INSTANCE-MISSING module={OWNER}")},
+            {"target":RING,"finding":format!("UTILITY-MISSING module={RING}")}
+        ]);
+        service(0, &response.to_string(), "");
+        let results = ctx
+            .utility_findings(&admission::Files::new(), &managed)
+            .unwrap();
+        let sent = request();
+        assert_eq!(
+            sent,
+            json!({"modules":[
+            {"target":OWNER,"inputs":{"frozen":false,"previous":null,"current":task,"tasks":[{"path":OWNER,"code":"D5-T0001"}],"report":[]}},
+            {"target":RING,"inputs":{"frozen":false,"previous":null,"current":six,"tasks":[],"report":[]}}
+        ],"graph":[]})
+        );
+        let rows: Vec<_> = results
+            .into_iter()
+            .filter_map(|r| {
+                let message = String::from_utf16(&r.message.unwrap()).unwrap();
+                message
+                    .starts_with("UTILITY-")
+                    .then_some((message, r.effect))
+            })
+            .collect();
+        assert_eq!(
+            rows,
+            [
+                (
+                    format!(
+                        "UTILITY-OBSERVED module={RING} kind=unparsed basis=n/a target=n/a semantics=unverified-by-machine"
+                    ),
+                    Some(0)
+                ),
+                (format!("UTILITY-MISSING module={RING}"), None),
+                (
+                    format!(
+                        "UTILITY-OBSERVED module={OWNER} kind=checker basis=terminal target=task:D5-T0001 semantics=unverified-by-machine"
+                    ),
+                    Some(0)
+                ),
+                (format!("UTILITY-INSTANCE-MISSING module={OWNER}"), None)
+            ]
+        );
+    });
+
+    // The fixed release consumes the same requests directly in the packaging job.
+    // Feed only recorded decisions to the caller here. Missing and rejected
+    // intermediate reports have the same projection after authentication.
+    let cases: Vec<Value> = serde_json::from_str(include_str!(concat!(
+        std::env!("CARGO_MANIFEST_DIR"),
+        "/tests/fixtures/first_freeze.json"
+    )))
+    .unwrap();
+    assert_eq!(cases.len(), 20);
+    for case in cases {
+        let name = &case["name"];
+        let expected = &case["request"];
+        let inputs = &expected["modules"][0]["inputs"];
+        let body = inputs["current"].as_str().unwrap();
+        let mut sources = vec![(RING, body.as_bytes()), (NEW, b"pin".as_slice())];
+        let mut files = admission::Files::new();
+        let graph = expected["graph"].as_array().unwrap();
+        let reports = inputs["report"].as_array().unwrap();
+        for path in [RING, CONSUMER, MID, ABSENT] {
+            let node = graph.iter().find(|r| r["path"] == path);
+            if path != RING && node.is_some() {
+                sources.push((path, b""));
+            }
+            let report = reports.iter().find(|r| r["path"] == path);
+            if report.is_none() && !node.is_some_and(|n| n["imports"].is_array()) {
+                continue;
+            }
+            let imports = node.map_or_else(Vec::new, |n| {
+                serde_json::from_value(n["imports"].clone()).unwrap()
+            });
+            let refuted = report.is_some_and(|r| !r["refutation"].is_null());
+            files.insert(
+                path.into(),
+                AuthenticatedModule::first_freeze_fixture(path, imports, refuted),
+            );
+        }
+        let response = &case["response"];
+        service(0, &response.to_string(), "");
+        check(
+            &snapshot(&sources),
+            &Snapshot::default(),
+            &[(NEW, 0)],
+            |ctx| {
+                let rows = ctx.utility_findings(&files, &managed).unwrap();
+                assert_eq!(request(), *expected, "{name}");
+                let observed = case["observe"].as_str().unwrap();
+                let mut messages = vec![(
+                    format!(
+                        "UTILITY-OBSERVED module={RING} {observed} semantics=unverified-by-machine"
+                    ),
+                    Some(0),
+                )];
+                if let Some(error) = response[0]["finding"].as_str() {
+                    messages.push((error.into(), None));
+                }
+                let actual: Vec<_> = rows
+                    .into_iter()
+                    .map(|row| {
+                        assert_eq!(row.path.as_deref(), Some(wide(RING).as_slice()), "{name}");
+                        (
+                            String::from_utf16(&row.message.unwrap()).unwrap(),
+                            row.effect,
+                        )
+                    })
+                    .collect();
+                assert_eq!(actual, messages, "{name}");
+            },
+        );
+        assert!(
+            files
+                .values()
+                .all(AuthenticatedModule::duplicate_materials_unread)
+        );
+    }
 }
