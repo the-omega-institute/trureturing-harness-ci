@@ -43,7 +43,7 @@ fn a_repository_failure_precedes_any_host_binding() {
     let options = crate::source_entry::scoped::parse(&args).unwrap();
     let session = Session {
         root,
-        syntax: unsafe { ScribeSyntax::new(root, root) },
+        syntax: unsafe { ScribeSyntax::installed(root, root) },
         selected: OnceCell::new(),
     };
     let result = options.check_with_scribe(root, root, None, &session);

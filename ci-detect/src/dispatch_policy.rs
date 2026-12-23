@@ -5,6 +5,28 @@ use vstd::prelude::*;
 
 verus! {
 
+// Only a non-executable entry can be skipped. Once a muxer is found,
+// validate its installation or stop, without searching for a second one.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum HostCandidate { Skip, Reject, Inspect }
+
+pub fn host_candidate(executable: bool, absolute: bool) -> (step: HostCandidate)
+    ensures
+        (step is Skip) == !executable,
+        (step is Reject) == (executable && !absolute),
+        (step is Inspect) == (executable && absolute),
+{
+    if !executable { HostCandidate::Skip }
+    else if absolute { HostCandidate::Inspect }
+    else { HostCandidate::Reject }
+}
+
+pub fn host_library(unchanged: bool, in_repository: bool, regular: bool) -> (accepted: bool)
+    ensures accepted == (unchanged && !in_repository && regular),
+{
+    unchanged && !in_repository && regular
+}
+
 // Partial results cannot be used when a callback failed, even if the
 // managed entry returned success. Neither is a content rejection.
 pub fn syntax_complete(status: i32, error: bool, invalid: bool) -> (complete: bool)

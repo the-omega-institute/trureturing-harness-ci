@@ -56,6 +56,26 @@ jobs:
           test "$(git rev-parse HEAD)" = "$REVISION"
           dotnet publish "$PROJECT" -c Release --self-contained false -p:UseAppHost=false \
             -p:RestoreLockedMode=true "-p:PathMap=$PWD=/trureturing-tools" --output "$RUNNER_TEMP/admission-managed"
+      - name: Install the SDK host locator and its notices
+        env:
+          RUNTIME: ${{ matrix.runtime }}
+        run: |
+          sdk="$RUNNER_TEMP/admission-dotnet"
+          dest="$RUNNER_TEMP/admission-managed"
+          case "$RUNTIME" in
+            osx-arm64) library=libnethost.dylib ;;
+            linux-arm64|linux-x64) library=libnethost.so ;;
+            *) exit 2 ;;
+          esac
+          # setup-dotnet installs the pinned SDK in an isolated directory.
+          packs=("$sdk/packs/Microsoft.NETCore.App.Host.$RUNTIME"/*/runtimes/"$RUNTIME"/native/"$library")
+          test "${#packs[@]}" -eq 1
+          test -s "${packs[0]}"
+          install -m 644 "${packs[0]}" "$dest/$library"
+          mkdir "$dest/nethost-notices"
+          for notice in LICENSE.txt ThirdPartyNotices.txt; do
+            install -m 644 "$sdk/$notice" "$dest/nethost-notices/$notice"
+          done
       - name: Install the released Lean first-freeze evaluator
         env:
           GH_TOKEN: ${{ github.token }}
@@ -172,6 +192,8 @@ jobs:
           cmp "$archive" "$RUNNER_TEMP/repeat.tar.gz"
           mkdir "$RUNNER_TEMP/installed" "$RUNNER_TEMP/consumer"
           tar -xzf "$archive" -C "$RUNNER_TEMP/installed"
+          cmp "$RUNNER_TEMP/admission-managed"/libnethost.* "$RUNNER_TEMP/installed/managed"/libnethost.*
+          diff -r "$RUNNER_TEMP/admission-managed/nethost-notices" "$RUNNER_TEMP/installed/managed/nethost-notices"
           (
             cd pinned-tools-source
             project=tools/tests/StrataLint.Tests/StrataLint.Tests.csproj
