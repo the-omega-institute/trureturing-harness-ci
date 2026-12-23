@@ -719,6 +719,14 @@
       "verification": {"role": "data", "roots": []}
     },
     {
+      "path": "solution-source/README.md",
+      "owner": "host",
+      "surface": "documentation",
+      "cost": "unmeasured",
+      "edges": [],
+      "verification": {"role": "data", "roots": []}
+    },
+    {
       "path": "tools-help/LICENSE",
       "owner": "host",
       "surface": "documentation",
