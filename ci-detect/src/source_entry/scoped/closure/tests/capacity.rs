@@ -357,3 +357,111 @@ fn delta_capacity_keeps_raw_copy_sources_and_reads_only_delta_inputs() {
     assert_eq!(growth[1].2, None);
     assert!(growth[1].1.starts_with("directory contains 97 files"));
 }
+
+#[test]
+#[ignore = "current-admission builds the Rust material selector mock separately"]
+fn registered_material_selector_contract() {
+    use std::env;
+    let selector = Path::new(&env::var_os("RUNNER_TEMP").unwrap()).join("mock-material-selector");
+    assert_eq!(
+        env::var_os("TRURETURING_CHECK_MATERIALS").as_deref(),
+        Some(selector.as_os_str())
+    );
+    let root = tempfile::tempdir().unwrap();
+    let managed = root.path();
+    let request = managed.join("request");
+    let member = managed.join("CheckMaterials").join(LOCK);
+    fs::create_dir_all(member.parent().unwrap()).unwrap();
+    let raw = b"{}\r\n";
+    let registration = json!({
+        "schema": "ci-check-input-registration-v2",
+        "checks": [{"id":"SL-003","materials":[LOCK, "*.cs"],"material_excludes":["B.cs"]}],
+        "published_materials": {(LOCK): sha256_hex(raw)}
+    });
+    let mut now = Snapshot::default();
+    put(&mut now, "A.cs", Some(&b"\r\n".repeat(1001)));
+    put(&mut now, "B.cs", Some(&[b'\n'; 1001]));
+    put(
+        &mut now,
+        REGISTRY,
+        Some(registration.to_string().as_bytes()),
+    );
+
+    // The selector cannot override a failed declaration or a bad digest.
+    let mut conflict = registration.clone();
+    conflict["checks"][0]["material_excludes"] = json!([LOCK]);
+    put(&mut now, REGISTRY, Some(conflict.to_string().as_bytes()));
+    check_registration(
+        &now,
+        managed,
+        Some(&format!(
+            "conflicting required registered input and exclusion: SL-003: {LOCK}"
+        )),
+    );
+    assert!(!request.exists());
+    put(
+        &mut now,
+        REGISTRY,
+        Some(registration.to_string().as_bytes()),
+    );
+    fs::write(&member, b"\xff").unwrap();
+    check_registration(
+        &now,
+        managed,
+        Some(&format!(
+            "invalid published material: {LOCK}: published member SHA-256 mismatch"
+        )),
+    );
+    assert!(!request.exists());
+    fs::write(member, raw).unwrap();
+
+    let run = |code: i32, stdout: &str, stderr: &str| {
+        fs::write(managed.join("code"), code.to_string()).unwrap();
+        fs::write(managed.join("stdout"), stdout).unwrap();
+        fs::write(managed.join("stderr"), stderr).unwrap();
+        let result = rules::current_capacity(&now, managed);
+        let sent: serde_json::Value = serde_json::from_slice(&fs::read(&request).unwrap()).unwrap();
+        fs::remove_file(&request).unwrap();
+        assert_eq!(
+            sent,
+            json!({
+                "paths":["A.cs","B.cs",REGISTRY,LOCK],
+                "materials":[LOCK,"*.cs"],"material_excludes":["B.cs"]
+            })
+        );
+        result.map(|findings| rows(&findings))
+    };
+    assert_eq!(
+        run(1, "bad", "rejected\n").unwrap(),
+        [(
+            REGISTRY.into(),
+            format!("invalid check material registration: {REGISTRY}: SL-003: rejected"),
+            None,
+        )]
+    );
+    assert_eq!(
+        run(2, "[]", "broken \r\n").unwrap_err(),
+        "registered check material selector failed (2): broken"
+    );
+    assert_eq!(
+        run(0, "{", "").unwrap_err(),
+        "registered check material selector returned invalid JSON"
+    );
+    for invalid in [
+        json!(null),
+        json!(["absent"]),
+        json!(["A.cs", "A.cs"]),
+        json!([LOCK, "A.cs"]),
+    ] {
+        assert_eq!(
+            run(0, &invalid.to_string(), "").unwrap_err(),
+            "registered check material selector returned an invalid path array"
+        );
+    }
+    assert_eq!(
+        run(0, &json!(["A.cs", LOCK]).to_string(), "").unwrap(),
+        [("A.cs".into(), "artifact exceeds 1000 lines".into(), None)]
+    );
+    assert!(!now.files.contains_key(LOCK));
+    assert!(!now.inventory.contains_key(LOCK));
+}

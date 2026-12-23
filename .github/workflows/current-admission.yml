@@ -52,6 +52,14 @@ jobs:
         run: |
           cargo fmt --check
           cargo test --locked --lib --bin trureturing-admission --bin admission-materials
+          rustfmt --edition 2024 --check tests/fixtures/registered_selector.rs
+          rustc --edition 2024 tests/fixtures/registered_selector.rs -o "$RUNNER_TEMP/mock-material-selector"
+          contract=source_entry::scoped::closure::tests::capacity::registered_material_selector_contract
+          log="$RUNNER_TEMP/material-selector.log"
+          TRURETURING_CHECK_MATERIALS="$RUNNER_TEMP/mock-material-selector" \
+            cargo test --locked --lib "$contract" -- --ignored --exact > "$log" || { cat "$log"; exit 1; }
+          grep -F "test $contract ... ok" "$log"
+          grep -F 'test result: ok. 1 passed;' "$log"
           cargo build --locked --release --bin trureturing-admission --bin admission-materials
           cargo rustc --locked --release --lib --crate-type cdylib
       - name: Publish the pinned Scribe application
