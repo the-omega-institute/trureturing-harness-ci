@@ -218,7 +218,7 @@ impl Scan<'_> {
 
 // SerializeToElement checks container depth before serializing the next
 // value, including a scalar in the sixty-fourth mapping.
-fn yaml_depth(value: &tower::yaml::Value, depth: usize) -> Result<()> {
+pub(super) fn yaml_depth(value: &tower::yaml::Value, depth: usize) -> Result<()> {
     use tower::yaml::Value;
     if depth == 64 {
         return Err("A possible object cycle was detected. This can either be due to a cycle or if the object depth is larger than the maximum allowed depth of 64. Consider using ReferenceHandler.Preserve on JsonSerializerOptions to support cycles. Path: $.".into());

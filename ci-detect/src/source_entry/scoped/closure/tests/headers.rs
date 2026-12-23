@@ -47,11 +47,7 @@ fn noncanonical_domains_preserve_findings_and_stop_before_artifacts() {
         Some(b"domains: {A: {stratum: S2, definition: text}}"),
     );
     scope.policy = manifest::load(&scope.inputs.current).unwrap();
-    let out = scope.current_rules(
-        Path::new("install/managed"),
-        || Ok(|_| Ok(vec![])),
-        || panic!("artifact pass"),
-    );
+    let out = scope.current_rules(Path::new("install/managed"), || Ok(|_| Ok(vec![])));
     assert_eq!(out.exit, 2);
     assert!(String::from_utf8_lossy(&out.stdout).contains("SL-012"));
     assert_eq!(
@@ -69,16 +65,12 @@ fn current_stamps_both_rules_even_without_lean_targets() {
         "Blueprint/Metallic/X.md",
         Some(b""),
     );
-    let out = scope.current_rules(
-        Path::new("install/managed"),
-        || {
-            Ok(|id| {
-                assert!(!matches!(id, 12 | 21));
-                Ok(vec![])
-            })
-        },
-        || Ok(Canonical::Accepted),
-    );
+    let out = scope.current_rules(Path::new("install/managed"), || {
+        Ok(|id| {
+            assert!(!matches!(id, 12 | 21));
+            Ok(vec![])
+        })
+    });
     assert_eq!(out.exit, 1, "{}", out.stderr);
     let v: serde_json::Value = serde_json::from_slice(&out.stdout).unwrap();
     let rows = v["diagnostics"].as_array().unwrap();

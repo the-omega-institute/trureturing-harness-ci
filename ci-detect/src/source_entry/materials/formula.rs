@@ -44,6 +44,7 @@ fn check_tokens(bytes: &[u8], shape: super::Shape, path: &str) -> super::Result<
     let view = super::document_text(bytes);
     let text = view.as_ref();
     let mut reader = super::Prefix {
+        evidence: false,
         text,
         rest: text,
         original: Some(bytes),

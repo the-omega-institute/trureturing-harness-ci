@@ -335,7 +335,6 @@ impl super::CheckedScope {
         &self,
         managed: &std::path::Path,
         prepare: impl FnOnce() -> Result<B>,
-        check_artifacts: impl FnOnce() -> Result<Canonical>,
     ) -> Output
     where
         B: FnMut(u8) -> Result<Vec<Finding>>,
@@ -383,12 +382,7 @@ impl super::CheckedScope {
                     },
                 ))
             },
-            || match self.policy.check_policy_bytes(&self.inputs.current) {
-                Ok(()) => check_artifacts(),
-                Err(message) => Ok(Canonical::Failure(format!(
-                    "Repository canonicalization failed closed: {message}"
-                ))),
-            },
+            || self.canonicalize_current(),
         )
     }
 

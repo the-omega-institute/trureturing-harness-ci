@@ -13,6 +13,7 @@ pub use catalog::{Canonical, Finding};
 mod context;
 mod formula;
 mod ledger;
+mod structured;
 pub use context::{DeltaRule, DeltaRuleContext};
 
 /// A successful scope still needs the current or delta rule pass.

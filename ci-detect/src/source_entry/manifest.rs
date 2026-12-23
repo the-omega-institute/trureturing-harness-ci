@@ -12,6 +12,7 @@ use std::collections::{HashMap, HashSet};
 use toml_edit::{Item, TableLike};
 mod canonical;
 mod documents;
+mod snapshot;
 pub(super) use documents::syntax as toml_syntax;
 mod domains;
 mod entries;
@@ -21,12 +22,20 @@ use documents::{Fault, invalid, parse_error, resolve, tables};
 
 const MAP: &str = "Meta/FILEMAP.toml";
 const DOMAINS: &str = "Meta/domains.yaml";
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(super) enum EvidenceProfile {
+    Json,
+    Yaml,
+    Opaque,
+}
+
 struct FileMap {
     index: Manifest,
     flags: Vec<(String, u32)>,
     canonical: std::sync::Arc<[u8]>,
 }
 pub struct Policy {
+    pub(super) evidence_profiles: HashMap<String, EvidenceProfile>,
     map: FileMap,
     canonical_domains: Vec<u8>,
     pub domains: HashMap<String, i32>,
@@ -196,7 +205,8 @@ pub(super) fn load(snapshot: &Snapshot) -> Result<Policy> {
         map,
         domains,
         canonical_domains,
-        evidence,
+        evidence: evidence.selectors,
+        evidence_profiles: evidence.profiles,
     })
 }
 

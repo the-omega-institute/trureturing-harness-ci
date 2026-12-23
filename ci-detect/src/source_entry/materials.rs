@@ -485,7 +485,16 @@ pub(super) fn document(text: &str) -> Result<&RawValue> {
 }
 
 fn document_tokens<'a>(text: &'a str, bytes: &[u8]) -> Result<&'a RawValue> {
+    read_document(text, bytes, false)
+}
+
+pub(super) fn evidence_document(text: &str) -> Result<&RawValue> {
+    read_document(text, text.as_bytes(), true)
+}
+
+fn read_document<'a>(text: &'a str, bytes: &[u8], evidence: bool) -> Result<&'a RawValue> {
     let mut reader = Prefix {
+        evidence,
         text,
         rest: text,
         original: Some(bytes),
@@ -505,7 +514,7 @@ fn document_tokens<'a>(text: &'a str, bytes: &[u8]) -> Result<&'a RawValue> {
 
 // JSON string decoding happens on access. Skip escaped backslashes so
 // literal text such as "\\udfff" does not become a UTF-16 failure.
-fn surrogate_error(token: &str) -> Option<String> {
+fn surrogate_error(token: &str, evidence: bool) -> Option<String> {
     let mut chars = token.strip_prefix('"')?.chars();
     let mut high = false;
     while let Some(c) = chars.next() {
@@ -523,8 +532,9 @@ fn surrogate_error(token: &str) -> Option<String> {
             unit = unit * 16 + chars.next()?.to_digit(16)?;
         }
         if high != (0xdc00..=0xdfff).contains(&unit) {
+            let width = if evidence { 2 } else { 1 };
             return Some(format!(
-                "Cannot read invalid UTF-16 JSON text as string. Invalid surrogate value: '0x{unit:X}'."
+                "Cannot read invalid UTF-16 JSON text as string. Invalid surrogate value: '0x{unit:0width$X}'."
             ));
         }
         high = (0xd800..=0xdbff).contains(&unit);
@@ -535,6 +545,14 @@ fn surrogate_error(token: &str) -> Option<String> {
 }
 
 pub(super) fn document_string(raw: &[u8]) -> Result<Option<String>> {
+    decoded_string(raw, false)
+}
+
+pub(super) fn evidence_string(raw: &[u8]) -> Result<Option<String>> {
+    decoded_string(raw, true)
+}
+
+fn decoded_string(raw: &[u8], evidence: bool) -> Result<Option<String>> {
     match raw {
         b"null" => Ok(None),
         [b'"', ..] => {
@@ -542,7 +560,9 @@ pub(super) fn document_string(raw: &[u8]) -> Result<Option<String>> {
                 .map_err(|_| "Cannot transcode invalid UTF-8 JSON text to UTF-16 string.")?;
             serde_json::from_str::<String>(text)
                 .map(Some)
-                .map_err(|error| surrogate_error(text).unwrap_or_else(|| error.to_string()))
+                .map_err(|error| {
+                    surrogate_error(text, evidence).unwrap_or_else(|| error.to_string())
+                })
         }
         _ => Err(element_type("String", raw)),
     }
@@ -575,6 +595,7 @@ fn truncated_error(text: &str, shape: Shape, error: &serde_json::Error) -> Optio
         "$"
     };
     Prefix {
+        evidence: false,
         text,
         rest: text,
         original: None,
@@ -605,6 +626,7 @@ pub(super) fn has_document_key(text: &str, matches: fn(&str) -> bool) -> Result<
         result: None,
     };
     let mut reader = Prefix {
+        evidence: false,
         text,
         rest: text,
         original: Some(text.as_bytes()),
@@ -619,6 +641,7 @@ pub(super) fn has_document_key(text: &str, matches: fn(&str) -> bool) -> Result<
 }
 
 struct Prefix<'a> {
+    evidence: bool,
     text: &'a str,
     rest: &'a str,
     original: Option<&'a [u8]>,
@@ -791,6 +814,15 @@ impl Prefix<'_> {
             if self.rest.starts_with(['}', ']']) {
                 if self.original.is_some() && self.rest.starts_with(if object { ']' } else { '}' })
                 {
+                    // At the start of a container JsonDocument is still
+                    // expecting its first property or value.
+                    if self.evidence && index == 0 {
+                        return Err(self.unexpected(if object {
+                            "is an invalid start of a property name. Expected a '\"'."
+                        } else {
+                            "is an invalid start of a value."
+                        }));
+                    }
                     return Err(self.unexpected("is invalid without a matching open."));
                 }
                 self.rest = &self.rest[1..];
@@ -1183,6 +1215,7 @@ fn read_engineering(text: &str, kind: &'static str) -> Result<Value> {
     let shape = Shape::Record(kind);
     raw_document(text, shape)?;
     Prefix {
+        evidence: false,
         text,
         rest: text,
         original: None,

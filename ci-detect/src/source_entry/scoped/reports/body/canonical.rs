@@ -24,6 +24,14 @@ impl Writer<'_> {
             byte(self.original.get(at))
         )
     }
+}
+
+impl JsonSink for Writer<'_> {
+    type Error = String;
+
+    fn read_string(&self, token: &[u8]) -> Result<String> {
+        materials::document_string(token)?.ok_or_else(|| INVALID.into())
+    }
 
     fn emit(&mut self, expected: &[u8]) -> Result<()> {
         let n = lean_report::matched(expected, &self.original[self.offset..]);
@@ -33,8 +41,17 @@ impl Writer<'_> {
         }
         Ok(())
     }
+}
 
-    fn string(&mut self, text: &str) -> Result<()> {
+// Raw reports compare as they stream. Evidence must finish writing the
+// entire value before its first byte comparison, including later errors.
+pub(in crate::source_entry::scoped) trait JsonSink {
+    type Error: From<String>;
+
+    fn read_string(&self, token: &[u8]) -> std::result::Result<String, Self::Error>;
+    fn emit(&mut self, expected: &[u8]) -> std::result::Result<(), Self::Error>;
+
+    fn string(&mut self, text: &str) -> std::result::Result<(), Self::Error> {
         let mut buf = Vec::new();
         text.serialize(&mut serde_json::Serializer::with_formatter(
             &mut buf, Canonical,
@@ -43,7 +60,7 @@ impl Writer<'_> {
         self.emit(&buf)
     }
 
-    fn value(&mut self, raw: &RawValue) -> Result<()> {
+    fn value(&mut self, raw: &RawValue) -> std::result::Result<(), Self::Error> {
         let token = raw.get().as_bytes();
         match token[0] {
             b'{' => {
@@ -53,14 +70,13 @@ impl Writer<'_> {
                     .0
                     .into_iter()
                     .map(|(key, value)| {
-                        let key =
-                            materials::document_string(key.get().as_bytes())?.ok_or(INVALID)?;
+                        let key = self.read_string(key.get().as_bytes())?;
                         Ok((key, value))
                     })
-                    .collect::<Result<Vec<_>>>()?;
+                    .collect::<std::result::Result<Vec<_>, Self::Error>>()?;
                 entries.sort_by(|a, b| a.0.encode_utf16().cmp(b.0.encode_utf16()));
                 if entries.windows(2).any(|w| w[0].0 == w[1].0) {
-                    return Err("JSON object contains duplicate keys.".into());
+                    return Err("JSON object contains duplicate keys.".to_owned().into());
                 }
                 self.emit(b"{")?;
                 for (i, (name, value)) in entries.into_iter().enumerate() {
@@ -85,7 +101,7 @@ impl Writer<'_> {
                 }
                 self.emit(b"]")
             }
-            b'"' => self.string(&materials::document_string(token)?.ok_or(INVALID)?),
+            b'"' => self.string(&self.read_string(token)?),
             b't' | b'f' | b'n' => self.emit(token),
             _ => self.emit(number::render(raw.get())?.as_bytes()),
         }
