@@ -1,8 +1,8 @@
 //! Shared current and delta prerequisites. The original snapshot owns policy
 //! and closure validation. Inspector supplements belong only to report loading.
 use super::{
-    AuthenticatedModule, Inputs, LeanPlan, Module, Options, Output, Reports, Result, manifest,
-    reports, snapshot::Snapshot, timed,
+    AuthenticatedModule, Delta, Inputs, LeanPlan, Module, Options, Output, Reports, Result,
+    bootstrap::Profile, manifest, reports, snapshot::Snapshot, timed,
 };
 use crate::policy::lean_closure;
 use indexmap::{IndexMap, IndexSet};
@@ -14,9 +14,17 @@ pub struct CheckedScope {
     plan: LeanPlan,
     files: IndexMap<String, AuthenticatedModule>,
     policy: manifest::Policy,
+    profile: Option<Profile>,
 }
 
 impl CheckedScope {
+    pub fn delta(&self) -> Option<Delta<'_>> {
+        Some(
+            self.profile
+                .as_ref()?
+                .view(&self.inputs.prepared.as_ref()?.changes),
+        )
+    }
     pub fn inputs(&self) -> &Inputs {
         &self.inputs
     }
@@ -62,14 +70,22 @@ impl Options<'_> {
             &inputs,
             files.iter().map(|(path, file)| (path.as_str(), file.row())),
         )?;
-        if self.delta {
+        let profile = if self.delta {
             super::topology::check(&inputs, managed)?;
-        }
+            let prepared = inputs
+                .prepared
+                .as_ref()
+                .ok_or_else(|| inputs.failure("missing protected comparison".into()))?;
+            Some(Profile::evaluate(&prepared.changes).map_err(|e| inputs.failure(e))?)
+        } else {
+            None
+        };
         Ok(CheckedScope {
             inputs,
             plan,
             files,
             policy,
+            profile,
         })
     }
 }
