@@ -8,6 +8,14 @@ verus! {
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum InflateStep { Deliver, Refill, Continue, Reject }
 
+// ZipArchiveEntry supplies a signed length to DeflateStream. The
+// material reader may still request bytes using the low 32 bits.
+pub fn deflate_exhausted(method: u16, length: u64) -> (exhausted: bool)
+    ensures exhausted == (method == 8 && length > i64::MAX),
+{
+    method == 8 && length > i64::MAX as u64
+}
+
 // Never read the next buffer before delivering the current bytes. A codec
 // that makes no progress with input remaining must not spin or skip data.
 pub fn inflate_step(end: bool, produced: usize, consumed: usize, available: usize)

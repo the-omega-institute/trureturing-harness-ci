@@ -117,6 +117,42 @@ fn statement_identity_binds_path_and_key_even_when_excluded_from_statement() {
 }
 
 #[test]
+fn negative_zip64_output_stops_deflate_before_decoding_but_not_stored() {
+    use flate2::{Compression, write::DeflateEncoder};
+    use std::io::Write;
+
+    let mut encoder = DeflateEncoder::new(Vec::new(), Compression::fast());
+    encoder.write_all(TEXT).unwrap();
+    let compressed = encoder.finish().unwrap();
+    let dir = tempdir().unwrap();
+    let path = dir.path().join("r");
+    let name = entry_name(ADDRESS);
+    let size = TEXT.len() as u64;
+    let negative = (1 << 63) | size;
+    let write = |method, data: &[u8], length| {
+        let zip = zip::tests::zip64_entry(&name, method, data, length);
+        fs::write(dir.path().join("r.materials.zip"), zip).unwrap();
+    };
+    for (method, data, length) in [(0, TEXT, negative), (8, &compressed[..], size)] {
+        write(method, data, length);
+        let row = authenticate(&path, PATH, false, vec![declaration()]).unwrap();
+        assert_eq!(row.material(0).unwrap().as_bytes(), TEXT);
+    }
+    for data in [&compressed[..], &[7][..]] {
+        write(8, data, negative);
+        let short = "Unable to read beyond the end of the stream.";
+        assert_eq!(
+            authenticate(&path, PATH, false, vec![declaration()])
+                .err()
+                .as_deref(),
+            Some(short)
+        );
+        let row = authenticate(&path, "D5/Other.lean", true, vec![declaration()]).unwrap();
+        assert_eq!(row.material(0).unwrap_err(), short);
+    }
+}
+
+#[test]
 fn exact_read_then_utf8_then_hash() {
     let failure = |raw: &[u8], size| load(false, declaration(), raw, size).err().unwrap();
     assert_eq!(
