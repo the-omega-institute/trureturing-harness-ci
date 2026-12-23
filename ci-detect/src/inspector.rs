@@ -229,6 +229,175 @@ mod tests {
              "manifestFile":"lake-manifest.json","inherited":false}]})
     }
 
+    const GIT_ERROR: &str =
+        "REG-MANIFEST-GIT-AGREEMENT: git package multisets differ from lake-manifest.json";
+    const PATH_ERROR: &str =
+        "REG-MANIFEST-PATH-AGREEMENT: path requires differ from package ownership";
+
+    fn mathlib() -> Value {
+        json!({
+            "type": "git", "name": "mathlib", "url": "https://example.test/mathlib",
+            "rev": "a".repeat(40), "inputRev": "v4.33.0", "subDir": null,
+            "configFile": "lakefile.lean", "manifestFile": "lake-manifest.json", "inherited": true
+        })
+    }
+
+    fn omega_root(revision: &str, tag: &str) -> Value {
+        json!({"packagesDir": ".lake/packages", "packages": [mathlib(), {
+            "type": "git", "scope": "the-omega-institute", "name": "omegamath",
+            "url": "https://example.test/omegamath", "rev": revision.repeat(40),
+            "inputRev": tag, "subDir": null, "configFile": "lakefile.toml",
+            "manifestFile": "lake-manifest.json", "inherited": false
+        }]})
+    }
+
+    fn shipped_manifests() -> [(&'static str, Value); 3] {
+        let path = |name: &str, dir: &str, config: &str, inherited: bool| {
+            json!({"type": "path", "name": name, "dir": dir, "configFile": config,
+                "manifestFile": "lake-manifest.json", "inherited": inherited})
+        };
+        let reg = json!({
+            "version": "1.2.0", "name": "regInspector", "packagesDir": "../../.lake/packages",
+            "packages": [
+                path("reg", "../../Reg", "lakefile.toml", false),
+                path("trureturing", "../..", "lakefile.toml", true),
+                path("leanInspectorInterface", "../lean-inspector-interface", "lakefile.toml", true),
+                mathlib(),
+                path("leanInspector", "../lean-inspector", "lakefile.lean", false)
+            ]
+        });
+        let mut host = reg.clone();
+        let packages = host["packages"].as_array_mut().unwrap();
+        packages.remove(4);
+        packages.remove(0);
+        packages[0]["inherited"] = false.into();
+        packages[1]["inherited"] = false.into();
+        let mut interface = host.clone();
+        interface["packages"].as_array_mut().unwrap().remove(1);
+        [
+            ("tools/lean-inspector-reg", reg),
+            ("tools/lean-inspector", host),
+            ("tools/lean-inspector-interface", interface),
+        ]
+    }
+
+    #[test]
+    fn downstream_reg_inspector_requires_its_manifest_pin_owner_and_path_without_omega() {
+        let [(workspace, manifest), ..] = shipped_manifests();
+        let root = json!({"packages": [mathlib()]});
+        let submit = |input| run(workspace, root.clone(), input);
+        assert_eq!(submit(manifest.clone()), Ok(()));
+        for (mutation, error) in [
+            (
+                "missing",
+                "REG-MANIFEST-MISSING: tools/lean-inspector-reg requires its lakefile and lake-manifest.json",
+            ),
+            ("pin", GIT_ERROR),
+            ("owner", PATH_ERROR),
+            ("path", PATH_ERROR),
+        ] {
+            let mut changed = manifest.clone();
+            match mutation {
+                "missing" => changed = Value::Null,
+                "pin" => changed["packages"][3]["rev"] = "b".repeat(40).into(),
+                "owner" => changed["packages"][0]["inherited"] = true.into(),
+                "path" => changed["packages"][0]["dir"] = "../other".into(),
+                _ => unreachable!(),
+            }
+            assert_eq!(submit(changed).unwrap_err(), error, "{mutation}");
+            assert_eq!(submit(manifest.clone()), Ok(()), "{mutation}");
+        }
+    }
+
+    #[test]
+    fn advancing_the_consumer_omega_pin_leaves_all_shipped_manifests_unchanged() {
+        let manifests = shipped_manifests();
+        for root in [omega_root("b", "v1.1.0"), omega_root("c", "v1.2.0")] {
+            for (workspace, manifest) in &manifests {
+                let submit = |input| run(workspace, root.clone(), input);
+                assert_eq!(submit(manifest.clone()), Ok(()), "{workspace}");
+                for inherited in [false, true] {
+                    let mut pin = root["packages"][1].clone();
+                    pin["inherited"] = inherited.into();
+                    let mut locked = manifest.clone();
+                    locked["packages"].as_array_mut().unwrap().push(pin);
+                    assert_eq!(submit(locked).unwrap_err(), GIT_ERROR, "{workspace}");
+                    assert_eq!(submit(manifest.clone()), Ok(()), "{workspace}");
+                }
+            }
+        }
+    }
+
+    #[test]
+    fn inspector_inputs_and_package_failures_keep_the_first_error_and_recover() {
+        let root = omega_root("b", "v1.1.0").to_string();
+        let invalid_pin = omega_root("B", "v1.1.0").to_string();
+        for (workspace, manifest) in shipped_manifests() {
+            let submit = |root: Option<&str>, manifest: Option<&str>, lakefile: bool| {
+                let input = json!({"workspace": workspace, "root": root,
+                    "manifest": manifest, "lakefile": lakefile});
+                check(input.to_string().as_bytes())
+            };
+            let missing = format!(
+                "REG-MANIFEST-MISSING: {workspace} requires its lakefile and lake-manifest.json"
+            );
+            let first = if workspace == REG {
+                missing.as_str()
+            } else {
+                "REG-MANIFEST-INVALID: packages must be an array"
+            };
+            assert_eq!(
+                submit(Some("{}"), None, false).unwrap_err(),
+                first,
+                "{workspace}"
+            );
+            let no_root = submit(None, Some("{"), false);
+            if workspace == REG {
+                assert_eq!(
+                    no_root.unwrap_err(),
+                    "REG-MANIFEST-INVALID: missing root lake-manifest.json"
+                );
+            } else {
+                assert_eq!(no_root, Ok(()), "{workspace}");
+            }
+            assert_eq!(
+                submit(Some(&invalid_pin), Some("{"), false).unwrap_err(),
+                "REG-MANIFEST-INVALID: root omegamath requires one release-tagged Git pin with a resolved OID in .lake/packages"
+            );
+            assert_eq!(submit(Some(&root), None, false).unwrap_err(), missing);
+            assert_eq!(
+                submit(Some(&root), Some("{"), false).unwrap_err(),
+                format!("REG-MANIFEST-INVALID: {workspace} requires its lakefile")
+            );
+
+            let check_host = |value: &Value| submit(Some(&root), Some(&value.to_string()), true);
+            let mut changed = manifest.clone();
+            changed["packages"][0]["inherited"] = true.into();
+            assert_eq!(check_host(&changed).unwrap_err(), PATH_ERROR, "{workspace}");
+            let git = changed["packages"]
+                .as_array_mut()
+                .unwrap()
+                .iter_mut()
+                .find(|p| p["type"] == "git")
+                .unwrap();
+            git["inherited"] = false.into();
+            assert_eq!(
+                check_host(&changed).unwrap_err(),
+                "REG-MANIFEST-INHERITED: every Reg git package must be inherited",
+                "{workspace}"
+            );
+            changed["packages"].as_array_mut().unwrap().push(mathlib());
+            assert_eq!(check_host(&changed).unwrap_err(), GIT_ERROR, "{workspace}");
+            changed["packagesDir"] = "../.lake/packages".into();
+            assert_eq!(
+                check_host(&changed).unwrap_err(),
+                "REG-MANIFEST-PACKAGES-DIR: expected ../../.lake/packages",
+                "{workspace}"
+            );
+            assert_eq!(check_host(&manifest), Ok(()), "{workspace}");
+        }
+    }
+
     #[test]
     fn reg_owns_a_manifest_even_without_omega() {
         let empty = json!({"packages":[]});
