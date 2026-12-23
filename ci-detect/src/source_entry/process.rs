@@ -147,6 +147,22 @@ fn start_error(executable: &Path, path: &Path, error: io::Error) -> Failure {
     }
 }
 
+// The managed launcher refused an inaccessible regular file named git
+// before searching PATH. Preserve that diagnostic for repository reads.
+// This check never selects the file as a program or follows a Git symlink.
+pub(super) fn check_repository_git(root: &Path) -> Result<()> {
+    use rustix::io::Errno;
+    let git = root.join("git");
+    if git.symlink_metadata().is_ok_and(|m| m.is_file())
+        && let Err(error @ (Errno::ACCESS | Errno::PERM)) =
+            rustix::fs::access(&git, rustix::fs::Access::EXEC_OK)
+    {
+        let root = root.canonicalize().unwrap_or_else(|_| root.to_owned());
+        return Err(start_error(&root.join("git"), &root, error.into()).detail);
+    }
+    Ok(())
+}
+
 // Process.Start selects one executable. execvp can instead try a later PATH
 // entry or pass an unrecognised image to a shell, losing the launch errno.
 fn git_command(path: &Path, args: &[&str]) -> std::result::Result<Command, Failure> {

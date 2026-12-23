@@ -238,4 +238,90 @@ mod tests {
             );
         }
     }
+
+    #[test]
+    fn repository_read_rejects_a_non_executable_git_before_path_lookup() {
+        use rustix::{
+            fs::{Access, access},
+            io::Errno,
+        };
+        use std::fs;
+        let repo = tempfile::tempdir().unwrap();
+        let root = repo.path().canonicalize().unwrap();
+        let git = root.join("git");
+        fs::write(&git, b"data").unwrap();
+        let expected = match access(&git, Access::EXEC_OK) {
+            Err(Errno::ACCESS) => "Permission denied",
+            Err(Errno::PERM) => "Operation not permitted",
+            other => panic!("expected denied execute access: {other:?}"),
+        };
+        assert!(check_source(&root, &root, &[]).stderr.contains("USAGE:"));
+        for args in [
+            &["check-source", "--current"][..],
+            &["check-source", "--current", "--protected-base", "HEAD"],
+            &["check-current", "--changed-paths-from", "unread"],
+            &[
+                "check-current",
+                "--scope-base",
+                "HEAD",
+                "--changed-paths-from",
+                "unread",
+            ],
+            &[
+                "check-delta",
+                "--protected-base",
+                "HEAD",
+                "--changed-paths-from",
+                "unread",
+            ],
+        ] {
+            let opts: Vec<_> = args.iter().map(OsString::from).collect();
+            let out = if args[0] == "check-source" {
+                check_source(&root, &root, &opts[1..])
+            } else {
+                scoped::parse(&opts)
+                    .unwrap()
+                    .read_repository(&root, &root)
+                    .err()
+                    .unwrap()
+            };
+            assert_eq!(out.exit, 2);
+            assert!(out.stdout.is_empty());
+            assert_eq!(
+                out.stderr,
+                format!(
+                    "INFRASTRUCTURE_FAILURE An error occurred trying to start process '{}' with working directory '{}'. {expected}\n",
+                    git.display(),
+                    root.display()
+                )
+            );
+        }
+    }
+
+    #[test]
+    fn git_preflight_does_not_resolve_programs_or_follow_links() {
+        use std::{
+            fs,
+            os::unix::fs::{PermissionsExt, symlink},
+        };
+        let repo = tempfile::tempdir().unwrap();
+        let root = repo.path();
+        let git = root.join("git");
+        let preflight = || process::check_repository_git(root).unwrap();
+        preflight();
+        fs::create_dir(&git).unwrap();
+        preflight();
+        fs::remove_dir(&git).unwrap();
+        fs::write(root.join("data"), b"plain").unwrap();
+        symlink("data", &git).unwrap();
+        preflight();
+        fs::remove_file(&git).unwrap();
+        fs::write(&git, b"").unwrap();
+        fs::set_permissions(&git, fs::Permissions::from_mode(0o700)).unwrap();
+        if rustix::fs::access(&git, rustix::fs::Access::EXEC_OK).is_ok() {
+            preflight();
+        }
+        fs::remove_file(&git).unwrap();
+        preflight();
+    }
 }
