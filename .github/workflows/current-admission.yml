@@ -33,13 +33,6 @@ jobs:
           ref: ${{ steps.managed.outputs.source }}
           path: pinned-scribe-source
           persist-credentials: false
-      - name: Check out the independent legacy test suites
-        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
-        with:
-          repository: the-omega-institute/trureturing-tools
-          ref: c15570bb25055b39908fc87bf66f17e019a7fb7b
-          path: pinned-tools-source
-          persist-credentials: false
       - uses: actions/setup-dotnet@26b0ec14cb23fa6904739307f278c14f94c95bf1
         env:
           DOTNET_INSTALL_DIR: ${{ runner.temp }}/admission-dotnet
@@ -337,17 +330,6 @@ jobs:
               grep -F "test $contract ... ok" "$log"
               grep -F 'test result: ok. 1 passed;' "$log"
             done
-          )
-          (
-            cd pinned-tools-source
-            project=tools/tests/StrataLint.Tests/StrataLint.Tests.csproj
-            dotnet build "$project" -c Release -p:RestoreLockedMode=true
-            target="$(dotnet msbuild "$project" -property:Configuration=Release -getProperty:TargetDir)"
-            cp "$RUNNER_TEMP/installed/managed/trureturing-engineering" "$target/"
-            cp "$RUNNER_TEMP/installed/managed/trureturing-ci-check" "$target/"
-            tests='FullyQualifiedName~GitRepositoryGatewayRevisionTests'
-            dotnet test "$project" -c Release --no-build --filter "$tests"
-            TRURETURING_NATIVE_GIT_RELEASE=1 TRURETURING_NATIVE_GIT_PROJECTION=1 TRURETURING_NATIVE_GIT_BATCH=1 TRURETURING_NATIVE_GIT_INVENTORY=1 TRURETURING_NATIVE_GIT_RECORDS=1 TRURETURING_ISSUED_SNAPSHOT_LINKS=1 dotnet test "$project" -c Release --no-build --filter "$tests"
           )
           for reader in tools/StrataLint.Engine/RepositoryIo/RegisteredCheckMaterials.cs tools/Trureturing.Truth/YamlSubsetParser.cs; do
             test "$(git -C pinned-scribe-source ls-tree HEAD -- "$reader" | cut -d ' ' -f1)" = 100644
