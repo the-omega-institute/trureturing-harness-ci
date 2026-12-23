@@ -3,11 +3,13 @@ use super::{
     manifest::Policy,
     materials,
     render::{Diagnostic, Stage},
+    scoped,
 };
 use crate::{
     coordinates::{self, Event},
     current_capacity::{self, snapshot},
     finding_order,
+    gid::semantic_path,
     git_release::Changes,
     policy::{self, source_catalog},
 };
@@ -83,6 +85,56 @@ fn current_findings(current: &Snapshot, names: &[&[u16]], managed: &Path) -> Res
     });
     capacity(request, false)
 }
+
+fn delta_findings(
+    names: &[&[u16]],
+    baseline: &Snapshot,
+    changes: &Changes,
+    count: impl FnMut(usize) -> Option<u32>,
+) -> Result<Vec<Finding>> {
+    let original = wide(baseline.files.keys());
+    let entries = wide(changes.keys());
+    let kinds: Vec<_> = changes.values().map(|&n| i32::from(n)).collect();
+    let request = snapshot::delta(
+        [3000, 96, 192],
+        names,
+        &views(&original),
+        &views(&entries),
+        &kinds,
+        count,
+    );
+    capacity(request, true)
+}
+
+fn scoped_rows(rows: Vec<Finding>) -> Vec<scoped::Finding> {
+    rows.into_iter()
+        .map(|row| scoped::Finding::new(&row.path, &row.message, row.observe.then_some(0)))
+        .collect()
+}
+
+pub(super) fn current_capacity(current: &Snapshot, managed: &Path) -> Result<Vec<scoped::Finding>> {
+    let names = wide(current.files.keys());
+    current_findings(current, &views(&names), managed).map(scoped_rows)
+}
+
+pub(super) fn delta_capacity(
+    current: &Snapshot,
+    baseline: &Snapshot,
+    changes: &Changes,
+) -> Result<Vec<scoped::Finding>> {
+    let names = wide(current.files.keys());
+    delta_findings(&views(&names), baseline, changes, |i| {
+        let (path, file) = current.files.get_index(i)?;
+        // RepositoryFile.Text is empty for opaque entries, even if bytes are present.
+        lines(if semantic_path::historical(path) >= 2 {
+            &[]
+        } else {
+            file.bytes()
+        })
+    })
+    .map(scoped_rows)
+}
+
 fn stratum(s: &str) -> Option<i32> {
     let key = s.trim();
     if let Ok(value) = key.parse::<i32>() {
@@ -215,18 +267,10 @@ pub(super) fn evaluate(
             0 => stamp(&mut result, &findings)?,
             1 => {
                 let base = baseline.ok_or("source delta requires a protected snapshot")?;
-                let original = wide(base.files.keys());
-                let entries = wide(changes.keys());
-                let kinds: Vec<_> = changes.values().map(|&n| i32::from(n)).collect();
-                let request = snapshot::delta(
-                    [3000, 96, 192],
-                    &paths_now,
-                    &views(&original),
-                    &views(&entries),
-                    &kinds,
-                    |i| lines(current.files.get_index(i)?.1.bytes()),
-                );
-                stamp(&mut result, &capacity(request, true)?)?;
+                let rows = delta_findings(&paths_now, base, changes, |i| {
+                    lines(current.files.get_index(i)?.1.bytes())
+                })?;
+                stamp(&mut result, &rows)?;
             }
             2 => paths(current, &paths_now, policy, &mut result.diagnostics)?,
             _ => return Err("unknown source stage".into()),

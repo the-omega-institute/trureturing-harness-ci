@@ -568,7 +568,7 @@ fn duplicate_body_uses_authenticated_metadata_once_in_the_selected_slot() {
         let rows = v["diagnostics"].as_array().unwrap();
         assert_eq!(rows.len(), usize::from(selected));
         if selected {
-            assert_eq!(remaining, [31, 8, 1, 17, 3, 34]);
+            assert_eq!(remaining, [31, 8, 1, 17, 34]);
             assert_eq!(rows[0]["RuleId"]["Value"], "SL-028");
             assert_eq!(rows[0]["AdmissionEffect"], OBSERVE);
             assert_eq!(rows[0]["DisplaySeverity"], 1);
@@ -579,6 +579,29 @@ fn duplicate_body_uses_authenticated_metadata_once_in_the_selected_slot() {
             );
         }
     }
+}
+
+#[test]
+fn selected_skeleton_and_capacity_checks_run_in_priority_order() {
+    let path = "Blueprint/D5/F.scribe.cs";
+    let (out, times) = scoped(&[(path, 1)], false, &[], |ctx, r| {
+        delta_body(ctx, r, &indexmap::IndexMap::new(), |_, other| {
+            assert!(!matches!(other, DeltaRule::Skeleton | DeltaRule::Capacity));
+            Ok(vec![])
+        })
+    });
+    let ev = events(&times);
+    let positions = |id: &str| ev.iter().position(|e| e.0 == id).unwrap();
+    assert!(positions("rule-sl-025") < positions("rule-sl-003"));
+    assert_eq!(out.exit, 1, "{}", out.stderr);
+    let v = parsed(&out);
+    let rows = v["diagnostics"].as_array().unwrap();
+    assert_eq!(rows.len(), 2, "{v}");
+    assert_eq!(rows[0]["RuleId"]["Value"], "SL-022");
+    assert_eq!(rows[0]["AdmissionEffect"], HUMAN);
+    assert_eq!(rows[1]["RuleId"]["Value"], "SL-025");
+    assert_eq!(rows[1]["Path"], path);
+    assert_eq!(rows[1]["AdmissionEffect"], BLOCK);
 }
 
 #[test]
@@ -619,14 +642,14 @@ fn real_bootstrap_annotation_other_gate_block_and_plane_have_distinct_votes() {
             &[("tools/tests/changed", 1)],
             false,
             &[observation],
-            |ctx, r| {
-                delta_body(ctx, r, &indexmap::IndexMap::new(), |_, r| match r {
-                    DeltaRule::Capacity => Ok(extra
-                        .map(|e| Finding::new("z\r\n##[warning]", "one\r##[two]\nend", Some(e)))
-                        .into_iter()
-                        .collect()),
-                    _ => panic!("unexpected body {r:?}"),
-                })
+            |ctx, r| match r {
+                DeltaRule::Capacity => Ok(extra
+                    .map(|e| Finding::new("z\r\n##[warning]", "one\r##[two]\nend", Some(e)))
+                    .into_iter()
+                    .collect()),
+                _ => delta_body(ctx, r, &indexmap::IndexMap::new(), |_, r| {
+                    panic!("unexpected body {r:?}")
+                }),
             },
         );
         assert_eq!(out.exit, exit, "{name} {}", out.stderr);

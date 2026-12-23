@@ -78,6 +78,10 @@ fn select<'a>(mode: Selection, raw: &[&'a str]) -> Result<(bool, Vec<&'a str>)> 
     }
 }
 
+pub(super) fn is_protected(path: &str) -> Result<bool> {
+    Ok(select(Selection::Any, &[path])?.0)
+}
+
 fn paths(changes: &Changes) -> Vec<&str> {
     changes.keys().map(String::as_str).collect()
 }

@@ -1,0 +1,178 @@
+use super::*;
+use crate::source_entry::materials::ENGINEERING;
+
+fn rows(findings: &[Finding]) -> Vec<(String, String, Option<i32>)> {
+    let text = |s: &Option<Vec<u16>>| String::from_utf16(s.as_ref().unwrap()).unwrap();
+    findings
+        .iter()
+        .map(|f| (text(&f.path), text(&f.message), f.effect))
+        .collect()
+}
+
+#[test]
+fn current_capacity_reads_registration_before_buckets_and_leaves_block_implicit() {
+    let mut inputs = Inputs::default();
+    let now = &mut inputs.current;
+    put(now, "Meta/FILEMAP.toml", Some(FILEMAP));
+    put(
+        now,
+        "Meta/domains.yaml",
+        Some(b"domains: {A: {stratum: S2, definition: text}}"),
+    );
+    for i in 0..193 {
+        put(now, &format!("D/{i}"), None);
+    }
+    put(now, "b", Some(&[b'\n'; 1001]));
+    put(now, "a", Some(&[b'\n'; 801]));
+    put(now, "ignored", Some(&[b'\n'; 1001]));
+    let mut scope = CheckedScope {
+        policy: manifest::load(now).unwrap(),
+        inputs,
+        plan: LeanPlan {
+            targets: vec![],
+            programs: vec![],
+            definitions: IndexMap::new(),
+            projection_affected: false,
+        },
+        files: IndexMap::new(),
+        profile: None,
+    };
+    let managed = Path::new("install/managed");
+    assert_eq!(
+        rows(&scope.current_capacity(managed).unwrap()),
+        [(
+            "Meta/ci-checks.json".into(),
+            "missing check material registration: Meta/ci-checks.json: SL-003".into(),
+            None
+        )]
+    );
+    let registration = br#"{"schema":"ci-check-input-registration-v2",
+        "checks":[{"id":"SL-003","materials":["b","a"],"material_excludes":[]}]}"#;
+    put(
+        &mut scope.inputs.current,
+        "Meta/ci-checks.json",
+        Some(registration),
+    );
+    assert_eq!(
+        rows(&scope.current_capacity(managed).unwrap()),
+        [
+            (
+                "a".into(),
+                "artifact spans 801 lines (soft limit 800, hard limit 1000)".into(),
+                Some(0)
+            ),
+            ("b".into(), "artifact exceeds 1000 lines".into(), None),
+            (
+                "D".into(),
+                "directory contains 193 files (repository tolerance 192)".into(),
+                None
+            ),
+        ]
+    );
+    put(
+        &mut scope.inputs.current,
+        "Blueprint/D5/F.md",
+        Some(b"# test"),
+    );
+    let out = scope.current_rules(
+        managed,
+        || {
+            Ok(|id| {
+                assert!(!matches!(id, 3 | 25));
+                Ok(vec![])
+            })
+        },
+        || Ok(Canonical::Accepted),
+    );
+    assert_eq!(out.exit, 1);
+    let v: serde_json::Value = serde_json::from_slice(&out.stdout).unwrap();
+    let rows: Vec<_> = v["diagnostics"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .filter(|r| matches!(r["RuleId"]["Value"].as_str(), Some("SL-003" | "SL-025")))
+        .map(|r| {
+            (
+                r["Path"].as_str().unwrap(),
+                r["AdmissionEffect"].as_i64().unwrap(),
+            )
+        })
+        .collect();
+    assert_eq!(
+        rows,
+        [("D", 1), ("a", 0), ("b", 1), ("Blueprint/D5/F.md", 1)]
+    );
+}
+
+#[test]
+fn current_capacity_distinguishes_present_and_index_only_pins() {
+    use crate::source_entry::{git::PIN, rules};
+    let mut now = Snapshot::default();
+    let registration = br#"{"schema":"ci-check-input-registration-v2","checks":[{
+        "id":"SL-003","materials":["tools/Architecture/BannedSymbols.txt"],"material_excludes":[]}]}"#;
+    put(&mut now, "Meta/ci-checks.json", Some(registration));
+    put(
+        &mut now,
+        "Meta/ReportProducers/managed-analyzer-inputs.json",
+        Some(b"{"),
+    );
+    now.inventory.insert(PIN.into(), Some("100644".into()));
+    let check = |s: &Snapshot| {
+        let result = rules::current_capacity(s, Path::new("install/managed")).unwrap();
+        assert_eq!(result.len(), 1);
+        rows(&result).remove(0).1
+    };
+    assert!(check(&now).contains("invalid analyzer declaration"));
+    put(&mut now, PIN, Some(b"pin"));
+    assert!(
+        check(&now)
+            .ends_with("registered input is absent: SL-003: tools/Architecture/BannedSymbols.txt")
+    );
+}
+
+#[test]
+fn delta_capacity_keeps_raw_copy_sources_and_reads_only_delta_inputs() {
+    let mut now = Snapshot::default();
+    let mut old = Snapshot::default();
+    put(
+        &mut now,
+        ENGINEERING,
+        Some(br#"{"version":1,"projects":[],"historical_projects":[],"rule_build_inputs":[]}"#),
+    );
+    put(&mut now, "Meta/ci-checks.json", Some(b"{"));
+    for i in 0..97 {
+        let path = format!("D/{i}");
+        put(&mut now, &path, None);
+        put(&mut old, &path, None);
+    }
+    let opaque = "docs/develop/theory/x";
+    let note = "Library/x.Md";
+    put(&mut now, opaque, Some(b"\xff"));
+    put(&mut now, note, Some(&[b'\n'; 3001]));
+    now.decode().unwrap();
+    let changes = IndexMap::from([("D/0".into(), 3), (opaque.into(), 0), (note.into(), 0)]);
+    let profile = Profile::evaluate(&changes).unwrap();
+    let check = |base: &Snapshot| {
+        DeltaRuleContext::create(
+            profile.view(&changes),
+            &now,
+            base,
+            |_| true,
+            Path::new("install/managed"),
+        )
+        .unwrap()
+        .delta_capacity()
+        .unwrap()
+    };
+    let findings = rows(&check(&old));
+    assert_eq!(findings.len(), 2);
+    let message = "library document spans 3001 lines (hard limit 3000); split material into separate notes and link related notes";
+    assert_eq!(findings[0], (note.into(), message.into(), None));
+    assert_eq!(findings[1].0, "D");
+    assert_eq!(findings[1].2, Some(0));
+    old.files.shift_remove("D/96");
+    put(&mut old, "D/old", None);
+    let growth = rows(&check(&old));
+    assert_eq!(growth[1].2, None);
+    assert!(growth[1].1.starts_with("directory contains 97 files"));
+}

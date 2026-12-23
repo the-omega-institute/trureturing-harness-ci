@@ -305,6 +305,8 @@ fn delta_body(
     remaining: impl FnOnce(&DeltaRuleContext<'_>, DeltaRule) -> Result<Vec<Finding>>,
 ) -> Result<Vec<Finding>> {
     match rule {
+        DeltaRule::Capacity => ctx.delta_capacity(),
+        DeltaRule::Skeleton => ctx.blueprint_delta(),
         DeltaRule::Bootstrap => Ok(ctx
             .changes()
             .bootstrap_findings()?
@@ -325,6 +327,7 @@ impl super::CheckedScope {
     /// rule-passes timer. The caller supplies the remaining current bodies.
     pub fn current_rules<B>(
         &self,
+        managed: &std::path::Path,
         prepare: impl FnOnce() -> Result<B>,
         canonicalize: impl FnOnce() -> Result<Canonical>,
     ) -> Output
@@ -353,6 +356,8 @@ impl super::CheckedScope {
                                 self.inputs.current.files.contains_key(path)
                             })
                         }
+                        3 => self.current_capacity(managed),
+                        25 => self.blueprint_current(),
                         _ => body(rule),
                     },
                 ))
