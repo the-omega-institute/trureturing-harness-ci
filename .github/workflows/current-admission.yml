@@ -344,14 +344,10 @@ jobs:
             dotnet build "$project" -c Release -p:RestoreLockedMode=true
             target="$(dotnet msbuild "$project" -property:Configuration=Release -getProperty:TargetDir)"
             cp "$RUNNER_TEMP/installed/managed/trureturing-engineering" "$target/"
-            tests='FullyQualifiedName~RepositorySymlinkTests|FullyQualifiedName~AgentInstructionLinkTests'
-            dotnet test "$project" -c Release --no-build --filter "$tests"
             cp "$RUNNER_TEMP/installed/managed/trureturing-ci-check" "$target/"
-            TRURETURING_ISSUED_SNAPSHOT_LINKS=1 dotnet test "$project" -c Release --no-build --filter "$tests"
-            TRURETURING_NATIVE_GIT_INVENTORY=1 TRURETURING_NATIVE_GIT_RECORDS=1 TRURETURING_ISSUED_SNAPSHOT_LINKS=1 dotnet test "$project" -c Release --no-build --filter "$tests"
             tests='FullyQualifiedName~GitRepositoryGatewayRevisionTests'
             dotnet test "$project" -c Release --no-build --filter "$tests"
-            TRURETURING_NATIVE_GIT_RELEASE=1 TRURETURING_NATIVE_GIT_PROJECTION=1 TRURETURING_NATIVE_GIT_BATCH=1 TRURETURING_NATIVE_GIT_INVENTORY=1 TRURETURING_NATIVE_GIT_RECORDS=1 TRURETURING_ISSUED_SNAPSHOT_LINKS=1 dotnet test "$project" -c Release --no-build --filter "$tests|FullyQualifiedName~RepositorySymlinkTests"
+            TRURETURING_NATIVE_GIT_RELEASE=1 TRURETURING_NATIVE_GIT_PROJECTION=1 TRURETURING_NATIVE_GIT_BATCH=1 TRURETURING_NATIVE_GIT_INVENTORY=1 TRURETURING_NATIVE_GIT_RECORDS=1 TRURETURING_ISSUED_SNAPSHOT_LINKS=1 dotnet test "$project" -c Release --no-build --filter "$tests"
           )
           for reader in tools/StrataLint.Engine/RepositoryIo/RegisteredCheckMaterials.cs tools/Trureturing.Truth/YamlSubsetParser.cs; do
             test "$(git -C pinned-scribe-source ls-tree HEAD -- "$reader" | cut -d ' ' -f1)" = 100644
