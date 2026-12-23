@@ -43,7 +43,7 @@ jobs:
           ref: 19f97caf9a2d6ae91fa3915202a93b417bca2352
           path: historical-tools
           persist-credentials: false
-      - uses: actions/setup-python@v6
+      - uses: actions/setup-python@v7
         with:
           python-version: "3.14"
       - name: Build and test the native survey
