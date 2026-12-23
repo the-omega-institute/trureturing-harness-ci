@@ -304,9 +304,11 @@ fn delta_body(
     files: &indexmap::IndexMap<String, super::AuthenticatedModule>,
     root: &std::path::Path,
     managed: &std::path::Path,
+    scan: impl FnMut(&str) -> Result<Vec<Vec<u16>>>,
     remaining: impl FnOnce(&DeltaRuleContext<'_>, DeltaRule) -> Result<Vec<Finding>>,
 ) -> Result<Vec<Finding>> {
     match rule {
+        DeltaRule::Narrative => ctx.narrative_findings(scan),
         DeltaRule::Judge => ctx.judge_surface_revision_materialization(),
         DeltaRule::Imports => ctx.registration_import_direction(files, root, managed),
         DeltaRule::Anchors => ctx.resolvable_anchors(files),
@@ -325,7 +327,7 @@ fn delta_body(
             .into_iter()
             .map(|(path, message)| Finding::new(&path, &message, None))
             .collect()),
-        _ => remaining(ctx, rule),
+        DeltaRule::Utility => remaining(ctx, rule),
     }
 }
 
@@ -388,10 +390,12 @@ impl super::CheckedScope {
     }
 
     /// The validated protected comparison supplies both the registry and the
-    /// iteration order. The caller supplies the remaining selected bodies.
+    /// iteration order. Only the trusted Scribe scanner sees selected source
+    /// text. Its messages retain their original UTF-16 code units.
     pub fn delta_rules(
         &self,
         managed: &std::path::Path,
+        mut scan: impl FnMut(&str) -> Result<Vec<Vec<u16>>>,
         mut body: impl FnMut(&DeltaRuleContext<'_>, DeltaRule) -> Result<Vec<Finding>>,
     ) -> Output {
         let plane = &self.inputs.observations;
@@ -409,6 +413,7 @@ impl super::CheckedScope {
                     self.files(),
                     &self.inputs.root,
                     managed,
+                    &mut scan,
                     &mut body,
                 )
             },

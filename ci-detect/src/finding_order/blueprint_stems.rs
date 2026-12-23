@@ -5,6 +5,7 @@ use crate::policy::{
 use indexmap::IndexMap;
 
 mod narrative;
+pub(crate) use narrative::plan as narrative_plan;
 
 enum Entry<'a> {
     Markdown(&'a [u16]),

@@ -38,6 +38,27 @@ impl PartialEq for Body {
 }
 impl Eq for Body {}
 
+/// Complete both snapshot passes before scanning. Missing entries do not
+/// participate in the byte groups, even when another file has an empty body.
+pub(crate) fn plan<E>(
+    mut rows: Vec<Narrative>,
+    mut read: impl FnMut(usize, bool) -> std::result::Result<Option<Vec<u8>>, E>,
+) -> std::result::Result<Vec<usize>, E> {
+    let mut bodies = IndexSet::new();
+    for deleted in [true, false] {
+        for (i, row) in rows.iter_mut().enumerate() {
+            if deleted {
+                row.group = None;
+            }
+            if blueprint::narrative_body(*row, deleted) {
+                row.group = read(i, deleted)?.map(|bytes| bodies.insert_full(Body(bytes)).0);
+            }
+        }
+    }
+    // No group is ever removed, so all assigned indices are below bodies.len().
+    Ok(blueprint::narrative_plan(&rows, bodies.len()))
+}
+
 // SAFETY: each borrowed buffer stays pinned until the next callback or return.
 unsafe fn run(
     mode: i32,
@@ -84,29 +105,26 @@ unsafe fn run(
         return Ok(0);
     }
 
-    // RawChangeSet derives Paths from Entries without reordering or duplicates.
-    // A deleted path need not be present in the current snapshot.
-    let mut bodies = IndexSet::new();
-    for step in [Step::DeletedBytes, Step::AddedBytes] {
-        for (i, row) in rows.iter_mut().enumerate() {
-            if !blueprint::narrative_body(*row, step == Step::DeletedBytes) {
-                continue;
+    let indices = plan(rows, |i, deleted| {
+        let step = if deleted {
+            Step::DeletedBytes
+        } else {
+            Step::AddedBytes
+        };
+        let mut data = ptr::null();
+        match ask(step, i as i32, &mut data, &mut 0) {
+            -1 => Ok(None),
+            0 => Ok(Some(Vec::new())),
+            n if n > 0 && valid_span(data, n as usize) => {
+                // SAFETY: copy before the managed side can release its pin.
+                Ok(Some(
+                    unsafe { slice::from_raw_parts(data, n as usize) }.to_vec(),
+                ))
             }
-            let mut data = ptr::null();
-            let bytes = match ask(step, i as i32, &mut data, &mut 0) {
-                -1 => continue, // absent in the corresponding snapshot
-                0 => Vec::new(),
-                n if n > 0 && valid_span(data, n as usize) => {
-                    // SAFETY: copy before the managed side can release its pin.
-                    unsafe { slice::from_raw_parts(data, n as usize) }.to_vec()
-                }
-                _ => return Err(()),
-            };
-            row.group = Some(bodies.insert_full(Body(bytes)).0);
+            _ => Err(()),
         }
-    }
-    // No group is ever removed, so every assigned index is below bodies.len().
-    for index in blueprint::narrative_plan(&rows, bodies.len()) {
+    })?;
+    for index in indices {
         if ask(Step::Scan, index as i32, &mut ptr::null(), &mut 0) != 0 {
             return Err(());
         }

@@ -474,6 +474,10 @@ fn fixture_body(
         files,
         Path::new("repo"),
         Path::new("install/managed"),
+        |text| {
+            assert_eq!(text, "now");
+            Ok(vec![])
+        },
         remaining,
     )
 }
@@ -779,6 +783,7 @@ fn selected_skeleton_and_capacity_checks_run_in_priority_order() {
     let ev = events(&times);
     let positions = |id: &str| ev.iter().position(|e| e.0 == id).unwrap();
     assert!(positions("rule-sl-025") < positions("rule-sl-003"));
+    assert!(positions("rule-sl-003") < positions("rule-sl-032"));
     assert_eq!(out.exit, 1, "{}", out.stderr);
     let v = parsed(&out);
     let rows = v["diagnostics"].as_array().unwrap();
@@ -1063,5 +1068,52 @@ fn every_selected_delta_exception_prevents_later_bodies() {
             format!("Rule catalog execution failed closed: body {fail}\n")
         );
         assert_eq!(events(&t).len(), i + 2);
+    }
+}
+
+#[test]
+fn narrative_selection_keeps_the_rule_timer_and_scans_only_the_changed_sources() {
+    use std::path::Path;
+    for (path, calls) in [("Blueprint/B.scribe.cs", 1), ("other.scribe.cs", 0)] {
+        let mut seen = Vec::new();
+        let (out, times) = scoped(&[(path, 1)], false, &[], |ctx, rule| {
+            delta_body(
+                ctx,
+                rule,
+                &Default::default(),
+                Path::new("repo"),
+                Path::new("install/managed"),
+                |source| {
+                    seen.push(source.to_owned());
+                    Ok(vec!["diagnostic".encode_utf16().collect()])
+                },
+                |_, r| {
+                    assert_eq!(r, DeltaRule::Utility);
+                    Ok(vec![])
+                },
+            )
+        });
+        assert_eq!(seen, vec!["now"; calls]);
+        assert_eq!(
+            events(&times)
+                .iter()
+                .filter(|e| e.0 == "rule-sl-032")
+                .count(),
+            calls
+        );
+        let result = parsed(&out);
+        let rows: Vec<_> = result["diagnostics"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .filter(|r| r["RuleId"]["Value"] == "SL-032")
+            .collect();
+        assert_eq!(rows.len(), calls);
+        if calls > 0 {
+            assert_eq!(rows[0]["Path"], path);
+            assert_eq!(rows[0]["Message"], "diagnostic");
+            assert_eq!(rows[0]["AdmissionEffect"], BLOCK);
+            assert_eq!(out.exit, 1);
+        }
     }
 }
