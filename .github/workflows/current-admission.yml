@@ -209,6 +209,13 @@ jobs:
           diff -r "$RUNNER_TEMP/admission-managed/nethost-notices" "$RUNNER_TEMP/installed/managed/nethost-notices"
           diff -r "$RUNNER_TEMP/admission-sources/CheckMaterials" "$RUNNER_TEMP/installed/managed/CheckMaterials"
           (
+            cd ci-detect
+            export CARGO_TARGET_DIR="$RUNNER_TEMP/admission-target"
+            cargo test --locked --lib engineering::tests::installed_engineering_contract -- --ignored --exact \
+              > "$RUNNER_TEMP/engineering-contract.log" || { cat "$RUNNER_TEMP/engineering-contract.log"; exit 1; }
+            grep -F 'test result: ok. 1 passed;' "$RUNNER_TEMP/engineering-contract.log"
+          )
+          (
             cd pinned-tools-source
             project=tools/tests/StrataLint.Tests/StrataLint.Tests.csproj
             tests='FullyQualifiedName~RegManifestAgreementTests'
