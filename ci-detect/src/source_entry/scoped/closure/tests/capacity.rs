@@ -122,7 +122,9 @@ fn current_capacity_reports_published_material_errors_in_order_and_recovers() {
         ],"published_materials":BINDINGS}"#
             .replace("BINDINGS", bindings)
             .replace("CLI", LOCK)
-            .replace("HASH", &"a".repeat(64));
+            .replace("HASH", &"a".repeat(64))
+            .replace("UPPER", &"A".repeat(64))
+            .replace("NONHEX", &"g".repeat(64));
         put(now, REGISTRY, Some(registration.as_bytes()));
         rows(&rules::current_capacity(now, Path::new("install/managed")).unwrap())
     };
@@ -137,6 +139,12 @@ fn current_capacity_reports_published_material_errors_in_order_and_recovers() {
         (r#"{"CLI":"HASH","CLI":"\uD800"}"#, high),
         (r#"{"CLI":"\uDFFF","\uD800":"HASH"}"#, low),
         (r#"{"CLI":"bad","\uD800":"HASH"}"#, digest.as_str()),
+        (r#"{"CLI":"UPPER"}"#, digest.as_str()),
+        (r#"{"CLI":"NONHEX"}"#, digest.as_str()),
+        (
+            r#"{"tools/../TOWER.yaml":"HASH"}"#,
+            "unknown published_materials path: tools/../TOWER.yaml",
+        ),
         (r#"{"other.json":"\uD800"}"#, unknown),
         (r#"{"other.json":"HASH","\uD800":"HASH"}"#, unknown),
         (
@@ -228,6 +236,7 @@ fn current_capacity_prefers_local_then_index_before_published_literals() {
 
 #[test]
 fn current_capacity_any_observed_analyzer_disables_the_whole_published_set() {
+    use crate::source_entry::git::PIN;
     let paths = ANALYZERS;
     let root = tempfile::tempdir().unwrap();
     let managed = root.path();
@@ -258,6 +267,98 @@ fn current_capacity_any_observed_analyzer_disables_the_whole_published_set() {
             [(selected.into(), "artifact exceeds 1000 lines".into(), None)]
         );
     }
+
+    let [main, determinism, _] = paths;
+    let mut now = registered_inputs(&paths, json!({}));
+    let missing = format!("registered input is absent: SL-003: {main}");
+    check_registration(&now, managed, Some(&missing));
+    put(&mut now, DECLARATION, Some(declaration.as_bytes()));
+    put(&mut now, PIN, Some(b"{}"));
+    check_registration(&now, managed, Some(&missing));
+    now.files.shift_remove(PIN);
+    now.inventory.insert(main.into(), Some("100644".into()));
+    check_registration(&now, managed, Some(&missing));
+    now.inventory.shift_remove(main);
+    put(&mut now, main, Some(b"tracked\n"));
+    check_registration(
+        &now,
+        managed,
+        Some(&format!(
+            "registered input is absent: SL-003: {determinism}"
+        )),
+    );
+
+    let mut tracked = registered_literal(main, json!({}));
+    put(&mut tracked, main, Some(b"tracked\n"));
+    put(&mut tracked, DECLARATION, Some(b"invalid declaration"));
+    let Ok(selected) = crate::source_entry::materials::read(&tracked, managed) else {
+        panic!("a local analyzer must not require the published declaration");
+    };
+    assert_eq!(selected.len(), 1);
+    assert_eq!(selected[0].0, main);
+    assert_eq!(selected[0].1.as_ref(), b"tracked\n");
+    assert!(std::sync::Arc::ptr_eq(
+        &selected[0].1,
+        tracked.files[main].body.as_ref().unwrap()
+    ));
+}
+
+#[test]
+fn current_capacity_selects_exact_analyzers_and_preserves_missing_literal_order() {
+    let [main, determinism, guid] = ANALYZERS;
+    let root = tempfile::tempdir().unwrap();
+    let managed = root.path();
+    let scripting = managed.join("Scripting");
+    fs::create_dir(&scripting).unwrap();
+    let mut files = json!({});
+    for path in ANALYZERS {
+        let text = format!("{path}\r\n");
+        fs::write(scripting.join(path.rsplit('/').next().unwrap()), &text).unwrap();
+        files[path] = json!(sha256_hex(text.as_bytes()));
+    }
+    let valid = json!({"schema":"managed-analyzer-inputs-v1","files":files}).to_string();
+    let snapshot = |paths: &[&str], declaration: &str| {
+        let mut now = registered_inputs(paths, json!({}));
+        put(&mut now, DECLARATION, Some(declaration.as_bytes()));
+        now
+    };
+    let only = |now: &Snapshot, path: &str, bytes: &[u8]| {
+        let Ok(selected) = crate::source_entry::materials::read(now, managed) else {
+            panic!("expected only {path}");
+        };
+        assert_eq!(selected.len(), 1);
+        assert_eq!(selected[0].0, path);
+        assert_eq!(selected[0].1.as_ref(), bytes);
+    };
+    let missing = |now: &Snapshot, path: &str| {
+        check_registration(
+            now,
+            managed,
+            Some(&format!("registered input is absent: SL-003: {path}")),
+        );
+    };
+    let glob = "tools/Architecture/*.txt";
+    let other = "tools/Architecture/Other.txt";
+    let mut unrelated = snapshot(&[glob, "README.md"], "invalid declaration");
+    put(&mut unrelated, "README.md", Some(b"body\n"));
+    only(&unrelated, "README.md", b"body\n");
+    missing(&snapshot(&[other], &valid), other);
+    only(
+        &snapshot(&[main, glob], &valid),
+        main,
+        format!("{main}\r\n").as_bytes(),
+    );
+
+    let engine = "tools/StrataLint.Engine/packages.lock.json";
+    let tower = "tools/TOWER.yaml";
+    let mut now = snapshot(&[main, determinism, guid, LOCK, engine, tower], &valid);
+    for path in [LOCK, engine, tower] {
+        missing(&now, path);
+        let first = snapshot(&[path, main, determinism, guid], "invalid declaration");
+        missing(&first, path);
+        put(&mut now, path, Some(b"{}"));
+    }
+    check_registration(&now, managed, None);
 }
 
 #[test]
