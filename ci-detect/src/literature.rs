@@ -7,8 +7,8 @@ type Result<T> = std::result::Result<T, ()>;
 
 struct Reader(Exchange);
 
-impl Reader {
-    fn flag(&self, step: Step) -> Result<bool> {
+impl QueryReader<()> for Reader {
+    fn flag(&mut self, step: Step) -> Result<bool> {
         let mut ptr = std::ptr::null();
         match (self.0)(step, &mut ptr) {
             0 => Ok(false),
@@ -17,7 +17,7 @@ impl Reader {
         }
     }
 
-    fn text(&self, step: Step) -> Result<Option<Vec<u16>>> {
+    fn text(&mut self, step: Step) -> Result<Option<Vec<u16>>> {
         let mut ptr = std::ptr::null();
         match (self.0)(step, &mut ptr) {
             -1 => Ok(None),
@@ -30,8 +30,14 @@ impl Reader {
             _ => Err(()),
         }
     }
+}
 
-    fn run(&self) -> Result<()> {
+// The installed callback and scoped snapshots share the same verified steps.
+pub(crate) trait QueryReader<E> {
+    fn flag(&mut self, step: Step) -> std::result::Result<bool, E>;
+    fn text(&mut self, step: Step) -> std::result::Result<Option<Vec<u16>>, E>;
+
+    fn run(&mut self) -> std::result::Result<(), E> {
         let mut ids = HashSet::new();
         let mut parsed = false;
         let mut step = Step::Document;

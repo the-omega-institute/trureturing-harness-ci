@@ -9,7 +9,7 @@ mod provenance;
 mod registration;
 mod scope;
 pub use scope::ReportScope;
-pub(super) use scope::member;
+pub(super) use scope::{member, module};
 mod verified;
 use super::{Inputs, Output, Result, Sources, timed};
 use crate::{

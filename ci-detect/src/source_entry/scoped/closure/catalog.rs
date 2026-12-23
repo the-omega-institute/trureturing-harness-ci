@@ -308,6 +308,7 @@ fn delta_body(
 ) -> Result<Vec<Finding>> {
     match rule {
         DeltaRule::Imports => ctx.registration_import_direction(files, root, managed),
+        DeltaRule::Anchors => ctx.resolvable_anchors(files),
         DeltaRule::Hearts => ctx.hearts_delta(),
         DeltaRule::ModuleState => ctx.module_state_findings(files),
         DeltaRule::Capacity => ctx.delta_capacity(),

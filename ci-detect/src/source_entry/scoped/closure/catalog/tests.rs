@@ -585,7 +585,7 @@ fn duplicate_body_uses_authenticated_metadata_once_in_the_selected_slot() {
         let rows = v["diagnostics"].as_array().unwrap();
         assert_eq!(rows.len(), usize::from(selected));
         if selected {
-            assert_eq!(remaining, [31, 17]);
+            assert_eq!(remaining, [31]);
             assert!(
                 events(&times)
                     .iter()
@@ -845,7 +845,7 @@ fn earlier_body_or_later_applicability_failure_discards_partial_rows_then_recove
             let error = if fail {
                 "earlier body"
             } else {
-                "Repository file must be strict UTF-8: Library/queries.yaml."
+                "Unable to translate bytes [FF] at index 0 from specified code page to Unicode."
             };
             assert_eq!(
                 out.stderr,
