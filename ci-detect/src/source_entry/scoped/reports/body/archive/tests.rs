@@ -201,8 +201,12 @@ fn exclusive_access_failure_recovers_and_late_reads_keep_shared_access() {
             path.display()
         )
     );
+    // A concurrent fork may retain a duplicate until exec.
+    let duplicate = report_lock.try_clone().unwrap();
+    report_lock.unlock().unwrap();
     drop(report_lock);
     assert_eq!(super::super::read(&path).unwrap(), b"report");
+    drop(duplicate);
     let get = || authenticate(&path, PATH, true, vec![declaration()]);
     let lock = fs::File::open(&archive).unwrap();
     lock.try_lock().unwrap();
