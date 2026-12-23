@@ -31,11 +31,56 @@ pub(super) fn paths(text: &str, root: bool) -> Vec<String> {
     }
 }
 
-struct Declaration<'a> {
-    paths: Vec<String>,
-    refutes: bool,
-    claim: Option<&'a str>,
-    result: Option<&'a str>,
+pub(super) struct Declaration<'a> {
+    pub kind: &'a str,
+    pub basis: &'a str,
+    pub target: &'a str,
+    pub instance: bool,
+    pub premises: bool,
+    pub paths: Vec<String>,
+    pub references: Vec<&'a str>,
+    pub refutes: bool,
+    pub claim: Option<&'a str>,
+    pub result: Option<&'a str>,
+}
+
+impl Declaration<'_> {
+    pub(super) fn kind_id(&self) -> i32 {
+        match self.kind {
+            "bounded-enumeration" => 1,
+            "checker" => 2,
+            "numeric-reduction" => 3,
+            "certified-instance" => 4,
+            _ => 0,
+        }
+    }
+}
+
+pub(super) fn admission(text: &str) -> Option<Declaration<'_>> {
+    if text != "none" {
+        return declaration(text);
+    }
+    Some(Declaration {
+        kind: "none",
+        basis: "none",
+        target: "none",
+        instance: false,
+        premises: false,
+        paths: vec![],
+        references: vec![],
+        refutes: false,
+        claim: None,
+        result: None,
+    })
+}
+
+/// The body begins after the full ordinary header, including its optional LF.
+pub(super) fn utility_and_body(text: &str) -> Option<(Option<&str>, &str)> {
+    let found = captures(text, false)?;
+    Some((
+        found.name("utility").map(|v| v.as_str()),
+        &text[found.get(0)?.end()..],
+    ))
 }
 
 pub(super) fn refutation(text: &str) -> Option<(&str, &str)> {
@@ -178,10 +223,17 @@ fn declaration(text: &str) -> Option<Declaration<'_>> {
     }
 
     let mut paths = Vec::new();
-    match basis.split_once('=')? {
-        ("consumer", value) => paths.push(gid::utility_declaration_path(value)?),
+    let mut references = Vec::new();
+    let mut reference = |value| {
+        paths.push(gid::utility_declaration_path(value)?);
+        references.push(value);
+        Some(())
+    };
+    let (relation, target) = basis.split_once('=')?;
+    match (relation, target) {
+        ("consumer", value) => reference(value)?,
         ("refutes" | "terminal", target) => match target.split_once(':')? {
-            ("gid", value) => paths.push(gid::utility_declaration_path(value)?),
+            ("gid", value) => reference(value)?,
             ("atom", id) if policy::release_hex(id.as_bytes(), true) => (),
             ("task", code) if policy::gid_digits(code.strip_prefix("D5-T")?.as_bytes(), 4) => (),
             _ => return None,
@@ -191,10 +243,10 @@ fn declaration(text: &str) -> Option<Declaration<'_>> {
     for (key, value) in optional {
         if *key == "premises" {
             for premise in value.split(',') {
-                paths.push(gid::utility_declaration_path(premise)?);
+                reference(premise)?;
             }
         } else {
-            paths.push(gid::utility_declaration_path(value)?);
+            reference(value)?;
         }
     }
     let field = |name: &str| {
@@ -204,6 +256,12 @@ fn declaration(text: &str) -> Option<Declaration<'_>> {
             .map(|&(_, value)| value)
     };
     Some(Declaration {
+        kind,
+        basis: relation,
+        target,
+        instance: field("instance").is_some(),
+        premises: field("premises").is_some(),
+        references,
         paths,
         refutes: basis.starts_with("refutes="),
         result: field("result"),

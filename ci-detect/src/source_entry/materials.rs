@@ -609,8 +609,10 @@ fn truncated_error(text: &str, shape: Shape, error: &serde_json::Error) -> Optio
 
 mod document;
 mod formula;
+mod string_records;
 mod tower;
 pub(super) use formula::{formula_document, formula_inputs};
+pub(super) use string_records::string_records;
 pub(super) use tower::published_tower;
 
 // Utf8JsonReader exposes a property only after its colon. A malformed

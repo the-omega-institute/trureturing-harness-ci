@@ -254,3 +254,127 @@ fn first_header_error_follows_raw_order_even_for_copy_sources() {
         });
     }
 }
+
+#[test]
+fn registration_templates_and_downgrade_keep_their_effects_and_order() {
+    let before = text(
+        "",
+        Some("kind=bounded-enumeration; basis=terminal=task:D5-T1234"),
+    );
+    let after = text("", Some("none"));
+    let old = snapshot(&[(OWNER, before.as_bytes())]);
+    let now = snapshot(&[(OWNER, after.as_bytes()), (REG, b"metadata")]);
+    check(&now, &old, &[(OWNER, 1), (REG, 0)], |ctx| {
+        let rows = ctx
+            .utility_findings(&Default::default(), std::path::Path::new("managed"))
+            .unwrap();
+        let messages: Vec<_> = rows
+            .into_iter()
+            .map(|r| {
+                let s = String::from_utf16(&r.message.unwrap()).unwrap();
+                (s.split(' ').next().unwrap().to_string(), r.effect)
+            })
+            .collect();
+        assert_eq!(
+            messages,
+            [
+                ("INFORMATION-REGISTRATION-EVIDENCE-MISSING".to_owned(), None),
+                ("DTR-Evidence".to_owned(), Some(0)),
+                ("UTILITY-CLASSIFICATION-CHANGED".to_owned(), Some(0)),
+                ("UTILITY-CLASSIFICATION-DOWNGRADE".to_owned(), None),
+                ("UTILITY-OBSERVED".to_owned(), Some(0)),
+                ("UTILITY-INPUT-UNKNOWN".to_owned(), None)
+            ]
+        );
+    });
+}
+
+#[test]
+fn template_fault_precedes_the_service_and_only_parsed_headers_need_a_command() {
+    let valid = text("", None);
+    let managed = std::path::Path::new("managed");
+    use crate::source_entry::scoped::AuthenticatedModule;
+    let files = [(
+        OWNER.to_owned(),
+        AuthenticatedModule::duplicate_fixture(OWNER, vec![]),
+    )]
+    .into();
+    let malformed = format!("{valid}/-");
+    let now = snapshot(&[(OWNER, malformed.as_bytes()), (PIN, b"")]);
+    check(&now, &Snapshot::default(), &[(PIN, 0)], |ctx| {
+        assert_eq!(
+            ctx.utility_findings(&files, managed).err().as_deref(),
+            Some("unterminated Lean comment in declaration-name source")
+        );
+    });
+    for body in [valid.as_bytes(), b"no header", valid.as_bytes()] {
+        let now = snapshot(&[(OWNER, body), (PIN, b"")]);
+        check(&now, &Snapshot::default(), &[(PIN, 0)], |ctx| {
+            let next = ctx.utility_findings(&files, managed);
+            if body == b"no header" {
+                let findings = next.unwrap();
+                assert_eq!(findings.len(), 2);
+                assert_eq!(findings[0].effect, Some(0));
+                assert_eq!(findings[1].effect, None);
+                assert_eq!(
+                    findings[1].message.as_deref(),
+                    Some(wide(&format!("UTILITY-MISSING module={OWNER}")).as_slice())
+                );
+            } else {
+                assert_eq!(
+                    next.err().as_deref(),
+                    Some("missing issued first-freeze utility command")
+                );
+            }
+        });
+    }
+}
+
+#[test]
+fn task_scan_is_literal_and_short_circuits_before_a_later_error() {
+    let now = snapshot(&[
+        (REG, b"TASK D5-T9999"),
+        (OWNER, b"TASK  D5-T0001 TASK D5-T00020 TASK D5-T0002"),
+        ("D5/Z.lean", b"\xff"),
+    ]);
+    let mut log = vec![];
+    validation::tasks(&now, |p, k| {
+        assert_eq!(p, OWNER);
+        log.push(k.to_owned());
+        log.len() < 2
+    })
+    .unwrap();
+    assert_eq!(log, ["D5-T0002", "D5-T0002"]);
+    assert!(validation::tasks(&now, |_, _| true).is_err());
+}
+
+#[test]
+fn changed_content_checks_the_first_reference_without_reading_materials() {
+    use crate::source_entry::scoped::{AuthenticatedModule, utility};
+    let source = "D5/S1/Topic/Main.lean";
+    let files = [(
+        source.to_string(),
+        AuthenticatedModule::duplicate_fixture(source, vec![]),
+    )]
+    .into();
+    for (basis, reason) in [
+        (
+            "D5/S0/Other/Cell.bar",
+            "target_module=D5/S0/Other/Cell.lean reason=current-lean-report-missing",
+        ),
+        ("D5/S1/Topic/Main.bar", "target=D5/S1/Topic/Main.bar"),
+    ] {
+        let u = format!("kind=checker; basis=consumer={basis}; instance=D5/S2/Topic/Last.foo");
+        let d = utility::admission(&u).unwrap();
+        let e = validation::changed(&Snapshot::default(), &files, source, &d)
+            .unwrap()
+            .unwrap();
+        assert!(e.ends_with(reason), "{e}");
+    }
+    let none = utility::admission("none").unwrap();
+    assert_eq!(
+        validation::changed(&Snapshot::default(), &files, source, &none),
+        Ok(None)
+    );
+    assert!(files[source].duplicate_materials_unread());
+}

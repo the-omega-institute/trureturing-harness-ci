@@ -70,8 +70,12 @@ pub mod stage_json;
 pub mod status;
 #[path = "target_policy.rs"]
 pub mod target;
+#[path = "template_binding_policy.rs"]
+pub mod template_binding;
 #[path = "topology_policy.rs"]
 pub mod topology;
+#[path = "utility_admission_policy.rs"]
+pub(crate) mod utility_admission;
 #[path = "utility_classification_policy.rs"]
 pub(crate) mod utility_classification;
 #[path = "utility_selection_policy.rs"]

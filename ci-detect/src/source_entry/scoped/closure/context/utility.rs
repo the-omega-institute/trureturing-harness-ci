@@ -10,6 +10,12 @@ use crate::{
     source_entry::process,
 };
 
+mod admission;
+mod classification;
+mod freeze;
+mod templates;
+mod validation;
+
 const INVALID: &str = "invalid native utility selection result";
 
 pub(super) fn affected(ctx: &DeltaRuleContext<'_>) -> Result<bool, String> {
@@ -44,24 +50,35 @@ fn bytes_changed(ctx: &DeltaRuleContext<'_>, path: &str) -> bool {
 // ChangedProducers(...).Any() uses the raw comparison, including copy sources.
 // D5 producers include byte edits to already frozen modules. Only first pins
 // of canonical, present D5 owners contribute via a state path.
+fn reg(path: &str) -> bool {
+    policy::generality::formal(
+        &wide(path),
+        &b"Reg/".map(u16::from),
+        &b".lean".map(u16::from),
+    )
+}
+
+fn producer<'a>(ctx: &DeltaRuleContext<'_>, path: &'a str) -> Option<&'a str> {
+    let pin = frozen_owner(path);
+    let owner = pin.unwrap_or(path);
+    let d5 = policy::module_state::scope(&wide(owner));
+    let registered = reg(path);
+    let selected = policy::template_binding::producer(
+        pin.is_some(),
+        !ctx.baseline.files.contains_key(path) && ctx.current.files.contains_key(path),
+        ctx.current.files.contains_key(owner),
+        d5,
+        registered,
+        pin.is_none() && (d5 || registered) && bytes_changed(ctx, path),
+    );
+    selected.then_some(owner)
+}
+
 fn changed_producers(ctx: &DeltaRuleContext<'_>) -> bool {
-    let paths = ctx.changes().raw();
-    paths.keys().any(|path| {
-        if let Some(owner) = frozen_owner(path) {
-            !ctx.baseline.files.contains_key(path)
-                && ctx.current.files.contains_key(path)
-                && policy::module_state::scope(&wide(owner))
-                && ctx.current.files.contains_key(owner)
-        } else {
-            policy::module_state::scope(&wide(path)) && bytes_changed(ctx, path)
-        }
-    }) || paths.keys().any(|path| {
-        policy::generality::formal(
-            &wide(path),
-            &b"Reg/".map(u16::from),
-            &b".lean".map(u16::from),
-        ) && bytes_changed(ctx, path)
-    })
+    ctx.changes()
+        .raw()
+        .keys()
+        .any(|path| producer(ctx, path).is_some())
 }
 
 struct Reader<'a> {
