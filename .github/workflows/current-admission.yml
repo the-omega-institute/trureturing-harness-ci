@@ -68,6 +68,25 @@ jobs:
           cargo test --locked --lib "$contract" -- --ignored --exact > "$log" || { cat "$log"; exit 1; }
           grep -F "test $contract ... ok" "$log"
           grep -F 'test result: ok. 1 passed;' "$log"
+          rustfmt --edition 2024 --check tests/fixtures/git_gateway.rs
+          mkdir -p "$RUNNER_TEMP/mock-gateway"
+          deps="$CARGO_TARGET_DIR/debug/deps"
+          json=("$deps"/libserde_json-*.rlib)
+          test "${#json[@]}" = 1
+          rustc --edition 2024 -L "dependency=$deps" --extern "serde_json=${json[0]}" tests/fixtures/git_gateway.rs -o "$RUNNER_TEMP/mock-gateway/git"
+          for contract in \
+            source_entry::git::tests::git_gateway_command_contract \
+            source_entry::git::tests::git_projection_command_contract \
+            source_entry::retired::releases::release_members_command_contract \
+            source_entry::retired::releases::historical_delta_command_contract \
+            source_entry::snapshot::tests::selected_links_command_contract \
+            source_entry::snapshot::tests::current_inventory_command_contract \
+            source_entry::git::tests::release_links_command_contract; do
+            log="$RUNNER_TEMP/${contract##*::}.log"
+            cargo test --locked --lib "$contract" -- --ignored --exact > "$log" || { cat "$log"; exit 1; }
+            grep -F "test $contract ... ok" "$log"
+            grep -F 'test result: ok. 1 passed;' "$log"
+          done
           rustfmt --edition 2024 --check tests/fixtures/registered_selector.rs
           rustc --edition 2024 tests/fixtures/registered_selector.rs -o "$RUNNER_TEMP/mock-material-selector"
           contract=source_entry::scoped::closure::tests::capacity::registered_material_selector_contract
@@ -301,7 +320,10 @@ jobs:
           (
             cd ci-detect
             export CARGO_TARGET_DIR="$RUNNER_TEMP/admission-target"
+            export TEST_DOTNET="$(command -v dotnet)"
+            test -x "$TEST_DOTNET"
             for contract in \
+              source_entry::retired::releases::installed_scribe_plans \
               engineering::tests::installed_engineering_contract \
               admission_plane::manifest::tests::installed_filemap_contract \
               source_entry::materials::tests::installed_registered_materials_contract \

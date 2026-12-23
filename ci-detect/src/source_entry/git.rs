@@ -1428,4 +1428,912 @@ mod tests {
         );
         assert!(batch.is_file());
     }
+
+    #[test]
+    #[ignore = "requires the standalone Git gateway mock"]
+    fn git_gateway_command_contract() {
+        use serde_json::{Value, json};
+        use std::{env, fs, os::unix::fs::PermissionsExt, path::PathBuf, process::Command};
+
+        const CHILD: &str = "gateway-mock-child";
+        const BASE: &str = "1111111111111111111111111111111111111111";
+        const HEAD: &str = "2222222222222222222222222222222222222222";
+        let runner = PathBuf::from(env::var_os("RUNNER_TEMP").unwrap());
+        let bin = runner.join("mock-gateway");
+        assert!(bin.is_absolute() && bin.join("git").is_file());
+        if env::args().next_back().as_deref() != Some(CHILD) {
+            let dir = tempfile::tempdir_in(runner).unwrap();
+            let result = Command::new(env::current_exe().unwrap())
+                .args([
+                    "--ignored",
+                    "--exact",
+                    std::thread::current().name().unwrap(),
+                    CHILD,
+                ])
+                .current_dir(dir.path())
+                .env("PATH", &bin)
+                .output()
+                .unwrap();
+            assert!(
+                result.status.success(),
+                "{}\n{}",
+                String::from_utf8_lossy(&result.stdout),
+                String::from_utf8_lossy(&result.stderr)
+            );
+            assert_eq!(fs::read(dir.path().join("steps.json")).unwrap(), b"[]");
+            return;
+        }
+        assert_eq!(env::var_os("PATH").unwrap(), bin.as_os_str());
+        let root = env::current_dir().unwrap();
+
+        fn replay<T>(
+            repo: &Path,
+            steps: &[Value],
+            action: impl FnOnce() -> Result<T>,
+        ) -> Result<T> {
+            let file = repo.join("steps.json");
+            fs::write(&file, serde_json::to_vec(steps).unwrap()).unwrap();
+            let result = action();
+            let left: Vec<Value> = serde_json::from_slice(&fs::read(file).unwrap()).unwrap();
+            assert!(
+                left.is_empty(),
+                "remaining: {left:?}, error: {:?}",
+                result.as_ref().err()
+            );
+            result
+        }
+        fn prepare(repo: &Path, base: &str, steps: &[Value]) -> Result<Changes> {
+            let prepared = replay(repo, steps, || {
+                prepare_source(repo, repo, base, &Snapshot::default())
+            })?;
+            assert_eq!(prepared.revision, base.to_ascii_lowercase());
+            assert!(prepared.retired.is_none());
+            assert!(prepared.git_changes_before_release_expansion.is_none());
+            assert!(prepared.retired_archive.is_none());
+            Ok(prepared.changes)
+        }
+        fn expect(changes: &Changes, expected: &[(&str, u8)]) {
+            assert_eq!(
+                changes
+                    .iter()
+                    .map(|(p, k)| (p.as_str(), *k))
+                    .collect::<Vec<_>>(),
+                expected
+            );
+        }
+        fn output(args: &[&str], text: &str) -> Value {
+            json!({"args": args, "stdout": text.as_bytes()})
+        }
+        let verify = |base: &str, resolved: &str| {
+            output(
+                &["rev-parse", "--verify", &format!("{base}^{{commit}}")],
+                resolved,
+            )
+        };
+        let verified = || verify(BASE, BASE);
+        let head = || output(&["rev-parse", "HEAD"], &format!("{HEAD}\n"));
+        let cached = |code| {
+            json!({
+                "args": ["diff", "--cached", "--quiet", "--no-ext-diff", "--no-textconv", HEAD, "--"],
+                "code": code
+            })
+        };
+        let worktree = |code| {
+            json!({
+                "args": ["diff", "--quiet", "--no-ext-diff", "--no-textconv", HEAD, "--"],
+                "code": code
+            })
+        };
+        let directory = || output(&["rev-parse", "--absolute-git-dir"], root.to_str().unwrap());
+        let object = |status: &str| {
+            json!({
+                "args": [format!("--git-dir={}", root.display()), "--bare", "diff-tree",
+                         "--no-commit-id", "-r", "--name-status", "-z", "-M", "-C",
+                         "--find-copies-harder", BASE, HEAD, "--"],
+                "stdout": status.as_bytes()
+            })
+        };
+        let diff = |base: &str, status: &str| {
+            json!({
+                "args": ["diff", "--name-status", "-z", "-M", "-C", "--find-copies-harder", base, "--"],
+                "stdout": status.as_bytes()
+            })
+        };
+        let others =
+            |paths: &str| output(&["ls-files", "--others", "--exclude-standard", "-z"], paths);
+        let clean = |status: &str| {
+            vec![
+                verified(),
+                head(),
+                cached(0),
+                worktree(0),
+                directory(),
+                object(status),
+            ]
+        };
+
+        for base in [
+            "",
+            "HEAD",
+            &BASE[..39],
+            &format!("{BASE}0"),
+            &format!("{BASE}0123456789abcdef01234567"),
+            &format!("{BASE}\n"),
+            "012345678901234567890123456789012345678g",
+            "012345678901234567890123456789012345678\u{ff11}",
+        ] {
+            assert_eq!(
+                prepare(&root, base, &[]).unwrap_err(),
+                "delta requires an explicit 40-hex base commit SHA"
+            );
+        }
+        assert_eq!(
+            prepare(&root, HEAD, &[verify(HEAD, BASE)]).unwrap_err(),
+            "base must name the commit itself"
+        );
+
+        // Stop at the failing command, including either probe after diff-tree.
+        let failure = |mut steps: Vec<Value>, code: u8| {
+            let last = steps.last_mut().unwrap();
+            last["code"] = json!(code);
+            last["stderr"] = json!("  unavailable\r\n".as_bytes());
+            let args: Vec<String> = serde_json::from_value(last["args"].clone()).unwrap();
+            assert_eq!(
+                prepare(&root, BASE, &steps).unwrap_err(),
+                format!(
+                    "Git infrastructure failure: git {} [nonzero-exit, exit {code}, stderr: unavailable]",
+                    args.join(" ")
+                )
+            );
+        };
+        failure(vec![verified()], 1);
+        failure(vec![verified(), head()], 128);
+        failure(vec![verified(), head(), cached(0)], 128);
+        failure(vec![verified(), head(), cached(0), worktree(0)], 2);
+        failure(
+            vec![verified(), head(), cached(0), worktree(0), directory()],
+            128,
+        );
+        failure(clean(""), 1);
+        for probes in [vec![cached(0)], vec![cached(0), worktree(0)]] {
+            let mut steps = clean("");
+            steps.extend(probes);
+            failure(steps, 2);
+        }
+        failure(vec![verified(), head(), cached(1), diff(BASE, "")], 1);
+        failure(
+            vec![verified(), head(), cached(1), diff(BASE, ""), others("")],
+            128,
+        );
+
+        let requested = "aBcDeF0123456789abcdef0123456789abcdef01";
+        let resolved = "abcdef0123456789abcdef0123456789abcdef01";
+        let dirty = [
+            verify(requested, &format!(" \t{resolved}\r\n")),
+            head(),
+            cached(1),
+            diff(resolved, ""),
+            others(""),
+        ];
+        assert!(prepare(&root, requested, &dirty).unwrap().is_empty());
+
+        // Compare the supplied commit directly, including a divergent base.
+        for (status, expected) in [
+            ("", vec![]),
+            (
+                "M\0tracked.txt\0A\0added.txt\0",
+                vec![("added.txt", 0), ("tracked.txt", 1)],
+            ),
+            (
+                "D\0sibling.txt\0A\0candidate.txt\0",
+                vec![("candidate.txt", 0), ("sibling.txt", 2)],
+            ),
+        ] {
+            let mut steps = clean(status);
+            steps.extend([cached(0), worktree(0), others("")]);
+            expect(&prepare(&root, BASE, &steps).unwrap(), &expected);
+        }
+
+        // A change on either recheck discards the entire object comparison.
+        for probes in [vec![cached(1)], vec![cached(0), worktree(1)]] {
+            let mut steps = clean("A\0stale.txt\0");
+            steps.extend(probes);
+            steps.extend([diff(BASE, "M\0source.txt\0"), others("")]);
+            expect(&prepare(&root, BASE, &steps).unwrap(), &[("source.txt", 1)]);
+        }
+
+        let from_head = [
+            head(),
+            cached(0),
+            worktree(1),
+            diff("HEAD", "M\0tracked.txt\0"),
+        ];
+        assert_eq!(
+            replay(&root, &from_head, || name_status(&root, "HEAD")).unwrap(),
+            b"M\0tracked.txt\0"
+        );
+        let working = [
+            verify(HEAD, HEAD),
+            head(),
+            cached(0),
+            worktree(1),
+            diff(HEAD, "M\0tracked.txt\0"),
+            others("untracked.txt\0"),
+        ];
+        expect(
+            &prepare(&root, HEAD, &working).unwrap(),
+            &[("tracked.txt", 1), ("untracked.txt", 0)],
+        );
+        for (status, expected) in [
+            (
+                "M\0source.txt\0C069\0source.txt\0copy.txt\0",
+                [("copy.txt", 0), ("source.txt", 1)],
+            ),
+            (
+                "M\0source.txt\0R100\0source.txt\0renamed.txt\0",
+                [("renamed.txt", 0), ("source.txt", 2)],
+            ),
+            ("R100\0old.txt\0new.txt\0", [("new.txt", 0), ("old.txt", 2)]),
+        ] {
+            let steps = [
+                verified(),
+                head(),
+                cached(1),
+                diff(BASE, status),
+                others(""),
+            ];
+            expect(&prepare(&root, BASE, &steps).unwrap(), &expected);
+        }
+        let source = "Meta/Digestion/backfill/d-zcoct/source.toml";
+        let copy = "Meta/Digestion/backfill/quantum-rh/source.toml";
+        let copied = [
+            verified(),
+            head(),
+            cached(1),
+            diff(BASE, &format!("C055\0{source}\0{copy}\0")),
+            others(""),
+        ];
+        let changes = prepare(&root, BASE, &copied).unwrap();
+        expect(&changes, &[(source, 3), (copy, 0)]);
+        assert_eq!(
+            git_release::changed_paths(&changes)
+                .map(String::as_str)
+                .collect::<Vec<_>>(),
+            [copy]
+        );
+
+        let linked = root.join("linked candidate");
+        fs::create_dir(&linked).unwrap();
+        let edited = "A\0copy.txt\0R100\0old.txt\0renamed.txt\0";
+        let original = "C095\0source.txt\0copy.txt\0R100\0old.txt\0renamed.txt\0";
+        let untracked = || others("untracked.txt\0");
+        let additions = [
+            ("copy.txt", 0),
+            ("old.txt", 2),
+            ("renamed.txt", 0),
+            ("untracked.txt", 0),
+        ];
+        let with_source = [
+            ("copy.txt", 0),
+            ("old.txt", 2),
+            ("renamed.txt", 0),
+            ("source.txt", 3),
+            ("untracked.txt", 0),
+        ];
+        // A staged change and a reverted working copy both have a dirty index.
+        for (status, expected) in [(edited, &additions[..]), (original, &with_source[..])] {
+            let steps = [
+                verified(),
+                head(),
+                cached(1),
+                diff(BASE, status),
+                untracked(),
+            ];
+            expect(&prepare(&root, BASE, &steps).unwrap(), expected);
+        }
+        for repo in [&root, &linked] {
+            let unstaged = [
+                verified(),
+                head(),
+                cached(0),
+                worktree(1),
+                diff(BASE, edited),
+                untracked(),
+            ];
+            expect(&prepare(repo, BASE, &unstaged).unwrap(), &additions);
+
+            // Only diff-tree runs in the separate absolute Git directory.
+            let mut committed = vec![verified(), head(), cached(0), worktree(0), directory()];
+            if repo == &root {
+                committed.push(object(original));
+            }
+            committed.extend([cached(0), worktree(0), untracked()]);
+            let changes = if repo == &linked {
+                replay(&root, &[object(original)], || {
+                    prepare(repo, BASE, &committed)
+                })
+            } else {
+                prepare(repo, BASE, &committed)
+            };
+            expect(&changes.unwrap(), &with_source);
+        }
+
+        // Only rediscovered index deletions are read back from the worktree.
+        let removed = "D\0changed.md\0M\0edited.md\0D\0ignored.md\0D\0mode.sh\0D\0retained.md\0";
+        let present = "changed.md\0mode.sh\0retained.md\0";
+        for path in ["changed.md", "ignored.md", "mode.sh", "retained.md"] {
+            fs::write(root.join(path), format!("{path}\n")).unwrap();
+        }
+        fs::write(root.join("changed.md"), "changed after index removal\n").unwrap();
+        fs::set_permissions(root.join("mode.sh"), fs::Permissions::from_mode(0o755)).unwrap();
+        let tree = concat!(
+            "100644 blob a1fcddb503ca58fa9c0169a6e43adc7afe8a3cee 11\tchanged.md\0",
+            "100644 blob e2be7aa9633a36c5c2c4389a6a05e097a30d421e 11\tignored.md\0",
+            "100644 blob a022384dfb0b5f34271a54f279072614f1e9e1c9 8\tmode.sh\0",
+            "100644 blob e876bad380dcad1e6ce5f357c6f2f4a3eb004761 12\tretained.md\0",
+        );
+        let scope = [
+            "--",
+            ":(literal)changed.md",
+            ":(literal)mode.sh",
+            ":(literal)retained.md",
+            "Meta/FILEMAP.toml",
+            "Meta/FILEMAP.*.toml",
+        ];
+        let scoped = |prefix: &[&str], data: &str| output(&[prefix, &scope].concat(), data);
+        let steps = [
+            verify(HEAD, HEAD),
+            head(),
+            cached(1),
+            diff(HEAD, removed),
+            others(present),
+            output(&["ls-tree", "-r", "-l", "-z", HEAD], tree),
+            scoped(&["ls-files", "--stage", "-z"], ""),
+            scoped(
+                &["ls-files", "--others", "--exclude-standard", "-z"],
+                present,
+            ),
+        ];
+        expect(
+            &prepare(&root, HEAD, &steps).unwrap(),
+            &[
+                ("changed.md", 1),
+                ("edited.md", 1),
+                ("ignored.md", 2),
+                ("mode.sh", 1),
+            ],
+        );
+        fs::write(root.join("changed.md"), "changed.md\n").unwrap();
+        fs::set_permissions(root.join("mode.sh"), fs::Permissions::from_mode(0o644)).unwrap();
+        expect(
+            &prepare(&root, HEAD, &steps).unwrap(),
+            &[("edited.md", 1), ("ignored.md", 2)],
+        );
+    }
+
+    #[test]
+    #[ignore = "requires the standalone Git gateway mock"]
+    fn git_projection_command_contract() {
+        use serde_json::{Value, json};
+        use std::{env, fs, path::PathBuf, process::Command};
+
+        const CHILD: &str = "projection-mock-child";
+        let runner = PathBuf::from(env::var_os("RUNNER_TEMP").unwrap());
+        let bin = runner.join("mock-gateway");
+        assert!(bin.is_absolute() && bin.join("git").is_file());
+        if env::args().next_back().as_deref() != Some(CHILD) {
+            let dir = tempfile::tempdir_in(runner).unwrap();
+            let result = Command::new(env::current_exe().unwrap())
+                .args([
+                    "--ignored",
+                    "--exact",
+                    std::thread::current().name().unwrap(),
+                    CHILD,
+                ])
+                .current_dir(dir.path())
+                .env("PATH", &bin)
+                .output()
+                .unwrap();
+            assert!(
+                result.status.success(),
+                "{}\n{}",
+                String::from_utf8_lossy(&result.stdout),
+                String::from_utf8_lossy(&result.stderr)
+            );
+            assert_eq!(fs::read(dir.path().join("steps.json")).unwrap(), b"[]");
+            return;
+        }
+        assert_eq!(env::var_os("PATH").unwrap(), bin.as_os_str());
+        let root = env::current_dir().unwrap();
+        let replay = |steps: &[Value], read: &dyn Fn() -> Result<Snapshot>| {
+            let file = root.join("steps.json");
+            fs::write(&file, serde_json::to_vec(steps).unwrap()).unwrap();
+            let result = read();
+            assert_eq!(
+                fs::read(file).unwrap(),
+                b"[]",
+                "{:?}",
+                result.as_ref().err()
+            );
+            result
+        };
+        let list =
+            |tree: &str| json!({"args":["ls-tree","-r","-l","-z","base"],"stdout":tree.as_bytes()});
+        let batch = |ids: &str, bytes: &[u8]| json!({"args":["cat-file","--batch"],"input":ids.as_bytes(),"stdout":bytes});
+        let full = || snapshot::baseline(&root, &root, "base", None);
+        let selected = || release_entries(ReleaseRead::Gateway, &root, &root, "base");
+        let first = "1".repeat(40);
+        let second = "2".repeat(40);
+        let payload = "tools/payload.txt";
+        let one = list(&format!("100644 blob {first} 3\t{payload}\0"));
+        let frame = |text: &str| batch(&format!("{first}\n"), text.as_bytes());
+        let valid = frame(&format!("{first} blob 3\nxyz\n"));
+        let invalid = format!("git cat-file --batch emitted invalid data for object {first}");
+        let process_error = |detail: &str| {
+            format!("Git infrastructure failure: git cat-file --batch [process, detail: {detail}]")
+        };
+        let good = [one.clone(), valid.clone()];
+        for (case, bytes) in [
+            ("wrong-oid", format!("{second} blob 3\nxyz\n")),
+            ("wrong-type", format!("{first} tree 3\nxyz\n")),
+            ("wrong-size", format!("{first} blob 4\nxyz\n")),
+            ("short-body", format!("{first} blob 3\nx")),
+            ("missing-newline", format!("{first} blob 3\nxyz!")),
+            ("trailing-data", format!("{first} blob 3\nxyz\nextra")),
+            ("oversized-header", format!("{}\nxyz\n", "x".repeat(257))),
+            ("signed-size", format!("{first} blob +3\nxyz\n")),
+            (
+                "overflow",
+                format!("{first} blob 9223372036854775808\nxyz\n"),
+            ),
+            ("extra-field", format!("{first} blob 3 extra\nxyz\n")),
+            ("truncated-header", format!("{first} blob ")),
+            ("no-newline", format!("{first} blob 3\nxyz")),
+        ] {
+            let bad = [one.clone(), frame(&bytes)];
+            let detail: &str = if case == "trailing-data" {
+                "git cat-file --batch emitted trailing data"
+            } else {
+                &invalid
+            };
+            assert_eq!(
+                replay(&bad, &full).err().unwrap(),
+                process_error(detail),
+                "{case}"
+            );
+            assert_eq!(replay(&good, &full).unwrap().files[payload].bytes(), b"xyz");
+            // Selected reads bound the entire reply (40 + 3 + 64) before parsing it.
+            let error = if case == "oversized-header" {
+                process_error("process output exceeded 107 bytes")
+            } else {
+                detail.to_owned()
+            };
+            assert_eq!(replay(&bad, &selected).err().unwrap(), error, "{case}");
+            assert_eq!(
+                replay(&good, &selected).unwrap().files[payload].bytes(),
+                b"xyz"
+            );
+        }
+
+        let invalid_modes = list(concat!(
+            "160000 commit bad -\tz\0",
+            "100644 blob id 0\ta\0",
+            "040000 tree bad -\tb\0",
+        ));
+        let never = || {
+            snapshot::projected_baseline(&root, &root, "base", None, |_| {
+                panic!("unexpected selection")
+            })
+        };
+        assert_eq!(
+            replay(&[invalid_modes], &never).err().unwrap(),
+            "protected base has non-regular entry b (040000 tree)"
+        );
+        assert!(replay(&[list("")], &never).unwrap().files.is_empty());
+        let fail = |mut step: Value, name: &str| {
+            step["code"] = json!(128);
+            step["stderr"] = json!(format!(" {name} failed\n").as_bytes());
+            step
+        };
+        assert_eq!(
+            replay(&[fail(one.clone(), "ls-tree")], &never)
+                .err()
+                .unwrap(),
+            "Git infrastructure failure: git ls-tree -r -l -z base [nonzero-exit, exit 128, stderr: ls-tree failed]"
+        );
+        let failed = "Git infrastructure failure: git cat-file --batch [nonzero-exit, exit 128, stderr: cat-file failed]";
+        let streamed = [one.clone(), fail(valid, "cat-file")];
+        let bounded = [one, fail(frame("truncated"), "cat-file")];
+        assert_eq!(replay(&streamed, &full).err().unwrap(), failed);
+        assert_eq!(replay(&bounded, &selected).err().unwrap(), failed);
+
+        // Both objects are read before decode rejects the repeated path.
+        let repeated = list(&format!(
+            "100644 blob {first} 1\ta\x00100755 blob {second} 1\ta\0"
+        ));
+        let ids = format!("{first}\n{second}\n");
+        let reply = format!("{first} blob 1\nx\n{second} blob 1\ny\n");
+        let duplicate = replay(&[repeated, batch(&ids, reply.as_bytes())], &full).unwrap();
+        assert_eq!(duplicate.files["a"].bytes(), b"x");
+        assert_eq!(
+            duplicate.decode().unwrap_err(),
+            "Repository path is duplicated or case-colliding: a."
+        );
+
+        const POLICY: &str = "Meta/FILEMAP.docs.toml";
+        const FROZEN: &str = "Golden/Frozen/state/D5/Probe.lean.json";
+        const AUX: &str = "Meta/Digestion/backfill/sample/source.toml";
+        const TARGET: &str = "tools/selected.txt";
+        const EMPTY: &str = "tools/\u{10000}";
+        const SCRIPT: &str = "tools/\u{e000}";
+        let wide = "b".repeat(64);
+        let third = "3".repeat(40);
+        let tree = |size: usize| {
+            list(&format!(
+                "100755 blob {wide} {size}\t{SCRIPT}\0\
+                 100644 blob {second} 0\t{EMPTY}\0\
+                 100644 blob {first} 7\t{TARGET}\0\
+                 100644 blob {first} 7\t{POLICY}\0\
+                 100644 blob {} 1048576\t{AUX}\0\
+                 100644 blob {third} 2\t{FROZEN}\0\
+                 100644 blob {first} 7\tD5/Probe.lean\0\
+                 100644 blob {wide} 4\tA\0",
+                "4".repeat(40)
+            ))
+        };
+        let binary = [format!("{wide} blob 4\n").as_bytes(), b"\0\n\x80\xff\n"].concat();
+        let text = format!("{first} blob 7\nshared\n\n");
+        let empty = format!("{second} blob 0\n\n");
+        let frozen = format!("{third} blob 2\n{{}}\n");
+        let project = || snapshot::projected_baseline(&root, &root, "base", None, |p| p == SCRIPT);
+        // The first UTF-16 path A supplies the size even when only its later alias is retained.
+        let pair = |bytes: &[u8]| [tree(5), batch(&format!("{wide}\n{first}\n"), bytes)];
+        let mut both = binary.clone();
+        both.extend_from_slice(text.as_bytes());
+        assert_eq!(
+            replay(&pair(&both[..both.len() - 1]), &project)
+                .err()
+                .unwrap(),
+            process_error(&invalid)
+        );
+        let projected = replay(&pair(&both), &project).unwrap();
+        let paths = [
+            "A",
+            "D5/Probe.lean",
+            FROZEN,
+            AUX,
+            POLICY,
+            TARGET,
+            EMPTY,
+            SCRIPT,
+        ];
+        assert!(projected.files.keys().map(String::as_str).eq(paths));
+        assert!(projected.inventory.keys().map(String::as_str).eq(paths));
+        for path in paths {
+            let mode = if path == SCRIPT { "100755" } else { "100644" };
+            assert_eq!(projected.index_mode(path), Some(mode));
+            assert_eq!(projected.files[path].mode, mode);
+            assert_eq!(
+                projected.files[path].body.is_some(),
+                matches!(path, SCRIPT | POLICY)
+            );
+        }
+        assert_eq!(projected.files[SCRIPT].bytes(), b"\0\n\x80\xff");
+        assert_eq!(projected.files[POLICY].bytes(), b"shared\n");
+        assert_eq!(
+            projected.files["A"].identity,
+            Some(format!("git-sha256:{wide}"))
+        );
+        assert_eq!(
+            projected.files[SCRIPT].identity,
+            projected.files["A"].identity
+        );
+        assert_eq!(
+            projected.files[POLICY].identity,
+            Some(format!("git-sha1:{first}"))
+        );
+
+        let only_frozen =
+            || snapshot::projected_baseline(&root, &root, "base", None, |p| p == FROZEN);
+        let state = replay(
+            &[
+                tree(4),
+                batch(
+                    &format!("{first}\n{third}\n"),
+                    format!("{text}{frozen}").as_bytes(),
+                ),
+            ],
+            &only_frozen,
+        )
+        .unwrap();
+        assert_eq!(state.files[FROZEN].bytes(), b"{}");
+        assert_eq!(state.files[POLICY].bytes(), b"shared\n");
+        assert!(state.inventory.keys().map(String::as_str).eq(paths));
+        assert_eq!(state.files.values().filter(|e| e.body.is_some()).count(), 2);
+
+        fs::create_dir(root.join("tools")).unwrap();
+        fs::write(root.join(TARGET), b"working copy").unwrap();
+        both.extend_from_slice(format!("{frozen}{empty}").as_bytes());
+        let all = replay(
+            &[
+                tree(4),
+                batch(&format!("{wide}\n{first}\n{third}\n{second}\n"), &both),
+            ],
+            &full,
+        )
+        .unwrap();
+        assert!(all.inventory.keys().map(String::as_str).eq(paths));
+        assert!(all.files[AUX].body.is_none());
+        assert_eq!(all.files[EMPTY].body.as_deref(), Some(b"".as_slice()));
+        assert_eq!(all.files["A"].bytes(), b"\0\n\x80\xff");
+        assert_eq!(all.files[SCRIPT].bytes(), all.files["A"].bytes());
+        assert_eq!(all.files[FROZEN].bytes(), b"{}");
+        for path in ["D5/Probe.lean", POLICY, TARGET] {
+            assert_eq!(all.files[path].bytes(), b"shared\n");
+        }
+        // The bounded reader instead requests only the release subtree, in Git order.
+        let mut body = binary;
+        body.extend_from_slice(format!("{empty}{text}").as_bytes());
+        let scope = replay(
+            &[
+                tree(4),
+                batch(&format!("{wide}\n{second}\n{first}\n"), &body),
+            ],
+            &selected,
+        )
+        .unwrap();
+        assert!(
+            scope
+                .files
+                .keys()
+                .map(String::as_str)
+                .eq([SCRIPT, EMPTY, TARGET])
+        );
+        assert_eq!(scope.files[SCRIPT].bytes(), b"\0\n\x80\xff");
+        assert_eq!(scope.files[EMPTY].body.as_deref(), Some(b"".as_slice()));
+        assert_eq!(scope.files[TARGET].bytes(), b"shared\n");
+    }
+
+    #[test]
+    #[ignore = "requires the standalone Git gateway and snapshot link mocks"]
+    fn release_links_command_contract() {
+        use serde_json::{Value, json};
+        use std::{env, fs, os::unix::fs::symlink, path::PathBuf, process::Command};
+
+        const CHILD: &str = "release-links-child";
+        if env::args().next_back().as_deref() != Some(CHILD) {
+            let runner = PathBuf::from(env::var_os("RUNNER_TEMP").unwrap());
+            let dir = tempfile::tempdir_in(&runner).unwrap();
+            let bin = dir.path().canonicalize().unwrap();
+            fs::copy(runner.join("mock-gateway/git"), bin.join("git")).unwrap();
+            for name in ["trureturing-ci-check", "readlink"] {
+                fs::copy(
+                    runner.join("mock-links/trureturing-ci-check"),
+                    bin.join(name),
+                )
+                .unwrap();
+            }
+            let output = Command::new(env::current_exe().unwrap())
+                .args([
+                    "--ignored",
+                    "--exact",
+                    std::thread::current().name().unwrap(),
+                    CHILD,
+                ])
+                .current_dir(&bin)
+                .env("PATH", &bin)
+                .output()
+                .unwrap();
+            assert!(
+                output.status.success() && bin.join("request.json").is_file(),
+                "{}{}",
+                String::from_utf8_lossy(&output.stdout),
+                String::from_utf8_lossy(&output.stderr)
+            );
+            return;
+        }
+        let managed = env::current_dir().unwrap();
+        assert_eq!(env::var_os("PATH").as_deref(), Some(managed.as_os_str()));
+        let root = managed.join("checkout");
+        fs::create_dir_all(root.join("Meta")).unwrap();
+
+        fn list(rows: &[(&str, &str, &str, &str)]) -> Value {
+            let mut tree = String::new();
+            for &(path, mode, oid, body) in rows {
+                if mode == "160000" {
+                    tree.push_str(&format!("{mode} commit {oid} -\t{path}\0"));
+                } else {
+                    tree.push_str(&format!("{mode} blob {oid} {}\t{path}\0", body.len()));
+                }
+            }
+            json!({"args":["ls-tree","-r","-l","-z","base"],"stdout":tree.as_bytes()})
+        }
+        fn batch(objects: &[(&str, &str)]) -> Value {
+            let mut input = String::new();
+            let mut output = String::new();
+            for &(oid, body) in objects {
+                input.push_str(&format!("{oid}\n"));
+                output.push_str(&format!("{oid} blob {}\n{body}\n", body.len()));
+            }
+            json!({"args":["cat-file","--batch"],"input":input.as_bytes(),"stdout":output.as_bytes()})
+        }
+        let replay = |steps: &[Value],
+                      reply: &str,
+                      expected: &Value,
+                      read: &dyn Fn() -> Result<Snapshot>| {
+            let script = root.join("steps.json");
+            let capture = managed.join("request.json");
+            fs::write(&script, serde_json::to_vec(steps).unwrap()).unwrap();
+            fs::write(managed.join("reply"), reply).unwrap();
+            fs::write(&capture, []).unwrap();
+            let result = read();
+            assert_eq!(
+                fs::read(script).unwrap(),
+                b"[]",
+                "{:?}",
+                result.as_ref().err()
+            );
+            let bytes = fs::read(capture).unwrap();
+            if expected.is_null() {
+                assert!(bytes.is_empty());
+            } else {
+                assert_eq!(&serde_json::from_slice::<Value>(&bytes).unwrap(), expected);
+            }
+            result
+        };
+        let release = || release_entries(ReleaseRead::Gateway, &root, &managed, "base");
+        let [a, b, c, d, e, f, g] = ["1", "2", "3", "4", "5", "6", "7"].map(|s| s.repeat(40));
+        let plain = ("tools/selected.txt", "100644", a.as_str(), "selected\n");
+        let bad = ("unrelated/invalid", "120000", b.as_str(), "../absent");
+        let read_plain = || {
+            replay(
+                &[list(&[plain, bad]), batch(&[(&a, "selected\n")])],
+                "",
+                &Value::Null,
+                &release,
+            )
+            .unwrap()
+        };
+        assert_eq!(read_plain().text(plain.0).unwrap(), "selected\n");
+        // The same revision includes the undeclared link in a full historical read.
+        let request = json!({"regular":[plain.0],"links":[[bad.0,bad.3]],"documents":[]});
+        let steps = [list(&[plain, bad]), batch(&[(&a, plain.3), (&b, bad.3)])];
+        let full = || snapshot::baseline(&root, &managed, "base", None);
+        assert_eq!(
+            replay(&steps, "invalid", &request, &full).err().unwrap(),
+            "invalid snapshot"
+        );
+        assert!(read_plain().files.keys().map(String::as_str).eq([plain.0]));
+
+        const MAP: &str = "Meta/FILEMAP.toml";
+        const FRAGMENT: &str = "Meta/FILEMAP.reference.toml";
+        const LINK: &str = "tools/reference";
+        const DEEP: &str = "docs/reference/deep/page.md";
+        let policy = "schema_version = 3\ninclude = [\"FILEMAP.reference.toml\"]\n";
+        fs::write(root.join(MAP), "invalid TOML [\n").unwrap();
+        fs::write(root.join(FRAGMENT), "invalid checkout fragment\n").unwrap();
+        let declaration = |path: &str, target: &str, kind: &str| {
+            format!(
+                "schema_version = 3\n[[files]]\npattern = \"{path}\"\nsymlink = {{ target = \"{target}\", kind = \"{kind}\" }}\n"
+            )
+        };
+        for (kind, target, member) in [
+            ("file", "../docs/reference.md", "docs/reference.md"),
+            ("directory", "../docs/reference", "docs/reference/page.md"),
+        ] {
+            let fragment = declaration(LINK, target, kind);
+            let body = "committed reference\n";
+            let deep = "complete directory\n";
+            let directory = kind == "directory";
+            let tree = |link_mode: &str, member_mode: &str| {
+                let mut rows: Vec<(&str, &str, &str, &str)> = vec![
+                    (FRAGMENT, "100644", &c, &fragment),
+                    (MAP, "100644", &d, policy),
+                    ("docs/reference-other", "160000", &g, ""),
+                ];
+                if directory {
+                    rows.push((DEEP, "100644", &a, deep));
+                }
+                rows.extend([
+                    (member, member_mode, e.as_str(), body),
+                    (LINK, link_mode, f.as_str(), target),
+                    ("tools/shared.txt", "100644", a.as_str(), deep),
+                    bad,
+                ]);
+                list(&rows)
+            };
+            let first = batch(&[(&f, target), (&a, deep), (&c, &fragment), (&d, policy)]);
+            for (steps, path) in [
+                (vec![tree("160000", "100644")], LINK),
+                (vec![tree("120000", "160000"), first.clone()], member),
+            ] {
+                assert_eq!(
+                    replay(&steps, "", &Value::Null, &release).err().unwrap(),
+                    format!("protected base has non-regular entry {path} (160000 commit)")
+                );
+            }
+            // The second batch reuses the deep member's OID from tools/shared.txt.
+            let steps = [tree("120000", "100644"), first, batch(&[(&e, body)])];
+            let mut regular = vec!["tools/shared.txt", FRAGMENT, MAP];
+            if directory {
+                regular.push(DEEP);
+            }
+            regular.push(member);
+            let request = json!({
+                "regular":regular, "links":[[LINK,target]],
+                "documents":[[FRAGMENT,fragment],[MAP,policy]]
+            });
+            assert_eq!(
+                replay(&steps, "invalid", &request, &release).err().unwrap(),
+                "invalid snapshot"
+            );
+            let read = replay(&steps, "ok", &request, &release).unwrap();
+            assert_eq!(read.files.len(), regular.len() + 1);
+            assert!(read.inventory.keys().eq(read.files.keys()));
+            assert_eq!(read.text(LINK).unwrap(), target);
+            assert_eq!(read.index_mode(LINK), Some("120000"));
+            assert_eq!(read.text(member).unwrap(), body);
+            assert_eq!(read.text(FRAGMENT).unwrap(), fragment);
+            if directory {
+                assert_eq!(read.text(DEEP).unwrap(), deep);
+            }
+        }
+
+        // Only the link and FILEMAP retain bytes when no ordinary body was requested.
+        let policy = declaration("link", "target.txt", "file");
+        let request = json!({
+            "regular":[MAP,"alias.txt","target.txt"], "links":[["link","target.txt"]],
+            "documents":[[MAP,policy]]
+        });
+        let check = |read: Snapshot, identity: Option<String>| {
+            assert_eq!(read.files["link"].mode, "120000");
+            assert_eq!(read.index_mode("link"), Some("120000"));
+            assert_eq!(read.text("link").unwrap(), "target.txt");
+            assert_eq!(read.text(MAP).unwrap(), policy);
+            assert_eq!(read.files["alias.txt"].mode, "100644");
+            assert_eq!(read.index_mode("alias.txt"), Some("100644"));
+            for path in ["alias.txt", "target.txt"] {
+                assert!(read.files[path].body.is_none());
+            }
+            for path in ["alias.txt", "link"] {
+                assert_eq!(read.files[path].identity, identity);
+            }
+        };
+        fs::write(root.join(MAP), &policy).unwrap();
+        fs::write(root.join("target.txt"), "payload").unwrap();
+        fs::write(root.join("alias.txt"), "target.txt").unwrap();
+        symlink("target.txt", root.join("link")).unwrap();
+        let index = format!(
+            "100644 {a} 0\t{MAP}\0\
+             100644 {b} 0\talias.txt\0\
+             120000 {b} 0\tlink\0\
+             100644 {c} 0\ttarget.txt\0"
+        );
+        let current = [
+            json!({"args":["ls-files","--stage","-z","--"],"stdout":index.as_bytes()}),
+            json!({"args":["ls-files","--others","--exclude-standard","-z","--"]}),
+        ];
+        check(
+            replay(&current, "ok", &request, &|| {
+                snapshot::selected(&root, &managed, vec![], |_| false)
+            })
+            .unwrap(),
+            None,
+        );
+        for (width, algorithm) in [(40, "sha1"), (64, "sha256")] {
+            let [doc, shared, payload] = ["a", "b", "c"].map(|s| s.repeat(width));
+            let steps = [
+                list(&[
+                    (MAP, "100644", &doc, &policy),
+                    ("alias.txt", "100644", &shared, "target.txt"),
+                    ("link", "120000", &shared, "target.txt"),
+                    ("target.txt", "100644", &payload, "payload"),
+                ]),
+                batch(&[(&doc, &policy), (&shared, "target.txt")]),
+            ];
+            let history = || snapshot::projected_baseline(&root, &managed, "base", None, |_| false);
+            let read = replay(&steps, "ok", &request, &history).unwrap();
+            check(read, Some(format!("git-{algorithm}:{shared}")));
+        }
+    }
 }
