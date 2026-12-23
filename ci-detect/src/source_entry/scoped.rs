@@ -542,6 +542,314 @@ mod tests {
         );
     }
 
+    const PLANE_MAP: &str = "Meta/FILEMAP.toml";
+
+    fn plane_manifest(version: u8, rows: &[(&str, &str)]) -> Vec<u8> {
+        use std::io::Write;
+        let mut map = format!("schema_version = {version}\n").into_bytes();
+        for (pattern, plane) in rows {
+            writeln!(
+                map,
+                "[[files]]\npattern = '{pattern}'\nadmission_plane = '{plane}'"
+            )
+            .unwrap();
+        }
+        map
+    }
+
+    // Enter the protected read after the repository and base snapshots are available.
+    fn read_plane(
+        candidate: &[(&str, &[u8])],
+        base: &[(&str, &[u8])],
+        changes: &[(&str, u8)],
+    ) -> Result<Inputs> {
+        let snapshot = |files: &[(&str, &[u8])]| {
+            let mut data = snapshot::Snapshot::default();
+            for &(path, body) in files {
+                data.files.insert(
+                    path.into(),
+                    snapshot::Entry {
+                        mode: "100644",
+                        body: Some(body.into()),
+                        identity: None,
+                    },
+                );
+            }
+            data
+        };
+        let options = Options {
+            delta: true,
+            manifest: Path::new("unused"),
+            reports: None,
+            base: Some("base".into()),
+            installed_handoff: false,
+        };
+        let mut read = Read {
+            root: Path::new("unused"),
+            managed: Path::new("unused"),
+            options: &options,
+            archive: None::<fn(&str) -> Result<Vec<String>>>,
+            inputs: Inputs {
+                current: snapshot(candidate),
+                baseline: Some(snapshot(base)),
+                prepared: Some(Prepared {
+                    revision: "ab".repeat(20),
+                    changes: changes.iter().map(|&(p, k)| (p.to_owned(), k)).collect(),
+                    git_changes_before_release_expansion: None,
+                    retired_archive: None,
+                    retired: None,
+                }),
+                ..Default::default()
+            },
+            failure: None,
+        };
+        if source_catalog::execute(&[4], &mut read) {
+            return Ok(read.inputs);
+        }
+        let error = read.failure.unwrap();
+        assert_eq!(error.exit, 2);
+        assert!(error.stdout.is_empty());
+        Err(error.stderr)
+    }
+
+    #[test]
+    fn new_judge_path_uses_the_candidate_even_for_the_first_filemap() {
+        let new = "tools/new-lib/Program.cs";
+        let previous = plane_manifest(2, &[(PLANE_MAP, "judge")]);
+        let current = plane_manifest(6, &[(PLANE_MAP, "judge")]);
+        let registered = plane_manifest(6, &[(PLANE_MAP, "judge"), (new, "judge")]);
+        let old = [(PLANE_MAP, previous.as_slice())];
+        for (base, kind) in [(old.as_slice(), 1), (&[][..], 0)] {
+            let check = |map: &[u8]| {
+                read_plane(
+                    &[
+                        (PLANE_MAP, map),
+                        (new, b"internal sealed class Program { }\n"),
+                    ],
+                    base,
+                    &[(PLANE_MAP, kind), (new, 0)],
+                )
+            };
+            assert!(check(&registered).unwrap().observations.is_empty());
+            assert_eq!(
+                check(&current).err().unwrap(),
+                format!(
+                    "changed path must match exactly one FILEMAP entry; path={new} matches=0 manifest=candidate\n"
+                )
+            );
+            assert!(check(&registered).unwrap().observations.is_empty());
+        }
+    }
+
+    #[test]
+    fn candidate_plane_counts_hits_and_keeps_both_rename_endpoints() {
+        let docs = ("docs/**", "content");
+        let map = plane_manifest(2, &[docs, ("tools/**", "judge")]);
+        let valid = [(PLANE_MAP, map.as_slice())];
+        for (path, bad, count) in [
+            ("tools/change.cs", plane_manifest(2, &[docs]), 0),
+            (
+                "docs/change.md",
+                plane_manifest(2, &[docs, ("docs/*.md", "content")]),
+                2,
+            ),
+        ] {
+            let changes = [(path, 1)];
+            let failure = read_plane(&[(PLANE_MAP, &bad)], &valid, &changes)
+                .err()
+                .unwrap();
+            assert_eq!(
+                failure,
+                format!(
+                    "changed path must match exactly one FILEMAP entry; path={path} matches={count} manifest=candidate\n"
+                )
+            );
+            let single = read_plane(&valid, &valid, &changes).unwrap();
+            assert!(single.observations.is_empty());
+        }
+        let two = [("tools/change.cs", 1), ("docs/change.md", 1)];
+        let before = plane_manifest(2, &[docs, ("tools/**", "content")]);
+        let inputs = read_plane(
+            &[(PLANE_MAP, &map), ("tools/change.cs", b"after")],
+            &[(PLANE_MAP, &before), ("tools/change.cs", b"before")],
+            &two,
+        )
+        .unwrap();
+        assert_mixed(&render::completed(Default::default(), &inputs.observations).unwrap());
+
+        let rename = plane_manifest(2, &[("content/**", "content"), ("judge/**", "judge")]);
+        let files = [(PLANE_MAP, rename.as_slice())];
+        let changes = [("judge/source.txt", 2), ("content/destination.txt", 0)];
+        let inputs = read_plane(&files, &files, &changes).unwrap();
+        let out = render::completed(Default::default(), &inputs.observations).unwrap();
+        assert_eq!(out.exit, 0);
+        assert_mixed(&out);
+    }
+
+    #[test]
+    fn candidate_plane_faults_precede_decode_and_include_resolution() {
+        let docs = [("docs/change.md", 1)];
+        let check = |map: &[u8]| read_plane(&[(PLANE_MAP, map)], &[], &docs);
+        let empty = read_plane(&[(PLANE_MAP, &[0xff])], &[], &[]).unwrap();
+        assert!(empty.observations.is_empty());
+        assert_eq!(
+            empty.current.decode().unwrap_err(),
+            "Repository file must be strict UTF-8: Meta/FILEMAP.toml."
+        );
+        assert_eq!(
+            read_plane(&[], &[], &docs).err().unwrap(),
+            "candidate FILEMAP is unavailable\n"
+        );
+        let malformed = check(b"files = [\n").err().unwrap();
+        assert!(malformed.starts_with(
+            "candidate FILEMAP cannot be parsed: Invalid FILEMAP at Meta/FILEMAP.toml: invalid TOML:"
+        ));
+        assert!(!malformed.contains("protected-base"));
+        assert_eq!(
+            read_plane(&[(PLANE_MAP, &[0xff, 0xfe])], &[], &[(PLANE_MAP, 1)])
+                .err()
+                .unwrap(),
+            "candidate FILEMAP cannot be parsed: Invalid FILEMAP at Meta/FILEMAP.toml: bytes are not strict UTF-8.\n"
+        );
+        let unsafe_map = plane_manifest(2, &[("docs/?.md", "content")]);
+        assert_eq!(
+            read_plane(&[(PLANE_MAP, &unsafe_map)], &[], &[("docs/a.md", 1)])
+                .err()
+                .unwrap(),
+            "candidate FILEMAP: FILEMAP-PATTERN-UNSAFE: unsafe FILEMAP pattern: docs/?.md\n"
+        );
+
+        let files = "files = [{ pattern = \"docs/**\", admission_plane = \"content\" }]\n";
+        for version in ["schema_version = 1\n", ""] {
+            for include in ["", "include = [\"FILEMAP.inputs.toml\"]\n"] {
+                let map = format!("{version}{include}{files}");
+                assert_eq!(
+                    check(map.as_bytes()).err().unwrap(),
+                    "candidate FILEMAP cannot be parsed: Invalid FILEMAP at Meta/FILEMAP.toml: root schema_version must be 2, 3, 4, 5 or 6.\n"
+                );
+            }
+        }
+        for version in 2..=6 {
+            let map = format!("schema_version = {version}\n{files}");
+            assert!(check(map.as_bytes()).unwrap().observations.is_empty());
+        }
+    }
+
+    fn assert_mixed(out: &Output) {
+        let doc: serde_json::Value = serde_json::from_slice(&out.stdout).unwrap();
+        let rows = doc["diagnostics"].as_array().unwrap();
+        let mixed = serde_json::json!({
+            "RuleId": {"Value": "SL-029"},
+            "Title": "Admission plane partition",
+            "DisplaySeverity": 1,
+            "AdmissionEffect": 0,
+            "Path": PLANE_MAP,
+            "Message": "ADMISSION-PLANE-MIXED: judge and content paths are submitted together; all ordinary validation still applies"
+        });
+        let (last, rules) = rows.split_last().unwrap();
+        assert_eq!(last, &mixed);
+        assert!(rules.iter().all(|r| r["RuleId"]["Value"] != "SL-029"));
+    }
+
+    #[test]
+    fn mixed_plane_survives_ordinary_protected_blocked_and_report_outcomes() {
+        const RING: &str = "D5/S0/Carrier/Ring.lean";
+        const BLUEPRINT: &str = "Blueprint/D5/S0/Carrier/Ring.md";
+        let map = plane_manifest(
+            6,
+            &[
+                ("Blueprint/**", "content"),
+                ("D5/**", "content"),
+                ("LICENSE", "judge"),
+                ("tools/**", "judge"),
+            ],
+        );
+        let files: &[(&str, &[u8])] = &[
+            (PLANE_MAP, &map),
+            ("LICENSE", b"fixture license\n"),
+            ("tools/change.cs", b""),
+            (BLUEPRINT, b""),
+            (RING, b"prelude\n"),
+            ("D5/S4/Z.lean", b"prelude\n"),
+        ];
+        let single = read_plane(files, files, &[(BLUEPRINT, 1)]).unwrap();
+        let out = render::completed(Default::default(), &single.observations).unwrap();
+        assert_eq!(out.exit, 0);
+        assert!(single.observations.is_empty());
+        let doc: serde_json::Value = serde_json::from_slice(&out.stdout).unwrap();
+        assert_eq!(doc["diagnostics"], serde_json::json!([]));
+        for (judge, exit) in [("LICENSE", 0), ("tools/change.cs", 3)] {
+            let changes = [(judge, 1), (BLUEPRINT, 1), (RING, 1)];
+            let inputs = read_plane(files, files, &changes).unwrap();
+            let changes = &inputs.prepared.as_ref().unwrap().changes;
+            let profile = bootstrap::Profile::evaluate(changes).unwrap();
+            let mut stage = render::Stage::default();
+            for (path, message) in profile.view(changes).bootstrap_findings().unwrap() {
+                stage.diagnostics.push(render::Diagnostic {
+                    rule: 22,
+                    title: "Meta bootstrap gate".into(),
+                    severity: 1,
+                    effect: 2,
+                    path: path.into(),
+                    message: message.into(),
+                });
+            }
+            let out = render::completed(stage, &inputs.observations).unwrap();
+            assert_eq!(out.exit, exit);
+            assert!(out.stderr.is_empty());
+            assert_mixed(&out);
+        }
+
+        let changes = [("LICENSE", 1), (BLUEPRINT, 1), (RING, 1)];
+        let inputs = read_plane(files, files, &changes).unwrap();
+        let invalid = ReportBody::parse(b"invalid JSON").unwrap_err();
+        let failure = inputs.failure(invalid);
+        assert_eq!(failure.exit, 2);
+        assert_eq!(
+            failure.stderr,
+            "INFRASTRUCTURE_FAILURE Raw Lean report is not valid JSON.\n"
+        );
+        assert_mixed(&failure);
+
+        let mut current = files.to_vec();
+        let ring = current.iter().position(|&(path, _)| path == RING).unwrap();
+        for (source, exit) in [("prelude\nimport D5.S4.Z\n", 1), ("prelude\n", 0)] {
+            current[ring].1 = source.as_bytes();
+            let inputs = read_plane(&current, files, &changes).unwrap();
+            let text = inputs.current.text(RING).unwrap();
+            let names = crate::source_entry::reg::imports::reported(text).unwrap();
+            let imports = indexmap::IndexMap::from([(RING.to_owned(), names)]);
+            let findings = crate::finding_order::scoped_stratum_imports(
+                &imports,
+                |names| names,
+                |path| inputs.current.files.contains_key(path),
+            )
+            .unwrap();
+            let mut stage = render::Stage::default();
+            for finding in findings {
+                stage.diagnostics.push(render::Diagnostic {
+                    rule: 1,
+                    title: "Stratum import closure".into(),
+                    severity: 2,
+                    effect: 1,
+                    path: render::Text(finding.path),
+                    message: render::Text(finding.message),
+                });
+            }
+            let out = render::completed(stage, &inputs.observations).unwrap();
+            assert_eq!(out.exit, exit);
+            if exit == 1 {
+                assert_eq!(
+                    out.stderr,
+                    format!("SL-001 {RING}: stratum closure may not import D5/S4/Z.lean\n")
+                );
+            } else {
+                assert!(out.stderr.is_empty());
+            }
+            assert_mixed(&out);
+        }
+    }
+
     #[test]
     fn protected_plane_precedes_decode_and_warns_even_when_manifest_fails() {
         let temp = tempfile::tempdir().unwrap();
