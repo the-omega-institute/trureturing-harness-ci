@@ -1,0 +1,226 @@
+//! Reconstruct only the packager's twelve logical inputs from the CI release.
+//! The managed publish directory is independent and retains its own checks.
+use flate2::read::GzDecoder;
+use sha2::{Digest, Sha256};
+use std::{
+    collections::{BTreeMap, HashSet},
+    env,
+    fmt::Write as _,
+    fs,
+    io::{Read, Write},
+    path::Path,
+};
+use trureturing_ci_detect::{Result, policy};
+
+// Current Admission #670, source 535149eb4cebfbe8c0e74d8b1f7fc3bd356bcc2f.
+// Both FILEMAP digests and the platform pins come from Meta/current-admission/mise.toml.
+const READERS: [(&str, &str); 2] = [
+    (
+        "tools/StrataLint.Engine/RepositoryIo/RegisteredCheckMaterials.cs",
+        "6da29d62170128b722a8f6b2f65ea2231f32a58447b1bcb1da70e2d6078cdd63",
+    ),
+    (
+        "tools/Trureturing.Truth/YamlSubsetParser.cs",
+        "cd2dd2b4890fd59115ffae5d6d3fe26f4f29033138f084b8ed7997798b6f9b39",
+    ),
+];
+
+#[derive(serde::Deserialize)]
+struct Material {
+    member: String,
+    sha256: String,
+}
+
+fn sha256_hex(data: &[u8]) -> String {
+    let mut hex = String::with_capacity(64);
+    for byte in Sha256::digest(data) {
+        write!(hex, "{byte:02x}").expect("writing to a String cannot fail");
+    }
+    hex
+}
+
+fn main() -> Result<()> {
+    let args: Vec<_> = env::args_os().skip(1).collect();
+    let [platform, archive, output] = args.as_slice() else {
+        return Err("usage: admission-materials PLATFORM ARCHIVE OUTPUT".into());
+    };
+    stage_materials(
+        platform.to_str().ok_or("invalid admission platform")?,
+        Path::new(archive),
+        Path::new(output),
+    )
+}
+
+fn stage_materials(platform: &str, archive: &Path, output: &Path) -> Result<()> {
+    let expected = match platform {
+        "linux-aarch64" => "c97462601ec4a6ea9ce2c8815619a0975202727fd8275583b4ce0e22b67b6de0",
+        "linux-x86_64" => "697a7abed62b388b62b5b3ded74fb711e289535aaa109af82473b48d6c706b28",
+        "macos-aarch64" => "f0006719769d4c13262b98beec50fdc433a90b0f129ccae1ac1f2f6f99173cc0",
+        _ => return Err(format!("unsupported admission platform: {platform}").into()),
+    };
+    extract(&fs::read(archive)?, expected, catalog()?, output)
+}
+
+// Archive member -> (logical source path, pinned digest).
+type Catalog = BTreeMap<String, (String, String)>;
+
+fn catalog() -> Result<Catalog> {
+    let mut members = Catalog::new();
+    for (path, digest) in READERS {
+        members.insert(format!("sources/{path}"), (path.into(), digest.into()));
+    }
+    for data in [
+        include_str!("../../rule-build-materials.json"),
+        include_str!("../../historical-delta-sources.json"),
+    ] {
+        for (path, material) in serde_json::from_str::<BTreeMap<String, Material>>(data)? {
+            if members
+                .insert(material.member, (path, material.sha256))
+                .is_some()
+            {
+                return Err("duplicate admission material member".into());
+            }
+        }
+    }
+    let mut paths = HashSet::new();
+    for (path, _) in members.values() {
+        if !path.starts_with("tools/")
+            || !policy::repository_path(&path.encode_utf16().collect::<Vec<_>>())
+            || !paths.insert(path)
+        {
+            return Err(format!("invalid or repeated admission material path: {path}").into());
+        }
+    }
+    Ok(members)
+}
+
+fn extract(bytes: &[u8], expected: &str, catalog: Catalog, output: &Path) -> Result<()> {
+    if sha256_hex(bytes) != expected {
+        return Err("admission source archive SHA-256 mismatch".into());
+    }
+    let mut files = BTreeMap::new();
+    let mut archive = tar::Archive::new(GzDecoder::new(bytes));
+    for entry in archive.entries()? {
+        let mut entry = entry?;
+        let name = entry.path_bytes();
+        let Some((path, hash)) = catalog.get(std::str::from_utf8(&name)?) else {
+            continue;
+        };
+        let regular = entry.header().entry_type().is_file();
+        let mode = entry.header().mode()? == 0o644;
+        let mut body = Vec::new();
+        entry.read_to_end(&mut body)?;
+        if !policy::release_matches(
+            regular,
+            mode,
+            Some(!body.is_empty()),
+            Some(sha256_hex(&body) == *hash),
+        ) {
+            return Err(format!("invalid admission material: {path}").into());
+        }
+        if files.insert(path, body).is_some() {
+            return Err(format!("duplicate admission material: {path}").into());
+        }
+    }
+    // Never derive an output path from a tar header or overlay an existing directory.
+    for (path, _) in catalog.values() {
+        if !files.contains_key(path) {
+            return Err(format!("missing admission material: {path}").into());
+        }
+    }
+    fs::create_dir(output)?;
+    for (path, bytes) in files {
+        let destination = output.join(path);
+        fs::create_dir_all(destination.parent().ok_or("missing material directory")?)?;
+        fs::File::create_new(&destination)?.write_all(&bytes)?;
+    }
+    Ok(())
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use flate2::{Compression, write::GzEncoder};
+
+    fn fixture(members: &[(&str, u32, &[u8])]) -> Vec<u8> {
+        fixture_with_type(members, tar::EntryType::Regular)
+    }
+
+    fn fixture_with_type(members: &[(&str, u32, &[u8])], kind: tar::EntryType) -> Vec<u8> {
+        let mut archive = tar::Builder::new(GzEncoder::new(Vec::new(), Compression::fast()));
+        for &(path, mode, bytes) in members {
+            let mut header = tar::Header::new_ustar();
+            header.set_entry_type(kind);
+            header.set_size(bytes.len() as u64);
+            header.set_mode(mode);
+            header.set_cksum();
+            archive.append_data(&mut header, path, bytes).unwrap();
+        }
+        archive.into_inner().unwrap().finish().unwrap()
+    }
+
+    #[test]
+    fn catalogs_bind_twelve_distinct_packaging_sources() {
+        let entries = catalog().unwrap();
+        assert_eq!(entries.len(), 12);
+        assert_eq!(
+            entries.keys().filter(|p| p.starts_with("sources/")).count(),
+            2
+        );
+        assert_eq!(
+            entries
+                .keys()
+                .filter(|p| p.starts_with("managed/HistoricalDelta/"))
+                .count(),
+            5
+        );
+        assert_eq!(
+            entries
+                .keys()
+                .filter(|p| p.starts_with("managed/RuleBuildInputs/"))
+                .count(),
+            2
+        );
+        assert_eq!(
+            entries
+                .keys()
+                .filter(|p| p.starts_with("managed/Scripting/"))
+                .count(),
+            3
+        );
+    }
+
+    #[test]
+    fn stage_only_verified_source_bytes_and_never_reuse_a_directory() {
+        let tmp = tempfile::tempdir().unwrap();
+        let dir = tmp.path().join("out");
+        let file = ("managed/row", 0o644, b"original".as_slice());
+        let other = ("managed/StrataLint.dll", 0o644, b"unrelated".as_slice());
+        let good = fixture(&[other, file]);
+        let stage = |bytes: &[u8], digest: &str| {
+            let mut entries = BTreeMap::new();
+            entries.insert(
+                file.0.to_owned(),
+                ("tools/data".to_owned(), sha256_hex(file.2)),
+            );
+            extract(bytes, digest, entries, &dir)
+        };
+        assert!(stage(&good, &sha256_hex(b"wrong archive")).is_err());
+        for bytes in [
+            fixture(&[other]),
+            fixture(&[file, file]),
+            fixture_with_type(&[file], tar::EntryType::Symlink),
+            fixture(&[(file.0, 0o755, file.2)]),
+            fixture(&[(file.0, file.1, b"changed")]),
+            fixture(&[(file.0, file.1, b"")]),
+        ] {
+            assert!(stage(&bytes, &sha256_hex(&bytes)).is_err());
+            assert!(!dir.exists());
+        }
+        stage(&good, &sha256_hex(&good)).unwrap();
+        assert_eq!(fs::read(dir.join("tools/data")).unwrap(), file.2);
+        assert!(!dir.join("managed").exists());
+        assert!(stage(&good, &sha256_hex(&good)).is_err());
+        assert_eq!(fs::read(dir.join("tools/data")).unwrap(), file.2);
+    }
+}
