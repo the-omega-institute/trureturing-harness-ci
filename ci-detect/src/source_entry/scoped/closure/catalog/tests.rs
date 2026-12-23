@@ -518,6 +518,70 @@ fn real_delta_visit_yields_empty_and_all_eleven_with_implementation_recheck() {
 }
 
 #[test]
+fn duplicate_body_uses_authenticated_metadata_once_in_the_selected_slot() {
+    use crate::source_entry::scoped::{AuthenticatedModule, Declaration};
+    let path = "D5/X_Frontier/New.lean";
+    let decl = |name: &str| Declaration {
+        name: name.into(),
+        name_key: name.into(),
+        kind: "theorem".into(),
+        type_sha256: format!("sha256:{}", "a".repeat(64)),
+        statement_id: format!("sha256:{}", "b".repeat(64)),
+        axioms: vec![],
+        include_in_statement: true,
+    };
+    let file = AuthenticatedModule::duplicate_fixture(path, vec![decl("z"), decl("a")]);
+    let files = [(path.to_owned(), file)].into_iter().collect();
+    for (kind, fail) in [(0, true), (0, false), (3, false)] {
+        let mut remaining = vec![];
+        let (out, times) = scoped(&[(path, kind)], false, &[], |ctx, rule| {
+            delta_body(ctx, rule, &files, |_, other| {
+                assert_ne!(other, DeltaRule::Duplicate);
+                remaining.push(other as u8);
+                if fail {
+                    Err("earlier body".into())
+                } else {
+                    Ok(vec![])
+                }
+            })
+        });
+        assert!(files[path].duplicate_materials_unread());
+        let selected = !fail && kind == 0;
+        assert_eq!(
+            events(&times)
+                .iter()
+                .filter(|e| e.0 == "rule-sl-028")
+                .count(),
+            usize::from(selected)
+        );
+        if fail {
+            assert_eq!(remaining, [31]);
+            assert_eq!(out.exit, 2);
+            assert_eq!(
+                out.stderr,
+                "Rule catalog execution failed closed: earlier body\n"
+            );
+            continue;
+        }
+        assert_eq!(out.exit, 0, "{}", out.stderr);
+        let v = parsed(&out);
+        let rows = v["diagnostics"].as_array().unwrap();
+        assert_eq!(rows.len(), usize::from(selected));
+        if selected {
+            assert_eq!(remaining, [31, 8, 1, 17, 3, 34]);
+            assert_eq!(rows[0]["RuleId"]["Value"], "SL-028");
+            assert_eq!(rows[0]["AdmissionEffect"], OBSERVE);
+            assert_eq!(rows[0]["DisplaySeverity"], 1);
+            assert_eq!(rows[0]["Path"], path);
+            assert_eq!(
+                rows[0]["Message"],
+                format!("duplicate-statement: a repeats the elaborated statement of {path}:z")
+            );
+        }
+    }
+}
+
+#[test]
 fn real_bootstrap_annotation_other_gate_block_and_plane_have_distinct_votes() {
     for (name, extra, exit, failed) in [
         ("annotated", None, 3, false),

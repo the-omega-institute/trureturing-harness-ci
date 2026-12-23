@@ -30,9 +30,14 @@ enum Field {
 type Read = extern "C" fn(Field, i32, i32, *mut *const u16) -> i32;
 type Emit = extern "C" fn(i32, *const u16, i32) -> i32;
 
-struct Input(Read);
+mod scoped;
+pub(crate) use scoped::evaluate as scoped_findings;
 
-impl Input {
+type Sink<'a> = &'a mut dyn FnMut(usize, &[u16]) -> Result<()>;
+
+struct Callback(Read);
+
+impl Input for Callback {
     fn number(&self, field: Field, owner: i32, row: i32) -> Result<i32> {
         let mut unused = std::ptr::null();
         let n = (self.0)(field, owner, row, &mut unused);
@@ -54,6 +59,13 @@ impl Input {
             _ => Err(()),
         }
     }
+}
+
+// Both callers use the same ordered, fallible field reads. In particular,
+// coverage must not request a name key or a statement address.
+trait Input {
+    fn number(&self, field: Field, owner: i32, row: i32) -> Result<i32>;
+    fn text(&self, field: Field, owner: i32, row: i32) -> Result<Option<Text>>;
 
     fn path(&self, field: Field, index: i32) -> Result<Text> {
         self.text(field, index, 0)?.ok_or(())
@@ -106,7 +118,12 @@ impl Input {
         }
     }
 
-    fn coverage(&self, paths: &IndexSet<Text>, changed: &IndexSet<Text>, emit: Emit) -> Result<()> {
+    fn coverage(
+        &self,
+        paths: &IndexSet<Text>,
+        changed: &IndexSet<Text>,
+        emit: Sink<'_>,
+    ) -> Result<()> {
         // Any(authored) stops at the first eligible declaration for each
         // changed owner. No address is requested during this pass.
         let mut first: Option<usize> = None;
@@ -135,12 +152,12 @@ impl Input {
                 "duplicate comparison covers {} reported modules; {omitted} candidate modules are outside the scoped evidence",
                 paths.len()
             );
-            send(emit, i, &message.encode_utf16().collect::<Text>())?;
+            emit(i, &message.encode_utf16().collect::<Text>())?;
         }
         Ok(())
     }
 
-    fn evaluate(&self, changed: &IndexSet<Text>, scoped: bool, emit: Emit) -> Result<()> {
+    fn evaluate(&self, changed: &IndexSet<Text>, scoped: bool, emit: Sink<'_>) -> Result<()> {
         let mut paths = IndexSet::new();
         for i in 0..self.number(Field::Reports, 0, 0)? {
             paths.insert(self.path(Field::ReportPath, i)?);
@@ -225,7 +242,7 @@ fn collision(
     group: Group,
     paths: &IndexSet<Text>,
     changed: &IndexSet<Text>,
-    emit: Emit,
+    emit: Sink<'_>,
 ) -> Result<()> {
     let mut members: Vec<_> = group
         .into_iter()
@@ -272,7 +289,7 @@ fn collision(
         message.extend(name);
         separator = ", ";
     }
-    send(emit, *owner, &message)
+    emit(*owner, &message)
 }
 
 fn send(emit: Emit, owner: usize, message: &[u16]) -> Result<()> {
@@ -301,10 +318,12 @@ unsafe extern "C" fn trureturing_duplicate_advisory_v1(
         return -1;
     }
     std::panic::catch_unwind(|| -> Result<i32> {
-        let input = Input(read);
+        let input = Callback(read);
         let changed = input.changed(recheck != 0)?;
         if evaluate != 0 {
-            input.evaluate(&changed, scoped != 0, emit)?;
+            input.evaluate(&changed, scoped != 0, &mut |owner, message| {
+                send(emit, owner, message)
+            })?;
         }
         Ok(i32::from(!changed.is_empty()))
     })
