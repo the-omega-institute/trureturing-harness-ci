@@ -130,10 +130,7 @@ fn missing_registered_owner_stops_current_at_sl020_and_recovers() {
     let mut inputs = Inputs::default();
     for (p, body) in [
         ("Meta/FILEMAP.toml", FILEMAP),
-        (
-            "Meta/domains.yaml",
-            b"domains: {A: {stratum: S2, definition: text}}",
-        ),
+        ("Meta/domains.yaml", DOMAINS),
         ("D5/X_Assumptions/Example.lean", b"prelude\n"),
         (AXIOM_DEBT, b"prelude\n"),
     ] {

@@ -180,8 +180,16 @@ impl<'a> Reader<'a> {
         let mut directive = false;
         let mut version_seen = false;
         while let Some(line) = self.lines.next() {
-            let line = line.strip_suffix('\n').unwrap_or(line);
-            let mut s = line.trim_start_matches(' ');
+            // At token boundaries the issued scanner consumes NUL and counts
+            // its column. An embedded NUL in a plain key is still an error.
+            let line = line
+                .strip_suffix('\n')
+                .unwrap_or(line)
+                .trim_end_matches('\0');
+            let mut s = line.trim_start_matches([' ', '\0']);
+            if line[..line.len() - s.len()].contains('\0') {
+                s = s.trim_start_matches([' ', '\0', '\t']);
+            }
             let mut indent = line.len() - s.len();
             if empty(white(s)) {
                 continue;

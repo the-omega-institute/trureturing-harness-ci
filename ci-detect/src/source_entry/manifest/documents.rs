@@ -179,6 +179,22 @@ pub(in crate::source_entry) fn syntax(at: &str, text: &str, error: toml_edit::To
         .map_or((text.lines().count() + 1, ""), |(n, s, _)| {
             (n, s.trim_end_matches('\n'))
         });
+    // Tomlyn renders bad key tokens differently from basic-string escapes.
+    if error.message().contains("invalid unquoted key")
+        && let Some(&c) = text.as_bytes().get(offset)
+        && matches!(c, 0..=8 | 11..=12 | 14..=31 | 127)
+    {
+        let display = match c {
+            7 => "\\a".to_owned(),
+            8 => "\\b".to_owned(),
+            11 => "\\v".to_owned(),
+            12 => "\\f".to_owned(),
+            127 => char::from(c).to_string(),
+            _ => format!("\\u{c:X};"),
+        };
+        let (row, col) = position(text, offset);
+        return format!("{at}({row},{col}) : error : Unexpected token [{display}] found\n");
+    }
     if error.message().contains("duplicate key")
         && let Some(s) = error.span().and_then(|s| duplicates::render(at, text, s))
     {
@@ -458,6 +474,111 @@ evidence.artifact_kinds.txt={profile="opaque-text",selectors=["x"],path_selector
             "schema_version=6\nfiles=[{}]\n{EXTRA}",
             rows.join(",")
         ))
+    }
+
+    const CANONICAL: &str = "domains:\n  A:\n    stratum: S2\n    definition: text\n";
+
+    #[test]
+    fn canonical_policy_uses_semantic_filemap_and_exact_domain_bytes() {
+        let mut data = full(&[row("**", "")]);
+        let policy = load(&data).unwrap();
+        assert_eq!(
+            crate::report_sources::sha256_hex(&policy.map.canonical),
+            "b506604822d50c7c7bb656aff4b3498fa11d6dddc9979ace2d316a7a849858eb"
+        );
+        assert_eq!(policy.canonical_domains, CANONICAL.as_bytes());
+        let raw = data.text(MAP).unwrap().to_owned();
+        put(
+            &mut data,
+            MAP,
+            &raw.replace("desired=\"x\"", "desired=\"other\""),
+        );
+        assert_eq!(
+            policy.check_policy_bytes(&data).unwrap_err(),
+            "Repository domain bytes do not match the validated canonical policy."
+        );
+        put(&mut data, DOMAINS, CANONICAL);
+        assert_eq!(
+            policy.check_policy_bytes(&data).unwrap_err(),
+            "Repository FILEMAP policy differs from the validated canonical policy."
+        );
+        put(&mut data, MAP, &format!("# ignored\n{raw}"));
+        policy.check_policy_bytes(&data).unwrap();
+    }
+
+    #[test]
+    fn flattened_rows_and_lists_round_trip_without_the_fragments() {
+        let mut data = snapshot(&format!(
+            "schema_version=6\ninclude=['FILEMAP.a.toml']\nfiles=[{}]\n{}",
+            row("z", ",digestion_source=true"),
+            EXTRA.replace("[\"x\"]", "[\"z\",\"a\"]")
+        ));
+        put(
+            &mut data,
+            A,
+            &format!(
+                "schema_version=6\nfiles=[{}]\n",
+                row("a", ",symlink={target='b',kind='file'}")
+            ),
+        );
+        put(&mut data, DOMAINS, CANONICAL);
+        let policy = load(&data).unwrap();
+        let canonical = std::str::from_utf8(&policy.map.canonical).unwrap();
+        assert!(canonical.contains("selectors = [\"a\", \"z\"]\n"));
+        assert!(
+            canonical.find("pattern = \"a\"").unwrap() < canonical.find("pattern = \"z\"").unwrap()
+        );
+        assert!(canonical.contains("symlink = { target = \"b\", kind = \"file\" }\n"));
+        assert!(canonical.ends_with("digestion_source = true\n"));
+        assert!(!canonical.contains("include"));
+        policy.check_policy_bytes(&data).unwrap();
+    }
+
+    #[test]
+    fn quoted_fields_escape_controls_and_preserve_non_ascii_scalars() {
+        let mut data = full(&[row("**", "")]);
+        let text = data.text(MAP).unwrap().replace(
+            "desired=\"x\"",
+            r#"desired="x\u000b\u007f\u0085\n\t\b\r\f\"\\λ😀x""#,
+        );
+        put(&mut data, MAP, &text);
+        put(&mut data, DOMAINS, CANONICAL);
+        let policy = load(&data).unwrap();
+        assert!(
+            std::str::from_utf8(&policy.map.canonical)
+                .unwrap()
+                .contains(r#"desired = "x\u000B\u007F\u0085\n\t\b\r\f\"\\λ😀x""#)
+        );
+        policy.check_policy_bytes(&data).unwrap();
+    }
+
+    #[test]
+    fn token_errors_are_distinct_from_noncanonical_yaml_padding() {
+        for (token, display) in [
+            ('\0', "\\u0;"),
+            ('\x0b', "\\v"),
+            ('\x1b', "\\u1B;"),
+            ('\x7f', "\x7f"),
+        ] {
+            let data = snapshot(&format!("{token}schema_version=6\n"));
+            assert_eq!(
+                load(&data).err().unwrap(),
+                format!(
+                    "Invalid FILEMAP at {MAP}: invalid TOML: {MAP}(1,1) : error : Unexpected token [{display}] found\n."
+                )
+            );
+        }
+        let mut data = full(&[row("**", "")]);
+        put(&mut data, DOMAINS, &format!("\0{CANONICAL}"));
+        assert!(load(&data).unwrap().check_policy_bytes(&data).is_err());
+        put(
+            &mut data,
+            DOMAINS,
+            &CANONICAL.replace("domains", "dom\0ains"),
+        );
+        assert!(load(&data).is_err());
+        put(&mut data, DOMAINS, CANONICAL);
+        load(&data).unwrap().check_policy_bytes(&data).unwrap();
     }
 
     #[test]

@@ -53,7 +53,12 @@ fn mapping<'a>(
     Ok(result)
 }
 
+#[cfg(test)]
 pub(super) fn parse(text: &str) -> Result<HashMap<String, i32>> {
+    parse_with_bytes(text).map(|(domains, _)| domains)
+}
+
+pub(super) fn parse_with_bytes(text: &str) -> Result<(HashMap<String, i32>, Vec<u8>)> {
     let doc = Document::parse(text)?;
     let root = mapping(
         &doc,
@@ -94,7 +99,8 @@ pub(super) fn parse(text: &str) -> Result<HashMap<String, i32>> {
         return Err("Domain vocabulary must not be empty.".into());
     }
     rows.sort_by(|a, b| ordinal(a.0, b.0));
-    for (name, _, def) in rows {
+    let mut text = String::from("domains:\n");
+    for (name, level, def) in rows {
         if !decisions::plain(
             def.trim() == def,
             def.contains(['\r', '\n', ':', '#']),
@@ -104,6 +110,9 @@ pub(super) fn parse(text: &str) -> Result<HashMap<String, i32>> {
                 "Domain {name} definition is not a canonical plain scalar."
             ));
         }
+        text.push_str(&format!(
+            "  {name}:\n    stratum: {level}\n    definition: {def}\n"
+        ));
     }
-    Ok(result)
+    Ok((result, text.into_bytes()))
 }

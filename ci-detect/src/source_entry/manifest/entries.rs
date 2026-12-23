@@ -174,6 +174,7 @@ fn symlink(row: &dyn TableLike, at: &str) -> Result<bool> {
 }
 
 pub(super) struct Entry<'a> {
+    pub source: &'a dyn TableLike,
     pub row: Row,
     pub id: &'a str,
     pub flags: u32,
@@ -317,6 +318,7 @@ pub(super) fn parse<'a>(row: &'a dyn TableLike, at: &str) -> Result<Entry<'a>> {
         | (16 * u32::from(checks.contains(&"lean-build")))
         | (32 * u32::from(runtime == "committed-source"));
     Ok(Entry {
+        source: row,
         row: Row {
             pattern: pattern.into(),
             judge,
@@ -375,7 +377,7 @@ fn selectors(table: &dyn TableLike, key: &str) -> Result<Vec<String>> {
     Ok(values)
 }
 
-type Evidence = HashMap<String, (Vec<String>, Vec<String>)>;
+pub(super) type Evidence = HashMap<String, (Vec<String>, Vec<String>)>;
 pub(super) fn evidence(root: &dyn TableLike) -> Result<Evidence> {
     let table = root
         .get("evidence")

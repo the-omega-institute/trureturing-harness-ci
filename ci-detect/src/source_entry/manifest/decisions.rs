@@ -7,6 +7,26 @@ use vstd::prelude::*;
 
 verus! {
 
+// Tomlyn basic string: verbatim, four-digit escape, or a short escape byte.
+pub fn escape(c: u32) -> (code: u8)
+    ensures
+        code == 0 <==> 32 <= c && c != 34 && c != 92 && (c < 127 || c > 159),
+        code == 1 <==> (c < 32 && c != 8 && c != 9 && c != 10 && c != 12 && c != 13)
+            || 127 <= c <= 159,
+        code == 98 <==> c == 8, code == 116 <==> c == 9, code == 110 <==> c == 10,
+        code == 102 <==> c == 12, code == 114 <==> c == 13,
+        code == 34 <==> c == 34, code == 92 <==> c == 92,
+        code == 0 || code == 1 || code == 98 || code == 116 || code == 110 ||
+            code == 102 || code == 114 || code == 34 || code == 92,
+{
+    match c {
+        8 => 98, 9 => 116, 10 => 110, 12 => 102, 13 => 114, // b, t, n, f, r
+        34 => 34, 92 => 92,
+        _ if c < 32 || matches!(c, 127..=159) => 1,
+        _ => 0,
+    }
+}
+
 // A projection relaxes byte framing and empty rows only for its own root.
 pub fn strict(full: bool, root: bool) -> (yes: bool)
     ensures !yes <==> !full && root
