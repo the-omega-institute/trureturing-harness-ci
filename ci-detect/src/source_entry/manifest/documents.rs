@@ -166,7 +166,7 @@ fn delimiters(at: &str, text: &str, error: &toml_edit::TomlError) -> Option<Stri
     Some(out)
 }
 
-fn syntax(at: &str, text: &str, error: toml_edit::TomlError) -> String {
+pub(in crate::source_entry) fn syntax(at: &str, text: &str, error: toml_edit::TomlError) -> String {
     let offset = error.span().map_or(text.len(), |s| s.start);
     let (number, line) = text
         .split_inclusive('\n')

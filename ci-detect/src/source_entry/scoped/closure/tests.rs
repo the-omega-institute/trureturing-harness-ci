@@ -250,6 +250,7 @@ fn empty_scope_reads_no_reports_and_preserves_planning_failure_order() {
     let scope = run(false).unwrap_or_else(|o| panic!("{}", o.stderr));
     assert!(scope.plan().targets.is_empty() && scope.files().is_empty());
     assert!(scope.inputs().paths.is_empty());
+    assert_eq!(scope.inputs().root, root);
     assert_eq!(scope.policy().lookup("x").1, 1);
 
     // Exercise the real path pre-pass against the validated snapshot.
@@ -597,4 +598,77 @@ fn module_state_requires_a_new_d5_addition_even_when_implementation_changes() {
         assert!(context.implementation_changed());
         assert_eq!(context.module_state_affected(), hit);
     }
+}
+
+#[test]
+fn registration_import_direction_reads_base_first_and_propagates_the_reg_failure() {
+    use crate::source_entry::{git::PIN, materials::ENGINEERING};
+    let mut current = Snapshot::default();
+    put(&mut current, ENGINEERING, Some(br#"{"version":1,"projects":[],"historical_projects":[],"rule_build_inputs":["Meta/tools-release.json"]}"#));
+    put(&mut current, PIN, Some(b"physical"));
+    let path = "D5/S1/A.lean";
+    let changes = IndexMap::from([(path.to_owned(), 2)]);
+    let profile = Profile::evaluate(&changes).unwrap();
+    let root = tempfile::tempdir().unwrap();
+    put(
+        &mut current,
+        "Reg/lakefile.toml",
+        Some(b"[[lean_lib]]\nname='R'"),
+    );
+    put(
+        &mut current,
+        "Reg/R.lean",
+        Some(b"import LeanInformationAudit.X"),
+    );
+    let check = |bytes: &[u8], fail: bool| {
+        let mut base = Snapshot::default();
+        put(&mut base, path, Some(bytes));
+        if fail {
+            put(
+                &mut base,
+                "Reg/lakefile.toml",
+                Some(b"[[lean_lib]]\nname='R'"),
+            );
+            put(
+                &mut base,
+                "Reg/R.lean",
+                Some(b"import LeanInformationAuditInterface.Model"),
+            );
+            put(
+                &mut base,
+                ".config/mise/conf.d/reg-interface.toml",
+                Some(b""),
+            );
+            put(&mut base, "Reg/lake-manifest.json", Some(b"null"));
+        }
+        let ctx = DeltaRuleContext::create(
+            profile.view(&changes),
+            &current,
+            &base,
+            |_| false,
+            Path::new("install/managed"),
+        )
+        .unwrap();
+        ctx.registration_import_direction(&IndexMap::new(), root.path(), root.path())
+    };
+    assert_eq!(
+        check(b"import Reg.A /-", true).unwrap_err(),
+        "Lean block comment is unterminated."
+    );
+    let valid = b"public meta import all \xc2\xabReg\xc2\xbb.A\nimport Reg.A\ndef x := /-";
+    assert_eq!(
+        check(valid, true).unwrap_err(),
+        "The requested operation requires an element of type 'Object', but the target element has type 'Null'."
+    );
+    let rows = check(valid, false).unwrap();
+    assert_eq!(rows.len(), 2);
+    assert_eq!(rows[0].effect, Some(0));
+    assert_eq!(
+        String::from_utf16(rows[0].message.as_ref().unwrap()).unwrap(),
+        "registration import debt: base=1, candidate=0"
+    );
+    assert_eq!(
+        String::from_utf16(rows[1].message.as_ref().unwrap()).unwrap(),
+        "REG-IMPLEMENTATION: forbidden dependency import:LeanInformationAudit.X"
+    );
 }

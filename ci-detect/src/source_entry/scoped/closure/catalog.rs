@@ -302,9 +302,12 @@ fn delta_body(
     ctx: &DeltaRuleContext<'_>,
     rule: DeltaRule,
     files: &indexmap::IndexMap<String, super::AuthenticatedModule>,
+    root: &std::path::Path,
+    managed: &std::path::Path,
     remaining: impl FnOnce(&DeltaRuleContext<'_>, DeltaRule) -> Result<Vec<Finding>>,
 ) -> Result<Vec<Finding>> {
     match rule {
+        DeltaRule::Imports => ctx.registration_import_direction(files, root, managed),
         DeltaRule::Hearts => ctx.hearts_delta(),
         DeltaRule::ModuleState => ctx.module_state_findings(files),
         DeltaRule::Capacity => ctx.delta_capacity(),
@@ -397,7 +400,16 @@ impl super::CheckedScope {
                 self.delta_context(managed)?
                     .ok_or_else(|| self.inputs.failure("expected a delta check".into()))
             },
-            |ctx, rule| delta_body(ctx, rule, self.files(), &mut body),
+            |ctx, rule| {
+                delta_body(
+                    ctx,
+                    rule,
+                    self.files(),
+                    &self.inputs.root,
+                    managed,
+                    &mut body,
+                )
+            },
         )
     }
 }

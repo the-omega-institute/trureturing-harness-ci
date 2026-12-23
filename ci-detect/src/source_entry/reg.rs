@@ -1,14 +1,24 @@
-//! CanReadHistoricalClosure. Only a reachable tool with an unread body
-//! disqualifies the historical projection. Normal rule errors stay deferred.
+//! The historical projection and SL-001 read the same Lake package closure.
+//! Only the rule resolves missing interfaces and reports package errors.
+mod boundary;
+mod interface;
+mod syntax;
+pub(super) use boundary::evaluate;
 pub(super) mod imports;
 use super::snapshot::Snapshot;
-use crate::{git_release, policy};
-use indexmap::IndexSet;
-use std::collections::{HashMap, HashSet};
-use toml_edit::{Document, TableLike};
+use toml_edit::TableLike;
 
 const INSPECTOR: &str = "tools/lean-inspector/";
 const INTERFACE: &str = "tools/lean-inspector-interface/";
+
+// LeanImportClosure.ModuleName does not strip the programming src/ prefix.
+pub(in crate::source_entry) fn module(path: &str) -> String {
+    let stem = path
+        .strip_prefix(INSPECTOR)
+        .or_else(|| path.strip_prefix(INTERFACE))
+        .unwrap_or(path);
+    stem.strip_suffix(".lean").unwrap_or(stem).replace('/', ".")
+}
 
 fn tables<'a>(table: &'a dyn TableLike, key: &str) -> Option<Vec<&'a dyn TableLike>> {
     let Some(item) = table.get(key) else {
@@ -41,21 +51,23 @@ fn strings(table: &dyn TableLike, key: &str, default: Vec<String>) -> Option<Vec
         .collect()
 }
 
-fn resolve(directory: &str, relative: &str) -> Option<String> {
+fn resolve(directory: &str, relative: &str) -> Result<String, String> {
     if relative.starts_with('/') || relative.contains('\\') {
-        return None;
+        return Err("package source must be a repository-relative path".into());
     }
     let mut segments = Vec::new();
     for part in directory.split('/').chain(relative.split('/')) {
         match part {
             "" | "." => (),
             ".." => {
-                segments.pop()?;
+                segments
+                    .pop()
+                    .ok_or("package source escapes the repository")?;
             }
             part => segments.push(part),
         }
     }
-    Some(segments.join("/"))
+    Ok(segments.join("/"))
 }
 
 fn matches(module: &str, pattern: &str) -> bool {
@@ -75,99 +87,12 @@ fn matches(module: &str, pattern: &str) -> bool {
 
 // None indicates the original format/Lean parse exception, handled by the rule.
 fn collect(snapshot: &Snapshot) -> Option<bool> {
-    let config = snapshot.files.get("Reg/lakefile.toml")?;
-    let document = Document::parse(std::str::from_utf8(config.bytes()).ok()?).ok()?;
-    let table = document.as_table();
-    for req in tables(table, "require")? {
-        string(req, "name", "")?;
-        if let Some(path) = req.get("path").and_then(|v| v.as_str()) {
-            resolve("Reg", path)?;
-        }
+    snapshot.files.get(boundary::LAKE)?;
+    match boundary::walk(snapshot, None) {
+        Ok(_) => Some(true),
+        Err(boundary::Error::Unavailable) => Some(false),
+        Err(_) => None,
     }
-    strings(table, "defaultTargets", vec![])?;
-    let mut modules = HashMap::new();
-    let paths = || {
-        snapshot
-            .files
-            .keys()
-            .map(String::as_str)
-            .filter(|p| p.ends_with(".lean"))
-    };
-    for path in paths() {
-        let name = path
-            .strip_prefix(INSPECTOR)
-            .or_else(|| path.strip_prefix(INTERFACE))
-            .unwrap_or(path);
-        modules.insert(name.strip_suffix(".lean")?.replace('/', "."), path);
-    }
-    let package = resolve("Reg", string(table, "srcDir", ".")?)?;
-    let mut sources = IndexSet::new();
-    for kind in ["lean_lib", "lean_exe"] {
-        for target in tables(table, kind)? {
-            let name = string(target, "name", "")?;
-            let mut directory = resolve(&package, string(target, "srcDir", ".")?)?;
-            if !directory.is_empty() {
-                directory.push('/');
-            }
-            let (roots, globs) = if kind == "lean_exe" {
-                (vec![string(target, "root", name)?.to_owned()], vec![])
-            } else {
-                (
-                    strings(target, "roots", vec![name.to_owned()])?,
-                    strings(target, "globs", vec![format!("{name}.*")])?,
-                )
-            };
-            for path in paths() {
-                let Some(local) = path.strip_prefix(&directory) else {
-                    continue;
-                };
-                let module = local.strip_suffix(".lean")?.replace('/', ".");
-                if roots.contains(&module) || globs.iter().any(|g| matches(&module, g)) {
-                    modules.insert(module, path);
-                    sources.insert(path);
-                }
-            }
-        }
-    }
-    let roots = [
-        "LeanInformationAudit",
-        "LeanInformationAuditAnalysis",
-        "LeanInformationAuditRegTests",
-        "LeanInformationAuditRegAnalysis",
-    ]
-    .map(|root| root.encode_utf16().collect::<Vec<_>>());
-    let roots = roots.each_ref().map(Vec::as_slice);
-    let mut pending: Vec<_> = sources.into_iter().collect();
-    let mut visited = HashSet::new();
-    while let Some(path) = pending.pop() {
-        if !visited.insert(path) {
-            continue;
-        }
-        let entry = snapshot.files.get(path)?;
-        if !policy::historical_body(git_release::tool(path), entry.body.is_some()) {
-            return Some(false);
-        }
-        for import in imports::header(std::str::from_utf8(entry.bytes()).ok()?)? {
-            let dependency = modules.get(&import).copied();
-            let implementation =
-                policy::registration::forbidden(&import.encode_utf16().collect::<Vec<_>>(), &roots);
-            let required = import == "Reg"
-                || ["Reg.", "LeanInformationAuditInterface.", "D5."]
-                    .iter()
-                    .any(|r| import.starts_with(r));
-            match policy::historical_edge(
-                implementation,
-                dependency.is_some_and(|p| p.starts_with(INSPECTOR)),
-                dependency.is_some(),
-                required,
-            ) {
-                1 => pending.push(dependency?),
-                2 => return None,
-                _ => (),
-            }
-        }
-    }
-    Some(true)
 }
 
 pub(super) fn readable(snapshot: &Snapshot) -> bool {
@@ -228,5 +153,176 @@ mod tests {
         }
         add(&mut s, "Reg/lakefile.toml", Some("[[lean_lib]"));
         assert!(readable(&s));
+    }
+
+    fn findings(before: &Snapshot, after: &Snapshot) -> Vec<(String, String, Option<i32>)> {
+        let dir = tempfile::tempdir().unwrap();
+        evaluate(before, after, dir.path(), dir.path())
+            .unwrap()
+            .into_iter()
+            .map(|f| {
+                (
+                    String::from_utf16(&f.path.unwrap()).unwrap(),
+                    String::from_utf16(&f.message.unwrap()).unwrap(),
+                    f.effect,
+                )
+            })
+            .collect()
+    }
+
+    #[test]
+    fn lake_targets_are_checked_before_requires_and_a_later_error_discards_earlier_edges() {
+        let mut state = Snapshot::default();
+        let empty = Snapshot::default();
+        for (config, reason) in [
+            (
+                "lean_lib=42\nlean_exe=1\nrequire=0",
+                "lean_lib must be an array of tables",
+            ),
+            (
+                "lean_lib=[{name=1}]\nlean_exe=1\nrequire=0",
+                "lean_exe must be an array of tables",
+            ),
+            (
+                "require=[{name='leanInspector'}]\ndefaultTargets=['']",
+                "defaultTargets must be an array of strings",
+            ),
+            (
+                "require=[{name='x',path='../../tool'}]",
+                "package source escapes the repository",
+            ),
+        ] {
+            add(&mut state, boundary::LAKE, Some(config));
+            assert_eq!(
+                findings(&empty, &state),
+                [(
+                    boundary::LAKE.into(),
+                    format!("REG-IMPLEMENTATION: {reason}"),
+                    None
+                )]
+            );
+        }
+        add(
+            &mut state,
+            boundary::LAKE,
+            Some(
+                "require=[{name='x',path='../tools/lean-inspector'}]\ndefaultTargets=['leanInspector/X']\n[[lean_exe]]\nname='Run'\nsrcDir='../tools/lean-inspector'",
+            ),
+        );
+        let rows = findings(&empty, &state);
+        assert_eq!(rows.len(), 3);
+        for (row, end) in rows.iter().zip([
+            "defaultTarget:leanInspector/X",
+            "executable:Run:tools/lean-inspector",
+            "require:x:tools/lean-inspector",
+        ]) {
+            assert!(row.1.ends_with(end));
+        }
+    }
+
+    #[test]
+    fn package_roots_override_module_names_and_a_cycle_is_visited_once() {
+        let mut state = Snapshot::default();
+        add(
+            &mut state,
+            boundary::LAKE,
+            Some("[[lean_lib]]\nname='Alias'\nroots=['R','Hidden']\nglobs=['Tree.+']"),
+        );
+        for (name, body) in [
+            ("Reg/R.lean", "import Hidden\nimport Other"),
+            ("tools/lean-inspector/Hidden.lean", "import 3"),
+            ("Reg/Hidden.lean", "import R\nimport LeanInformationAudit.A"),
+            ("Reg/Tree.lean", "import 3"),
+            ("Reg/Tree/A.lean", "import LeanInformationAuditRegTests"),
+            ("tools/lean-inspector/Other.lean", "import 3"),
+        ] {
+            add(&mut state, name, Some(body));
+        }
+        let rows = findings(&Snapshot::default(), &state);
+        assert_eq!(rows.len(), 3);
+        for (row, (path, end)) in rows.iter().zip([
+            ("Reg/Hidden.lean", "import:LeanInformationAudit.A"),
+            ("Reg/R.lean", "import:Other"),
+            ("Reg/Tree/A.lean", "import:LeanInformationAuditRegTests"),
+        ]) {
+            assert_eq!(row.0, path);
+            assert!(row.1.ends_with(end));
+        }
+    }
+
+    #[test]
+    fn debt_is_per_original_owner_with_new_edges_first_and_deleted_owners_observed() {
+        let make = |drop: bool| {
+            let mut state = Snapshot::default();
+            add(&mut state, boundary::LAKE, Some("[[lean_lib]]\nname='R'"));
+            if !drop {
+                add(
+                    &mut state,
+                    "Reg/R/A.lean",
+                    Some("import LeanInformationAudit.A"),
+                );
+            }
+            add(
+                &mut state,
+                "Reg/R/B.lean",
+                Some(if drop {
+                    "import LeanInformationAudit.C\nimport LeanInformationAudit.C"
+                } else {
+                    "import LeanInformationAudit.B"
+                }),
+            );
+            state
+        };
+        let rows = findings(&make(false), &make(true));
+        assert_eq!(rows.len(), 4);
+        assert!(rows[0].1.ends_with("import:LeanInformationAudit.C"));
+        assert!(rows[1].1.ends_with("base=1, candidate=0"));
+        assert!(
+            rows[2]
+                .1
+                .ends_with("changed debt owner must strictly reduce dependencies")
+        );
+        assert!(rows[3].1.ends_with("base=1, candidate=1"));
+        assert_eq!(
+            rows.iter().map(|x| x.2).collect::<Vec<_>>(),
+            [None, Some(0), None, Some(0)]
+        );
+    }
+
+    #[test]
+    fn a_listed_pin_or_interface_suppresses_even_a_broken_manifest() {
+        let dir = tempfile::tempdir().unwrap();
+        let mut state = Snapshot::default();
+        for (p, text) in [
+            (boundary::LAKE, "[[lean_lib]]\nname='R'"),
+            ("Reg/R.lean", "import LeanInformationAuditInterface.Model"),
+            (".config/mise/conf.d/reg-interface.toml", ""),
+            ("Reg/lake-manifest.json", "null"),
+        ] {
+            add(&mut state, p, Some(text));
+        }
+        assert!(readable(&state));
+        assert!(
+            evaluate(&state, &Snapshot::default(), dir.path(), dir.path())
+                .unwrap_err()
+                .contains("'Object'")
+        );
+        for path in [
+            "Meta/tools-release.json",
+            "tools/lean-inspector-interface/Extra.lean",
+        ] {
+            state.inventory.clear();
+            state.inventory.insert(path.into(), None);
+            assert!(
+                findings(&state, &Snapshot::default())[0]
+                    .1
+                    .contains("missing package dependency")
+            );
+            assert!(
+                findings(&Snapshot::default(), &state)[0]
+                    .1
+                    .contains("missing package dependency")
+            );
+        }
     }
 }
