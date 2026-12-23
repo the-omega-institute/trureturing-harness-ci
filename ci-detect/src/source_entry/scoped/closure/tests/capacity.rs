@@ -70,16 +70,21 @@ fn current_capacity_reads_registration_before_buckets_and_leaves_block_implicit(
         "Blueprint/D5/F.md",
         Some(b"# test"),
     );
-    let out = scope.current_rules(
-        managed,
-        || {
-            Ok(|id| {
-                assert!(!matches!(id, 3 | 25));
-                Ok(vec![])
-            })
-        },
-        || Ok(Canonical::Accepted),
+    let unread = scope.current_rules(managed, || Ok(|_| Ok(vec![])));
+    assert_eq!(unread.exit, 2);
+    assert_eq!(
+        unread.stderr,
+        "INFRASTRUCTURE_FAILURE Repository canonicalization failed closed: Required admission input was not read: D/0.\n"
     );
+    for i in 0..193 {
+        put(&mut scope.inputs.current, &format!("D/{i}"), Some(b""));
+    }
+    let out = scope.current_rules(managed, || {
+        Ok(|id| {
+            assert!(!matches!(id, 3 | 25));
+            Ok(vec![])
+        })
+    });
     assert_eq!(out.exit, 1);
     let v: serde_json::Value = serde_json::from_slice(&out.stdout).unwrap();
     let rows: Vec<_> = v["diagnostics"]

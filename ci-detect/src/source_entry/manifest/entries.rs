@@ -377,7 +377,11 @@ fn selectors(table: &dyn TableLike, key: &str) -> Result<Vec<String>> {
     Ok(values)
 }
 
-pub(super) type Evidence = HashMap<String, (Vec<String>, Vec<String>)>;
+pub(super) struct Evidence {
+    pub selectors: HashMap<String, (Vec<String>, Vec<String>)>,
+    pub profiles: HashMap<String, super::EvidenceProfile>,
+}
+
 pub(super) fn evidence(root: &dyn TableLike) -> Result<Evidence> {
     let table = root
         .get("evidence")
@@ -390,6 +394,7 @@ pub(super) fn evidence(root: &dyn TableLike) -> Result<Evidence> {
         .filter(|t| !t.is_empty())
         .ok_or_else(|| invalid(MAP, "evidence.artifact_kinds must be a non-empty table"))?;
     let mut result = HashMap::new();
+    let mut profiles = HashMap::new();
     for (tag, value) in kinds.iter() {
         let name = tag.strip_suffix('\n').unwrap_or(tag);
         if !name.as_bytes().first().is_some_and(u8::is_ascii_lowercase)
@@ -411,12 +416,13 @@ pub(super) fn evidence(root: &dyn TableLike) -> Result<Evidence> {
             &["profile", "selectors", "path_selectors"],
             &[],
         )?;
-        if !matches!(
-            field(entry, "profile", MAP)?,
-            "structured-json" | "structured-yaml" | "opaque-text"
-        ) {
-            return Err(invalid(MAP, &format!("unknown Evidence profile for {tag}")));
-        }
+        let profile = match field(entry, "profile", MAP)? {
+            "structured-json" => super::EvidenceProfile::Json,
+            "structured-yaml" => super::EvidenceProfile::Yaml,
+            "opaque-text" => super::EvidenceProfile::Opaque,
+            _ => return Err(invalid(MAP, &format!("unknown Evidence profile for {tag}"))),
+        };
+        profiles.insert(tag.to_owned(), profile);
         result.insert(
             tag.to_owned(),
             (
@@ -425,5 +431,8 @@ pub(super) fn evidence(root: &dyn TableLike) -> Result<Evidence> {
             ),
         );
     }
-    Ok(result)
+    Ok(Evidence {
+        selectors: result,
+        profiles,
+    })
 }

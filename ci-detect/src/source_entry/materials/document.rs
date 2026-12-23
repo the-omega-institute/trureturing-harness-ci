@@ -52,7 +52,7 @@ impl<'a> Prefix<'a> {
             .rest
             .starts_with([' ', '\n', '\r', '\t', ',', '}', ']', '/'])
         {
-            let diagnostic = if self.formula_path.is_some()
+            let diagnostic = if (self.evidence || self.formula_path.is_some())
                 && token.contains('.')
                 && !token.contains(['e', 'E'])
             {

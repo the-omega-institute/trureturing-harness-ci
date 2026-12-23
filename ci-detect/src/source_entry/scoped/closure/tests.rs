@@ -3,6 +3,7 @@ mod capacity;
 mod headers;
 mod mirrors;
 mod proof_findings;
+mod structured;
 
 use super::*;
 use crate::source_entry::{render::Diagnostic, scoped::Declaration, snapshot::Entry};
@@ -252,16 +253,12 @@ fn empty_scope_reads_no_reports_and_preserves_planning_failure_order() {
 
     // Exercise the real path pre-pass against the validated snapshot.
     let mut visited = Vec::new();
-    let output = scope.current_rules(
-        &root.join("managed"),
-        || {
-            Ok(|id| {
-                visited.push(id);
-                Ok(Vec::new())
-            })
-        },
-        || Ok(Canonical::Accepted),
-    );
+    let output = scope.current_rules(&root.join("managed"), || {
+        Ok(|id| {
+            visited.push(id);
+            Ok(Vec::new())
+        })
+    });
     assert_eq!(visited, [23, 26]);
     let json: serde_json::Value = serde_json::from_slice(&output.stdout).unwrap();
     assert_eq!(json["deferred"].as_array().unwrap().len(), 4);

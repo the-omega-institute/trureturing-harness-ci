@@ -3,6 +3,7 @@
 mod archive;
 pub use archive::AuthenticatedModule;
 mod canonical;
+pub(in super::super) use canonical::JsonSink;
 mod rows;
 use super::{
     INVALID, Result,

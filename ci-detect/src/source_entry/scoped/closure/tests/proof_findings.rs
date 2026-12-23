@@ -168,21 +168,12 @@ fn missing_registered_owner_stops_current_at_sl020_and_recovers() {
             scope.files.extend([module(AXIOM_DEBT, vec![])]);
         }
         let mut visited = vec![];
-        let mut canonicalized = false;
-        let out = scope.current_rules(
-            Path::new("install/managed"),
-            || {
-                Ok(|id| {
-                    visited.push(id);
-                    Ok(vec![])
-                })
-            },
-            || {
-                canonicalized = true;
-                Ok(Canonical::Accepted)
-            },
-        );
-        assert!(canonicalized);
+        let out = scope.current_rules(Path::new("install/managed"), || {
+            Ok(|id| {
+                visited.push(id);
+                Ok(vec![])
+            })
+        });
         assert!(!visited.contains(&2) && !visited.contains(&20));
         assert!(!visited.contains(&1) && !visited.contains(&15));
         if missing {

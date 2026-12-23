@@ -7,6 +7,34 @@ use vstd::prelude::*;
 
 verus! {
 
+// 0 omits unread auxiliary data, 1 indexes the raw bytes, 2 rejects.
+pub fn snapshot_input(read: bool, historical: u32) -> (decision: u8)
+    ensures
+        decision == 0 <==> !read && historical != 0,
+        decision == 1 <==> read,
+        decision == 2 <==> !read && historical == 0,
+        decision <= 2,
+{
+    if read { 1 } else if historical != 0 { 0 } else { 2 }
+}
+
+pub fn lower_hex(n: u8) -> (c: u8)
+    requires n <= 15,
+    ensures
+        n < 10 ==> c == 48 + n && 48 <= c <= 57,
+        n >= 10 ==> c == 87 + n && 97 <= c <= 102,
+{
+    if n < 10 { 48 + n } else { 87 + n }
+}
+
+pub fn hex_pair(byte: u8) -> (pair: (u8, u8))
+    ensures
+        pair.0 == if byte / 16 < 10 { 48 + byte / 16 } else { 87 + byte / 16 },
+        pair.1 == if byte % 16 < 10 { 48 + byte % 16 } else { 87 + byte % 16 },
+{
+    (lower_hex(byte / 16), lower_hex(byte % 16))
+}
+
 // Tomlyn basic string: verbatim, four-digit escape, or a short escape byte.
 pub fn escape(c: u32) -> (code: u8)
     ensures
@@ -112,6 +140,13 @@ pub fn domain_valid(name: bool, level: i32, nonblank: bool) -> (valid: bool)
     ensures valid <==> name && 0 <= level <= 4 && nonblank
 {
     name && matches!(level, 0..=4) && nonblank
+}
+
+// Both writes have completed before this check, even on semantic failure.
+pub fn structured_fixed_point(first: &[u8], semantic: bool, second: &[u8]) -> (ok: bool)
+    ensures ok == (semantic && first@ == second@),
+{
+    semantic && super::report_bytes_equal(first, second)
 }
 
 pub fn plain(trimmed: bool, forbidden_character: bool, reserved: bool) -> (valid: bool)
