@@ -647,6 +647,493 @@ mod tests {
     use std::os::unix::fs::symlink;
 
     #[test]
+    #[ignore = "requires the standalone Git gateway and snapshot link mocks"]
+    fn selected_links_command_contract() {
+        use serde_json::{Value, json};
+        use std::{
+            env,
+            path::PathBuf,
+            process::Command,
+            sync::atomic::{AtomicUsize, Ordering},
+        };
+
+        const CHILD: &str = "selected-links-child";
+        if env::args().next_back().as_deref() != Some(CHILD) {
+            let runner = PathBuf::from(env::var_os("RUNNER_TEMP").unwrap());
+            let dir = tempfile::tempdir_in(&runner).unwrap();
+            let bin = dir.path().canonicalize().unwrap();
+            fs::copy(runner.join("mock-gateway/git"), bin.join("git")).unwrap();
+            for name in ["trureturing-ci-check", "readlink"] {
+                fs::copy(
+                    runner.join("mock-links/trureturing-ci-check"),
+                    bin.join(name),
+                )
+                .unwrap();
+            }
+            let output = Command::new(env::current_exe().unwrap())
+                .args([
+                    "--ignored",
+                    "--exact",
+                    thread::current().name().unwrap(),
+                    CHILD,
+                ])
+                .current_dir(&bin)
+                .env("PATH", &bin)
+                .output()
+                .unwrap();
+            assert!(
+                output.status.success() && bin.join("request.json").is_file(),
+                "{}{}",
+                String::from_utf8_lossy(&output.stdout),
+                String::from_utf8_lossy(&output.stderr)
+            );
+            return;
+        }
+        let managed = env::current_dir().unwrap();
+        assert_eq!(env::var_os("PATH").as_deref(), Some(managed.as_os_str()));
+
+        fn write(root: &Path, path: &str, text: &str) {
+            let file = root.join(path);
+            fs::create_dir_all(file.parent().unwrap()).unwrap();
+            fs::write(file, text).unwrap();
+        }
+        fn stage(specs: &[&str], rows: &[(&str, &str)]) -> Value {
+            let mut args = vec!["ls-files", "--stage", "-z", "--"];
+            args.extend_from_slice(specs);
+            let mut data = String::new();
+            for (mode, path) in rows {
+                data.push_str(&format!("{mode} {} 0\t{path}\0", "1".repeat(40)));
+            }
+            json!({"args": args, "stdout": data.as_bytes()})
+        }
+        fn others(specs: &[&str], paths: &[&str]) -> Value {
+            let mut args = vec!["ls-files", "--others", "--exclude-standard", "-z", "--"];
+            args.extend_from_slice(specs);
+            let mut data = String::new();
+            for path in paths {
+                data.push_str(path);
+                data.push('\0');
+            }
+            json!({"args": args, "stdout": data.as_bytes()})
+        }
+        fn paths(snapshot: &Snapshot) -> Vec<&str> {
+            snapshot.files.keys().map(String::as_str).collect()
+        }
+
+        let capture = managed.join("request.json");
+        let request = || serde_json::from_slice::<Value>(&fs::read(&capture).unwrap()).unwrap();
+        let read =
+            |root: &Path, specs: &[&str], steps: &[Value], body: fn(&str) -> bool, reply: &str| {
+                let script = root.join("steps.json");
+                fs::write(&script, serde_json::to_vec(steps).unwrap()).unwrap();
+                fs::write(managed.join("reply"), reply).unwrap();
+                fs::write(&capture, []).unwrap();
+                let result = selected(
+                    root,
+                    &managed,
+                    specs.iter().map(|s| s.to_string()).collect(),
+                    body,
+                );
+                assert!(
+                    fs::read(script).unwrap() == b"[]",
+                    "unconsumed Git steps, error: {:?}",
+                    result.as_ref().err()
+                );
+                assert_eq!(
+                    fs::metadata(&capture).unwrap().len() != 0,
+                    !reply.is_empty()
+                );
+                result
+            };
+        let plain = |root: &Path, scope: &[&str], tracked: &[&str], new: &[&str]| {
+            let rows: Vec<_> = tracked.iter().map(|&p| ("100644", p)).collect();
+            let steps = [stage(scope, &rows), others(scope, new)];
+            read(root, scope, &steps, |_| true, "").unwrap()
+        };
+        let root = managed.join("exclude");
+        let shallow = ":(glob)Meta/*";
+        write(&root, "Meta/deep/unselected.toml", "unselected\n");
+        write(&root, "outside.txt", "outside\n");
+        let empty = plain(&root, &[shallow], &[], &[]);
+        assert!(empty.files.is_empty() && empty.inventory.is_empty());
+        write(&root, "Meta/kept.toml", "kept\n");
+        write(&root, "Meta/excluded.toml", "excluded\n");
+        let excluded = plain(
+            &root,
+            &[shallow, ":(exclude)Meta/excluded.toml"],
+            &[],
+            &["Meta/kept.toml"],
+        );
+        assert_eq!(paths(&excluded), ["Meta/kept.toml"]);
+
+        let root = managed.join("named");
+        let source = "Meta/Digestion/backfill/probe/source.toml";
+        let names = [
+            ".editorconfig",
+            "Meta/.DS_Store",
+            source,
+            "Reg/.lake/build/Probe.olean",
+            "Reg/Probe.lean",
+        ];
+        for path in names {
+            write(&root, path, "rules\n");
+        }
+        write(&root, "Reg.lean", "sibling\n");
+        write(&root, "docs/reports/unrelated.json", "{}\n");
+        let named = plain(
+            &root,
+            &[":(glob)Meta/**", ":(glob)Reg/**", ".editorconfig"],
+            &names,
+            &[],
+        );
+        assert_eq!(paths(&named), names);
+        assert_eq!(named.text(source).unwrap(), "rules\n");
+
+        let root = managed.join("mixed");
+        write(&root, "Meta/deep/unselected.toml", "unselected\n");
+        let new = [
+            "D5/untracked.lean",
+            "Meta/.gitignore",
+            "Meta/.hidden",
+            "Meta/[literal].toml",
+            "Reg/untracked.lean",
+        ];
+        for path in new {
+            write(&root, path, "literal\n");
+        }
+        write(&root, "Meta/.gitignore", "ignored.toml\n");
+        write(&root, "Meta/ignored.toml", "ignored\n");
+        let deleted = "Meta/deleted.toml";
+        let mixed = plain(&root, &["D5", "Reg", shallow], &[deleted], &new);
+        assert_eq!(paths(&mixed), new);
+        assert_eq!(mixed.inventory.len(), new.len() + 1);
+        assert_eq!(mixed.index_mode(deleted), Some("100644"));
+        assert_eq!(mixed.index_mode(new[0]), None);
+        assert_eq!(mixed.text(new[3]).unwrap(), "literal\n");
+
+        // The two overlapping batches return both names, in opposite byte and UTF-16 order.
+        let root = managed.join("overlap");
+        let indexed = "Meta/\u{e000}.txt";
+        let untracked = "Meta/\u{10000}.txt";
+        write(&root, indexed, "known\n");
+        write(&root, untracked, "new\n");
+        let padding = "a".repeat(100);
+        let absent: Vec<_> = (0..24_000)
+            .map(|i| format!(":(literal)absent/{i}/{padding}"))
+            .collect();
+        let literals = [
+            format!(":(literal){indexed}"),
+            format!(":(literal){untracked}"),
+        ];
+        let mut overlap = vec![shallow];
+        overlap.extend(absent[..800].iter().map(String::as_str));
+        overlap.extend(literals.iter().map(String::as_str));
+        let (first, last) = overlap.split_at(505);
+        let rows = [("100644", indexed)];
+        let conflict = [stage(first, &rows), stage(last, &[("100755", indexed)])];
+        assert_eq!(
+            read(&root, &overlap, &conflict, |_| true, "")
+                .err()
+                .unwrap(),
+            format!("git index mode changed during enumeration: {indexed}")
+        );
+        let steps = [
+            stage(first, &rows),
+            stage(last, &rows),
+            others(first, &[untracked]),
+            others(last, &[untracked]),
+        ];
+        static READS: AtomicUsize = AtomicUsize::new(0);
+        let both = read(
+            &root,
+            &overlap,
+            &steps,
+            |_| {
+                READS.fetch_add(1, Ordering::Relaxed);
+                true
+            },
+            "",
+        )
+        .unwrap();
+        assert_eq!(READS.load(Ordering::Relaxed), 2);
+        assert_eq!(paths(&both), [untracked, indexed]);
+        assert_eq!(
+            both.inventory
+                .keys()
+                .map(String::as_str)
+                .collect::<Vec<_>>(),
+            [untracked, indexed]
+        );
+        assert_eq!(both.index_mode(indexed), Some("100644"));
+        assert_eq!(both.text(untracked).unwrap(), "new\n");
+
+        let first = managed.join("original");
+        let second = managed.join("second worktree");
+        let map = "Meta/FILEMAP.toml";
+        let fragment = "Meta/FILEMAP.skills.toml";
+        let skill = "skills/example/SKILL.md";
+        let policy = "schema_version = 3\ninclude = [\"FILEMAP.skills.toml\"]\n";
+        let declarations = concat!(
+            "schema_version = 3\n",
+            "[[files]]\npattern = \"AGENTS.md\"\nsymlink = { target = \"CLAUDE.md\", kind = \"file\" }\n",
+            "[[files]]\npattern = \".claude/skills\"\nsymlink = { target = \"../skills\", kind = \"directory\" }\n",
+            "[[files]]\npattern = \".codex/skills\"\nsymlink = { target = \"../skills\", kind = \"directory\" }\n",
+        );
+        for repo in [&first, &second] {
+            write(repo, map, policy);
+            write(repo, fragment, declarations);
+            write(repo, "CLAUDE.md", "# Original instructions\n");
+            write(repo, skill, "# Original skill\n");
+            symlink("CLAUDE.md", repo.join("AGENTS.md")).unwrap();
+            for dir in [".claude", ".codex"] {
+                fs::create_dir(repo.join(dir)).unwrap();
+                symlink("../skills", repo.join(dir).join("skills")).unwrap();
+            }
+        }
+        fs::write(second.join("AGENTS.md"), "# Second instructions\n").unwrap();
+        fs::write(
+            second.join(".codex/skills/example/SKILL.md"),
+            "# Changed skill\n",
+        )
+        .unwrap();
+
+        // The aliases share one directory expansion. A regular index entry can
+        // be an unstaged link in the checkout.
+        let scope = ["Meta", ".codex/skills", ".claude/skills", "AGENTS.md"];
+        let expanded = [&scope[..], &[":(literal)CLAUDE.md", ":(literal)skills"]].concat();
+        let mut tracked = vec![
+            ("120000", ".codex/skills"),
+            ("100644", "AGENTS.md"),
+            ("100644", fragment),
+            ("100644", map),
+        ];
+        let initial = stage(&scope, &tracked);
+        tracked.extend([("100644", "CLAUDE.md"), ("100644", skill)]);
+        let steps = [
+            initial,
+            others(&scope, &[".claude/skills"]),
+            stage(&expanded, &tracked),
+            others(&expanded, &[".claude/skills"]),
+        ];
+        let aliases = |repo: &Path, body: fn(&str) -> bool, reply: &str| {
+            read(repo, &scope, &steps, body, reply)
+        };
+        let original = aliases(&first, |_| true, "ok").unwrap();
+        let changed = aliases(&second, |_| true, "ok").unwrap();
+        assert_eq!(
+            original.text("CLAUDE.md").unwrap(),
+            "# Original instructions\n"
+        );
+        assert_eq!(
+            changed.text("CLAUDE.md").unwrap(),
+            "# Second instructions\n"
+        );
+        assert_eq!(original.text(skill).unwrap(), "# Original skill\n");
+        assert_eq!(changed.text(skill).unwrap(), "# Changed skill\n");
+        let filtered = aliases(&second, |_| false, "ok").unwrap();
+        assert_eq!(filtered.inventory, changed.inventory);
+        assert_eq!(
+            paths(&filtered),
+            [
+                ".claude/skills",
+                ".codex/skills",
+                "AGENTS.md",
+                "CLAUDE.md",
+                fragment,
+                map,
+                skill
+            ]
+        );
+        assert_eq!(filtered.index_mode("AGENTS.md"), Some("100644"));
+        assert_eq!(filtered.files["AGENTS.md"].mode, "120000");
+        assert_eq!(filtered.index_mode(".claude/skills"), None);
+        assert_eq!(filtered.index_mode(".codex/skills"), Some("120000"));
+        for path in ["CLAUDE.md", skill] {
+            assert!(filtered.files[path].body.is_none());
+        }
+        assert_eq!(
+            request(),
+            json!({
+                "regular": ["CLAUDE.md", fragment, map, skill],
+                "links": [[".claude/skills", "../skills"], [".codex/skills", "../skills"], ["AGENTS.md", "CLAUDE.md"]],
+                "documents": [[fragment, declarations], [map, policy]]
+            })
+        );
+
+        // An ignored referent exists on disk but must not bypass Git discovery.
+        let agent_scope = ["AGENTS.md", "Meta"];
+        let with_target = ["AGENTS.md", "Meta", ":(literal)CLAUDE.md"];
+        let documents = [("100644", fragment), ("100644", map)];
+        write(&second, ".gitignore", "CLAUDE.md\n");
+        let ignored = [
+            stage(&agent_scope, &documents),
+            others(&agent_scope, &["AGENTS.md"]),
+            stage(&with_target, &documents),
+            others(&with_target, &["AGENTS.md"]),
+        ];
+        assert_eq!(
+            read(&second, &agent_scope, &ignored, |_| true, "invalid")
+                .err()
+                .unwrap(),
+            "invalid snapshot"
+        );
+        assert_eq!(request()["regular"], json!([fragment, map]));
+        fs::remove_file(second.join(".gitignore")).unwrap();
+        let complete = [
+            stage(&with_target, &documents),
+            others(&with_target, &["AGENTS.md", "CLAUDE.md"]),
+        ];
+        let agent = read(&second, &with_target, &complete, |_| true, "ok").unwrap();
+        assert_eq!(paths(&agent), ["AGENTS.md", "CLAUDE.md", fragment, map]);
+        assert_eq!(agent.text("AGENTS.md").unwrap(), "CLAUDE.md");
+
+        let folder = second.join("skills/example");
+        let saved = second.join("skills/saved");
+        fs::rename(&folder, &saved).unwrap();
+        symlink("saved", &folder).unwrap();
+        assert_eq!(
+            aliases(&second, |_| false, "").err().unwrap(),
+            format!(
+                "non-regular repository entry {skill}: repository entry has a symlink ancestor"
+            )
+        );
+        fs::remove_file(&folder).unwrap();
+        fs::rename(&saved, &folder).unwrap();
+        fs::remove_file(second.join(skill)).unwrap();
+        fs::create_dir(second.join(skill)).unwrap();
+        assert_eq!(
+            aliases(&second, |_| false, "").err().unwrap(),
+            format!("non-regular repository entry {skill} is a directory")
+        );
+        fs::remove_dir(second.join(skill)).unwrap();
+        write(&second, skill, "restored\n");
+        fs::remove_file(second.join("CLAUDE.md")).unwrap();
+        assert_eq!(
+            aliases(&second, |_| true, "invalid").err().unwrap(),
+            "invalid snapshot"
+        );
+        assert_eq!(request()["regular"], json!([fragment, map, skill]));
+        write(&second, "CLAUDE.md", "restored\n");
+        assert_eq!(
+            aliases(&second, |_| true, "ok")
+                .unwrap()
+                .text(skill)
+                .unwrap(),
+            "restored\n"
+        );
+
+        // A shallow selection of the referent directory still needs all descendants.
+        let root = managed.join("partial");
+        let link = "Meta/reference";
+        let page = "docs/page.md";
+        let deep = "docs/deep/page.md";
+        let declaration = |target: &str, kind: &str| {
+            format!(
+                "schema_version = 3\n[[files]]\npattern = \"{link}\"\nsymlink = {{ target = \"{target}\", kind = \"{kind}\" }}\n"
+            )
+        };
+        write(&root, map, &declaration("../docs", "directory"));
+        write(&root, page, "page\n");
+        write(&root, deep, "deep\n");
+        symlink("../docs", root.join(link)).unwrap();
+        let scope = [shallow, ":(glob)docs/*"];
+        let expanded = [shallow, ":(glob)docs/*", ":(literal)docs"];
+        let rows = [("100644", map), ("120000", link)];
+        let partial = |members: &[&str], reply: &str| {
+            let steps = [
+                stage(&scope, &rows),
+                others(&scope, &[page]),
+                stage(&expanded, &rows),
+                others(&expanded, members),
+            ];
+            read(&root, &scope, &steps, |_| true, reply)
+        };
+        let complete = partial(&[page, deep], "ok").unwrap();
+        assert_eq!(paths(&complete), [map, link, deep, page]);
+        let nested = "docs/deep/alias";
+        // A link discovered on the second pass cannot open a third scope.
+        write(&root, "outside.txt", "outside\n");
+        for target in ["page.md", "../../outside.txt"] {
+            symlink(target, root.join(nested)).unwrap();
+            assert_eq!(
+                partial(&[page, nested, deep], "invalid").err().unwrap(),
+                "invalid snapshot"
+            );
+            assert_eq!(
+                request()["links"],
+                json!([[link, "../docs"], [nested, target]])
+            );
+            fs::remove_file(root.join(nested)).unwrap();
+        }
+        assert_eq!(
+            partial(&[page, deep], "ok").unwrap().text(deep).unwrap(),
+            "deep\n"
+        );
+
+        // The 24,000 pathspecs overlap on FILEMAP. Only the first and last
+        // batches emit paths, and only the widened pass can see the target.
+        let root = managed.join("large");
+        let reference = "docs/reference.md";
+        let extra = "D5/untracked.lean";
+        write(&root, map, &declaration("../docs/reference.md", "file"));
+        write(&root, reference, "reference\n");
+        write(&root, extra, "untracked\n");
+        symlink("../docs/reference.md", root.join(link)).unwrap();
+        fs::create_dir(root.join("outside")).unwrap();
+        symlink("../missing", root.join("outside/invalid")).unwrap();
+        let mut scope = vec![shallow];
+        scope.extend(absent[1..23_999].iter().map(String::as_str));
+        scope.extend([map, extra]);
+        let mut steps = Vec::new();
+        for widen in [false, true] {
+            let mut specs = scope.clone();
+            if widen {
+                specs.push(":(literal)docs/reference.md");
+            }
+            // The 64 KiB argument budget includes a NUL and a pointer per path.
+            let widths = [505, 504]
+                .into_iter()
+                .chain(std::iter::repeat_n(500, 18))
+                .chain(std::iter::repeat_n(496, 28));
+            let mut rest = &specs[..];
+            let mut batches = Vec::new();
+            for width in widths {
+                let (batch, tail) = rest.split_at(width);
+                batches.push(batch);
+                rest = tail;
+            }
+            assert_eq!(rest.len(), if widen { 105 } else { 104 });
+            batches.push(rest);
+            for batch in &batches {
+                let mut hits = Vec::new();
+                if batch.contains(&shallow) {
+                    hits.extend(rows);
+                }
+                if batch.contains(&map) {
+                    hits.push(("100644", map));
+                }
+                if batch.contains(&":(literal)docs/reference.md") {
+                    hits.push(("100644", reference));
+                }
+                steps.push(stage(batch, &hits));
+            }
+            for batch in batches {
+                let hits = [extra];
+                steps.push(others(
+                    batch,
+                    if batch.contains(&extra) { &hits } else { &[] },
+                ));
+            }
+        }
+        let large = read(&root, &scope, &steps, |_| true, "ok").unwrap();
+        assert_eq!(paths(&large), [extra, map, link, reference]);
+        assert_eq!(large.inventory.len(), 4);
+        assert_eq!(large.text(reference).unwrap(), "reference\n");
+        assert_eq!(large.text(extra).unwrap(), "untracked\n");
+        assert_eq!(request()["links"], json!([[link, "../docs/reference.md"]]));
+    }
+
+    #[test]
     fn mode_mismatch_precedes_body_failure_but_a_matching_mode_surfaces_it() {
         let executable = archive::Member {
             mode: "100755",
@@ -1151,5 +1638,237 @@ mod tests {
         );
         assert!(!managed.join("request.json").exists());
         revision("ok").unwrap();
+    }
+
+    #[test]
+    #[ignore = "requires the standalone Git gateway and snapshot link mocks"]
+    fn current_inventory_command_contract() {
+        use serde_json::json;
+        use std::{env, path::PathBuf, process::Command};
+
+        const CHILD: &str = "current-inventory-child";
+        if env::args().next_back().as_deref() != Some(CHILD) {
+            let runner = PathBuf::from(env::var_os("RUNNER_TEMP").unwrap());
+            let dir = tempfile::tempdir_in(&runner).unwrap();
+            let bin = dir.path().canonicalize().unwrap();
+            fs::copy(runner.join("mock-gateway/git"), bin.join("git")).unwrap();
+            for name in ["trureturing-ci-check", "readlink"] {
+                fs::copy(
+                    runner.join("mock-links/trureturing-ci-check"),
+                    bin.join(name),
+                )
+                .unwrap();
+            }
+            let output = Command::new(env::current_exe().unwrap())
+                .args([
+                    "--ignored",
+                    "--exact",
+                    thread::current().name().unwrap(),
+                    CHILD,
+                ])
+                .current_dir(&bin)
+                .env("PATH", &bin)
+                .output()
+                .unwrap();
+            assert!(
+                output.status.success(),
+                "{}{}",
+                String::from_utf8_lossy(&output.stdout),
+                String::from_utf8_lossy(&output.stderr)
+            );
+            assert_eq!(fs::read(bin.join("faults/steps.json")).unwrap(), b"[]");
+            return;
+        }
+
+        let managed = env::current_dir().unwrap();
+        assert_eq!(env::var_os("PATH").as_deref(), Some(managed.as_os_str()));
+        fs::write(managed.join("reply"), "failure").unwrap();
+        let repo = |name: &str| {
+            let root = managed.join(name);
+            fs::create_dir(&root).unwrap();
+            root
+        };
+        let read = |root: &Path, tracked: &[(&str, &str)], others: &str, project: bool| {
+            let mut index = String::new();
+            for (mode, path) in tracked {
+                index.push_str(&format!("{mode} {} 0\t{path}\0", "1".repeat(40)));
+            }
+            let steps = json!([
+                {"args": ["ls-files", "--stage", "-z"], "stdout": index.as_bytes()},
+                {"args": ["ls-files", "--others", "--exclude-standard", "-z"], "stdout": others.as_bytes()}
+            ]);
+            let script = root.join("steps.json");
+            fs::write(&script, serde_json::to_vec(&steps).unwrap()).unwrap();
+            let result = if project {
+                collect(root, None, |path| path == "c.sh")
+            } else {
+                current(root, &managed)
+            };
+            assert!(
+                fs::read(script).unwrap() == b"[]",
+                "unconsumed Git steps, error: {:?}",
+                result.as_ref().err()
+            );
+            assert!(!managed.join("request.json").exists());
+            result
+        };
+        let chmod = |path: &Path, bits| {
+            fs::set_permissions(path, fs::Permissions::from_mode(bits)).unwrap();
+        };
+
+        let root = repo("projection");
+        let index = [("100755", "a.bin"), ("100644", "b.txt")];
+        let removed = root.join("b.txt");
+        fs::write(root.join("a.bin"), [0, 255]).unwrap();
+        chmod(&root.join("a.bin"), 0o644);
+        fs::write(root.join("c.sh"), []).unwrap();
+        chmod(&root.join("c.sh"), 0o755);
+        let project = || read(&root, &index, "c.sh\0", true);
+        let projected = project().unwrap();
+        assert_eq!(
+            projected
+                .inventory
+                .iter()
+                .map(|(p, m)| (p.as_str(), m.as_deref()))
+                .collect::<Vec<_>>(),
+            [
+                ("a.bin", Some("100755")),
+                ("b.txt", Some("100644")),
+                ("c.sh", None)
+            ]
+        );
+        assert_eq!(
+            projected
+                .files
+                .iter()
+                .map(|(p, e)| (p.as_str(), e.mode, e.body.is_some()))
+                .collect::<Vec<_>>(),
+            [("a.bin", "100644", false), ("c.sh", "100755", true)]
+        );
+        assert!(
+            projected
+                .files
+                .values()
+                .all(|e| e.bytes().is_empty() && e.identity.is_none())
+        );
+        fs::create_dir(&removed).unwrap();
+        assert_eq!(
+            project().err().unwrap(),
+            "non-regular repository entry b.txt is a directory"
+        );
+        fs::remove_dir(&removed).unwrap();
+        assert_eq!(project().unwrap().inventory, projected.inventory);
+        let full = read(&root, &index, "c.sh\0", false).unwrap();
+        assert_eq!(full.inventory, projected.inventory);
+        assert_eq!(full.files["a.bin"].bytes(), &[0, 255]);
+        assert_eq!(full.files["c.sh"].body.as_deref(), Some(&b""[..]));
+        assert!(!full.files.contains_key("b.txt"));
+
+        let root = repo("rename");
+        fs::write(root.join("old.txt"), "retained bytes\n").unwrap();
+        fs::write(root.join("deleted.txt"), "deleted bytes\n").unwrap();
+        fs::rename(root.join("old.txt"), root.join("new.txt")).unwrap();
+        fs::remove_file(root.join("deleted.txt")).unwrap();
+        let index = [("100644", "deleted.txt"), ("100644", "old.txt")];
+        let renamed = read(&root, &index, "new.txt\0", false).unwrap();
+        assert_eq!(
+            renamed
+                .inventory
+                .keys()
+                .map(String::as_str)
+                .collect::<Vec<_>>(),
+            ["deleted.txt", "new.txt", "old.txt"]
+        );
+        assert_eq!(renamed.files.len(), 1);
+        assert_eq!(renamed.text("new.txt").unwrap(), "retained bytes\n");
+
+        let root = repo("owned");
+        let path = root.join("payload.txt");
+        let payload = || read(&root, &[], "payload.txt\0", false).unwrap();
+        fs::write(&path, "warm reader\n").unwrap();
+        assert_eq!(payload().text("payload.txt").unwrap(), "warm reader\n");
+        const SIZE: usize = 4 * 1024 * 1024;
+        fs::write(&path, vec![b'x'; SIZE]).unwrap();
+        let captured = payload();
+        fs::write(&path, "replacement\n").unwrap();
+        assert_eq!(payload().text("payload.txt").unwrap(), "replacement\n");
+        assert_eq!(captured.files.len(), 1);
+        let body = captured.files["payload.txt"].body.as_ref().unwrap();
+        assert_eq!(Arc::strong_count(body), 1);
+        assert_eq!(body.len(), SIZE);
+        assert!(body.iter().all(|&byte| byte == b'x'));
+
+        let root = repo("windows");
+        for i in 0..7 {
+            fs::create_dir(root.join(format!("d{i}"))).unwrap();
+        }
+        let mut paths: Vec<_> = (0..4096 + 64 + 3)
+            .map(|i| format!("d{}/f{i:05}.txt", i % 7))
+            .collect();
+        for path in &paths {
+            fs::write(root.join(path), format!("{path}\n")).unwrap();
+        }
+        let untracked = paths.join("\0") + "\0";
+        paths.sort();
+        let all = read(&root, &[], &untracked, false).unwrap();
+        assert!(all.inventory.keys().eq(paths.iter()));
+        assert!(all.files.keys().eq(paths.iter()));
+        for (name, entry) in &all.files {
+            assert_eq!(entry.bytes(), format!("{name}\n").as_bytes(), "{name}");
+        }
+
+        let root = repo("faults");
+        let names: Vec<_> = (0..64 * 3).map(|i| format!("f{i:04}.txt")).collect();
+        for name in &names {
+            fs::write(root.join(name), "readable\n").unwrap();
+        }
+        let untracked = names.join("\0") + "\0";
+        let snapshot = || read(&root, &[], &untracked, false);
+        let first = &names[names.len() / 4];
+        let later = &names[names.len() - 2];
+        for name in [later, first] {
+            chmod(&root.join(name), 0);
+        }
+        // Privileged readers can still open mode-zero files.
+        let denied = match fs::read(root.join(first)) {
+            Ok(bytes) => {
+                assert_eq!(bytes, b"readable\n");
+                false
+            }
+            Err(error) => {
+                assert_eq!(error.kind(), io::ErrorKind::PermissionDenied);
+                true
+            }
+        };
+        for name in [first, later] {
+            let path = root.join(name);
+            if denied {
+                assert_eq!(
+                    snapshot().err().unwrap(),
+                    format!("Access to the path '{}' is denied.", path.display())
+                );
+            }
+            chmod(&path, 0o600);
+        }
+        assert_eq!(snapshot().unwrap().files.len(), names.len());
+
+        // Directory replacements are rejected even when mode bits do not block reads.
+        for name in [later, first] {
+            fs::remove_file(root.join(name)).unwrap();
+            fs::create_dir(root.join(name)).unwrap();
+        }
+        for name in [first, later] {
+            assert_eq!(
+                snapshot().err().unwrap(),
+                format!("non-regular repository entry {name} is a directory")
+            );
+            fs::remove_dir(root.join(name)).unwrap();
+            fs::write(root.join(name), "restored\n").unwrap();
+        }
+        let restored = snapshot().unwrap();
+        assert!(restored.files.keys().eq(names.iter()));
+        for name in [first, later] {
+            assert_eq!(restored.text(name).unwrap(), "restored\n");
+        }
     }
 }

@@ -185,6 +185,71 @@ fn released_identity_is_bound_to_both_inventories_and_history_skips_second_call(
 }
 
 #[test]
+fn projected_project_hash_preserves_archive_debt_and_detects_a_content_change() {
+    const PROJECT: &str = "tools/Fixture.csproj";
+    const DIGEST: &str = "17284cb74605517cbec8a8153505da71a685b28694b67b5ef80608cd79b1c0ea";
+
+    // The scoped result exposes the rejection message but omits the debt rows.
+    fn report(inputs: &Inputs) -> Value {
+        let base = inputs.baseline.as_ref().unwrap();
+        let current = &inputs.current;
+        let empty = Identities::new();
+        let prior = inputs.historical_projects.as_ref().unwrap_or(&empty);
+        let (before, after) = registry::read(base, current, prior, &empty).unwrap();
+        let mut slots = Slots::default();
+        let request = json!({
+            "baseline": slots.projects(base, &before, prior).unwrap(),
+            "candidate": slots.projects(current, &after, &empty).unwrap()
+        });
+        let reply = topology_debt::evaluate(request.to_string().as_bytes()).unwrap();
+        serde_json::from_slice(&reply).unwrap()
+    }
+
+    let snapshot = || {
+        let mut row = declaration(PROJECT, "Fixture");
+        row["include"] = json!(["tools/**/*.cs"]);
+        let mut snapshot = setup(vec![row]);
+        put(&mut snapshot, PROJECT, Some(b"<Project />\n"));
+        snapshot
+    };
+    let mut inputs = test(snapshot(), snapshot());
+    let base = inputs.baseline.as_mut().unwrap();
+    base.inventory[PROJECT] = None;
+    base.decode().unwrap();
+    inputs.current.decode().unwrap();
+    let archive = report(&inputs);
+    assert_eq!(archive["Base"].as_array().unwrap().len(), 1);
+    assert_eq!(archive["Base"], archive["Candidate"]);
+    assert_eq!(archive["Accepted"], true);
+    assert_eq!(archive["Strict"], false);
+    assert_eq!(run(&inputs), Ok(None));
+
+    let base = inputs.baseline.as_mut().unwrap();
+    base.files[PROJECT].body = None;
+    base.inventory.shift_remove(PROJECT);
+    base.decode().unwrap();
+    let projects = |hash: &str| Some(Identities::from([(PROJECT.into(), hash.into())]));
+    inputs.historical_projects = projects(DIGEST);
+    assert_eq!(report(&inputs), archive);
+    assert_eq!(run(&inputs), Ok(None));
+
+    inputs.historical_projects = projects(&"0".repeat(64));
+    let altered = report(&inputs);
+    assert_eq!(altered["Base"], archive["Base"]);
+    assert_eq!(altered["Candidate"], archive["Candidate"]);
+    assert_eq!(altered["Strict"], true);
+    assert_eq!(altered["Accepted"], false);
+    assert_eq!(
+        run(&inputs),
+        Ok(Some(
+            "candidate touches inherited topology debt without strictly reducing it".into()
+        ))
+    );
+    inputs.historical_projects = projects(DIGEST);
+    assert_eq!(run(&inputs), Ok(None));
+}
+
+#[test]
 fn topology_debt_and_infrastructure_keep_the_plane_on_distinct_streams() {
     let mut inputs = Inputs::default();
     inputs.observations.push(Diagnostic {
