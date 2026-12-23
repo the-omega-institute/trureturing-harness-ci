@@ -1093,4 +1093,106 @@ mod tests {
             b"abc"
         );
     }
+
+    fn plane_snapshot(rows: &[(&str, &str)], files: &[(&str, &str)]) -> Snapshot {
+        let mut map = String::from("schema_version = 2\n");
+        for (pattern, plane) in rows {
+            map.push_str(&format!(
+                "[[files]]\npattern = '{pattern}'\nadmission_plane = '{plane}'\n"
+            ));
+        }
+        let mut data = Snapshot::default();
+        let root = ("Meta/FILEMAP.toml", map.as_str());
+        for (path, text) in std::iter::once(root).chain(files.iter().copied()) {
+            data.files.insert(
+                path.into(),
+                snapshot::Entry {
+                    body: Some(text.as_bytes().into()),
+                    identity: None,
+                    mode: "100644",
+                },
+            );
+        }
+        data
+    }
+
+    #[test]
+    fn admission_plane_classifies_only_the_copy_destination() {
+        use super::super::manifest::plane;
+
+        let mut changes =
+            git_release::status(b"C100\0judge/source.txt\0content/copy.txt\0").unwrap();
+        order_and_validate(&mut changes).unwrap();
+        assert_eq!(changes.len(), 2);
+        assert_eq!(changes["judge/source.txt"], 3);
+        assert_eq!(changes["content/copy.txt"], 0);
+
+        let rows = [("content/**", "content"), ("judge/**", "judge")];
+        let files = [
+            ("judge/source.txt", "copy source\n"),
+            ("content/copy.txt", "copy source\n"),
+        ];
+        let mut observed = vec![];
+        let mut check = |rows: &[(&str, &str)]| {
+            let base = plane_snapshot(rows, &files[..1]);
+            let current = plane_snapshot(rows, &files);
+            plane(&current, &base, &changes, &mut observed)
+        };
+        assert_eq!(
+            check(&rows[1..]).unwrap_err(),
+            "changed path must match exactly one FILEMAP entry; path=content/copy.txt matches=0 manifest=candidate"
+        );
+        check(&rows).unwrap();
+        assert!(observed.is_empty());
+    }
+
+    #[test]
+    fn admission_plane_uses_both_maps_for_a_rename_with_a_filemap_change() {
+        use super::super::manifest::plane;
+
+        let mut changes = git_release::status(
+            b"M\0Meta/FILEMAP.toml\0R100\0judge/source.txt\0content/destination.txt\0",
+        )
+        .unwrap();
+        order_and_validate(&mut changes).unwrap();
+        assert_eq!(changes.len(), 3);
+        assert_eq!(changes["Meta/FILEMAP.toml"], 1);
+        assert_eq!(changes["judge/source.txt"], 2);
+        assert_eq!(changes["content/destination.txt"], 0);
+
+        let map = ("Meta/FILEMAP.toml", "judge");
+        let source = ("judge/source.txt", "renamed component\n");
+        let destination = ("content/destination.txt", "renamed component\n");
+        let base = plane_snapshot(&[map, (source.0, "judge")], &[source]);
+        let current = plane_snapshot(&[map, (destination.0, "content")], &[destination]);
+        let mut observed = vec![];
+        // FILEMAP itself contributes judge even if the deleted source is skipped.
+        let missing = plane_snapshot(&[map], &[source]);
+        assert_eq!(
+            plane(&current, &missing, &changes, &mut observed).unwrap_err(),
+            "changed path must match exactly one FILEMAP entry; path=judge/source.txt matches=0 manifest=protected-base"
+        );
+        let missing = plane_snapshot(&[map], &[destination]);
+        assert_eq!(
+            plane(&missing, &base, &changes, &mut observed).unwrap_err(),
+            "changed path must match exactly one FILEMAP entry; path=content/destination.txt matches=0 manifest=candidate"
+        );
+        let missing = plane_snapshot(&[(destination.0, "content")], &[destination]);
+        assert_eq!(
+            plane(&missing, &base, &changes, &mut observed).unwrap_err(),
+            "changed path must match exactly one FILEMAP entry; path=Meta/FILEMAP.toml matches=0 manifest=candidate"
+        );
+        assert!(observed.is_empty());
+        plane(&current, &base, &changes, &mut observed).unwrap();
+        assert_eq!(observed.len(), 1);
+        let row = &observed[0];
+        assert_eq!((row.rule, row.severity, row.effect), (29, 1, 0));
+        assert_eq!(row.title, "Admission plane partition");
+        assert_eq!(
+            row.path.0,
+            Some("Meta/FILEMAP.toml".encode_utf16().collect())
+        );
+        let message = "ADMISSION-PLANE-MIXED: judge and content paths are submitted together; all ordinary validation still applies";
+        assert_eq!(row.message.0, Some(message.encode_utf16().collect()));
+    }
 }
