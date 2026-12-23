@@ -56,8 +56,8 @@ fn pattern(anchors: &str) -> Regex {
         concat!(
             r"\A/- GID: [^\n]+\n",
             r"   generality: (?<generality>[GIE])\n",
-            r"   mirror-B: [^\n]+\n",
-            r"   mirror-E: [^\n]+\n",
+            r"   mirror-B: (?<mirrorB>[^\n]+)\n",
+            r"   mirror-E: (?<mirrorE>[^\n]+)\n",
             r"   anchors: \[(?<anchors>{})\]\n",
             r"(?:   utility: (?<utility>[^\n]*)\n)?",
             r"   digest: (?<digest>[^\n]+) -/\n?",
@@ -96,6 +96,14 @@ fn captures(text: &str, wrapped: bool) -> Option<regex::Captures<'_>> {
         return None;
     }
     Some(found)
+}
+
+pub(super) fn mirror_fields(text: &str) -> Option<(&str, &str)> {
+    let found = captures(text, false)?;
+    Some((
+        found.name("mirrorB")?.as_str().trim(),
+        found.name("mirrorE")?.as_str().trim(),
+    ))
 }
 
 // The outer option records header validity. A valid legacy header has no

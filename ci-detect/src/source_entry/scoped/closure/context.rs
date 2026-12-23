@@ -118,6 +118,51 @@ impl<'a> DeltaRuleContext<'a> {
 }
 
 impl CheckedScope {
+    /// SL-004 inspects the original candidate, even with an empty scoped
+    /// report. Mirrors reads File.Text, not the bounded header prefix.
+    pub fn current_mirrors(&self) -> Result<Vec<super::Finding>> {
+        use crate::{
+            gid, git_release,
+            policy::mirror::{self, Mirror},
+            source_entry::{process, scoped::utility::mirror_fields},
+        };
+
+        const INVALID: &str = "invalid native mirror result";
+        let current = &self.inputs.current;
+        let mut rows = Vec::new();
+        for (path, file) in &current.files {
+            if !policy::module_state::scope(&path.encode_utf16().collect::<Vec<_>>()) {
+                continue;
+            }
+            let header = mirror_fields(process::strict(file.bytes())?);
+            for column in mirror::checks(header.is_some()) {
+                let (blueprint, evidence) = header.ok_or(INVALID)?;
+                let value = match column {
+                    Mirror::Blueprint => blueprint,
+                    Mirror::Evidence => evidence,
+                };
+                let message = gid::mirror_message(
+                    column,
+                    &value.encode_utf16().collect::<Vec<_>>(),
+                    || Ok(gid::target_path(value).map(|p| p.encode_utf16().collect())),
+                    |units| {
+                        let target = String::from_utf16(units).map_err(|_| ())?;
+                        Ok(git_release::valid(&target) && current.files.contains_key(&target))
+                    },
+                )
+                .map_err(|()| INVALID)?;
+                if let Some(message) = message {
+                    rows.push(super::Finding {
+                        path: Some(path.encode_utf16().collect()),
+                        message: Some(message),
+                        effect: None,
+                    });
+                }
+            }
+        }
+        Ok(rows)
+    }
+
     pub fn current_capacity(&self, managed: &Path) -> Result<Vec<super::Finding>> {
         crate::source_entry::rules::current_capacity(&self.inputs.current, managed)
     }

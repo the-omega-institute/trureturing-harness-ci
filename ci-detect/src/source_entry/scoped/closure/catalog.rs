@@ -357,8 +357,13 @@ impl super::CheckedScope {
                             })
                         }
                         3 => self.current_capacity(managed),
+                        4 => self.current_mirrors(),
                         6 => self.status_badges(),
                         10 => self.current_generality(),
+                        11 => Ok(crate::finding_order::scoped_domains(
+                            self.inputs.current.files.keys(),
+                            &self.policy.domains,
+                        )),
                         25 => self.blueprint_current(),
                         _ => body(rule),
                     },
