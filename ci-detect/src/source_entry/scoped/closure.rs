@@ -98,6 +98,7 @@ impl Options<'_> {
         workspace: Option<&Path>,
         scribe: &impl ScopedScribe,
     ) -> Output {
+        let workspace = workspace.filter(|path| super::installed_report_workspace(path));
         let scope = match self.check_scope(
             root,
             managed,

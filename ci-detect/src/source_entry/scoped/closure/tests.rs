@@ -941,7 +941,7 @@ fn one_scribe_session_owns_records_only_after_successful_verification() {
             reject,
             ..Default::default()
         };
-        let out = options.check_with_scribe(root, root, None, &scribe);
+        let out = options.check_with_scribe(root, root, Some(root), &scribe);
         let mut expected = vec!["select", "projection", "fixtures"];
         if missing {
             assert_eq!(out.exit, 2);
@@ -965,4 +965,30 @@ fn one_scribe_session_owns_records_only_after_successful_verification() {
         }
         assert_eq!(scribe.calls.into_inner(), expected);
     }
+
+    // A nonempty manifest checks the binding before opening a bundle. A
+    // missing manifest or empty list above does not need an executable.
+    fs::write(&reports, b"missing-report\0").unwrap();
+    let absent = root.join(".git/no-workspace");
+    for invalid in [absent.as_path(), root, reports.as_path()] {
+        let scribe = TestScribe::default();
+        let out = options.check_with_scribe(root, root, Some(invalid), &scribe);
+        assert_eq!(out.exit, 2);
+        assert_eq!(
+            out.stderr,
+            "INFRASTRUCTURE_FAILURE scoped reports require an absolute TRURETURING_ADMISSION_REPORT_WORKSPACE\n"
+        );
+        assert_eq!(
+            scribe.calls.into_inner(),
+            ["select", "projection", "fixtures"]
+        );
+    }
+    let executable = std::env::current_exe().unwrap();
+    let output = options.check_with_scribe(root, root, Some(&executable), &TestScribe::default());
+    assert_eq!(output.exit, 2);
+    assert!(
+        output.stderr.contains("missing-report.provenance.json"),
+        "{}",
+        output.stderr
+    );
 }

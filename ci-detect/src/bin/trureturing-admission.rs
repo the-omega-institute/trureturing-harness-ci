@@ -1,17 +1,8 @@
-use std::{
-    env,
-    ffi::OsString,
-    io,
-    os::unix::{fs::PermissionsExt, process::CommandExt},
-    path::Path,
-    process::Command,
-};
-use trureturing_ci_detect::policy::{
-    gate_authority_options_complete, report_workspace_allowed, source_options_complete,
-};
+use std::{env, ffi::OsString, io, os::unix::process::CommandExt, path::Path, process::Command};
+use trureturing_ci_detect::policy::{gate_authority_options_complete, source_options_complete};
 use trureturing_ci_detect::rule_build_inputs::RuleBuildInputs;
 use trureturing_ci_detect::source_entry::check_source;
-use trureturing_ci_detect::source_entry::scoped::{self, USAGE};
+use trureturing_ci_detect::source_entry::scoped::{self, USAGE, installed_report_workspace};
 
 const SOURCE_USAGE: &str =
     "INFRASTRUCTURE_FAILURE USAGE: StrataLint check-source --current [--protected-base SHA]";
@@ -40,16 +31,6 @@ fn accepts(arguments: &[OsString]) -> bool {
 }
 
 const REPORT_WORKSPACE: &str = "TRURETURING_ADMISSION_REPORT_WORKSPACE";
-
-fn installed_report_workspace(path: &Path) -> bool {
-    path.metadata().is_ok_and(|info| {
-        report_workspace_allowed(
-            path.is_absolute(),
-            info.is_file(),
-            info.permissions().mode(),
-        )
-    })
-}
 
 fn main() {
     let arguments: Vec<_> = env::args_os().skip(1).collect();
@@ -373,6 +354,8 @@ fn protected_delta_inputs() -> trureturing_ci_detect::Result<()> {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use std::os::unix::fs::PermissionsExt;
+    use trureturing_ci_detect::policy::report_workspace_allowed;
 
     #[test]
     fn report_workspace_requires_an_absolute_executable_file() {
@@ -386,6 +369,13 @@ mod tests {
             std::fs::set_permissions(&path, std::fs::Permissions::from_mode(mode)).unwrap();
             assert_eq!(installed_report_workspace(&path), allowed);
         }
+        let link = directory.path().join("installed");
+        std::os::unix::fs::symlink(&path, &link).unwrap();
+        assert!(!installed_report_workspace(&link));
+        std::fs::set_permissions(&path, std::fs::Permissions::from_mode(0o755)).unwrap();
+        assert!(installed_report_workspace(&link));
+        std::fs::remove_file(&path).unwrap();
+        assert!(!installed_report_workspace(&link));
         assert!(!report_workspace_allowed(false, true, 0o755));
     }
 
