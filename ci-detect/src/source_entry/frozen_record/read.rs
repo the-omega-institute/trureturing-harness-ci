@@ -10,7 +10,7 @@ const ID: &str = "statement_id must be sha256 followed by 64 lowercase hexadecim
 
 // JsonElement.GetString throws InvalidOperationException for invalid UTF-16.
 // FrozenStateRecordLoader wraps only format, UTF-8 and JSON syntax failures.
-enum Failure {
+pub(super) enum Failure {
     Format(String),
     Decode(String),
 }
@@ -136,7 +136,7 @@ fn declaration(raw: &RawValue) -> Read<Declaration> {
     })
 }
 
-fn parse(path: &str, bytes: &[u8]) -> Read<Record> {
+pub(super) fn parse(path: &str, bytes: &[u8]) -> Read<Record> {
     if crate::gid::semantic_path::frozen_owner(path).is_none() {
         return Err("path must encode exactly one canonical repository Lean module".into());
     }

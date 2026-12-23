@@ -5,6 +5,26 @@ use vstd::prelude::*;
 
 verus! {
 
+// The invariant yyyy-MM-dd parser supplies integers after checking field widths.
+pub fn authorization_date(year: u32, month: u32, day: u32) -> (ok: bool)
+    ensures ({
+        let leap = year % 4 == 0 && (year % 100 != 0 || year % 400 == 0);
+        &&& ok == (1 <= year <= 9999 && 1 <= month <= 12 && 1 <= day <= 31
+            && (month == 2 ==> (day <= 28 || (day == 29 && leap)))
+            && (month == 4 || month == 6 || month == 9 || month == 11 ==> day <= 30))
+    }),
+{
+    if year == 0 || year > 9999 || day == 0 { return false; }
+    match month {
+        2 => day <= 28 || (day == 29 && matches!(year % 4, 0)
+            && (!matches!(year % 100, 0) || matches!(year % 400, 0))),
+        4 | 6 | 9 | 11 => day <= 30,
+        1 | 3 | 5 | 7 | 8 | 10 | 12 => day <= 31,
+        _ => false,
+    }
+}
+
+
 // The current rule enters through authorization. An explicit selection
 // (including Scribe's) enters at the second phase without reading the ledger.
 #[repr(i32)]

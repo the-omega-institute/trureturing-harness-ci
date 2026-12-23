@@ -1,4 +1,4 @@
-//! SL-034 resolves the entire managed report before selecting additions.
+//! SL-008 and SL-034 resolve the entire managed report before checking pins.
 //! Only the original current snapshot can supply a source or a state pin.
 use super::{DeltaRuleContext, Result, Snapshot, affected};
 use crate::{
@@ -21,11 +21,13 @@ static TASK: LazyLock<Regex> = LazyLock::new(|| {
     Regex::new(r"(?:^|[^A-Za-z0-9_])TASK\s+D[0-9]+-T[0-9]{4}(?:[^A-Za-z0-9_]|$)").unwrap()
 });
 
-fn closed_modules<'a>(
+pub(super) use crate::policy::module_state::State;
+
+pub(super) fn resolve<'a>(
     current: &Snapshot,
     files: &'a IndexMap<String, AuthenticatedModule>,
-) -> Result<HashSet<&'a str>> {
-    let mut closed = HashSet::new();
+    mut visit: impl FnMut(&'a str, State),
+) -> Result<()> {
     for (path, file) in files {
         if !affected::managed(path) {
             continue;
@@ -38,17 +40,30 @@ fn closed_modules<'a>(
         let task = !frontier && TASK.is_match(process::strict(source.bytes())?);
         let declarations = &file.row().declarations;
         let axioms = || declarations.iter().flat_map(|d| &d.axioms);
-        if module_state::closed(
+        let sorry = axioms().any(|a| a == "sorryAx");
+        let state = module_state::resolve(
             frontier,
             task,
-            axioms().any(|a| a == "sorryAx"),
+            sorry,
             path.contains("/X_Assumptions/"),
             declarations.iter().any(|d| d.kind == "axiom"),
             axioms().any(|a| a != "sorryAx" && !AXIOMS.contains(&a.as_str())),
-        ) {
-            closed.insert(path.as_str());
-        }
+        );
+        visit(path, state);
     }
+    Ok(())
+}
+
+fn closed_modules<'a>(
+    current: &Snapshot,
+    files: &'a IndexMap<String, AuthenticatedModule>,
+) -> Result<HashSet<&'a str>> {
+    let mut closed = HashSet::new();
+    resolve(current, files, |path, state| {
+        if state == State::Closed {
+            closed.insert(path);
+        }
+    })?;
     Ok(closed)
 }
 

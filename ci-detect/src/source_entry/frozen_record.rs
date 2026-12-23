@@ -3,6 +3,8 @@ use super::Result;
 use crate::policy;
 use serde::Serialize;
 
+mod current;
+pub(super) use current::module_pin;
 mod read;
 #[cfg(test)]
 mod tests;
@@ -21,7 +23,7 @@ pub(super) const AXIOMS: [&str; 3] = ["Classical.choice", "Quot.sound", "propext
 const IDENTITY: &str = "strict_omega declaration identity must match its official declaration";
 
 #[derive(Serialize)]
-struct Record {
+pub(super) struct Record {
     statement_id: String,
     declarations: Vec<Declaration>,
 }
