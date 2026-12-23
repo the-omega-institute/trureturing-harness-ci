@@ -1,26 +1,5 @@
 use super::*;
 
-fn scope(files: &[(&str, Option<&[u8]>)]) -> CheckedScope {
-    let mut inputs = Inputs::default();
-    put(&mut inputs.current, "Meta/FILEMAP.toml", Some(FILEMAP));
-    put(&mut inputs.current, "Meta/domains.yaml", Some(DOMAINS));
-    for &(path, bytes) in files {
-        put(&mut inputs.current, path, bytes);
-    }
-    CheckedScope {
-        policy: manifest::load(&inputs.current).unwrap(),
-        inputs,
-        plan: LeanPlan {
-            targets: vec![],
-            programs: vec![],
-            definitions: IndexMap::new(),
-            projection_affected: false,
-        },
-        files: IndexMap::new(),
-        profile: None,
-    }
-}
-
 const Z: &str = "Blueprint/Z.scribe.cs";
 const A: &str = "Blueprint/.scribe.cs";
 const B: &str = "Blueprint/nested/𝒳.md.scribe.cs";
@@ -167,15 +146,20 @@ fn current_catalog_uses_verified_records_and_the_original_snapshot() {
     let managed = Path::new("install/managed");
     for fail in [false, true, false] {
         let mut calls = 0;
-        let out = scope.current_rules(managed, Some(std::slice::from_ref(&record)), |source| {
-            assert_eq!(source, "original");
-            calls += 1;
-            if fail {
-                Err("scanner failed".into())
-            } else {
-                Ok([0, 0, 0, 0, 0, 0, 2, 0])
-            }
-        });
+        let out = scope.run(
+            managed,
+            |_| Ok(std::slice::from_ref(&record)),
+            |source| {
+                assert_eq!(source, "original");
+                calls += 1;
+                if fail {
+                    Err("scanner failed".into())
+                } else {
+                    Ok([0, 0, 0, 0, 0, 0, 2, 0])
+                }
+            },
+            |_| panic!("delta syntax"),
+        );
         assert_eq!(calls, 1);
         if fail {
             assert_eq!(out.exit, 2);

@@ -8,6 +8,8 @@ use crate::{
 };
 use std::{cmp::Ordering, io::Write, time::Duration};
 
+mod verification;
+pub use verification::{ScribeFailure, Verification};
 mod stage;
 #[cfg(test)]
 mod tests;
@@ -367,7 +369,7 @@ impl super::CheckedScope {
     /// Call only after successful Scribe verification. Supply the verified
     /// records in emission order, or None only when the optional verifier
     /// is absent. The trusted syntax scanner receives selected text only.
-    pub fn current_rules(
+    pub(super) fn current_rules(
         &self,
         managed: &std::path::Path,
         emissions: Option<&[DescribeLatexRecord<'_>]>,
@@ -398,7 +400,7 @@ impl super::CheckedScope {
     /// The validated protected comparison supplies both the registry and the
     /// iteration order. Only the trusted Scribe scanner sees selected source
     /// text. Its messages retain their original UTF-16 code units.
-    pub fn delta_rules(
+    fn delta_rules(
         &self,
         managed: &std::path::Path,
         mut scan: impl FnMut(&str) -> Result<Vec<Vec<u16>>>,

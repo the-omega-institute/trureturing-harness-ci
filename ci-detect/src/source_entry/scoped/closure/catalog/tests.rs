@@ -1160,3 +1160,67 @@ fn utility_runs_once_in_the_selected_slot_with_authenticated_materials() {
         }
     }
 }
+
+#[test]
+fn verification_uses_the_threshold_and_preserves_plane_only_on_failure() {
+    let mut scope = super::super::tests::scope(&[]);
+    scope.inputs.observations.push(plane());
+    for millis in [999, 1000, 1001] {
+        for (failure, status) in [
+            (None, "passed"),
+            (Some(1), "failed"),
+            (Some(2), "failed"),
+            (None, "passed"),
+        ] {
+            let mut clock = fake(Duration::from_millis(millis));
+            let out = scope.verify(&mut clock, |_| match failure {
+                Some(1) => Err(ScribeFailure::Rejected("bad\n".into())),
+                Some(_) => Err(ScribeFailure::Infrastructure("failure".into())),
+                None => Ok(()),
+            });
+            let expected = if millis < 1000 {
+                vec![]
+            } else {
+                vec![("scribe-verify".to_owned(), status.to_owned())]
+            };
+            assert_eq!(events(&clock.sink), expected);
+            match failure {
+                Some(exit) => {
+                    let out = out.unwrap_err();
+                    assert_eq!(out.exit, exit);
+                    assert_eq!(
+                        out.stderr,
+                        if exit == 1 {
+                            "bad\n\n"
+                        } else {
+                            "INFRASTRUCTURE_FAILURE failure\n"
+                        }
+                    );
+                    assert_eq!(out.stdout, render::json(None, &[plane()]).unwrap());
+                }
+                None => assert!(out.is_ok()),
+            }
+        }
+    }
+}
+
+#[test]
+fn only_the_bootstrap_profile_selects_delta() {
+    use dispatch::ScopedPass::*;
+    for comparison in [false, true] {
+        for baseline in [false, true] {
+            assert_eq!(
+                dispatch::scoped_pass(false, comparison, baseline),
+                VerifyCurrent
+            );
+            assert_eq!(
+                dispatch::scoped_pass(true, comparison, baseline),
+                if comparison && baseline {
+                    Delta
+                } else {
+                    Incomplete
+                }
+            );
+        }
+    }
+}
