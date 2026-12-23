@@ -876,4 +876,280 @@ mod tests {
             assert_eq!(load(root, &path, true, None).err(), Some(expected));
         }
     }
+
+    #[test]
+    fn scoped_referents_expand_only_literal_relative_paths() {
+        for (path, target, expected) in [
+            ("AGENTS.md", "CLAUDE.md", "CLAUDE.md"),
+            (".codex/skills", "../skills", "skills"),
+            (
+                "Meta/reference",
+                "../docs/reference.md",
+                "docs/reference.md",
+            ),
+            ("Meta/deep/link", "../../docs/reference", "docs/reference"),
+            ("Meta/link", "skills/\u{fffd}.md", "Meta/skills/\u{fffd}.md"),
+        ] {
+            assert_eq!(referent(path, target).as_deref(), Some(expected));
+        }
+        for target in [
+            "",
+            "..",
+            "../../outside",
+            "/absolute",
+            "./CLAUDE.md",
+            "docs/../skills",
+            "docs//page",
+            "docs/",
+            "docs\\page",
+            "docs/*",
+            "docs/[a]",
+            "docs/a?",
+            ":(glob)docs",
+            "docs/a b",
+            "docs/page\n",
+        ] {
+            assert_eq!(referent("Meta/reference", target), None, "{target:?}");
+        }
+    }
+
+    #[test]
+    fn current_members_reject_linked_ancestors_and_directory_replacements() {
+        let dir = tempfile::tempdir().unwrap();
+        let root = dir.path();
+        let path = "skills/example/SKILL.md";
+        symlink("elsewhere", root.join("skills")).unwrap();
+        let mut inspected = HashSet::new();
+        let gitlink = git::Row {
+            path: path.into(),
+            mode: "160000".into(),
+            kind: String::new(),
+            oid: "a".repeat(40),
+            size: -1,
+        };
+        assert_eq!(
+            inspect(root, path, Some(&gitlink), &mut inspected).unwrap_err(),
+            format!("non-regular repository entry {path} has git mode 160000")
+        );
+        assert_eq!(
+            inspect(root, path, None, &mut inspected).unwrap_err(),
+            format!("non-regular repository entry {path}: repository entry has a symlink ancestor")
+        );
+        fs::remove_file(root.join("skills")).unwrap();
+        let member = root.join(path);
+        fs::create_dir_all(&member).unwrap();
+        inspect(root, path, None, &mut inspected).unwrap();
+        assert_eq!(
+            load(root, path, false, None).err().unwrap(),
+            format!("non-regular repository entry {path} is a directory")
+        );
+        fs::remove_dir(&member).unwrap();
+        fs::write(member, "restored").unwrap();
+        assert_eq!(
+            load(root, path, true, None).unwrap().unwrap().bytes(),
+            b"restored"
+        );
+    }
+
+    #[test]
+    fn links_check_target_bytes_before_documents_and_skip_plain_snapshots() {
+        let dir = tempfile::tempdir().unwrap();
+        let managed = dir.path();
+        let fragment = ("Meta/FILEMAP.skills.toml", "100644");
+        let plain = repeated_rows(&[("AGENTS.md", "100644"), fragment], b"a\xff").unwrap();
+        let linked = [fragment, ("alias", "120000")];
+        let bad_target = repeated_rows(&linked, b"\xff\xff").unwrap();
+        let bad_document = repeated_rows(&linked, b"\xffx").unwrap();
+        for checkout in [None, Some(managed)] {
+            plain.links(managed, checkout).unwrap();
+            assert_eq!(
+                bad_target.links(managed, checkout).unwrap_err(),
+                "non-regular repository entry alias: symlink target must exactly match its FILEMAP declaration"
+            );
+            assert_eq!(
+                bad_document.links(managed, checkout).unwrap_err(),
+                "non-regular repository entry: FILEMAP bytes are not strict UTF-8"
+            );
+        }
+    }
+
+    #[test]
+    #[ignore = "requires the Rust snapshot link command mock"]
+    fn snapshot_link_command_contract() {
+        use serde_json::{Value, json};
+        use std::{env, ffi::OsStr, os::unix::ffi::OsStrExt, path::PathBuf, process::Command};
+
+        // Only the child test resolves readlink through this private PATH.
+        const CHILD: &str = "fixture-snapshot-links";
+        if env::args().next_back().as_deref() != Some(CHILD) {
+            let runner = PathBuf::from(env::var_os("RUNNER_TEMP").unwrap());
+            let dir = tempfile::tempdir_in(&runner).unwrap();
+            let managed = dir.path().canonicalize().unwrap();
+            for program in ["trureturing-ci-check", "readlink"] {
+                fs::copy(
+                    runner.join("mock-links/trureturing-ci-check"),
+                    managed.join(program),
+                )
+                .unwrap();
+            }
+            let output = Command::new(env::current_exe().unwrap())
+                .args([
+                    "--ignored",
+                    "--exact",
+                    thread::current().name().unwrap(),
+                    CHILD,
+                ])
+                .current_dir(&managed)
+                .env("PATH", &managed)
+                .output()
+                .unwrap();
+            assert!(
+                output.status.success() && managed.join("request.json").is_file(),
+                "{}{}",
+                String::from_utf8_lossy(&output.stdout),
+                String::from_utf8_lossy(&output.stderr)
+            );
+            return;
+        }
+
+        let managed = env::current_dir().unwrap();
+        assert_eq!(env::var_os("PATH").as_deref(), Some(managed.as_os_str()));
+        let root = managed.join("repo");
+        for name in [".codex", "Meta", "skills"] {
+            fs::create_dir_all(root.join(name)).unwrap();
+        }
+        let agent = root.join("AGENTS.md");
+        let member = "skills/\u{fffd}.md";
+        fs::write(root.join(member), "real Unicode filename\n").unwrap();
+        symlink(OsStr::from_bytes(b"skills/\xff.md"), &agent).unwrap();
+        assert_eq!(
+            target(&root, "AGENTS.md").unwrap_err(),
+            format!(
+                "non-regular repository entry {}: symlink target must be strict UTF-8",
+                agent.display()
+            )
+        );
+        fs::remove_file(&agent).unwrap();
+        symlink("./CLAUDE.md\n", &agent).unwrap();
+        assert_eq!(
+            target(&root, "AGENTS.md").unwrap().as_ref(),
+            b"./CLAUDE.md\n"
+        );
+        fs::remove_file(&agent).unwrap();
+        symlink(member, &agent).unwrap();
+        symlink("../skills", root.join(".codex/skills")).unwrap();
+
+        let map = "Meta/FILEMAP.toml";
+        let fragment = "Meta/FILEMAP.skills.toml";
+        let policy = "schema_version = 3\ninclude = [\"FILEMAP.skills.toml\"]\n";
+        let current_rules = concat!(
+            "schema_version = 3\n[[files]]\npattern = \".codex/skills\"\n",
+            "symlink = { target = \"../skills\", kind = \"directory\" }\n",
+            "[[files]]\npattern = \"AGENTS.md\"\n",
+            "symlink = { target = \"skills/\\uFFFD.md\", kind = \"file\" }\n",
+        );
+        fs::write(root.join(map), policy).unwrap();
+        fs::write(root.join(fragment), current_rules).unwrap();
+        let mut current = Snapshot::default();
+        for path in [".codex/skills", "AGENTS.md", fragment, map, member] {
+            let mut entry = load(&root, path, false, None).unwrap().unwrap();
+            if entry.mode == "120000" {
+                assert!(entry.body.is_none());
+                entry.body = Some(target(&root, path).unwrap());
+            }
+            current.inventory.insert(path.into(), None);
+            current.files.insert(path.into(), entry);
+        }
+        assert!(current.files[member].body.is_none());
+        current.decode().unwrap();
+        let request = json!({
+            "regular": [fragment, map, member],
+            "links": [[".codex/skills", "../skills"], ["AGENTS.md", member]],
+            "documents": [[fragment, current_rules], [map, policy]]
+        });
+        let check =
+            |snapshot: &Snapshot, checkout: Option<&Path>, reply: &str, expected: &Value| {
+                fs::write(managed.join("reply"), reply).unwrap();
+                let capture = managed.join("request.json");
+                fs::write(&capture, []).unwrap();
+                let result = snapshot.links(&managed, checkout);
+                let actual: Value = serde_json::from_slice(&fs::read(capture).unwrap()).unwrap();
+                assert_eq!(&actual, expected);
+                result
+            };
+
+        let omitted = "skills/replaced.md";
+        current
+            .inventory
+            .insert(omitted.into(), Some("100644".into()));
+        fs::create_dir(root.join(omitted)).unwrap();
+        let checkout = |reply| check(&current, Some(&root), reply, &request);
+        assert_eq!(checkout("invalid").unwrap_err(), "invalid snapshot");
+        assert_eq!(checkout("failure").unwrap_err(), "checker failed");
+        assert_eq!(
+            checkout("ok").unwrap_err(),
+            "non-regular repository entry .codex/skills: target directory must contain plain files, all present in the same snapshot"
+        );
+        check(&current, None, "ok", &request).unwrap();
+        fs::remove_dir(root.join(omitted)).unwrap();
+        checkout("ok").unwrap();
+
+        // The revision supplies its own link, target and included policy.
+        fs::remove_file(root.join(fragment)).unwrap();
+        fs::write(root.join(map), [0xff]).unwrap();
+        let committed = concat!(
+            "schema_version = 3\n[[files]]\npattern = \"AGENTS.md\"\n",
+            "symlink = { target = \"CLAUDE.md\", kind = \"file\" }\n",
+        );
+        let input = [
+            ("AGENTS.md", "120000", "CLAUDE.md"),
+            ("CLAUDE.md", "100644", "# Committed instructions\n"),
+            (fragment, "100644", committed),
+            (map, "100644", policy),
+        ];
+        let rows = input
+            .iter()
+            .enumerate()
+            .map(|(i, &(path, mode, body))| git::Row {
+                path: path.into(),
+                mode: mode.into(),
+                kind: "blob".into(),
+                oid: format!("{:040x}", i + 1),
+                size: body.len() as i64,
+            })
+            .collect::<Vec<_>>();
+        let plan = projection(&rows, |path| path == "CLAUDE.md").unwrap();
+        let blobs = input.map(|(_, _, body)| Some(Arc::from(body.as_bytes())));
+        let history = Snapshot::projected(rows, plan, &blobs).unwrap();
+        assert_eq!(
+            history.files["AGENTS.md"].identity.as_deref(),
+            Some("git-sha1:0000000000000000000000000000000000000001")
+        );
+        assert_eq!(
+            history.text("CLAUDE.md").unwrap(),
+            "# Committed instructions\n"
+        );
+        history.decode().unwrap();
+        let prior = json!({
+            "regular": ["CLAUDE.md", fragment, map],
+            "links": [["AGENTS.md", "CLAUDE.md"]],
+            "documents": [[fragment, committed], [map, policy]]
+        });
+        let revision = |reply| check(&history, None, reply, &prior);
+        assert_eq!(revision("invalid").unwrap_err(), "invalid snapshot");
+        assert_eq!(revision("failure").unwrap_err(), "checker failed");
+        // A working checker on PATH cannot replace the missing managed one.
+        fs::write(managed.join("reply"), "ok").unwrap();
+        fs::remove_file(managed.join("request.json")).unwrap();
+        assert_eq!(
+            history.links(&root, None).unwrap_err(),
+            format!(
+                "An error occurred trying to start process '{}' with working directory '{}'. No such file or directory",
+                root.join("trureturing-ci-check").display(),
+                root.join("").display()
+            )
+        );
+        assert!(!managed.join("request.json").exists());
+        revision("ok").unwrap();
+    }
 }
