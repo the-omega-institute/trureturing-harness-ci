@@ -1,19 +1,38 @@
 use super::{Output, Result};
 use crate::{policy::stage, stage_json};
 
+// Issued catalog fields are nullable UTF-16, including isolated surrogates.
+// Keep the original units through sorting and the JSON sizing pass.
+#[derive(Debug)]
+pub(super) struct Text(pub Option<Vec<u16>>);
+impl From<&str> for Text {
+    fn from(s: &str) -> Self {
+        Self(Some(s.encode_utf16().collect()))
+    }
+}
+
+#[derive(Debug)]
 pub(super) struct Diagnostic {
     pub rule: i32,
     pub title: String,
     pub severity: i32,
     pub effect: i32,
-    pub path: String,
-    pub message: String,
+    pub path: Text,
+    pub message: Text,
 }
 
-#[derive(Default)]
+#[derive(Debug)]
+pub(super) struct Deferred {
+    pub rule: u8,
+    pub case: &'static str,
+    pub title: &'static str,
+}
+
+#[derive(Default, Debug)]
 pub(super) struct Stage {
     pub executed: Vec<i32>,
     pub skipped: Vec<i32>,
+    pub deferred: Vec<Deferred>,
     pub diagnostics: Vec<Diagnostic>,
 }
 impl Stage {
@@ -38,7 +57,7 @@ pub(super) fn json(rules: Option<&Stage>, plane: &[Diagnostic]) -> Result<Vec<u8
     for n in [
         stage.executed.len(),
         stage.skipped.len(),
-        0,
+        stage.deferred.len(),
         stage.diagnostics.len(),
         plane.len(),
     ] {
@@ -51,12 +70,28 @@ pub(super) fn json(rules: Option<&Stage>, plane: &[Diagnostic]) -> Result<Vec<u8
     for id in stage.executed.iter().chain(&stage.skipped) {
         field(&mut facts, &mut text, &format!("SL-{id:03}"))?;
     }
+    for row in &stage.deferred {
+        field(&mut facts, &mut text, &format!("SL-{:03}", row.rule))?;
+        field(&mut facts, &mut text, row.case)?;
+        field(&mut facts, &mut text, row.title)?;
+    }
     for d in stage.diagnostics.iter().chain(plane) {
         field(&mut facts, &mut text, &format!("SL-{:03}", d.rule))?;
         field(&mut facts, &mut text, &d.title)?;
         facts.extend([d.severity, d.effect]);
-        field(&mut facts, &mut text, &d.path)?;
-        field(&mut facts, &mut text, &d.message)?;
+        for Text(value) in [&d.path, &d.message] {
+            if let Some(units) = value {
+                facts.push(
+                    units
+                        .len()
+                        .try_into()
+                        .map_err(|_| "invalid native stage JSON length")?,
+                );
+                text.extend_from_slice(units);
+            } else {
+                facts.push(-1);
+            }
+        }
     }
     let size = stage_json::render(&facts, &text, None).ok_or("invalid native stage JSON length")?;
     let mut output = vec![0; size];
@@ -67,31 +102,45 @@ pub(super) fn json(rules: Option<&Stage>, plane: &[Diagnostic]) -> Result<Vec<u8
 }
 pub(super) fn completed(stage: Stage, plane: &[Diagnostic]) -> Result<Output> {
     let stdout = json(Some(&stage), plane)?;
-    let facts: Vec<_> = stage
-        .diagnostics
-        .iter()
-        .map(|d| match (d.effect, d.rule) {
-            (1, _) => 1,
-            (2, 22) => 3,
-            (2, _) => 2,
-            _ => 0,
-        })
-        .collect();
-    let (code, indices) = stage::decide(&facts).ok_or("invalid native stage decision")?;
-    let mut stderr = String::new();
-    for i in indices {
-        let d = &stage.diagnostics[i as usize];
-        let line = format!("SL-{:03} {}: {}", d.rule, d.path, d.message);
-        stderr.push_str(&String::from_utf16_lossy(&stage::line(
-            &line.encode_utf16().collect::<Vec<_>>(),
-        )));
-    }
+    let (exit, stderr) = findings(&stage, true)?;
     Ok(Output {
-        exit: code & 3,
+        exit,
         stdout,
         stderr,
     })
 }
+
+pub(super) fn decision(set: &Stage) -> Result<(i32, Vec<i32>)> {
+    i32::try_from(set.diagnostics.len()).map_err(|_| "invalid native stage decision")?;
+    let facts: Vec<_> = set
+        .diagnostics
+        .iter()
+        .map(|d| stage::fact(d.rule, d.effect))
+        .collect();
+    stage::decide(&facts).ok_or_else(|| "invalid native stage decision".into())
+}
+
+pub(super) fn findings(set: &Stage, report: bool) -> Result<(i32, String)> {
+    let (code, indices) = decision(set)?;
+    let mut stderr = String::new();
+    if report {
+        for index in indices {
+            let d = set
+                .diagnostics
+                .get(index as usize)
+                .ok_or("invalid native stage diagnostic index")?;
+            let mut text: Vec<_> = format!("SL-{:03} ", d.rule).encode_utf16().collect();
+            text.extend_from_slice(d.path.0.as_deref().unwrap_or_default());
+            text.extend(": ".encode_utf16());
+            text.extend_from_slice(d.message.0.as_deref().unwrap_or_default());
+            let line = stage::line(&text);
+            i32::try_from(line.len()).map_err(|_| "invalid native stage line length")?;
+            stderr.push_str(&String::from_utf16_lossy(&line));
+        }
+    }
+    Ok((code & 3, stderr))
+}
+
 pub(super) fn failure(plane: &[Diagnostic], direct: bool, message: String) -> Output {
     let prefix = if direct {
         ""

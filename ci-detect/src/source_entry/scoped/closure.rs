@@ -8,6 +8,8 @@ use crate::policy::lean_closure;
 use indexmap::{IndexMap, IndexSet};
 use std::path::Path;
 
+mod catalog;
+pub use catalog::{Canonical, Finding};
 mod context;
 pub use context::{DeltaRule, DeltaRuleContext};
 

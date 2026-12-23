@@ -14,6 +14,45 @@ fn put(snapshot: &mut Snapshot, name: &str, body: Option<&[u8]>) {
     );
 }
 
+pub(super) fn with_delta<T>(
+    paths: &[(&str, u8)],
+    queries: Option<&[u8]>,
+    run: impl FnOnce(DeltaRuleContext<'_>) -> T,
+) -> T {
+    use crate::source_entry::{git::PIN, materials::ENGINEERING};
+    let mut current = Snapshot::default();
+    let mut base = Snapshot::default();
+    let mut changes = IndexMap::new();
+    for &(path, kind) in paths {
+        changes.insert(path.to_owned(), kind);
+        if kind != 2 {
+            put(&mut current, path, Some(b"now"));
+        }
+        if kind != 0 {
+            put(
+                &mut base,
+                path,
+                Some(if kind == 3 { b"now" } else { b"old" }),
+            );
+        }
+    }
+    put(&mut current, ENGINEERING, Some(br#"{"version":1,"projects":[],"historical_projects":[],"rule_build_inputs":["Meta/tools-release.json"]}"#));
+    put(&mut current, PIN, Some(b"physical"));
+    if let Some(bytes) = queries {
+        put(&mut current, "Library/queries.yaml", Some(bytes));
+    }
+    let profile = Profile::evaluate(&changes).unwrap();
+    let ctx = DeltaRuleContext::create(
+        profile.view(&changes),
+        &current,
+        &base,
+        |_| true,
+        Path::new("install/managed"),
+    )
+    .unwrap();
+    run(ctx)
+}
+
 fn row() -> Module {
     let address = format!("sha256:{}", "a".repeat(64));
     Module {
@@ -208,6 +247,26 @@ fn empty_scope_reads_no_reports_and_preserves_planning_failure_order() {
     assert!(scope.plan().targets.is_empty() && scope.files().is_empty());
     assert!(scope.inputs().paths.is_empty());
     assert_eq!(scope.policy().lookup("x").1, 1);
+
+    // Exercise the real path pre-pass against the validated snapshot.
+    let mut visited = Vec::new();
+    let output = scope.current_rules(
+        || {
+            Ok(|id| {
+                visited.push(id);
+                Ok(Vec::new())
+            })
+        },
+        || Ok(Canonical::Accepted),
+    );
+    assert_eq!(
+        visited,
+        [23, 2, 12, 26, 6, 25, 4, 10, 11, 21, 15, 19, 8, 20, 1, 3]
+    );
+    let json: serde_json::Value = serde_json::from_slice(&output.stdout).unwrap();
+    assert_eq!(json["deferred"].as_array().unwrap().len(), 4);
+    assert_eq!(json["executed"].as_array().unwrap().len(), 16);
+    assert_eq!(json["skipped"].as_array().unwrap().len(), 7);
 }
 
 #[test]

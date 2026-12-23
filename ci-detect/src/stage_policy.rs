@@ -6,6 +6,19 @@ use vstd::prelude::*;
 verus! {
 
 // Completed diagnostics: 1 = Block, 2 = other HumanGate, 3 = SL-022 HumanGate.
+pub fn fact(rule: i32, effect: i32) -> (value: u8)
+    ensures
+        (value == 1) == (effect == 1),
+        (value == 2) == (effect == 2 && rule != 22),
+        (value == 3) == (effect == 2 && rule == 22),
+        (value == 0) == (effect != 1 && effect != 2),
+        value <= 3,
+{
+    if effect == 1 { 1 }
+    else if effect == 2 { if rule == 22 { 3 } else { 2 } }
+    else { 0 }
+}
+
 pub open spec fn blocking(facts: Seq<u8>, n: nat) -> Seq<i32>
     decreases n
 {

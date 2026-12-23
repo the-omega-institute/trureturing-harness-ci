@@ -8,37 +8,7 @@ const PRIORITY: &[u8] = &[
 ];
 
 fn fixture(paths: &[(&str, u8)], queries: Option<&[u8]>, run: impl FnOnce(&DeltaRuleContext<'_>)) {
-    let mut current = Snapshot::default();
-    let mut base = Snapshot::default();
-    let mut changes = IndexMap::new();
-    for &(path, kind) in paths {
-        changes.insert(path.to_owned(), kind);
-        if kind != 2 {
-            put(&mut current, path, Some(b"now"));
-        }
-        if kind != 0 {
-            put(
-                &mut base,
-                path,
-                Some(if kind == 3 { b"now" } else { b"old" }),
-            );
-        }
-    }
-    put(&mut current, ENGINEERING, Some(br#"{"version":1,"projects":[],"historical_projects":[],"rule_build_inputs":["Meta/tools-release.json"]}"#));
-    put(&mut current, PIN, Some(b"physical"));
-    if let Some(bytes) = queries {
-        put(&mut current, QUERIES, Some(bytes));
-    }
-    let profile = Profile::evaluate(&changes).unwrap();
-    let ctx = DeltaRuleContext::create(
-        profile.view(&changes),
-        &current,
-        &base,
-        |_| true,
-        Path::new("install/managed"),
-    )
-    .unwrap();
-    run(&ctx);
+    with_delta(paths, queries, |ctx| run(&ctx))
 }
 
 fn selected(ctx: &DeltaRuleContext<'_>) -> Vec<u8> {
