@@ -307,6 +307,7 @@ fn delta_body(
     remaining: impl FnOnce(&DeltaRuleContext<'_>, DeltaRule) -> Result<Vec<Finding>>,
 ) -> Result<Vec<Finding>> {
     match rule {
+        DeltaRule::Judge => ctx.judge_surface_revision_materialization(),
         DeltaRule::Imports => ctx.registration_import_direction(files, root, managed),
         DeltaRule::Anchors => ctx.resolvable_anchors(files),
         DeltaRule::Hearts => ctx.hearts_delta(),

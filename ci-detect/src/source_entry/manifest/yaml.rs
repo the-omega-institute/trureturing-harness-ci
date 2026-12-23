@@ -15,7 +15,9 @@ const QUOTE: &str = "While scanning a quoted scalar, found unexpected end of str
 const BAD_MAP: &str = "While scanning a plain scalar value, found invalid mapping.";
 const MULTI_MAP: &str = "While scanning a multiline plain scalar, found invalid mapping.";
 
-pub(super) enum Node {
+pub(in crate::source_entry) mod actions;
+
+pub(in crate::source_entry) enum Node {
     Scalar(String),
     Map(Vec<(usize, usize)>),
     Sequence(Vec<usize>),
@@ -71,10 +73,8 @@ impl Document {
     pub fn parse(text: &str) -> Result<Self> {
         let normalized = text.replace("\r\n", "\n").replace('\r', "\n");
         let mut reader = Reader {
-            lines: normalized
-                .trim_end_matches('\0')
-                .split_inclusive('\n')
-                .peekable(),
+            lines: Lines::new(normalized.trim_end_matches('\0')),
+            actions: None,
             doc: Self::default(),
         };
         let roots = reader.documents()?;
@@ -92,8 +92,30 @@ impl Document {
     }
 }
 
+struct Lines<'a> {
+    input: Peekable<SplitInclusive<'a, char>>,
+    number: usize,
+}
+impl<'a> Lines<'a> {
+    fn new(s: &'a str) -> Self {
+        Self {
+            input: s.split_inclusive('\n').peekable(),
+            number: 0,
+        }
+    }
+    fn next(&mut self) -> Option<&'a str> {
+        let line = self.input.next()?;
+        self.number += 1;
+        Some(line)
+    }
+    fn peek(&mut self) -> Option<&&'a str> {
+        self.input.peek()
+    }
+}
+
 struct Reader<'a> {
-    lines: Peekable<SplitInclusive<'a, char>>,
+    lines: Lines<'a>,
+    actions: Option<actions::Metadata>,
     doc: Document,
 }
 
@@ -179,7 +201,8 @@ impl<'a> Reader<'a> {
         let mut start = true;
         let mut directive = false;
         let mut version_seen = false;
-        while let Some(line) = self.lines.next() {
+        'document: while let Some(line) = self.lines.next() {
+            let terminated = line.ends_with('\n');
             // At token boundaries the issued scanner consumes NUL and counts
             // its column. An embedded NUL in a plain key is still an error.
             let line = line
@@ -216,10 +239,23 @@ impl<'a> Reader<'a> {
                     }
                     version_seen = true;
                 }
+                if let Some(a) = &mut self.actions
+                    && let Some(handle) = s
+                        .strip_prefix("%TAG ")
+                        .and_then(|t| t.split_whitespace().next())
+                {
+                    a.handles.insert(handle.into());
+                }
                 directive = true;
                 continue;
             }
             if indent == 0 && marker(s, "---") {
+                if !start && let Some(a) = &mut self.actions {
+                    for &(_, id) in stack.iter().rev() {
+                        a.close_pair(&self.doc, id)?;
+                    }
+                    a.finish(&self.doc, roots.last().copied())?;
+                }
                 directive = false;
                 stack.clear();
                 explicit = None;
@@ -228,6 +264,21 @@ impl<'a> Reader<'a> {
                 pending = Some(root);
                 start = false;
                 s = white(&s[3..]);
+                if self.actions.is_some() {
+                    if marker(s, "-") {
+                        return Err(
+                            "Block sequence entries are not allowed in this context.".into()
+                        );
+                    }
+                    if colon(s).is_some() {
+                        return Err(if s.starts_with(['\'', '"']) {
+                            DOCUMENT_START
+                        } else {
+                            BAD_MAP
+                        }
+                        .into());
+                    }
+                }
                 if empty(s) {
                     continue;
                 }
@@ -236,6 +287,12 @@ impl<'a> Reader<'a> {
             } else if indent == 0 && marker(s, "...") {
                 if !empty(white(&s[3..])) {
                     return Err(DOCUMENT_START.into());
+                }
+                if let Some(a) = &mut self.actions {
+                    for &(_, id) in stack.iter().rev() {
+                        a.close_pair(&self.doc, id)?;
+                    }
+                    a.finish(&self.doc, roots.last().copied())?;
                 }
                 version_seen = false;
                 start = true;
@@ -250,14 +307,33 @@ impl<'a> Reader<'a> {
                 start = false;
             }
             while stack.last().is_some_and(|&(n, _)| n > indent) {
-                stack.pop();
+                if let Some((_, id)) = stack.pop()
+                    && let Some(a) = &mut self.actions
+                {
+                    a.close_pair(&self.doc, id)?;
+                }
                 pending = None;
             }
-            if stack.last().is_some_and(|&(n, _)| n == indent) {
+            if self.actions.is_some()
+                && !marker(s, "-")
+                && stack.last().is_some_and(|&(n, id)| {
+                    n == indent && matches!(self.doc.nodes[id], Node::Sequence(_))
+                })
+                && stack.len() > 1
+                && stack[stack.len() - 2].0 == indent
+            {
+                stack.pop();
+            }
+            if stack.last().is_some_and(|&(n, id)| {
+                n == indent
+                    && !(self.actions.is_some()
+                        && marker(s, "-")
+                        && matches!(self.doc.nodes[id], Node::Map(_)))
+            }) {
                 pending = None;
             }
             if let Some(slot) = pending.take() {
-                s = properties(s)?;
+                s = self.properties(slot, s)?;
                 if empty(s) {
                     pending = Some(slot);
                     continue;
@@ -278,23 +354,38 @@ impl<'a> Reader<'a> {
             if depth != indent {
                 return Err(BLOCK.into());
             }
-            if marker(s, "-") {
+            while marker(s, "-") {
                 let child = self.doc.slot();
                 let Node::Sequence(items) = &mut self.doc.nodes[parent] else {
                     return Err(BLOCK.into());
                 };
                 items.push(child);
                 s = white(&s[1..]);
+                if self.actions.is_some() && marker(s, "-") {
+                    indent = line.len() - s.len();
+                    parent = child;
+                    self.properties(child, s)?;
+                    self.doc.nodes[child] = Node::Sequence(vec![]);
+                    stack.push((indent, child));
+                    continue;
+                }
                 if colon(s).is_none() {
                     if !self.value(child, s, Some(indent))? {
                         pending = Some(child);
                     }
-                    continue;
+                    continue 'document;
+                }
+                if self.actions.is_some() {
+                    s = self.properties(child, s)?;
                 }
                 indent = line.len() - s.len();
                 parent = child;
                 self.doc.nodes[parent] = Node::Map(vec![]);
                 stack.push((indent, parent));
+                break;
+            }
+            if let Some(a) = &mut self.actions {
+                a.close_pair(&self.doc, parent)?;
             }
             if marker(s, "?") {
                 let key = self.doc.slot();
@@ -303,6 +394,27 @@ impl<'a> Reader<'a> {
                 continue;
             }
             let Some(i) = colon(s) else {
+                if self.actions.is_some() {
+                    let start = self.lines.number;
+                    if s.starts_with(['\'', '"']) {
+                        self.quoted(s, Some(indent))?;
+                    }
+                    if (s.starts_with('[') && !s.contains(']'))
+                        || (s.starts_with('{') && !s.contains('}'))
+                    {
+                        self.spacing("", Some(indent), false)?;
+                        if let Some(a) = &mut self.actions {
+                            a.error_line = Some(start);
+                        }
+                        return Err(BLOCK.into());
+                    }
+                    if !terminated && !s.starts_with([']', '}', ',']) {
+                        return Err(
+                            "While scanning a simple key, could not find expected ':'.".into()
+                        );
+                    }
+                    return Err(BLOCK.into());
+                }
                 if self
                     .lines
                     .peek()
@@ -331,11 +443,16 @@ impl<'a> Reader<'a> {
         if directive {
             return Err(DOCUMENT_START.into());
         }
+        if let Some(a) = &mut self.actions {
+            for &(_, id) in stack.iter().rev() {
+                a.close_pair(&self.doc, id)?;
+            }
+        }
         Ok(roots)
     }
 
     fn value(&mut self, slot: usize, s: &'a str, parent: Option<usize>) -> Result<bool> {
-        let s = properties(s)?;
+        let s = self.properties(slot, s)?;
         if empty(s) {
             return Ok(false);
         }
@@ -343,13 +460,21 @@ impl<'a> Reader<'a> {
             return Err(BLOCK.into());
         }
         let tail = match s.as_bytes()[0] {
-            b'[' | b'{' => self.flow(slot, s)?,
+            b'*' if self.actions.is_some() => self.alias(slot, s)?,
+            b']' | b'}' | b',' if self.actions.is_some() => return Err(NODE.into()),
+            b'?' if self.actions.is_some() && marker(s, "?") => {
+                return Err("Mapping keys are not allowed in this context.".into());
+            }
+            b'[' | b'{' => self.flow(slot, s, parent)?,
             b'"' | b'\'' => {
-                let (value, tail) = self.quoted(s)?;
+                let (value, tail) = self.quoted(s, parent)?;
                 self.doc.nodes[slot] = Node::Scalar(value);
                 tail
             }
             b'|' | b'>' => {
+                if let Some(a) = &mut self.actions {
+                    a.block.insert(slot, if s.starts_with('|') { 4 } else { 5 });
+                }
                 self.doc.nodes[slot] = Node::Scalar(self.block(s, parent.unwrap_or(0))?);
                 ""
             }
@@ -382,6 +507,9 @@ impl<'a> Reader<'a> {
         if part(s).len() != s.len() {
             return Ok(result);
         }
+        if self.actions.is_some() && parent.is_none() {
+            return Ok(result);
+        }
         let mut blanks = 0;
         while let Some(&line) = self.lines.peek() {
             let raw = line.trim_end_matches('\n');
@@ -398,14 +526,14 @@ impl<'a> Reader<'a> {
                 return Err(TAB.into());
             }
             if colon(text).is_some() {
+                if self.actions.is_some() {
+                    self.lines.next();
+                    return Err(BAD_MAP.into());
+                }
                 return Err(MULTI_MAP.into());
             }
             self.lines.next();
-            if blanks == 0 {
-                result.push(' ')
-            } else {
-                result.push_str(&"\n".repeat(blanks));
-            }
+            self.folded(&mut result, blanks, false);
             blanks = 0;
             result.push_str(part(text).trim_end_matches([' ', '\t']));
             if part(text).len() != text.len() {
@@ -422,6 +550,12 @@ impl<'a> Reader<'a> {
         let end = options.find([' ', '\t']).unwrap_or(options.len());
         for b in options[..end].bytes() {
             match b {
+                b'0' if width.is_none() && self.actions.is_some() => {
+                    return Err(
+                        "While scanning a block scalar, found an indentation indicator equal to 0."
+                            .into(),
+                    );
+                }
                 b'1'..=b'9' if width.is_none() => width = Some(parent + usize::from(b - b'0')),
                 b'+' | b'-' if chomp.is_none() => chomp = Some(b),
                 _ => return Err(
@@ -437,13 +571,15 @@ impl<'a> Reader<'a> {
             );
         }
         let mut value = String::new();
-        let mut breaks = 0;
+        let mut breaks = String::new();
         let mut indented = false;
         while let Some(&line) = self.lines.peek() {
             let raw = line.trim_end_matches('\n');
             let indent = raw.len() - raw.trim_start_matches(' ').len();
             if indent == raw.len() && width.is_none_or(|n| indent <= n) {
-                breaks += usize::from(line.ends_with('\n'));
+                if line.ends_with('\n') {
+                    breaks.push(self.separator(self.lines.number + 1));
+                }
                 self.lines.next();
                 continue;
             }
@@ -452,28 +588,41 @@ impl<'a> Reader<'a> {
             }
             let offset = *width.get_or_insert(indent);
             let next = raw[offset..].starts_with([' ', '\t']);
-            if s.starts_with('>') && !indented && !next && !value.is_empty() && breaks > 0 {
-                if breaks == 1 {
+            if s.starts_with('>')
+                && !indented
+                && !next
+                && !value.is_empty()
+                && breaks.starts_with('\n')
+            {
+                if breaks.len() == 1 {
                     value.push(' ')
                 }
-                breaks -= 1;
+                breaks.remove(0);
             }
-            value.push_str(&"\n".repeat(breaks));
+            value.push_str(&breaks);
             value.push_str(&raw[offset..]);
-            breaks = usize::from(line.ends_with('\n'));
+            breaks.clear();
+            if line.ends_with('\n') {
+                breaks.push(self.separator(self.lines.number + 1));
+            }
             indented = next;
             self.lines.next();
         }
         match chomp {
             Some(b'-') => (),
-            Some(b'+') => value.push_str(&"\n".repeat(breaks)),
-            _ if breaks > 0 && !value.is_empty() => value.push('\n'),
+            Some(b'+') => value.push_str(&breaks),
+            _ if !value.is_empty() => {
+                if let Some(ch) = breaks.chars().next() {
+                    value.push(ch);
+                }
+            }
             _ => (),
         }
         Ok(value)
     }
 
-    fn quoted(&mut self, s: &'a str) -> Result<(String, &'a str)> {
+    fn quoted(&mut self, s: &'a str, parent: Option<usize>) -> Result<(String, &'a str)> {
+        let start = self.lines.number;
         let quote = s.as_bytes()[0];
         let mut rest = &s[1..];
         let mut result = String::new();
@@ -492,17 +641,27 @@ impl<'a> Reader<'a> {
                 });
                 let mut breaks = 0;
                 loop {
-                    let line = self.lines.next().ok_or(QUOTE)?;
-                    rest = white(line.trim_end_matches('\n'));
+                    let Some(line) = self.lines.next() else {
+                        if let Some(a) = &mut self.actions {
+                            a.error_line = Some(start);
+                        }
+                        return Err(QUOTE.into());
+                    };
+                    let raw = line.trim_end_matches('\n');
+                    rest = white(raw);
                     if !rest.is_empty() {
+                        if let Some(a) = &mut self.actions
+                            && quote == b'"'
+                            && parent.is_some_and(|indent| raw.len() - rest.len() <= indent)
+                        {
+                            a.error_line = Some(start);
+                            return Err("While scanning a multi-line double-quoted scalar, found wrong indentation.".into());
+                        }
                         break;
                     }
                     breaks += 1;
                 }
-                if breaks == 0 && !continued {
-                    result.push(' ')
-                }
-                result.push_str(&"\n".repeat(breaks));
+                self.folded(&mut result, breaks, continued);
                 continue;
             }
             result.push_str(part);
@@ -526,43 +685,74 @@ impl<'a> Reader<'a> {
                     let hex=rest.get(..width).filter(|v|v.bytes().all(|b|b.is_ascii_hexdigit()))
                         .ok_or("While scanning a quoted scalar, did not find expected hexadecimal number.")?;
                     rest=&rest[width..];
-                    u32::from_str_radix(hex,16).ok().and_then(char::from_u32)
-                        .ok_or("While scanning a quoted scalar, found invalid Unicode surrogates.")?
+                    let value=u32::from_str_radix(hex,16).ok();
+                    self.unicode(value,&mut rest)?
                 }
                 _=>return Err("While scanning a quoted scalar, found unknown escape character.".into())
             });
         }
     }
 
-    fn spacing(&mut self, mut s: &'a str) -> &'a str {
+    fn spacing(&mut self, mut s: &'a str, parent: Option<usize>, plain: bool) -> Result<&'a str> {
         s = white(s);
         while empty(s) {
             let Some(line) = self.lines.next() else {
-                return "";
+                return Ok("");
             };
-            s = white(line.trim_end_matches('\n'));
+            let raw = line.trim_end_matches('\n');
+            s = white(raw);
+            if let (Some(a), Some(depth)) = (&mut self.actions, parent)
+                && !empty(s)
+                && !s.starts_with([']', '}', ','])
+            {
+                let indent = raw.len() - s.len();
+                // A flow collection may close at its block's indentation.
+                // A continued plain token must still be further indented.
+                let invalid = if s.starts_with(['[', '{']) {
+                    indent < depth
+                } else if !plain && (s.starts_with(['\'', '"']) || marker(s, "-")) {
+                    false
+                } else {
+                    indent <= depth
+                };
+                if invalid {
+                    a.error_line = Some(1);
+                    return Err(
+                        "Operation is not valid due to the current state of the object.".into(),
+                    );
+                }
+            }
         }
-        s
+        Ok(s)
     }
 
-    fn flow(&mut self, slot: usize, mut s: &'a str) -> Result<&'a str> {
+    fn flow(&mut self, slot: usize, mut s: &'a str, indent: Option<usize>) -> Result<&'a str> {
         enum Step {
             Value(usize),
             Item(usize),
-            Colon(usize),
+            Colon(usize, bool),
             Comma(usize),
+            Implicit(usize, usize),
         }
         use Step::*;
         let mut actions = vec![Value(slot)];
         while let Some(step) = actions.pop() {
-            s = self.spacing(s);
+            s = self.spacing(s, indent, false)?;
+            if let Some(a) = &mut self.actions {
+                a.eof = s.is_empty();
+            }
             match step {
                 Value(id) => {
-                    s = properties(s)?;
+                    s = self.properties(id, s)?;
                     let Some(first) = s.as_bytes().first() else {
                         return Err(NODE.into());
                     };
+                    if self.actions.is_some() && marker(s, "-") {
+                        return Err(NODE.into());
+                    }
                     match first {
+                        b'*' if self.actions.is_some() => s = self.alias(id, s)?,
+                        b'|'|b'>' if self.actions.is_some()=>return Err("While scanning for the next token, found character that cannot start any token.".into()),
                         b'[' | b'{' => {
                             self.doc.nodes[id] = if *first == b'[' {
                                 Node::Sequence(vec![])
@@ -573,7 +763,7 @@ impl<'a> Reader<'a> {
                             s = &s[1..];
                         }
                         b'\'' | b'"' => {
-                            let (value, tail) = self.quoted(s)?;
+                            let (value, tail) = self.quoted(s,indent)?;
                             self.doc.nodes[id] = Node::Scalar(value);
                             s = tail;
                         }
@@ -599,11 +789,24 @@ impl<'a> Reader<'a> {
                                 if !empty(s) {
                                     break;
                                 }
-                                s = self.spacing(s);
+                                let previous = self.lines.number;
+                                s = self.spacing(s, indent, true)?;
+                                if self.actions.is_some() && (marker(s, "-") || colon(s).is_some())
+                                {
+                                    break;
+                                }
                                 if s.is_empty() || s.starts_with([',', '}', ']', ':']) {
                                     break;
                                 }
-                                value.push(' ');
+                                if self.actions.is_some() {
+                                    self.folded(
+                                        &mut value,
+                                        self.lines.number - previous - 1,
+                                        false,
+                                    );
+                                } else {
+                                    value.push(' ');
+                                }
                             }
                             if value.is_empty() {
                                 return Err(NODE.into());
@@ -623,24 +826,45 @@ impl<'a> Reader<'a> {
                     if map {
                         let value = self.doc.slot();
                         self.doc.pair(parent, key, value)?;
-                        actions.push(Colon(value));
+                        actions.push(Colon(value, false));
                         if marker(s, "?") {
-                            s = self.spacing(&s[1..]);
+                            s = self.spacing(&s[1..], indent, false)?;
                         }
                     } else if let Node::Sequence(items) = &mut self.doc.nodes[parent] {
-                        items.push(key)
+                        items.push(key);
+                        if self.actions.is_some() {
+                            actions.push(Implicit(parent, key));
+                        }
                     }
-                    actions.push(Value(key));
+                    if !(map && self.actions.is_some() && marker(s, ":")) {
+                        actions.push(Value(key));
+                    }
                 }
-                Colon(value) => {
+                Implicit(parent, key) if s.starts_with(':') => {
+                    let id = self.doc.slot();
+                    let value = self.doc.slot();
+                    self.doc.nodes[id] = Node::Map(vec![(key, value)]);
+                    if let Some(a) = &mut self.actions {
+                        a.lines.insert(id, a.line(key));
+                    }
+                    if let Node::Sequence(items) = &mut self.doc.nodes[parent] {
+                        *items.last_mut().ok_or(NODE)? = id;
+                    }
+                    actions.push(Colon(value, true));
+                }
+                Implicit(..) => (),
+                Colon(value, implicit) => {
                     if let Some(tail) = s.strip_prefix(':') {
-                        s = self.spacing(tail);
-                        if !s.starts_with([',', '}']) {
+                        s = self.spacing(tail, indent, false)?;
+                        if !s.starts_with([',', '}']) && !(implicit && s.starts_with(']')) {
                             actions.push(Value(value))
                         }
                     }
                 }
                 Comma(parent) => {
+                    if let Some(a) = &mut self.actions {
+                        a.close_pair(&self.doc, parent)?;
+                    }
                     let map = matches!(self.doc.nodes[parent], Node::Map(_));
                     if s.starts_with(',') {
                         s = &s[1..];
@@ -648,6 +872,24 @@ impl<'a> Reader<'a> {
                     } else if s.starts_with(if map { '}' } else { ']' }) {
                         s = &s[1..];
                     } else if map {
+                        if let Some(a) = &self.actions
+                            && let Node::Map(items) = &self.doc.nodes[parent]
+                            && let Some(&(_, value)) = items.last()
+                        {
+                            let collection = !matches!(self.doc.nodes[value], Node::Scalar(_));
+                            // The representation reader accepts a following scalar
+                            // key after a collection even without a comma.
+                            if (collection || !a.lines.contains_key(&value))
+                                && !s.is_empty()
+                                && !s.starts_with([']', ':', '{', '['])
+                            {
+                                actions.push(Item(parent));
+                                continue;
+                            }
+                            if collection || !a.lines.contains_key(&value) {
+                                return Err("While parsing a flow mapping,  did not find expected ',' or '}'.".into());
+                            }
+                        }
                         return Err(
                             "While parsing a flow mapping, did not find expected ',' or '}'."
                                 .into(),
