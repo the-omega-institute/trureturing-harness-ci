@@ -3,13 +3,11 @@ on:
   pull_request:
     paths:
       - nyx-broker/**
-      - tools/scripts/agent/nyx/**
       - .github/workflows/nyx-broker.yml
   push:
     branches: [dev]
     paths:
       - nyx-broker/**
-      - tools/scripts/agent/nyx/**
       - .github/workflows/nyx-broker.yml
 permissions:
   contents: read
@@ -36,25 +34,16 @@ jobs:
         with:
           ref: ${{ github.event.pull_request.head.sha || github.sha }}
           persist-credentials: false
-      - uses: actions/setup-python@v6
-        with:
-          python-version: "3.14"
       - name: Build and test the native client
         working-directory: nyx-broker
         run: |
           cargo fmt --check
+          rustfmt --edition 2024 --check tests/command/nyxid.rs
           cargo test --locked
-          cargo build --release --locked
+          cargo build --release --locked --bin trureturing-nyx-broker --example nyxid-mock
       - name: Exercise the published broker client contracts and artifact behavior
-        env:
-          GH_TOKEN: ${{ github.token }}
-        run: |
-          gh release download v0.1.1-pr.226.346.g0a658f91eff9 --repo the-omega-institute/trureturing-tools --pattern trureturing-tools.tar.gz --dir "$RUNNER_TEMP"
-          cd "$RUNNER_TEMP"
-          printf '%s  %s\n' 52225403dac10bdc180239ddd139fea5f1e82e6efff4ef2bf6fef929096b8a40 trureturing-tools.tar.gz | shasum -a 256 -c -
-          tar -xzf trureturing-tools.tar.gz tools/scripts/agent/nyx/test_nyx.py tools/scripts/agent/nyx/nyx.py
-          cd "$GITHUB_WORKSPACE"
-          python3 -B nyx-broker/tests/original_parity.py nyx-broker/target/release/trureturing-nyx-broker --original-dir "$RUNNER_TEMP/tools/scripts/agent/nyx"
+        working-directory: nyx-broker
+        run: cargo test --release --locked --test command
       - name: Verify the executable broker completion policy
         if: matrix.verus != ''
         env:

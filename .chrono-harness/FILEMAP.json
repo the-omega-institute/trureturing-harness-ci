@@ -261,7 +261,19 @@
       ]
     },
     {
-      "path": "nyx-broker/tests/original_parity.py",
+      "path": "nyx-broker/tests/command/contracts.rs",
+      "owner": "nyx-broker-tests",
+      "surface": "product",
+      "cost": "unmeasured",
+      "edges": [
+        {
+          "kind": "test-execution",
+          "to": "test:nyx-broker-tests"
+        }
+      ]
+    },
+    {
+      "path": "nyx-broker/tests/command/nyxid.rs",
       "owner": "nyx-broker-tests",
       "surface": "product",
       "cost": "unmeasured",
