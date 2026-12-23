@@ -1200,16 +1200,29 @@ pub(super) fn engineering_manifest(snapshot: &Snapshot) -> Result<Value> {
 }
 
 pub(super) fn build_inputs(snapshot: &Snapshot, managed: &Path) -> Result<HashSet<String>> {
-    let retirement = snapshot.inventory.contains_key(BINDING);
+    let retirement = policy::use_rule_binding(
+        snapshot.files.contains_key(super::git::PIN),
+        snapshot.inventory.contains_key(BINDING),
+    );
     let regular = |p: &str| {
         snapshot
             .files
             .get(p)
-            .is_some_and(|f| f.mode != "120000" && f.body.is_some())
+            .is_some_and(|f| matches!(f.mode, "100644" | "100755") && f.body.is_some())
     };
     if retirement && !regular(BINDING) {
         return Err(format!(
             "invalid protected rule build input binding: {BINDING}"
+        ));
+    }
+    if retirement
+        && !snapshot
+            .files
+            .get(ENGINEERING)
+            .is_some_and(|f| f.body.is_some())
+    {
+        return Err(format!(
+            "missing engineering project registration: {ENGINEERING}"
         ));
     }
     let doc = engineering_manifest(snapshot)?;
@@ -1219,7 +1232,14 @@ pub(super) fn build_inputs(snapshot: &Snapshot, managed: &Path) -> Result<HashSe
         ));
     }
     let binding = if retirement {
-        json!({"binding":snapshot.text(BINDING)?,"inventoried":snapshot.inventory.keys().collect::<Vec<_>>()})
+        // Never substitute a packaged material for an unread file. The
+        // snapshot may include files outside the tracked inventory.
+        let inventoried: Vec<_> = snapshot
+            .inventory
+            .keys()
+            .chain(snapshot.files.keys())
+            .collect();
+        json!({"binding":snapshot.text(BINDING)?,"inventoried":inventoried})
     } else {
         Value::Null
     };
