@@ -211,9 +211,35 @@ fn current_policy_precedes_lean_and_both_keep_plane_observations() {
     assert_eq!(policy.lookup("D5/M.lean").1, 1);
 }
 
+// The host may have installed either projection program. Exercise local
+// callbacks in a child without changing the environment of sibling tests.
+fn rerun_without_installed_projection() -> bool {
+    const CURRENT: &str = "TRURETURING_SCRIBE_PROJECTION";
+    const DELTA: &str = "TRURETURING_DELTA_SCRIBE_PROJECTION";
+    if std::env::var_os(CURRENT).is_none() && std::env::var_os(DELTA).is_none() {
+        return false;
+    }
+    let child = std::process::Command::new(std::env::current_exe().unwrap())
+        .args(["--exact", std::thread::current().name().unwrap()])
+        .env_remove(CURRENT)
+        .env_remove(DELTA)
+        .output()
+        .unwrap();
+    let log = String::from_utf8_lossy(&child.stdout);
+    assert!(
+        child.status.success() && log.contains("1 passed"),
+        "{log}{}",
+        String::from_utf8_lossy(&child.stderr)
+    );
+    true
+}
+
 #[test]
 fn empty_scope_reads_no_reports_and_preserves_planning_failure_order() {
     use std::{ffi::OsString, fs, process::Command};
+    if rerun_without_installed_projection() {
+        return;
+    }
     let dir = tempfile::tempdir().unwrap();
     let root = dir.path();
     let git = |args: &[&str]| {
@@ -311,6 +337,9 @@ fn empty_scope_reads_no_reports_and_preserves_planning_failure_order() {
 #[test]
 fn only_delta_checks_project_registration_after_a_successful_closure() {
     use std::{fs, process::Command};
+    if rerun_without_installed_projection() {
+        return;
+    }
     let dir = tempfile::tempdir().unwrap();
     let root = dir.path();
     let git = |args: &[&str]| {
@@ -387,11 +416,27 @@ fn only_delta_checks_project_registration_after_a_successful_closure() {
     git(&["add", "--", "Notes.txt"]);
     fs::write(&changes, b"Notes.txt\0Meta/engineering-projects.json\0").unwrap();
     let scope = check(true);
+    let scribe = TestScribe::default();
+    let checked = Options {
+        delta: true,
+        manifest: &changes,
+        reports: None,
+        base: Some(base.as_str().into()),
+    }
+    .check_with_scribe(root, root, None, &scribe);
+    assert_eq!(
+        scribe.calls.into_inner(),
+        ["select", "projection", "fixtures"]
+    );
     let out = scope.run(
         root,
         |_| panic!("delta called VerifyScoped"),
         no_scribe_source,
         |_| panic!("no narrative"),
+    );
+    assert_eq!(
+        (checked.exit, &checked.stdout, &checked.stderr),
+        (out.exit, &out.stdout, &out.stderr)
     );
     assert!(
         String::from_utf8_lossy(&out.stdout).contains("SL-022"),
@@ -797,5 +842,127 @@ fn verify_even_when_only_the_projection_changed_and_stop_before_rules() {
         assert_eq!(out.exit, 1);
         assert!(out.stdout.is_empty());
         assert_eq!(out.stderr, "projection\n");
+    }
+}
+
+#[derive(Default)]
+struct TestScribe {
+    calls: std::cell::RefCell<Vec<&'static str>>,
+    reject: bool,
+}
+
+impl ScopedScribe for TestScribe {
+    fn select(
+        &self,
+        inputs: &Inputs,
+        _: &IndexSet<String>,
+    ) -> Result<IndexMap<String, Vec<String>>> {
+        self.calls.borrow_mut().push("select");
+        assert!(inputs.snapshot().any(|(p, _)| p == "Meta/domains.yaml"));
+        Ok(IndexMap::new())
+    }
+
+    fn projection_affected(&self) -> Result<bool> {
+        self.calls.borrow_mut().push("projection");
+        Ok(true)
+    }
+
+    fn fixture_roots(&self) -> Result<Vec<String>> {
+        self.calls.borrow_mut().push("fixtures");
+        Ok(vec![])
+    }
+
+    fn verify(
+        &self,
+        request: Verification<'_>,
+    ) -> std::result::Result<Vec<ScribeEmission>, ScribeFailure> {
+        self.calls.borrow_mut().push("verify");
+        assert!(request.projection_affected && request.selected.is_empty());
+        assert!(request.report.is_empty());
+        if self.reject {
+            return Err(ScribeFailure::Rejected("projection rejected".into()));
+        }
+        Ok(vec![ScribeEmission {
+            node_id: vec![65, 0xd800],
+            definition_path: "Blueprint/owned.scribe.cs".encode_utf16().collect(),
+            kind: Some("lemma".encode_utf16().collect()),
+            has_valid_latex: true,
+            formula_provenance: None,
+            projection_failure_reason: None,
+        }])
+    }
+
+    fn count(&self, source: &str) -> Result<[i32; 8]> {
+        self.calls.borrow_mut().push("count");
+        assert_eq!(source, "captured");
+        Ok([0; 8])
+    }
+
+    fn scan(&self, _: &str) -> Result<Vec<Vec<u16>>> {
+        panic!("no narrative")
+    }
+}
+
+#[test]
+fn one_scribe_session_owns_records_only_after_successful_verification() {
+    use std::{fs, process::Command};
+    if rerun_without_installed_projection() {
+        return;
+    }
+    let dir = tempfile::tempdir().unwrap();
+    let root = dir.path();
+    assert!(
+        Command::new("git")
+            .current_dir(root)
+            .args(["init", "-q", "--object-format=sha1"])
+            .status()
+            .unwrap()
+            .success()
+    );
+    fs::create_dir(root.join("Meta")).unwrap();
+    fs::write(root.join("Meta/FILEMAP.toml"), FILEMAP).unwrap();
+    fs::write(root.join("Meta/domains.yaml"), DOMAINS).unwrap();
+    fs::create_dir(root.join("Blueprint")).unwrap();
+    fs::write(root.join("Blueprint/Z.scribe.cs"), b"captured").unwrap();
+    let manifest = root.join(".git/changes");
+    fs::write(&manifest, []).unwrap();
+    let reports = root.join(".git/reports");
+    let options = Options {
+        delta: false,
+        manifest: &manifest,
+        reports: Some(&reports),
+        base: None,
+    };
+    for (missing, reject) in [(true, false), (false, false), (false, true), (false, false)] {
+        if !missing {
+            fs::write(&reports, []).unwrap();
+        }
+        let scribe = TestScribe {
+            reject,
+            ..Default::default()
+        };
+        let out = options.check_with_scribe(root, root, None, &scribe);
+        let mut expected = vec!["select", "projection", "fixtures"];
+        if missing {
+            assert_eq!(out.exit, 2);
+            assert!(out.stderr.contains("Could not find file"), "{}", out.stderr);
+        } else if reject {
+            expected.push("verify");
+            assert_eq!(out.exit, 1);
+            assert_eq!(out.stderr, "projection rejected\n");
+        } else {
+            expected.extend(["verify", "count"]);
+            assert_eq!(out.exit, 1, "{}", out.stderr);
+            let v: serde_json::Value = serde_json::from_slice(&out.stdout).unwrap();
+            assert!(
+                v["diagnostics"]
+                    .as_array()
+                    .unwrap()
+                    .iter()
+                    .any(|r| r["RuleId"]["Value"] == "SL-023"
+                        && r["Path"] == "Blueprint/owned.scribe.cs")
+            );
+        }
+        assert_eq!(scribe.calls.into_inner(), expected);
     }
 }

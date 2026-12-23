@@ -16,6 +16,28 @@ fn row<'a>(node: &'a [u16], kind: &'a [u16]) -> DescribeLatexRecord<'a> {
 }
 
 #[test]
+fn emitted_record_borrows_exact_units_and_keeps_empty_projection_failure() {
+    let mut emission = ScribeEmission {
+        node_id: vec![0xd800, 0, 0xdc00],
+        definition_path: vec![65, 0xdc00],
+        kind: Some(text("lemma")),
+        has_valid_latex: true,
+        formula_provenance: Some(vec![]),
+        projection_failure_reason: Some(vec![]),
+    };
+    let r = emission.record();
+    assert_eq!(r.node_id, [0xd800, 0, 0xdc00]);
+    assert_eq!(r.definition_path, [65, 0xdc00]);
+    assert_eq!(r.kind, Some(text("lemma").as_slice()));
+    assert!(r.has_valid_latex);
+    assert_eq!(r.formula_provenance, Some([].as_slice()));
+    assert_eq!(r.projection_failure_reason, Some([].as_slice()));
+    assert!(describe_latex(Some(&[r])).unwrap().is_empty());
+    emission.projection_failure_reason = None;
+    assert_eq!(describe_latex(Some(&[emission.record()])).unwrap().len(), 1);
+}
+
+#[test]
 fn no_capability_and_a_verified_empty_array_are_both_silent() {
     assert!(describe_latex(None).unwrap().is_empty());
     assert!(describe_latex(Some(&[])).unwrap().is_empty());
