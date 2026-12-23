@@ -30,17 +30,8 @@ jobs:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
         with:
           persist-credentials: false
-      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
-        with:
-          repository: the-omega-institute/trureturing-tools
-          ref: 84c7ab2438eb23174606cc5ccbf57bde99056c3d
-          path: original-tools
-          sparse-checkout: tools/scripts/agent/openproblem
-          persist-credentials: false
-      - name: Compare the original amendment command and the Rust entry in disposable Git worktrees
+      - name: Check amendment refusals, emission and staged prose with Rust command mocks
         working-directory: research-amend
-        env:
-          RESEARCH_AMEND_ORIGINAL: ${{ github.workspace }}/original-tools/tools/scripts/agent/openproblem/op-land-amend.sh
         run: |
           cargo fmt --check
           cargo test --locked
