@@ -730,4 +730,307 @@ evidence.artifact_kinds.txt={profile="opaque-text",selectors=["x"],path_selector
                 .contains("canonical plain scalar")
         );
     }
+
+    // TestFileMap.Canonical and TestFileMap.Domains from StrataLint.ConfigurationTestSupport.
+    const CONFIG_DOMAINS: &str = "domains:
+  Carrier:
+    stratum: S0
+    definition: The golden integer carrier.
+  Conventions:
+    stratum: S0
+    definition: Canonical W-digit conventions.
+  Phase:
+    stratum: S1
+    definition: Additive golden-ratio phases modulo one.
+  Weil:
+    stratum: S3
+    definition: Classical zeta conventions and Weil test functions.
+";
+
+    fn config_entry(pattern: &str, kind: &str, plane: &str, users: &str, checks: &str) -> String {
+        format!(
+            "[[files]]\npattern = \"{pattern}\"\nkind = \"{kind}\"\nadmission_plane = \"{plane}\"\n\
+             produced_by = \"none\"\nconsumed_by = {users}\nverified_by = {checks}\n\
+             artifact_id = \"none\"\nruntime_disposition = \"committed-source\"\n"
+        )
+    }
+
+    fn config_filemap() -> String {
+        let mut map = String::from(
+            r#"schema_version = 6
+
+[residence_policy]
+case_id = "TEST"
+desired = "data-must-live-outside-tools"
+known_violation_count = 0
+status = "closed"
+
+[evidence.artifact_kinds."csv"]
+profile = "opaque-text"
+selectors = ["result"]
+path_selectors = ["formal"]
+
+[evidence.artifact_kinds."json"]
+profile = "structured-json"
+selectors = ["check", "legacy", "quote", "result", "run"]
+path_selectors = ["experiments", "formal", "kernels", "special"]
+
+[evidence.artifact_kinds."md"]
+profile = "opaque-text"
+selectors = ["result"]
+path_selectors = ["formal", "special"]
+
+[evidence.artifact_kinds."py"]
+profile = "opaque-text"
+selectors = ["source"]
+path_selectors = ["formal", "kernels"]
+
+[evidence.artifact_kinds."txt"]
+profile = "opaque-text"
+selectors = ["result"]
+path_selectors = ["formal"]
+
+[evidence.artifact_kinds."yaml"]
+profile = "structured-yaml"
+selectors = ["result", "run", "spec"]
+path_selectors = ["experiments", "formal"]
+
+[evidence.artifact_kinds."yml"]
+profile = "structured-yaml"
+selectors = ["result", "run", "spec"]
+path_selectors = ["experiments", "formal"]
+"#,
+        );
+        let patterns = "
+            .github/** .gitignore AGENTS.md Blueprint/** CLAUDE.md Chronicle/** D5/**
+            Directory.Build.props Directory.Packages.props Evidence/** Generated/** Golden/**
+            Library/** Makefile Meta/BACKFILL.yaml Meta/Digestion/** Meta/FILEMAP.*.toml
+            Meta/FILEMAP.toml Meta/ReportConsumers/lean-report.json
+            Meta/ReportConsumers/scribe-content.json Meta/ReportProducers/lean-report.json
+            Meta/ReportProducers/scribe-content.json Meta/ci-checks.json Meta/ci-resources.json
+            Meta/domains.yaml Meta/engineering-projects.json Meta/judge-seed.json
+            Meta/package-materials.json Papers/** Problems/** README.md Reg/Catalogs/**/*.lean
+            Reg/D5/**/*.lean Reg/Support/**/*.lean Reg/lake-manifest.json Reg/lakefile.toml
+            Trureturing.lean agents/CONTEXT.md agents/adversary.md docs/CONTRIBUTING.md
+            docs/GOVERNANCE.md docs/develop/spec/** docs/develop/theory/** docs/reports/**/*.json
+            global.json lake-manifest.json lakefile.toml lean-report-inputs.json
+            lean-toolchain tools/**";
+        let reader = r#"["reader"]"#;
+        let lean = r#"["Lean", "StrataLint"]"#;
+        let policy = r#"["repository-policy"]"#;
+        for pattern in patterns.split_ascii_whitespace() {
+            let (kind, plane, users, checks) = match pattern {
+                "Reg/lake-manifest.json" | "Reg/lakefile.toml" => {
+                    ("program", "judge", lean, policy)
+                }
+                "Reg/Catalogs/**/*.lean" | "Reg/D5/**/*.lean" | "Reg/Support/**/*.lean" => (
+                    "data",
+                    "content",
+                    lean,
+                    r#"["lean-build", "lean-inspector"]"#,
+                ),
+                "docs/reports/**/*.json" => {
+                    ("data", "content", r#"["agent"]"#, r#"["SnapshotDecoder"]"#)
+                }
+                "lean-report-inputs.json" => (
+                    "data",
+                    "judge",
+                    r#"["lean-inspector"]"#,
+                    r#"["LeanReportSelection"]"#,
+                ),
+                p if p.starts_with("Meta/") && p != "Meta/ci-resources.json" => {
+                    ("data", "judge", reader, policy)
+                }
+                _ => ("program", "judge", reader, policy),
+            };
+            map.push_str(&config_entry(pattern, kind, plane, users, checks));
+            if matches!(
+                pattern,
+                "docs/CONTRIBUTING.md" | "docs/GOVERNANCE.md" | "docs/develop/theory/**"
+            ) {
+                map.push_str("digestion_source = true\n");
+            }
+        }
+        map
+    }
+
+    fn config_snapshot(map: &str) -> Snapshot {
+        let mut data = snapshot(map);
+        put(&mut data, DOMAINS, CONFIG_DOMAINS);
+        data
+    }
+
+    #[test]
+    fn policy_loader_normalizes_both_spellings_to_stable_canonical_bytes() {
+        use crate::report_sources::sha256_hex;
+
+        let map = config_filemap();
+        let canonical = config_snapshot(&map);
+        let hex = map.replace("schema_version = 6", "schema_version = 0x6");
+        let quoted = CONFIG_DOMAINS.replace("stratum: S0", "stratum: \"S0\"");
+        assert!(map.ends_with('\n'));
+        assert_ne!(hex, map);
+        assert_ne!(quoted, CONFIG_DOMAINS);
+        let mut yaml = config_snapshot(&map);
+        put(&mut yaml, DOMAINS, &quoted);
+        for input in [&canonical, &canonical, &config_snapshot(&hex), &yaml] {
+            let policy = load(input).unwrap();
+            assert_eq!(policy.map.canonical.as_ref(), map.as_bytes());
+            assert_eq!(policy.canonical_domains, CONFIG_DOMAINS.as_bytes());
+            assert_eq!(
+                sha256_hex(&policy.map.canonical),
+                "35821b7f3c73f4546edb4d5a326d06de9c1028e856c943e25a68fb431045d2da"
+            );
+            assert_eq!(
+                sha256_hex(&policy.canonical_domains),
+                "ec31bb885b0178ef527ba95a5984ede06e77b6178e6b2bfd57f3b2176e6419e4"
+            );
+            assert_eq!(policy.domains.len(), 4);
+            assert_eq!(policy.evidence.len(), 7);
+            assert_eq!(policy.evidence_profiles.len(), 7);
+            policy.check_policy_bytes(&canonical).unwrap();
+        }
+    }
+
+    #[test]
+    fn policy_loader_rejects_invalid_documents_with_the_original_reason() {
+        let map = config_filemap();
+        let mut data = config_snapshot(&map);
+        let old = map.replace("schema_version = 6", "schema_version = 4");
+        let unknown = format!("unknown_key = true\n{map}");
+        let profile = map.replace("structured-json", "structured-toml");
+        for (input, reason) in [
+            (old, "schema_version must be 6"),
+            (unknown, "unknown keys [unknown_key] or missing keys []"),
+            (profile, "unknown Evidence profile for json"),
+        ] {
+            put(&mut data, MAP, &input);
+            let expected = format!("Invalid FILEMAP at {MAP}: {reason}.");
+            assert_eq!(load(&data).err().unwrap(), expected);
+        }
+        put(&mut data, MAP, &map);
+        let anchor = CONFIG_DOMAINS.replace("domains:", "domains: &root");
+        let tag = CONFIG_DOMAINS.replace("stratum: S0", "stratum: !custom S0");
+        let merge = CONFIG_DOMAINS.replace("domains:\n", "domains:\n  <<: {}\n");
+        for (input, reason) in [
+            (
+                format!("{CONFIG_DOMAINS}domains: {{}}\n"),
+                "Duplicate key domains",
+            ),
+            (anchor, "YAML anchor is forbidden in domains.yaml."),
+            (
+                "domains: *root\n".to_owned(),
+                "YAML alias is forbidden in domains.yaml.",
+            ),
+            (tag, "YAML custom tag is forbidden in domains.yaml."),
+            (merge, "YAML merge key is forbidden at domains."),
+        ] {
+            put(&mut data, DOMAINS, &input);
+            assert_eq!(load(&data).err().unwrap(), reason);
+        }
+        put(&mut data, DOMAINS, CONFIG_DOMAINS);
+        load(&data).unwrap().check_policy_bytes(&data).unwrap();
+    }
+
+    fn check_path(map: &str, path: &str, matches: i32, error: Option<&str>) {
+        use crate::source_entry::rules;
+
+        let policy = load(&config_snapshot(map)).unwrap();
+        assert_eq!(policy.lookup(path).1, matches, "{path}");
+        let admitted = rules::valid_path(path, &policy).unwrap();
+        assert_eq!(admitted, error.is_none(), "{path}");
+        let mut current = Snapshot::default();
+        put(&mut current, path, "");
+        let findings = rules::path_findings(&current, &policy).unwrap();
+        assert_eq!(
+            findings.len(),
+            usize::from(!admitted),
+            "{path}: {findings:?}"
+        );
+        if let Some(message) = error {
+            let row = &findings[0];
+            assert_eq!((row.rule, row.severity, row.effect), (0, 2, 1));
+            assert_eq!(row.path.0, Some(path.encode_utf16().collect()));
+            assert_eq!(
+                row.message.0,
+                Some(message.encode_utf16().collect()),
+                "{path}"
+            );
+        }
+    }
+
+    fn registered(map: &str, pattern: &str, kind: &str, plane: &str, verifier: &str) -> String {
+        let before = match pattern {
+            "D05/**" => "D5/**",
+            p if p.starts_with("D8/") => "Directory.Build.props",
+            _ => "tools/**",
+        };
+        let next = format!("[[files]]\npattern = \"{before}\"");
+        let mut text = map.to_owned();
+        let entry = config_entry(pattern, kind, plane, r#"["Lean"]"#, verifier);
+        text.insert_str(map.find(&next).unwrap(), &entry);
+        text
+    }
+
+    #[test]
+    fn strict_sources_require_lean_verified_truth_without_a_gid() {
+        let map = config_filemap();
+        let glob = "strict/**/*.lean";
+        let lean = r#"["lean-build"]"#;
+        let strict = "strict sources must be Lean-verified mathematical source files";
+        let absent = "path must match exactly one FILEMAP entry; matches=0";
+        let other = "unknown top-level artifact";
+        for (pattern, path, count, error) in [
+            (glob, "strict/OmegaInit.lean", 1, None),
+            (
+                glob,
+                "strict/OmegaMathlib/Logic/Function/Defs.lean",
+                1,
+                None,
+            ),
+            (glob, "strict/OmegaInit/Prelude.md", 0, Some(absent)),
+            (
+                "strict/**",
+                "strict/OmegaInit/Prelude.olean",
+                1,
+                Some(strict),
+            ),
+            ("strict/tool.py", "strict/tool.py", 1, Some(strict)),
+            ("other/**/*.lean", "other/OmegaInit.lean", 1, Some(other)),
+        ] {
+            let text = registered(&map, pattern, "truth", "content", lean);
+            check_path(&text, path, count, error);
+            assert_eq!(crate::gid::resolved_gid(path), None, "{path}");
+        }
+        for (kind, plane, verifier) in [
+            ("program", "content", lean),
+            ("truth", "judge", lean),
+            ("truth", "content", r#"["developer"]"#),
+        ] {
+            let text = registered(&map, glob, kind, plane, verifier);
+            check_path(&text, "strict/OmegaInit.lean", 1, Some(strict));
+        }
+    }
+
+    #[test]
+    fn future_coordinates_require_unique_coverage_before_the_semantic_exemption() {
+        let map = config_filemap();
+        let ring = "D8/S0/Unregistered/Ring.lean";
+        let raw = "D8/S0/Unregistered/raw.lean";
+        let register = |text: &str, path: &str| {
+            registered(text, path, "truth", "content", r#"["lean-build"]"#)
+        };
+        let zero = "path must match exactly one FILEMAP entry; matches=0";
+        let two = "path must match exactly one FILEMAP entry; matches=2";
+        check_path(&map, ring, 0, Some(zero));
+        let d05 = register(&map, "D05/**");
+        check_path(&d05, "D05/S0/Unregistered/Ring.lean", 1, None);
+        let wildcard = register(&map, "D8/**");
+        check_path(&wildcard, ring, 1, None);
+        check_path(&wildcard, raw, 1, Some("unknown top-level artifact"));
+        let both = register(&wildcard, raw);
+        check_path(&both, raw, 2, Some(two));
+        let literal = register(&map, raw);
+        check_path(&literal, raw, 1, None);
+    }
 }
