@@ -719,4 +719,79 @@ fn first_freeze_command_contract() {
             ]
         );
     });
+
+    // The fixed release consumes the same requests directly in the packaging job.
+    // Feed only recorded decisions to the caller here. Missing and rejected
+    // intermediate reports have the same projection after authentication.
+    let cases: Vec<Value> = serde_json::from_str(include_str!(concat!(
+        std::env!("CARGO_MANIFEST_DIR"),
+        "/tests/fixtures/first_freeze.json"
+    )))
+    .unwrap();
+    assert_eq!(cases.len(), 20);
+    for case in cases {
+        let name = &case["name"];
+        let expected = &case["request"];
+        let inputs = &expected["modules"][0]["inputs"];
+        let body = inputs["current"].as_str().unwrap();
+        let mut sources = vec![(RING, body.as_bytes()), (NEW, b"pin".as_slice())];
+        let mut files = admission::Files::new();
+        let graph = expected["graph"].as_array().unwrap();
+        let reports = inputs["report"].as_array().unwrap();
+        for path in [RING, CONSUMER, MID, ABSENT] {
+            let node = graph.iter().find(|r| r["path"] == path);
+            if path != RING && node.is_some() {
+                sources.push((path, b""));
+            }
+            let report = reports.iter().find(|r| r["path"] == path);
+            if report.is_none() && !node.is_some_and(|n| n["imports"].is_array()) {
+                continue;
+            }
+            let imports = node.map_or_else(Vec::new, |n| {
+                serde_json::from_value(n["imports"].clone()).unwrap()
+            });
+            let refuted = report.is_some_and(|r| !r["refutation"].is_null());
+            files.insert(
+                path.into(),
+                AuthenticatedModule::first_freeze_fixture(path, imports, refuted),
+            );
+        }
+        let response = &case["response"];
+        service(0, &response.to_string(), "");
+        check(
+            &snapshot(&sources),
+            &Snapshot::default(),
+            &[(NEW, 0)],
+            |ctx| {
+                let rows = ctx.utility_findings(&files, &managed).unwrap();
+                assert_eq!(request(), *expected, "{name}");
+                let observed = case["observe"].as_str().unwrap();
+                let mut messages = vec![(
+                    format!(
+                        "UTILITY-OBSERVED module={RING} {observed} semantics=unverified-by-machine"
+                    ),
+                    Some(0),
+                )];
+                if let Some(error) = response[0]["finding"].as_str() {
+                    messages.push((error.into(), None));
+                }
+                let actual: Vec<_> = rows
+                    .into_iter()
+                    .map(|row| {
+                        assert_eq!(row.path.as_deref(), Some(wide(RING).as_slice()), "{name}");
+                        (
+                            String::from_utf16(&row.message.unwrap()).unwrap(),
+                            row.effect,
+                        )
+                    })
+                    .collect();
+                assert_eq!(actual, messages, "{name}");
+            },
+        );
+        assert!(
+            files
+                .values()
+                .all(AuthenticatedModule::duplicate_materials_unread)
+        );
+    }
 }

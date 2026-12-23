@@ -338,8 +338,6 @@ impl AuthenticatedModule {
         imports: &[&str],
         refutation: Option<crate::source_entry::scoped::Refutation>,
     ) -> Self {
-        let dir = tempdir().unwrap();
-        fs::write(dir.path().join("r.materials.zip"), zip(&[])).unwrap();
         let mut included = declaration();
         included.include_in_statement = true;
         included.name = "Carrier.goldenRing".into();
@@ -353,6 +351,57 @@ impl AuthenticatedModule {
             information_registration_errors: Some(vec!["registration-marker".into()]),
             protected: true,
         };
+        Self::with_empty_materials(name, module)
+    }
+
+    pub(in crate::source_entry::scoped) fn first_freeze_fixture(
+        name: &str,
+        imports: Vec<String>,
+        refuted: bool,
+    ) -> Self {
+        use crate::source_entry::scoped::Refutation;
+        let declared = |name: &str, kind: &str| Declaration {
+            name: name.into(),
+            kind: kind.into(),
+            include_in_statement: true,
+            ..declaration()
+        };
+        let mut declarations = match name {
+            "D5/S0/Carrier/Ring.lean" => vec![declared("goldenRing", "def")],
+            "D5/S0/Carrier/ValuesBinding.lean" => vec![Declaration {
+                axioms: vec![
+                    "Classical.choice".into(),
+                    "Quot.sound".into(),
+                    "propext".into(),
+                ],
+                ..declared("fixtureValue", "def")
+            }],
+            "D5/S0/Carrier/Intermediate.lean" => vec![],
+            _ => panic!("unexpected report: {name}"),
+        };
+        let refutation = refuted.then(|| {
+            declarations.push(declared("proposed_law", "def"));
+            declarations.push(declared("refuted_law", "theorem"));
+            Refutation {
+                claim: "D5/S0/Carrier/Ring.proposed_law".into(),
+                result: "D5/S0/Carrier/Ring.refuted_law".into(),
+                is_closed_negation: true,
+            }
+        });
+        let module = Module {
+            imports,
+            declarations,
+            refutation,
+            information_templates: None,
+            information_registration_errors: None,
+            protected: true,
+        };
+        Self::with_empty_materials(name, module)
+    }
+
+    fn with_empty_materials(name: &str, module: Module) -> Self {
+        let dir = tempdir().unwrap();
+        fs::write(dir.path().join("r.materials.zip"), zip(&[])).unwrap();
         authenticate_module(&dir.path().join("r"), name, module).unwrap()
     }
 
