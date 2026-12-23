@@ -174,32 +174,26 @@ fn prerequisite(
         skipped("source", "not-applicable");
         return Ok((policy::SourceStatus::NotApplicable, 0));
     }
-    let installed = env::var_os("TRURETURING_SOURCE_ADMISSION").filter(|value| !value.is_empty());
-    if policy::source_needs_judge(
-        installed.is_some(),
-        env::var("JUDGE_HIT").as_deref() == Ok("true"),
-    ) {
-        let restored = prepare_judge(registry, child_env)?;
-        let judge_code = if restored == 0 {
-            build_judge(registry, child_env)?
-        } else {
-            restored
-        };
-        if judge_code != 0 {
-            skipped("source", "blocked");
-            return Ok((policy::prerequisite_status(true, judge_code), judge_code));
-        }
-    }
-    let mut argv = match installed.as_deref() {
-        Some(executable) => vec![executable],
-        None => vec![
-            OsStr::new("dotnet"),
-            OsStr::new("tools/StrataLint.Cli/bin/Release/net10.0/StrataLint.dll"),
-        ],
+    let protected = if registry.current_work.2 {
+        Some(base.ok_or("selected source delta requires a readable protected base")?)
+    } else {
+        None
     };
-    argv.extend([OsStr::new("check-source"), OsStr::new("--current")]);
-    if registry.current_work.2 {
-        let base = base.ok_or("selected source delta requires a readable protected base")?;
+    let Some(executable) = env::var_os("TRURETURING_SOURCE_ADMISSION")
+        .filter(|path| policy::admission_bound(path.as_encoded_bytes()))
+    else {
+        eprintln!(
+            "CI_CHECK_ERROR missing installed admission binding: TRURETURING_SOURCE_ADMISSION"
+        );
+        stage_result("source", 2);
+        return Ok((policy::prerequisite_status(false, 2), 2));
+    };
+    let mut argv = vec![
+        executable.as_os_str(),
+        OsStr::new("check-source"),
+        OsStr::new("--current"),
+    ];
+    if let Some(base) = protected {
         argv.extend([OsStr::new("--protected-base"), base]);
     }
     let code = execute_with_env("source", &argv, true, false, child_env)?;
