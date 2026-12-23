@@ -326,6 +326,65 @@ fn content_forces_the_whole_text_only_after_path_validation() {
 }
 
 #[test]
+fn current_path_findings_report_evidence_before_blueprint_composition_and_recover() {
+    let mut map = FILEMAP.to_vec();
+    map.extend_from_slice(br#"evidence.artifact_kinds.json={profile="structured-json",selectors=["result"],path_selectors=["formal"]}
+"#);
+    let mut scope = super::scope(&[
+        ("Meta/FILEMAP.toml", Some(&map)),
+        (
+            "Meta/domains.yaml",
+            Some(b"domains:\n  Carrier:\n    stratum: S0\n    definition: The golden integer carrier.\n"),
+        ),
+    ]);
+    let check_paths = |current: &Snapshot, expected: &[(&str, &str)]| {
+        let rows = crate::source_entry::rules::path_findings(current, &scope.policy).unwrap();
+        assert_eq!(rows.len(), expected.len(), "{rows:?}");
+        for (row, &(path, message)) in rows.iter().zip(expected) {
+            assert_eq!(row.rule, 15);
+            assert_eq!(row.title, "Machine field and GID grammar");
+            assert_eq!((row.severity, row.effect), (2, 1));
+            assert_eq!(row.path.0, Some(path.encode_utf16().collect()));
+            assert_eq!(row.message.0, Some(message.encode_utf16().collect()));
+        }
+    };
+    let evidence = (
+        "Evidence/D5/S0/Carrier/Probe.unknown.json",
+        "path is outside the FILEMAP Evidence policy or controlled domain vocabulary",
+    );
+    let first = "Blueprint/One.csproj";
+    let composition = (
+        "Blueprint/Two.csproj",
+        "Blueprint composition root allows at most one direct .csproj",
+    );
+    let now = &mut scope.inputs.current;
+    put(now, composition.0, Some(b"<Project />\n"));
+    check_paths(now, &[]);
+    put(now, evidence.0, Some(b"{}\n"));
+    check_paths(now, &[evidence]);
+    put(now, first, Some(b"<Project />\n"));
+    check_paths(now, &[evidence, composition]);
+
+    now.files.shift_remove(evidence.0).unwrap();
+    put(
+        now,
+        "Evidence/D5/S0/Carrier/Probe.result.json",
+        Some(b"{}\n"),
+    );
+    check_paths(now, &[composition]);
+    put(now, first, Some(b"<Project><PropertyGroup /></Project>\n"));
+    check_paths(now, &[composition]);
+    put(
+        now,
+        composition.0,
+        Some(b"<Project><ItemGroup /></Project>\n"),
+    );
+    check_paths(now, &[composition]);
+    now.files.shift_remove(composition.0).unwrap();
+    check_paths(now, &[]);
+}
+
+#[test]
 fn evidence_keys_require_valid_kinds_and_paths_but_never_decode_text() {
     let mut scope = empty();
     let mut map = FILEMAP.to_vec();
