@@ -30,7 +30,11 @@ Run `trureturing-ci-check local-unit NAME` from the consumer checkout to run one
 
 Verus checks the option mask transition and the required changed-paths option. The command trusts OS argument and process handling, the published managed assemblies and the .NET runtime. The registered repository rules and rendering behavior are exercised by their own tests and by comparing the actual host.
 
-`trureturing-admission check-source --current [--protected-base SHA]` runs the source prerequisite used by the local gate. Verus checks the accepted argument forms. The managed repository reader validates the protected base and runs the registered source rules with the caller's working directory.
+`trureturing-admission check-source --current [--protected-base SHA]` runs the local gate and CI source prerequisite in Rust. Run it from the checkout root with Git on a trusted PATH. The reader takes the current snapshot before validating the optional protected base. It uses the installed materials and native helpers under `managed/` without starting .NET. It writes the rule catalog to stdout and findings to stderr. Exit 0 accepts the source, 1 reports a blocking finding and 2 reports a usage or infrastructure failure.
+
+A closed pipe on either output stream preserves the check result and output on the other stream. Other errors writing the catalog or diagnostics exit 2.
+
+Verus checks argument forms, stage order and the decision to stop at the first failed step. Files, Git and process execution are trusted inputs. The native reader searches PATH for Git. It preserves the launch error for an inaccessible regular file named `git` in the checkout and does not implicitly run a checkout executable.
 
 An aggregate-free host selects released rule build inputs for the protected source prerequisite by declaring `Meta/ReportProducers/source-rule-build-inputs.json` in FILEMAP and supplying `{"schema":"source-rule-build-inputs-v1"}` at that path. The host installs admission through `Meta/current-admission/mise.toml`, whose pinned checksum authenticates the archive. The protected prerequisite requires this profile as a tracked regular file and validates the materials from the running installation.
 
