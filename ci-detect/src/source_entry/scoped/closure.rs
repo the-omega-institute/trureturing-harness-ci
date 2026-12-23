@@ -1,5 +1,5 @@
 //! Shared current and delta prerequisites. The original snapshot owns policy
-//! and closure validation. Inspector supplements belong only to report loading.
+//! and closure validation. Retained Inspector sources affect planning only.
 use super::{
     AuthenticatedModule, Delta, Inputs, LeanPlan, Module, Options, Output, Reports, Result,
     ScribeEmission, bootstrap::Profile, manifest, reports, snapshot::Snapshot, timed,
@@ -99,7 +99,14 @@ impl Options<'_> {
         scribe: &impl ScopedScribe,
     ) -> Output {
         let workspace = workspace.filter(|path| super::installed_report_workspace(path));
-        let scope = match self.check_scope(
+        // The launcher enables Inspector handoff for the installed session.
+        // Keep the caller's environment and low-level options intact.
+        let installed = Options {
+            installed_handoff: true,
+            base: self.base.as_deref().map(Into::into),
+            ..*self
+        };
+        let scope = match installed.check_scope(
             root,
             managed,
             workspace,
