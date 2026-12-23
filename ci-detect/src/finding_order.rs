@@ -10,6 +10,7 @@ pub(crate) use domains::scoped as scoped_domains;
 mod frozen;
 pub(crate) use frozen::evaluate as run_frozen;
 mod hearts_delta;
+pub(crate) use hearts_delta::delta as run_hearts_delta;
 mod judge_inputs;
 mod ledger_scan;
 pub(crate) use ledger_scan::walk as ledger_walk;

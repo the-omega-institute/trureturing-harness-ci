@@ -305,6 +305,7 @@ fn delta_body(
     remaining: impl FnOnce(&DeltaRuleContext<'_>, DeltaRule) -> Result<Vec<Finding>>,
 ) -> Result<Vec<Finding>> {
     match rule {
+        DeltaRule::Hearts => ctx.hearts_delta(),
         DeltaRule::ModuleState => ctx.module_state_findings(files),
         DeltaRule::Capacity => ctx.delta_capacity(),
         DeltaRule::Skeleton => ctx.blueprint_delta(),
