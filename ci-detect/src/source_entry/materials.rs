@@ -1424,7 +1424,7 @@ pub(super) fn build_inputs(snapshot: &Snapshot, managed: &Path) -> Result<HashSe
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::report_sources::sha256_hex;
+    use crate::{report_sources::sha256_hex, source_entry::snapshot::Entry};
     use std::os::unix::fs::symlink;
 
     const OPEN: &str = "Expected depth to be zero at the end of the JSON payload. There is an open JSON object or array that should be closed.";
@@ -1590,14 +1590,23 @@ mod tests {
 
     const CLI_LOCK: &str = "tools/StrataLint.Cli/packages.lock.json";
 
-    #[test]
-    fn globs_do_not_issue_members_and_missing_literals_keep_declaration_order() {
-        use crate::source_entry::snapshot::Entry;
-        let entry = |body: &[u8]| Entry {
+    fn entry(body: &[u8]) -> Entry {
+        Entry {
             body: Some(body.into()),
             mode: "100644",
             identity: None,
-        };
+        }
+    }
+
+    fn capacity_materials(snapshot: &Snapshot, managed: &Path) -> Result<Materials> {
+        read(snapshot, managed).map_err(|e| match e {
+            Failure::Invalid(m) => m,
+            Failure::Infrastructure(m) => panic!("{m}"),
+        })
+    }
+
+    #[test]
+    fn globs_do_not_issue_members_and_missing_literals_keep_declaration_order() {
         let engine = "tools/StrataLint.Engine/packages.lock.json";
         let package = tempfile::tempdir().unwrap();
         let managed = package.path();
@@ -1618,10 +1627,7 @@ mod tests {
             if local {
                 now.files.insert(engine.into(), entry(b"local"));
             }
-            read(&now, managed).map_err(|e| match e {
-                Failure::Invalid(m) => m,
-                Failure::Infrastructure(m) => panic!("{m}"),
-            })
+            capacity_materials(&now, managed)
         };
         let glob = "tools/*/packages.lock.json";
         let analyzers = "tools/Architecture/*.txt";
@@ -1647,26 +1653,75 @@ mod tests {
         );
     }
 
+    #[test]
+    fn local_and_published_locks_are_selected_independently() {
+        use crate::source_entry::git::PIN;
+        let engine = "tools/StrataLint.Engine/packages.lock.json";
+        let package = tempfile::tempdir().unwrap();
+        let managed = package.path();
+        let lock = managed.join("CheckMaterials").join(engine);
+        fs::create_dir_all(lock.parent().unwrap()).unwrap();
+        let raw = b"{}\r\n";
+        fs::write(lock, raw).unwrap();
+        let snapshot = |paths: &[&str]| {
+            let registry = json!({
+                "schema":"ci-check-input-registration-v2",
+                "checks":[{"id":"SL-003","materials":paths,"material_excludes":[]}],
+                "published_materials":{(CLI_LOCK):"0".repeat(64),(engine):sha256_hex(raw)}
+            });
+            let mut now = Snapshot::default();
+            now.files
+                .insert(REGISTRY.into(), entry(registry.to_string().as_bytes()));
+            now
+        };
+        let mut tracked = snapshot(&[CLI_LOCK, engine]);
+        tracked.files.insert(CLI_LOCK.into(), entry(b"tracked\n"));
+        let files = capacity_materials(&tracked, managed).unwrap();
+        assert_eq!(files.len(), 2);
+        assert_eq!(files[0].0, CLI_LOCK);
+        assert!(Arc::ptr_eq(
+            &files[0].1,
+            tracked.files[CLI_LOCK].body.as_ref().unwrap()
+        ));
+        assert_eq!(files[0].1.as_ref(), b"tracked\n");
+        assert_eq!(files[1].0, engine);
+        assert_eq!(std::str::from_utf8(&files[1].1).unwrap(), "{}\r\n");
+        assert!(!tracked.files.contains_key(engine));
+        assert!(tracked.inventory.is_empty());
+
+        let mut now = snapshot(&[engine]);
+        let missing = format!(
+            "invalid check material registration: {REGISTRY}: SL-003: registered input is absent: SL-003: {engine}"
+        );
+        now.inventory.insert(engine.into(), Some("100644".into()));
+        assert_eq!(capacity_materials(&now, managed).unwrap_err(), missing);
+        now.inventory.clear();
+        now.files.insert(PIN.into(), entry(b"{}"));
+        assert_eq!(capacity_materials(&now, managed).unwrap_err(), missing);
+        now.files.insert(engine.into(), entry(b"historical\n"));
+        let files = capacity_materials(&now, managed).unwrap();
+        assert_eq!(files.len(), 1);
+        assert_eq!(files[0].0, engine);
+        assert!(Arc::ptr_eq(
+            &files[0].1,
+            now.files[engine].body.as_ref().unwrap()
+        ));
+        assert_eq!(files[0].1.as_ref(), b"historical\n");
+    }
+
     // The two registrations are unmodified inputs from trureturing 5d8e06d4.
     // Compare the bytes with the independent release, not the staging directory.
     #[test]
     #[ignore = "requires the installed admission package"]
     fn installed_registered_materials_contract() {
-        use crate::source_entry::{git::PIN, snapshot::Entry};
+        use crate::source_entry::{git::PIN, rules};
         use std::path::PathBuf;
         let root = PathBuf::from(std::env::var_os("RUNNER_TEMP").unwrap());
         let managed = root.join("installed/managed");
         let reference = root.join("reference/managed");
         let mut now = Snapshot::default();
         let mut put = |path: &str, body: &[u8]| {
-            now.files.insert(
-                path.into(),
-                Entry {
-                    body: Some(body.into()),
-                    mode: "100644",
-                    identity: None,
-                },
-            );
+            now.files.insert(path.into(), entry(body));
         };
         put(
             REGISTRY,
@@ -1735,6 +1790,19 @@ mod tests {
             }
         };
         verify(&now);
+        let expected = capacity_materials(&now, &managed).unwrap();
+        assert!(rules::current_capacity(&now, &managed).unwrap().is_empty());
+        let mut registration: Value = serde_json::from_str(now.text(REGISTRY).unwrap()).unwrap();
+        let hashes = registration["published_materials"].as_object_mut().unwrap();
+        assert!(hashes.remove("tools/TOWER.yaml").is_some());
+        assert_eq!(hashes.len(), 5);
+        let original = now
+            .files
+            .insert(REGISTRY.into(), entry(registration.to_string().as_bytes()))
+            .unwrap();
+        assert_eq!(capacity_materials(&now, &managed).unwrap(), expected);
+        assert!(rules::current_capacity(&now, &managed).unwrap().is_empty());
+        now.files.insert(REGISTRY.into(), original);
         now.inventory.insert(PIN.into(), None);
         now.inventory.insert(CLI_LOCK.into(), None);
         verify(&now);

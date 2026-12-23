@@ -180,6 +180,7 @@ evidence.artifact_kinds.txt={profile="opaque-text",selectors=["x"],path_selector
 fn installed_formula_materials_contract() {
     use super::super::tests::scope;
     use crate::report_sources::sha256_hex;
+    use crate::source_entry::git::PIN;
     use serde_json::{Value, json};
     use std::{fs, path::PathBuf};
 
@@ -269,5 +270,31 @@ evidence.artifact_kinds.txt={profile="opaque-text",selectors=["x"],path_selector
         hashes[path] = publish(path, &original(path));
     }
     check(&mut host, &hashes, &[]);
+    check(&mut all, &hashes, &[]);
+
+    let prefix = format!("invalid check material registration: {REGISTRY}: SL-015: ");
+    let absent = |path: &str| format!("{prefix}registered input is absent: SL-015: {path}");
+    let mut five = hashes.clone();
+    five.as_object_mut().unwrap().remove(TOWER).unwrap();
+    check(&mut host, &five, &[(REGISTRY, &absent(TOWER))]);
+    check(&mut host, &hashes, &[]);
+
+    fs::remove_file(managed.join("CheckMaterials").join(TOWER)).unwrap();
+    let missing = format!(
+        "{prefix}invalid published material: {TOWER}: missing, empty or non-regular published member"
+    );
+    check(&mut host, &hashes, &[(REGISTRY, &missing)]);
+    assert_eq!(publish(TOWER, &original(TOWER)), hashes[TOWER]);
+    check(&mut host, &hashes, &[]);
+
+    // An unknown pin blocks the first lock before TOWER unless the snapshot supplies all five.
+    let pin = json!({"sha256": "f".repeat(64)});
+    put(&mut all.inputs.current, PIN, pin.to_string().as_bytes());
+    check(&mut all, &hashes, &[(REGISTRY, &absent(CLI))]);
+    for path in paths.into_iter().filter(|&path| path != TOWER) {
+        put(&mut all.inputs.current, path, &original(path));
+    }
+    check(&mut all, &hashes, &[(REGISTRY, &absent(TOWER))]);
+    all.inputs.current.files.shift_remove(PIN).unwrap();
     check(&mut all, &hashes, &[]);
 }
