@@ -20,17 +20,37 @@ pub struct Verification<'a> {
     pub projection_affected: bool,
 }
 
+impl Inputs {
+    /// Original worktree files for Scribe selection and verification. Do not
+    /// substitute report files or Inspector supplements for snapshot bytes.
+    pub fn snapshot(&self) -> impl Iterator<Item = (&str, Option<&[u8]>)> {
+        self.current
+            .files
+            .iter()
+            .map(|(path, file)| (path.as_str(), file.body.as_deref()))
+    }
+
+    /// An indexed pin or analyzer can be absent from the worktree. Conversely,
+    /// an untracked file has an inventory row but no Git index mode.
+    pub fn index_modes(&self) -> impl Iterator<Item = (&str, Option<&str>)> {
+        self.current
+            .inventory
+            .iter()
+            .map(|(path, mode)| (path.as_str(), mode.as_deref()))
+    }
+}
+
 impl Verification<'_> {
     pub fn changes(&self) -> &[String] {
         &self.inputs.paths
     }
 
     pub fn snapshot(&self) -> impl Iterator<Item = (&str, Option<&[u8]>)> {
-        self.inputs
-            .current
-            .files
-            .iter()
-            .map(|(path, file)| (path.as_str(), file.body.as_deref()))
+        self.inputs.snapshot()
+    }
+
+    pub fn index_modes(&self) -> impl Iterator<Item = (&str, Option<&str>)> {
+        self.inputs.index_modes()
     }
 }
 
