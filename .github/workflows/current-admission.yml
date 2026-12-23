@@ -488,6 +488,15 @@ jobs:
           python3 -I -B ci-detect/tests/protected_delta_archive.py "$RUNNER_TEMP/installed/trureturing-admission" \
             "$RUNNER_TEMP/tools-dev-cae760ef/trureturing-tools.tar.gz" 1497b32181b44a7ac9adbee9cd7c48a0a6f8161c8ab09e449d594fe5b95a82db \
             --members 1135 --projects 52 --published-tower --inspector-root "$registrations"
+      - name: Check installed protected delta inputs against the recorded archive contents
+        working-directory: ci-detect
+        env:
+          CARGO_TARGET_DIR: ${{ runner.temp }}/admission-target
+        run: |
+          log="$RUNNER_TEMP/protected-delta.log"
+          cargo test --locked --test protected_delta installed_protected_delta -- --ignored --exact > "$log" || { cat "$log"; exit 1; }
+          grep -F 'test installed_protected_delta ... ok' "$log"
+          grep -F 'test result: ok. 1 passed;' "$log"
       - name: Replay the published Admission against the paired material-selector archive
         env:
           GH_TOKEN: ${{ github.token }}
