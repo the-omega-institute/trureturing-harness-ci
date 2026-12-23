@@ -322,7 +322,7 @@ fn delta_body(
 
 impl super::CheckedScope {
     /// Called after Scribe verification. Create the rule context inside the
-    /// rule-passes timer. The caller must supply every current body.
+    /// rule-passes timer. The caller supplies the remaining current bodies.
     pub fn current_rules<B>(
         &self,
         prepare: impl FnOnce() -> Result<B>,
@@ -339,7 +339,7 @@ impl super::CheckedScope {
                 if self.delta().is_some() {
                     return Err("expected a current check".into());
                 }
-                let body = prepare()?;
+                let mut body = prepare()?;
                 Ok((
                     || {
                         crate::source_entry::rules::path_findings(
@@ -347,7 +347,14 @@ impl super::CheckedScope {
                             &self.policy,
                         )
                     },
-                    body,
+                    move |rule| match rule {
+                        2 | 20 => {
+                            crate::lean_closure::scoped_findings(rule, self.files(), |path| {
+                                self.inputs.current.files.contains_key(path)
+                            })
+                        }
+                        _ => body(rule),
+                    },
                 ))
             },
             canonicalize,

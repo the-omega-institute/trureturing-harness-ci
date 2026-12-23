@@ -1,6 +1,8 @@
 use crate::policy::lean_closure;
 
 mod findings;
+pub(crate) use findings::scoped_findings;
+pub(crate) const AXIOM_DEBT: &str = "D5/X_Assumptions/AxiomDebt.lean";
 mod generality;
 mod registration;
 

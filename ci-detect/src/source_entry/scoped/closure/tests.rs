@@ -1,4 +1,5 @@
 mod affected;
+mod proof_findings;
 
 use super::*;
 use crate::source_entry::{render::Diagnostic, scoped::Declaration, snapshot::Entry};
@@ -259,10 +260,7 @@ fn empty_scope_reads_no_reports_and_preserves_planning_failure_order() {
         },
         || Ok(Canonical::Accepted),
     );
-    assert_eq!(
-        visited,
-        [23, 2, 12, 26, 6, 25, 4, 10, 11, 21, 15, 19, 8, 20, 1, 3]
-    );
+    assert_eq!(visited, [23, 12, 26, 6, 25, 4, 10, 11, 21, 15, 19, 8, 1, 3]);
     let json: serde_json::Value = serde_json::from_slice(&output.stdout).unwrap();
     assert_eq!(json["deferred"].as_array().unwrap().len(), 4);
     assert_eq!(json["executed"].as_array().unwrap().len(), 16);

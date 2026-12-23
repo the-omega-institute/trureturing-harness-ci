@@ -98,7 +98,7 @@ impl Inputs {
                 }
 
                 // Add this file only after all roots are known. It is not a seed.
-                const DEBT: &str = "D5/X_Assumptions/AxiomDebt.lean";
+                use crate::lean_closure::AXIOM_DEBT as DEBT;
                 if lean_plan::include_debt(targets.len(), self.current.files.contains_key(DEBT)) {
                     targets.insert(seeds::module(DEBT).unwrap().1);
                 }

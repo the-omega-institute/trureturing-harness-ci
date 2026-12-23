@@ -24,7 +24,25 @@ enum Field {
 type Read = extern "C" fn(Field, i32, i32, i32, *mut *const u16) -> i32;
 type Emit = extern "C" fn(i32, *const u16, i32) -> i32;
 
-struct File {
+mod scoped;
+pub(crate) use scoped::evaluate as scoped_findings;
+
+trait Report {
+    fn file(&mut self, index: i32) -> Result<impl File + '_>;
+}
+
+struct Callbacks(Read, Emit);
+impl Report for Callbacks {
+    fn file(&mut self, index: i32) -> Result<impl File + '_> {
+        Ok(CallbackFile {
+            index,
+            read: self.0,
+            emit: self.1,
+        })
+    }
+}
+
+struct CallbackFile {
     index: i32,
     read: Read,
     emit: Emit,
@@ -34,7 +52,7 @@ fn equals(units: &[u16], name: &str) -> bool {
     units.iter().copied().eq(name.encode_utf16())
 }
 
-impl File {
+impl File for CallbackFile {
     fn count(&self, field: Field, row: i32) -> Result<i32> {
         let n = (self.read)(field, self.index, row, 0, &mut std::ptr::null());
         (n >= 0).then_some(n).ok_or(())
@@ -56,7 +74,20 @@ impl File {
         }
     }
 
-    fn finding(&self, prefix: &str, names: impl IntoIterator<Item = Name>) -> Result<()> {
+    fn emit(&mut self, message: Text, size: i32) -> Result<()> {
+        ((self.emit)(self.index, message.as_ptr(), size) == 0)
+            .then_some(())
+            .ok_or(())
+    }
+}
+
+// Keep the installed reader's field order, including the first failing read.
+trait File {
+    fn count(&self, field: Field, row: i32) -> Result<i32>;
+    fn text(&self, field: Field, row: i32, col: i32) -> Result<Name>;
+    fn emit(&mut self, message: Text, size: i32) -> Result<()>;
+
+    fn finding(&mut self, prefix: &str, names: impl IntoIterator<Item = Name>) -> Result<()> {
         let mut message = Text::from_iter(prefix.encode_utf16());
         for (i, name) in names.into_iter().enumerate() {
             if i > 0 {
@@ -67,12 +98,10 @@ impl File {
             }
         }
         let size = i32::try_from(message.len()).map_err(|_| ())?;
-        ((self.emit)(self.index, message.as_ptr(), size) == 0)
-            .then_some(())
-            .ok_or(())
+        self.emit(message, size)
     }
 
-    fn sorry(&self) -> Result<()> {
+    fn sorry(&mut self) -> Result<()> {
         let mut names = Vec::new();
         for row in 0..self.count(Field::Declarations, 0)? {
             for col in 0..self.count(Field::Count, row)? {
@@ -112,7 +141,7 @@ impl File {
         Ok(names)
     }
 
-    fn axioms(&self, owner: bool, registered: &BTreeSet<Name>) -> Result<()> {
+    fn axioms(&mut self, owner: bool, registered: &BTreeSet<Name>) -> Result<()> {
         let error = self.text(Field::Error, 0, 0)?.unwrap_or_default();
         let mut direct = BTreeSet::new();
         let mut extra = BTreeSet::new();
@@ -163,17 +192,20 @@ impl File {
 }
 
 fn evaluate(rule: i32, count: i32, owner: i32, read: Read, emit: Emit) -> Result<()> {
-    let file = |index| File { index, read, emit };
+    visit(rule, count, owner, &mut Callbacks(read, emit))
+}
+
+fn visit(rule: i32, count: i32, owner: i32, report: &mut impl Report) -> Result<()> {
     let registered = if rule == 20 && owner >= 0 {
-        file(owner).direct()?
+        report.file(owner)?.direct()?
     } else {
         BTreeSet::new()
     };
     for index in 0..count {
         if rule == 2 {
-            file(index).sorry()?;
+            report.file(index)?.sorry()?;
         } else {
-            file(index).axioms(index == owner, &registered)?;
+            report.file(index)?.axioms(index == owner, &registered)?;
         }
     }
     Ok(())
