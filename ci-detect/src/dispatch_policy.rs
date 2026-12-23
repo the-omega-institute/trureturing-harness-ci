@@ -41,6 +41,23 @@ pub fn lean_producer(report: bool, tools: bool, tests: bool, registered: bool,
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum DeltaStep { Skip, Execute, Ask }
 
+// A current --scope-base may supply both a comparison and a frozen
+// projection. Only delta has a Bootstrap profile. A partial protected
+// comparison must never fall through to current verification.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum ScopedPass { VerifyCurrent, Delta, Incomplete }
+
+pub fn scoped_pass(profile: bool, comparison: bool, baseline: bool) -> (pass: ScopedPass)
+    ensures
+        (pass is VerifyCurrent) == !profile,
+        (pass is Delta) == (profile && comparison && baseline),
+        (pass is Incomplete) == (profile && !(comparison && baseline)),
+{
+    if !profile { ScopedPass::VerifyCurrent }
+    else if comparison && baseline { ScopedPass::Delta }
+    else { ScopedPass::Incomplete }
+}
+
 // The installed check-delta has no current phase and no selection filter.
 // SL-034 must consult its own applicability even after an implementation change.
 pub fn delta_step(id: u8, has_delta: bool, changed: bool) -> (step: DeltaStep)

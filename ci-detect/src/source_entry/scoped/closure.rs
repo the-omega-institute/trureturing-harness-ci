@@ -9,7 +9,7 @@ use indexmap::{IndexMap, IndexSet};
 use std::path::Path;
 
 mod catalog;
-pub use catalog::{Canonical, Finding};
+pub use catalog::{Canonical, Finding, ScribeFailure, Verification};
 mod context;
 mod formula;
 mod ledger;

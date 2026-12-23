@@ -10,6 +10,27 @@ mod structured;
 use super::*;
 use crate::source_entry::{render::Diagnostic, scoped::Declaration, snapshot::Entry};
 
+pub(super) fn scope(files: &[(&str, Option<&[u8]>)]) -> CheckedScope {
+    let mut inputs = Inputs::default();
+    put(&mut inputs.current, "Meta/FILEMAP.toml", Some(FILEMAP));
+    put(&mut inputs.current, "Meta/domains.yaml", Some(DOMAINS));
+    for &(path, bytes) in files {
+        put(&mut inputs.current, path, bytes);
+    }
+    CheckedScope {
+        policy: manifest::load(&inputs.current).unwrap(),
+        inputs,
+        plan: LeanPlan {
+            targets: vec![],
+            programs: vec![],
+            definitions: IndexMap::new(),
+            projection_affected: false,
+        },
+        files: IndexMap::new(),
+        profile: None,
+    }
+}
+
 fn no_scribe_source(_: &str) -> Result<[i32; 8]> {
     panic!("fixture has no Scribe source to count")
 }
@@ -258,7 +279,29 @@ fn empty_scope_reads_no_reports_and_preserves_planning_failure_order() {
     assert_eq!(scope.policy().lookup("x").1, 1);
 
     // Exercise the real path pre-pass against the validated snapshot.
-    let output = scope.current_rules(&root.join("managed"), Some(&[]), no_scribe_source);
+    // The verifier sees the read snapshot even after the checkout changes.
+    fs::write(root.join("Meta/domains.yaml"), b"bad").unwrap();
+    let mut verified = false;
+    let output = scope.run(
+        &root.join("managed"),
+        |request| {
+            verified = true;
+            assert!(request.selected.is_empty() && !request.projection_affected);
+            assert!(request.report.is_empty() && request.changes().is_empty());
+            assert_eq!(
+                request
+                    .snapshot()
+                    .find(|(p, _)| *p == "Meta/domains.yaml")
+                    .unwrap()
+                    .1,
+                Some(DOMAINS)
+            );
+            Ok(&[])
+        },
+        no_scribe_source,
+        |_| panic!("delta syntax"),
+    );
+    assert!(verified);
     let json: serde_json::Value = serde_json::from_slice(&output.stdout).unwrap();
     assert_eq!(json["deferred"].as_array().unwrap().len(), 4);
     assert_eq!(json["executed"].as_array().unwrap().len(), 16);
@@ -344,6 +387,17 @@ fn only_delta_checks_project_registration_after_a_successful_closure() {
     git(&["add", "--", "Notes.txt"]);
     fs::write(&changes, b"Notes.txt\0Meta/engineering-projects.json\0").unwrap();
     let scope = check(true);
+    let out = scope.run(
+        root,
+        |_| panic!("delta called VerifyScoped"),
+        no_scribe_source,
+        |_| panic!("no narrative"),
+    );
+    assert!(
+        String::from_utf8_lossy(&out.stdout).contains("SL-022"),
+        "{}",
+        out.stderr
+    );
     let context = scope
         .delta_context(root)
         .unwrap_or_else(|o| panic!("{}", o.stderr))
@@ -664,4 +718,38 @@ fn registration_import_direction_reads_base_first_and_propagates_the_reg_failure
         String::from_utf16(rows[1].message.as_ref().unwrap()).unwrap(),
         "REG-IMPLEMENTATION: forbidden dependency import:LeanInformationAudit.X"
     );
+}
+
+#[test]
+fn verify_even_when_only_the_projection_changed_and_stop_before_rules() {
+    let mut scope = scope(&[("Blueprint/A.scribe.cs", Some(b"bad")), ("missing", None)]);
+    scope.plan.projection_affected = true;
+    scope.plan.targets.push("D5.M".into());
+    scope.inputs.paths.push("Blueprint/gone.md".into());
+    scope.files.insert(
+        "D5/M.lean".into(),
+        AuthenticatedModule::duplicate_fixture("D5/M.lean", vec![]),
+    );
+    for expected in [
+        vec![],
+        vec!["Blueprint/A.scribe.cs", "Blueprint/B.scribe.cs"],
+    ] {
+        scope.plan.definitions = expected.iter().map(|s| (s.to_string(), vec![])).collect();
+        let out = scope.run(
+            Path::new("install/managed"),
+            |request| {
+                assert!(request.projection_affected);
+                assert_eq!(request.selected, expected);
+                assert_eq!(request.changes(), ["Blueprint/gone.md"]);
+                assert!(std::ptr::eq(request.report, scope.files()));
+                assert_eq!(request.snapshot().last(), Some(("missing", None)));
+                Err(ScribeFailure::Rejected("projection".into()))
+            },
+            |_| panic!("current rules after rejection"),
+            |_| panic!("delta syntax"),
+        );
+        assert_eq!(out.exit, 1);
+        assert!(out.stdout.is_empty());
+        assert_eq!(out.stderr, "projection\n");
+    }
 }

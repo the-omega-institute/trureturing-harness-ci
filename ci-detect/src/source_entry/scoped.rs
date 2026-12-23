@@ -3,7 +3,9 @@
 mod bootstrap;
 pub use bootstrap::Delta;
 mod closure;
-pub use closure::{Canonical, CheckedScope, DeltaRule, DeltaRuleContext, Finding};
+pub use closure::{
+    Canonical, CheckedScope, DeltaRule, DeltaRuleContext, Finding, ScribeFailure, Verification,
+};
 mod consumers;
 mod describe;
 pub use describe::{DescribeLatexRecord, describe_latex};
