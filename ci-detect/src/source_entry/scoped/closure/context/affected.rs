@@ -48,7 +48,7 @@ fn wide(path: &str) -> Vec<u16> {
     path.encode_utf16().collect()
 }
 
-fn managed(path: &str) -> bool {
+pub(super) fn managed(path: &str) -> bool {
     lean_closure::report_member(
         path == "Trureturing.lean",
         path.starts_with("D5/"),

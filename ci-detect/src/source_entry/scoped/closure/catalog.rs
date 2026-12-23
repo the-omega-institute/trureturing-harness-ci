@@ -305,6 +305,7 @@ fn delta_body(
     remaining: impl FnOnce(&DeltaRuleContext<'_>, DeltaRule) -> Result<Vec<Finding>>,
 ) -> Result<Vec<Finding>> {
     match rule {
+        DeltaRule::ModuleState => ctx.module_state_findings(files),
         DeltaRule::Capacity => ctx.delta_capacity(),
         DeltaRule::Skeleton => ctx.blueprint_delta(),
         DeltaRule::Bootstrap => Ok(ctx
@@ -351,6 +352,7 @@ impl super::CheckedScope {
                         )
                     },
                     move |rule| match rule {
+                        1 => self.current_stratum_imports(),
                         2 | 20 => {
                             crate::lean_closure::scoped_findings(rule, self.files(), |path| {
                                 self.inputs.current.files.contains_key(path)

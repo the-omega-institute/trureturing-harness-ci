@@ -23,6 +23,15 @@ pub struct CheckedScope {
 }
 
 impl CheckedScope {
+    /// SL-001 reads imports from the report and resolves targets in the current snapshot.
+    pub fn current_stratum_imports(&self) -> Result<Vec<Finding>> {
+        crate::finding_order::scoped_stratum_imports(
+            &self.files,
+            |file| &file.row().imports,
+            |path| self.inputs.current.files.contains_key(path),
+        )
+    }
+
     /// SL-010 reads current headers in authenticated report order.
     pub fn current_generality(&self) -> Result<Vec<Finding>> {
         crate::lean_closure::scoped_generality(
