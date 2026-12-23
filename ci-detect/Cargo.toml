@@ -10,6 +10,7 @@ base64 = "0.22.1"
 flate2 = "1.1.11"
 getrandom = "=0.4.3"
 indexmap = { version = "2", features = ["serde"] }
+libc = "0.2"
 regex = "1"
 rustix = { version = "1", features = ["process", "event", "fs"] }
 serde = { version = "1", features = ["derive"] }

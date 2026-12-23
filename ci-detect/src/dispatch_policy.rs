@@ -5,6 +5,14 @@ use vstd::prelude::*;
 
 verus! {
 
+// Partial results cannot be used when a callback failed, even if the
+// managed entry returned success. Neither is a content rejection.
+pub fn syntax_complete(status: i32, error: bool, invalid: bool) -> (complete: bool)
+    ensures complete == (status == 0 && !error && !invalid),
+{
+    status == 0 && !error && !invalid
+}
+
 // The caller supplies sorted copies. Execution itself follows the original priority.
 pub fn exact(expected: &[u8], supplied: &[u8]) -> (ok: bool)
     ensures ok == (expected@ == supplied@ &&
