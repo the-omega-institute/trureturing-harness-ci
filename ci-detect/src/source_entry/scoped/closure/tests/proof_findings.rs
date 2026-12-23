@@ -173,6 +173,7 @@ fn missing_registered_owner_stops_current_at_sl020_and_recovers() {
         let mut visited = vec![];
         let mut canonicalized = false;
         let out = scope.current_rules(
+            Path::new("install/managed"),
             || {
                 Ok(|id| {
                     visited.push(id);
@@ -199,7 +200,12 @@ fn missing_registered_owner_stops_current_at_sl020_and_recovers() {
         } else {
             assert_eq!(out.exit, 1);
             let v: serde_json::Value = serde_json::from_slice(&out.stdout).unwrap();
-            assert_eq!(v["diagnostics"].as_array().unwrap().len(), 1, "{v}");
+            assert_eq!(v["diagnostics"].as_array().unwrap().len(), 2, "{v}");
+            assert_eq!(v["diagnostics"][1]["RuleId"]["Value"], "SL-003");
+            assert_eq!(
+                v["diagnostics"][1]["Message"],
+                "missing check material registration: Meta/ci-checks.json: SL-003"
+            );
             let first = &v["diagnostics"][0];
             assert_eq!(first["RuleId"]["Value"], "SL-002");
             assert_eq!(first["Message"], "sorryAx occurs in declaration closure: a");

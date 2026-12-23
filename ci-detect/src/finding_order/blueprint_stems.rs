@@ -25,7 +25,7 @@ fn entry(path: &[u16]) -> Option<Entry<'_>> {
 type Result<T> = std::result::Result<T, ()>;
 type Exchange = extern "C" fn(StemStep, i32, i32) -> i32;
 
-fn current(
+pub(crate) fn current(
     paths: &[&[u16]],
     visit: &mut impl FnMut(StemStep, usize, usize) -> Result<bool>,
 ) -> Result<()> {
@@ -58,7 +58,7 @@ fn current(
     Ok(())
 }
 
-fn delta(
+pub(crate) fn delta(
     paths: &[&[u16]],
     visit: &mut impl FnMut(StemStep, usize, usize) -> Result<bool>,
 ) -> Result<()> {

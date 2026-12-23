@@ -4,6 +4,7 @@ use crate::{coordinates, gid::semantic_path::frozen_owner, policy, source_entry:
 use std::collections::HashSet;
 
 mod affected;
+mod blueprint;
 mod utility;
 pub use affected::DeltaRule;
 
@@ -16,6 +17,12 @@ pub struct DeltaRuleContext<'a> {
 }
 
 impl<'a> DeltaRuleContext<'a> {
+    /// SL-003 counts the full candidate and touches directories from raw changes,
+    /// including copy sources omitted from the planning manifest.
+    pub fn delta_capacity(&self) -> Result<Vec<super::Finding>> {
+        crate::source_entry::rules::delta_capacity(self.current, self.baseline, self.delta.raw())
+    }
+
     pub fn changes(&self) -> &Delta<'a> {
         &self.delta
     }
@@ -110,6 +117,10 @@ impl<'a> DeltaRuleContext<'a> {
 }
 
 impl CheckedScope {
+    pub fn current_capacity(&self, managed: &Path) -> Result<Vec<super::Finding>> {
+        crate::source_entry::rules::current_capacity(&self.inputs.current, managed)
+    }
+
     /// Construct inside the caller's rule-passes timing boundary. Current
     /// checks have no delta context and do not read the delta registration.
     pub fn delta_context(

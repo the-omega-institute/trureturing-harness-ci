@@ -886,6 +886,7 @@ fn published(
     hashes: &HashMap<String, String>,
 ) -> Result<indexmap::IndexMap<String, Arc<[u8]>>> {
     let enabled = literals.iter().any(|s| ANALYZERS.contains(&s.as_str()))
+        && !snapshot.files.contains_key(super::git::PIN)
         && snapshot.files.contains_key(ANALYZER)
         && !ANALYZERS
             .iter()

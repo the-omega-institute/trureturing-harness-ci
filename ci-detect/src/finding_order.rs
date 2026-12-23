@@ -3,7 +3,7 @@ use crate::policy::{blueprint, finding};
 use std::{mem, ptr, slice};
 
 mod anchor_references;
-mod blueprint_stems;
+pub(crate) mod blueprint_stems;
 mod constructor_budget;
 mod domains;
 mod frozen;
