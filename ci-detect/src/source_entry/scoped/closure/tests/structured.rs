@@ -45,7 +45,7 @@ fn check(entries: &[(&str, &[u8])]) -> Result<Option<String>> {
 fn current_distinguishes_returned_failure_from_thrown_error_and_recovers() {
     let mut scope = scope(&[(JSON, b"{}")]).unwrap();
     let run = |scope: &CheckedScope| {
-        scope.current_rules(Path::new("install/managed"), || Ok(|_| Ok(vec![])))
+        scope.current_rules(Path::new("install/managed"), Some(&[]), no_scribe_source)
     };
     let first = run(&scope);
     assert_eq!(first.exit, 2);

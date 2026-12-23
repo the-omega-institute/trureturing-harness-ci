@@ -1,6 +1,7 @@
 //! Default check-current / check-delta catalog.
-//! The caller supplies bodies. DeltaRuleContext owns every applicability decision.
+//! DeltaRuleContext owns every delta applicability decision.
 use super::{DeltaRule, DeltaRuleContext, Output, Result};
+use crate::source_entry::scoped::{DescribeLatexRecord, describe_latex};
 use crate::{
     policy::{dispatch, finding, source_catalog},
     source_entry::{render, rules::PRIORITY},
@@ -332,16 +333,47 @@ fn delta_body(
 }
 
 impl super::CheckedScope {
-    /// Called after Scribe verification. Create the rule context inside the
-    /// rule-passes timer. The caller supplies the remaining current bodies.
-    pub fn current_rules<B>(
+    fn current_body(
+        &self,
+        rule: u8,
+        managed: &std::path::Path,
+        emissions: Option<&[DescribeLatexRecord<'_>]>,
+        count: impl FnMut(&str) -> Result<[i32; 8]>,
+    ) -> Result<Vec<Finding>> {
+        match rule {
+            1 => self.current_stratum_imports(),
+            2 | 20 => crate::lean_closure::scoped_findings(rule, self.files(), |path| {
+                self.inputs.current.files.contains_key(path)
+            }),
+            3 => self.current_capacity(managed),
+            4 => self.current_mirrors(),
+            6 => self.status_badges(),
+            8 => self.current_hearts(),
+            10 => self.current_generality(),
+            11 => Ok(crate::finding_order::scoped_domains(
+                self.inputs.current.files.keys(),
+                &self.policy.domains,
+            )),
+            12 => self.current_headers(),
+            15 => self.machine_fields(managed),
+            19 => self.current_ledger(managed),
+            21 => crate::finding_order::scoped_instantiation(self.inputs.current.files.keys()),
+            23 => describe_latex(emissions),
+            25 => self.blueprint_current(),
+            26 => self.scribe_legacy_constructor_budget(count),
+            _ => Err(format!("invalid native current rule: SL-{rule:03}")),
+        }
+    }
+
+    /// Call only after successful Scribe verification. Supply the verified
+    /// records in emission order, or None only when the optional verifier
+    /// is absent. The trusted syntax scanner receives selected text only.
+    pub fn current_rules(
         &self,
         managed: &std::path::Path,
-        prepare: impl FnOnce() -> Result<B>,
-    ) -> Output
-    where
-        B: FnMut(u8) -> Result<Vec<Finding>>,
-    {
+        emissions: Option<&[DescribeLatexRecord<'_>]>,
+        mut count: impl FnMut(&str) -> Result<[i32; 8]>,
+    ) -> Output {
         let plane = &self.inputs.observations;
         stage::check_current(
             &mut timing::realtime(std::io::stderr()),
@@ -350,7 +382,6 @@ impl super::CheckedScope {
                 if self.delta().is_some() {
                     return Err("expected a current check".into());
                 }
-                let mut body = prepare()?;
                 Ok((
                     || {
                         crate::source_entry::rules::path_findings(
@@ -358,31 +389,7 @@ impl super::CheckedScope {
                             &self.policy,
                         )
                     },
-                    move |rule| match rule {
-                        1 => self.current_stratum_imports(),
-                        2 | 20 => {
-                            crate::lean_closure::scoped_findings(rule, self.files(), |path| {
-                                self.inputs.current.files.contains_key(path)
-                            })
-                        }
-                        3 => self.current_capacity(managed),
-                        4 => self.current_mirrors(),
-                        6 => self.status_badges(),
-                        8 => self.current_hearts(),
-                        10 => self.current_generality(),
-                        11 => Ok(crate::finding_order::scoped_domains(
-                            self.inputs.current.files.keys(),
-                            &self.policy.domains,
-                        )),
-                        12 => self.current_headers(),
-                        15 => self.machine_fields(managed),
-                        19 => self.current_ledger(managed),
-                        21 => crate::finding_order::scoped_instantiation(
-                            self.inputs.current.files.keys(),
-                        ),
-                        25 => self.blueprint_current(),
-                        _ => body(rule),
-                    },
+                    move |rule| self.current_body(rule, managed, emissions, &mut count),
                 ))
             },
             || self.canonicalize_current(),

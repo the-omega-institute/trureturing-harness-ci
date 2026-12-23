@@ -5,6 +5,16 @@ use vstd::prelude::*;
 
 verus! {
 
+// ScribeDescribeContract.RequiresLatex uses ordinal set membership.
+pub fn describe_required(kind: &[u16], theorem: &[u16], proposition: &[u16], lemma: &[u16])
+    -> (required: bool)
+    ensures required == (kind@ == theorem@ || kind@ == proposition@ || kind@ == lemma@),
+{
+    super::finding::ordinal(kind, theorem) == 0
+        || super::finding::ordinal(kind, proposition) == 0
+        || super::finding::ordinal(kind, lemma) == 0
+}
+
 // SL-023 consumes the shared Scribe contract's classification. Whether
 // LaTeX is itself valid is not part of this admission decision.
 pub fn describe_blocks(required: bool, failed: bool, origin: &[u16], derived: &[u16])

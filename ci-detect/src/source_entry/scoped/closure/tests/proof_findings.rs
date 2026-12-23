@@ -167,15 +167,7 @@ fn missing_registered_owner_stops_current_at_sl020_and_recovers() {
         if !missing {
             scope.files.extend([module(AXIOM_DEBT, vec![])]);
         }
-        let mut visited = vec![];
-        let out = scope.current_rules(Path::new("install/managed"), || {
-            Ok(|id| {
-                visited.push(id);
-                Ok(vec![])
-            })
-        });
-        assert!(!visited.contains(&2) && !visited.contains(&20));
-        assert!(!visited.contains(&1) && !visited.contains(&15));
+        let out = scope.current_rules(Path::new("install/managed"), Some(&[]), no_scribe_source);
         if missing {
             assert_eq!(out.exit, 2);
             assert!(out.stdout.is_empty());

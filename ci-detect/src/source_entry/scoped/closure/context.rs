@@ -152,6 +152,22 @@ impl<'a> DeltaRuleContext<'a> {
 }
 
 impl CheckedScope {
+    /// SL-026 calls ScribeLegacyConstructorScanner.Count on selected Text only.
+    /// The eight counts use ScribeLegacyConstructor order and belong to this file.
+    pub fn scribe_legacy_constructor_budget(
+        &self,
+        mut count: impl FnMut(&str) -> Result<[i32; 8]>,
+    ) -> Result<Vec<super::Finding>> {
+        let files = &self.inputs.current.files;
+        crate::finding_order::scoped_constructor_budget(files.keys(), |path| {
+            if !files.contains_key(path) {
+                return Ok(None);
+            }
+            let text = crate::source_entry::process::strict(files[path].bytes())?;
+            count(text).map(Some)
+        })
+    }
+
     /// SL-012 uses the original snapshot, independent of scoped evidence.
     pub fn current_headers(&self) -> Result<Vec<super::Finding>> {
         use crate::{gid, source_entry::scoped::utility::header_gid};

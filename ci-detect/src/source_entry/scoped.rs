@@ -5,6 +5,8 @@ pub use bootstrap::Delta;
 mod closure;
 pub use closure::{Canonical, CheckedScope, DeltaRule, DeltaRuleContext, Finding};
 mod consumers;
+mod describe;
+pub use describe::{DescribeLatexRecord, describe_latex};
 mod projection;
 mod reports;
 mod seeds;
