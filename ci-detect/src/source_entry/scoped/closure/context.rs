@@ -4,6 +4,7 @@ use crate::{coordinates, gid::semantic_path::frozen_owner, policy, source_entry:
 use std::collections::HashSet;
 
 mod affected;
+mod badges;
 mod blueprint;
 mod utility;
 pub use affected::DeltaRule;

@@ -73,6 +73,18 @@ unsafe extern "C" fn trureturing_task_codes_v1(
     .unwrap_or(-1)
 }
 
+/// Follow the same Path → Text → Emit transitions as the installed callback.
+/// The snapshot decoder is lazy. Out-of-scope keys never request a body.
+pub(crate) fn has_badge<'a, E>(
+    path: &str,
+    text: impl FnOnce() -> Result<&'a str, E>,
+) -> Result<bool, E> {
+    if next(Step::Path, scope(&units(path))) != Step::Text {
+        return Ok(false);
+    }
+    Ok(next(Step::Text, badge(&units(text()?), &BADGES)) == Step::Emit)
+}
+
 type Exchange = extern "C" fn(Step, i32, *mut *const u16) -> i32;
 
 /// # Safety

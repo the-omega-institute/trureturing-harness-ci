@@ -55,7 +55,7 @@ fn pattern(anchors: &str) -> Regex {
     Regex::new(&format!(
         concat!(
             r"\A/- GID: [^\n]+\n",
-            r"   generality: [GIE]\n",
+            r"   generality: (?<generality>[GIE])\n",
             r"   mirror-B: [^\n]+\n",
             r"   mirror-E: [^\n]+\n",
             r"   anchors: \[(?<anchors>{})\]\n",
@@ -79,9 +79,7 @@ fn canonical_anchor(value: &str) -> bool {
     ANCHOR.is_match(value)
 }
 
-// The outer option records header validity. A valid legacy header has no
-// utility capture, while a present, empty utility is an ordinal empty string.
-pub(super) fn raw_header(text: &str, wrapped: bool) -> Option<Option<&str>> {
+fn captures(text: &str, wrapped: bool) -> Option<regex::Captures<'_>> {
     static ORDINARY: LazyLock<Regex> = LazyLock::new(|| pattern(r"[^\n]*"));
     static WRAPPED: LazyLock<Regex> = LazyLock::new(|| pattern(r"[^\]\n]*(?:,\n[ \t]+[^\]\n]*)+"));
     let found = if wrapped { &WRAPPED } else { &ORDINARY }.captures(text)?;
@@ -97,7 +95,35 @@ pub(super) fn raw_header(text: &str, wrapped: bool) -> Option<Option<&str>> {
     {
         return None;
     }
-    Some(found.name("utility").map(|m| m.as_str()))
+    Some(found)
+}
+
+// The outer option records header validity. A valid legacy header has no
+// utility capture, while a present, empty utility is an ordinal empty string.
+pub(super) fn raw_header(text: &str, wrapped: bool) -> Option<Option<&str>> {
+    Some(captures(text, wrapped)?.name("utility").map(|m| m.as_str()))
+}
+
+// TryHeader(RepositoryFile) reads six lines, or seven if line six introduces
+// utility. A wrapped anchor list is allowed only on the protected side.
+pub(super) fn ordinary_prefix(bytes: &[u8]) -> &[u8] {
+    let mut end = 0;
+    for line in 0..7 {
+        let rest = &bytes[end..];
+        let Some(lf) = rest.iter().position(|&b| b == b'\n') else {
+            return bytes;
+        };
+        end += lf + 1;
+        if line == 5 && !rest.starts_with(b"   utility: ") {
+            break;
+        }
+    }
+    &bytes[..end]
+}
+
+pub(super) fn generality(bytes: &[u8]) -> Result<u16, String> {
+    let prefix = crate::source_entry::process::strict(ordinary_prefix(bytes))?;
+    Ok(captures(prefix, false).map_or(0, |m| u16::from(m["generality"].as_bytes()[0])))
 }
 
 fn declaration(text: &str) -> Option<Declaration<'_>> {
@@ -164,7 +190,7 @@ fn declaration(text: &str) -> Option<Declaration<'_>> {
 
 #[cfg(test)]
 mod tests {
-    use super::references;
+    use super::{generality, references};
 
     const GID: &str = "D5/S0/Carrier/Ring.goldenRing";
 
@@ -172,6 +198,24 @@ mod tests {
         format!(
             "/- GID: owner\n   generality: G\n   mirror-B: none\n   mirror-E: none\n   anchors: []\n   utility: {utility}\n   digest: x -/"
         )
+    }
+
+    #[test]
+    fn generality_uses_only_the_ordinary_header_and_complete_digest_line() {
+        let legacy = header("").replace("   utility: \n", "");
+        for text in [legacy.clone(), header("not a declaration")] {
+            let mut bytes = text.into_bytes();
+            bytes.push(0xff);
+            assert!(generality(&bytes).is_err());
+            bytes.insert(bytes.len() - 1, b'\n');
+            assert_eq!(generality(&bytes), Ok(71));
+        }
+        assert_eq!(
+            generality(legacy.replace("digest: x", "digest: \u{a0}").as_bytes()),
+            Ok(0)
+        );
+        let wrapped = legacy.replace("[]", "[lit/abc2023a,\n    lit/abc2023b]");
+        assert_eq!(generality(wrapped.as_bytes()), Ok(0));
     }
 
     #[test]

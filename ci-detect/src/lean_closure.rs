@@ -4,6 +4,7 @@ mod findings;
 pub(crate) use findings::scoped_findings;
 pub(crate) const AXIOM_DEBT: &str = "D5/X_Assumptions/AxiomDebt.lean";
 mod generality;
+pub(crate) use generality::scoped as scoped_generality;
 mod registration;
 
 fn member(path: &[u16]) -> bool {
