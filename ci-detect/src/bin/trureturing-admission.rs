@@ -1,8 +1,8 @@
 use std::{env, ffi::OsString, io, os::unix::process::CommandExt, path::Path, process::Command};
 use trureturing_ci_detect::policy::{gate_authority_options_complete, source_options_complete};
 use trureturing_ci_detect::rule_build_inputs::RuleBuildInputs;
-use trureturing_ci_detect::source_entry::check_source;
 use trureturing_ci_detect::source_entry::scoped::{self, USAGE, installed_report_workspace};
+use trureturing_ci_detect::source_entry::{capacity_audit, check_source};
 
 const SOURCE_USAGE: &str =
     "INFRASTRUCTURE_FAILURE USAGE: StrataLint check-source --current [--protected-base SHA]";
@@ -176,6 +176,17 @@ fn main() {
         eprintln!("INFRASTRUCTURE_FAILURE cannot locate current admission: {error}");
         std::process::exit(2);
     });
+    if arguments[0] == "capacity-audit" {
+        let root = env::current_dir().unwrap_or_else(|error| {
+            use io::Write;
+            let _ = writeln!(
+                io::stderr().lock(),
+                "INFRASTRUCTURE_FAILURE capacity-audit: stage=index-enumeration {error}"
+            );
+            std::process::exit(2);
+        });
+        std::process::exit(capacity_audit(&root, &executable).write_console());
+    }
     let managed = executable.with_file_name("managed");
     if arguments[0] == "check-source" {
         let root = env::current_dir().unwrap_or_else(|error| {
@@ -381,6 +392,21 @@ mod tests {
 
     fn check(args: &[&str]) -> bool {
         accepts(&args.iter().map(OsString::from).collect::<Vec<_>>())
+    }
+
+    #[test]
+    fn capacity_audit_only_accepts_the_implicit_index() {
+        assert!(check(&["capacity-audit"]));
+        for extra in [
+            "",
+            "--current",
+            "--base=HEAD",
+            "--branch=dev",
+            "--event=push",
+            "--tier=repository",
+        ] {
+            assert!(!check(&["capacity-audit", extra]));
+        }
     }
 
     #[test]
