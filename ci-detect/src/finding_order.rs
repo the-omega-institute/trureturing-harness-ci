@@ -2,16 +2,23 @@ use crate::coordinates::{Exchange, Issue, PathRule};
 use crate::policy::{blueprint, finding};
 use std::{mem, ptr, slice};
 
-mod anchor_references;
-mod blueprint_stems;
+pub(crate) mod anchor_references;
+pub(crate) mod blueprint_stems;
 mod constructor_budget;
+pub(crate) use constructor_budget::scoped as scoped_constructor_budget;
 mod domains;
+pub(crate) use domains::scoped as scoped_domains;
 mod frozen;
+pub(crate) use frozen::evaluate as run_frozen;
 mod hearts_delta;
-mod judge_inputs;
+pub(crate) use hearts_delta::delta as run_hearts_delta;
+pub(crate) mod judge_inputs;
 mod ledger_scan;
+pub(crate) use ledger_scan::walk as ledger_walk;
 mod module_state;
+pub(crate) use module_state::run as run_module_state;
 mod stratum_imports;
+pub(crate) use stratum_imports::scoped as scoped_stratum_imports;
 mod utility_selection;
 
 pub(crate) fn valid_span<T>(data: *const T, len: usize) -> bool {
@@ -56,6 +63,7 @@ unsafe fn paths<'a>(
 }
 
 mod instantiation;
+pub(crate) use instantiation::scoped as scoped_instantiation;
 
 fn ordered(paths: &[&[u16]], mode: u32) -> Vec<i32> {
     let kinds: Vec<_> = paths
@@ -118,6 +126,34 @@ fn evaluate(
     mode: u32,
     names: &[&[u16]],
     exchange: Exchange,
+    severity: i32,
+    effect: i32,
+) -> Result<(), ()> {
+    evaluate_with(
+        mode,
+        names,
+        &|event, index, x, y, mut first, mut second| {
+            let code = exchange(
+                event,
+                index,
+                x.as_ptr(),
+                i32::try_from(x.len()).map_err(|_| ())?,
+                y.as_ptr(),
+                i32::try_from(y.len()).map_err(|_| ())?,
+                &mut first,
+                &mut second,
+            );
+            Ok((u32::try_from(code).map_err(|_| ())?, first, second))
+        },
+        severity,
+        effect,
+    )
+}
+
+pub(crate) fn evaluate_with(
+    mode: u32,
+    names: &[&[u16]],
+    exchange: &crate::coordinates::Facts<'_>,
     severity: i32,
     effect: i32,
 ) -> Result<(), ()> {

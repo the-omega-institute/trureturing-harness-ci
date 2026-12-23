@@ -22,16 +22,16 @@ pub(crate) fn document(path: &str) -> bool {
 }
 
 #[derive(Deserialize)]
-struct Row {
-    path: String,
-    oid: String,
-    requested: bool,
-    link: bool,
+pub(crate) struct Row {
+    pub(crate) path: String,
+    pub(crate) oid: String,
+    pub(crate) requested: bool,
+    pub(crate) link: bool,
 }
 #[derive(Deserialize)]
-struct Projection {
-    rows: Vec<Row>,
-    hashing: bool,
+pub(crate) struct Projection {
+    pub(crate) rows: Vec<Row>,
+    pub(crate) hashing: bool,
 }
 
 fn project(input: &Projection) -> [Vec<usize>; 2] {
@@ -69,14 +69,14 @@ fn project(input: &Projection) -> [Vec<usize>; 2] {
 
 #[derive(Serialize)]
 #[serde(rename_all = "PascalCase")]
-struct ProjectionPlan {
-    objects: Vec<usize>,
-    retain: Vec<usize>,
-    request: String,
-    rows: Vec<policy::snapshot::Delivery>,
+pub(crate) struct ProjectionPlan {
+    pub(crate) objects: Vec<usize>,
+    pub(crate) retain: Vec<usize>,
+    pub(crate) request: String,
+    pub(crate) rows: Vec<policy::snapshot::Delivery>,
 }
 
-fn project_rows(input: Projection) -> Result<ProjectionPlan, i32> {
+pub(crate) fn project_rows(input: Projection) -> Result<ProjectionPlan, i32> {
     use policy::snapshot::{PathFacts, batch, deliveries};
 
     let [kept, objects] = project(&input);
@@ -122,7 +122,22 @@ struct Selection {
     links: Option<HashSet<usize>>,
 }
 
-fn select(input: Selection) -> Vec<i32> {
+pub(crate) fn select_members(paths: Vec<String>, specs: Vec<String>) -> Result<Vec<String>, i32> {
+    if specs.is_empty() {
+        return Ok(paths);
+    }
+    let input = Selection {
+        paths,
+        specs,
+        links: None,
+    };
+    select(&input)
+        .into_iter()
+        .map(|index| input.paths.get(index as usize).cloned().ok_or(index))
+        .collect()
+}
+
+fn select(input: &Selection) -> Vec<i32> {
     let rules: Vec<_> = input
         .specs
         .iter()
@@ -210,7 +225,7 @@ fn missing(input: Objects) -> Vec<usize> {
 pub(crate) fn run(operation: i32, data: &[u8]) -> Result<Vec<u8>, i32> {
     match operation {
         4 => serde_json::to_vec(&project(&serde_json::from_slice(data).map_err(|_| -1)?)),
-        5 => serde_json::to_vec(&select(serde_json::from_slice(data).map_err(|_| -1)?)),
+        5 => serde_json::to_vec(&select(&serde_json::from_slice(data).map_err(|_| -1)?)),
         6 => serde_json::to_vec(&expand(serde_json::from_slice(data).map_err(|_| -1)?)),
         7 => serde_json::to_vec(&missing(serde_json::from_slice(data).map_err(|_| -1)?)),
         11 => {

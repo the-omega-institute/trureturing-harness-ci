@@ -4,12 +4,14 @@ use serde::Serialize;
 
 #[path = "canonical_headers.rs"]
 mod canonical_headers;
+pub(crate) use canonical_headers::evaluate as evaluate_headers;
 #[path = "mirror_checks.rs"]
 mod mirror_checks;
+pub(crate) use mirror_checks::message as mirror_message;
 #[path = "reg_path.rs"]
 mod reg_path;
 #[path = "semantic_path.rs"]
-mod semantic_path;
+pub(crate) mod semantic_path;
 
 fn camel(s: &str) -> bool {
     policy::coordinate_segment(s.as_bytes(), true)
@@ -161,6 +163,49 @@ fn parse(value: &str) -> Option<Address<'_>> {
     })
 }
 
+fn issued_address(value: &str) -> Option<Address<'_>> {
+    use unicode_general_category::{GeneralCategory as C, get_general_category};
+
+    // ParseIssuedTarget checks Char.IsLetter on UTF-16 units before the native parser.
+    if !value.chars().all(|ch| {
+        ch.is_ascii()
+            || (ch.len_utf16() == 1
+                && matches!(
+                    get_general_category(ch),
+                    C::UppercaseLetter
+                        | C::LowercaseLetter
+                        | C::TitlecaseLetter
+                        | C::ModifierLetter
+                        | C::OtherLetter
+                ))
+    }) {
+        return None;
+    }
+    let address = parse(value)?;
+    (address.print() == value).then_some(address)
+}
+
+pub(crate) fn target_path(value: &str) -> Option<String> {
+    issued_address(value).map(|address| address.path)
+}
+
+// The evidence collision key preserves both the coordinates and selector.
+// Only a canonical round trip to the original repository path is eligible.
+pub(crate) fn evidence_key(path: &str) -> Option<String> {
+    let value = resolved_gid(path)?;
+    if !value.contains("/E/") {
+        return None;
+    }
+    let (key, _) = value.rsplit_once("--")?;
+    let (coordinates, _) = key.rsplit_once('.')?;
+    (!coordinates.is_empty()).then(|| key.to_owned())
+}
+
+pub(crate) fn utility_declaration_path(value: &str) -> Option<String> {
+    let address = issued_address(value)?;
+    (address.plane == "F" && address.selector.is_some()).then_some(address.path)
+}
+
 #[derive(Serialize, Debug)]
 #[serde(rename_all = "PascalCase")]
 struct Description<'a> {
@@ -230,6 +275,11 @@ fn describe(path: &str) -> Option<Description<'_>> {
     })
 }
 
+pub(crate) fn resolved_gid(path: &str) -> Option<String> {
+    let value = describe(path)?.gid?;
+    (target_path(&value)? == path).then_some(value)
+}
+
 pub(crate) fn exempt(path: &str) -> bool {
     semantic_path::decision(path, 0) == 1
 }
@@ -270,7 +320,7 @@ impl Address<'_> {
     }
 }
 
-impl PathRule {
+impl PathRule<'_> {
     pub(crate) fn declaration(&self, path: &str) -> Result<bool, ()> {
         let kind = reg_path::classify(path);
         let (mut owner, mut domain) = (0, 0);
@@ -447,6 +497,244 @@ pub unsafe extern "C" fn trureturing_gid_v1(
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    fn assert_gid_round_trip(text: &str, path: &str) {
+        let target = issued_address(text).unwrap_or_else(|| panic!("{text:?}"));
+        assert_eq!(target.path, path, "{text}");
+        let printed = target.print();
+        assert_eq!(printed.as_bytes(), text.as_bytes());
+        let reparsed = issued_address(&printed).unwrap();
+        assert_eq!(reparsed.plane, target.plane);
+        assert_eq!(reparsed.coordinates, target.coordinates);
+        assert_eq!(reparsed.selector, target.selector);
+        assert_eq!(reparsed.tag, target.tag);
+        assert_eq!(reparsed.path, target.path);
+
+        // A Lean path identifies the module even when the target names a declaration.
+        let inverse = path.strip_suffix(".lean").unwrap_or(text);
+        assert_eq!(resolved_gid(path).as_deref(), Some(inverse), "{text}");
+    }
+
+    #[test]
+    fn issued_gids_preserve_target_fields_and_exact_bytes() {
+        for (text, path) in [
+            ("D5/S0/Carrier/Ring", "D5/S0/Carrier/Ring.lean"),
+            (
+                "D5/S0/Carrier/Algebra/Ring",
+                "D5/S0/Carrier/Algebra/Ring.lean",
+            ),
+            (
+                "D5/S0/Carrier/Algebra/Graded/Ring",
+                "D5/S0/Carrier/Algebra/Graded/Ring.lean",
+            ),
+            (
+                "D5/S0/Carrier/Algebra/Graded/Filtered/Ring",
+                "D5/S0/Carrier/Algebra/Graded/Filtered/Ring.lean",
+            ),
+            (
+                "D5/S0/Carrier/Algebra/Carrier/Ring",
+                "D5/S0/Carrier/Algebra/Carrier/Ring.lean",
+            ),
+            (
+                "D5/S0/Carrier/Algebra/Algebra",
+                "D5/S0/Carrier/Algebra/Algebra.lean",
+            ),
+            (
+                "D5/S0/Carrier/Algebra/Graded/Ring.norm_mul",
+                "D5/S0/Carrier/Algebra/Graded/Ring.lean",
+            ),
+            (
+                "D5/B/S0/Carrier/Algebra/Graded/Ring",
+                "Blueprint/D5/S0/Carrier/Algebra/Graded/Ring.md",
+            ),
+            (
+                "D5/E/S0/Carrier/Algebra/Graded/Ring.result--json",
+                "Evidence/D5/S0/Carrier/Algebra/Graded/Ring.result.json",
+            ),
+            ("D5/S0/Carrier/Ring.norm_mul", "D5/S0/Carrier/Ring.lean"),
+            (
+                "D5/S1/Dynamics/TridiagonalSweeps/TokenDampedSweepContraction.Bα",
+                "D5/S1/Dynamics/TridiagonalSweeps/TokenDampedSweepContraction.lean",
+            ),
+            (
+                "D5/S1/Dynamics/TridiagonalSweeps/TokenDampedSweepContraction.Mα",
+                "D5/S1/Dynamics/TridiagonalSweeps/TokenDampedSweepContraction.lean",
+            ),
+            ("D5/S0/Carrier/Ring.αmap_2", "D5/S0/Carrier/Ring.lean"),
+            ("D5/B/S0/Carrier/Ring", "Blueprint/D5/S0/Carrier/Ring.md"),
+            (
+                "D5/E/S0/Carrier/Ring.result--json",
+                "Evidence/D5/S0/Carrier/Ring.result.json",
+            ),
+            (
+                "D5/E/experiments/D5-X0001.spec--yaml",
+                "Evidence/D5/experiments/D5-X0001.spec.yaml",
+            ),
+            ("D5/C/2026-07-11/r168", "Chronicle/2026/07/11-r168.md"),
+            (
+                "D5/L/bellissard1992gap",
+                "Library/notes/bellissard1992gap.md",
+            ),
+            (
+                "D5/L/Weil/sample2026paper",
+                "Library/Weil/sample2026paper.md",
+            ),
+            ("D5/P/D5-P001", "Papers/recipes/D5-P001.yaml"),
+            (
+                "D5/P/D5-P001--frozen",
+                "Papers/frozen/D5-P001/manifest.sha256",
+            ),
+            ("D5/S0/Carrier/Probe", "D5/S0/Carrier/Probe.lean"),
+        ] {
+            assert_gid_round_trip(text, path);
+        }
+    }
+
+    #[test]
+    fn deep_declarations_preserve_the_selector_and_reverse_to_the_module() {
+        let module = format!("D5/S0/Carrier/{}Ring", "Outer/Inner/".repeat(80));
+        let text = format!("{module}.α_2");
+        assert_gid_round_trip(&text, &format!("{module}.lean"));
+        assert_eq!(issued_address(&text).unwrap().selector, Some("α_2"));
+        for suffix in ["\u{0301}", "\u{10400}"] {
+            assert!(issued_address(&format!("{module}.{suffix}")).is_none());
+        }
+    }
+
+    #[test]
+    fn issued_gids_reject_unsafe_and_noncanonical_neighbors() {
+        for text in [
+            "D5/S0/Carrier/Ring@bad",
+            "D5/E/../Ring.result--json",
+            "D5/E/./Ring.result--json",
+            "D5/E/foo//Ring.result--json",
+            "D5/E/S0/Carrier/Ring--json",
+            "D5/B/S0/Carrier/Ring.declaration",
+            "D5/L/NOTES/sample2026paper",
+            "D5/L/Notes/sample2026paper",
+            "D5/L/zeros/sample2026paper",
+            "D5/L/Weil/sample2026paper/extra",
+            "D8/S0/Carrier/Ring",
+            "D5/S0/Carrier/Carrier/Ring",
+            "D5/S0/Carrier/Algebra/Algebra/Ring",
+            "D5/S0/Carrier/Algebra/Graded/Graded/Ring",
+            "D5/S0/Carrier/algebra/Graded/Ring",
+            "Dα/S0/Carrier/Ring.Bα",
+            "D5/Sα/Carrier/Ring.Bα",
+            "D5/S0/Cαrrier/Ring.Bα",
+            "D5/S0/Carrier/Algebrα/Ring.Bα",
+            "D5/S0/Carrier/Ringα.Bα",
+            "D5/B/S0/Carrier/Ring.Bα",
+            "D5/B/S0/Carrier/Ringα",
+            "D5/E/S0/Carrier/Ring.Bα--json",
+            "D5/E/S0/Carrier/Ring.result--α",
+            "D5/E/values--json",
+            "D5/E/values.result--json",
+            "D5/E/kernels/Ring.Bα--json",
+            "D5/E/experiments/D5-X0001.Bα--json",
+            "D5/C/2026-07-11/rα",
+            "D5/L/bibα",
+            "D5/L/Weil/bibα",
+            "D5/P/D5-P001--α",
+            "D5/S0/Carrier/Ring.Bα--json",
+            "D5/S0/Carrier/Ring.Bα.extra",
+            "D5/S0/Carrier/Ring.Bα/extra",
+            "D5/S0/Carrier/Ring..Bα",
+            "D5/S0/Carrier/Ring.",
+            "D5/S0/Carrier/Ring.2α",
+            "D5/S0/Carrier/Ring.Bα-2",
+            "D5/S0/Carrier/Ring.Bα'",
+            "D5/S0/Carrier/Ring.Bα@",
+            "D5/S0/Carrier/Ring.Bα#",
+            "D5/S0/Carrier/Ring.Bα:",
+            "D5/S0/Carrier/Ring.Bα ",
+            "D5/S0/Carrier/Ring.Bα\n",
+            "D5/S0/Carrier/Ring.Bα\u{200b}",
+            "D5/S0/Carrier/Ring.Bα\u{202e}",
+            "D5/S0/Carrier/Ring.Bα\u{0301}",
+            "D5/S0/Carrier/Ring.Bα١",
+            "D5/S0/Carrier/Ring.B😀",
+            "D5/S0/Carrier/../Ring.Bα",
+            "D5/S0/Carrier//Ring.Bα",
+            "D5/S0/Carrier/Carrier/Ring.Bα",
+        ] {
+            assert!(issued_address(text).is_none(), "{text:?}");
+        }
+    }
+
+    #[test]
+    fn registered_blueprint_files_and_neighbors_have_no_independent_gid() {
+        use crate::admission_plane::Pattern;
+        use crate::coordinates::Event;
+
+        let registration = Pattern::parse("Blueprint/**", true).unwrap();
+        for (path, kind) in [
+            ("Blueprint/Trureturing.Content.csproj", 2),
+            ("Blueprint/Another.Content.csproj", 2),
+            ("Blueprint/trureturing.content.csproj", 2),
+            ("Blueprint/Program.cs", 1),
+            ("Blueprint/packages.lock.json", 1),
+            ("Blueprint/D5/Foo.csproj", 0),
+            ("Blueprint/random.txt", 0),
+            ("Blueprint/sub/x.csproj", 0),
+            ("Blueprint/Trureturing.Content.sln", 0),
+            ("Blueprint/Trureturing.Content.slnx", 0),
+            ("Blueprint/D5/Trureturing.Content.csproj", 0),
+            ("Blueprint/FOO.CSPROJ", 0),
+            ("Blueprint/Foo.csproj.bak", 0),
+            ("Blueprint/.csproj", 0),
+            ("Blueprint/Directory.Build.props", 0),
+            ("Blueprint/Directory.Build.targets", 0),
+            ("Blueprint/NuGet.Config", 0),
+            ("Blueprint/.editorconfig", 0),
+            ("Blueprint/Main.cs", 0),
+            ("Blueprint/D5/Future.Content.csproj", 0),
+            ("Blueprint/D5/S0/Carrier/Algebra/Ring.scribe.cs", 3),
+            ("Blueprint/D5/S1/Digit/Raw.scribe.cs", 3),
+            ("Blueprint/D5/S1/Digit/raw.scribe.cs", 0),
+        ] {
+            let name: Vec<_> = path.encode_utf16().collect();
+            assert!(policy::repository_path(&name), "{path}");
+            assert_eq!(blueprint_file(path), kind, "{path}");
+            assert_eq!(resolved_gid(path), None, "{path}");
+
+            let rule = PathRule {
+                index: 0,
+                exchange: &|event, _, owner, _, _, _| {
+                    assert_eq!(event, Event::Match, "{path}");
+                    assert!(owner.is_empty() && registration.matches(path), "{path}");
+                    Ok((32, 1, 0)) // One committed-source wildcard registration.
+                },
+                severity: 1,
+                effect: 0,
+            };
+            let issue = rule.validate(&name).unwrap();
+            if kind == 0 {
+                let issue = issue.unwrap_or_else(|| panic!("accepted {path}"));
+                assert_eq!(
+                    policy::path_metadata(&issue, rule.severity, rule.effect),
+                    (0, 2, 1),
+                    "{path}"
+                );
+                let Issue::Shape(message) = issue else {
+                    panic!("expected SL-000 for {path}");
+                };
+                assert_eq!(
+                    message,
+                    "noncanonical Blueprint artifact: path is not a canonical semantic artifact",
+                    "{path}"
+                );
+            } else {
+                assert!(issue.is_none(), "{path}");
+            }
+        }
+
+        let directory = "Blueprint/Trureturing.Content.csproj/";
+        assert!(!policy::repository_path(
+            &directory.encode_utf16().collect::<Vec<_>>()
+        ));
+        assert_eq!(blueprint_file(directory), 0);
+    }
 
     #[test]
     fn blueprint_composition_only_accepts_direct_registered_artifacts() {

@@ -22,6 +22,8 @@ pub mod dispatch;
 pub mod duplicate;
 #[path = "finding_policy.rs"]
 pub mod finding;
+#[path = "formula_policy.rs"]
+pub(crate) mod formula;
 #[path = "frozen_policy.rs"]
 pub mod frozen;
 #[path = "generality_policy.rs"]
@@ -32,6 +34,12 @@ pub mod hearts_delta;
 pub mod judge_inputs;
 #[path = "lean_closure_policy.rs"]
 pub mod lean_closure;
+#[path = "lean_consumers_policy.rs"]
+pub mod lean_consumers;
+#[path = "lean_plan_policy.rs"]
+pub mod lean_plan;
+#[path = "lean_report_policy.rs"]
+pub mod lean_report;
 #[path = "ledger_policy.rs"]
 pub mod ledger;
 #[path = "ledger_scan_policy.rs"]
@@ -52,6 +60,8 @@ pub mod semantic;
 pub mod snapshot;
 #[path = "source_catalog_policy.rs"]
 pub mod source_catalog;
+#[path = "source_entry/manifest/decisions.rs"]
+pub mod source_manifest;
 #[path = "stage_policy.rs"]
 pub mod stage;
 #[path = "stage_json_policy.rs"]
@@ -60,8 +70,12 @@ pub mod stage_json;
 pub mod status;
 #[path = "target_policy.rs"]
 pub mod target;
+#[path = "template_binding_policy.rs"]
+pub mod template_binding;
 #[path = "topology_policy.rs"]
 pub mod topology;
+#[path = "utility_admission_policy.rs"]
+pub(crate) mod utility_admission;
 #[path = "utility_classification_policy.rs"]
 pub(crate) mod utility_classification;
 #[path = "utility_selection_policy.rs"]
@@ -245,6 +259,18 @@ pub fn capacity_audit_blocks(count: u32, hard: u32, directory: bool, tolerance: 
     current_capacity(count, hard, hard, directory, tolerance) == 2
 }
 
+// Reject an oversized entry before requesting the preceding batch.
+// The target is a split point, not an individual blob limit.
+pub fn audit_batch(used: usize, frame: usize, target: usize, maximum: usize)
+    -> (split: Option<bool>)
+    ensures
+        split.is_none() == (frame > maximum),
+        split.is_some() ==> split.unwrap() == (used != 0 && used as int + frame as int > target),
+{
+    if frame > maximum { None }
+    else { Some(used != 0 && (used > target || frame > target - used)) }
+}
+
 pub fn gid_digits(digits: &[u8], count: usize) -> (valid: bool)
     ensures valid == (digits@.len() == count
         && forall|i: int| 0 <= i < digits@.len() ==> 48 <= #[trigger] digits@[i] <= 57),
@@ -299,6 +325,43 @@ pub fn gid_tag(plane: u8, present: bool, kind: bool, frozen: bool) -> (valid: bo
     if plane == 69 { present && kind }
     else if plane == 80 { !present || frozen }
     else { !present }
+}
+
+// SL-015. A component pin only delegates a complete Reg snapshot.
+pub fn reg_verifier(component: bool, root: bool, manifest: bool, lakefile: bool) -> (run: bool)
+    ensures run == (component && root && manifest && lakefile),
+{
+    component && root && manifest && lakefile
+}
+
+// A single tracked member keeps both inputs under the host's ownership.
+pub fn inspector_untracked(manifest: bool, lakefile: bool) -> (absent: bool)
+    ensures absent == (!manifest && !lakefile),
+{
+    !manifest && !lakefile
+}
+
+pub fn inspector_release(pin: bool, profile: bool) -> (read: bool)
+    ensures read == (!pin && profile),
+{
+    !pin && profile
+}
+
+// The Reg verifier trusts exit zero. Inspector requires silent success
+// and only recognizes a prefixed rejection on exit one.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum ManifestReply { Pass, Rejected, Invalid }
+
+pub fn manifest_reply(reg: bool, code: i32, silent: bool, tagged: bool) -> (reply: ManifestReply)
+    ensures
+        (reply is Pass) == (code == 0 && (reg || silent)),
+        (reply is Rejected) == (tagged && code != 0 && (reg || code == 1)),
+        (reply is Invalid) == (!(code == 0 && (reg || silent))
+            && !(tagged && code != 0 && (reg || code == 1))),
+{
+    if code == 0 && (reg || silent) { ManifestReply::Pass }
+    else if tagged && code != 0 && (reg || code == 1) { ManifestReply::Rejected }
+    else { ManifestReply::Invalid }
 }
 
 pub fn inspector_enabled(reg: bool, omega: bool) -> (required: bool)
@@ -440,10 +503,39 @@ pub fn first_missing_input(present: &[bool]) -> (missing: Option<usize>)
     None
 }
 
+// Caller side of the installed Inspector handoff. The pre-expansion Git
+// paths and the current index are independent of the expanded change set.
+pub fn inspector_candidate(enabled: bool, pin: bool, tool_change: bool,
+                           has_inventory: bool, active: bool) -> (candidate: bool)
+    ensures candidate == (enabled && pin && !tool_change && has_inventory && !active),
+{
+    enabled && pin && !tool_change && has_inventory && !active
+}
+
+pub fn inspector_registration(indexed: bool, regular: bool, read: bool,
+                              retired: bool, plain: bool, changed: bool) -> (usable: bool)
+    ensures usable == (indexed && regular && read && (!retired || (plain && !changed))),
+{
+    indexed && regular && read && (!retired || (plain && !changed))
+}
+
+pub fn inspector_supplement(body: bool, present: bool, indexed: bool, changed: bool) -> (valid: bool)
+    ensures valid == (body && !present && !indexed && !changed),
+{
+    body && rule_material_lookup(present, indexed) && !changed
+}
+
 pub fn retired_inspector(registered: bool, complete: bool, no_overlay: bool, matched: bool) -> (keep: bool)
     ensures keep == (registered && complete && no_overlay && matched),
 {
     registered && complete && no_overlay && matched
+}
+
+// A snapshot exposing the physical release pin uses the project registry.
+pub fn use_rule_binding(pin: bool, binding_listed: bool) -> (bound: bool)
+    ensures bound == (!pin && binding_listed),
+{
+    !pin && binding_listed
 }
 
 // The binding is parsed only after the legacy pin has disappeared from both views.
@@ -635,6 +727,21 @@ pub fn scoped_artifacts_unique(first: &[usize]) -> (unique: bool)
         i += 1;
     }
     true
+}
+
+// PrecomputedLeanReportSource.VerificationBudget uses 384 KiB/s and
+// TimeSpan ticks (100 ns). Clamp before multiplication so large files
+// cannot overflow the intermediate result.
+pub fn scoped_verification_ticks(bytes: u64) -> (ticks: u64)
+    ensures
+        3_000_000_000 <= ticks <= 6_000_000_000,
+        bytes <= 117_964_800 ==> ticks == 3_000_000_000,
+        bytes >= 235_929_600 ==> ticks == 6_000_000_000,
+        117_964_800 <= bytes <= 235_929_600 ==> ticks == (bytes as int * 10_000_000) / 393_216,
+{
+    if bytes <= 117_964_800 { 3_000_000_000 }
+    else if bytes >= 235_929_600 { 6_000_000_000 }
+    else { bytes * 10_000_000 / 393_216 }
 }
 
 pub fn scoped_roots_allowed(first: &[usize], requested: usize) -> (allowed: bool)
@@ -987,6 +1094,31 @@ pub fn release_change(before: bool, after: bool, same_mode: bool, same_body: boo
     } else if before && !(same_mode && same_body) { Some(1) } else { None }
 }
 
+// The source of a pure copy contributes provenance, not a changed path.
+// If the source also changed, git_preferred_change retains that change.
+pub fn manifest_change(kind: u8) -> (included: bool)
+    ensures
+        included == (kind != 3),
+        kind <= 3 ==> (included == (kind == 0 || kind == 1 || kind == 2)),
+{
+    kind != 3
+}
+
+// Both the owner and the changed file must still exist. A copy source
+// can affect rule implementation without requiring new Lean evidence.
+pub fn delta_evidence(kind: u8, member: bool, owner: bool, input: bool, reported: bool)
+    -> (valid: bool)
+    ensures !valid == (kind != 3 && member && owner && input && !reported),
+{
+    !manifest_change(kind) || !member || !owner || !input || reported
+}
+
+pub fn base_fact_affected(implementation: bool, raw: bool) -> (affected: bool)
+    ensures affected == (implementation || raw),
+{
+    implementation || raw
+}
+
 pub fn git_preferred_change(first: u8, second: u8) -> (kind: u8)
     requires first <= 3, second <= 3,
     ensures kind == (if first == 2 || second == 2 { 2u8 } else if first == 0 || second == 0 { 0u8 }
@@ -1002,11 +1134,59 @@ pub fn git_untracked(previous: Option<u8>) -> (result: (u8, bool))
     match previous { Some(kind) => (kind, kind == 2), None => (0, false) }
 }
 
+// A missing tool body disables projection only when the package actually
+// needs to read it. Implementation imports belong to the ordinary rule.
+pub fn historical_body(tool: bool, read: bool) -> (available: bool)
+    ensures available == (!tool || read),
+{
+    !tool || read
+}
+
+pub fn historical_edge(implementation: bool, inspector: bool, resolved: bool, required: bool) -> (action: u8)
+    ensures
+        action == 1 <==> !implementation && !inspector && resolved,
+        action == 2 <==> !implementation && !inspector && !resolved && required,
+        action <= 2,
+{
+    if implementation || inspector { 0 }
+    else if resolved { 1 }
+    else if required { 2 }
+    else { 0 }
+}
+
+pub fn delta_declaration(change_count: usize, map_kind: Option<u8>) -> (selected: bool)
+    ensures selected == (change_count == 2 && map_kind == Some(1u8)),
+{
+    change_count == 2 && matches!(map_kind, Some(1))
+}
+
+pub fn delta_selector_unavailable(removed: bool, code: i32, empty: bool, unknown: bool) -> (fallback: bool)
+    ensures fallback == (removed && code == 1 && empty && unknown),
+{
+    removed && code == 1 && empty && unknown
+}
+
 pub fn retired_eligible(available: bool, pin_absent: bool, active: bool, registration_ok: bool)
     -> (eligible: bool)
     ensures eligible == (available && pin_absent && !active && registration_ok),
 {
     available && pin_absent && !active && registration_ok
+}
+
+// A silent exit 1 means the installed selector has no inventory for this
+// revision. A successful invocation still has to pass path validation.
+pub enum InventoryReply { Parse, Unavailable, Failed }
+
+pub fn inventory_reply(exit: i32, stdout_empty: bool, stderr_empty: bool) -> (reply: InventoryReply)
+    ensures
+        (reply is Parse) == (exit == 0 && stderr_empty),
+        (reply is Unavailable) == (exit == 1 && stdout_empty && stderr_empty),
+        (reply is Failed) == (!stderr_empty || (exit != 0 && (exit != 1 || !stdout_empty))),
+{
+    if !stderr_empty { InventoryReply::Failed }
+    else if exit == 0 { InventoryReply::Parse }
+    else if exit == 1 && stdout_empty { InventoryReply::Unavailable }
+    else { InventoryReply::Failed }
 }
 
 pub fn release_source(pin: bool, tools: bool) -> (source: u8)

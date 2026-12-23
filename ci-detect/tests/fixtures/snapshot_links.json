@@ -1,0 +1,206 @@
+[
+  {
+    "name": "schema-2-table-file",
+    "request": {"regular":["Meta/FILEMAP.toml","skills/example/SKILL.md"],"links":[[".agents/skills","../skills/example/SKILL.md"]],"documents":[["Meta/FILEMAP.toml","schema_version = 2\n[[files]]\npattern = '.agents/skills'\nruntime_disposition = 'committed-source'\nsymlink = { target = '../skills/example/SKILL.md', kind = 'file' }\n"]]},
+    "code": 0,
+    "stderr": ""
+  },
+  {
+    "name": "schema-2-table-directory",
+    "request": {"regular":["Meta/FILEMAP.toml","skills/example/SKILL.md"],"links":[[".agents/skills","../skills"]],"documents":[["Meta/FILEMAP.toml","schema_version = 2\n[[files]]\npattern = '.agents/skills'\nruntime_disposition = 'committed-source'\nsymlink = { target = '../skills', kind = 'directory' }\n"]]},
+    "code": 0,
+    "stderr": ""
+  },
+  {
+    "name": "schema-2-inline-file",
+    "request": {"regular":["Meta/FILEMAP.toml","skills/example/SKILL.md"],"links":[[".agents/skills","../skills/example/SKILL.md"]],"documents":[["Meta/FILEMAP.toml","schema_version = 2\nfiles = [{ pattern = '.agents/skills', runtime_disposition = 'committed-source', symlink = { target = '../skills/example/SKILL.md', kind = 'file' } }]\n"]]},
+    "code": 0,
+    "stderr": ""
+  },
+  {
+    "name": "schema-2-inline-directory",
+    "request": {"regular":["Meta/FILEMAP.toml","skills/example/SKILL.md"],"links":[[".agents/skills","../skills"]],"documents":[["Meta/FILEMAP.toml","schema_version = 2\nfiles = [{ pattern = '.agents/skills', runtime_disposition = 'committed-source', symlink = { target = '../skills', kind = 'directory' } }]\n"]]},
+    "code": 0,
+    "stderr": ""
+  },
+  {
+    "name": "schema-3-table-file",
+    "request": {"regular":["Meta/FILEMAP.toml","skills/example/SKILL.md"],"links":[[".agents/skills","../skills/example/SKILL.md"]],"documents":[["Meta/FILEMAP.toml","schema_version = 3\n[[files]]\npattern = '.agents/skills'\nruntime_disposition = 'committed-source'\nsymlink = { target = '../skills/example/SKILL.md', kind = 'file' }\n"]]},
+    "code": 0,
+    "stderr": ""
+  },
+  {
+    "name": "schema-3-table-directory",
+    "request": {"regular":["Meta/FILEMAP.toml","skills/example/SKILL.md"],"links":[[".agents/skills","../skills"]],"documents":[["Meta/FILEMAP.toml","schema_version = 3\n[[files]]\npattern = '.agents/skills'\nruntime_disposition = 'committed-source'\nsymlink = { target = '../skills', kind = 'directory' }\n"]]},
+    "code": 0,
+    "stderr": ""
+  },
+  {
+    "name": "schema-3-inline-file",
+    "request": {"regular":["Meta/FILEMAP.toml","skills/example/SKILL.md"],"links":[[".agents/skills","../skills/example/SKILL.md"]],"documents":[["Meta/FILEMAP.toml","schema_version = 3\nfiles = [{ pattern = '.agents/skills', runtime_disposition = 'committed-source', symlink = { target = '../skills/example/SKILL.md', kind = 'file' } }]\n"]]},
+    "code": 0,
+    "stderr": ""
+  },
+  {
+    "name": "schema-3-inline-directory",
+    "request": {"regular":["Meta/FILEMAP.toml","skills/example/SKILL.md"],"links":[[".agents/skills","../skills"]],"documents":[["Meta/FILEMAP.toml","schema_version = 3\nfiles = [{ pattern = '.agents/skills', runtime_disposition = 'committed-source', symlink = { target = '../skills', kind = 'directory' } }]\n"]]},
+    "code": 0,
+    "stderr": ""
+  },
+  {
+    "name": "fragment",
+    "request": {"regular":["Meta/FILEMAP.toml","Meta/FILEMAP.alias.toml","skills/example/SKILL.md"],"links":[[".agents/skills","../skills"]],"documents":[["Meta/FILEMAP.toml","schema_version = 6\ninclude = ['FILEMAP.alias.toml']\n"],["Meta/FILEMAP.alias.toml","schema_version = 6\n[[files]]\npattern = '.agents/skills'\nruntime_disposition = 'committed-source'\nsymlink = { target = '../skills', kind = 'directory' }\n"]]},
+    "code": 0,
+    "stderr": ""
+  },
+  {
+    "name": "missing-fragment",
+    "request": {"regular":["Meta/FILEMAP.toml","Meta/FILEMAP.alias.toml","skills/example/SKILL.md"],"links":[[".agents/skills","../skills"]],"documents":[["Meta/FILEMAP.toml","schema_version = 6\ninclude = ['FILEMAP.alias.toml']\n"]]},
+    "code": 2,
+    "stderr": "FILEMAP_SNAPSHOT_INVALID plain FILEMAP missing from snapshot: Meta/FILEMAP.alias.toml\n"
+  },
+  {
+    "name": "agent",
+    "request": {"regular":["Meta/FILEMAP.toml","CLAUDE.md"],"links":[["AGENTS.md","CLAUDE.md"]],"documents":[["Meta/FILEMAP.toml","schema_version = 6\n[[files]]\npattern = 'AGENTS.md'\nruntime_disposition = 'committed-source'\nsymlink = { target = 'CLAUDE.md', kind = 'file' }\n"]]},
+    "code": 0,
+    "stderr": ""
+  },
+  {
+    "name": "other-target-0",
+    "request": {"regular":["Meta/FILEMAP.toml","CLAUDE.md"],"links":[["AGENTS.md","OTHER.md"]],"documents":[["Meta/FILEMAP.toml","schema_version = 6\n[[files]]\npattern = 'AGENTS.md'\nruntime_disposition = 'committed-source'\nsymlink = { target = 'CLAUDE.md', kind = 'file' }\n"]]},
+    "code": 2,
+    "stderr": "FILEMAP_SNAPSHOT_INVALID non-regular repository entry AGENTS.md: symlink target must exactly match its FILEMAP declaration\n"
+  },
+  {
+    "name": "other-target-1",
+    "request": {"regular":["Meta/FILEMAP.toml","CLAUDE.md"],"links":[["AGENTS.md","./CLAUDE.md"]],"documents":[["Meta/FILEMAP.toml","schema_version = 6\n[[files]]\npattern = 'AGENTS.md'\nruntime_disposition = 'committed-source'\nsymlink = { target = 'CLAUDE.md', kind = 'file' }\n"]]},
+    "code": 2,
+    "stderr": "FILEMAP_SNAPSHOT_INVALID non-regular repository entry AGENTS.md: symlink target must exactly match its FILEMAP declaration\n"
+  },
+  {
+    "name": "other-target-2",
+    "request": {"regular":["Meta/FILEMAP.toml","CLAUDE.md"],"links":[["AGENTS.md","../CLAUDE.md"]],"documents":[["Meta/FILEMAP.toml","schema_version = 6\n[[files]]\npattern = 'AGENTS.md'\nruntime_disposition = 'committed-source'\nsymlink = { target = 'CLAUDE.md', kind = 'file' }\n"]]},
+    "code": 2,
+    "stderr": "FILEMAP_SNAPSHOT_INVALID non-regular repository entry AGENTS.md: symlink target must exactly match its FILEMAP declaration\n"
+  },
+  {
+    "name": "other-target-3",
+    "request": {"regular":["Meta/FILEMAP.toml","CLAUDE.md"],"links":[["AGENTS.md","AGENTS.md"]],"documents":[["Meta/FILEMAP.toml","schema_version = 6\n[[files]]\npattern = 'AGENTS.md'\nruntime_disposition = 'committed-source'\nsymlink = { target = 'CLAUDE.md', kind = 'file' }\n"]]},
+    "code": 2,
+    "stderr": "FILEMAP_SNAPSHOT_INVALID non-regular repository entry AGENTS.md: symlink target must exactly match its FILEMAP declaration\n"
+  },
+  {
+    "name": "other-target-4",
+    "request": {"regular":["Meta/FILEMAP.toml","CLAUDE.md"],"links":[["AGENTS.md","/tmp/CLAUDE.md"]],"documents":[["Meta/FILEMAP.toml","schema_version = 6\n[[files]]\npattern = 'AGENTS.md'\nruntime_disposition = 'committed-source'\nsymlink = { target = 'CLAUDE.md', kind = 'file' }\n"]]},
+    "code": 2,
+    "stderr": "FILEMAP_SNAPSHOT_INVALID non-regular repository entry AGENTS.md: symlink target must exactly match its FILEMAP declaration\n"
+  },
+  {
+    "name": "other-path-0",
+    "request": {"regular":["Meta/FILEMAP.toml","CLAUDE.md"],"links":[["other.md","CLAUDE.md"]],"documents":[["Meta/FILEMAP.toml","schema_version = 6\n[[files]]\npattern = 'AGENTS.md'\nruntime_disposition = 'committed-source'\nsymlink = { target = 'CLAUDE.md', kind = 'file' }\n"]]},
+    "code": 2,
+    "stderr": "FILEMAP_SNAPSHOT_INVALID non-regular repository entry other.md: symlink target must exactly match its FILEMAP declaration\n"
+  },
+  {
+    "name": "other-path-1",
+    "request": {"regular":["Meta/FILEMAP.toml","CLAUDE.md"],"links":[["agents.md","CLAUDE.md"]],"documents":[["Meta/FILEMAP.toml","schema_version = 6\n[[files]]\npattern = 'AGENTS.md'\nruntime_disposition = 'committed-source'\nsymlink = { target = 'CLAUDE.md', kind = 'file' }\n"]]},
+    "code": 2,
+    "stderr": "FILEMAP_SNAPSHOT_INVALID non-regular repository entry agents.md: symlink target must exactly match its FILEMAP declaration\n"
+  },
+  {
+    "name": "other-path-2",
+    "request": {"regular":["Meta/FILEMAP.toml","CLAUDE.md"],"links":[["nested/AGENTS.md","CLAUDE.md"]],"documents":[["Meta/FILEMAP.toml","schema_version = 6\n[[files]]\npattern = 'AGENTS.md'\nruntime_disposition = 'committed-source'\nsymlink = { target = 'CLAUDE.md', kind = 'file' }\n"]]},
+    "code": 2,
+    "stderr": "FILEMAP_SNAPSHOT_INVALID non-regular repository entry nested/AGENTS.md: symlink target must exactly match its FILEMAP declaration\n"
+  },
+  {
+    "name": "missing-declaration",
+    "request": {"regular":["Meta/FILEMAP.toml","CLAUDE.md"],"links":[["AGENTS.md","CLAUDE.md"]],"documents":[["Meta/FILEMAP.toml","schema_version = 6\n"]]},
+    "code": 2,
+    "stderr": "FILEMAP_SNAPSHOT_INVALID non-regular repository entry AGENTS.md: symlink target must exactly match its FILEMAP declaration\n"
+  },
+  {
+    "name": "missing-file",
+    "request": {"regular":["Meta/FILEMAP.toml"],"links":[["AGENTS.md","CLAUDE.md"]],"documents":[["Meta/FILEMAP.toml","schema_version = 6\n[[files]]\npattern = 'AGENTS.md'\nruntime_disposition = 'committed-source'\nsymlink = { target = 'CLAUDE.md', kind = 'file' }\n"]]},
+    "code": 2,
+    "stderr": "FILEMAP_SNAPSHOT_INVALID non-regular repository entry AGENTS.md: plain target file must be present in the same snapshot\n"
+  },
+  {
+    "name": "agent-directory",
+    "request": {"regular":["Meta/FILEMAP.toml","CLAUDE.md/a"],"links":[["AGENTS.md","CLAUDE.md"]],"documents":[["Meta/FILEMAP.toml","schema_version = 6\n[[files]]\npattern = 'AGENTS.md'\nruntime_disposition = 'committed-source'\nsymlink = { target = 'CLAUDE.md', kind = 'file' }\n"]]},
+    "code": 2,
+    "stderr": "FILEMAP_SNAPSHOT_INVALID non-regular repository entry AGENTS.md: plain target file must be present in the same snapshot\n"
+  },
+  {
+    "name": "agent-chain",
+    "request": {"regular":["Meta/FILEMAP.toml","other"],"links":[["AGENTS.md","CLAUDE.md"],["CLAUDE.md","other"]],"documents":[["Meta/FILEMAP.toml","schema_version = 6\n[[files]]\npattern = 'AGENTS.md'\nruntime_disposition = 'committed-source'\nsymlink = { target = 'CLAUDE.md', kind = 'file' }\n"]]},
+    "code": 2,
+    "stderr": "FILEMAP_SNAPSHOT_INVALID non-regular repository entry AGENTS.md: symlink target must have no symlink ancestors or chains\n"
+  },
+  {
+    "name": "wrong-kind-or-target-0",
+    "request": {"regular":["Meta/FILEMAP.toml","skills/example/SKILL.md"],"links":[[".agents/skills","../skills"]],"documents":[["Meta/FILEMAP.toml","schema_version = 6\n[[files]]\npattern = '.agents/skills'\nruntime_disposition = 'committed-source'\nsymlink = { target = '../skills', kind = 'file' }\n"]]},
+    "code": 2,
+    "stderr": "FILEMAP_SNAPSHOT_INVALID non-regular repository entry .agents/skills: plain target file must be present in the same snapshot\n"
+  },
+  {
+    "name": "wrong-kind-or-target-1",
+    "request": {"regular":["Meta/FILEMAP.toml","skills/example/SKILL.md"],"links":[[".agents/skills","../absent"]],"documents":[["Meta/FILEMAP.toml","schema_version = 6\n[[files]]\npattern = '.agents/skills'\nruntime_disposition = 'committed-source'\nsymlink = { target = '../absent', kind = 'directory' }\n"]]},
+    "code": 2,
+    "stderr": "FILEMAP_SNAPSHOT_INVALID non-regular repository entry .agents/skills: target directory must contain plain files, all present in the same snapshot\n"
+  },
+  {
+    "name": "wrong-kind-or-target-2",
+    "request": {"regular":["Meta/FILEMAP.toml","skills/example/SKILL.md"],"links":[[".agents/skills","../skills/example/SKILL.md"]],"documents":[["Meta/FILEMAP.toml","schema_version = 6\n[[files]]\npattern = '.agents/skills'\nruntime_disposition = 'committed-source'\nsymlink = { target = '../skills/example/SKILL.md', kind = 'directory' }\n"]]},
+    "code": 2,
+    "stderr": "FILEMAP_SNAPSHOT_INVALID non-regular repository entry .agents/skills: target directory must contain plain files, all present in the same snapshot\n"
+  },
+  {
+    "name": "wrong-kind-or-target-3",
+    "request": {"regular":["Meta/FILEMAP.toml","skills/example/SKILL.md"],"links":[[".agents/skills","../../outside"]],"documents":[["Meta/FILEMAP.toml","schema_version = 6\n[[files]]\npattern = '.agents/skills'\nruntime_disposition = 'committed-source'\nsymlink = { target = '../../outside', kind = 'directory' }\n"]]},
+    "code": 2,
+    "stderr": "FILEMAP_SNAPSHOT_INVALID Invalid FILEMAP at Meta/FILEMAP.toml:files[0]: symlink target must be a canonical relative path within the repository.\n"
+  },
+  {
+    "name": "wrong-kind-or-target-4",
+    "request": {"regular":["Meta/FILEMAP.toml","skills/example/SKILL.md"],"links":[[".agents/skills","/tmp/outside"]],"documents":[["Meta/FILEMAP.toml","schema_version = 6\n[[files]]\npattern = '.agents/skills'\nruntime_disposition = 'committed-source'\nsymlink = { target = '/tmp/outside', kind = 'directory' }\n"]]},
+    "code": 2,
+    "stderr": "FILEMAP_SNAPSHOT_INVALID Invalid FILEMAP at Meta/FILEMAP.toml:files[0]: symlink target must be a canonical relative path within the repository.\n"
+  },
+  {
+    "name": "wrong-kind-or-target-5",
+    "request": {"regular":["Meta/FILEMAP.toml","skills/example/SKILL.md"],"links":[[".agents/skills","../.lake"]],"documents":[["Meta/FILEMAP.toml","schema_version = 6\n[[files]]\npattern = '.agents/skills'\nruntime_disposition = 'committed-source'\nsymlink = { target = '../.lake', kind = 'directory' }\n"]]},
+    "code": 2,
+    "stderr": "FILEMAP_SNAPSHOT_INVALID Invalid FILEMAP at Meta/FILEMAP.toml:files[0]: symlink cannot alias Git/cache state, FILEMAP, itself or an ancestor directory.\n"
+  },
+  {
+    "name": "wrong-kind-or-target-6",
+    "request": {"regular":["Meta/FILEMAP.toml","skills/example/SKILL.md"],"links":[[".agents/skills","../.git"]],"documents":[["Meta/FILEMAP.toml","schema_version = 6\n[[files]]\npattern = '.agents/skills'\nruntime_disposition = 'committed-source'\nsymlink = { target = '../.git', kind = 'directory' }\n"]]},
+    "code": 2,
+    "stderr": "FILEMAP_SNAPSHOT_INVALID Invalid FILEMAP at Meta/FILEMAP.toml:files[0]: symlink cannot alias Git/cache state, FILEMAP, itself or an ancestor directory.\n"
+  },
+  {
+    "name": "raw-replacement",
+    "request": {"regular":["Meta/FILEMAP.toml","real�"],"links":[["alias","real�"]],"documents":[["Meta/FILEMAP.toml","schema_version = 6\n[[files]]\npattern = 'alias'\nruntime_disposition = 'committed-source'\nsymlink = { target = 'real�', kind = 'file' }\n"]]},
+    "code": 0,
+    "stderr": ""
+  },
+  {
+    "name": "directory-with-link",
+    "request": {"regular":["Meta/FILEMAP.toml","skills/example/SKILL.md"],"links":[[".agents/skills","../skills"],["skills/jump","other"]],"documents":[["Meta/FILEMAP.toml","schema_version = 6\n[[files]]\npattern = '.agents/skills'\nruntime_disposition = 'committed-source'\nsymlink = { target = '../skills', kind = 'directory' }\n"]]},
+    "code": 2,
+    "stderr": "FILEMAP_SNAPSHOT_INVALID non-regular repository entry .agents/skills: target directory must contain plain files, all present in the same snapshot\n"
+  },
+  {
+    "name": "file-and-directory",
+    "request": {"regular":["Meta/FILEMAP.toml","skills/example/SKILL.md","skills"],"links":[[".agents/skills","../skills"]],"documents":[["Meta/FILEMAP.toml","schema_version = 6\n[[files]]\npattern = '.agents/skills'\nruntime_disposition = 'committed-source'\nsymlink = { target = '../skills', kind = 'directory' }\n"]]},
+    "code": 2,
+    "stderr": "FILEMAP_SNAPSHOT_INVALID non-regular repository entry .agents/skills: target directory must contain plain files, all present in the same snapshot\n"
+  },
+  {
+    "name": "directory-restored",
+    "request": {"regular":["Meta/FILEMAP.toml","skills/example/SKILL.md"],"links":[[".agents/skills","../skills"]],"documents":[["Meta/FILEMAP.toml","schema_version = 6\n[[files]]\npattern = '.agents/skills'\nruntime_disposition = 'committed-source'\nsymlink = { target = '../skills', kind = 'directory' }\n"]]},
+    "code": 0,
+    "stderr": ""
+  }
+]

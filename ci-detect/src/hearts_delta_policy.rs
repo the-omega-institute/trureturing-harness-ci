@@ -21,11 +21,17 @@ pub(crate) open spec fn direct(path: Seq<u16>) -> bool {
             && super::bootstrap::occurs(path, seq![46u16, 108, 101, 97, 110], false, path.len() - 5))
 }
 
+pub(crate) fn under_frozen_root(path: &[u16]) -> (hit: bool)
+    ensures hit == frozen(path@),
+{
+    super::bootstrap::matches(path, &ROOT, 1, false)
+}
+
 pub(crate) fn scoped(path: &[u16]) -> (hit: bool)
     ensures hit == (path@ == HEARTS@ || frozen(path@)),
 {
     super::finding::ordinal(path, &HEARTS) == 0
-        || super::bootstrap::matches(path, &ROOT, 1, false)
+        || under_frozen_root(path)
 }
 
 // Request the original producer predicate only after exhausting Changes.Paths.
@@ -42,7 +48,7 @@ pub(crate) fn needs_producer(paths: &[&[u16]]) -> (probe: bool)
         let path = paths[i];
         if super::finding::ordinal(path, &HEARTS) == 0
             || super::finding::ordinal(path, &AUTHORIZATION) == 0
-            || super::bootstrap::matches(path, &ROOT, 1, false)
+            || under_frozen_root(path)
             || super::generality::formal(path, &[68u16, 53, 47], &[46u16, 108, 101, 97, 110]) {
             assert(direct(paths@[i as int]@));
             return false;
@@ -94,7 +100,7 @@ pub(crate) fn indices(paths: &[&[u16]], kinds: Option<&[i32]>) -> (rows: Vec<i32
         let path = paths[i];
         let take = match kinds {
             Some(ks) => super::finding::ordinal(path, &HEARTS) == 0 && (ks[i] == 1 || ks[i] == 2),
-            None => super::bootstrap::matches(path, &ROOT, 1, false),
+            None => under_frozen_root(path),
         };
         if take { rows.push(i as i32); }
         proof { reveal_with_fuel(prefix, 2); }

@@ -53,40 +53,59 @@ impl Reader {
     }
 
     fn evaluate(&self) -> Result<()> {
-        let mut records: Vec<(usize, Vec<u16>, Vec<u16>)> = Vec::new();
-        let mut counts: HashMap<Vec<u16>, usize> = HashMap::new();
-        let invalid = "expected the canonical Lean header at byte zero (six-line legacy header or seven-line header with utility)";
-        for index in 0..self.count {
-            let path = self.text(Field::Path, index)?;
-            let header = self.flag(Field::Header, index)?;
-            if canonical_headers::first(header) {
-                self.emit(index, &invalid.encode_utf16().collect::<Vec<_>>())?;
-                continue;
-            }
-            let gid = self.text(Field::Gid, index)?;
-            *counts.entry(gid.clone()).or_default() += 1;
-            records.push((index, path, gid));
-        }
-
-        for (index, path, gid) in &records {
-            // FormalFiles already selected the .lean suffix. The reference
-            // takes the stem before consulting counts or the shared parser.
-            let expected = &path[..path.len().checked_sub(5).ok_or(())?];
-            let count = *counts.get(gid).ok_or(())?;
-            let parsed =
-                canonical_headers::needs_parse(count) && self.flag(Field::Parse, *index)?;
-            if canonical_headers::second(count, parsed, gid, expected) {
-                let mut message = Vec::new();
-                append_ascii(&mut message, "GID '");
-                message.extend(gid);
-                append_ascii(&mut message, "' does not match '");
-                message.extend(expected);
-                append_ascii(&mut message, "'");
-                self.emit(*index, &message)?;
-            }
-        }
-        Ok(())
+        evaluate(
+            self.count,
+            |i| self.text(Field::Path, i),
+            |i| Ok(self.flag(Field::Header, i)?.then_some(i)),
+            |i| self.text(Field::Gid, i),
+            |i, _| self.flag(Field::Parse, i),
+            |i, message| self.emit(i, message),
+        )
     }
+}
+
+// Both callers enumerate the selected files before reading any header. A
+// present header with an empty trimmed GID still participates in counting.
+pub(crate) fn evaluate<H>(
+    count: usize,
+    read_path: impl Fn(usize) -> Result<Vec<u16>>,
+    mut read_header: impl FnMut(usize) -> Result<Option<H>>,
+    read_gid: impl Fn(H) -> Result<Vec<u16>>,
+    parse: impl Fn(usize, &[u16]) -> Result<bool>,
+    mut emit: impl FnMut(usize, &[u16]) -> Result<()>,
+) -> Result<()> {
+    let mut records: Vec<(usize, Vec<u16>, Vec<u16>)> = Vec::new();
+    let mut counts: HashMap<Vec<u16>, usize> = HashMap::new();
+    let invalid = "expected the canonical Lean header at byte zero (six-line legacy header or seven-line header with utility)";
+    for index in 0..count {
+        let path = read_path(index)?;
+        let header = read_header(index)?;
+        if canonical_headers::first(header.is_some()) {
+            emit(index, &invalid.encode_utf16().collect::<Vec<_>>())?;
+            continue;
+        }
+        let gid = read_gid(header.ok_or(())?)?;
+        *counts.entry(gid.clone()).or_default() += 1;
+        records.push((index, path, gid));
+    }
+
+    for (index, path, gid) in &records {
+        // FormalFiles already selected the .lean suffix. The reference
+        // takes the stem before consulting counts or the shared parser.
+        let expected = &path[..path.len().checked_sub(5).ok_or(())?];
+        let count = *counts.get(gid).ok_or(())?;
+        let parsed = canonical_headers::needs_parse(count) && parse(*index, gid)?;
+        if canonical_headers::second(count, parsed, gid, expected) {
+            let mut message = Vec::new();
+            append_ascii(&mut message, "GID '");
+            message.extend(gid);
+            append_ascii(&mut message, "' does not match '");
+            message.extend(expected);
+            append_ascii(&mut message, "'");
+            emit(*index, &message)?;
+        }
+    }
+    Ok(())
 }
 
 fn append_ascii(output: &mut Vec<u16>, text: &str) {

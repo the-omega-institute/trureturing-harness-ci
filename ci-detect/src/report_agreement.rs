@@ -5,7 +5,7 @@ use std::collections::{BTreeMap, BTreeSet};
 // The outer call visits the manifest. Capture re-enters this driver in
 // bundle mode inside the owner's using scopes. No row, pointer or callback
 // is retained between calls, including when verification or disposal fails.
-fn drive(
+pub(crate) fn drive(
     bundle: bool,
     artifacts: usize,
     targets: usize,
@@ -106,20 +106,29 @@ unsafe fn first_indices(
     if count > 0 && (!valid_span(names, count) || !valid_span(lengths, count)) {
         return None;
     }
-    let mut indexes = BTreeMap::new();
-    let mut first = Vec::with_capacity(count);
-    for i in 0..count {
+    ordinal_indices((0..count).map(|i| {
         let len = unsafe { *lengths.add(i) };
         let ptr = unsafe { *names.add(i) };
         if len < 0 || (len != 0 && !valid_span(ptr, len as usize)) {
             return None;
         }
-        let name = if len == 0 {
+        Some(if len == 0 {
             &[][..]
         } else {
             unsafe { std::slice::from_raw_parts(ptr, len as usize) }
-        };
-        first.push(*indexes.entry(name).or_insert(i));
+        })
+    }))
+}
+
+// Compare names as exact code units, including any trailing separator.
+// The FFI adapter can also supply an invalid span, which stops the scan.
+pub(crate) fn ordinal_indices<T: Ord>(
+    names: impl ExactSizeIterator<Item = Option<T>>,
+) -> Option<Vec<usize>> {
+    let mut indexes = BTreeMap::new();
+    let mut first = Vec::with_capacity(names.len());
+    for (i, name) in names.enumerate() {
+        first.push(*indexes.entry(name?).or_insert(i));
     }
     Some(first)
 }
@@ -223,6 +232,20 @@ fn scoped_inputs_keep_ordinal_artifacts_and_per_bundle_membership() {
     );
 }
 
+pub(crate) fn protected_paths_match<T: AsRef<[u16]>>(sets: [BTreeSet<T>; 2]) -> bool {
+    let [expected, supplied] = sets.map(|set| {
+        set.into_iter()
+            .map(|path| {
+                path.as_ref()
+                    .iter()
+                    .flat_map(|u| u.to_le_bytes())
+                    .collect::<Vec<_>>()
+            })
+            .collect::<Vec<_>>()
+    });
+    policy::report_roots_equal(&expected, &supplied)
+}
+
 /// # Safety
 /// Pin both tables and all individual UTF-16 paths for this call. Each
 /// pointer must cover its declared length in one readable allocation.
@@ -256,16 +279,7 @@ pub unsafe extern "C" fn trureturing_protected_paths_v1(
             let units = unsafe { std::slice::from_raw_parts(ptr, len as usize) };
             sets[usize::from(i >= split as usize)].insert(units);
         }
-        let [expected, supplied] = sets.map(|set| {
-            set.into_iter()
-                .map(|path| {
-                    path.iter()
-                        .flat_map(|u| u.to_le_bytes())
-                        .collect::<Vec<_>>()
-                })
-                .collect::<Vec<_>>()
-        });
-        i32::from(policy::report_roots_equal(&expected, &supplied))
+        i32::from(protected_paths_match(sets))
     })
     .unwrap_or(-1)
 }
@@ -342,12 +356,12 @@ fn manifest_checks_termination_before_empty_fields() {
     assert_eq!(unsafe { trureturing_path_manifest_v1(&0, -1) }, u32::MAX);
 }
 
-#[derive(Deserialize)]
+#[derive(Deserialize, serde::Serialize, Default)]
 #[serde(deny_unknown_fields)]
 pub struct Request {
-    requested: BTreeSet<String>,
-    observed: BTreeSet<String>,
-    repeated: Vec<[String; 3]>,
+    pub(crate) requested: BTreeSet<String>,
+    pub(crate) observed: BTreeSet<String>,
+    pub(crate) repeated: Vec<[String; 3]>,
 }
 
 fn names(set: &BTreeSet<String>) -> Vec<Vec<u8>> {

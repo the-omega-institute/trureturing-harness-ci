@@ -84,7 +84,7 @@ impl Request {
     }
 }
 
-const REGISTRATIONS: [&str; 4] = [
+pub(crate) const REGISTRATIONS: [&str; 4] = [
     ".config/mise/conf.d/compiled-judge-runtime.toml",
     "Meta/ReportProducers/lean-managed-project.json",
     "Meta/ReportProducers/inspector-planning-sources.json",
@@ -213,7 +213,7 @@ impl RetiredInspector {
     }
 }
 
-fn sha256_hex(bytes: &[u8]) -> String {
+pub(crate) fn sha256_hex(bytes: &[u8]) -> String {
     Sha256::digest(bytes)
         .iter()
         .map(|byte| format!("{byte:02x}"))

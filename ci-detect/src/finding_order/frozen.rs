@@ -2,7 +2,7 @@ use crate::policy::frozen::{Step, accepts, advance, pin_matches, start, take};
 
 type Exchange = extern "C" fn(Step, i32) -> i32;
 
-fn evaluate(
+pub(crate) fn evaluate(
     authorization: bool,
     paths: &[&[u16]],
     mut visit: impl FnMut(Step, i32) -> i32,

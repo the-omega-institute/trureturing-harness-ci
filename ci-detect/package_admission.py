@@ -7,7 +7,7 @@ import tarfile
 from pathlib import Path
 
 
-def package(command, managed, source, runtime, output):
+def package(command, managed, source, readers, runtime, output):
     files = {"trureturing-admission": command}
     for path in sorted(managed.rglob("*")):
         if not path.is_file():
@@ -16,14 +16,18 @@ def package(command, managed, source, runtime, output):
         if relative.parts[0] == "runtimes" and relative.parts[1] != runtime:
             continue
         files["managed/" + relative.as_posix()] = path
-    for name in ("tools-release-members", "trureturing-lean-deposit", "trureturing-engineering", "trureturing-ci-check",
-                 "StrataLint.dll", "StrataLint.deps.json", "StrataLint.runtimeconfig.json",
+    if any("managed/StrataLint." + suffix in files for suffix in ("dll", "deps.json", "runtimeconfig.json")):
+        raise ValueError("unexpected legacy admission CLI")
+    locator = "libnethost.dylib" if runtime == "osx-arm64" else "libnethost.so"
+    for name in (locator, "nethost-notices/LICENSE.txt", "nethost-notices/ThirdPartyNotices.txt",
+                 "tools-release-members", "trureturing-lean-deposit", "trureturing-engineering", "trureturing-ci-check",
+                 "StrataLint.Scribe.deps.json", "StrataLint.Scribe.runtimeconfig.json", "Microsoft.CodeAnalysis.dll",
                  "StrataLint.Engine.dll", "StrataLint.Scribe.dll", "Microsoft.CodeAnalysis.CSharp.dll"):
         if "managed/" + name not in files:
             raise ValueError(f"missing published admission dependency: {name}")
     for logical in ("tools/StrataLint.Engine/RepositoryIo/RegisteredCheckMaterials.cs",
                     "tools/Trureturing.Truth/YamlSubsetParser.cs"):
-        files["sources/" + logical] = source / logical
+        files["sources/" + logical] = readers / logical
     materials = {}
     for catalog in ("rule-build-materials.json", "historical-delta-sources.json"):
         materials.update(json.loads(Path(__file__).with_name(catalog).read_bytes()))
@@ -52,7 +56,8 @@ if __name__ == "__main__":
     parser.add_argument("command", type=Path)
     parser.add_argument("managed", type=Path)
     parser.add_argument("source", type=Path)
+    parser.add_argument("readers", type=Path)
     parser.add_argument("runtime", choices=("linux-x64", "linux-arm64", "osx-arm64"))
     parser.add_argument("output", type=Path)
     args = parser.parse_args()
-    package(args.command, args.managed, args.source, args.runtime, args.output)
+    package(args.command, args.managed, args.source, args.readers, args.runtime, args.output)

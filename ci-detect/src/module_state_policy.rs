@@ -56,6 +56,36 @@ pub fn inspect(path: &[u16]) -> (step: Step)
     if super::bootstrap::matches(path, &frontier, 1, false) { Step::Skip } else { Step::State }
 }
 
+// SL-034 asks only whether LeanTruthStates derived Closed.
+// Any Open evidence takes precedence over Tail. Neither can be Closed.
+pub fn closed(frontier: bool, task: bool, sorry: bool, assumptions: bool,
+    axiom: bool, nonstandard: bool) -> (yes: bool)
+    ensures yes == (!(frontier || task || sorry) && !(assumptions || axiom || nonstandard)),
+{
+    if frontier || task || sorry { return false; }
+    !assumptions && !axiom && !nonstandard
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum State { Closed, Open, Tail }
+
+// SL-008 also reports the precise state when a frozen module is not closed.
+pub fn resolve(frontier: bool, task: bool, sorry: bool, assumptions: bool,
+    axiom: bool, nonstandard: bool) -> (state: State)
+    ensures
+        (state == State::Open) == (frontier || task || sorry),
+        (state == State::Tail) == (!(frontier || task || sorry) && (assumptions || axiom || nonstandard)),
+        (state == State::Closed) == (!(frontier || task || sorry) && !(assumptions || axiom || nonstandard)),
+{
+    if closed(frontier, task, sorry, assumptions, axiom, nonstandard) {
+        State::Closed
+    } else if frontier || task || sorry {
+        State::Open
+    } else {
+        State::Tail
+    }
+}
+
 // TruthState.Closed is zero. Missing entries and all other states skip.
 pub fn decision(state: i32, canonical: Option<bool>, present: Option<bool>) -> (step: Step)
     ensures

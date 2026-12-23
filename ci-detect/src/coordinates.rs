@@ -108,16 +108,19 @@ pub(crate) enum Event {
 pub(crate) type Exchange =
     extern "C" fn(Event, i32, *const u8, i32, *const u8, i32, *mut i32, *mut i32) -> i32;
 
-pub(crate) struct PathRule {
+pub(crate) type Facts<'a> =
+    dyn Fn(Event, i32, &str, &str, i32, i32) -> Result<(u32, i32, i32), ()> + 'a;
+
+pub(crate) struct PathRule<'a> {
     pub(crate) index: i32,
-    pub(crate) exchange: Exchange,
+    pub(crate) exchange: &'a Facts<'a>,
     pub(crate) severity: i32,
     pub(crate) effect: i32,
 }
 
 pub(crate) type Issue = policy::PathIssue<String>;
 
-impl PathRule {
+impl PathRule<'_> {
     fn query(&self, event: Event, x: &str, y: &str) -> Result<(u32, i32, i32), ()> {
         self.call(event, x, y, 0, 0)
     }
@@ -127,22 +130,10 @@ impl PathRule {
         event: Event,
         x: &str,
         y: &str,
-        mut first: i32,
-        mut second: i32,
+        first: i32,
+        second: i32,
     ) -> Result<(u32, i32, i32), ()> {
-        let code = (self.exchange)(
-            event,
-            self.index,
-            x.as_ptr(),
-            i32::try_from(x.len()).map_err(|_| ())?,
-            y.as_ptr(),
-            i32::try_from(y.len()).map_err(|_| ())?,
-            &mut first,
-            &mut second,
-        );
-        // A negative response means the caller captured an exception. Do
-        // not ask for another fact or issue a diagnostic after that point.
-        Ok((u32::try_from(code).map_err(|_| ())?, first, second))
+        (self.exchange)(event, self.index, x, y, first, second)
     }
 
     pub(crate) fn selected(&self) -> Result<bool, ()> {
@@ -389,22 +380,26 @@ pub unsafe extern "C" fn trureturing_source_impact_v1(
     // including an unpaired surrogate in an otherwise matching path.
     std::panic::catch_unwind(|| {
         let path = String::from_utf16_lossy(units);
-        policy::source_impact(
-            previous,
-            registered == 1,
-            path == "tools/StrataLint.Engine/StrataLint.Engine.csproj",
-            path.starts_with("tools/StrataLint.Engine/Rules/"),
-            path.ends_with(".cs"),
-            matches!(
-                path.as_str(),
-                "tools/StrataLint.Engine/Authorization/HeartsAuthorizationLedger.cs"
-                    | "tools/StrataLint.Engine/Coordinates/RepositoryPathPolicy.cs"
-                    | "tools/StrataLint.Engine/Coordinates/RepositoryPathPolicy.Paths.cs"
-            ),
-            crate::capacity_facts::structural_exclusion(&path),
-        )
+        source_impact(&path, previous, registered == 1)
     })
     .unwrap_or(INVALID)
+}
+
+pub(crate) fn source_impact(path: &str, previous: u32, registered: bool) -> u32 {
+    policy::source_impact(
+        previous,
+        registered,
+        path == "tools/StrataLint.Engine/StrataLint.Engine.csproj",
+        path.starts_with("tools/StrataLint.Engine/Rules/"),
+        path.ends_with(".cs"),
+        matches!(
+            path,
+            "tools/StrataLint.Engine/Authorization/HeartsAuthorizationLedger.cs"
+                | "tools/StrataLint.Engine/Coordinates/RepositoryPathPolicy.cs"
+                | "tools/StrataLint.Engine/Coordinates/RepositoryPathPolicy.Paths.cs"
+        ),
+        crate::capacity_facts::structural_exclusion(path),
+    )
 }
 
 #[cfg(test)]
@@ -651,6 +646,32 @@ mod tests {
 
     #[test]
     fn external_materials_take_priority_even_on_missing_or_conflicting_paths() {
+        fn check_exact(path: &str, expected_issues: usize) {
+            let name: Vec<_> = path.encode_utf16().collect();
+            let issues = std::cell::Cell::new(0);
+            crate::finding_order::evaluate_with(
+                0,
+                &[&name],
+                &|event, _, message, _, severity, effect| match event {
+                    Event::Match => Ok((EXACT, 1, 0)),
+                    Event::Shape => {
+                        assert_eq!((event as i32, severity, effect), (0, 2, 1), "{path}");
+                        assert!(
+                            message.contains("trureturing-experiments"),
+                            "{path}: {message}"
+                        );
+                        issues.set(issues.get() + 1);
+                        Ok((0, severity, effect))
+                    }
+                    _ => panic!("{path}: unexpected {event:?}"),
+                },
+                2,
+                1,
+            )
+            .unwrap();
+            assert_eq!(issues.get(), expected_issues, "{path}");
+        }
+
         for count in [0, 1, 2] {
             let flags = if count == 1 { EXACT } else { 0 };
             for path in [
@@ -659,16 +680,34 @@ mod tests {
                 "docs/reports/sub/README.md",
                 "docs/reports/LICENSE/results.txt",
                 "docs/reports/licenses/x.json",
+                "docs/reports/new/results.json",
+                "docs/reports/new/probe.py",
+                "docs/reports/new/README.md",
+                "docs/reports/new/results.txt",
+                "docs/reports/licenses/results.json",
+                "docs/reports/new/results-LICENSE.json",
+                "experiments/new/probe.py",
+                "Evidence/D5/experiments/D5-X0001.run.json",
             ] {
                 assert_eq!(call(0, path, count, flags), 2);
+                if count == 1 {
+                    check_exact(path, 1);
+                }
             }
             for path in [
                 "docs/reports/README.md",
                 "docs/reports/licenses/sub/x.md",
                 "docs/reports/x/third-party-notice.txt",
                 "docs/reports/LICENSE-MIT.txt",
+                "docs/reports/new/library-LICENSE.txt",
+                "docs/reports/new/library-NOTICE.txt",
+                "docs/reports/new/LICENSE-MIT.txt",
+                "docs/reports/licenses/third-party.md",
             ] {
                 assert_eq!(call(0, path, count, flags), if count == 1 { 0 } else { 3 });
+                if count == 1 {
+                    check_exact(path, 0);
+                }
             }
         }
     }

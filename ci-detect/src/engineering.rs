@@ -112,7 +112,7 @@ fn declarations(rows: &[Option<Declaration>]) -> u64 {
 
 const INVALID_REQUEST: u64 = u64::MAX;
 
-fn evaluate(operation: u32, units: &[u16]) -> u64 {
+pub(crate) fn evaluate(operation: u32, units: &[u16]) -> u64 {
     if operation == 0 {
         return u64::from(!policy::repository_path(units));
     }
@@ -149,34 +149,102 @@ pub unsafe extern "C" fn trureturing_engineering_v1(
 }
 
 #[cfg(test)]
+pub(crate) mod installed {
+    use std::{
+        env,
+        ffi::{CStr, CString, c_void},
+        os::unix::ffi::OsStrExt,
+        path::PathBuf,
+    };
+
+    pub(crate) struct Library(*mut c_void);
+
+    impl Library {
+        pub(crate) fn symbol(&self, name: &CStr) -> *mut c_void {
+            // SAFETY: the handle remains open for the duration of the check.
+            let symbol = unsafe { libc::dlsym(self.0, name.as_ptr()) };
+            assert!(!symbol.is_null(), "missing export {name:?}");
+            symbol
+        }
+    }
+
+    impl Drop for Library {
+        fn drop(&mut self) {
+            // SAFETY: each handle has one owner. All queries have returned.
+            let status = unsafe { libc::dlclose(self.0) };
+            if !std::thread::panicking() {
+                assert_eq!(status, 0);
+            }
+        }
+    }
+
+    pub(crate) fn check_archives(check: impl Fn(&Library)) {
+        let root = PathBuf::from(env::var_os("RUNNER_TEMP").expect("archive directory"));
+        assert!(root.is_absolute());
+        for package in ["reference", "installed"] {
+            let file = root.join(package).join("managed/trureturing-engineering");
+            assert!(file.symlink_metadata().unwrap().is_file());
+            let path = CString::new(file.as_os_str().as_bytes()).unwrap();
+            // SAFETY: the workflow verifies both archives before invoking this test.
+            let handle = unsafe { libc::dlopen(path.as_ptr(), libc::RTLD_NOW | libc::RTLD_LOCAL) };
+            assert!(!handle.is_null(), "cannot open {}", file.display());
+            check(&Library(handle));
+        }
+    }
+}
+
+#[cfg(test)]
 mod tests {
     use super::*;
     use serde_json::json;
 
-    fn call(operation: u32, value: &str) -> u64 {
+    type Evaluate = unsafe extern "C" fn(u32, *const u16, i32) -> u64;
+
+    fn call(evaluate: Evaluate, operation: u32, value: &str) -> u64 {
         let units: Vec<u16> = value.encode_utf16().collect();
-        unsafe { trureturing_engineering_v1(operation, units.as_ptr(), units.len() as i32) }
+        // SAFETY: the input stays pinned for the duration of the call.
+        unsafe { evaluate(operation, units.as_ptr(), units.len().try_into().unwrap()) }
     }
 
     #[test]
     fn path_machine_matches_the_segment_contract() {
-        fn visit(text: &mut String, remaining: u8) {
+        paths(trureturing_engineering_v1);
+    }
+
+    fn paths(evaluate: Evaluate) {
+        fn visit(evaluate: Evaluate, text: &mut String, remaining: u8) {
             let valid = !text.contains(['\\', '\0'])
                 && text.split('/').all(|p| !matches!(p, "" | "." | ".."));
-            assert_eq!(call(0, text) == 0, valid, "{text:?}");
+            assert_eq!(call(evaluate, 0, text), u64::from(!valid), "{text:?}");
             if remaining > 0 {
                 for c in ['.', '/', '\\', '\0', 'x', '\u{1f680}'] {
                     text.push(c);
-                    visit(text, remaining - 1);
+                    visit(evaluate, text, remaining - 1);
                     text.pop();
                 }
             }
         }
-        visit(&mut String::new(), 6);
+        visit(evaluate, &mut String::new(), 6);
+        for name in ["a/.b/c", "a/🚀", "..."] {
+            assert_eq!(call(evaluate, 0, name), 0);
+        }
+        // A path is borrowed as raw UTF-16, not decoded through JSON.
+        let surrogate = [0xd800];
+        assert_eq!(unsafe { evaluate(0, surrogate.as_ptr(), 1) }, 0);
+        assert_eq!(
+            unsafe { evaluate(1, surrogate.as_ptr(), 1) },
+            INVALID_REQUEST
+        );
     }
 
     #[test]
     fn inputs_are_unique_printable_literal_paths() {
+        inputs_contract(trureturing_engineering_v1);
+    }
+
+    fn inputs_contract(evaluate: Evaluate) {
+        let call = |op, text: &str| call(evaluate, op, text);
+        assert_eq!(call(1, "[]"), 0);
         assert_eq!(call(1, &json!(["a/f.cs", "A/f.cs"]).to_string()), 0);
         for set in [
             json!(null),
@@ -189,18 +257,43 @@ mod tests {
         ] {
             assert_eq!(call(1, &set.to_string()), 1);
         }
+        for input in ["a?", "b*", "../a", "a\tb", " a", "a ", "a:b", "a.cs"] {
+            assert_eq!(call(1, &json!(["a.cs", input]).to_string()), 1, "{input:?}");
+        }
         assert_eq!(call(2, "bad-json"), INVALID_REQUEST);
         assert_eq!(call(8, "[]"), INVALID_REQUEST);
     }
 
     #[test]
     fn first_error_retains_order_across_current_and_historical_projects() {
+        declaration_contract(trureturing_engineering_v1);
+    }
+
+    fn declaration_contract(evaluate: Evaluate) {
+        let call = |op, text: &str| call(evaluate, op, text);
         let first = json!({"Path":"P.csproj","Assembly":"P","Role":"production","OwnedTestAssembly":"T","References":[]});
         let test = json!({"Path":"T.csproj","Assembly":"T","Role":"owned-test","Owner":{"Path":"P.csproj","Assembly":"P"},"TestPartition":"t","References":["P.csproj"]});
-        assert_eq!(call(2, &json!([first, test]).to_string()), 0);
+        let independent = json!({
+            "Path":"odd/Program.csproj", "Assembly":"Explicit.Checks",
+            "Role":"cross-cutting-test", "TestPartition":"unit",
+            "References":["unavailable/Dependency.csproj"]
+        });
+        assert_eq!(call(2, &json!([first, test, independent]).to_string()), 0);
+        assert_eq!(call(2, &json!([independent, independent]).to_string()), 257);
+        for (key, value, code) in [
+            ("Owner", test["Owner"].clone(), 4),
+            ("TestPartition", json!(null), 5),
+        ] {
+            let mut bad = independent.clone();
+            bad[key] = value;
+            assert_eq!(call(2, &json!([bad]).to_string()), code);
+        }
         for (key, value, code) in [
             ("Path", json!("P.csproj"), 1),
             ("Assembly", json!("A:B"), 2),
+            ("Assembly", json!(null), 2),
+            ("Assembly", json!(" "), 2),
+            ("Path", json!("../Outside.csproj"), 1),
             ("Role", json!("test"), 2),
             ("OwnedTestAssembly", json!("T"), 3),
             ("Owner", json!(null), 4),
@@ -211,5 +304,18 @@ mod tests {
             bad[key] = value;
             assert_eq!(call(2, &json!([first, bad, null]).to_string()), 256 + code);
         }
+    }
+
+    #[test]
+    #[ignore = "requires the verified reference and freshly installed platform archives"]
+    fn installed_engineering_contract() {
+        installed::check_archives(|library| {
+            let symbol = library.symbol(c"trureturing_engineering_v1");
+            // SAFETY: this is the V1 signature. All calls finish before unload.
+            let entry = unsafe { std::mem::transmute::<*mut libc::c_void, Evaluate>(symbol) };
+            paths(entry);
+            inputs_contract(entry);
+            declaration_contract(entry);
+        });
     }
 }

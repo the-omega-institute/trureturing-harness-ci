@@ -24,6 +24,7 @@ pub mod report_sources;
 pub mod rule_build_inputs;
 mod rule_dispatch;
 mod source_catalog;
+pub mod source_entry;
 mod stage;
 mod stage_json;
 mod status;

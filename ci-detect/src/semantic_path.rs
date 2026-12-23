@@ -41,16 +41,20 @@ fn structured(path: &str) -> bool {
     if crate::git_projection::document(path) || crate::capacity_facts::problem_dossier(path) {
         return true;
     }
-    if let Some(module) = path
-        .strip_prefix("Golden/Frozen/state/")
-        .and_then(|s| s.strip_suffix(".lean.json"))
-    {
-        return module.split('/').all(|part| {
-            part.as_bytes().first().is_some_and(u8::is_ascii_uppercase)
-                && part.bytes().all(|b| b.is_ascii_alphanumeric() || b == b'_')
-        });
-    }
-    opaque_atom(path)
+    frozen_owner(path).is_some() || opaque_atom(path)
+}
+
+// Both the structured path classifier and the Lean plan use the canonical
+// module alphabet, including underscores after an uppercase initial.
+pub(crate) fn frozen_owner(path: &str) -> Option<&str> {
+    let owner = path
+        .strip_prefix("Golden/Frozen/state/")?
+        .strip_suffix(".json")?;
+    let module = owner.strip_suffix(".lean")?;
+    module
+        .split('/')
+        .all(|part| policy::lean_plan::segment(part.as_bytes()))
+        .then_some(owner)
 }
 
 fn opaque_atom(path: &str) -> bool {
@@ -59,7 +63,7 @@ fn opaque_atom(path: &str) -> bool {
         .is_some_and(|hash| policy::release_hex(hash.as_bytes(), true))
 }
 
-fn trusted_blob(value: &str) -> bool {
+pub(crate) fn trusted_blob(value: &str) -> bool {
     let id = before_lf(value);
     if let Some(hex) = id.strip_prefix("git-sha1:") {
         policy::inspector_revision(hex.as_bytes())
@@ -104,7 +108,7 @@ pub unsafe extern "C" fn trureturing_snapshot_body_v1(
     semantic::snapshot_body(opaque == 1, utf8, valid_oid)
 }
 
-fn historical(path: &str) -> u32 {
+pub(crate) fn historical(path: &str) -> u32 {
     semantic::historical(
         path.starts_with("docs/develop/theory/"),
         path == "Meta/BACKFILL.yaml" || path.starts_with("Meta/Digestion/backfill/"),

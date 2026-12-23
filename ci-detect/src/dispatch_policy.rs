@@ -5,6 +5,51 @@ use vstd::prelude::*;
 
 verus! {
 
+// Only a non-executable entry can be skipped. Once a muxer is found,
+// validate its installation or stop, without searching for a second one.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum HostCandidate { Skip, Reject, Inspect }
+
+pub fn host_candidate(executable: bool, absolute: bool) -> (step: HostCandidate)
+    ensures
+        (step is Skip) == !executable,
+        (step is Reject) == (executable && !absolute),
+        (step is Inspect) == (executable && absolute),
+{
+    if !executable { HostCandidate::Skip }
+    else if absolute { HostCandidate::Inspect }
+    else { HostCandidate::Reject }
+}
+
+pub fn host_library(unchanged: bool, in_repository: bool, regular: bool) -> (accepted: bool)
+    ensures accepted == (unchanged && !in_repository && regular),
+{
+    unchanged && !in_repository && regular
+}
+
+// Partial results cannot be used when a callback failed, even if the
+// managed entry returned success. Neither is a content rejection.
+pub fn syntax_complete(status: i32, error: bool, invalid: bool) -> (complete: bool)
+    ensures complete == (status == 0 && !error && !invalid),
+{
+    status == 0 && !error && !invalid
+}
+
+// Only an explicit, intact Scribe rejection is a content diagnostic.
+pub fn scribe_rejected(status: i32, error: bool, invalid: bool) -> (rejected: bool)
+    ensures rejected == (status == 1 && error && !invalid),
+{
+    status == 1 && error && !invalid
+}
+
+// Preserve an earlier refusal. A cleanup failure cannot authorize a pass
+// or a protected annotation that the enclosing gate would accept.
+pub fn scribe_release_failed(exit: i32, release: i32) -> (override_result: bool)
+    ensures override_result == (release != 0 && (exit == 0 || exit == 3)),
+{
+    release != 0 && (exit == 0 || exit == 3)
+}
+
 // The caller supplies sorted copies. Execution itself follows the original priority.
 pub fn exact(expected: &[u8], supplied: &[u8]) -> (ok: bool)
     ensures ok == (expected@ == supplied@ &&
@@ -28,6 +73,48 @@ pub fn exact(expected: &[u8], supplied: &[u8]) -> (ok: bool)
     }
     assert(expected@ =~= supplied@);
     true
+}
+
+// Registration- and environment-based changes use the semantic delta.
+pub fn lean_producer(report: bool, tools: bool, tests: bool, registered: bool,
+    workflow: bool, environment: bool) -> (affected: bool)
+    ensures affected == (report || (tools && !tests) || registered || workflow || environment),
+{
+    report || (tools && !tests) || registered || workflow || environment
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum DeltaStep { Skip, Execute, Ask }
+
+// A current --scope-base may supply both a comparison and a frozen
+// projection. Only delta has a Bootstrap profile. A partial protected
+// comparison must never fall through to current verification.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum ScopedPass { VerifyCurrent, Delta, Incomplete }
+
+pub fn scoped_pass(profile: bool, comparison: bool, baseline: bool) -> (pass: ScopedPass)
+    ensures
+        (pass is VerifyCurrent) == !profile,
+        (pass is Delta) == (profile && comparison && baseline),
+        (pass is Incomplete) == (profile && !(comparison && baseline)),
+{
+    if !profile { ScopedPass::VerifyCurrent }
+    else if comparison && baseline { ScopedPass::Delta }
+    else { ScopedPass::Incomplete }
+}
+
+// The installed check-delta has no current phase and no selection filter.
+// SL-034 must consult its own applicability even after an implementation change.
+pub fn delta_step(id: u8, has_delta: bool, changed: bool) -> (step: DeltaStep)
+    ensures
+        (step is Skip) == !has_delta,
+        (step is Execute) == (has_delta && id != 34 && changed),
+        (step is Ask) == (has_delta && (id == 34 || !changed)),
+{
+    let plan = phases(false, true, false, true, has_delta, id != 34, changed);
+    if plan == 2 { DeltaStep::Execute }
+    else if plan == 4 { DeltaStep::Ask }
+    else { DeltaStep::Skip }
 }
 
 // 1 runs current, 2 runs delta, 4 asks the caller to measure applicability.

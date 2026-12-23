@@ -1,4 +1,6 @@
 use crate::policy::finding::{self, TheoryStep};
+use crate::source_entry::scoped::Finding;
+use unicode_general_category::{GeneralCategory, get_general_category};
 
 type Digit = extern "C" fn(u16) -> i32;
 type Emit = extern "C" fn(i32, *const u16, i32) -> i32;
@@ -31,6 +33,40 @@ fn uninstantiated<'a>(
     }
 }
 
+fn message(theory: &[u16]) -> Vec<u16> {
+    let mut text = theory.to_vec();
+    text.extend(" 未实例化(压力未至,D5-T0009)".encode_utf16());
+    text
+}
+
+// The issued callback receives one System.Char. Neither surrogate of a
+// supplementary decimal digit belongs to the DecimalDigitNumber category.
+fn decimal_unit(unit: u16) -> bool {
+    char::from_u32(u32::from(unit))
+        .is_some_and(|ch| get_general_category(ch) == GeneralCategory::DecimalNumber)
+}
+
+/// SL-021 uses all current file keys in snapshot order, independent of
+/// report membership, material registration and file contents.
+pub(crate) fn scoped<'a>(
+    paths: impl Iterator<Item = &'a String>,
+) -> std::result::Result<Vec<Finding>, String> {
+    let mut rows = Vec::new();
+    for path in paths {
+        let path: Vec<u16> = path.encode_utf16().collect();
+        if let Some(theory) = uninstantiated(&path, &mut |unit| Ok(decimal_unit(unit)))
+            .map_err(|()| "invalid native instantiation result")?
+        {
+            rows.push(Finding {
+                message: Some(message(theory)),
+                path: Some(path),
+                effect: None,
+            });
+        }
+    }
+    Ok(rows)
+}
+
 // Scope asks about one artifact without requesting a diagnostic. The current
 // rule uses the same selection and retains the snapshot's enumeration order.
 fn evaluate(paths: &[&[u16]], digit: Digit, emit: Option<Emit>) -> Result<i32> {
@@ -43,8 +79,7 @@ fn evaluate(paths: &[&[u16]], digit: Digit, emit: Option<Emit>) -> Result<i32> {
     for (index, path) in paths.iter().enumerate() {
         if let Some(theory) = uninstantiated(path, &mut classify)? {
             if let Some(emit) = emit {
-                let mut message = theory.to_vec();
-                message.extend(" 未实例化(压力未至,D5-T0009)".encode_utf16());
+                let message = message(theory);
                 let len = i32::try_from(message.len()).map_err(|_| ())?;
                 if emit(index as i32, message.as_ptr(), len) != 0 {
                     return Err(());
@@ -83,6 +118,76 @@ unsafe extern "C" fn trureturing_instantiation_v1(
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn scoped_checks_one_exact_component_in_file_order() {
+        let paths = [
+            "Moduli",
+            "D5/Metallic",
+            "Blueprint/Metallic/x",
+            "Blueprint/Evidence/Moduli/x",
+            "Evidence/D05/y",
+            "Evidence/D5",
+            "blueprint/D6/x",
+            "D0",
+            "D0/a",
+            "Metallic.lean",
+            "Config/D2",
+            "D4/config.json",
+        ]
+        .map(str::to_owned);
+        let expected = [
+            (0, "Moduli"),
+            (2, "Metallic"),
+            (4, "D05"),
+            (7, "D0"),
+            (8, "D0"),
+            (11, "D4"),
+        ];
+        let rows = crate::finding_order::scoped_instantiation(paths.iter()).unwrap();
+        assert_eq!(rows.len(), expected.len());
+        for (row, (index, name)) in rows.iter().zip(expected) {
+            assert_eq!(row.path, Some(paths[index].encode_utf16().collect()));
+            assert_eq!(
+                row.message,
+                Some(
+                    format!("{name} 未实例化(压力未至,D5-T0009)")
+                        .encode_utf16()
+                        .collect()
+                )
+            );
+            assert_eq!(row.effect, None);
+        }
+        assert!(scoped(std::iter::empty()).unwrap().is_empty());
+    }
+
+    #[test]
+    fn scoped_uses_decimal_utf16_units_and_exempts_only_ascii_d5() {
+        for (theory, hit) in [
+            ("D", false),
+            ("D5", false),
+            ("D５", true),
+            ("D٥", true),
+            ("D0५５", true),
+            ("D𝟝", false),
+            ("D1𝟝9", false),
+            ("D²", false),
+            ("DⅥ", false),
+            ("D5\n", false),
+            ("D05", true),
+            ("D50", true),
+            ("d05", false),
+        ] {
+            let path = format!("Evidence/{theory}/x");
+            assert_eq!(
+                scoped(std::iter::once(&path)).unwrap().len(),
+                usize::from(hit),
+                "{path}"
+            );
+        }
+        assert!(!decimal_unit(0xd835));
+        assert!(!decimal_unit(0xdfdd));
+    }
 
     #[test]
     fn component_is_selected_once_and_only_digit_candidates_request_facts() {

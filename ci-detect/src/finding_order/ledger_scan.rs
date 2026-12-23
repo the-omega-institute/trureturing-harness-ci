@@ -4,7 +4,7 @@ type Visit = extern "C" fn(Step, i32) -> i32;
 
 // Each callback sees only the current node. The CLR owns the elements,
 // locations and enumerators. Their stack unwinds there on any failure.
-fn walk(options: Options, mut visit: impl FnMut(Step, i32) -> i32) -> Result<(), ()> {
+pub(crate) fn walk(options: Options, mut visit: impl FnMut(Step, i32) -> i32) -> Result<(), ()> {
     let mut stack = Vec::new();
     let mut current = scan::root();
     loop {

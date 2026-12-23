@@ -200,4 +200,38 @@ pub fn matches(path: &[u16], pattern: &[u16], kind: u32, ignore: bool) -> (hit: 
     }
 }
 
+// The installed table binds pattern, ProtectionMatchKind and comparison.
+// One matching registration is sufficient, even for overlapping paths.
+pub open spec fn accepts(path: Seq<u16>, atom: (Vec<u16>, u32, bool)) -> bool {
+    let pattern = atom.0@;
+    let ignore = atom.2;
+    match atom.1 {
+        0 => path.len() == pattern.len() && occurs(path, pattern, ignore, 0),
+        1 => occurs(path, pattern, ignore, 0),
+        2 => occurs(path, pattern, ignore, path.len() - pattern.len()),
+        3 => exists|i: int| #[trigger] occurs(path, pattern, ignore, i),
+        _ => false,
+    }
+}
+
+pub fn registered(path: &[u16], atoms: &[(Vec<u16>, u32, bool)]) -> (hit: bool)
+    ensures hit == (exists|i: int| 0 <= i < atoms.len() && accepts(path@, #[trigger] atoms@[i])),
+{
+    let mut i = 0usize;
+    while i < atoms.len()
+        invariant
+            i <= atoms.len(),
+            forall|j: int| 0 <= j < i ==> !accepts(path@, #[trigger] atoms@[j]),
+        decreases atoms.len() - i,
+    {
+        let atom = &atoms[i];
+        if matches(path, atom.0.as_slice(), atom.1, atom.2) {
+            assert(accepts(path@, atoms@[i as int]));
+            return true;
+        }
+        i += 1;
+    }
+    false
+}
+
 }

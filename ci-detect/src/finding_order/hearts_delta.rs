@@ -8,7 +8,7 @@ type Exchange = extern "C" fn(Step, i32, *mut *const u16) -> i32;
 
 // The two snapshots are consulted only for the current ordered key. An
 // absent or malformed candidate must not trigger even a baseline lookup.
-fn delta(
+pub(crate) fn delta(
     paths: &[&[u16]],
     kinds: &[i32],
     mut visit: impl FnMut(Step, i32) -> Result<Option<Vec<u16>>, ()>,

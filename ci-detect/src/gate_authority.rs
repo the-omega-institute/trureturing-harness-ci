@@ -96,7 +96,7 @@ struct Authority {
     schema: String,
 }
 
-struct Canonical;
+pub(crate) struct Canonical;
 impl serde_json::ser::Formatter for Canonical {
     fn begin_array_value<W: ?Sized + Write>(&mut self, out: &mut W, first: bool) -> io::Result<()> {
         if first { Ok(()) } else { out.write_all(b", ") }

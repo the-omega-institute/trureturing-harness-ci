@@ -5,6 +5,26 @@ use vstd::prelude::*;
 
 verus! {
 
+// The invariant yyyy-MM-dd parser supplies integers after checking field widths.
+pub fn authorization_date(year: u32, month: u32, day: u32) -> (ok: bool)
+    ensures ({
+        let leap = year % 4 == 0 && (year % 100 != 0 || year % 400 == 0);
+        &&& ok == (1 <= year <= 9999 && 1 <= month <= 12 && 1 <= day <= 31
+            && (month == 2 ==> (day <= 28 || (day == 29 && leap)))
+            && (month == 4 || month == 6 || month == 9 || month == 11 ==> day <= 30))
+    }),
+{
+    if year == 0 || year > 9999 || day == 0 { return false; }
+    match month {
+        2 => day <= 28 || (day == 29 && matches!(year % 4, 0)
+            && (!matches!(year % 100, 0) || matches!(year % 400, 0))),
+        4 | 6 | 9 | 11 => day <= 30,
+        1 | 3 | 5 | 7 | 8 | 10 | 12 => day <= 31,
+        _ => false,
+    }
+}
+
+
 // The current rule enters through authorization. An explicit selection
 // (including Scribe's) enters at the second phase without reading the ledger.
 #[repr(i32)]
@@ -23,6 +43,41 @@ pub fn pin_matches(stored: &[u16], actual: &[u16]) -> (equal: bool)
     ensures equal == (stored@ == actual@),
 {
     super::finding::ordinal(stored, actual) == 0
+}
+
+// Measurement fields are validated on each side but do not participate
+// in identity. Compare every declaration in its original ordinal position.
+pub fn inventory_matches(old_rows: &[(&[u8], &[u8])], new_rows: &[(&[u8], &[u8])]) -> (same: bool)
+    ensures same == (old_rows.len() == new_rows.len()
+        && forall|j: int| 0 <= j < old_rows.len() ==>
+            (#[trigger] old_rows@[j].0@ == new_rows@[j].0@
+                && old_rows@[j].1@ == new_rows@[j].1@)),
+{
+    if old_rows.len() != new_rows.len() { return false; }
+    let mut i = 0usize;
+    while i < old_rows.len()
+        invariant
+            i <= old_rows.len(), old_rows.len() == new_rows.len(),
+            forall|j: int| 0 <= j < i ==>
+                (#[trigger] old_rows@[j].0@ == new_rows@[j].0@
+                    && old_rows@[j].1@ == new_rows@[j].1@),
+        decreases old_rows.len() - i,
+    {
+        if !super::report_bytes_equal(old_rows[i].0, new_rows[i].0)
+            || !super::report_bytes_equal(old_rows[i].1, new_rows[i].1) {
+            return false;
+        }
+        assert forall|j: int| 0 <= j <= i implies
+            (#[trigger] old_rows@[j].0@ == new_rows@[j].0@
+                && old_rows@[j].1@ == new_rows@[j].1@) by {
+            if j == i {
+                assert(old_rows@[j].0@ == new_rows@[j].0@);
+                assert(old_rows@[j].1@ == new_rows@[j].1@);
+            }
+        }
+        i += 1;
+    }
+    true
 }
 
 // A negative reply (captured exception) can never become a rule diagnostic.

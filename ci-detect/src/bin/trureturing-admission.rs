@@ -1,18 +1,9 @@
-use std::{
-    env,
-    ffi::OsString,
-    io,
-    os::unix::{fs::PermissionsExt, process::CommandExt},
-    path::Path,
-    process::Command,
-};
-use trureturing_ci_detect::policy::{
-    add_check_option, check_options_complete, gate_authority_options_complete,
-    report_workspace_allowed, source_options_complete,
-};
+use std::{env, ffi::OsString, io, path::Path};
+use trureturing_ci_detect::policy::{gate_authority_options_complete, source_options_complete};
 use trureturing_ci_detect::rule_build_inputs::RuleBuildInputs;
+use trureturing_ci_detect::source_entry::scoped::{self, USAGE};
+use trureturing_ci_detect::source_entry::{capacity_audit, check_source};
 
-const USAGE: &str = "INFRASTRUCTURE_FAILURE USAGE: check-current [--scope-base SHA] | check-delta --protected-base SHA. Supply --changed-paths-from FILE [--scoped-reports-from FILE]";
 const SOURCE_USAGE: &str =
     "INFRASTRUCTURE_FAILURE USAGE: StrataLint check-source --current [--protected-base SHA]";
 
@@ -36,38 +27,10 @@ fn accepts(arguments: &[OsString]) -> bool {
             options.get(1).is_some_and(|arg| arg == "--protected-base"),
         );
     }
-    let delta = command == "check-delta";
-    if !delta && command != "check-current" {
-        return false;
-    }
-    let mut seen = 0;
-    for pair in options.chunks(2) {
-        let flag = match pair[0].to_str() {
-            Some("--changed-paths-from") => 1,
-            Some("--scoped-reports-from") => 2,
-            Some("--scope-base") if !delta => 4,
-            Some("--protected-base") if delta => 4,
-            _ => 0,
-        };
-        let supplied = pair
-            .get(1)
-            .is_some_and(|s| !s.to_string_lossy().trim().is_empty());
-        seen = add_check_option(seen, flag, supplied);
-    }
-    check_options_complete(seen, delta)
+    scoped::parse(arguments).is_some()
 }
 
 const REPORT_WORKSPACE: &str = "TRURETURING_ADMISSION_REPORT_WORKSPACE";
-
-fn installed_report_workspace(path: &Path) -> bool {
-    path.metadata().is_ok_and(|info| {
-        report_workspace_allowed(
-            path.is_absolute(),
-            info.is_file(),
-            info.permissions().mode(),
-        )
-    })
-}
 
 fn main() {
     let arguments: Vec<_> = env::args_os().skip(1).collect();
@@ -213,38 +176,30 @@ fn main() {
         eprintln!("INFRASTRUCTURE_FAILURE cannot locate current admission: {error}");
         std::process::exit(2);
     });
-    let managed = executable.with_file_name("managed").join("StrataLint.dll");
-    // The decoded manifest determines whether this check consumes a report.
-    let mut command = Command::new("dotnet");
-    if !env::var_os(REPORT_WORKSPACE)
-        .is_some_and(|path| installed_report_workspace(Path::new(&path)))
-    {
-        command.env_remove(REPORT_WORKSPACE);
-    }
-    let error = command
-        .env("TRURETURING_INSPECTOR_AGREEMENT", &executable)
-        .env("TRURETURING_CURRENT_CAPACITY", &executable)
-        .env("TRURETURING_NATIVE_FIRST_FREEZE", "1")
-        .env("TRURETURING_NATIVE_ENGINEERING", "1")
-        .env("TRURETURING_NATIVE_COORDINATES", "1")
-        .env("TRURETURING_NATIVE_ADMISSION_PLANE", "1")
-        .env("TRURETURING_NATIVE_FILEMAP_INDEX", "1")
-        .env("TRURETURING_ISSUED_SNAPSHOT_LINKS", "1")
-        .env("TRURETURING_NATIVE_GIT_RECORDS", "1")
-        .env("TRURETURING_NATIVE_GIT_INVENTORY", "1")
-        .env("TRURETURING_NATIVE_GIT_BATCH", "1")
-        .env("TRURETURING_NATIVE_GIT_PROJECTION", "1")
-        .env("TRURETURING_NATIVE_GIT_RELEASE", "1")
-        .env("TRURETURING_NATIVE_REPORT_AGREEMENT", "1")
-        .env("TRURETURING_NATIVE_INSPECTOR_HANDOFF", "1")
-        .env("TRURETURING_NATIVE_TOWER", "1")
-        .env("TRURETURING_TOWER_SCHEMA", &executable)
-        .env("TRURETURING_MATERIAL_SOURCES", &executable)
-        .arg(managed)
-        .args(arguments)
-        .exec();
-    eprintln!("INFRASTRUCTURE_FAILURE cannot start current admission: {error}");
-    std::process::exit(2);
+    let root = env::current_dir().unwrap_or_else(|error| {
+        use io::Write;
+        let stage = if arguments[0] == "capacity-audit" {
+            "capacity-audit: stage=index-enumeration "
+        } else {
+            ""
+        };
+        let _ = writeln!(io::stderr().lock(), "INFRASTRUCTURE_FAILURE {stage}{error}");
+        std::process::exit(2);
+    });
+    let managed = executable.with_file_name("managed");
+    let result = if arguments[0] == "capacity-audit" {
+        capacity_audit(&root, &executable)
+    } else if arguments[0] == "check-source" {
+        check_source(&root, &managed, &arguments[1..])
+    } else {
+        let options = scoped::parse(&arguments).expect("validated scoped arguments");
+        let workspace = env::var_os(REPORT_WORKSPACE);
+        // SAFETY: the release binds this executable to its adjacent Scribe
+        // application and nethost. The command owns the CLR and uses the
+        // caller's trusted dotnet installation outside the checked tree.
+        unsafe { options.check_installed(&root, &managed, workspace.as_deref().map(Path::new)) }
+    };
+    std::process::exit(result.write_console());
 }
 
 fn material_sources(
@@ -383,6 +338,9 @@ fn protected_delta_inputs() -> trureturing_ci_detect::Result<()> {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use std::os::unix::fs::PermissionsExt;
+    use trureturing_ci_detect::policy::report_workspace_allowed;
+    use trureturing_ci_detect::source_entry::scoped::installed_report_workspace;
 
     #[test]
     fn report_workspace_requires_an_absolute_executable_file() {
@@ -396,11 +354,33 @@ mod tests {
             std::fs::set_permissions(&path, std::fs::Permissions::from_mode(mode)).unwrap();
             assert_eq!(installed_report_workspace(&path), allowed);
         }
+        let link = directory.path().join("installed");
+        std::os::unix::fs::symlink(&path, &link).unwrap();
+        assert!(!installed_report_workspace(&link));
+        std::fs::set_permissions(&path, std::fs::Permissions::from_mode(0o755)).unwrap();
+        assert!(installed_report_workspace(&link));
+        std::fs::remove_file(&path).unwrap();
+        assert!(!installed_report_workspace(&link));
         assert!(!report_workspace_allowed(false, true, 0o755));
     }
 
     fn check(args: &[&str]) -> bool {
         accepts(&args.iter().map(OsString::from).collect::<Vec<_>>())
+    }
+
+    #[test]
+    fn capacity_audit_only_accepts_the_implicit_index() {
+        assert!(check(&["capacity-audit"]));
+        for extra in [
+            "",
+            "--current",
+            "--base=HEAD",
+            "--branch=dev",
+            "--event=push",
+            "--tier=repository",
+        ] {
+            assert!(!check(&["capacity-audit", extra]));
+        }
     }
 
     #[test]
@@ -414,7 +394,7 @@ mod tests {
     #[test]
     fn source_requires_current_then_an_optional_protected_base_pair() {
         assert!(check(&["check-source", "--current"]));
-        // The managed repository reader validates the base after reading current inputs.
+        // The repository reader validates the base after reading current inputs.
         for base in ["", "HEAD", "0123456789abcdef0123456789abcdef01234567"] {
             assert!(check(&[
                 "check-source",

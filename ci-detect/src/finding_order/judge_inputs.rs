@@ -60,7 +60,7 @@ unsafe extern "C" fn trureturing_judge_command_v1(
     .unwrap_or(-1)
 }
 
-fn walk_yaml(limit: usize, mut ask: impl FnMut(YamlStep, i32) -> i32) -> i32 {
+pub(crate) fn walk_yaml(limit: usize, mut ask: impl FnMut(YamlStep, i32) -> i32) -> i32 {
     let mut stack = Vec::new();
     let mut state = YamlState {
         step: YamlStep::Root,
@@ -112,7 +112,10 @@ unsafe extern "C" fn trureturing_judge_yaml_v1(limit: i32, exchange: Option<Yaml
     .unwrap_or(-1)
 }
 
-fn materialize(names: &[&[u16]], mut exchange: impl FnMut(Step, i32) -> i32) -> Result<(), ()> {
+pub(crate) fn materialize(
+    names: &[&[u16]],
+    mut exchange: impl FnMut(Step, i32) -> i32,
+) -> Result<(), ()> {
     for index in super::ordered(names, 0) {
         let path = names[index as usize];
         let mut step = judge_inputs::start(path);

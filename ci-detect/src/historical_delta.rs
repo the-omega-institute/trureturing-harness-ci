@@ -187,11 +187,11 @@ pub struct Request {
     candidate_has_release_paths: bool,
 }
 
-#[derive(Debug, Serialize)]
+#[derive(Debug, Serialize, Deserialize)]
 pub struct Inputs {
-    paths: Vec<String>,
-    projects: BTreeMap<String, String>,
-    sources: BTreeMap<String, String>,
+    pub(crate) paths: Vec<String>,
+    pub(crate) projects: BTreeMap<String, String>,
+    pub(crate) sources: BTreeMap<String, String>,
 }
 
 fn read_members(installation: &Path, digest: &str) -> crate::Result<Vec<u8>> {

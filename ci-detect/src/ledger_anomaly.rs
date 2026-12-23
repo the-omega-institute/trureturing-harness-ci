@@ -4,9 +4,9 @@ use std::{ptr, slice};
 
 type Exchange = extern "C" fn(Field, Step, *mut *const u16) -> i32;
 
-// SAFETY: a text result is pinned until the next query or return. No
-// JsonElement or string view is kept between calls.
-unsafe fn classify(mut ask: impl FnMut(Field, Step, &mut *const u16) -> i32) -> i32 {
+// Both adapters consume one query at a time. The text reply is borrowed
+// only for this step, including the empty string for a null state.
+pub(crate) fn decide(mut ask: impl FnMut(Field, Step) -> Step) -> i32 {
     let order = ledger::fields();
     let mut used = 0;
     let mut next = Step::Next;
@@ -18,27 +18,39 @@ unsafe fn classify(mut ask: impl FnMut(Field, Step, &mut *const u16) -> i32) -> 
                 (field, step)
             }
         };
+        next = ask(field, step);
+    }
+}
+
+pub(crate) fn string(step: Step, text: &[u16]) -> Step {
+    ledger::string_step(
+        step == Step::State,
+        text,
+        &b"resolved".map(u16::from),
+        &b"unresolved".map(u16::from),
+        &b"none".map(u16::from),
+    )
+}
+
+// SAFETY: a text result is pinned until the next query or return. No
+// JsonElement or string view is kept between calls.
+unsafe fn classify(mut ask: impl FnMut(Field, Step, &mut *const u16) -> i32) -> i32 {
+    decide(|field, step| {
         let mut data = ptr::null();
         let fact = ask(field, step, &mut data);
-        next = match step {
+        match step {
             Step::Lookup => ledger::lookup(field, fact),
             Step::Text | Step::State => {
                 if fact < 0 || !valid_span(data, fact as usize) {
-                    return -1;
+                    return Step::Invalid;
                 }
                 // SAFETY: consume the pinned UTF-16 span before the next callback.
                 let text = unsafe { slice::from_raw_parts(data, fact as usize) };
-                ledger::string_step(
-                    step == Step::State,
-                    text,
-                    &b"resolved".map(u16::from),
-                    &b"unresolved".map(u16::from),
-                    &b"none".map(u16::from),
-                )
+                string(step, text)
             }
             _ => ledger::answer(step, fact),
-        };
-    }
+        }
+    })
 }
 
 /// # Safety

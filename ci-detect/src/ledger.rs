@@ -4,6 +4,7 @@ use crate::policy::ledger::{self, Format, Route};
 use crate::policy::ledger_scan::{self, ScalarReader, ScalarStep};
 
 mod slots;
+pub(crate) use slots::key;
 
 type ReadScalar = extern "C" fn(ScalarStep, i32, i32) -> i32;
 
@@ -40,7 +41,7 @@ unsafe extern "C" fn trureturing_ledger_embedded_v1(
     .unwrap_or(-1)
 }
 
-fn classify(path: &[u16], resolved: bool) -> Route {
+pub(crate) fn classify(path: &[u16], resolved: bool) -> Route {
     ledger::route(
         matches(path, &b"tools/TOWER.yaml".map(u16::from), 0, false),
         resolved,
@@ -66,7 +67,7 @@ unsafe extern "C" fn trureturing_ledger_route_v1(data: *const u16, len: i32, res
     .unwrap_or(-1)
 }
 
-fn check(text: &[u16], bom: bool, trailing: bool, cr: bool) -> (Format, usize) {
+pub(crate) fn check(text: &[u16], bom: bool, trailing: bool, cr: bool) -> (Format, usize) {
     let result = ledger::format(text, bom, trailing, cr);
     if result == Format::Whitespace {
         let end = ledger::first_trailing(text);
