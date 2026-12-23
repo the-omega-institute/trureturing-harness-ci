@@ -11,6 +11,11 @@ fn main() {
     let root = env::var_os("SURVEY_ROOT").unwrap();
     let root = Path::new(&root);
     let snapshot = root.join("snapshots");
+    let commits = snapshot.join("commits");
+    let trees = snapshot.join("trees");
+    let blobs = snapshot.join("blobs");
+    // Each fixture runs its surveys serially. Discovery starts a fresh selection.
+    let selected = snapshot.join("selected-tree");
     let cwd = env::current_dir().unwrap();
     let mut stdin = Vec::new();
     io::stdin().read_to_end(&mut stdin).unwrap();
@@ -24,10 +29,12 @@ fn main() {
         assert_eq!(cwd, root);
         assert!(stdin.is_empty());
         let script = root.join(".github/scripts/install-tools.py");
-        let tree = fs::read_to_string(snapshot.join("HEAD")).unwrap();
-        assert_eq!(a, [script.to_str().unwrap(), "--cache-revision", &tree]);
-        let digest = fs::read_to_string(&script).unwrap();
-        assert_eq!(digest.len(), 64);
+        let binding = fs::read_to_string(&script).unwrap();
+        let (tree, digest) = binding.split_once('\n').unwrap();
+        assert_eq!(tree, fs::read_to_string(&selected).unwrap());
+        assert!(trees.join(tree).is_file());
+        assert_eq!(a, [script.to_str().unwrap(), "--cache-revision", tree]);
+        assert!(digest.len() == 64 && digest.bytes().all(|b| b.is_ascii_hexdigit()));
         let cached = root.join(format!("build/tools-releases/{digest}.tar.gz"));
         assert!(!cached.exists());
         fs::copy(root.join("provided.tar.gz"), cached).unwrap();
@@ -38,6 +45,7 @@ fn main() {
     assert_eq!(a[0], "--literal-pathspecs");
     if a[1..] == ["rev-parse", "--show-toplevel"] {
         assert!(cwd.starts_with(root) && stdin.is_empty());
+        fs::write(&selected, []).unwrap();
         println!("{}", root.display());
         return;
     }
@@ -64,8 +72,23 @@ fn main() {
                 s if s.len() == 40 && s.bytes().all(|b| b.is_ascii_hexdigit()) => s.to_string(),
                 _ => panic!("unexpected revision {name}"),
             };
-            assert!(snapshot.join(&rev).is_file());
-            writeln!(out, "{rev}").unwrap();
+            let commit = commits.join(&rev);
+            if kind == "commit}" {
+                if trees.join(&rev).is_file() {
+                    exit(1);
+                }
+                assert!(commit.is_file());
+                writeln!(out, "{rev}").unwrap();
+            } else {
+                let tree = if trees.join(&rev).is_file() {
+                    rev
+                } else {
+                    fs::read_to_string(commit).unwrap()
+                };
+                assert!(trees.join(&tree).is_file());
+                fs::write(&selected, &tree).unwrap();
+                writeln!(out, "{tree}").unwrap();
+            }
         }
         ["ls-tree", flags, "--full-tree", tree, "--", path] => {
             assert_eq!(*flags, if *path == "tools" { "-rz" } else { "-z" });
@@ -78,21 +101,23 @@ fn main() {
                     | "LICENSE"
                     | "tools"
             ));
-            for row in fs::read_to_string(snapshot.join(tree)).unwrap().lines() {
+            assert_eq!(*tree, fs::read_to_string(&selected).unwrap());
+            for row in fs::read_to_string(trees.join(tree)).unwrap().lines() {
                 let (_, file) = row.split_once('\t').unwrap();
                 if file == *path || (*path == "tools" && file.starts_with("tools/")) {
                     write!(out, "{row}\0").unwrap();
                 }
             }
         }
-        ["cat-file", "blob", oid] => out
-            .write_all(&fs::read(snapshot.join(oid)).unwrap())
-            .unwrap(),
+        ["cat-file", "blob", oid] => {
+            assert!(oid.len() == 40 && oid.bytes().all(|b| b.is_ascii_hexdigit()));
+            out.write_all(&fs::read(blobs.join(oid)).unwrap()).unwrap();
+        }
         ["cat-file", "--batch"] => {
             let requests = String::from_utf8(stdin).unwrap();
-            let tree = fs::read_to_string(snapshot.join("HEAD")).unwrap();
+            let tree = fs::read_to_string(&selected).unwrap();
             let mut expected = String::new();
-            for row in fs::read_to_string(snapshot.join(tree)).unwrap().lines() {
+            for row in fs::read_to_string(trees.join(tree)).unwrap().lines() {
                 let (meta, path) = row.split_once('\t').unwrap();
                 if path.starts_with("tools/")
                     && (path.ends_with(".cs") || path.ends_with(".sh"))
@@ -104,7 +129,7 @@ fn main() {
             }
             assert_eq!(requests, expected);
             for oid in requests.lines() {
-                let bytes = fs::read(snapshot.join(oid)).unwrap();
+                let bytes = fs::read(blobs.join(oid)).unwrap();
                 writeln!(out, "{oid} blob {}", bytes.len()).unwrap();
                 out.write_all(&bytes).unwrap();
                 out.write_all(b"\n").unwrap();

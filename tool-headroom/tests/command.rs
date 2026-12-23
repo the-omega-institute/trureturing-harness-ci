@@ -47,7 +47,9 @@ impl Repo {
     fn command(&self) -> Command {
         let mut cmd = Command::new(BIN);
         cmd.current_dir(self.path())
+            .env_clear()
             .env("PATH", self.path().join("bin"))
+            .env("TMPDIR", self.path())
             .env("SURVEY_ROOT", self.path().canonicalize().unwrap());
         cmd
     }
@@ -85,7 +87,7 @@ impl Repo {
             )
         };
         let oid = &digest(&data)[..40];
-        self.put(&format!("snapshots/{oid}"), data);
+        self.put(&format!("snapshots/blobs/{oid}"), data);
         rows.push(format!("{mode} blob {oid}\t{name}\n"));
     }
 
@@ -102,10 +104,17 @@ impl Repo {
         });
         let parent = fs::read_to_string(self.path().join("snapshots/HEAD")).unwrap_or_default();
         let listing = rows.concat();
-        let rev = digest(format!("{parent}{listing}").as_bytes())[..40].to_owned();
-        self.put(&format!("snapshots/{rev}"), listing);
+        let tree = &digest(listing.as_bytes())[..40];
+        let rev = digest(format!("tree {tree}\nparent {parent}\n").as_bytes())[..40].to_owned();
+        assert_ne!(rev, tree);
+        self.put(&format!("snapshots/trees/{tree}"), listing);
+        self.put(&format!("snapshots/commits/{rev}"), tree);
         self.put("snapshots/HEAD", &rev);
         rev
+    }
+
+    fn tree(&self, commit: &str) -> String {
+        fs::read_to_string(self.path().join("snapshots/commits").join(commit)).unwrap()
     }
 
     fn put(&self, name: &str, bytes: impl AsRef<[u8]>) -> PathBuf {
@@ -250,19 +259,60 @@ fn tracked_tree_reports_strict_margin_signed_headroom_ties_and_lf_bytes() {
 }
 
 #[test]
+fn tracked_survey_and_export_select_a_while_head_stays_at_b() {
+    let repo = Repo::new();
+    repo.put("LICENSE", b"fixture");
+    repo.put(RULE, RULE_BYTES);
+    repo.put("tools/src/Example.cs", b"\n".repeat(4));
+    let a = repo.commit(&["LICENSE", "tools"]);
+    let first = received(repo.run(&["HEAD", "0"]));
+    assert!(first.contains("余量  -1     4 行  src/Example.cs"));
+
+    repo.put("tools/src/Example.cs", b"\n".repeat(9));
+    let b = repo.commit(&["LICENSE", "tools"]);
+    let current = received(repo.run(&["HEAD", "0"]));
+    assert!(current.contains("余量  -6     9 行  src/Example.cs"));
+    let tree = repo.tree(&a);
+    rejected(
+        repo.run(&["export", "--source", &tree, "--output-dir", "invalid"]),
+        2,
+        "tree export source is not the full ID of a Tools commit",
+    );
+    assert!(!repo.path().join("invalid").exists());
+    assert_eq!(
+        received(repo.run(&[&a, "0"])),
+        first.replacen("HEAD", &a, 1)
+    );
+
+    for (commit, count) in [(&a, 4), (&b, 9)] {
+        assert_eq!(
+            received(repo.run(&["export", "--source", commit, "--output-dir", "out"])),
+            ""
+        );
+        let bytes = fs::read(repo.path().join("out/headroom-input.rows.json")).unwrap();
+        assert_eq!(
+            serde_json::from_slice::<Value>(&bytes).unwrap(),
+            body(commit, [3, 2], count)
+        );
+    }
+    assert_eq!(received(repo.run(&["HEAD", "0"])), current);
+}
+
+#[test]
 fn historical_digest_is_checked_for_the_consumed_archive_and_cold_cache() {
     let repo = Repo::new();
     let bytes = archive(4);
     let sha = digest(&bytes);
     repo.pin(&sha);
     repo.put(RULE, b"bad tracked rule, pin takes precedence");
-    repo.commit(&["Meta", "tools"]);
+    let pinned = repo.commit(&["Meta", "tools"]);
+    let installer = format!("{}\n{sha}", repo.tree(&pinned));
 
     let cache = repo.cache(&sha, b"untrusted cache contents");
     rejected(repo.run(&["HEAD"]), 2, "tools release digest mismatch");
     fs::remove_file(&cache).unwrap();
     repo.put("provided.tar.gz", &bytes);
-    repo.put(INSTALLER, &sha);
+    repo.put(INSTALLER, &installer);
     let cold = received(repo.run(&["HEAD", "2"]));
     assert!(cache.is_file());
     assert!(cold.contains("余量  -1     4 行  src/Example.cs"));
@@ -273,9 +323,19 @@ fn historical_digest_is_checked_for_the_consumed_archive_and_cold_cache() {
 
     // The installer may return success while writing bytes with a different digest.
     fs::remove_file(&cache).unwrap();
-    repo.put(INSTALLER, &sha);
+    repo.put(INSTALLER, &installer);
     repo.put("provided.tar.gz", b"wrong");
     rejected(repo.run(&["HEAD"]), 2, "tools release digest mismatch");
+
+    fs::remove_file(&cache).unwrap();
+    repo.put(RULE, b"different tree with the same pin");
+    repo.commit(&["Meta", "tools"]);
+    repo.put("provided.tar.gz", &bytes);
+    assert_eq!(
+        received(repo.run(&[&pinned, "2"])),
+        cold.replacen("HEAD", &pinned, 1)
+    );
+    assert_eq!(received(repo.run(&["HEAD", "2"])), cold);
 }
 
 #[test]
