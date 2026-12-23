@@ -1,7 +1,10 @@
 //! StatementMaterialArchive.Load and ZipArchiveEntry.Open. The central
 //! directory and each local stream refer to the same open file.
 use super::super::super::capture::{SharedFile, file_exists};
-use crate::{policy::lean_closure, source_entry::changed};
+use crate::{
+    policy::{lean_closure, lean_report},
+    source_entry::changed,
+};
 mod deflate;
 use indexmap::IndexMap;
 use std::{
@@ -324,6 +327,11 @@ impl Read for Material<'_> {
     fn read(&mut self, buf: &mut [u8]) -> io::Result<usize> {
         if self.remaining == 0 || buf.is_empty() {
             return Ok(0);
+        }
+        // Header validation happens on open. Only a nonempty read sees
+        // the exhausted signed output length, before any input is fetched.
+        if lean_report::deflate_exhausted(self.entry.method, self.entry.length) {
+            return Err(io::Error::new(io::ErrorKind::UnexpectedEof, SHORT));
         }
         let limit = self.remaining.min(buf.len() as u64) as usize;
         // SubReadStream checks the remaining signed count against the

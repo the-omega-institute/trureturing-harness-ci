@@ -270,7 +270,11 @@ fn local_errors_are_lazy_even_for_empty_entries_and_follow_method_then_disk() {
 }
 
 fn zip64(key: &str, length: u64) -> Vec<u8> {
-    let mut data = zip(&[(key, 0, b"hello", u32::MAX)]);
+    zip64_entry(key, 0, b"hello", length)
+}
+
+pub(in super::super) fn zip64_entry(key: &str, method: u16, body: &[u8], length: u64) -> Vec<u8> {
+    let mut data = zip(&[(key, method, body, u32::MAX)]);
     let start = dword(&data, data.len() - 6) as usize;
     data.truncate(data.len() - 22);
     put32(&mut data, start + 20, u32::MAX);
@@ -280,7 +284,7 @@ fn zip64(key: &str, length: u64) -> Vec<u8> {
     put16(&mut extra, 0, 1);
     put16(&mut extra, 2, 24);
     put64(&mut extra, 4, length);
-    put64(&mut extra, 12, 5);
+    put64(&mut extra, 12, body.len() as u64);
     put64(&mut extra, 20, 0);
     data.extend(extra);
     let mut record = [0u8; 56];
