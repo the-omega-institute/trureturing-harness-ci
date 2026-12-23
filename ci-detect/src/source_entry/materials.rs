@@ -1709,6 +1709,98 @@ mod tests {
         assert_eq!(files[0].1.as_ref(), b"historical\n");
     }
 
+    const ENGINE_LOCK: &str = "tools/StrataLint.Engine/packages.lock.json";
+
+    fn restored_rule_build_snapshot(managed: &Path) -> Snapshot {
+        let mut doc = engineering_fixture();
+        doc["rule_build_inputs"] = json!(["Meta/tools-release.json", ".editorconfig", ENGINE_LOCK]);
+        let registration = doc.to_string();
+        let mut now = Snapshot::default();
+        for (path, text) in [
+            (ENGINEERING, registration.as_str()),
+            (BINDING, r#"{"schema":"source-rule-build-inputs-v1"}"#),
+            (PROFILE, "test profile"),
+            (".editorconfig", "root = true"),
+        ] {
+            now.files.insert(path.into(), entry(text.as_bytes()));
+            now.inventory.insert(path.into(), Some("100644".into()));
+        }
+        let profile = now.files[PROFILE].body.take();
+        assert_eq!(
+            build_inputs(&now, managed).unwrap_err(),
+            format!(
+                "registered admission profile is absent or not a tracked regular file: {PROFILE}"
+            )
+        );
+        now.files[PROFILE].body = profile;
+        now
+    }
+
+    fn check_rule_changes(inputs: &HashSet<String>) {
+        use crate::{coordinates, git_release};
+
+        let expected = [
+            "Meta/tools-release.json",
+            ".editorconfig",
+            ENGINE_LOCK,
+            "Meta/engineering-projects.json",
+            "Meta/ReportProducers/source-rule-build-inputs.json",
+            "Meta/current-admission/mise.toml",
+        ];
+        assert_eq!(inputs, &HashSet::from(expected.map(str::to_owned)));
+        for (status, kind) in [("A", 0), ("M", 1)] {
+            for path in expected.into_iter().chain([
+                "Meta/local-gate/mise.toml",
+                "Meta/inspector-manifests/mise.toml",
+            ]) {
+                let raw = format!("{status}\0{path}\0");
+                let changes = git_release::status(raw.as_bytes()).unwrap();
+                assert_eq!(changes.get(path), Some(&kind));
+                let mask = changes.keys().fold(0, |mask, name| {
+                    coordinates::source_impact(name, mask, inputs.contains(name))
+                });
+                assert_eq!(mask & 1 != 0, expected.contains(&path), "{status} {path}");
+            }
+        }
+    }
+
+    fn check_inventoried_engine_lock(mut now: Snapshot, managed: &Path) {
+        now.inventory
+            .insert(ENGINE_LOCK.into(), Some("100644".into()));
+        now.files.insert(ENGINE_LOCK.into(), entry(b"{}"));
+        let local = build_inputs(&now, managed).unwrap();
+        check_rule_changes(&local);
+
+        let absent = format!(
+            "registered rule build input is absent: {ENGINE_LOCK} (registration {ENGINEERING})"
+        );
+        let lock = now.files.shift_remove(ENGINE_LOCK).unwrap();
+        assert_eq!(build_inputs(&now, managed).unwrap_err(), absent);
+        now.files.insert(ENGINE_LOCK.into(), lock);
+        assert_eq!(build_inputs(&now, managed).unwrap(), local);
+
+        let body = now.files[ENGINE_LOCK].body.take();
+        assert_eq!(build_inputs(&now, managed).unwrap_err(), absent);
+        now.files[ENGINE_LOCK].body = body;
+        assert_eq!(build_inputs(&now, managed).unwrap(), local);
+    }
+
+    #[test]
+    fn unread_admission_profile_precedes_published_lock_verification() {
+        let package = tempfile::tempdir().unwrap();
+        let managed = package.path().join("managed");
+        let lock = managed.join("RuleBuildInputs/packages.lock.json");
+        fs::create_dir_all(lock.parent().unwrap()).unwrap();
+        fs::write(lock, b"wrong lock").unwrap();
+
+        let now = restored_rule_build_snapshot(&managed);
+        assert_eq!(
+            build_inputs(&now, &managed).unwrap_err(),
+            format!("invalid published rule build input: {ENGINE_LOCK}: SHA-256 mismatch")
+        );
+        check_inventoried_engine_lock(now, &managed);
+    }
+
     // The two registrations are unmodified inputs from trureturing 5d8e06d4.
     // Compare the bytes with the independent release, not the staging directory.
     #[test]
@@ -1866,6 +1958,10 @@ mod tests {
         verify(&now);
         assert_eq!(now.files.len(), 11);
         assert!(now.files.keys().all(|name| !name.starts_with("tools/")));
+
+        let source = restored_rule_build_snapshot(&managed);
+        check_rule_changes(&build_inputs(&source, &managed).unwrap());
+        check_inventoried_engine_lock(source, &managed);
     }
 
     #[test]
