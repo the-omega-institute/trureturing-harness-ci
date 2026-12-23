@@ -60,6 +60,13 @@ jobs:
             cargo test --locked --lib "$contract" -- --ignored --exact > "$log" || { cat "$log"; exit 1; }
           grep -F "test $contract ... ok" "$log"
           grep -F 'test result: ok. 1 passed;' "$log"
+          rustfmt --edition 2024 --check tests/fixtures/first_freeze.rs
+          rustc --edition 2024 tests/fixtures/first_freeze.rs -o "$RUNNER_TEMP/mock-first-freeze"
+          contract=source_entry::scoped::closure::context::utility::tests::first_freeze_command_contract
+          log="$RUNNER_TEMP/first-freeze.log"
+          cargo test --locked --lib "$contract" -- --ignored --exact > "$log" || { cat "$log"; exit 1; }
+          grep -F "test $contract ... ok" "$log"
+          grep -F 'test result: ok. 1 passed;' "$log"
           cargo build --locked --release --bin trureturing-admission --bin admission-materials
           cargo rustc --locked --release --lib --crate-type cdylib
       - name: Publish the pinned Scribe application

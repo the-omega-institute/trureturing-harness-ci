@@ -34,6 +34,10 @@ fn authenticate(
         information_registration_errors: None,
         protected,
     };
+    authenticate_module(path, name, module)
+}
+
+fn authenticate_module(path: &Path, name: &str, module: Module) -> Result<AuthenticatedModule> {
     let scope = ReportScope::create(
         [
             (PATH, Some("prelude\nimport D5.Other\n".as_bytes())),
@@ -329,6 +333,29 @@ fn first_late_read_uses_original_handle_and_shares_cached_result() {
 // A protected dependency may have no material. The advisory only needs
 // its authenticated declaration metadata, even for eligible declarations.
 impl AuthenticatedModule {
+    pub(in crate::source_entry::scoped) fn utility_fixture(
+        name: &str,
+        imports: &[&str],
+        refutation: Option<crate::source_entry::scoped::Refutation>,
+    ) -> Self {
+        let dir = tempdir().unwrap();
+        fs::write(dir.path().join("r.materials.zip"), zip(&[])).unwrap();
+        let mut included = declaration();
+        included.include_in_statement = true;
+        included.name = "Carrier.goldenRing".into();
+        included.kind = "theorem".into();
+        included.axioms = vec!["propext".into()];
+        let module = Module {
+            imports: imports.iter().map(|s| (*s).into()).collect(),
+            declarations: vec![included, declaration()],
+            refutation,
+            information_templates: None,
+            information_registration_errors: Some(vec!["registration-marker".into()]),
+            protected: true,
+        };
+        authenticate_module(&dir.path().join("r"), name, module).unwrap()
+    }
+
     pub(in crate::source_entry::scoped) fn duplicate_fixture(
         name: &str,
         rows: Vec<Declaration>,
