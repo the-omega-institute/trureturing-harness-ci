@@ -332,11 +332,155 @@ mod tests {
     }
 
     #[test]
+    fn source_preparation_and_changed_plane_precede_utf8_decoding() {
+        let bad = "bad.txt";
+        for (protected, touched, invalid_base, expected) in [
+            (
+                true,
+                true,
+                true,
+                "INFRASTRUCTURE_FAILURE delta requires an explicit 40-hex base commit SHA\n",
+            ),
+            (
+                false,
+                false,
+                false,
+                "INFRASTRUCTURE_FAILURE Repository file must be strict UTF-8: bad.txt.\n",
+            ),
+            (true, true, false, "candidate FILEMAP is unavailable\n"),
+            (
+                true,
+                false,
+                false,
+                "INFRASTRUCTURE_FAILURE Repository file must be strict UTF-8: bad.txt.\n",
+            ),
+        ] {
+            let mut current = Snapshot::default();
+            current.files.insert(
+                bad.into(),
+                snapshot::Entry {
+                    body: Some(b"\xff".as_slice().into()),
+                    mode: "100644",
+                    identity: None,
+                },
+            );
+            let mut command = Command {
+                root: Path::new("unused"),
+                managed: Path::new("unused"),
+                base: if invalid_base {
+                    "not-a-sha"
+                } else {
+                    "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"
+                },
+                revision: String::new(),
+                changes: if touched {
+                    [(bad.to_owned(), 0)].into()
+                } else {
+                    Changes::new()
+                },
+                retired: None,
+                current,
+                baseline: protected.then(Snapshot::default),
+                policy: None,
+                observations: vec![],
+                output: None,
+            };
+            // Only an invalid SHA may enter prepare here. It must fail before invoking Git.
+            let steps = source_catalog::command(if protected { 3 } else { 1 }, true, protected);
+            let start = steps
+                .iter()
+                .position(|&step| step >= if invalid_base { 2 } else { 4 })
+                .unwrap();
+            source_catalog::execute(&steps[start..], &mut command);
+            let output = command.output.unwrap();
+            assert_eq!(output.exit, 2);
+            assert!(output.stdout.is_empty());
+            assert_eq!(output.stderr, expected);
+        }
+    }
+
+    #[test]
+    fn large_source_catalog_preserves_observations_and_only_prints_escaped_blocks() {
+        assert!(std::env::var_os("TRURETURING_CHECK_MATERIALS").is_none_or(|s| s.is_empty()));
+        const RING: &str = "D5/S0/Carrier/Ring.lean";
+        const BAD: &str = "unexpected/path\r\n::notice::fixture\n##[warning]fixture.txt";
+        let mut current = Snapshot::default();
+        let mut put = |path: &str, bytes: &[u8]| {
+            current.files.insert(
+                path.into(),
+                snapshot::Entry {
+                    body: Some(bytes.into()),
+                    mode: "100644",
+                    identity: None,
+                },
+            );
+        };
+        put("Meta/FILEMAP.toml", br#"schema_version=6
+files=[
+{pattern="**",exclude=["Meta/ci-checks.json","unexpected/**"],kind="truth",admission_plane="content",produced_by="none",consumed_by=["Lean"],verified_by=["lean-build"],artifact_id="none",runtime_disposition="committed-source"},
+{pattern="Meta/ci-checks.json",kind="data",admission_plane="judge",produced_by="none",consumed_by=["reader"],verified_by=["repository-policy"],artifact_id="none",runtime_disposition="committed-source"}]
+residence_policy={case_id="X",desired="x",known_violation_count=0,status="x"}
+evidence.artifact_kinds.txt={profile="opaque-text",selectors=["x"],path_selectors=["formal"]}
+"#);
+        put(
+            "Meta/domains.yaml",
+            b"domains:\n  Carrier:\n    stratum: S0\n    definition: text\n",
+        );
+        put("Meta/ci-checks.json", br#"{"schema":"ci-check-input-registration-v2","checks":[{"id":"SL-003","materials":["tools/fixtures/**","D5/**"],"material_excludes":[]}]}"#);
+        for i in 0..2200 {
+            put(
+                &format!("tools/fixtures/Group{}/Observation{i}.cs", i / 80),
+                &[b'\n'; 801],
+            );
+        }
+        put(RING, &[b'\n'; 1001]);
+        put(BAD, b"invalid path\n");
+        let policy = manifest::load(&current).unwrap();
+        let stage = rules::evaluate(
+            &current,
+            None,
+            &Changes::new(),
+            &policy,
+            Path::new("install/managed"),
+        )
+        .unwrap();
+        let out = render::completed(stage, &[]).unwrap();
+        assert_eq!(out.exit, 1);
+        assert_eq!(
+            out.stderr,
+            format!(
+                "SL-003 {RING}: artifact exceeds 1000 lines\nSL-000 unexpected/path ::notice::fixture ##\\u005Bwarning]fixture.txt: path must match exactly one FILEMAP entry; matches=0\n"
+            )
+        );
+        assert!(
+            std::str::from_utf8(&out.stdout)
+                .unwrap()
+                .encode_utf16()
+                .count()
+                > 402_979
+        );
+        let json: serde_json::Value = serde_json::from_slice(&out.stdout).unwrap();
+        let diagnostics = json["diagnostics"].as_array().unwrap();
+        assert_eq!(diagnostics.len(), 2202);
+        assert_eq!(
+            diagnostics
+                .iter()
+                .filter(|f| f["AdmissionEffect"] == 0)
+                .count(),
+            2200
+        );
+        assert!(diagnostics.iter().any(|f| f["Path"] == BAD));
+    }
+
+    #[test]
     fn bad_options_fail_before_repository_or_package_access() {
         for options in [
             &[][..],
             &["--current", "--protected-base"],
             &["--current", "--scope-base", "rev"],
+            &["--CURRENT"],
+            &["--delta", "--protected-base", "base"],
+            &["--current", "--protected-base", "base", "--extra"],
         ] {
             let args: Vec<_> = options.iter().map(OsString::from).collect();
             let out = check_source(Path::new("missing"), Path::new("missing"), &args);

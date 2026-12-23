@@ -547,6 +547,306 @@ fn delta_capacity_keeps_raw_copy_sources_and_reads_only_delta_inputs() {
     assert!(growth[1].1.starts_with("directory contains 97 files"));
 }
 
+const NOTE: &str = "Library/notes/Note.md";
+const LONG_NOTE: &str = "library document spans 3001 lines (hard limit 3000); split material into separate notes and link related notes";
+const NEW_MEMBER: &str = "directory contains 97 files (admission limit 96, repository tolerance 192; split per CLAUDE.md 8)";
+
+fn source_scope() -> CheckedScope {
+    assert!(
+        std::env::var_os("TRURETURING_CHECK_MATERIALS").is_none_or(|s| s.is_empty()),
+        "source fixture requires the in-process material selector"
+    );
+    let mut map = String::from(
+        r#"schema_version=6
+residence_policy={case_id="TEST",desired="data-must-live-outside-tools",known_violation_count=0,status="closed"}
+evidence.artifact_kinds.md={profile="opaque-text",selectors=["result"],path_selectors=["formal"]}
+"#,
+    );
+    for pattern in [
+        "Blueprint/**",
+        "D5/**",
+        "Library/**",
+        "Meta/FILEMAP.toml",
+        REGISTRY,
+        "Meta/domains.yaml",
+        ENGINEERING,
+        "docs/develop/theory/**",
+        "lake-manifest.json",
+        "tools/**",
+    ] {
+        let kind = if pattern.starts_with("Meta/") {
+            "data"
+        } else {
+            "program"
+        };
+        map.push_str(&format!(
+            r#"[[files]]
+pattern="{pattern}"
+kind="{kind}"
+admission_plane="judge"
+produced_by="none"
+consumed_by=["reader"]
+verified_by=["repository-policy"]
+artifact_id="none"
+runtime_disposition="committed-source"
+"#
+        ));
+    }
+    scope(&[
+        ("Meta/FILEMAP.toml", Some(map.as_bytes())),
+        (
+            "Meta/domains.yaml",
+            Some(b"domains:\n  Carrier:\n    stratum: S0\n    definition: The golden integer carrier.\n"),
+        ),
+        (
+            REGISTRY,
+            Some(
+                br#"{"schema":"ci-check-input-registration-v2","checks":[
+                {"id":"SL-003","materials":["**"],"material_excludes":[]},
+                {"id":"SL-015","materials":["**/*.json"],"material_excludes":[]}]}"#,
+            ),
+        ),
+        (
+            ENGINEERING,
+            Some(
+                br#"{"version":1,"projects":[],"historical_projects":[],"rule_build_inputs":[]}"#,
+            ),
+        ),
+    ])
+}
+
+#[track_caller]
+fn source_diagnostics(
+    scope: &CheckedScope,
+    protected: Option<(&Snapshot, &IndexMap<String, u8>)>,
+    exit: i32,
+) -> serde_json::Value {
+    use crate::source_entry::render;
+
+    let now = &scope.inputs.current;
+    let mut plane = Vec::new();
+    let empty = IndexMap::new();
+    let (base, changes) = match protected {
+        Some((base, changes)) => {
+            manifest::plane(now, base, changes, &mut plane).unwrap();
+            (Some(base), changes)
+        }
+        None => (None, &empty),
+    };
+    now.decode().unwrap();
+    if let Some(base) = base {
+        base.decode().unwrap();
+    }
+    let stage = rules::evaluate(
+        now,
+        base,
+        changes,
+        &scope.policy,
+        Path::new("install/managed"),
+    )
+    .unwrap();
+    assert_eq!(stage.executed, [3, 15]);
+    assert_eq!(
+        stage.skipped,
+        [
+            22, 23, 2, 12, 31, 26, 6, 25, 4, 10, 11, 21, 28, 19, 8, 20, 1, 17, 30, 32, 34
+        ]
+    );
+    assert!(stage.deferred.is_empty());
+    let out = render::completed(stage, &plane).unwrap();
+    assert_eq!(out.exit, exit, "{}", out.stderr);
+    let mut report: serde_json::Value = serde_json::from_slice(&out.stdout).unwrap();
+    report["diagnostics"].take()
+}
+
+fn pressure(path: &str, message: &str, effect: i32) -> serde_json::Value {
+    json!({"RuleId":{"Value":"SL-003"},"Title":"Capacity pressure",
+        "DisplaySeverity":if effect == 0 { 1 } else { 2 },"AdmissionEffect":effect,
+        "Path":path,"Message":message})
+}
+
+#[test]
+fn source_catalog_orders_current_then_protected_capacity_before_path_rejections() {
+    let mut scope = source_scope();
+    let now = &mut scope.inputs.current;
+    let current = "tools/fixtures/Capacity.cs";
+    let invalid = "unexpected/path.txt";
+    put(now, current, Some(&[b'\n'; 801]));
+    put(now, NOTE, Some(&[b'\n'; 3001]));
+    put(now, invalid, Some(b"invalid path\n"));
+    let base = source_scope().inputs.current;
+    let changes = IndexMap::from([(NOTE.to_owned(), 0)]);
+    let soft = pressure(
+        current,
+        "artifact spans 801 lines (soft limit 800, hard limit 1000)",
+        0,
+    );
+    let shape = json!({"RuleId":{"Value":"SL-000"},"Title":"Repository entry shape",
+        "DisplaySeverity":2,"AdmissionEffect":1,"Path":invalid,
+        "Message":"path must match exactly one FILEMAP entry; matches=0"});
+    assert_eq!(source_diagnostics(&scope, None, 1), json!([soft, shape]));
+    assert_eq!(
+        source_diagnostics(&scope, Some((&base, &changes)), 1),
+        json!([soft, pressure(NOTE, LONG_NOTE, 1), shape])
+    );
+}
+
+#[test]
+fn source_capacity_matches_the_scoped_owners_on_registered_and_excluded_materials() {
+    let mut scope = source_scope();
+    let ring = "D5/S0/Carrier/Ring.lean";
+    let theory = "docs/develop/theory/Long.md";
+    let library = "Library/notes/Long.md";
+    let mut body = b"def goldenRing : Nat := 0\n".to_vec();
+    body.extend_from_slice(&[b'\n'; 1001]);
+    put(&mut scope.inputs.current, ring, Some(&body));
+    for (path, count) in [
+        (theory, 5001),
+        (library, 3001),
+        ("lake-manifest.json", 1001),
+        ("Blueprint/D5/S0/Carrier/Ring.md", 1001),
+    ] {
+        put(&mut scope.inputs.current, path, Some(&vec![b'\n'; count]));
+    }
+    let base = source_scope().inputs.current;
+    let changes = IndexMap::from([(theory.to_owned(), 1), (library.to_owned(), 0)]);
+    let managed = Path::new("install/managed");
+    let current = rows(&scope.current_capacity(managed).unwrap());
+    assert_eq!(
+        current,
+        [(ring.into(), "artifact exceeds 1000 lines".into(), None)]
+    );
+    let profile = Profile::evaluate(&changes).unwrap();
+    let context = DeltaRuleContext::create(
+        profile.view(&changes),
+        &scope.inputs.current,
+        &base,
+        |_| false,
+        managed,
+    )
+    .unwrap();
+    let delta = rows(&context.delta_capacity().unwrap());
+    assert_eq!(delta, [(library.into(), LONG_NOTE.into(), None)]);
+    let normal = |(path, message, effect): &(String, String, Option<i32>)| {
+        pressure(path, message, effect.unwrap_or(1))
+    };
+    assert_eq!(
+        source_diagnostics(&scope, None, 1),
+        json!([normal(&current[0])])
+    );
+    assert_eq!(
+        source_diagnostics(&scope, Some((&base, &changes)), 1),
+        json!([normal(&current[0]), normal(&delta[0])])
+    );
+}
+
+fn source_notes(count: usize, added: bool) -> (CheckedScope, Snapshot) {
+    let mut scope = source_scope();
+    let mut base = source_scope().inputs.current;
+    for i in 0..count {
+        let path = format!("Library/notes/Note{i}.md");
+        put(&mut scope.inputs.current, &path, Some(b"note\n"));
+        if !added || i + 1 < count {
+            put(&mut base, &path, Some(b"note\n"));
+        }
+    }
+    (scope, base)
+}
+
+#[test]
+fn source_directory_tolerance_and_protected_membership_are_independent() {
+    let directory = "Library/notes";
+    for (count, added, current_exit, protected_exit) in [
+        (96, false, 0, 0),
+        (97, true, 0, 1),
+        (97, false, 0, 0),
+        (192, false, 0, 0),
+        (193, false, 1, 1),
+    ] {
+        let (scope, base) = source_notes(count, added);
+        let path = format!("{directory}/Note{}.md", count - 1);
+        let changes = IndexMap::from([(path, if added { 0 } else { 1 })]);
+        let mut expected = Vec::new();
+        if count == 193 {
+            expected.push(pressure(
+                directory,
+                "directory contains 193 files (repository tolerance 192)",
+                1,
+            ));
+        }
+        assert_eq!(
+            source_diagnostics(&scope, None, current_exit),
+            json!(expected)
+        );
+        if added {
+            expected.push(pressure(directory, NEW_MEMBER, 1));
+        } else if count != 96 {
+            let message = format!(
+                "directory is overfull at {count} files (admission limit 96, repository tolerance 192), but this change introduced no capacity-counted path absent from the protected baseline; split per CLAUDE.md 8"
+            );
+            expected.push(pressure(directory, &message, 0));
+        }
+        assert_eq!(
+            source_diagnostics(&scope, Some((&base, &changes)), protected_exit),
+            json!(expected)
+        );
+    }
+}
+
+#[test]
+fn source_library_limit_only_blocks_added_or_modified_current_documents() {
+    for (lines, kind, exit) in [
+        (3000, 0, 0),
+        (3001, 0, 1),
+        (3000, 1, 0),
+        (3001, 1, 1),
+        (3001, 2, 0),
+        (3001, 3, 0),
+    ] {
+        let mut scope = source_scope();
+        let mut base = source_scope().inputs.current;
+        let text = vec![b'\n'; lines];
+        put(&mut base, NOTE, Some(&text));
+        if kind != 2 {
+            put(&mut scope.inputs.current, NOTE, Some(&text));
+        }
+        let changes = IndexMap::from([(NOTE.to_owned(), kind)]);
+        let expected = if exit == 1 {
+            json!([pressure(NOTE, LONG_NOTE, 1)])
+        } else {
+            json!([])
+        };
+        assert_eq!(
+            source_diagnostics(&scope, Some((&base, &changes)), exit),
+            expected,
+            "lines={lines}, kind={kind}"
+        );
+        assert_eq!(source_diagnostics(&scope, None, 0), json!([]));
+    }
+}
+
+#[test]
+fn source_directory_rejects_a_replacement_even_at_zero_net_growth() {
+    let (mut scope, base) = source_notes(97, false);
+    let unrelated = "docs/develop/theory/Note.md";
+    put(&mut scope.inputs.current, unrelated, Some(b"theory\n"));
+    let changes = IndexMap::from([(unrelated.to_owned(), 1)]);
+    assert_eq!(
+        source_diagnostics(&scope, Some((&base, &changes)), 0),
+        json!([])
+    );
+    let removed = "Library/notes/Note0.md";
+    let added = "Library/notes/Renamed.md";
+    scope.inputs.current.files.shift_remove(removed).unwrap();
+    put(&mut scope.inputs.current, added, Some(b"note\n"));
+    let changes = IndexMap::from([(removed.to_owned(), 2), (added.to_owned(), 0)]);
+    assert_eq!(
+        source_diagnostics(&scope, Some((&base, &changes)), 1),
+        json!([pressure("Library/notes", NEW_MEMBER, 1)])
+    );
+    assert_eq!(source_diagnostics(&scope, None, 0), json!([]));
+}
+
 #[test]
 #[ignore = "current-admission builds the Rust material selector mock separately"]
 fn registered_material_selector_contract() {
@@ -699,4 +999,56 @@ fn registered_material_selector_contract() {
     );
     assert_eq!(selected[1].1.as_ref(), raw);
     assert_eq!(selected[2].1.as_ref(), b"local\n");
+}
+
+#[test]
+fn source_command_recovers_after_rule_and_repository_failures() {
+    use crate::{policy::source_catalog, source_entry::Command};
+
+    const MAP: &str = "Meta/FILEMAP.toml";
+    const UNKNOWN: &str = "unexpected/path.txt";
+    let mut current = source_scope().inputs.current;
+    let registry = current.files[REGISTRY].bytes().to_vec();
+    let map = current.files[MAP].bytes().to_vec();
+    let check = |current: &mut Snapshot, exit, prefix: &str| {
+        let mut command = Command {
+            root: Path::new("unused"),
+            managed: Path::new("install/managed"),
+            base: "",
+            revision: String::new(),
+            changes: IndexMap::new(),
+            retired: None,
+            current: std::mem::take(current),
+            baseline: None,
+            policy: None,
+            observations: vec![],
+            output: None,
+        };
+        source_catalog::execute(&[5, 6, 7], &mut command);
+        *current = command.current;
+        let output = command.output.unwrap();
+        assert_eq!(output.exit, exit, "{}", output.stderr);
+        assert!(output.stderr.starts_with(prefix), "{}", output.stderr);
+        assert_eq!(output.stdout.is_empty(), exit == 2);
+        if exit == 0 {
+            assert!(output.stderr.is_empty());
+        }
+    };
+
+    check(&mut current, 0, "");
+    put(&mut current, UNKNOWN, Some(b"unexpected\n"));
+    check(&mut current, 1, "SL-000 unexpected/path.txt: ");
+    current.files.shift_remove(UNKNOWN);
+    put(&mut current, REGISTRY, Some(b"{"));
+    check(&mut current, 1, "SL-003 ");
+    put(&mut current, MAP, Some(b"{\n"));
+    check(
+        &mut current,
+        2,
+        "INFRASTRUCTURE_FAILURE Invalid FILEMAP at Meta/FILEMAP.toml: invalid TOML:",
+    );
+    put(&mut current, MAP, Some(&map));
+    check(&mut current, 1, "SL-003 ");
+    put(&mut current, REGISTRY, Some(&registry));
+    check(&mut current, 0, "");
 }
