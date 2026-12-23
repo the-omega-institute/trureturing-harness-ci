@@ -1093,4 +1093,237 @@ mod tests {
             b"abc"
         );
     }
+
+    fn record_fields(row: &Row) -> (&str, &str, &str, &str, i64) {
+        (&row.mode, &row.kind, &row.oid, &row.path, row.size)
+    }
+
+    #[test]
+    fn single_byte_records_preserve_utf8_and_framing_after_decoder_failure() {
+        let oid = "1111111111111111111111111111111111111111";
+        let path = "nested/𐀀字\tname\n.txt";
+        for (tree, source, header, expected) in [
+            (
+                false,
+                "index",
+                format!("120000 {oid} 0"),
+                ("120000", "", oid, path, -1),
+            ),
+            (
+                true,
+                "tree",
+                format!("100755 blob {oid} 42"),
+                ("100755", "blob", oid, path, 42),
+            ),
+        ] {
+            let read = |data: &[u8]| records(BufReader::with_capacity(1, data), tree);
+            let kind = if tree { "blob " } else { "" };
+            let mut invalid = format!("100644 {kind}{oid} 0\t").into_bytes();
+            invalid.extend([0xff, 0]);
+            assert_eq!(
+                read(&invalid).err().unwrap(),
+                format!("git {source} emitted invalid UTF-8")
+            );
+            let rows = read(format!("{header}\t{path}\0").as_bytes()).unwrap();
+            assert_eq!(rows.len(), 1);
+            assert_eq!(record_fields(&rows[0]), expected);
+        }
+    }
+
+    #[test]
+    fn fragmented_records_reject_the_bad_row_after_a_valid_prefix_and_recover() {
+        let index_metadata = "git index emitted invalid metadata";
+        let conflict = "unmerged or duplicate repository entry: file";
+        let tree_metadata = "git tree emitted invalid metadata";
+        let size = "git tree emitted invalid entry: file";
+        for (is_tree, bad, expected) in [
+            (false, "invalid\0", index_metadata),
+            (false, "100644 oid 1\tfile\0", conflict),
+            (
+                false,
+                concat!("100644 oid 0\tfile\0", "100755 oid 0\tfile\0"),
+                conflict,
+            ),
+            (
+                false,
+                "100644 oid 0\tfile",
+                "git index emitted an unterminated entry",
+            ),
+            (false, "\0", index_metadata),
+            (true, "invalid\0", tree_metadata),
+            (
+                true,
+                "100644 blob oid 0\t../escape\0",
+                "git tree emitted invalid entry: ../escape",
+            ),
+            (true, "100644 blob oid -1\tfile\0", size),
+            (true, "100644 blob oid +1\tfile\0", size),
+            (true, "100644 blob oid 9223372036854775808\tfile\0", size),
+            (
+                true,
+                "100644 blob oid 0\tfile",
+                "git tree emitted an unterminated entry",
+            ),
+            (true, "\0", tree_metadata),
+        ] {
+            let header = if is_tree {
+                "100644 blob oid 0"
+            } else {
+                "100644 oid 0"
+            };
+            let read = |tail: &str| {
+                let bytes = format!("{header}\tfirst\0{tail}");
+                records(BufReader::with_capacity(3, bytes.as_bytes()), is_tree)
+            };
+            assert_eq!(read(bad).err().unwrap(), expected, "{bad:?}");
+            let rows = read(&format!("{header}\tfile\0")).unwrap();
+            assert_eq!(rows.len(), 2);
+            assert_eq!(
+                (rows[0].path.as_str(), rows[1].path.as_str()),
+                ("first", "file")
+            );
+        }
+    }
+
+    #[test]
+    fn timed_out_index_read_is_not_an_empty_inventory() {
+        use std::io;
+
+        struct Timeout;
+        impl Read for Timeout {
+            fn read(&mut self, _: &mut [u8]) -> io::Result<usize> {
+                Err(io::ErrorKind::TimedOut.into())
+            }
+        }
+
+        assert_eq!(
+            records(BufReader::new(Timeout), false).err().unwrap(),
+            io::Error::from(io::ErrorKind::TimedOut).to_string()
+        );
+        assert!(records(&[][..], false).unwrap().is_empty());
+    }
+
+    #[test]
+    fn tree_reassembles_a_long_middle_record_between_two_unsized_entries() {
+        let path = "x".repeat(96 * 1024);
+        let data = format!(
+            "160000 commit first -\tmodule\0\
+             100644 blob second    42\t{path}\0\
+             100755 blob third\ttail\0"
+        );
+        let rows = records(BufReader::new(data.as_bytes()), true).unwrap();
+        assert_eq!(
+            rows.iter().map(record_fields).collect::<Vec<_>>(),
+            [
+                ("160000", "commit", "first", "module", -1),
+                ("100644", "blob", "second", path.as_str(), 42),
+                ("100755", "blob", "third", "tail", -1),
+            ]
+        );
+    }
+
+    #[test]
+    #[ignore = "requires the standalone Git inventory mock"]
+    fn git_inventory_command_contract() {
+        use std::{env, fs, path::PathBuf, process::Command};
+        // Isolate PATH in a fresh copy of this test binary. No other tests
+        // should observe the mock, and a missing mock must never fall back to Git.
+        let bin = PathBuf::from(env::var_os("RUNNER_TEMP").unwrap()).join("mock-inventory");
+        assert!(bin.is_absolute() && bin.join("git").is_file());
+        const CHILD: &str = "inventory-mock-child";
+        if env::args().next_back().as_deref() != Some(CHILD) {
+            let dir = tempfile::tempdir().unwrap();
+            let result = Command::new(env::current_exe().unwrap())
+                .args([
+                    "--ignored",
+                    "--exact",
+                    std::thread::current().name().unwrap(),
+                    CHILD,
+                ])
+                .current_dir(dir.path())
+                .env("PATH", &bin)
+                .output()
+                .unwrap();
+            assert!(
+                result.status.success(),
+                "{}\n{}",
+                String::from_utf8_lossy(&result.stdout),
+                String::from_utf8_lossy(&result.stderr)
+            );
+            assert_eq!(
+                fs::read_to_string(dir.path().join("mode")).unwrap(),
+                "release"
+            );
+            return;
+        }
+        assert_eq!(env::var_os("PATH").unwrap(), bin.as_os_str());
+        let root = env::current_dir().unwrap();
+        let mode = |name: &str| fs::write(root.join("mode"), name).unwrap();
+        let oid = "1".repeat(40);
+        let prefix = vec!["p".repeat(200); 21].join("/");
+        let last = format!("{prefix}/16999.txt");
+        assert_eq!(GIT_LIMIT, 64 * 1024 * 1024);
+        assert!(17_000 * prefix.len() > GIT_LIMIT);
+        mode("index-fail");
+        assert_eq!(
+            tracked_entries(&root, &[]).err().unwrap(),
+            "index unavailable"
+        );
+        mode("index");
+        {
+            let rows = tracked_entries(&root, &["--".into(), ":(glob)**/*.txt".into()]).unwrap();
+            assert_eq!(rows.len(), 17_001);
+            assert_eq!(rows[16_999].path, last);
+            let row = &rows[17_000];
+            assert_eq!(row.path, "last.txt");
+            assert_eq!(row.mode, "100755");
+            assert_eq!(row.oid, oid);
+        }
+
+        let batch = root.join("batch");
+        let failure = "Git infrastructure failure: git ls-tree -r -l -z fixture [nonzero-exit, exit 128, stderr: tree unavailable]";
+        let full = || snapshot::baseline(&root, &root, "fixture", None);
+        let release = || release_entries(ReleaseRead::Gateway, &root, &root, "fixture");
+        mode("tree-fail");
+        assert_eq!(full().err().unwrap(), failure);
+        assert_eq!(release().err().unwrap(), failure);
+
+        // A projection keeps the inventory even for paths it never loads.
+        mode("tree");
+        for (scope, bodies) in [(0, 0), (1, 17_001), (2, 1)] {
+            let snapshot = match scope {
+                0 => snapshot::projected_baseline(&root, &root, "fixture", None, |_| false),
+                1 => full(),
+                _ => snapshot::projected_baseline(&root, &root, "fixture", None, |p| {
+                    p == "selected.txt"
+                }),
+            }
+            .unwrap();
+            assert_eq!(snapshot.files.len(), 17_001);
+            assert_eq!(snapshot.inventory.len(), 17_001);
+            assert_eq!(snapshot.files[&last].body.is_some(), scope == 1);
+            assert_eq!(snapshot.files["selected.txt"].body.is_some(), scope != 0);
+            assert_eq!(
+                snapshot.files.values().filter(|e| e.body.is_some()).count(),
+                bodies
+            );
+            assert!(snapshot.files.values().all(|e| e.bytes().is_empty()));
+            // The mock creates this marker exclusively for a single shared OID.
+            if bodies == 0 {
+                assert!(!batch.try_exists().unwrap());
+            } else {
+                fs::remove_file(&batch).unwrap();
+            }
+        }
+
+        // The issued reader narrows the inventory to the selected release subtree.
+        mode("release");
+        let snapshot = release().unwrap();
+        assert_eq!(snapshot.files.len(), 1);
+        assert_eq!(
+            snapshot.files["tools/selected.txt"].body.as_deref(),
+            Some(b"".as_slice())
+        );
+        assert!(batch.is_file());
+    }
 }
