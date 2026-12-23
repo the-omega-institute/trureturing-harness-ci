@@ -972,6 +972,18 @@
       ]
     },
     {
+      "path": "ci-detect/tests/fixtures/inspector-manifests.json",
+      "owner": "ci-detect-tests",
+      "surface": "product",
+      "cost": "unmeasured",
+      "edges": [
+        {
+          "kind": "test-execution",
+          "to": "test:ci-detect-tests"
+        }
+      ]
+    },
+    {
       "path": "ci-detect/tests/fixtures/managed-analyzer-inputs.json",
       "owner": "ci-detect-tests",
       "surface": "product",
