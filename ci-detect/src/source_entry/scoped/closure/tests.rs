@@ -173,6 +173,205 @@ residence_policy={case_id="X",desired="x",known_violation_count=0,status="x"}
 evidence.artifact_kinds.txt={profile="opaque-text",selectors=["x"],path_selectors=["formal"]}
 "#;
 
+fn registered_path_scope() -> CheckedScope {
+    let mut map = String::from(
+        r#"schema_version=6
+residence_policy={case_id="TEST",desired="data-must-live-outside-tools",known_violation_count=0,status="closed"}
+evidence.artifact_kinds.json={profile="structured-json",selectors=["check","legacy","quote","result","run"],path_selectors=["experiments","formal","kernels","special"]}
+"#,
+    );
+    for (pattern, kind) in [
+        ("Blueprint/**", "program"),
+        ("D5/**", "program"),
+        ("Evidence/**", "program"),
+        ("Golden/**", "program"),
+        ("Library/**", "program"),
+        ("Makefile", "program"),
+        ("Meta/FILEMAP.*.toml", "data"),
+        ("Meta/FILEMAP.toml", "data"),
+        ("Meta/domains.yaml", "data"),
+        ("tools/**", "program"),
+    ] {
+        map.push_str(&format!(
+            r#"[[files]]
+pattern="{pattern}"
+kind="{kind}"
+admission_plane="judge"
+produced_by="none"
+consumed_by=["reader"]
+verified_by=["repository-policy"]
+artifact_id="none"
+runtime_disposition="committed-source"
+"#
+        ));
+    }
+    scope(&[
+        ("Meta/FILEMAP.toml", Some(map.as_bytes())),
+        (
+            "Meta/domains.yaml",
+            Some(b"domains:\n  Carrier:\n    stratum: S0\n    definition: The golden integer carrier.\n"),
+        ),
+    ])
+}
+
+fn reject_registered_path(scope: &mut CheckedScope, path: &str, rule: i32, message: &str) {
+    use crate::source_entry::rules;
+
+    let policy = &scope.policy;
+    assert_eq!(policy.lookup(path).1, 1, "{path}");
+    assert!(!rules::valid_path(path, policy).unwrap(), "{path}");
+    assert!(!rules::resolved(path, policy).unwrap(), "{path}");
+    let current = &mut scope.inputs.current;
+    put(current, path, Some(b""));
+    let rows = rules::path_findings(current, policy).unwrap();
+    let [row] = rows.as_slice() else {
+        panic!("{path}: {rows:?}");
+    };
+    assert_eq!((row.rule, row.severity, row.effect), (rule, 2, 1), "{path}");
+    let title = if rule == 0 {
+        "Repository entry shape"
+    } else {
+        "Machine field and GID grammar"
+    };
+    assert_eq!(row.title, title, "{path}");
+    assert_eq!(row.path.0, Some(path.encode_utf16().collect()));
+    assert_eq!(
+        row.message.0,
+        Some(message.encode_utf16().collect()),
+        "{path}"
+    );
+    current.files.shift_remove(path).unwrap();
+    assert!(rules::path_findings(current, policy).unwrap().is_empty());
+}
+
+#[test]
+fn registered_formal_and_evidence_coordinates_round_trip_but_definitions_have_no_gid() {
+    use crate::{gid, source_entry::rules};
+
+    let mut scope = registered_path_scope();
+    for (path, expected) in [
+        (
+            "D5/S0/Carrier/Algebra/Ring.lean",
+            "D5/S0/Carrier/Algebra/Ring",
+        ),
+        (
+            "Evidence/D5/S0/Carrier/Algebra/Ring.result.json",
+            "D5/E/S0/Carrier/Algebra/Ring.result--json",
+        ),
+        (
+            "D5/S0/Carrier/Algebra/Graded/Ring.lean",
+            "D5/S0/Carrier/Algebra/Graded/Ring",
+        ),
+        (
+            "Evidence/D5/S0/Carrier/Algebra/Graded/Ring.result.json",
+            "D5/E/S0/Carrier/Algebra/Graded/Ring.result--json",
+        ),
+    ] {
+        assert_eq!(scope.policy.lookup(path).1, 1, "{path}");
+        assert!(rules::resolved(path, &scope.policy).unwrap(), "{path}");
+        assert_eq!(gid::resolved_gid(path).as_deref(), Some(expected));
+        assert_eq!(gid::target_path(expected).as_deref(), Some(path));
+        put(&mut scope.inputs.current, path, Some(b""));
+    }
+    for path in [
+        "Blueprint/D5/S0/Carrier/Algebra/Ring.scribe.cs",
+        "Blueprint/D5/S1/Digit/Raw.scribe.cs",
+    ] {
+        assert_eq!(scope.policy.lookup(path).1, 1, "{path}");
+        assert!(rules::valid_path(path, &scope.policy).unwrap(), "{path}");
+        assert!(!rules::resolved(path, &scope.policy).unwrap(), "{path}");
+        assert_eq!(gid::resolved_gid(path), None, "{path}");
+        put(&mut scope.inputs.current, path, Some(b""));
+    }
+    reject_registered_path(
+        &mut scope,
+        "D5/S0/Carrier/Algebra/Algebra/Ring.lean",
+        0,
+        "noncanonical formal artifact: formal address must be Sn/Domain[/SubDomain...]/Module or X_Zone/Module",
+    );
+    let library = "Library/Unknown/sample2026paper.md";
+    assert_eq!(
+        gid::resolved_gid(library).as_deref(),
+        Some("D5/L/Unknown/sample2026paper")
+    );
+    reject_registered_path(
+        &mut scope,
+        library,
+        15,
+        "path is outside the FILEMAP Evidence policy or controlled domain vocabulary",
+    );
+    reject_registered_path(
+        &mut scope,
+        "Blueprint/D5/S1/Digit/raw.scribe.cs",
+        0,
+        "noncanonical Blueprint artifact: path is not a canonical semantic artifact",
+    );
+}
+
+#[test]
+fn registered_golden_residences_reject_noncanonical_neighbors() {
+    use crate::{gid, source_entry::rules};
+
+    let mut scope = registered_path_scope();
+    for path in [
+        "tools/TestSupport/StrataLint.ConfigurationTestSupport/TestFileMap.cs",
+        "Golden/Projection/x.json",
+        "Golden/Frozen/state/D5/S0/Carrier/Ring.lean.json",
+    ] {
+        assert_eq!(scope.policy.lookup(path).1, 1, "{path}");
+        assert!(rules::valid_path(path, &scope.policy).unwrap(), "{path}");
+        assert_eq!(gid::resolved_gid(path), None, "{path}");
+        put(&mut scope.inputs.current, path, Some(b""));
+    }
+    for path in [
+        "Golden/other.toml",
+        "Golden/values-kernels.toml",
+        "Golden/Other/x.json",
+        "Golden/Projection/nested/x.json",
+        "Golden/Projection/x.toml",
+        "Golden/Projection/.json",
+        "Golden/Projection/bad.name.json",
+        "Golden/Projection/bad+name.json",
+        "Golden/Projection/café.json",
+        "Golden/Frozen/other/aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa.json",
+        "Golden/Frozen/state/D5/S0/Carrier/Ring.json",
+    ] {
+        assert_eq!(gid::resolved_gid(path), None, "{path}");
+        reject_registered_path(&mut scope, path, 0, "unknown top-level artifact");
+    }
+}
+
+#[test]
+fn registered_gate_makefile_and_filemap_each_trigger_protected_verification() {
+    use crate::{gid, source_entry::rules};
+
+    let scope = registered_path_scope();
+    for path in [
+        "tools/scripts/local-harness-gate.sh",
+        "Makefile",
+        "Meta/FILEMAP.toml",
+    ] {
+        assert_eq!(scope.policy.lookup(path).1, 1, "{path}");
+        assert!(rules::valid_path(path, &scope.policy).unwrap(), "{path}");
+        assert_eq!(gid::resolved_gid(path), None, "{path}");
+        let changes = IndexMap::from([(path.to_owned(), 1)]);
+        let profile = Profile::evaluate(&changes).unwrap();
+        let delta = profile.view(&changes);
+        assert_eq!(delta.protected().unwrap(), [path]);
+        assert!(delta.bootstrap_affected().unwrap());
+        assert_eq!(
+            delta.bootstrap_findings().unwrap(),
+            [(path, "protected-surface change detected (SL-022)")]
+        );
+    }
+    let changes = IndexMap::from([("D5/S0/Carrier/Algebra/Ring.lean".to_owned(), 1)]);
+    let profile = Profile::evaluate(&changes).unwrap();
+    let delta = profile.view(&changes);
+    assert!(delta.protected().is_none());
+    assert!(!delta.bootstrap_affected().unwrap());
+    assert!(delta.bootstrap_findings().unwrap().is_empty());
+}
+
 #[test]
 fn release_failure_keeps_plane_observations_and_never_replaces_a_refusal() {
     let mut inputs = Inputs::default();

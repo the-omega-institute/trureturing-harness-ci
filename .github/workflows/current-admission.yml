@@ -60,6 +60,13 @@ jobs:
             cargo test --locked --lib "$contract" -- --ignored --exact > "$log" || { cat "$log"; exit 1; }
           grep -F "test $contract ... ok" "$log"
           grep -F 'test result: ok. 1 passed;' "$log"
+          rustfmt --edition 2024 --check tests/fixtures/first_freeze.rs
+          rustc --edition 2024 tests/fixtures/first_freeze.rs -o "$RUNNER_TEMP/mock-first-freeze"
+          contract=source_entry::scoped::closure::context::utility::tests::first_freeze_command_contract
+          log="$RUNNER_TEMP/first-freeze.log"
+          cargo test --locked --lib "$contract" -- --ignored --exact > "$log" || { cat "$log"; exit 1; }
+          grep -F "test $contract ... ok" "$log"
+          grep -F 'test result: ok. 1 passed;' "$log"
           cargo build --locked --release --bin trureturing-admission --bin admission-materials
           cargo rustc --locked --release --lib --crate-type cdylib
       - name: Publish the pinned Scribe application
@@ -112,6 +119,31 @@ jobs:
             linux-*) suffix=so ;;
           esac
           cp "$RUNNER_TEMP/admission-target/release/libtrureturing_ci_detect.$suffix" "$RUNNER_TEMP/admission-managed/trureturing-engineering"
+      - name: Verify the pinned first-freeze release against the SL-031 cases
+        run: |
+          cases="$PWD/ci-detect/tests/fixtures/first_freeze.json"
+          deposit="$RUNNER_TEMP/admission-managed/trureturing-lean-deposit"
+          mkdir "$RUNNER_TEMP/first-freeze-release"
+          cd "$RUNNER_TEMP/first-freeze-release"
+          jq -e 'length == 20' "$cases" > /dev/null
+          for i in {0..19}; do
+            jq -cj --argjson i "$i" '.[$i].request' "$cases" > input
+            jq -cjS --argjson i "$i" '.[$i].response' "$cases" > expected
+            "$deposit" first-freeze-utility < input > result 2> error
+            test ! -s error
+            cmp expected result
+            jq -r --argjson i "$i" '"first-freeze: " + .[$i].name + " OK"' "$cases"
+          done
+          jq -cj '.[] | select(.name == "closed-refutation") | .request | .modules += [(.modules[0] | .inputs.frozen = true)]' "$cases" > invalid
+          rc=0
+          "$deposit" first-freeze-utility < invalid > rejected 2> reason || rc=$?
+          test "$rc" -eq 2
+          test ! -s rejected
+          printf '%s\n' 'FIRST_FREEZE_UTILITY_INVALID invalid first-freeze scope' | cmp - reason
+          "$deposit" first-freeze-utility < input > recovered 2> error
+          test ! -s error
+          cmp result recovered
+          echo 'first-freeze: invalid scope and recovery OK'
       - name: Install the released FILEMAP snapshot checker
         env:
           GH_TOKEN: ${{ github.token }}
@@ -254,23 +286,6 @@ jobs:
             dotnet test "$project" -c Release -p:RestoreLockedMode=true --filter "$tests"
             TRURETURING_INSPECTOR_AGREEMENT="$RUNNER_TEMP/installed/trureturing-admission" \
               dotnet test "$project" -c Release --no-build --filter "$tests"
-            target="$(dotnet msbuild "$project" -property:Configuration=Release -getProperty:TargetDir)"
-            cp "$RUNNER_TEMP/installed/managed/trureturing-engineering" "$target/"
-            TRURETURING_NATIVE_COORDINATES=1 dotnet test "$project" -c Release --no-build --filter 'FullyQualifiedName~Sl015Evaluate'
-            project="tools/tests/StrataLint.Configuration.Tests/StrataLint.Configuration.Tests.csproj"
-            tests='FullyQualifiedName~StrataLint.Configuration.Tests'
-            dotnet test "$project" -c Release -p:RestoreLockedMode=true --filter "$tests"
-            target="$(dotnet msbuild "$project" -property:Configuration=Release -getProperty:TargetDir)"
-            cp "$RUNNER_TEMP/installed/managed/trureturing-engineering" "$target/"
-            TRURETURING_NATIVE_COORDINATES=1 dotnet test "$project" -c Release --no-build --filter "$tests"
-            suite=tools/tests/StrataLint.Rules.Tests
-            project="$suite/StrataLint.Rules.Tests.csproj"
-            tests='FullyQualifiedName~UtilityAdmission'
-            dotnet test "$project" -c Release -p:RestoreLockedMode=true --filter "$tests"
-            target="$(dotnet msbuild "$project" -property:Configuration=Release -getProperty:TargetDir)"
-            cp "$RUNNER_TEMP/installed/managed/trureturing-lean-deposit" "$target/"
-            cp "$RUNNER_TEMP/installed/managed/trureturing-engineering" "$target/"
-            TRURETURING_NATIVE_ENGINEERING=1 TRURETURING_NATIVE_FIRST_FREEZE=1 dotnet test "$project" -c Release --no-build --filter "$tests"
             project=tools/tests/StrataLint.CliIntegration.Tests/StrataLint.CliIntegration.Tests.csproj
             tests='FullyQualifiedName~ScopedBatchesCheckMembershipProvenanceAndAgreementOfSharedDependencies'
             dotnet test "$project" -c Release -p:RestoreLockedMode=true --filter "$tests"
