@@ -305,6 +305,12 @@ fn delta_body(
     remaining: impl FnOnce(&DeltaRuleContext<'_>, DeltaRule) -> Result<Vec<Finding>>,
 ) -> Result<Vec<Finding>> {
     match rule {
+        DeltaRule::Bootstrap => Ok(ctx
+            .changes()
+            .bootstrap_findings()?
+            .into_iter()
+            .map(|(path, message)| Finding::new(path, message, None))
+            .collect()),
         DeltaRule::Duplicate => Ok(ctx
             .duplicate_advisory(files)?
             .into_iter()

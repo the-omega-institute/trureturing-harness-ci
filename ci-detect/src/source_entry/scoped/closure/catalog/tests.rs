@@ -582,6 +582,31 @@ fn duplicate_body_uses_authenticated_metadata_once_in_the_selected_slot() {
 }
 
 #[test]
+fn bootstrap_uses_the_raw_protected_paths_in_its_own_slot() {
+    let changes = [("tools/z", 3), ("notes", 1), ("tools/a", 2)];
+    let files = indexmap::IndexMap::new();
+    let (out, times) = scoped(&changes, false, &[], |ctx, rule| {
+        delta_body(ctx, rule, &files, |_, other| {
+            assert_ne!(other, DeltaRule::Bootstrap);
+            Ok(vec![])
+        })
+    });
+    assert_eq!(events(&times)[0], ("rule-sl-022".into(), "passed".into()));
+    assert_eq!(out.exit, 3, "{}", out.stderr);
+    assert!(out.stderr.is_empty());
+    let v = parsed(&out);
+    let rows = v["diagnostics"].as_array().unwrap();
+    assert_eq!(rows.len(), 2);
+    for (row, path) in rows.iter().zip(["tools/a", "tools/z"]) {
+        assert_eq!(row["RuleId"]["Value"], "SL-022");
+        assert_eq!(row["AdmissionEffect"], HUMAN);
+        assert_eq!(row["DisplaySeverity"], 1);
+        assert_eq!(row["Path"], path);
+        assert_eq!(row["Message"], "protected-surface change detected (SL-022)");
+    }
+}
+
+#[test]
 fn real_bootstrap_annotation_other_gate_block_and_plane_have_distinct_votes() {
     for (name, extra, exit, failed) in [
         ("annotated", None, 3, false),
@@ -594,18 +619,14 @@ fn real_bootstrap_annotation_other_gate_block_and_plane_have_distinct_votes() {
             &[("tools/tests/changed", 1)],
             false,
             &[observation],
-            |ctx, r| match r {
-                DeltaRule::Bootstrap => Ok(ctx
-                    .changes()
-                    .bootstrap_findings()?
-                    .into_iter()
-                    .map(|(p, m)| Finding::new(p, m, None))
-                    .collect()),
-                DeltaRule::Capacity => Ok(extra
-                    .map(|e| Finding::new("z\r\n##[warning]", "one\r##[two]\nend", Some(e)))
-                    .into_iter()
-                    .collect()),
-                _ => panic!("unexpected body {r:?}"),
+            |ctx, r| {
+                delta_body(ctx, r, &indexmap::IndexMap::new(), |_, r| match r {
+                    DeltaRule::Capacity => Ok(extra
+                        .map(|e| Finding::new("z\r\n##[warning]", "one\r##[two]\nend", Some(e)))
+                        .into_iter()
+                        .collect()),
+                    _ => panic!("unexpected body {r:?}"),
+                })
             },
         );
         assert_eq!(out.exit, exit, "{name} {}", out.stderr);
