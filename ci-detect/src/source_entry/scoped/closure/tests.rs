@@ -2,6 +2,7 @@ mod affected;
 mod capacity;
 mod headers;
 mod mirrors;
+mod narrative;
 mod proof_findings;
 mod structured;
 

@@ -14,6 +14,7 @@ mod judge;
 mod literature;
 mod manifests;
 mod module_state;
+mod narrative;
 mod utility;
 pub use affected::DeltaRule;
 
