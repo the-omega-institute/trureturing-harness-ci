@@ -5,6 +5,42 @@ use vstd::prelude::*;
 
 verus! {
 
+// Only the unpinned, bound snapshot can consume installed project identities.
+pub fn inventory(configured: bool, pinned: bool, binding: bool, regular: bool, pin_in_index: bool)
+    -> (step: u8)
+    ensures
+        (step == 0) == (!configured || pinned || !binding),
+        (step == 1) == (configured && !pinned && binding && (!regular || pin_in_index)),
+        (step == 2) == (configured && !pinned && binding && regular && !pin_in_index),
+        step <= 2,
+{
+    if !configured || pinned || !binding { 0 }
+    else if !regular || pin_in_index { 1 }
+    else { 2 }
+}
+
+pub fn coverage(unregistered: bool, require_all: bool, absent: bool) -> (step: u8)
+    ensures
+        (step == 1) == unregistered,
+        (step == 2) == (!unregistered && require_all && absent),
+        (step == 0) == (!unregistered && (!require_all || !absent)),
+        step <= 2,
+{
+    if unregistered { 1 }
+    else if require_all && absent { 2 }
+    else { 0 }
+}
+
+pub fn identity(published: bool, readable: bool) -> (step: u8)
+    ensures
+        (step == 1) == published,
+        (step == 2) == (!published && readable),
+        (step == 0) == (!published && !readable),
+        step <= 2,
+{
+    if published { 1 } else if readable { 2 } else { 0 }
+}
+
 pub fn production(count: usize, tests: usize) -> (result: (bool, bool))
     ensures result.0 == (count > 1), result.1 == (tests != 1),
 {

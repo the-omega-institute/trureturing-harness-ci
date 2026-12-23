@@ -6,6 +6,7 @@ mod consumers;
 mod projection;
 mod reports;
 mod seeds;
+mod topology;
 mod utility;
 pub use consumers::LeanPlan;
 pub use reports::{

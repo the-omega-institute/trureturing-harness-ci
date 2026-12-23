@@ -216,6 +216,8 @@ fn analyzer_hashes(text: &str) -> Result<HashMap<String, String>> {
 // Serde's positional struct form would let arrays impersonate declarations.
 const MANIFEST: &str = "StrataLint.Engine.RegisteredCheckMaterials+Manifest";
 const DECLARATION: &str = "StrataLint.Engine.RegisteredCheckMaterials+MaterialDeclaration";
+const BASE: &str = "StrataLint.Engineering.EngineeringProjectSchema+BaseDeclarations";
+const BASE_ROW: &str = "StrataLint.Engineering.EngineeringProjectDeclaration";
 const TOP: &str = "StrataLint.Engineering.EngineeringProjectManifest";
 const ROW: &str = "StrataLint.Engineering.EngineeringProjectRegistration";
 const OWNER: &str = "StrataLint.Engineering.EngineeringProjectOwner";
@@ -252,6 +254,16 @@ fn required(kind: &str) -> &'static [&'static str] {
     match kind {
         MANIFEST => &["schema", "checks"],
         DECLARATION => &["id", "materials", "material_excludes"],
+        BASE => &["version", "projects"],
+        BASE_ROW => &[
+            "path",
+            "assembly",
+            "role",
+            "references",
+            "owner",
+            "owned_test_assembly",
+            "test_partition",
+        ],
         TOP => &[
             "version",
             "projects",
@@ -288,6 +300,11 @@ fn known_field(kind: &str, name: &str, duplicate: bool) -> Result<bool> {
         return Ok(false);
     }
     if duplicate {
+        let kind = if kind == ROW && required(BASE_ROW).contains(&name) {
+            BASE_ROW
+        } else {
+            kind
+        };
         return Err(format!(
             "Duplicate property '{name}' encountered during deserialization of type '{kind}'."
         ));
@@ -333,9 +350,8 @@ fn fields<'a>(
     Ok(result)
 }
 
-// Only replay incomplete documents for diagnostics. JsonSerializer can reject
-// an earlier field before reading the missing suffix. Serde still determines
-// whether the input is complete, and supplies all string and scalar tokens.
+// JsonSerializer can reject an earlier field before reading the missing
+// suffix. Serde determines completeness and supplies scalar tokens.
 #[derive(Clone, Copy)]
 enum Shape {
     Record(&'static str),
@@ -349,6 +365,7 @@ impl Shape {
     fn field(kind: &'static str, name: &str) -> Self {
         match name {
             "checks" => Self::Array(DECLARATION),
+            "projects" if kind == BASE => Self::Array(BASE_ROW),
             "projects" | "historical_projects" => Self::Array(ROW),
             "owner" => Self::Record(OWNER),
             "version" => Self::Version,
@@ -450,6 +467,7 @@ fn document_tokens<'a>(text: &'a str, bytes: &[u8]) -> Result<&'a RawValue> {
         text,
         rest: text,
         original: Some(bytes),
+        base_declarations: false,
     };
     reader.value(Shape::Skip, "", 0)?;
     reader.whitespace();
@@ -536,6 +554,7 @@ fn truncated_error(text: &str, shape: Shape, error: &serde_json::Error) -> Optio
         text,
         rest: text,
         original: None,
+        base_declarations: matches!(shape, Shape::Record(BASE)),
     }
     .value(shape, path, 0)
     .err()
@@ -547,6 +566,8 @@ struct Prefix<'a> {
     text: &'a str,
     rest: &'a str,
     original: Option<&'a [u8]>,
+    // Older declarations ignore fields outside the topology contract, including owner extensions.
+    base_declarations: bool,
 }
 
 impl Prefix<'_> {
@@ -652,6 +673,7 @@ impl Prefix<'_> {
             Shape::Version if token.parse::<i32>().is_ok() => return Ok(()),
             Shape::Record(name) | Shape::Text(name) => name.to_owned(),
             Shape::Array(name) => format!("{name}[]"),
+            Shape::Version if self.base_declarations => BASE.to_owned(),
             Shape::Version => TOP.to_owned(),
         };
         Err(self.at(
@@ -775,7 +797,9 @@ impl Prefix<'_> {
                     } else {
                         child = format!("{path}.{key}");
                     }
-                    if known_field(kind, &key, seen.contains(&key))? {
+                    if (!self.base_declarations || required(kind).contains(&key.as_str()))
+                        && known_field(kind, &key, seen.contains(&key))?
+                    {
                         next = Shape::field(kind, &key);
                         seen.insert(key);
                     }
@@ -1022,32 +1046,26 @@ fn select(
         .collect()
 }
 
-const ENGINEERING: &str = "Meta/engineering-projects.json";
+pub(super) const ENGINEERING: &str = "Meta/engineering-projects.json";
 const BINDING: &str = "Meta/ReportProducers/source-rule-build-inputs.json";
 const PROFILE: &str = "Meta/current-admission/mise.toml";
-// Validate the complete wire shape before projecting to the fields consumed
-// by the installed engineering policy. Unknown and repeated keys are errors.
-fn engineering_document(text: &str) -> Result<Value> {
-    let root = raw_document(text, Shape::Record(TOP))?;
-    if root.get() == "null" {
-        return Ok(Value::Null);
+// Walk properties in wire order. A bad value in a declaration can precede
+// an absent required field in its parent. Base data skips unconsumed fields.
+fn read_engineering(text: &str, kind: &'static str) -> Result<Value> {
+    let shape = Shape::Record(kind);
+    raw_document(text, shape)?;
+    Prefix {
+        text,
+        rest: text,
+        original: None,
+        base_declarations: kind == BASE,
     }
-    let doc = fields(text, root, TOP, "$")?;
-    for key in ["projects", "historical_projects"] {
-        let entries: Option<Vec<&RawValue>> =
-            serde_json::from_str(doc[key].get()).map_err(|e| e.to_string())?;
-        for (i, entry) in entries.into_iter().flatten().enumerate() {
-            if entry.get() == "null" {
-                continue;
-            }
-            let at = format!("$.{key}[{i}]");
-            let row = fields(text, entry, ROW, &at)?;
-            if row["owner"].get() != "null" {
-                fields(text, row["owner"], OWNER, &format!("{at}.owner"))?;
-            }
-        }
-    }
+    .value(shape, "$", 0)?;
     serde_json::from_str(text).map_err(|e| e.to_string())
+}
+
+fn engineering_document(text: &str) -> Result<Value> {
+    read_engineering(text, TOP)
 }
 
 fn source_patterns(value: &Value, project: &str) -> Result<()> {
@@ -1068,23 +1086,7 @@ fn source_patterns(value: &Value, project: &str) -> Result<()> {
     Ok(())
 }
 
-fn validate(doc: &Value) -> Result<()> {
-    let invalid = "invalid engineering project registration version or projects";
-    if doc["version"] != 1 || !doc["projects"].is_array() || !doc["historical_projects"].is_array()
-    {
-        return Err(invalid.into());
-    }
-    let inputs = doc["rule_build_inputs"]
-        .to_string()
-        .encode_utf16()
-        .collect::<Vec<_>>();
-    if engineering::evaluate(1, &inputs) != 0 {
-        return Err("invalid or duplicate input registration: rule_build_inputs".into());
-    }
-    let rows: Vec<_> = ["projects", "historical_projects"]
-        .iter()
-        .flat_map(|key| doc[*key].as_array().into_iter().flatten())
-        .collect();
+fn validate_declarations(rows: &[&Value]) -> Result<()> {
     let projects: Vec<_> = rows.iter().map(|row| {
         if row.is_null() {return Value::Null;}
         let owner = &row["owner"];
@@ -1120,6 +1122,41 @@ fn validate(doc: &Value) -> Result<()> {
             row["path"].as_str().unwrap_or_default()
         ));
     }
+    Ok(())
+}
+
+/// Parse only the declaration fields consumed by the protected snapshot.
+/// The installed reader allows older or newer non-topology fields here.
+pub(super) fn base_declarations(text: &str) -> Result<Vec<Value>> {
+    let mut doc = read_engineering(text, BASE)
+        .map_err(|e| format!("invalid base engineering declaration: {e}"))?;
+    let invalid = "invalid base engineering declaration version or projects";
+    if doc["version"] != 1 {
+        return Err(invalid.into());
+    }
+    let rows = doc["projects"].as_array_mut().ok_or(invalid)?;
+    validate_declarations(&rows.iter().collect::<Vec<_>>())?;
+    Ok(std::mem::take(rows))
+}
+
+fn validate(doc: &Value) -> Result<()> {
+    let invalid = "invalid engineering project registration version or projects";
+    if doc["version"] != 1 || !doc["projects"].is_array() || !doc["historical_projects"].is_array()
+    {
+        return Err(invalid.into());
+    }
+    let inputs = doc["rule_build_inputs"]
+        .to_string()
+        .encode_utf16()
+        .collect::<Vec<_>>();
+    if engineering::evaluate(1, &inputs) != 0 {
+        return Err("invalid or duplicate input registration: rule_build_inputs".into());
+    }
+    let rows: Vec<_> = ["projects", "historical_projects"]
+        .iter()
+        .flat_map(|key| doc[*key].as_array().into_iter().flatten())
+        .collect();
+    validate_declarations(&rows)?;
     for row in rows {
         let path = row["path"].as_str().ok_or(invalid)?;
         source_patterns(&row["include"], path)?;
@@ -1152,6 +1189,16 @@ fn validate(doc: &Value) -> Result<()> {
     }
     Ok(())
 }
+pub(super) fn engineering_manifest(snapshot: &Snapshot) -> Result<Value> {
+    let text = snapshot
+        .text(ENGINEERING)
+        .map_err(|_| format!("missing engineering project registration: {ENGINEERING}"))?;
+    let doc = engineering_document(text)
+        .map_err(|e| format!("invalid engineering project registration: {e}"))?;
+    validate(&doc)?;
+    Ok(doc)
+}
+
 pub(super) fn build_inputs(snapshot: &Snapshot, managed: &Path) -> Result<HashSet<String>> {
     let retirement = snapshot.inventory.contains_key(BINDING);
     let regular = |p: &str| {
@@ -1165,12 +1212,7 @@ pub(super) fn build_inputs(snapshot: &Snapshot, managed: &Path) -> Result<HashSe
             "invalid protected rule build input binding: {BINDING}"
         ));
     }
-    let text = snapshot
-        .text(ENGINEERING)
-        .map_err(|_| format!("missing engineering project registration: {ENGINEERING}"))?;
-    let doc = engineering_document(text)
-        .map_err(|e| format!("invalid engineering project registration: {e}"))?;
-    validate(&doc)?;
+    let doc = engineering_manifest(snapshot)?;
     if retirement && (!regular(PROFILE) || snapshot.index_mode(PROFILE) != Some("100644")) {
         return Err(format!(
             "registered admission profile is absent or not a tracked regular file: {PROFILE}"

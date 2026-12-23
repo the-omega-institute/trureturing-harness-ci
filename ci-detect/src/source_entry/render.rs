@@ -31,7 +31,7 @@ fn field(facts: &mut Vec<i32>, text: &mut Vec<u16>, input: &str) -> Result<()> {
     );
     Ok(())
 }
-fn json(rules: Option<&Stage>, plane: &[Diagnostic]) -> Result<Vec<u8>> {
+pub(super) fn json(rules: Option<&Stage>, plane: &[Diagnostic]) -> Result<Vec<u8>> {
     let empty = Stage::default();
     let stage = rules.unwrap_or(&empty);
     let mut facts = vec![i32::from(rules.is_some())];
