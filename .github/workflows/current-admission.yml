@@ -1,0 +1,497 @@
+name: Current admission runtime
+on:
+  pull_request:
+    paths:
+      - 'ci-detect/**'
+      - '.github/workflows/current-admission.yml'
+  push:
+    branches: [dev]
+    paths:
+      - 'ci-detect/**'
+      - '.github/workflows/current-admission.yml'
+permissions:
+  contents: read
+jobs:
+  package:
+    strategy:
+      matrix:
+        include:
+          - { runner: ubuntu-24.04, platform: linux-x86_64, runtime: linux-x64 }
+          - { runner: ubuntu-24.04-arm, platform: linux-aarch64, runtime: linux-arm64 }
+          - { runner: macos-15, platform: macos-aarch64, runtime: osx-arm64 }
+    runs-on: ${{ matrix.runner }}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+        with:
+          ref: ${{ github.event.pull_request.head.sha || github.sha }}
+          persist-credentials: false
+      - id: managed
+        run: jq -r 'to_entries[] | "\(.key)=\(.value)"' ci-detect/admission-source.json >> "$GITHUB_OUTPUT"
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+        with:
+          repository: ${{ steps.managed.outputs.repository }}
+          ref: ${{ steps.managed.outputs.source }}
+          path: pinned-scribe-source
+          persist-credentials: false
+      - uses: actions/setup-dotnet@26b0ec14cb23fa6904739307f278c14f94c95bf1
+        env:
+          DOTNET_INSTALL_DIR: ${{ runner.temp }}/admission-dotnet
+        with:
+          global-json-file: pinned-scribe-source/global.json
+      - name: Build the registered command
+        working-directory: ci-detect
+        env:
+          CARGO_TARGET_DIR: ${{ runner.temp }}/admission-target
+        run: |
+          cargo fmt --check
+          cargo test --locked --lib --bin trureturing-admission --bin admission-materials
+          rustfmt --edition 2024 --check tests/fixtures/git_inventory.rs
+          mkdir -p "$RUNNER_TEMP/mock-inventory"
+          rustc --edition 2024 tests/fixtures/git_inventory.rs -o "$RUNNER_TEMP/mock-inventory/git"
+          contract=source_entry::git::tests::git_inventory_command_contract
+          log="$RUNNER_TEMP/git-inventory.log"
+          cargo test --locked --lib "$contract" -- --ignored --exact > "$log" || { cat "$log"; exit 1; }
+          grep -F "test $contract ... ok" "$log"
+          grep -F 'test result: ok. 1 passed;' "$log"
+          rustfmt --edition 2024 --check tests/fixtures/snapshot_links.rs
+          mkdir -p "$RUNNER_TEMP/mock-links"
+          rustc --edition 2024 tests/fixtures/snapshot_links.rs -o "$RUNNER_TEMP/mock-links/trureturing-ci-check"
+          contract=source_entry::snapshot::tests::snapshot_link_command_contract
+          log="$RUNNER_TEMP/snapshot-links.log"
+          cargo test --locked --lib "$contract" -- --ignored --exact > "$log" || { cat "$log"; exit 1; }
+          grep -F "test $contract ... ok" "$log"
+          grep -F 'test result: ok. 1 passed;' "$log"
+          rustfmt --edition 2024 --check tests/fixtures/git_gateway.rs
+          mkdir -p "$RUNNER_TEMP/mock-gateway"
+          deps="$CARGO_TARGET_DIR/debug/deps"
+          json=("$deps"/libserde_json-*.rlib)
+          test "${#json[@]}" = 1
+          rustc --edition 2024 -L "dependency=$deps" --extern "serde_json=${json[0]}" tests/fixtures/git_gateway.rs -o "$RUNNER_TEMP/mock-gateway/git"
+          for contract in \
+            source_entry::git::tests::git_gateway_command_contract \
+            source_entry::git::tests::git_projection_command_contract \
+            source_entry::retired::releases::release_members_command_contract \
+            source_entry::retired::releases::historical_delta_command_contract \
+            source_entry::snapshot::tests::selected_links_command_contract \
+            source_entry::snapshot::tests::current_inventory_command_contract \
+            source_entry::git::tests::release_links_command_contract; do
+            log="$RUNNER_TEMP/${contract##*::}.log"
+            cargo test --locked --lib "$contract" -- --ignored --exact > "$log" || { cat "$log"; exit 1; }
+            grep -F "test $contract ... ok" "$log"
+            grep -F 'test result: ok. 1 passed;' "$log"
+          done
+          rustfmt --edition 2024 --check tests/fixtures/registered_selector.rs
+          rustc --edition 2024 tests/fixtures/registered_selector.rs -o "$RUNNER_TEMP/mock-material-selector"
+          contract=source_entry::scoped::closure::tests::capacity::registered_material_selector_contract
+          log="$RUNNER_TEMP/material-selector.log"
+          TRURETURING_CHECK_MATERIALS="$RUNNER_TEMP/mock-material-selector" \
+            cargo test --locked --lib "$contract" -- --ignored --exact > "$log" || { cat "$log"; exit 1; }
+          grep -F "test $contract ... ok" "$log"
+          grep -F 'test result: ok. 1 passed;' "$log"
+          rustfmt --edition 2024 --check tests/fixtures/scoped_workspace.rs
+          rustc --edition 2024 tests/fixtures/scoped_workspace.rs -o "$RUNNER_TEMP/mock-scoped-workspace"
+          rustfmt --edition 2024 --check tests/fixtures/first_freeze.rs
+          rustc --edition 2024 tests/fixtures/first_freeze.rs -o "$RUNNER_TEMP/mock-first-freeze"
+          contract=source_entry::scoped::closure::context::utility::tests::first_freeze_command_contract
+          log="$RUNNER_TEMP/first-freeze.log"
+          cargo test --locked --lib "$contract" -- --ignored --exact > "$log" || { cat "$log"; exit 1; }
+          grep -F "test $contract ... ok" "$log"
+          grep -F 'test result: ok. 1 passed;' "$log"
+          cargo build --locked --release --bin trureturing-admission --bin admission-materials
+          cargo rustc --locked --release --lib --crate-type cdylib
+      - name: Publish the pinned Scribe application
+        working-directory: pinned-scribe-source
+        env:
+          PROJECT: ${{ steps.managed.outputs.project }}
+          REVISION: ${{ steps.managed.outputs.source }}
+        run: |
+          test "$(git rev-parse HEAD)" = "$REVISION"
+          dotnet publish "$PROJECT" -c Release --self-contained false -p:UseAppHost=false \
+            -p:RestoreLockedMode=true "-p:PathMap=$PWD=/trureturing-harness-scribe" --output "$RUNNER_TEMP/admission-managed"
+      - name: Install the SDK host locator and its notices
+        env:
+          RUNTIME: ${{ matrix.runtime }}
+        run: |
+          sdk="$RUNNER_TEMP/admission-dotnet"
+          dest="$RUNNER_TEMP/admission-managed"
+          case "$RUNTIME" in
+            osx-arm64) library=libnethost.dylib ;;
+            linux-arm64|linux-x64) library=libnethost.so ;;
+            *) exit 2 ;;
+          esac
+          # setup-dotnet installs the pinned SDK in an isolated directory.
+          packs=("$sdk/packs/Microsoft.NETCore.App.Host.$RUNTIME"/*/runtimes/"$RUNTIME"/native/"$library")
+          test "${#packs[@]}" -eq 1
+          test -s "${packs[0]}"
+          install -m 644 "${packs[0]}" "$dest/$library"
+          mkdir "$dest/nethost-notices"
+          for notice in LICENSE.txt ThirdPartyNotices.txt; do
+            install -m 644 "$sdk/$notice" "$dest/nethost-notices/$notice"
+          done
+      - name: Install the released Lean first-freeze evaluator
+        env:
+          GH_TOKEN: ${{ github.token }}
+          PLATFORM: ${{ matrix.platform }}
+        run: |
+          case "$PLATFORM" in
+            linux-aarch64) digest=5659bf2da18210c86c9d6b7f8823d981f1f51e3cc21a5dd448b824cf5c6a33f7 ;;
+            linux-x86_64) digest=7ea1b006ba44bedb1e879159e4e3b21a3e112b702d6ee399cd51e4037c5b5907 ;;
+            macos-aarch64) digest=7527126c2d378402cd781f0d0c4fe37fe7c4d40ddaa290f669e0e11f437d7153 ;;
+            *) exit 2 ;;
+          esac
+          asset="trureturing-lean-deposit-$PLATFORM"
+          gh release download deposit-v0.1.0-alpha.18.pr.474 -R the-omega-institute/trureturing-harness-lean \
+            --pattern "$asset" --dir "$RUNNER_TEMP"
+          printf '%s  %s\n' "$digest" "$RUNNER_TEMP/$asset" | shasum -a 256 -c -
+          install -m 755 "$RUNNER_TEMP/$asset" "$RUNNER_TEMP/admission-managed/trureturing-lean-deposit"
+          case "$PLATFORM" in
+            macos-*) suffix=dylib ;;
+            linux-*) suffix=so ;;
+          esac
+          cp "$RUNNER_TEMP/admission-target/release/libtrureturing_ci_detect.$suffix" "$RUNNER_TEMP/admission-managed/trureturing-engineering"
+      - name: Verify the pinned first-freeze release against the SL-031 cases
+        run: |
+          cases="$PWD/ci-detect/tests/fixtures/first_freeze.json"
+          deposit="$RUNNER_TEMP/admission-managed/trureturing-lean-deposit"
+          mkdir "$RUNNER_TEMP/first-freeze-release"
+          cd "$RUNNER_TEMP/first-freeze-release"
+          jq -e 'length == 20' "$cases" > /dev/null
+          for i in {0..19}; do
+            jq -cj --argjson i "$i" '.[$i].request' "$cases" > input
+            jq -cjS --argjson i "$i" '.[$i].response' "$cases" > expected
+            "$deposit" first-freeze-utility < input > result 2> error
+            test ! -s error
+            cmp expected result
+            jq -r --argjson i "$i" '"first-freeze: " + .[$i].name + " OK"' "$cases"
+          done
+          jq -cj '.[] | select(.name == "closed-refutation") | .request | .modules += [(.modules[0] | .inputs.frozen = true)]' "$cases" > invalid
+          rc=0
+          "$deposit" first-freeze-utility < invalid > rejected 2> reason || rc=$?
+          test "$rc" -eq 2
+          test ! -s rejected
+          printf '%s\n' 'FIRST_FREEZE_UTILITY_INVALID invalid first-freeze scope' | cmp - reason
+          "$deposit" first-freeze-utility < input > recovered 2> error
+          test ! -s error
+          cmp result recovered
+          echo 'first-freeze: invalid scope and recovery OK'
+      - name: Install the released FILEMAP snapshot checker
+        env:
+          GH_TOKEN: ${{ github.token }}
+          PLATFORM: ${{ matrix.platform }}
+        run: |
+          case "$PLATFORM" in
+            linux-aarch64) digest=5a2c5cd1dd24c3430c4b84b22775423b79f8a2a0cdc6c30cff918c127452ac20 ;;
+            linux-x86_64) digest=85f282a8343718e18235c8441bdf462b1907a07f541957d974bf68c19d929117 ;;
+            macos-aarch64) digest=bdfee2214857f8beaad05058e49d7a785d1a804d2076628fd547a3c4649e462d ;;
+            *) exit 2 ;;
+          esac
+          asset="trureturing-ci-check-$PLATFORM.tar.gz"
+          checker="$RUNNER_TEMP/snapshot-checker"
+          gh release download ci-check-v0.1.0-alpha.120.pr.473 --pattern "$asset" --dir "$checker"
+          printf '%s  %s\n' "$digest" "$checker/$asset" | shasum -a 256 -c -
+          tar -xzf "$checker/$asset" -C "$RUNNER_TEMP/admission-managed" trureturing-ci-check
+      - name: Verify the pinned FILEMAP checker against captured link snapshots
+        run: |
+          cases="$PWD/ci-detect/tests/fixtures/snapshot_links.json"
+          checker="$RUNNER_TEMP/admission-managed/trureturing-ci-check"
+          mkdir "$RUNNER_TEMP/snapshot-link-replay"
+          cd "$RUNNER_TEMP/snapshot-link-replay"
+          jq -e 'length == 34 and (map(.name) | unique | length == 34)' "$cases" >/dev/null
+          for i in {0..33}; do
+            jq -cj --argjson i "$i" '.[$i].request' "$cases" > input
+            jq -j --argjson i "$i" '.[$i].stderr' "$cases" > expected
+            rc=0
+            "$checker" filemap-snapshot-links < input > output 2> error || rc=$?
+            test "$rc" = "$(jq -r --argjson i "$i" '.[$i].code' "$cases")"
+            test ! -s output
+            cmp expected error
+            jq -r --argjson i "$i" '"snapshot-link: " + .[$i].name + " OK"' "$cases"
+          done
+      - name: Verify the pinned selector release against both host registrations
+        env:
+          GH_TOKEN: ${{ github.token }}
+          PLATFORM: ${{ matrix.platform }}
+        run: |
+          archive="trureturing-ci-check-$PLATFORM.tar.gz"
+          case "$PLATFORM" in
+            linux-aarch64) digest=9500e6c7af62dbdbcfce84d863d94dad10c9db1b1b08c7ce955e8dd27d8ea08c ;;
+            linux-x86_64) digest=6c0f781ea32d82e5b63f185c74dd2ddc085e20d8c31d5ab9b966bdfd956edb25 ;;
+            macos-aarch64) digest=13f1f948f3a105b640e44c5668157ac2dd8e69cacee8336e55d0d95a8b1f2a3b ;;
+            *) exit 2 ;;
+          esac
+          gh release download ci-check-v0.1.0-alpha.26.pr.66 -R the-omega-institute/trureturing-harness-ci \
+            --pattern "$archive" --dir "$RUNNER_TEMP"
+          printf '%s  %s\n' "$digest" "$RUNNER_TEMP/$archive" | shasum -a 256 -c -
+          selector="$RUNNER_TEMP/registered-material-selector"
+          tar -xzOf "$RUNNER_TEMP/$archive" trureturing-ci-check > "$selector"
+          chmod +x "$selector"
+          fixtures="$PWD/ci-detect/tests/fixtures"
+          mkdir "$RUNNER_TEMP/issued-selection"
+          cd "$RUNNER_TEMP/issued-selection"
+          for id in SL-003 SL-015; do
+            jq -e --arg id "$id" --slurpfile snapshots "$fixtures/selector-paths.json" \
+              '.checks[] | select(.id == $id) | {paths: $snapshots[0][$id], materials, material_excludes}' \
+              "$fixtures/ci-checks.json" > "$id.json"
+            jq 'del(.paths[] | select(. == "tools/StrataLint.Cli/packages.lock.json"))' \
+              "$id.json" > "$id-missing.json"
+            "$selector" registered-check-materials "$id" < "$id.json" > "$id-ok.out" 2> "$id-ok.err"
+            test ! -s "$id-ok.err"
+            rc=0
+            "$selector" registered-check-materials "$id" < "$id-missing.json" > "$id-missing.out" 2> "$id-missing.err" || rc=$?
+            test "$rc" -eq 1
+            test ! -s "$id-missing.out"
+            "$selector" registered-check-materials "$id" < "$id.json" > "$id-recovered.out" 2> "$id-recovered.err"
+            test ! -s "$id-recovered.err"
+            cmp "$id-ok.out" "$id-recovered.out"
+          done
+          shasum -a 256 -c "$fixtures/selector.sha256"
+      - uses: jdx/mise-action@3277a0f272901982804abc53abd93520db809be4
+        if: matrix.platform != 'linux-aarch64'
+        with:
+          env: false
+          install: false
+          cache: false
+          version: 2026.11.12
+      - name: Verify the current-admission option policy
+        if: matrix.platform != 'linux-aarch64'
+        run: |
+          rustup toolchain install 1.95.0 --profile minimal
+          mise trust
+          mise install http:verus
+          mise exec http:verus -- verus --crate-type=lib --no-cheating --no-external-by-default \
+            ci-detect/src/policy.rs -o "$RUNNER_TEMP/current-admission-policy.rlib"
+      - name: Install the Scribe member inventory for this platform
+        env:
+          GH_TOKEN: ${{ github.token }}
+          PLATFORM: ${{ matrix.platform }}
+        run: |
+          gh release download scribe-lean-inputs-v0.1.0-alpha.48.pr.217 -R the-omega-institute/trureturing-harness-scribe \
+            --pattern trureturing-scribe.tar.gz --dir "$RUNNER_TEMP"
+          python3 -I -B - "$RUNNER_TEMP" "$PLATFORM" <<'PYTHON'
+          import hashlib, pathlib, sys, tarfile
+          tmp, platform = pathlib.Path(sys.argv[1]), sys.argv[2]
+          archive = tmp / "trureturing-scribe.tar.gz"
+          assert hashlib.sha256(archive.read_bytes()).hexdigest() == "e1c98ab19cf63e35da0a99e434752b675e95641245418bb788a2560538de9da1"
+          with tarfile.open(archive) as package:
+              member = package.getmember("trureturing-scribe/libexec/tools-release-members-" + platform)
+              assert member.isfile() and member.mode & 0o111
+              executable = tmp / "admission-managed" / "tools-release-members"
+              executable.write_bytes(package.extractfile(member).read())
+              executable.chmod(0o755)
+          PYTHON
+      - name: Stage the pinned admission sources for packaging
+        env:
+          GH_TOKEN: ${{ github.token }}
+          PLATFORM: ${{ matrix.platform }}
+        run: |
+          asset="trureturing-admission-$PLATFORM.tar.gz"
+          gh release download current-admission-v0.1.0-alpha.131.pr.670 -R the-omega-institute/trureturing-harness-ci \
+            --pattern "$asset" --dir "$RUNNER_TEMP/admission-input"
+          "$RUNNER_TEMP/admission-target/release/admission-materials" "$PLATFORM" \
+            "$RUNNER_TEMP/admission-input/$asset" "$RUNNER_TEMP/admission-sources"
+          # admission-materials verifies the platform digest before extraction.
+          mkdir "$RUNNER_TEMP/reference"
+          tar -xzf "$RUNNER_TEMP/admission-input/$asset" -C "$RUNNER_TEMP/reference"
+          diff -r "$RUNNER_TEMP/admission-sources/CheckMaterials" "$RUNNER_TEMP/reference/managed/CheckMaterials"
+          test ! -e "$RUNNER_TEMP/admission-managed/CheckMaterials"
+          cp -R "$RUNNER_TEMP/admission-sources/CheckMaterials" "$RUNNER_TEMP/admission-managed/"
+      - name: Exercise the installed platform archive
+        env:
+          PLATFORM: ${{ matrix.platform }}
+          RUNTIME: ${{ matrix.runtime }}
+        run: |
+          driver="$RUNNER_TEMP/admission-target/release/trureturing-admission"
+          archive="$RUNNER_TEMP/trureturing-admission-$PLATFORM.tar.gz"
+          python3 -I -B ci-detect/package_admission.py "$driver" "$RUNNER_TEMP/admission-managed" "$RUNNER_TEMP/admission-sources" pinned-scribe-source "$RUNTIME" "$archive"
+          python3 -I -B ci-detect/package_admission.py "$driver" "$RUNNER_TEMP/admission-managed" "$RUNNER_TEMP/admission-sources" pinned-scribe-source "$RUNTIME" "$RUNNER_TEMP/repeat.tar.gz"
+          cmp "$archive" "$RUNNER_TEMP/repeat.tar.gz"
+          mkdir "$RUNNER_TEMP/installed" "$RUNNER_TEMP/consumer"
+          tar -xzf "$archive" -C "$RUNNER_TEMP/installed"
+          cmp "$RUNNER_TEMP/admission-managed"/libnethost.* "$RUNNER_TEMP/installed/managed"/libnethost.*
+          diff -r "$RUNNER_TEMP/admission-managed/nethost-notices" "$RUNNER_TEMP/installed/managed/nethost-notices"
+          diff -r "$RUNNER_TEMP/admission-sources/CheckMaterials" "$RUNNER_TEMP/installed/managed/CheckMaterials"
+          (
+            cd ci-detect
+            export CARGO_TARGET_DIR="$RUNNER_TEMP/admission-target"
+            export TEST_DOTNET="$(command -v dotnet)"
+            test -x "$TEST_DOTNET"
+            for contract in \
+              source_entry::retired::releases::installed_scribe_plans \
+              engineering::tests::installed_engineering_contract \
+              admission_plane::manifest::tests::installed_filemap_contract \
+              source_entry::materials::tests::installed_registered_materials_contract \
+              source_entry::materials::tower::tests::installed_published_tower_contract \
+              source_entry::scoped::closure::context::manifests::tests::installed_inspector_contract \
+              source_entry::scoped::closure::formula::tests::installed_formula_materials_contract \
+              source_entry::scoped::reports::verified::tests::batches::installed_scoped_batches \
+              source_entry::scoped::closure::ledger::tests::installed_ledger_tower_contract; do
+              log="$RUNNER_TEMP/$contract.log"
+              cargo test --locked --lib "$contract" -- --ignored --exact > "$log" || { cat "$log"; exit 1; }
+              grep -F "test $contract ... ok" "$log"
+              grep -F 'test result: ok. 1 passed;' "$log"
+            done
+          )
+          for reader in tools/StrataLint.Engine/RepositoryIo/RegisteredCheckMaterials.cs tools/Trureturing.Truth/YamlSubsetParser.cs; do
+            test "$(git -C pinned-scribe-source ls-tree HEAD -- "$reader" | cut -d ' ' -f1)" = 100644
+            test -f "$RUNNER_TEMP/installed/sources/$reader" && test ! -x "$RUNNER_TEMP/installed/sources/$reader"
+            cmp "pinned-scribe-source/$reader" "$RUNNER_TEMP/installed/sources/$reader"
+          done
+          "$RUNNER_TEMP/installed/managed/tools-release-members" 709acceae9da6094ba5b879b6d798a0df019de2552404c8f42ec778d6ceb6c12 empty > "$RUNNER_TEMP/historical-paths"
+          python3 -I -B - "$RUNNER_TEMP/historical-paths" <<'PYTHON'
+          import hashlib, pathlib, sys
+          paths = pathlib.Path(sys.argv[1]).read_bytes()
+          assert len(paths.splitlines()) == 1457
+          assert hashlib.sha256(paths).hexdigest() == "9dcce32f2cb17eca5ce4cc9fc7e893ea0368a12a549047aa3fd70cad7a55848b"
+          PYTHON
+          cd "$RUNNER_TEMP/consumer"
+          git init -q
+          touch changed
+          for stage in original installed; do
+            if test "$stage" = original; then cmd=(dotnet "$RUNNER_TEMP/reference/managed/StrataLint.dll"); else cmd=("$RUNNER_TEMP/installed/trureturing-admission"); fi
+            for case in invalid empty source protected source-order delta delta-missing-base; do
+              case "$case" in
+                invalid) args=(check-current --protected-base HEAD --changed-paths-from changed) ;;
+                empty) args=(check-current --changed-paths-from changed) ;;
+                source) args=(check-source --current) ;;
+                protected) args=(check-source --current --protected-base HEAD) ;;
+                source-order) args=(check-source --protected-base HEAD --current) ;;
+                delta) args=(check-delta --protected-base HEAD --changed-paths-from changed) ;;
+                delta-missing-base) args=(check-delta --changed-paths-from changed) ;;
+              esac
+              rc=0
+              "${cmd[@]}" "${args[@]}" > "$RUNNER_TEMP/$stage-$case.out" 2> "$RUNNER_TEMP/$stage-$case.err" || rc=$?
+              test "$rc" -eq 2
+              grep '^INFRASTRUCTURE_FAILURE ' "$RUNNER_TEMP/$stage-$case.err" > "$RUNNER_TEMP/$stage-$case.failure"
+            done
+          done
+          for case in invalid empty source protected source-order delta delta-missing-base; do
+            cmp "$RUNNER_TEMP/original-$case.failure" "$RUNNER_TEMP/installed-$case.failure"
+            cmp "$RUNNER_TEMP/original-$case.out" "$RUNNER_TEMP/installed-$case.out"
+          done
+          # A valid empty manifest reaches Scribe. An option error must still
+          # win before the first CLR request, even with a missing assembly.
+          cli="$RUNNER_TEMP/installed/trureturing-admission"
+          managed="$RUNNER_TEMP/installed/managed"
+          for file in StrataLint.dll StrataLint.deps.json StrataLint.runtimeconfig.json StrataLint.Scribe.Tests.dll; do
+            test ! -e "$managed/$file"
+          done
+          grep -Fx 'INFRASTRUCTURE_FAILURE missing producer registration: Meta/ReportProducers/scribe-content.json' "$RUNNER_TEMP/installed-empty.failure"
+          mv "$managed/StrataLint.Scribe.dll" "$RUNNER_TEMP/saved.dll"
+          rc=0
+          "$cli" check-current --protected-base HEAD --changed-paths-from changed > invalid.out 2> invalid.err || rc=$?
+          test "$rc" -eq 2
+          cmp invalid.out "$RUNNER_TEMP/installed-invalid.out"
+          cmp invalid.err "$RUNNER_TEMP/installed-invalid.err"
+          rc=0
+          "$cli" check-current --changed-paths-from changed > missing.out 2> missing.err || rc=$?
+          test "$rc" -eq 2
+          test ! -s missing.out
+          grep -E '^INFRASTRUCTURE_FAILURE Missing Scribe installation file .*/managed/StrataLint[.]Scribe[.]dll$' missing.err
+          # The audit must use the index even without the Scribe application.
+          for state in empty blocked recovered; do
+            case "$state" in
+              empty) expected=0 ;;
+              blocked)
+                awk 'BEGIN {for(i=0;i<1001;i++) print "x"}' > audited.md
+                git add audited.md
+                : > audited.md
+                expected=1 ;;
+              recovered) git add audited.md; expected=0 ;;
+            esac
+            for stage in reference installed; do
+              rc=0
+              "$RUNNER_TEMP/$stage/trureturing-admission" capacity-audit > "$stage.out" 2> "$stage.err" || rc=$?
+              test "$rc" -eq "$expected"
+            done
+            cmp reference.out installed.out
+            cmp reference.err installed.err
+          done
+          mv "$RUNNER_TEMP/saved.dll" "$managed/StrataLint.Scribe.dll"
+          rc=0
+          "$cli" check-current --changed-paths-from changed > restored.out 2> restored.err || rc=$?
+          test "$rc" -eq 2
+          cmp restored.out "$RUNNER_TEMP/installed-empty.out"
+          grep '^INFRASTRUCTURE_FAILURE ' restored.err > restored.failure
+          cmp restored.failure "$RUNNER_TEMP/installed-empty.failure"
+          mkdir Golden
+          cat > Golden/gate-authority-roots.toml <<'TOML'
+          schema = "gate-authority-roots-v1"
+          [[roots]]
+          root_id = "Makefile/gate"
+          entrypoint = "Makefile"
+          TOML
+          printf 'gate:\n' > Makefile
+          for state in valid changed stale invalid; do
+            case "$state" in
+              valid) expected=0 ;;
+              changed) printf 'other:\n' > Makefile; expected=1 ;;
+              stale) rm Makefile; expected=1 ;;
+              invalid) echo 'schema = "unknown"' > Golden/gate-authority-roots.toml; expected=2 ;;
+            esac
+            for implementation in original installed; do
+              if test "$implementation" = original; then
+                command=(dotnet "$RUNNER_TEMP/reference/managed/StrataLint.dll")
+              else
+                command=(env PATH="$RUNNER_TEMP/no-runtime" "$RUNNER_TEMP/installed/trureturing-admission")
+              fi
+              rc=0
+              "${command[@]}" gate-authority --check > "$implementation.out" 2> "$implementation.err" || rc=$?
+              test "$rc" -eq "$expected"
+            done
+            cmp original.out installed.out
+            cmp original.err installed.err
+          done
+      - name: Compare the registered successor memberships from the installed Scribe executable
+        shell: bash
+        run: |
+          "$RUNNER_TEMP/installed/managed/tools-release-members" 56754f49fb8c2fcb202b91fa117fa3444d62dcdc3ebca00458f442b512c4930d empty > "$RUNNER_TEMP/members-155"
+          test "$(wc -l < "$RUNNER_TEMP/members-155" | tr -d ' ')" = 1434
+          python3 -c 'import hashlib,sys; assert hashlib.sha256(open(sys.argv[1],"rb").read()).hexdigest() == sys.argv[2]' "$RUNNER_TEMP/members-155" 602a05e2c859cc4b5ff03c6f430624bcf1e198f5288b07deabe2cbc59ae5b822
+          "$RUNNER_TEMP/installed/managed/tools-release-members" dcc168c34529be43682e40cd08e3387b1c7d7ca0e52c65044676e2f790d7b85b empty > "$RUNNER_TEMP/members-207"
+          test "$(wc -l < "$RUNNER_TEMP/members-207" | tr -d ' ')" = 1433
+          python3 -c 'import hashlib,sys; assert hashlib.sha256(open(sys.argv[1],"rb").read()).hexdigest() == sys.argv[2]' "$RUNNER_TEMP/members-207" b8139d8db910c0f9854460b303ef78e3263ba7cc10a38926d9ec1943599f5af8
+          "$RUNNER_TEMP/installed/managed/tools-release-members" 15e18152e9964d4c00ce84ad50ea8ecf30a31bff5f0f2524101161eb4d1ee510 empty > "$RUNNER_TEMP/members-209"
+          test "$(wc -l < "$RUNNER_TEMP/members-209" | tr -d ' ')" = 1431
+          python3 -c 'import hashlib,sys; assert hashlib.sha256(open(sys.argv[1],"rb").read()).hexdigest() == sys.argv[2]' "$RUNNER_TEMP/members-209" afa5e3095c1b7db5f669a8782393aab2ab476fd6560b0312b8b3618b60aeb711
+          "$RUNNER_TEMP/installed/managed/tools-release-members" 6b6e33a039e1e3bfd35a9003b2932cb3295c27254fd8851309d33158c3b146b0 empty > "$RUNNER_TEMP/members-213"
+          test "$(wc -l < "$RUNNER_TEMP/members-213" | tr -d ' ')" = 1430
+          python3 -c 'import hashlib,sys; assert hashlib.sha256(open(sys.argv[1],"rb").read()).hexdigest() == sys.argv[2]' "$RUNNER_TEMP/members-213" ba8d0b62f3a368a71d6dc04b0202b150c98e2df1c9adf7714bb3681506949e65
+          "$RUNNER_TEMP/installed/managed/tools-release-members" c329d93098e252c95cc2014c9c08b43ad32c74737283a3c8dbd84c01c08a4065 empty > "$RUNNER_TEMP/members-164"
+          test "$(wc -l < "$RUNNER_TEMP/members-164" | tr -d ' ')" = 1430
+          python3 -c 'import hashlib,sys; assert hashlib.sha256(open(sys.argv[1],"rb").read()).hexdigest() == sys.argv[2]' "$RUNNER_TEMP/members-164" ba8d0b62f3a368a71d6dc04b0202b150c98e2df1c9adf7714bb3681506949e65
+          "$RUNNER_TEMP/installed/managed/tools-release-members" 42a9ac3efe865630feee89869a55fd5441621462fc9451ad08f0bfc0d1192bee empty > "$RUNNER_TEMP/members-rebound-164"
+          test "$(wc -l < "$RUNNER_TEMP/members-rebound-164" | tr -d ' ')" = 1430
+          python3 -c 'import hashlib,sys; assert hashlib.sha256(open(sys.argv[1],"rb").read()).hexdigest() == sys.argv[2]' "$RUNNER_TEMP/members-rebound-164" ba8d0b62f3a368a71d6dc04b0202b150c98e2df1c9adf7714bb3681506949e65
+          "$RUNNER_TEMP/installed/managed/tools-release-members" c11368ef8ac46a73a0f98a72e84e35a8f3561ae8451c3841fe86dfddc13d9191 empty > "$RUNNER_TEMP/members-checkpoint-164"
+          test "$(wc -l < "$RUNNER_TEMP/members-checkpoint-164" | tr -d ' ')" = 1430
+          python3 -c 'import hashlib,sys; assert hashlib.sha256(open(sys.argv[1],"rb").read()).hexdigest() == sys.argv[2]' "$RUNNER_TEMP/members-checkpoint-164" ba8d0b62f3a368a71d6dc04b0202b150c98e2df1c9adf7714bb3681506949e65
+          "$RUNNER_TEMP/installed/managed/tools-release-members" 37bd860f7e6f87f5127aec03da5e2f89702f8d0ac70c5264d414feb76f317696 empty > "$RUNNER_TEMP/members-after-cache-publication"
+          test "$(wc -l < "$RUNNER_TEMP/members-after-cache-publication" | tr -d ' ')" = 1166
+          python3 -c 'import hashlib,sys; assert hashlib.sha256(open(sys.argv[1],"rb").read()).hexdigest() == sys.argv[2]' "$RUNNER_TEMP/members-after-cache-publication" 238632f63217604b093889ee476a37559e9987c8266505ecb4d4e110b60517eb
+          "$RUNNER_TEMP/installed/managed/tools-release-members" dda12fabcfe9bc904e47489f87f98cc5d9f4c30ac4a7fe6473b1991ed7fdb2df empty > "$RUNNER_TEMP/members-after-agent-retirement"
+          test "$(wc -l < "$RUNNER_TEMP/members-after-agent-retirement" | tr -d ' ')" = 1166
+          python3 -c 'import hashlib,sys; assert hashlib.sha256(open(sys.argv[1],"rb").read()).hexdigest() == sys.argv[2]' "$RUNNER_TEMP/members-after-agent-retirement" 238632f63217604b093889ee476a37559e9987c8266505ecb4d4e110b60517eb
+      - name: Read the pinned consumer registrations for the Inspector comparison
+        run: |
+          consumer=03c07a48d736451a2474a1ae0331e975c8845ea9
+          registrations="$RUNNER_TEMP/inspector-registrations"
+          for file in .config/mise/conf.d/compiled-judge-runtime.toml Meta/ReportProducers/lean-managed-project.json \
+              Meta/ReportProducers/inspector-planning-sources.json lean-report-inputs.json; do
+            curl --fail --silent --show-error --retry 3 --create-dirs -o "$registrations/$file" \
+              "https://raw.githubusercontent.com/the-omega-institute/trureturing/$consumer/$file"
+          done
+      - name: Check installed protected delta inputs against the recorded archive contents
+        working-directory: ci-detect
+        env:
+          CARGO_TARGET_DIR: ${{ runner.temp }}/admission-target
+        run: |
+          log="$RUNNER_TEMP/protected-delta.log"
+          cargo test --locked --test protected_delta installed_protected_delta -- --ignored --exact > "$log" || { cat "$log"; exit 1; }
+          grep -F 'test installed_protected_delta ... ok' "$log"
+          grep -F 'test result: ok. 1 passed;' "$log"
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9
+        with:
+          name: trureturing-admission-${{ matrix.platform }}
+          path: ${{ runner.temp }}/trureturing-admission-${{ matrix.platform }}.tar.gz
+          if-no-files-found: error
+          retention-days: 5
