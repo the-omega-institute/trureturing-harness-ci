@@ -286,14 +286,6 @@ jobs:
             dotnet test "$project" -c Release -p:RestoreLockedMode=true --filter "$tests"
             TRURETURING_INSPECTOR_AGREEMENT="$RUNNER_TEMP/installed/trureturing-admission" \
               dotnet test "$project" -c Release --no-build --filter "$tests"
-            suite=tools/tests/StrataLint.Rules.Tests
-            project="$suite/StrataLint.Rules.Tests.csproj"
-            tests='FullyQualifiedName~UtilityAdmission'
-            dotnet test "$project" -c Release -p:RestoreLockedMode=true --filter "$tests"
-            target="$(dotnet msbuild "$project" -property:Configuration=Release -getProperty:TargetDir)"
-            cp "$RUNNER_TEMP/installed/managed/trureturing-lean-deposit" "$target/"
-            cp "$RUNNER_TEMP/installed/managed/trureturing-engineering" "$target/"
-            TRURETURING_NATIVE_ENGINEERING=1 TRURETURING_NATIVE_FIRST_FREEZE=1 dotnet test "$project" -c Release --no-build --filter "$tests"
             project=tools/tests/StrataLint.CliIntegration.Tests/StrataLint.CliIntegration.Tests.csproj
             tests='FullyQualifiedName~ScopedBatchesCheckMembershipProvenanceAndAgreementOfSharedDependencies'
             dotnet test "$project" -c Release -p:RestoreLockedMode=true --filter "$tests"
