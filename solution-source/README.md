@@ -1,4 +1,6 @@
-# Managed solution source for contributor tests
+# Managed solution source for contributors
+
+## Host test checkout
 
 The [host's full solution test](https://github.com/the-omega-institute/trureturing/issues/41866)
 restores the selected `tools/` tree into the index of a private host clone.
@@ -31,3 +33,30 @@ the tracked files and modes match the original checkout. A mismatched
 commit, modified index or changed preparation script must still stop the
 host before it invokes the script. Keep the existing solution membership,
 test failures and evidence checks unchanged.
+
+## Standalone solution builds
+
+The [build instructions](https://github.com/the-omega-institute/trureturing/issues/46650)
+use a separate checkout of the whole repository. The host test snapshot
+and the locked restore inputs cannot supply either build. Use the two
+assets of `solution-source-v0.1.0-alpha.2.pr.887`. Each contains the original
+commit and its complete tree, including the SDK configuration, dependency
+locks, build scripts and licenses. Parent history is excluded.
+
+| Input | Default build | Earlier build |
+| --- | --- | --- |
+| File | `tools-229.pack` | `tools-226.pack` |
+| Original tag | `v0.1.1-pr.229.347.gae0a5e284599` | `v0.1.1-pr.226.346.g0a658f91eff9` |
+| Commit | `ae0a5e284599a346f13c5322746dcb4fe832145b` | `0a658f91eff9817229c49edb17493205a8c4a109` |
+| Root tree | `bbf4ab376de005da89cecf15a452f9fbf34615d9` | `05ce623fca6584bc6213564150c969f41cc8a03f` |
+| Bytes | 3,455,065 | 3,474,980 |
+| SHA-256 | `11014fc5aec4bfb4cb19617f5c6cff169c164ce14d5d1cc34fcaf6e23ecfd7ae` | `16c33865321a24b952736668ef390e190d3438936d7f4800b4cb384fbf49dfde` |
+| Git objects | 1,696 | 1,701 |
+| Files | 1,486 | 1,493 |
+| Projects | 51 | 52 |
+
+Verify the download digest before indexing the pack. Use the selected
+commit as the shallow boundary, restore the original tag locally and
+check out that tag in a new directory. Confirm HEAD and the full index
+before running `make -C tools dotnet`. Keep restore failures visible.
+The standalone checkout does not need a host test marker.
