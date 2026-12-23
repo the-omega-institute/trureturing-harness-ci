@@ -6,6 +6,7 @@ pub(crate) const AXIOM_DEBT: &str = "D5/X_Assumptions/AxiomDebt.lean";
 mod generality;
 pub(crate) use generality::scoped as scoped_generality;
 mod registration;
+pub(crate) use registration::scoped as scoped_registration_imports;
 
 fn member(path: &[u16]) -> bool {
     let starts = |s: &str| path.iter().copied().take(s.len()).eq(s.encode_utf16());

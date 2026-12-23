@@ -40,6 +40,31 @@ impl<'a> DeltaRuleContext<'a> {
         self.implementation_changed
     }
 
+    /// SL-001 evaluates all D5 import edges before the independent Reg boundary.
+    pub fn registration_import_direction(
+        &self,
+        files: &indexmap::IndexMap<String, super::AuthenticatedModule>,
+        root: &Path,
+        managed: &Path,
+    ) -> Result<Vec<super::Finding>> {
+        use crate::source_entry::{process, reg::imports};
+        let mut rows = crate::lean_closure::scoped_registration_imports(
+            &self.baseline.files,
+            &self.current.files,
+            files,
+            |file| file.bytes(),
+            |bytes| imports::strict(process::strict(bytes)?),
+            |file| &file.row().imports,
+        )?;
+        rows.extend(crate::source_entry::reg::evaluate(
+            self.baseline,
+            self.current,
+            root,
+            managed,
+        )?);
+        Ok(rows)
+    }
+
     /// SL-028 returns only Observe findings, in rule order.
     pub(crate) fn duplicate_advisory(
         &self,

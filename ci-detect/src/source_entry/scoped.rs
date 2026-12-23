@@ -74,6 +74,8 @@ pub fn parse(arguments: &[OsString]) -> Option<Options<'_>> {
 /// Lean, report authentication or any of the admission rules.
 #[derive(Default)]
 pub struct Inputs {
+    // Resolve local Reg sources against the same repository that supplied the snapshot.
+    root: std::path::PathBuf,
     current: snapshot::Snapshot,
     baseline: Option<snapshot::Snapshot>,
     prepared: Option<Prepared>,
@@ -327,7 +329,10 @@ impl Options<'_> {
             managed,
             options: self,
             archive: Some(archive),
-            inputs: Inputs::default(),
+            inputs: Inputs {
+                root: root.to_owned(),
+                ..Inputs::default()
+            },
             failure: None,
         };
         if !steps.is_empty() && source_catalog::execute(&steps, &mut read) {

@@ -461,6 +461,23 @@ fn zero_and_one_second_threshold_unavailable_timestamps_and_broken_sink() {
     assert_eq!(output.stdout, out.stdout);
 }
 
+fn fixture_body(
+    ctx: &DeltaRuleContext<'_>,
+    rule: DeltaRule,
+    files: &indexmap::IndexMap<String, super::super::AuthenticatedModule>,
+    remaining: impl FnOnce(&DeltaRuleContext<'_>, DeltaRule) -> Result<Vec<Finding>>,
+) -> Result<Vec<Finding>> {
+    use std::path::Path;
+    delta_body(
+        ctx,
+        rule,
+        files,
+        Path::new("repo"),
+        Path::new("install/managed"),
+        remaining,
+    )
+}
+
 fn scoped(
     paths: &[(&str, u8)],
     broken_queries: bool,
@@ -535,7 +552,7 @@ fn duplicate_body_uses_authenticated_metadata_once_in_the_selected_slot() {
     for (kind, fail) in [(0, true), (0, false), (3, false)] {
         let mut remaining = vec![];
         let (out, times) = scoped(&[(path, kind)], false, &[], |ctx, rule| {
-            delta_body(ctx, rule, &files, |_, other| {
+            fixture_body(ctx, rule, &files, |_, other| {
                 assert_ne!(other, DeltaRule::Duplicate);
                 remaining.push(other as u8);
                 if fail {
@@ -568,7 +585,7 @@ fn duplicate_body_uses_authenticated_metadata_once_in_the_selected_slot() {
         let rows = v["diagnostics"].as_array().unwrap();
         assert_eq!(rows.len(), usize::from(selected));
         if selected {
-            assert_eq!(remaining, [31, 1, 17]);
+            assert_eq!(remaining, [31, 17]);
             assert!(
                 events(&times)
                     .iter()
@@ -582,6 +599,48 @@ fn duplicate_body_uses_authenticated_metadata_once_in_the_selected_slot() {
                 rows[0]["Message"],
                 format!("duplicate-statement: a repeats the elaborated statement of {path}:z")
             );
+        }
+    }
+}
+
+#[test]
+fn lake_change_runs_imports_in_the_catalog_and_recovers_after_a_bad_document() {
+    let lake = "Reg/lakefile.toml";
+    // with_delta supplies the non-TOML body "now" for a new file.
+    for (path, selected) in [(lake, true), ("Reg/notes.md", false)] {
+        let (out, times) = scoped(&[(path, 0)], false, &[], |ctx, rule| {
+            fixture_body(ctx, rule, &indexmap::IndexMap::new(), |_, other| {
+                assert_ne!(other, DeltaRule::Imports);
+                Ok(vec![])
+            })
+        });
+        assert_eq!(
+            events(&times)
+                .iter()
+                .filter(|e| e.0 == "rule-sl-001")
+                .count(),
+            usize::from(selected)
+        );
+        let result = parsed(&out);
+        let rows = result["diagnostics"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .filter(|row| row["RuleId"]["Value"] == "SL-001")
+            .collect::<Vec<_>>();
+        assert_eq!(rows.len(), usize::from(selected));
+        if selected {
+            assert_eq!(out.exit, 1);
+            assert_eq!(rows[0]["Path"], lake);
+            assert_eq!(rows[0]["AdmissionEffect"], BLOCK);
+            assert!(
+                rows[0]["Message"]
+                    .as_str()
+                    .unwrap()
+                    .starts_with("REG-IMPLEMENTATION: ")
+            );
+        } else {
+            assert_eq!(out.exit, 0);
         }
     }
 }
@@ -605,7 +664,7 @@ fn pin_and_assumptions_skip_state_findings_but_assumptions_still_need_bootstrap(
         })
         .into();
     let (out, times) = scoped(&paths, false, &[], |ctx, rule| {
-        delta_body(ctx, rule, &files, |_, _| Ok(vec![]))
+        fixture_body(ctx, rule, &files, |_, _| Ok(vec![]))
     });
     let v = parsed(&out);
     assert_eq!(out.exit, 3, "{v}");
@@ -638,7 +697,7 @@ fn module_state_reports_only_unpinned_closed_additions_and_never_blocks() {
         })
         .collect();
     let (out, times) = scoped(&paths, false, &[], |ctx, rule| {
-        delta_body(ctx, rule, &files, |_, other| {
+        fixture_body(ctx, rule, &files, |_, other| {
             assert_ne!(other, DeltaRule::ModuleState);
             Ok(vec![])
         })
@@ -675,7 +734,7 @@ fn module_state_reports_only_unpinned_closed_additions_and_never_blocks() {
 fn selected_skeleton_and_capacity_checks_run_in_priority_order() {
     let path = "Blueprint/D5/F.scribe.cs";
     let (out, times) = scoped(&[(path, 1)], false, &[], |ctx, r| {
-        delta_body(ctx, r, &indexmap::IndexMap::new(), |_, other| {
+        fixture_body(ctx, r, &indexmap::IndexMap::new(), |_, other| {
             assert!(!matches!(other, DeltaRule::Skeleton | DeltaRule::Capacity));
             Ok(vec![])
         })
@@ -699,7 +758,7 @@ fn bootstrap_uses_the_raw_protected_paths_in_its_own_slot() {
     let changes = [("tools/z", 3), ("notes", 1), ("tools/a", 2)];
     let files = indexmap::IndexMap::new();
     let (out, times) = scoped(&changes, false, &[], |ctx, rule| {
-        delta_body(ctx, rule, &files, |_, other| {
+        fixture_body(ctx, rule, &files, |_, other| {
             assert_ne!(other, DeltaRule::Bootstrap);
             Ok(vec![])
         })
@@ -737,7 +796,7 @@ fn real_bootstrap_annotation_other_gate_block_and_plane_have_distinct_votes() {
                     .map(|e| Finding::new("z\r\n##[warning]", "one\r##[two]\nend", Some(e)))
                     .into_iter()
                     .collect()),
-                _ => delta_body(ctx, r, &indexmap::IndexMap::new(), |_, r| {
+                _ => fixture_body(ctx, r, &indexmap::IndexMap::new(), |_, r| {
                     panic!("unexpected body {r:?}")
                 }),
             },

@@ -24,14 +24,7 @@ pub(in super::super) fn member(path: &str) -> bool {
     )
 }
 
-// LeanImportClosure.ModuleName does not strip the programming src/ prefix.
-pub(super) fn module(path: &str) -> String {
-    let stem = path
-        .strip_prefix("tools/lean-inspector/")
-        .or_else(|| path.strip_prefix("tools/lean-inspector-interface/"))
-        .unwrap_or(path);
-    stem.strip_suffix(".lean").unwrap_or(stem).replace('/', ".")
-}
+pub(super) use crate::source_entry::reg::module;
 
 impl<'a> ReportScope<'a> {
     pub(super) fn project(

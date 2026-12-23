@@ -11,6 +11,7 @@ use crate::{
 use std::collections::{HashMap, HashSet};
 use toml_edit::{Item, TableLike};
 mod documents;
+pub(super) use documents::syntax as toml_syntax;
 mod domains;
 mod entries;
 mod yaml;
