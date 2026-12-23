@@ -144,6 +144,15 @@ fn analyzer_hashes(bytes: &[u8]) -> Read<Hashes> {
     })
 }
 
+// Both SL-003 and SL-015 inspect the object shape before decoding each key
+// and digest in declaration order. A later invalid escape must not win.
+pub(super) fn published_digests(raw: &[u8]) -> Read<Hashes> {
+    if !raw.starts_with(b"{") {
+        return Err(Invalid("published_materials must be an object".into()));
+    }
+    hashes(raw, false)
+}
+
 fn published_hashes(
     snapshot: &Snapshot,
     managed: &Path,
@@ -192,10 +201,7 @@ fn published_hashes(
     let Some(raw) = found else {
         return Ok(Hashes::new());
     };
-    if !raw.starts_with(b"{") {
-        return Err(Invalid("published_materials must be an object".into()));
-    }
-    let mut map = hashes(raw, false)?;
+    let mut map = published_digests(raw)?;
     if pinned {
         map.retain(|path, _| path == TOWER);
     }
