@@ -19,7 +19,7 @@ use documents::{Fault, invalid, parse_error, resolve, tables};
 
 const MAP: &str = "Meta/FILEMAP.toml";
 const DOMAINS: &str = "Meta/domains.yaml";
-pub(super) struct Policy {
+pub struct Policy {
     index: Manifest,
     flags: Vec<(String, u32)>,
     pub domains: HashMap<String, i32>,

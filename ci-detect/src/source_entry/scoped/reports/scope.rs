@@ -15,7 +15,7 @@ pub struct ReportScope<'a> {
     files: IndexMap<&'a str, Option<&'a [u8]>>,
 }
 
-fn member(path: &str) -> bool {
+pub(in super::super) fn member(path: &str) -> bool {
     policy::lean_closure::report_member(
         path == "Trureturing.lean",
         path.starts_with("D5/"),
