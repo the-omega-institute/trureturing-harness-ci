@@ -3,7 +3,7 @@
 mod bootstrap;
 pub use bootstrap::Delta;
 mod closure;
-pub use closure::{CheckedScope, DeltaRule, DeltaRuleContext};
+pub use closure::{Canonical, CheckedScope, DeltaRule, DeltaRuleContext, Finding};
 mod consumers;
 mod projection;
 mod reports;

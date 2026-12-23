@@ -47,8 +47,8 @@ fn stamp(stage: &mut Stage, findings: &[Finding]) -> Result<()> {
             title: "Capacity pressure".into(),
             severity,
             effect,
-            path: row.path.clone(),
-            message: row.message.clone(),
+            path: row.path.as_str().into(),
+            message: row.message.as_str().into(),
         });
     }
     Ok(())
@@ -99,6 +99,13 @@ fn stratum(s: &str) -> Option<i32> {
         };
         Some(bits | i)
     })
+}
+
+pub(super) fn path_findings(current: &Snapshot, policy: &Policy) -> Result<Vec<Diagnostic>> {
+    let names = wide(current.files.keys());
+    let mut rows = Vec::new();
+    paths(current, &views(&names), policy, &mut rows)?;
+    Ok(rows)
 }
 
 fn paths(
@@ -160,8 +167,8 @@ fn paths(
                         .to_owned(),
                         severity: first,
                         effect: second,
-                        path: path.clone(),
-                        message: x.to_owned(),
+                        path: path.as_str().into(),
+                        message: x.into(),
                     });
                     0
                 }
