@@ -6,6 +6,12 @@ use std::fs;
 
 const REGISTRY: &str = "Meta/ci-checks.json";
 const LOCK: &str = "tools/StrataLint.Cli/packages.lock.json";
+const DECLARATION: &str = "Meta/ReportProducers/managed-analyzer-inputs.json";
+const ANALYZERS: [&str; 3] = [
+    "tools/Architecture/BannedSymbols.txt",
+    "tools/Architecture/BannedSymbols.Determinism.txt",
+    "tools/Architecture/BannedSymbols.Guid.txt",
+];
 
 fn rows(findings: &[Finding]) -> Vec<(String, String, Option<i32>)> {
     let text = |s: &Option<Vec<u16>>| String::from_utf16(s.as_ref().unwrap()).unwrap();
@@ -150,10 +156,14 @@ fn current_capacity_reports_published_material_errors_in_order_and_recovers() {
 }
 
 fn registered_literal(path: &str, published: serde_json::Value) -> Snapshot {
+    registered_inputs(&[path], published)
+}
+
+fn registered_inputs(paths: &[&str], published: serde_json::Value) -> Snapshot {
     let mut now = Snapshot::default();
     let registration = json!({
         "schema": "ci-check-input-registration-v2",
-        "checks": [{"id":"SL-003", "materials":[path], "material_excludes":[]}],
+        "checks": [{"id":"SL-003", "materials":paths, "material_excludes":[]}],
         "published_materials": published
     });
     put(
@@ -218,11 +228,7 @@ fn current_capacity_prefers_local_then_index_before_published_literals() {
 
 #[test]
 fn current_capacity_any_observed_analyzer_disables_the_whole_published_set() {
-    let paths = [
-        "tools/Architecture/BannedSymbols.txt",
-        "tools/Architecture/BannedSymbols.Determinism.txt",
-        "tools/Architecture/BannedSymbols.Guid.txt",
-    ];
+    let paths = ANALYZERS;
     let root = tempfile::tempdir().unwrap();
     let managed = root.path();
     let scripting = managed.join("Scripting");
@@ -237,11 +243,7 @@ fn current_capacity_any_observed_analyzer_disables_the_whole_published_set() {
     for (i, sibling) in paths.into_iter().enumerate() {
         let selected = paths[(i + 1) % paths.len()];
         let mut now = registered_literal(selected, json!({}));
-        put(
-            &mut now,
-            "Meta/ReportProducers/managed-analyzer-inputs.json",
-            Some(declaration.as_bytes()),
-        );
+        put(&mut now, DECLARATION, Some(declaration.as_bytes()));
         let missing = format!("registered input is absent: SL-003: {selected}");
         for mode in [None, Some("100644".into())] {
             now.inventory.insert(sibling.into(), mode);
@@ -256,6 +258,92 @@ fn current_capacity_any_observed_analyzer_disables_the_whole_published_set() {
             [(selected.into(), "artifact exceeds 1000 lines".into(), None)]
         );
     }
+}
+
+#[test]
+fn current_capacity_rejects_analyzer_faults_and_counts_only_snapshot_directory_members() {
+    let [main, determinism, _] = ANALYZERS;
+    let root = tempfile::tempdir().unwrap();
+    let managed = root.path();
+    let scripting = managed.join("Scripting");
+    fs::create_dir(&scripting).unwrap();
+    let member = |path: &str| scripting.join(path.rsplit('/').next().unwrap());
+    let mut declaration = json!({"schema":"managed-analyzer-inputs-v1","files":{}});
+    for path in ANALYZERS {
+        let text = format!("{path}\r\n");
+        fs::write(member(path), &text).unwrap();
+        declaration["files"][path] = json!(sha256_hex(text.as_bytes()));
+    }
+    let valid = declaration.to_string();
+    let mut all = registered_inputs(&ANALYZERS, json!({}));
+    let mut reject = |document: &str, reason: &str| {
+        put(&mut all, DECLARATION, Some(document.as_bytes()));
+        let error = format!("invalid published analyzer material: {determinism}: {reason}");
+        check_registration(&all, managed, Some(&error));
+    };
+    let file = member(determinism);
+    let mismatch = "published member SHA-256 mismatch";
+    let missing = "missing, empty or non-regular published member";
+    let pinned = declaration["files"][determinism].as_str().unwrap();
+    reject(&valid.replace(pinned, &"0".repeat(64)), mismatch);
+    fs::write(&file, b"changed\n").unwrap();
+    reject(&valid, mismatch);
+    fs::write(&file, b"").unwrap();
+    reject(&valid, missing);
+    fs::remove_file(&file).unwrap();
+    reject(&valid, missing);
+    fs::create_dir(&file).unwrap();
+    reject(&valid, missing);
+    fs::remove_dir(&file).unwrap();
+    fs::write(&file, format!("{determinism}\r\n")).unwrap();
+    check_registration(&all, managed, None);
+
+    let mut now = registered_literal(main, json!({}));
+    let text = "line\r\n".repeat(1001);
+    fs::write(member(main), &text).unwrap();
+    declaration["files"][main] = json!(sha256_hex(text.as_bytes()));
+    put(
+        &mut now,
+        DECLARATION,
+        Some(declaration.to_string().as_bytes()),
+    );
+    for i in 0..192 {
+        put(
+            &mut now,
+            &format!("tools/Architecture/member{i}.txt"),
+            Some(b"body\n"),
+        );
+    }
+    let Ok(selected) = crate::source_entry::materials::read(&now, managed) else {
+        panic!("expected restored analyzer material");
+    };
+    assert_eq!(selected.len(), 1);
+    assert_eq!(selected[0].0, main);
+    assert_eq!(selected[0].1.as_ref(), text.as_bytes());
+    let mut expected = vec![(
+        main.to_owned(),
+        "artifact exceeds 1000 lines".to_owned(),
+        None,
+    )];
+    assert_eq!(
+        rows(&rules::current_capacity(&now, managed).unwrap()),
+        expected
+    );
+    assert!(!now.files.contains_key(main));
+    put(
+        &mut now,
+        "tools/Architecture/member192.txt",
+        Some(b"body\n"),
+    );
+    expected.push((
+        "tools/Architecture".into(),
+        "directory contains 193 files (repository tolerance 192)".into(),
+        None,
+    ));
+    assert_eq!(
+        rows(&rules::current_capacity(&now, managed).unwrap()),
+        expected
+    );
 }
 
 #[test]
