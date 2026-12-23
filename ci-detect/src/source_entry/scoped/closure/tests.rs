@@ -1,5 +1,6 @@
 mod affected;
 mod capacity;
+mod headers;
 mod mirrors;
 mod proof_findings;
 
@@ -263,7 +264,7 @@ fn empty_scope_reads_no_reports_and_preserves_planning_failure_order() {
         },
         || Ok(Canonical::Accepted),
     );
-    assert_eq!(visited, [23, 12, 26, 21, 15, 19, 8]);
+    assert_eq!(visited, [23, 26, 15, 19, 8]);
     let json: serde_json::Value = serde_json::from_slice(&output.stdout).unwrap();
     assert_eq!(json["deferred"].as_array().unwrap().len(), 4);
     assert_eq!(json["executed"].as_array().unwrap().len(), 16);

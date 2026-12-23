@@ -207,7 +207,18 @@ fn missing_registered_owner_stops_current_at_sl020_and_recovers() {
                     .iter()
                     .any(|id| id == "SL-001")
             );
-            assert_eq!(v["diagnostics"].as_array().unwrap().len(), 2, "{v}");
+            let rows = v["diagnostics"].as_array().unwrap();
+            assert_eq!(rows.len(), 4, "{v}");
+            // Both fixture sources start with prelude. Their header findings
+            // survive in ordinal order only after the axiom owner recovers.
+            for (row, path) in rows[2..]
+                .iter()
+                .zip([AXIOM_DEBT, "D5/X_Assumptions/Example.lean"])
+            {
+                assert_eq!(row["RuleId"]["Value"], "SL-012");
+                assert_eq!(row["Path"], path);
+                assert_eq!(row["AdmissionEffect"], 1);
+            }
             assert_eq!(v["diagnostics"][1]["RuleId"]["Value"], "SL-003");
             assert_eq!(
                 v["diagnostics"][1]["Message"],
