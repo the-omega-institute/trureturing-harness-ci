@@ -180,6 +180,10 @@ jobs:
             --pattern "$asset" --dir "$RUNNER_TEMP/admission-input"
           "$RUNNER_TEMP/admission-target/release/admission-materials" "$PLATFORM" \
             "$RUNNER_TEMP/admission-input/$asset" "$RUNNER_TEMP/admission-sources"
+          # Keep the original publish output as an independent check until cutover.
+          mv "$RUNNER_TEMP/admission-managed/CheckMaterials" "$RUNNER_TEMP/published-check-materials"
+          diff -r "$RUNNER_TEMP/admission-sources/CheckMaterials" "$RUNNER_TEMP/published-check-materials"
+          cp -R "$RUNNER_TEMP/admission-sources/CheckMaterials" "$RUNNER_TEMP/admission-managed/"
       - name: Exercise the installed platform archive
         env:
           PLATFORM: ${{ matrix.platform }}
@@ -194,6 +198,7 @@ jobs:
           tar -xzf "$archive" -C "$RUNNER_TEMP/installed"
           cmp "$RUNNER_TEMP/admission-managed"/libnethost.* "$RUNNER_TEMP/installed/managed"/libnethost.*
           diff -r "$RUNNER_TEMP/admission-managed/nethost-notices" "$RUNNER_TEMP/installed/managed/nethost-notices"
+          diff -r "$RUNNER_TEMP/admission-sources/CheckMaterials" "$RUNNER_TEMP/installed/managed/CheckMaterials"
           (
             cd pinned-tools-source
             project=tools/tests/StrataLint.Tests/StrataLint.Tests.csproj
