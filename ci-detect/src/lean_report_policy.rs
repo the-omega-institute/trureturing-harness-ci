@@ -5,6 +5,10 @@ use vstd::prelude::*;
 
 verus! {
 
+// The deferred reader keeps the cause alongside the original diagnostic.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum MaterialFault { ShortRead, InvalidCount, InvalidOffset, Other }
+
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum InflateStep { Deliver, Refill, Continue, Reject }
 
