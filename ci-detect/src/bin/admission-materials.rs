@@ -1,4 +1,4 @@
-//! Reconstruct only the packager's twelve logical inputs from the CI release.
+//! Stage the packager's twelve logical inputs and six registered check materials.
 //! The managed publish directory is independent and retains its own checks.
 use flate2::read::GzDecoder;
 use sha2::{Digest, Sha256};
@@ -22,6 +22,35 @@ const READERS: [(&str, &str); 2] = [
     (
         "tools/Trureturing.Truth/YamlSubsetParser.cs",
         "cd2dd2b4890fd59115ffae5d6d3fe26f4f29033138f084b8ed7997798b6f9b39",
+    ),
+];
+
+// Meta/ci-checks.json published_materials. The Engine lock also has a separate
+// RuleBuildInputs member, even when the two pinned digests agree.
+const CHECK_MATERIALS: [(&str, &str); 6] = [
+    (
+        "tools/StrataLint.Cli/packages.lock.json",
+        "2c80a7932d0c8d02637f0208cf390d8161037521cef39e57bc43de13125ca640",
+    ),
+    (
+        "tools/StrataLint.Engine/packages.lock.json",
+        "ef6f02bff6f0e3504bd7f64b60b3a4027b121231a8ce264bb8adea22b7d10da1",
+    ),
+    (
+        "tools/StrataLint.Lean/packages.lock.json",
+        "60433f5d73844d74e014ce0871742ea5735b18b50d3170469f8a811b1c2a6470",
+    ),
+    (
+        "tools/StrataLint.Scribe/packages.lock.json",
+        "c9554a0f0325a8ca72b00849b0a9244317d0844b2ac9891434af710634653a04",
+    ),
+    (
+        "tools/Trureturing.Truth/packages.lock.json",
+        "88a924ca40b4b0444dc1da500f960c91733807b1f6111067c21db5944cf83170",
+    ),
+    (
+        "tools/TOWER.yaml",
+        "f57ac9f9a12cea2bc273c6c32e1ea2938bb80c45173bd6972d155128bd42cf1d",
     ),
 ];
 
@@ -61,7 +90,7 @@ fn stage_materials(platform: &str, archive: &Path, output: &Path) -> Result<()> 
     extract(&fs::read(archive)?, expected, catalog()?, output)
 }
 
-// Archive member -> (logical source path, pinned digest).
+// Archive member -> (relative staging path, pinned digest).
 type Catalog = BTreeMap<String, (String, String)>;
 
 fn catalog() -> Result<Catalog> {
@@ -82,9 +111,23 @@ fn catalog() -> Result<Catalog> {
             }
         }
     }
+    for (path, digest) in CHECK_MATERIALS {
+        let staged = format!("CheckMaterials/{path}");
+        if members
+            .insert(format!("managed/{staged}"), (staged, digest.into()))
+            .is_some()
+        {
+            return Err("duplicate admission material member".into());
+        }
+    }
     let mut paths = HashSet::new();
-    for (path, _) in members.values() {
-        if !path.starts_with("tools/")
+    for (member, (path, _)) in &members {
+        let prefix = if member.starts_with("managed/CheckMaterials/") {
+            "CheckMaterials/tools/"
+        } else {
+            "tools/"
+        };
+        if !path.starts_with(prefix)
             || !policy::repository_path(&path.encode_utf16().collect::<Vec<_>>())
             || !paths.insert(path)
         {
@@ -160,9 +203,23 @@ mod tests {
     }
 
     #[test]
-    fn catalogs_bind_twelve_distinct_packaging_sources() {
+    fn catalogs_bind_twelve_packaging_sources_and_six_registered_materials() {
         let entries = catalog().unwrap();
-        assert_eq!(entries.len(), 12);
+        assert_eq!(entries.len(), 18);
+        assert_eq!(
+            entries
+                .values()
+                .filter(|(p, _)| p.starts_with("tools/"))
+                .count(),
+            12
+        );
+        for (path, digest) in CHECK_MATERIALS {
+            let staged = format!("CheckMaterials/{path}");
+            assert_eq!(
+                entries[&format!("managed/{staged}")],
+                (staged, digest.to_owned())
+            );
+        }
         assert_eq!(
             entries.keys().filter(|p| p.starts_with("sources/")).count(),
             2
@@ -188,6 +245,55 @@ mod tests {
                 .count(),
             3
         );
+    }
+
+    #[test]
+    fn engine_lock_requires_both_members_and_stages_independent_files() {
+        let tmp = tempfile::tempdir().unwrap();
+        let dir = tmp.path().join("out");
+        let bytes = b"same bytes".as_slice();
+        let rule = ("managed/RuleBuildInputs/packages.lock.json", 0o644, bytes);
+        let check = (
+            "managed/CheckMaterials/tools/StrataLint.Engine/packages.lock.json",
+            0o644,
+            bytes,
+        );
+        let source = "tools/StrataLint.Engine/packages.lock.json";
+        let registered = "CheckMaterials/tools/StrataLint.Engine/packages.lock.json";
+        let mut entries = catalog().unwrap();
+        entries.retain(|name, _| name == rule.0 || name == check.0);
+        for (_, digest) in entries.values_mut() {
+            *digest = sha256_hex(bytes);
+        }
+        let stage = |members: &[(&str, u32, &[u8])]| {
+            let archive = fixture(members);
+            extract(&archive, &sha256_hex(&archive), entries.clone(), &dir)
+        };
+        for (members, error) in [
+            (vec![check], format!("missing admission material: {source}")),
+            (
+                vec![rule],
+                format!("missing admission material: {registered}"),
+            ),
+            (
+                vec![rule, check, check],
+                format!("duplicate admission material: {registered}"),
+            ),
+            (
+                vec![rule, (check.0, check.1, b"other")],
+                format!("invalid admission material: {registered}"),
+            ),
+        ] {
+            assert_eq!(stage(&members).unwrap_err().to_string(), error);
+            assert!(!dir.exists());
+        }
+        stage(&[check, rule]).unwrap();
+        assert_eq!(fs::read(dir.join(source)).unwrap(), bytes);
+        fs::write(dir.join(source), b"sentinel").unwrap();
+        assert_eq!(fs::read(dir.join(registered)).unwrap(), bytes);
+        assert!(!dir.join("managed").exists());
+        assert!(stage(&[rule, check]).is_err());
+        assert_eq!(fs::read(dir.join(source)).unwrap(), b"sentinel");
     }
 
     #[test]
