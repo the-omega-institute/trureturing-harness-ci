@@ -2,7 +2,7 @@
 //! finding. Process and deferred string-access failures escape the delegate.
 use super::{
     ANALYZER, ANALYZERS, Failure, Materials, PUBLISHED, REGISTRY, Snapshot, declaration_for,
-    digest, document_members, document_string, member_with, process, registry, select_registered,
+    digest, document_members, document_string, member, process, registry, select_registered,
 };
 use crate::source_entry::{git::PIN, managed_json};
 use Failure::{Infrastructure, Invalid};
@@ -310,9 +310,7 @@ pub(super) fn members(
             2 => issued.get(p).ok_or_else(missing)?,
             _ => return Err(Invalid(format!("registered input is absent: {ID}: {p}"))),
         };
-        let bytes = member_with(managed, p, hash, choice == 1, |bytes| {
-            process::strict(bytes).map(|_| ())
-        })?;
+        let bytes = member(managed, p, hash, choice == 1)?;
         result.insert(p.clone(), bytes);
     }
     Ok(result)
