@@ -366,6 +366,10 @@ impl super::CheckedScope {
                             self.inputs.current.files.keys(),
                             &self.policy.domains,
                         )),
+                        12 => self.current_headers(),
+                        21 => crate::finding_order::scoped_instantiation(
+                            self.inputs.current.files.keys(),
+                        ),
                         25 => self.blueprint_current(),
                         _ => body(rule),
                     },

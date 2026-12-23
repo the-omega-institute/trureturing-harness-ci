@@ -4,6 +4,7 @@ use serde::Serialize;
 
 #[path = "canonical_headers.rs"]
 mod canonical_headers;
+pub(crate) use canonical_headers::evaluate as evaluate_headers;
 #[path = "mirror_checks.rs"]
 mod mirror_checks;
 pub(crate) use mirror_checks::message as mirror_message;

@@ -59,6 +59,7 @@ unsafe fn paths<'a>(
 }
 
 mod instantiation;
+pub(crate) use instantiation::scoped as scoped_instantiation;
 
 fn ordered(paths: &[&[u16]], mode: u32) -> Vec<i32> {
     let kinds: Vec<_> = paths

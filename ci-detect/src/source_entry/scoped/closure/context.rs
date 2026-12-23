@@ -119,6 +119,43 @@ impl<'a> DeltaRuleContext<'a> {
 }
 
 impl CheckedScope {
+    /// SL-012 uses the original snapshot, independent of scoped evidence.
+    pub fn current_headers(&self) -> Result<Vec<super::Finding>> {
+        use crate::{gid, source_entry::scoped::utility::header_gid};
+
+        let files: Vec<_> = self
+            .inputs
+            .current
+            .files
+            .iter()
+            .filter(|(path, _)| {
+                policy::module_state::scope(&path.encode_utf16().collect::<Vec<_>>())
+            })
+            .collect();
+        let mut rows = Vec::new();
+        let mut failure = None;
+        gid::evaluate_headers(
+            files.len(),
+            |i| Ok(files[i].0.encode_utf16().collect()),
+            |i| header_gid(files[i].1.bytes()).map_err(|error| failure = Some(error)),
+            |gid| Ok(gid.encode_utf16().collect()),
+            |_, units| {
+                let value = String::from_utf16(units).map_err(|_| ())?;
+                Ok(gid::target_path(&value).is_some())
+            },
+            |i, message| {
+                rows.push(super::Finding {
+                    path: Some(files[i].0.encode_utf16().collect()),
+                    message: Some(message.to_vec()),
+                    effect: None,
+                });
+                Ok(())
+            },
+        )
+        .map_err(|()| failure.unwrap_or_else(|| "invalid native canonical header result".into()))?;
+        Ok(rows)
+    }
+
     /// SL-004 inspects the original candidate, even with an empty scoped
     /// report. Mirrors reads File.Text, not the bounded header prefix.
     pub fn current_mirrors(&self) -> Result<Vec<super::Finding>> {

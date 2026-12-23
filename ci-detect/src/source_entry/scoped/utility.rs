@@ -54,7 +54,7 @@ fn header(text: &str) -> Option<Declaration<'_>> {
 fn pattern(anchors: &str) -> Regex {
     Regex::new(&format!(
         concat!(
-            r"\A/- GID: [^\n]+\n",
+            r"\A/- GID: (?<gid>[^\n]+)\n",
             r"   generality: (?<generality>[GIE])\n",
             r"   mirror-B: (?<mirrorB>[^\n]+)\n",
             r"   mirror-E: (?<mirrorE>[^\n]+)\n",
@@ -127,6 +127,13 @@ pub(super) fn ordinary_prefix(bytes: &[u8]) -> &[u8] {
         }
     }
     &bytes[..end]
+}
+
+pub(super) fn header_gid(bytes: &[u8]) -> Result<Option<&str>, String> {
+    let prefix = crate::source_entry::process::strict(ordinary_prefix(bytes))?;
+    Ok(captures(prefix, false)
+        .and_then(|m| m.name("gid"))
+        .map(|gid| gid.as_str().trim()))
 }
 
 pub(super) fn generality(bytes: &[u8]) -> Result<u16, String> {
