@@ -45,7 +45,7 @@ pub(super) fn read(archive: &mut Archive, address: &str) -> Result<Arc<str>> {
     let (name, length) = entry(archive, address)?;
     let size =
         usize::try_from(length).map_err(|_| "Arithmetic operation resulted in an overflow.")?;
-    let mut reader = archive.reader(&name)?;
+    let mut reader = archive.open_reader(&name, Some(size))?;
     let mut bytes = Vec::new();
     // Demand reads complete before decoding. Grow only with actual input,
     // including on a short read advertising Int32.MaxValue.

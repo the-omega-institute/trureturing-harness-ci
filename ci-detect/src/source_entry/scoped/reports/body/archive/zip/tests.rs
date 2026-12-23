@@ -96,6 +96,43 @@ fn empty_and_truncated_deflate_use_read_exactly_diagnostic() {
 }
 
 #[test]
+fn bad_distances_and_unfinished_tables_fail_at_the_original_read() {
+    let (key, good) = (name('a'), name('b'));
+    // Backreferences without history are invalid. An unfinished dynamic
+    // table can still be waiting for input when the entry ends.
+    for (data, error) in [
+        (&b"\x03\x02\x00"[..], METHOD),
+        (b"\x82\x8e\xa9\x5a", METHOD),
+        (b"\x05\x00\x00\x00\x08\x00\x00\x00", SHORT),
+    ] {
+        let mut archive = open(&zip(&[
+            (&key, 8, data, 5),
+            (&good, 8, b"\xcbH\xcd\xc9\xc9\x07\x00", 5),
+        ]));
+        assert_eq!(body(&mut archive, &key).unwrap_err(), error);
+        assert_eq!(body(&mut archive, &good).unwrap(), b"hello");
+    }
+}
+
+#[test]
+fn invalid_next_block_does_not_discard_the_previous_input_chunk() {
+    let key = name('a');
+    let len = 8192u16 - 5;
+    let mut data = vec![0];
+    data.extend(len.to_le_bytes());
+    data.extend((!len).to_le_bytes());
+    data.resize(8192, b'a');
+    // Reserved block type after the first full input buffer.
+    data.push(7);
+    let mut archive = open(&zip(&[(&key, 8, &data, 8192)]));
+    let mut stream = archive.reader(&key).unwrap();
+    let mut out = [0; 8192];
+    assert_eq!(stream.read(&mut out).unwrap(), len as usize);
+    assert!(out[..len as usize].iter().all(|&b| b == b'a'));
+    assert_eq!(stream.read(&mut out).unwrap_err().to_string(), METHOD);
+}
+
+#[test]
 fn invalid_stream_is_distinct_from_short_read_and_does_not_poison_the_file() {
     let (a, b) = (name('a'), name('b'));
     let mut archive = open(&zip(&[(&a, 8, b"\xff", 1), (&b, 0, b"ok", 2)]));
@@ -265,6 +302,27 @@ fn zip64(key: &str, length: u64) -> Vec<u8> {
     data.extend([0xff; 16]);
     data.extend([0; 2]);
     data
+}
+
+#[test]
+fn stored_negative_zip64_count_tracks_the_remaining_low_word() {
+    let key = name('a');
+    for n in [3, 4] {
+        let mut data = zip64(&key, 5);
+        let start = data.windows(4).position(|b| b == b"PK\x01\x02").unwrap();
+        put64(&mut data, start + 46 + key.len() + 12, (1u64 << 63) + n);
+        let mut archive = open(&data);
+        let mut stream = archive.reader(&key).unwrap();
+        let mut block = [0; 5];
+        assert_eq!(stream.read(&mut block).unwrap(), n as usize);
+        assert_eq!(
+            stream
+                .read(&mut block[n as usize..])
+                .unwrap_err()
+                .to_string(),
+            SHORT
+        );
+    }
 }
 
 #[test]
