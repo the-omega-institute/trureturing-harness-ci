@@ -1033,4 +1033,202 @@ path_selectors = ["experiments", "formal"]
         let literal = register(&map, raw);
         check_path(&literal, raw, 1, None);
     }
+
+    #[test]
+    fn target_permissions_and_domain_attribution_survive_policy_reload() {
+        use crate::source_entry::rules;
+
+        let cases = [
+            ("Library/notes/test.md", true, false),
+            ("Library/Carrier/test.md", true, false),
+            ("Library/Unknown/test.md", false, false),
+            ("D5/S0/Carrier/Ring.lean", true, true),
+            ("D5/S1/Carrier/Ring.lean", false, false),
+            ("D5/S0/Unknown/Ring.lean", false, false),
+            ("D5/X_Assumptions/Ring.lean", true, false),
+            ("Blueprint/D5/S1/Phase/Ring.md", true, true),
+            ("Blueprint/D5/S0/Phase/Ring.md", false, false),
+            ("Evidence/D5/S1/Phase/Ring.result.json", true, true),
+            ("Evidence/D5/S1/Carrier/Ring.result.json", false, false),
+            ("Evidence/D5/S0/Carrier/Ring.result.unknown", false, false),
+            ("Evidence/D5/S0/Carrier/Ring.unknown.json", false, false),
+            ("Evidence/D5/kernels/Ring.result.json", true, false),
+            ("Evidence/D5/kernels/Ring.result.csv", false, false),
+            ("Evidence/D5/X_Frontier/Ring.result.md", true, false),
+            ("Evidence/D5/X_Frontier/Ring.result.txt", false, false),
+        ];
+        let outside = "path is outside the FILEMAP Evidence policy or controlled domain vocabulary";
+        let mut config = config_snapshot(&config_filemap());
+        // Keep both names registered. Only the three stratum-bound targets lose permission.
+        let moved = CONFIG_DOMAINS
+            .replace("Carrier:\n    stratum: S0", "Carrier:\n    stratum: S2")
+            .replace("Phase:\n    stratum: S1", "Phase:\n    stratum: S2");
+        for (domains, shifted) in [
+            (CONFIG_DOMAINS, false),
+            (moved.as_str(), true),
+            (CONFIG_DOMAINS, false),
+        ] {
+            put(&mut config, DOMAINS, domains);
+            let policy = load(&config).unwrap();
+            for (path, accepted, attributed) in cases {
+                let expected = accepted && !(shifted && attributed);
+                assert_eq!(policy.lookup(path).1, 1, "{path}");
+                assert_eq!(
+                    rules::valid_path(path, &policy).unwrap(),
+                    expected,
+                    "{path}"
+                );
+                assert_eq!(rules::resolved(path, &policy).unwrap(), expected, "{path}");
+
+                let mut current = Snapshot::default();
+                put(&mut current, path, "");
+                let rows = rules::path_findings(&current, &policy).unwrap();
+                if expected {
+                    assert!(rows.is_empty(), "{path}: {rows:?}");
+                    continue;
+                }
+                let [row] = rows.as_slice() else {
+                    panic!("{path}: {rows:?}");
+                };
+                assert_eq!((row.rule, row.severity, row.effect), (15, 2, 1), "{path}");
+                assert_eq!(row.title, "Machine field and GID grammar");
+                assert_eq!(row.path.0, Some(path.encode_utf16().collect()));
+                assert_eq!(
+                    row.message.0,
+                    Some(outside.encode_utf16().collect()),
+                    "{path}"
+                );
+            }
+        }
+    }
+
+    #[test]
+    fn reg_keeps_the_outer_diagnostic_and_has_no_independent_gid() {
+        let map = config_filemap();
+        for (path, admitted) in [
+            ("Reg/Support/A.lean", true),
+            ("Reg/Catalogs/Family/A2.lean", true),
+            ("Reg/Support/A_B.lean", false),
+            ("Reg/Catalogs/Family/raw.lean", false),
+            ("Reg/D5/S0/Carrier/Ring.lean", true),
+            ("Reg/D5/S0/Carrier/Ring.name.lean", false),
+            ("Reg/D5/S1/Carrier/Ring.lean", false),
+            ("Reg/D5/S0/Unknown/Ring.lean", false),
+            ("Reg/D5/X_Assumptions/Ring.lean", true),
+            ("Reg/D5/X_Assumptions/raw.lean", false),
+        ] {
+            let error = (!admitted).then_some("noncanonical Reg declaration artifact");
+            check_path(&map, path, 1, error);
+            assert_eq!(crate::gid::resolved_gid(path), None, "{path}");
+        }
+    }
+
+    #[test]
+    fn reg_special_owner_requires_filemap_coverage_and_recovers() {
+        let map = config_filemap();
+        let narrow = map.replace("D5/**\"", "D5/S0/**\"");
+        let owner = "D5/X_Assumptions/Ring.lean";
+        let reg = "Reg/D5/X_Assumptions/Ring.lean";
+        let missing = "path must match exactly one FILEMAP entry; matches=0";
+        let outer = "noncanonical Reg declaration artifact";
+        for (source, covered) in [(&map, true), (&narrow, false), (&map, true)] {
+            check_path(
+                source,
+                owner,
+                i32::from(covered),
+                (!covered).then_some(missing),
+            );
+            check_path(source, reg, 1, (!covered).then_some(outer));
+        }
+    }
+
+    #[test]
+    fn semantic_paths_preserve_first_failure_and_recover_after_domain_registration() {
+        use super::super::Policy;
+        use crate::source_entry::rules;
+
+        let check = |policy: &Policy, path: &str, expected: Option<(i32, &str)>| {
+            assert_eq!(policy.lookup(path).1, 1, "{path}");
+            assert_eq!(
+                rules::valid_path(path, policy).unwrap(),
+                expected.is_none(),
+                "{path}"
+            );
+            let mut current = Snapshot::default();
+            put(&mut current, path, "");
+            let rows = rules::path_findings(&current, policy).unwrap();
+            match (expected, rows.as_slice()) {
+                (None, []) => (),
+                (Some((rule, message)), [row]) => {
+                    assert_eq!((row.rule, row.severity, row.effect), (rule, 2, 1), "{path}");
+                    assert_eq!(row.path.0, Some(path.encode_utf16().collect()));
+                    assert_eq!(
+                        row.message.0,
+                        Some(message.encode_utf16().collect()),
+                        "{path}"
+                    );
+                }
+                _ => panic!("{path}: expected {expected:?}, got {rows:?}"),
+            }
+        };
+        let mut config = config_snapshot(&config_filemap());
+        let policy = load(&config).unwrap();
+        let outside = Some((
+            15,
+            "path is outside the FILEMAP Evidence policy or controlled domain vocabulary",
+        ));
+        let formal = "D5/S0/Unknown/Ring.lean";
+        for (path, expected) in [
+            ("Blueprint/D05/S0/Unknown/Ring.md", None),
+            ("Evidence/D8/S0/Unknown/Ring.result.json", None),
+            (formal, outside),
+            (
+                "Evidence/D5/S0/Unknown/raw.json",
+                Some((
+                    0,
+                    "noncanonical Evidence artifact: Evidence filename needs module.selector.kind",
+                )),
+            ),
+            (
+                "Evidence/D5/S0/Unknown/raw.f.json",
+                Some((
+                    0,
+                    "noncanonical Evidence artifact: formal module must be CamelCase",
+                )),
+            ),
+            (
+                "Blueprint/D5/S0/Unknown/raw.md",
+                Some((
+                    0,
+                    concat!(
+                        "noncanonical Blueprint artifact: formal address must be ",
+                        "Sn/Domain[/SubDomain...]/Module or X_Zone/Module"
+                    ),
+                )),
+            ),
+            (".github/workflows/ci-2-x.yml", None),
+            (
+                ".github/workflows/ci-X.yml",
+                Some((0, "unknown GitHub control artifact")),
+            ),
+        ] {
+            check(&policy, path, expected);
+        }
+        check(&policy, ".github/workflows/ci-x.yml", None);
+
+        // Repair the filenames first. The missing domain must now be the only failure.
+        let evidence = "Evidence/D5/S0/Unknown/Ring.result.json";
+        let blueprint = "Blueprint/D5/S0/Unknown/Ring.md";
+        check(&policy, evidence, outside);
+        check(&policy, blueprint, outside);
+        let domains = CONFIG_DOMAINS.replace(
+            "  Weil:",
+            "  Unknown:\n    stratum: S0\n    definition: Test domain.\n  Weil:",
+        );
+        put(&mut config, DOMAINS, &domains);
+        let registered = load(&config).unwrap();
+        for path in [formal, evidence, blueprint] {
+            check(&registered, path, None);
+        }
+    }
 }
