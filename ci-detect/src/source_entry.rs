@@ -1,5 +1,6 @@
 //! Native source prerequisites for the installed admission command.
 mod archive;
+mod capacity_audit;
 mod changed;
 mod delta;
 mod dependencies;
@@ -25,6 +26,7 @@ use std::{ffi::OsString, io::Write, path::Path, time::Instant};
 
 type Result<T> = std::result::Result<T, String>;
 
+pub use capacity_audit::capacity_audit;
 pub use changed::read_changed_paths;
 pub use git::Prepared;
 
@@ -364,6 +366,17 @@ mod tests {
             other => panic!("expected denied execute access: {other:?}"),
         };
         assert!(check_source(&root, &root, &[]).stderr.contains("USAGE:"));
+        let audit = capacity_audit(&root, Path::new("unread"));
+        assert_eq!(audit.exit, 2);
+        assert!(audit.stdout.is_empty());
+        assert_eq!(
+            audit.stderr,
+            format!(
+                "INFRASTRUCTURE_FAILURE capacity-audit: stage=index-enumeration An error occurred trying to start process '{}' with working directory '{}'. {expected}\n",
+                git.display(),
+                root.display()
+            )
+        );
         for args in [
             &["check-source", "--current"][..],
             &["check-source", "--current", "--protected-base", "HEAD"],
