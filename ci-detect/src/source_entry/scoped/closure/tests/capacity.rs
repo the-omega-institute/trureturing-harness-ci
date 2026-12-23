@@ -550,6 +550,7 @@ fn delta_capacity_keeps_raw_copy_sources_and_reads_only_delta_inputs() {
 #[test]
 #[ignore = "current-admission builds the Rust material selector mock separately"]
 fn registered_material_selector_contract() {
+    use crate::source_entry::materials::{Failure, formula_inputs};
     use std::env;
     let selector = Path::new(&env::var_os("RUNNER_TEMP").unwrap()).join("mock-material-selector");
     assert_eq!(
@@ -604,10 +605,14 @@ fn registered_material_selector_contract() {
     assert!(!request.exists());
     fs::write(member, raw).unwrap();
 
-    let run = |code: i32, stdout: &str, stderr: &str| {
+    let reply = |code: i32, stdout: &str, stderr: &str| {
         fs::write(managed.join("code"), code.to_string()).unwrap();
         fs::write(managed.join("stdout"), stdout).unwrap();
         fs::write(managed.join("stderr"), stderr).unwrap();
+    };
+    fs::write(managed.join("rule"), "SL-003").unwrap();
+    let run = |code: i32, stdout: &str, stderr: &str| {
+        reply(code, stdout, stderr);
         let result = rules::current_capacity(&now, managed);
         let sent: serde_json::Value = serde_json::from_slice(&fs::read(&request).unwrap()).unwrap();
         fs::remove_file(&request).unwrap();
@@ -653,4 +658,45 @@ fn registered_material_selector_contract() {
     );
     assert!(!now.files.contains_key(LOCK));
     assert!(!now.inventory.contains_key(LOCK));
+
+    // SL-015 shares the selector but sends the managed UTF-16 escape spelling.
+    fs::write(managed.join("rule"), "SL-015").unwrap();
+    let mut formula = registration;
+    formula["checks"][0]["id"] = json!("SL-015");
+    // Supply the lock locally to isolate this call from the material-sources command.
+    formula
+        .as_object_mut()
+        .unwrap()
+        .remove("published_materials");
+    put(&mut now, REGISTRY, Some(formula.to_string().as_bytes()));
+    put(&mut now, "雪.cs", Some(b"local\n"));
+    put(&mut now, LOCK, Some(raw));
+    let select = |code, stdout: &str, stderr: &str| {
+        reply(code, stdout, stderr);
+        let result = formula_inputs(&now, managed);
+        let sent = fs::read_to_string(&request).unwrap();
+        fs::remove_file(&request).unwrap();
+        assert!(sent.contains(r#""\u96EA.cs""#));
+        assert_eq!(
+            serde_json::from_str::<serde_json::Value>(&sent).unwrap(),
+            json!({
+                "paths":["A.cs","B.cs",REGISTRY,"雪.cs",LOCK],
+                "materials":[LOCK,"*.cs"],"material_excludes":["B.cs"]
+            })
+        );
+        result
+    };
+    assert!(matches!(select(1, "[]", "rejected\n"),
+        Err(Failure::Invalid(m)) if m == format!("invalid check material registration: {REGISTRY}: SL-015: rejected")));
+    assert!(matches!(select(2, "[]", "broken\n"),
+        Err(Failure::Infrastructure(m)) if m == "registered check material selector failed (2): broken"));
+    let Ok(selected) = select(0, &json!(["A.cs", LOCK, "雪.cs"]).to_string(), "") else {
+        panic!("SL-015 should recover after a selector failure");
+    };
+    assert_eq!(
+        selected.iter().map(|(p, _)| p.as_str()).collect::<Vec<_>>(),
+        ["A.cs", LOCK, "雪.cs"]
+    );
+    assert_eq!(selected[1].1.as_ref(), raw);
+    assert_eq!(selected[2].1.as_ref(), b"local\n");
 }
