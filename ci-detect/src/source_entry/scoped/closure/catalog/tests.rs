@@ -535,6 +535,43 @@ fn real_delta_visit_yields_empty_and_all_eleven_with_implementation_recheck() {
 }
 
 #[test]
+fn judge_body_uses_the_selected_snapshot_without_requesting_a_callback() {
+    for (path, selected) in [
+        ("notes.txt", false),
+        ("tools/scripts/workflow/check.sh", true),
+        (".github/workflows/check.yml", true),
+    ] {
+        let mut calls = 0;
+        let (out, times) = scoped(&[(path, 0)], false, &[], |ctx, rule| {
+            if rule != DeltaRule::Judge {
+                return Ok(vec![]);
+            }
+            calls += 1;
+            fixture_body(ctx, rule, &Default::default(), |_, _| {
+                panic!("unexpected delegated judge")
+            })
+        });
+        assert_eq!(calls, usize::from(selected));
+        assert_eq!(
+            events(&times)
+                .iter()
+                .filter(|e| e.0 == "rule-sl-030")
+                .count(),
+            calls
+        );
+        assert_ne!(out.exit, 2, "{}", out.stderr);
+        assert_eq!(
+            parsed(&out)["executed"]
+                .as_array()
+                .unwrap()
+                .iter()
+                .any(|v| v == "SL-030"),
+            selected
+        );
+    }
+}
+
+#[test]
 fn duplicate_body_uses_authenticated_metadata_once_in_the_selected_slot() {
     use crate::source_entry::scoped::{AuthenticatedModule, Declaration};
     let path = "D5/X_Frontier/New.lean";

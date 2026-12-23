@@ -10,6 +10,7 @@ mod blueprint;
 mod content;
 mod hearts;
 mod hearts_delta;
+mod judge;
 mod literature;
 mod manifests;
 mod module_state;

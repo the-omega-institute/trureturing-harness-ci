@@ -16,7 +16,7 @@ mod snapshot;
 pub(super) use documents::syntax as toml_syntax;
 mod domains;
 mod entries;
-mod yaml;
+pub(super) mod yaml;
 use admission_plane::Pattern;
 use documents::{Fault, invalid, parse_error, resolve, tables};
 
