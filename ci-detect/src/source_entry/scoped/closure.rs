@@ -62,6 +62,9 @@ impl Options<'_> {
             &inputs,
             files.iter().map(|(path, file)| (path.as_str(), file.row())),
         )?;
+        if self.delta {
+            super::topology::check(&inputs, managed)?;
+        }
         Ok(CheckedScope {
             inputs,
             plan,

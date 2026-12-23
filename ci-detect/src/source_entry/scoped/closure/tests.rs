@@ -207,3 +207,81 @@ fn empty_scope_reads_no_reports_and_preserves_planning_failure_order() {
     assert!(scope.inputs().paths.is_empty());
     assert_eq!(scope.policy().lookup("x").1, 1);
 }
+
+#[test]
+fn only_delta_checks_project_registration_after_a_successful_closure() {
+    use std::{fs, process::Command};
+    let dir = tempfile::tempdir().unwrap();
+    let root = dir.path();
+    let git = |args: &[&str]| {
+        let o = Command::new("git")
+            .current_dir(root)
+            .args(args)
+            .output()
+            .unwrap();
+        assert!(o.status.success(), "{}", String::from_utf8_lossy(&o.stderr));
+        String::from_utf8(o.stdout).unwrap().trim().to_string()
+    };
+    git(&["init", "-q", "--object-format=sha1"]);
+    fs::create_dir(root.join("Meta")).unwrap();
+    fs::write(root.join("Meta/FILEMAP.toml"), FILEMAP).unwrap();
+    fs::write(
+        root.join("Meta/domains.yaml"),
+        b"domains: {A: {stratum: S2, definition: text}}",
+    )
+    .unwrap();
+    git(&["add", "--", "Meta"]);
+    git(&[
+        "-c",
+        "user.name=Fixture",
+        "-c",
+        "user.email=test@example.invalid",
+        "-c",
+        "commit.gpgSign=false",
+        "commit",
+        "-qm",
+        "protected",
+    ]);
+    let base = git(&["rev-parse", "HEAD"]);
+    let changes = root.join(".git/changes");
+    fs::write(&changes, []).unwrap();
+    let run = |delta| {
+        let options = Options {
+            delta,
+            manifest: &changes,
+            reports: None,
+            base: Some(base.as_str().into()),
+        };
+        options
+            .check_scope(
+                root,
+                root,
+                None,
+                |_, _| Ok(IndexMap::new()),
+                |_| Ok(false),
+                |_| Ok(vec![]),
+            )
+            .map(|_| ())
+    };
+    if let Err(o) = run(false) {
+        panic!("{}", o.stderr);
+    }
+    let o = run(true).unwrap_err();
+    assert_eq!(o.exit, 2);
+    assert_eq!(
+        o.stderr,
+        "INFRASTRUCTURE_FAILURE missing engineering project registration: Meta/engineering-projects.json\n"
+    );
+    fs::write(
+        root.join("Meta/engineering-projects.json"),
+        br#"{"version":1,"projects":[],"historical_projects":[],"rule_build_inputs":[]}"#,
+    )
+    .unwrap();
+    git(&["add", "--", "Meta"]);
+    let stale = run(true).unwrap_err();
+    assert!(stale.stderr.contains("changed-path manifest differs"));
+    fs::write(&changes, b"Meta/engineering-projects.json\0").unwrap();
+    if let Err(o) = run(true) {
+        panic!("{}", o.stderr);
+    }
+}
