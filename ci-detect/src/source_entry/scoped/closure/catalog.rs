@@ -357,6 +357,8 @@ impl super::CheckedScope {
                             })
                         }
                         3 => self.current_capacity(managed),
+                        6 => self.status_badges(),
+                        10 => self.current_generality(),
                         25 => self.blueprint_current(),
                         _ => body(rule),
                     },

@@ -1,6 +1,6 @@
 //! SL-031 applicability. The dispatcher handles implementation rechecks.
 use super::{DeltaRuleContext, Snapshot};
-use crate::source_entry::scoped::utility::raw_header;
+use crate::source_entry::scoped::utility::{ordinary_prefix, raw_header};
 use crate::{
     gid::semantic_path::frozen_owner,
     policy::{
@@ -115,23 +115,6 @@ fn test_path(ctx: &DeltaRuleContext<'_>, path: &str, headers: bool) -> Result<bo
 
 fn wide(value: &str) -> Vec<u16> {
     value.encode_utf16().collect()
-}
-
-// TryHeader(RepositoryFile) reads six lines, or seven if line six introduces
-// utility. A wrapped anchor list is allowed only on the protected side.
-fn ordinary_prefix(bytes: &[u8]) -> &[u8] {
-    let mut end = 0;
-    for line in 0..7 {
-        let rest = &bytes[end..];
-        let Some(lf) = rest.iter().position(|&b| b == b'\n') else {
-            return bytes;
-        };
-        end += lf + 1;
-        if line == 5 && !rest.starts_with(b"   utility: ") {
-            break;
-        }
-    }
-    &bytes[..end]
 }
 
 fn read(bytes: &[u8], allow_wrapped: bool) -> Result<Option<Option<&str>>, String> {

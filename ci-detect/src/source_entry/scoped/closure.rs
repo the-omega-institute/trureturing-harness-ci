@@ -23,6 +23,20 @@ pub struct CheckedScope {
 }
 
 impl CheckedScope {
+    /// SL-010 reads current headers in authenticated report order.
+    pub fn current_generality(&self) -> Result<Vec<Finding>> {
+        crate::lean_closure::scoped_generality(
+            &self.files,
+            |path| {
+                let file = self.inputs.current.files.get(path).ok_or_else(|| {
+                    format!("The given key '{path}' was not present in the dictionary.")
+                })?;
+                super::utility::generality(file.bytes())
+            },
+            |file| &file.row().imports,
+        )
+    }
+
     pub fn delta(&self) -> Option<Delta<'_>> {
         Some(
             self.profile

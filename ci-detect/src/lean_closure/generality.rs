@@ -1,11 +1,12 @@
 use crate::finding_order::valid_span;
 use crate::policy::generality::{forbidden, formal, general, import_path, push_imports};
+use crate::source_entry::scoped::Finding;
 use indexmap::{IndexMap, IndexSet};
 use std::collections::HashMap;
 
 type Text = Vec<u16>;
 type Imports = HashMap<Text, Vec<Text>>;
-type Result<T> = std::result::Result<T, ()>;
+type Result<T, E = ()> = std::result::Result<T, E>;
 
 #[repr(i32)]
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -18,6 +19,10 @@ enum Field {
 
 type Read = extern "C" fn(Field, *mut *const u16) -> i32;
 type Emit = extern "C" fn(i32, *const u16, i32) -> i32;
+
+fn is_formal(path: &[u16]) -> bool {
+    formal(path, &b"D5/".map(u16::from), &b".lean".map(u16::from))
+}
 
 struct Reader(Read);
 
@@ -43,10 +48,7 @@ impl Reader {
 
     fn applies(&self) -> Result<bool> {
         let path = self.text(Field::Path)?.ok_or(())?;
-        Ok(
-            formal(&path, &b"D5/".map(u16::from), &b".lean".map(u16::from))
-                && general(self.header()?),
-        )
+        Ok(is_formal(&path) && general(self.header()?))
     }
 
     fn findings(&self, emit: Emit) -> Result<()> {
@@ -74,28 +76,74 @@ impl Reader {
             }
             imports.insert(path, children);
         }
-        for (source, &(index, kind)) in &headers {
-            if !general(kind) {
+        visit(&headers, &imports, |index, _, message| {
+            let length = i32::try_from(message.len()).map_err(|_| ())?;
+            (emit(index, message.as_ptr(), length) == 0)
+                .then_some(())
+                .ok_or(())
+        })
+    }
+}
+
+// Both callers publish only after the complete header and report passes.
+fn visit<T: Copy, E>(
+    headers: &IndexMap<Text, (T, u16)>,
+    imports: &Imports,
+    mut emit: impl FnMut(T, &[u16], Text) -> Result<(), E>,
+) -> Result<(), E> {
+    for (source, &(index, kind)) in headers {
+        if !general(kind) {
+            continue;
+        }
+        for target in closure(source, imports) {
+            let Some(&(_, kind)) = headers.get(target) else {
                 continue;
-            }
-            for target in closure(source, &imports) {
-                let Some(&(_, kind)) = headers.get(target) else {
-                    continue;
-                };
-                if forbidden(kind) {
-                    let mut message: Text = "G artifact imports ".encode_utf16().collect();
-                    message.push(kind);
-                    message.extend(" fact ".encode_utf16());
-                    message.extend_from_slice(target);
-                    let length = i32::try_from(message.len()).map_err(|_| ())?;
-                    if emit(index, message.as_ptr(), length) != 0 {
-                        return Err(());
-                    }
-                }
+            };
+            if forbidden(kind) {
+                let mut message: Text = "G artifact imports ".encode_utf16().collect();
+                message.push(kind);
+                message.extend(" fact ".encode_utf16());
+                message.extend_from_slice(target);
+                emit(index, source, message)?;
             }
         }
-        Ok(())
     }
+    Ok(())
+}
+
+pub(crate) fn scoped<M>(
+    files: &IndexMap<String, M>,
+    mut header: impl FnMut(&str) -> Result<u16, String>,
+    imports_of: impl Fn(&M) -> &[String],
+) -> Result<Vec<Finding>, String> {
+    let mut headers = IndexMap::new();
+    for name in files.keys() {
+        let path: Text = name.encode_utf16().collect();
+        if is_formal(&path) {
+            let kind = header(name)?;
+            if kind != 0 {
+                headers.insert(path, ((), kind));
+            }
+        }
+    }
+    let mut imports = Imports::new();
+    for (path, file) in files {
+        let children = imports_of(file)
+            .iter()
+            .filter_map(|s| import_path(&s.encode_utf16().collect::<Text>()))
+            .collect();
+        imports.insert(path.encode_utf16().collect(), children);
+    }
+    let mut rows = Vec::new();
+    visit(&headers, &imports, |(), source, message| {
+        rows.push(Finding {
+            path: Some(source.to_vec()),
+            message: Some(message),
+            effect: None,
+        });
+        Ok(())
+    })
+    .map(|()| rows)
 }
 
 // The original HashSet enumerates first insertions. A target with no
@@ -175,6 +223,59 @@ mod tests {
         assert_eq!(order("A"), ["C", "D", "B", "A"]);
         assert_eq!(order("B"), ["D"]);
         assert!(order("D").is_empty());
+    }
+
+    #[test]
+    fn scoped_headers_precede_all_rows_and_invalid_headers_still_bridge_imports() {
+        let files = IndexMap::from([
+            ("Reg/X.lean".into(), vec![]),
+            ("D5/A.lean".into(), vec!["D5.Middle".into()]),
+            ("D5/Middle.lean".into(), vec!["D5.I".into(), "D5.E".into()]),
+            ("D5/I.lean".into(), vec!["D5.A".into()]),
+            ("D5/E.lean".into(), vec![]),
+            ("D5/X.LEAN".into(), vec![]),
+        ]);
+        let mut read = Vec::new();
+        let header = |p: &str| match p {
+            "D5/A.lean" => Ok(71),
+            "D5/Middle.lean" => Ok(0),
+            "D5/I.lean" => Ok(73),
+            "D5/E.lean" => Ok(69),
+            _ => panic!("unexpected header {p}"),
+        };
+        let fault = scoped(
+            &files,
+            |p| {
+                read.push(p.to_owned());
+                if p == "D5/E.lean" {
+                    Err("header".into())
+                } else {
+                    header(p)
+                }
+            },
+            |_| panic!("imports before header error"),
+        );
+        assert_eq!(fault.unwrap_err(), "header");
+        assert_eq!(
+            read,
+            ["D5/A.lean", "D5/Middle.lean", "D5/I.lean", "D5/E.lean"]
+        );
+        let count = Cell::new(0);
+        let rows = scoped(&files, header, |imports| {
+            count.set(count.get() + 1);
+            imports
+        })
+        .unwrap();
+        assert_eq!(count.get(), files.len());
+        assert_eq!(rows.len(), 2);
+        for (row, expected) in rows.iter().zip(["E fact D5/E.lean", "I fact D5/I.lean"]) {
+            assert_eq!(row.path, Some(units("D5/A.lean")));
+            assert_eq!(
+                row.message,
+                Some(units(&format!("G artifact imports {expected}")))
+            );
+            assert_eq!(row.effect, None);
+        }
     }
 
     #[test]
