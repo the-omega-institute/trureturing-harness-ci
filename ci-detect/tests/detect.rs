@@ -462,7 +462,7 @@ fn scoped_check_selects_the_base_and_normalizes_the_protected_exit() {
     fs::create_dir(root.join("Meta")).unwrap();
     fs::write(root.join("Meta/ci-units.json"), registry().to_string()).unwrap();
     use std::os::unix::fs::PermissionsExt;
-    let judge = root.join("dotnet");
+    let judge = root.join("bound check");
     fs::write(
         &judge,
         "#!/bin/sh\nprintf '%s\\n' \"$@\" >> received\nexit \"$SCOPED_EXIT\"\n",
@@ -495,6 +495,8 @@ fn scoped_check_selects_the_base_and_normalizes_the_protected_exit() {
             .env("CI_BASE", base)
             .env("STRATALINT_CI_COMPUTE_BUDGET", "budget")
             .env_remove("STRATALINT_CI_COMPUTE_ACTIVE")
+            .env("TRURETURING_ADMISSION", &judge)
+            .env("TRURETURING_DELTA_ADMISSION", &judge)
             .env("SCOPED_EXIT", raw.to_string())
             .env("PATH", &command_path)
             .output()
@@ -701,7 +703,7 @@ fn bound_current_admission_preserves_the_delta_command_and_first_failure() {
     let root = directory.path();
     fs::write(root.join("changed list"), b"Meta/tools-release.json\0").unwrap();
     fs::write(root.join("plan"), r#"{"targets":[],"programs":[]}"#).unwrap();
-    let judge = root.join("dotnet");
+    let judge = root.join("bound delta");
     let current = root.join("bound admission");
     fs::write(
         &judge,
@@ -728,6 +730,7 @@ fn bound_current_admission_preserves_the_delta_command_and_first_failure() {
                 "base commit",
             ])
             .env("TRURETURING_ADMISSION", binding)
+            .env("TRURETURING_DELTA_ADMISSION", &judge)
             .env("PATH", root)
             .output()
             .unwrap()
@@ -741,7 +744,7 @@ fn bound_current_admission_preserves_the_delta_command_and_first_failure() {
     );
     assert!(observed.ends_with("\n--scope-base\nbase commit\n"));
     let delta = fs::read_to_string(root.join("delta.args")).unwrap();
-    assert!(delta.starts_with("tools/StrataLint.Cli/bin/Release/net10.0/StrataLint.dll\ncheck-delta\n--protected-base\nbase commit\n"));
+    assert!(delta.starts_with("check-delta\n--protected-base\nbase commit\n"));
     fs::remove_file(root.join("delta.args")).unwrap();
     assert_eq!(
         invoke(&root.join("absent admission")).status.code(),
@@ -916,4 +919,67 @@ fn retired_host_prepares_dependencies_before_its_programs() {
     assert_eq!(invoke(retired, &[], true, 0), (0, "admission\n".into()));
     fs::write(root.join(retired), "{}").unwrap();
     assert_eq!(invoke(retired, &program, true, 0), normal);
+}
+
+#[test]
+fn plan_requires_each_admission_binding_only_when_invoked() {
+    use std::os::unix::fs::PermissionsExt;
+    let directory = tempfile::tempdir().unwrap();
+    let root = directory.path();
+    fs::write(root.join("paths"), "").unwrap();
+    fs::write(root.join("plan"), r#"{"targets":[],"programs":[]}"#).unwrap();
+    let runner = root.join("bound check");
+    let dotnet = root.join("dotnet");
+    fs::write(&runner, "#!/bin/sh\necho \"$1\" >> calls\n").unwrap();
+    fs::write(&dotnet, "#!/bin/sh\necho checkout >> calls\n").unwrap();
+    for program in [&runner, &dotnet] {
+        fs::set_permissions(program, fs::Permissions::from_mode(0o755)).unwrap();
+    }
+    let invoke = |current: Option<&std::path::Path>, delta: Option<&std::path::Path>, protected| {
+        fs::write(root.join("calls"), "").unwrap();
+        let mut check = Command::new(env!("CARGO_BIN_EXE_trureturing-ci-check"));
+        check
+            .current_dir(root)
+            .args(["read-lean-plan", "paths", "--read-plan", "plan"])
+            .env("PATH", root);
+        if protected {
+            check.args(["--protected-base", "abc"]);
+        }
+        for (name, binding) in [
+            ("TRURETURING_ADMISSION", current),
+            ("TRURETURING_DELTA_ADMISSION", delta),
+        ] {
+            check.env_remove(name);
+            if let Some(path) = binding {
+                check.env(name, path);
+            }
+        }
+        let out = check.output().unwrap();
+        (
+            out.status.code(),
+            fs::read_to_string(root.join("calls")).unwrap(),
+            String::from_utf8(out.stderr).unwrap(),
+        )
+    };
+    let installed = Some(runner.as_path());
+    for missing in [None, Some(std::path::Path::new(""))] {
+        let (code, calls, error) = invoke(missing, installed, true);
+        assert_eq!((code, calls.as_str()), (Some(2), ""));
+        assert!(error.contains("TRURETURING_ADMISSION"));
+        let (code, calls, error) = invoke(installed, missing, true);
+        assert_eq!((code, calls.as_str()), (Some(2), "check-current\n"));
+        assert!(error.contains("TRURETURING_DELTA_ADMISSION"));
+        assert_eq!(
+            invoke(installed, missing, false),
+            (Some(0), "check-current\n".into(), String::new())
+        );
+        assert_eq!(
+            invoke(installed, installed, true),
+            (
+                Some(0),
+                "check-current\ncheck-delta\n".into(),
+                String::new()
+            )
+        );
+    }
 }

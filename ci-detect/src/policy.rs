@@ -143,6 +143,13 @@ pub fn split_lean_report_batch(has_targets: bool, size: usize, added: usize, lim
     has_targets && (size > limit || added > limit - size)
 }
 
+// Paths are native OS strings. Preserve every nonempty binding verbatim.
+pub fn admission_bound(path: &[u8]) -> (bound: bool)
+    ensures bound == (path@.len() > 0),
+{
+    !path.is_empty()
+}
+
 pub fn lean_plan_admission_exit(current: u8, delta: u8) -> (code: u8)
     ensures code == (if current != 0 { current } else if delta == 3 { 0u8 } else { delta }),
 {

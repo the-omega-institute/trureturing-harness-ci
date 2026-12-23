@@ -391,14 +391,6 @@ fn gate_mock(program: &Path) {
             } else if args.get(1).is_some_and(|s| s == "content-check") {
                 assert_eq!(fs::read(&args[6]).unwrap(), b"A.lean\0");
                 assert_eq!(fs::read(&args[8]).unwrap(), b"reach.lean\0");
-            } else if args
-                .get(1)
-                .is_some_and(|s| s == "check-current" || s == "check-delta")
-            {
-                assert!(args.iter().any(|value| value == "--scoped-reports-from"));
-                if args[1] == "check-delta" {
-                    assert_eq!(args[3], BASE);
-                }
             } else {
                 assert_eq!(
                     args,
@@ -422,6 +414,17 @@ fn gate_mock(program: &Path) {
             assert_eq!(fs::read(&args[7]).unwrap(), b"reach.lean\0");
             assert_eq!(args.len(), 8);
             outcome("SCOPED_CONTENT_EXIT");
+        }
+        "installed current" => {
+            assert_eq!(args[0..2], ["check-current", "--changed-paths-from"]);
+            assert_eq!(
+                fs::read_to_string(&args[2]).unwrap(),
+                "reach.lean\0change\0"
+            );
+            assert_eq!(args[3], "--scoped-reports-from");
+            let paths = fs::read_to_string(&args[4]).unwrap();
+            assert!(Path::new(paths.strip_suffix('\0').unwrap()).is_file());
+            assert_eq!(args.len(), 5);
         }
         "installed delta" => {
             assert_eq!(
@@ -549,6 +552,7 @@ fn exercise_gate() {
         "trureturing-scribe",
         "installed admission",
         "installed content",
+        "installed current",
         "installed delta",
     ] {
         symlink(&exe, bin.join(name)).unwrap();
@@ -568,6 +572,8 @@ fn exercise_gate() {
             .env("GITHUB_OUTPUT", &actions)
             .env("GATE_PATHS", changed)
             .env("GATE_MOCK", "1")
+            .env("TRURETURING_ADMISSION", bin.join("installed current"))
+            .env("TRURETURING_DELTA_ADMISSION", bin.join("installed delta"))
             .env("CI_DOTNET_PREPARED", "inherited")
             .env(BUDGET, root.join("inherited-budget"))
             .envs(inputs.iter().copied())
