@@ -1,4 +1,4 @@
-use super::{Archive, INVALID, Result, entry_name, lean_report};
+use super::{Archive, INVALID, MaterialFault, ReadError, Result, entry_name, lean_report};
 use crate::{gate_authority::Canonical, source_entry::scoped::Declaration};
 use lean_report::Integrity;
 use serde::Serialize;
@@ -41,7 +41,10 @@ fn entry(archive: &Archive, address: &str) -> Result<(String, i32)> {
     Ok((name, length as i32))
 }
 
-pub(super) fn read(archive: &mut Archive, address: &str) -> Result<Arc<str>> {
+pub(super) fn read(
+    archive: &mut Archive,
+    address: &str,
+) -> std::result::Result<Arc<str>, ReadError> {
     let (name, length) = entry(archive, address)?;
     let size =
         usize::try_from(length).map_err(|_| "Arithmetic operation resulted in an overflow.")?;
@@ -53,14 +56,17 @@ pub(super) fn read(archive: &mut Archive, address: &str) -> Result<Arc<str>> {
         .by_ref()
         .take(size as u64)
         .read_to_end(&mut bytes)
-        .map_err(|e| e.to_string())?;
+        .map_err(ReadError::from)?;
     if bytes.len() != size {
-        return Err("Unable to read beyond the end of the stream.".into());
+        return Err(ReadError(
+            MaterialFault::ShortRead,
+            "Unable to read beyond the end of the stream.".into(),
+        ));
     }
     let text = std::str::from_utf8(&bytes).map_err(|_| encoding(address))?;
     let actual = finish(Sha256::new_with_prefix(DOMAIN).chain_update(&bytes));
     if actual != address {
-        return Err(mismatch(address, &actual));
+        return Err(mismatch(address, &actual).into());
     }
     Ok(Arc::from(text))
 }
