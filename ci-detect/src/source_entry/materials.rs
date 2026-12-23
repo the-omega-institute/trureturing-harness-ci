@@ -45,6 +45,20 @@ impl From<String> for Failure {
     }
 }
 fn member(managed: &Path, path: &str, hash: &str, analyzer: bool) -> Result<Arc<[u8]>> {
+    member_with(managed, path, hash, analyzer, |bytes| {
+        std::str::from_utf8(bytes)
+            .map(|_| ())
+            .map_err(|e| e.to_string())
+    })
+}
+
+fn member_with(
+    managed: &Path,
+    path: &str,
+    hash: &str,
+    analyzer: bool,
+    decode: fn(&[u8]) -> Result<()>,
+) -> Result<Arc<[u8]>> {
     let missing = "missing, empty or non-regular published member";
     let read = || -> Result<_> {
         if !managed.is_absolute() {
@@ -76,7 +90,7 @@ fn member(managed: &Path, path: &str, hash: &str, analyzer: bool) -> Result<Arc<
         if digest != hash {
             return Err("published member SHA-256 mismatch".into());
         }
-        std::str::from_utf8(&raw).map_err(|e| e.to_string())?;
+        decode(&raw)?;
         Ok(Arc::from(raw))
     };
     let label = if analyzer {
@@ -87,18 +101,24 @@ fn member(managed: &Path, path: &str, hash: &str, analyzer: bool) -> Result<Arc<
     read().map_err(|e| format!("invalid {label}: {path}: {e}"))
 }
 fn patterns(items: Option<Vec<Option<String>>>) -> Result<(Vec<String>, Vec<Pattern>)> {
-    let invalid = "missing or duplicate registered execution/build inputs: SL-003";
-    let items = items.ok_or(invalid)?;
+    patterns_for(items, "SL-003")
+}
+fn patterns_for(
+    items: Option<Vec<Option<String>>>,
+    id: &str,
+) -> Result<(Vec<String>, Vec<Pattern>)> {
+    let invalid = format!("missing or duplicate registered execution/build inputs: {id}");
+    let items = items.ok_or_else(|| invalid.clone())?;
     let mut seen = HashSet::new();
     if items.iter().any(|item| !seen.insert(item)) {
-        return Err(invalid.into());
+        return Err(invalid);
     }
     let mut names = Vec::new();
     let mut globs = Vec::new();
     for item in items {
-        let p = item.ok_or("invalid registered input: SL-003: ")?;
+        let p = item.ok_or_else(|| format!("invalid registered input: {id}: "))?;
         if p.contains(':') {
-            return Err(format!("invalid registered input: SL-003: {p}"));
+            return Err(format!("invalid registered input: {id}: {p}"));
         }
         globs.push(Pattern::parse(&p, true)?);
         names.push(p);
@@ -358,6 +378,8 @@ enum Shape {
     Array(&'static str),
     Text(&'static str),
     Version,
+    Integer,
+    Boolean,
     Skip,
 }
 
@@ -467,6 +489,7 @@ fn document_tokens<'a>(text: &'a str, bytes: &[u8]) -> Result<&'a RawValue> {
         text,
         rest: text,
         original: Some(bytes),
+        formula_path: None,
         base_declarations: false,
         probe: None,
     };
@@ -555,6 +578,7 @@ fn truncated_error(text: &str, shape: Shape, error: &serde_json::Error) -> Optio
         text,
         rest: text,
         original: None,
+        formula_path: None,
         base_declarations: matches!(shape, Shape::Record(BASE)),
         probe: None,
     }
@@ -563,7 +587,9 @@ fn truncated_error(text: &str, shape: Shape, error: &serde_json::Error) -> Optio
 }
 
 mod document;
+mod formula;
 mod tower;
+pub(super) use formula::{formula_document, formula_inputs};
 pub(super) use tower::published_tower;
 
 // Utf8JsonReader exposes a property only after its colon. A malformed
@@ -582,6 +608,7 @@ pub(super) fn has_document_key(text: &str, matches: fn(&str) -> bool) -> Result<
         text,
         rest: text,
         original: Some(text.as_bytes()),
+        formula_path: None,
         base_declarations: false,
         probe: Some(&mut probe),
     };
@@ -597,11 +624,19 @@ struct Prefix<'a> {
     original: Option<&'a [u8]>,
     // Older declarations ignore fields outside the topology contract, including owner extensions.
     base_declarations: bool,
+    // SL-015 uses the serializer's current property or next array index.
+    // A document-only read has an empty path.
+    formula_path: Option<String>,
     probe: Option<&'a mut KeyProbe>,
 }
 
 impl Prefix<'_> {
     fn at(&self, path: &str, message: &str) -> String {
+        let path = if path.is_empty() {
+            self.formula_path.as_deref().unwrap_or(path)
+        } else {
+            path
+        };
         let prefix = &self.text[..self.text.len() - self.rest.len()];
         format!("{message} {}", location(prefix, path))
     }
@@ -622,6 +657,9 @@ impl Prefix<'_> {
     }
 
     fn value(&mut self, shape: Shape, path: &str, depth: usize) -> Result<()> {
+        if let Some(current) = &mut self.formula_path {
+            path.clone_into(current);
+        }
         self.whitespace();
         let Some(first) = self.rest.as_bytes().first() else {
             let message = if depth == 0 {
@@ -691,7 +729,7 @@ impl Prefix<'_> {
             token
         };
         self.rest = &self.rest[token.len()..];
-        if token == "null" && !matches!(shape, Shape::Version) {
+        if token == "null" && !matches!(shape, Shape::Version | Shape::Integer | Shape::Boolean) {
             return Ok(());
         }
         let kind = match shape {
@@ -700,6 +738,10 @@ impl Prefix<'_> {
             Shape::Record(_) if token == "{" => return self.children(shape, path, depth + 1, true),
             Shape::Array(_) if token == "[" => return self.children(shape, path, depth + 1, false),
             Shape::Text(_) if serde_json::from_str::<String>(token).is_ok() => return Ok(()),
+            Shape::Boolean if matches!(token, "false" | "true") => return Ok(()),
+            Shape::Boolean => "System.Boolean".into(),
+            Shape::Integer if token.parse::<i32>().is_ok() => return Ok(()),
+            Shape::Integer => "System.Int32".into(),
             Shape::Version if token.parse::<i32>().is_ok() => return Ok(()),
             Shape::Record(name) | Shape::Text(name) => name.to_owned(),
             Shape::Array(name) => format!("{name}[]"),
@@ -739,6 +781,13 @@ impl Prefix<'_> {
         let mut index = 0;
         loop {
             self.whitespace();
+            let mut child = match shape {
+                Shape::Array(_) => format!("{path}[{index}]"),
+                _ => path.to_owned(),
+            };
+            if let Some(current) = &mut self.formula_path {
+                child.clone_into(current);
+            }
             if self.rest.starts_with(['}', ']']) {
                 if self.original.is_some() && self.rest.starts_with(if object { ']' } else { '}' })
                 {
@@ -750,10 +799,6 @@ impl Prefix<'_> {
                 }
                 return Ok(());
             }
-            let mut child = match shape {
-                Shape::Array(_) => format!("{path}[{index}]"),
-                _ => path.to_owned(),
-            };
             if self.original.is_some()
                 && index > 0
                 && !self.rest.is_empty()
@@ -834,6 +879,17 @@ impl Prefix<'_> {
                     }
                 }
                 if let Shape::Record(kind) = shape {
+                    let key = if self.original.is_some() {
+                        let token = start[..start.len() - self.rest.len() - 1].trim_end();
+                        serde_json::from_str::<String>(token).map_err(|_| {
+                            self.at(
+                                path,
+                                &format!("The JSON value could not be converted to {kind}."),
+                            )
+                        })?
+                    } else {
+                        key
+                    };
                     if key.contains(['.', ' ', '\'', '"', '[', ']', '/', '\\', '\n', '\r', '\t']) {
                         child = format!("{path}['{key}']");
                     } else {
@@ -847,10 +903,10 @@ impl Prefix<'_> {
                     }
                 }
             } else if let Shape::Array(item) = shape {
-                next = if item == "System.String" {
-                    Shape::Text(item)
-                } else {
-                    Shape::Record(item)
+                next = match item {
+                    "System.String" => Shape::Text(item),
+                    "System.Int32" => Shape::Integer,
+                    _ => Shape::Record(item),
                 };
             }
             self.value(next, &child, depth)?;
@@ -1018,22 +1074,39 @@ fn select(
     text: &str,
 ) -> std::result::Result<Materials, Failure> {
     let check = declaration(text, path)?;
-    let (includes, include) = patterns(check.materials)?;
-    let (excludes, exclude) = patterns(check.material_excludes)?;
+    select_registered(snapshot, managed, path, text, check, "SL-003")
+}
+
+// Both readers validate the complete declaration before consulting installed
+// materials. Only SL-015 authenticates TOWER membership under a physical pin.
+fn select_registered(
+    snapshot: &Snapshot,
+    managed: &Path,
+    path: &str,
+    text: &str,
+    check: Declaration,
+    id: &str,
+) -> std::result::Result<Materials, Failure> {
+    let (includes, include) = patterns_for(check.materials, id)?;
+    let (excludes, exclude) = patterns_for(check.material_excludes, id)?;
     for path in includes.iter().filter(|p| !p.contains('*')) {
         if exclude.iter().any(|e| e.matches(path)) {
             return Err(format!(
-                "conflicting required registered input and exclusion: SL-003: {path}"
+                "conflicting required registered input and exclusion: {id}: {path}"
             )
             .into());
         }
     }
-    let hashes = if path == REGISTRY && !snapshot.inventory.contains_key(super::git::PIN) {
-        published_hashes(text)?
+    let issued = if id == "SL-015" {
+        formula::members(snapshot, managed, path, text, &includes)?
     } else {
-        HashMap::new()
+        let hashes = if path == REGISTRY && !snapshot.inventory.contains_key(super::git::PIN) {
+            published_hashes(text)?
+        } else {
+            HashMap::new()
+        };
+        published(snapshot, managed, &includes, &hashes)?
     };
-    let issued = published(snapshot, managed, &includes, &hashes)?;
     let available = snapshot.files.keys().chain(issued.keys());
     let paths = if let Ok(selector) = std::env::var("TRURETURING_CHECK_MATERIALS")
         && !selector.is_empty()
@@ -1044,11 +1117,16 @@ fn select(
             ));
         }
         let data = json!({"paths":available.collect::<Vec<_>>(),"materials":includes,"material_excludes":excludes});
+        let request = if id == "SL-015" {
+            super::managed_json::encode(&data).map_err(Failure::Infrastructure)?
+        } else {
+            data.to_string().into_bytes()
+        };
         let result = process::helper(
             &managed.join(""),
             &selector,
-            &["registered-check-materials", "SL-003"],
-            data.to_string().as_bytes(),
+            &["registered-check-materials", id],
+            &request,
             process::GIT_LIMIT,
         )
         .map_err(Failure::Infrastructure)?;
@@ -1067,7 +1145,7 @@ fn select(
     } else {
         for name in includes.iter().filter(|p| !p.contains('*')) {
             if !snapshot.files.contains_key(name) && !issued.contains_key(name) {
-                return Err(format!("registered input is absent: SL-003: {name}").into());
+                return Err(format!("registered input is absent: {id}: {name}").into());
             }
         }
         let mut selected: Vec<_> = available
@@ -1108,6 +1186,7 @@ fn read_engineering(text: &str, kind: &'static str) -> Result<Value> {
         text,
         rest: text,
         original: None,
+        formula_path: None,
         base_declarations: kind == BASE,
         probe: None,
     }

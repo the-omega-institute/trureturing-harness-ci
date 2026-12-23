@@ -256,7 +256,7 @@ fn empty_scope_reads_no_reports_and_preserves_planning_failure_order() {
     // Exercise the real path pre-pass against the validated snapshot.
     let mut visited = Vec::new();
     let output = scope.current_rules(
-        root,
+        &root.join("managed"),
         || {
             Ok(|id| {
                 visited.push(id);
@@ -265,7 +265,7 @@ fn empty_scope_reads_no_reports_and_preserves_planning_failure_order() {
         },
         || Ok(Canonical::Accepted),
     );
-    assert_eq!(visited, [23, 26, 15]);
+    assert_eq!(visited, [23, 26]);
     let json: serde_json::Value = serde_json::from_slice(&output.stdout).unwrap();
     assert_eq!(json["deferred"].as_array().unwrap().len(), 4);
     assert_eq!(json["executed"].as_array().unwrap().len(), 16);

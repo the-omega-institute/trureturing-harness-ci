@@ -11,6 +11,7 @@ use std::path::Path;
 mod catalog;
 pub use catalog::{Canonical, Finding};
 mod context;
+mod formula;
 mod ledger;
 pub use context::{DeltaRule, DeltaRuleContext};
 
