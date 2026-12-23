@@ -60,6 +60,14 @@ jobs:
           cargo test --locked --lib "$contract" -- --ignored --exact > "$log" || { cat "$log"; exit 1; }
           grep -F "test $contract ... ok" "$log"
           grep -F 'test result: ok. 1 passed;' "$log"
+          rustfmt --edition 2024 --check tests/fixtures/snapshot_links.rs
+          mkdir -p "$RUNNER_TEMP/mock-links"
+          rustc --edition 2024 tests/fixtures/snapshot_links.rs -o "$RUNNER_TEMP/mock-links/trureturing-ci-check"
+          contract=source_entry::snapshot::tests::snapshot_link_command_contract
+          log="$RUNNER_TEMP/snapshot-links.log"
+          cargo test --locked --lib "$contract" -- --ignored --exact > "$log" || { cat "$log"; exit 1; }
+          grep -F "test $contract ... ok" "$log"
+          grep -F 'test result: ok. 1 passed;' "$log"
           rustfmt --edition 2024 --check tests/fixtures/registered_selector.rs
           rustc --edition 2024 tests/fixtures/registered_selector.rs -o "$RUNNER_TEMP/mock-material-selector"
           contract=source_entry::scoped::closure::tests::capacity::registered_material_selector_contract
@@ -170,6 +178,23 @@ jobs:
           gh release download ci-check-v0.1.0-alpha.120.pr.473 --pattern "$asset" --dir "$checker"
           printf '%s  %s\n' "$digest" "$checker/$asset" | shasum -a 256 -c -
           tar -xzf "$checker/$asset" -C "$RUNNER_TEMP/admission-managed" trureturing-ci-check
+      - name: Verify the pinned FILEMAP checker against captured link snapshots
+        run: |
+          cases="$PWD/ci-detect/tests/fixtures/snapshot_links.json"
+          checker="$RUNNER_TEMP/admission-managed/trureturing-ci-check"
+          mkdir "$RUNNER_TEMP/snapshot-link-replay"
+          cd "$RUNNER_TEMP/snapshot-link-replay"
+          jq -e 'length == 34 and (map(.name) | unique | length == 34)' "$cases" >/dev/null
+          for i in {0..33}; do
+            jq -cj --argjson i "$i" '.[$i].request' "$cases" > input
+            jq -j --argjson i "$i" '.[$i].stderr' "$cases" > expected
+            rc=0
+            "$checker" filemap-snapshot-links < input > output 2> error || rc=$?
+            test "$rc" = "$(jq -r --argjson i "$i" '.[$i].code' "$cases")"
+            test ! -s output
+            cmp expected error
+            jq -r --argjson i "$i" '"snapshot-link: " + .[$i].name + " OK"' "$cases"
+          done
       - name: Verify the pinned selector release against both host registrations
         env:
           GH_TOKEN: ${{ github.token }}
