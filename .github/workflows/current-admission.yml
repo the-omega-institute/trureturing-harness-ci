@@ -60,6 +60,8 @@ jobs:
             cargo test --locked --lib "$contract" -- --ignored --exact > "$log" || { cat "$log"; exit 1; }
           grep -F "test $contract ... ok" "$log"
           grep -F 'test result: ok. 1 passed;' "$log"
+          rustfmt --edition 2024 --check tests/fixtures/scoped_workspace.rs
+          rustc --edition 2024 tests/fixtures/scoped_workspace.rs -o "$RUNNER_TEMP/mock-scoped-workspace"
           rustfmt --edition 2024 --check tests/fixtures/first_freeze.rs
           rustc --edition 2024 tests/fixtures/first_freeze.rs -o "$RUNNER_TEMP/mock-first-freeze"
           contract=source_entry::scoped::closure::context::utility::tests::first_freeze_command_contract
@@ -273,6 +275,7 @@ jobs:
               source_entry::materials::tower::tests::installed_published_tower_contract \
               source_entry::scoped::closure::context::manifests::tests::installed_inspector_contract \
               source_entry::scoped::closure::formula::tests::installed_formula_materials_contract \
+              source_entry::scoped::reports::verified::tests::batches::installed_scoped_batches \
               source_entry::scoped::closure::ledger::tests::installed_ledger_tower_contract; do
               log="$RUNNER_TEMP/$contract.log"
               cargo test --locked --lib "$contract" -- --ignored --exact > "$log" || { cat "$log"; exit 1; }
