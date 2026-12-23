@@ -117,6 +117,21 @@ unsafe extern "C" fn trureturing_blueprint_stems_v1(
     .unwrap_or(-1)
 }
 
+pub(crate) fn describe(
+    node: &[u16],
+    origin: &[u16],
+    required: bool,
+    failed: bool,
+) -> Option<Vec<u16>> {
+    if !blueprint::describe_blocks(required, failed, origin, &b"lean-derived".map(u16::from)) {
+        return None;
+    }
+    let mut message: Vec<u16> = "theorem-class Describe ".encode_utf16().collect();
+    message.extend_from_slice(node);
+    message.extend(" is projectable and its formula must be Lean-derived".encode_utf16());
+    Some(message)
+}
+
 type Emit = extern "C" fn(*const u16, i32) -> i32;
 
 /// # Safety
@@ -137,18 +152,9 @@ unsafe extern "C" fn trureturing_describe_latex_v1(
         match (fields.as_slice(), emit) {
             ([path], None) => Ok(i32::from(matches!(entry(path), Some(Entry::Source(_))))),
             ([node, origin], Some(emit)) if matches!(required | failed, 0 | 1) => {
-                if !blueprint::describe_blocks(
-                    required == 1,
-                    failed == 1,
-                    origin,
-                    &b"lean-derived".map(u16::from),
-                ) {
+                let Some(message) = describe(node, origin, required == 1, failed == 1) else {
                     return Ok(0);
-                }
-                let mut message: Vec<u16> = "theorem-class Describe ".encode_utf16().collect();
-                message.extend_from_slice(node);
-                message
-                    .extend(" is projectable and its formula must be Lean-derived".encode_utf16());
+                };
                 let len = i32::try_from(message.len()).map_err(|_| ())?;
                 if emit(message.as_ptr(), len) != 0 {
                     return Err(());

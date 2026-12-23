@@ -5,6 +5,7 @@ use std::{mem, ptr, slice};
 pub(crate) mod anchor_references;
 pub(crate) mod blueprint_stems;
 mod constructor_budget;
+pub(crate) use constructor_budget::scoped as scoped_constructor_budget;
 mod domains;
 pub(crate) use domains::scoped as scoped_domains;
 mod frozen;

@@ -70,7 +70,7 @@ fn current_capacity_reads_registration_before_buckets_and_leaves_block_implicit(
         "Blueprint/D5/F.md",
         Some(b"# test"),
     );
-    let unread = scope.current_rules(managed, || Ok(|_| Ok(vec![])));
+    let unread = scope.current_rules(managed, Some(&[]), no_scribe_source);
     assert_eq!(unread.exit, 2);
     assert_eq!(
         unread.stderr,
@@ -79,12 +79,7 @@ fn current_capacity_reads_registration_before_buckets_and_leaves_block_implicit(
     for i in 0..193 {
         put(&mut scope.inputs.current, &format!("D/{i}"), Some(b""));
     }
-    let out = scope.current_rules(managed, || {
-        Ok(|id| {
-            assert!(!matches!(id, 3 | 25));
-            Ok(vec![])
-        })
-    });
+    let out = scope.current_rules(managed, Some(&[]), no_scribe_source);
     assert_eq!(out.exit, 1);
     let v: serde_json::Value = serde_json::from_slice(&out.stdout).unwrap();
     let rows: Vec<_> = v["diagnostics"]

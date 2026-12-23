@@ -3,7 +3,12 @@ use crate::policy::constructor_budget::{sources, violations};
 type Scan = extern "C" fn(i32, *mut i32, i32) -> i32;
 type Emit = extern "C" fn(i32, *const u16, i32) -> i32;
 
-fn evaluate(paths: &[&[u16]], kinds: &[&[u16]], scan: Scan, emit: Emit) -> Result<i32, ()> {
+fn evaluate(
+    paths: &[&[u16]],
+    kinds: &[&[u16]],
+    mut scan: impl FnMut(i32, &mut [i32]) -> Result<bool, ()>,
+    mut emit: impl FnMut(i32, Vec<u16>) -> Result<(), ()>,
+) -> Result<i32, ()> {
     // Select the entire snapshot before asking for the first file. This
     // rule has neither a changed-path filter nor an ordinal path sort.
     let selected = sources(
@@ -13,13 +18,10 @@ fn evaluate(paths: &[&[u16]], kinds: &[&[u16]], scan: Scan, emit: Emit) -> Resul
         &b".scribe.cs".map(u16::from),
     );
     let mut findings = 0i32;
-    let width = i32::try_from(kinds.len()).map_err(|_| ())?;
     for index in selected {
         let mut counts = vec![0i32; kinds.len()];
-        match scan(index, counts.as_mut_ptr(), width) {
-            0 => continue,
-            1 => {}
-            _ => return Err(()),
+        if !scan(index, &mut counts)? {
+            continue;
         }
         for (kind, count) in violations(&counts) {
             let mut message: Vec<u16> = "legacy Scribe constructor ".encode_utf16().collect();
@@ -28,13 +30,63 @@ fn evaluate(paths: &[&[u16]], kinds: &[&[u16]], scan: Scan, emit: Emit) -> Resul
             message.extend(
                 "the Scribe migration retired it; use the report-derived interface".encode_utf16(),
             );
-            let len = i32::try_from(message.len()).map_err(|_| ())?;
-            if emit(index, message.as_ptr(), len) != 0 {
-                return Err(());
-            }
+            emit(index, message)?;
             findings = findings.checked_add(1).ok_or(())?;
         }
     }
+    Ok(findings)
+}
+
+// Enum.GetValues<ScribeLegacyConstructor>() in numeric order.
+const KINDS: [&str; 8] = [
+    "DescribeTheorem",
+    "DescribeDefinition",
+    "DescribeProposition",
+    "DescribeLemma",
+    "LeanTheorem",
+    "LeanDeclarationRefCreate",
+    "Header",
+    "UnassessedProvenance",
+];
+
+pub(crate) fn scoped<'a>(
+    names: impl Iterator<Item = &'a String>,
+    mut scan: impl FnMut(&str) -> Result<Option<[i32; 8]>, String>,
+) -> Result<Vec<crate::source_entry::scoped::Finding>, String> {
+    use crate::source_entry::scoped::Finding;
+    const INVALID: &str = "invalid native constructor budget result";
+    let names: Vec<_> = names.collect();
+    if names.len() > i32::MAX as usize - KINDS.len() {
+        return Err(INVALID.into());
+    }
+    let paths: Vec<Vec<_>> = names
+        .iter()
+        .map(|name| name.encode_utf16().collect())
+        .collect();
+    let views: Vec<_> = paths.iter().map(Vec::as_slice).collect();
+    let kinds = KINDS.map(|name| name.encode_utf16().collect::<Vec<_>>());
+    let mut findings = Vec::new();
+    let mut failure = None;
+    let result = evaluate(
+        &views,
+        &kinds.each_ref().map(Vec::as_slice),
+        |index, counts| {
+            let Some(row) = scan(names[index as usize]).map_err(|e| failure = Some(e))? else {
+                return Ok(false);
+            };
+            counts.copy_from_slice(&row);
+            Ok(true)
+        },
+        |index, message| {
+            findings.push(Finding {
+                path: Some(paths[index as usize].clone()),
+                message: Some(message),
+                effect: None,
+            });
+            Ok(())
+        },
+    );
+    result.map_err(|()| failure.unwrap_or_else(|| INVALID.to_owned()))?;
     Ok(findings)
 }
 
@@ -58,7 +110,24 @@ unsafe extern "C" fn trureturing_constructor_budget_v1(
         // SAFETY: all table entries are pinned until this frame returns.
         let data = unsafe { super::paths(names, lengths, total) }?;
         let (paths, kinds) = data.split_at(files as usize);
-        evaluate(paths, kinds, scan.ok_or(())?, emit.ok_or(())?)
+        let scan = scan.ok_or(())?;
+        let emit = emit.ok_or(())?;
+        let width = i32::try_from(kinds.len()).map_err(|_| ())?;
+        evaluate(
+            paths,
+            kinds,
+            |index, counts| match scan(index, counts.as_mut_ptr(), width) {
+                0 => Ok(false),
+                1 => Ok(true),
+                _ => Err(()),
+            },
+            |index, message| {
+                let len = i32::try_from(message.len()).map_err(|_| ())?;
+                (emit(index, message.as_ptr(), len) == 0)
+                    .then_some(())
+                    .ok_or(())
+            },
+        )
     })
     .ok()
     .and_then(Result::ok)
