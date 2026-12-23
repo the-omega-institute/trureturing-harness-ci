@@ -35,10 +35,8 @@ impl Fault {
     fn evidence(reason: &str) -> Self {
         Self::Observe(format!("DTR-Evidence: {reason}"))
     }
-    fn material(reason: String) -> Self {
-        // IOException is observed. InvalidDataException (missing, corrupt or
-        // mismatched material) is not caught by the original Assess filter.
-        if reason == "Unable to read beyond the end of the stream." {
+    fn material((kind, reason): (crate::policy::lean_report::MaterialFault, String)) -> Self {
+        if template_binding::observe_material(kind) {
             Self::Observe(reason)
         } else {
             Self::Escape(reason)

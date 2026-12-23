@@ -1,6 +1,7 @@
 //! StatementMaterialArchive.Load and ZipArchiveEntry.Open. The central
 //! directory and each local stream refer to the same open file.
 use super::super::super::capture::{SharedFile, file_exists};
+use super::{MaterialFault, ReadError};
 use crate::{
     policy::{lean_closure, lean_report},
     source_entry::changed,
@@ -248,14 +249,14 @@ impl Archive {
     }
 
     pub(super) fn reader(&mut self, name: &str) -> Result<Box<dyn Read + '_>, String> {
-        self.open_reader(name, None)
+        self.open_reader(name, None).map_err(|e| e.1)
     }
 
     pub(super) fn open_reader(
         &mut self,
         name: &str,
         demand: Option<usize>,
-    ) -> Result<Box<dyn Read + '_>, String> {
+    ) -> Result<Box<dyn Read + '_>, ReadError> {
         let entry = self.entries.get(name).ok_or_else(|| {
             format!(
                 "Lean statement material is missing for {}.",
@@ -280,7 +281,10 @@ impl Archive {
             return Err(SPLIT.into());
         }
         if entry.offset > i64::MAX as u64 {
-            return Err(format!("Invalid argument : '{}'", self.path.display()));
+            return Err(ReadError(
+                MaterialFault::InvalidOffset,
+                format!("Invalid argument : '{}'", self.path.display()),
+            ));
         }
         let file = self.file.file();
         let header = at::<30>(file, entry.offset).map_err(|_| LOCAL)?;
@@ -323,6 +327,19 @@ struct Material<'a> {
     entry: &'a Entry,
 }
 
+// Only a count rejected by SubReadStream models an argument exception.
+// Never infer it from an unrelated file or decoder error with the same text.
+#[derive(Debug)]
+pub(super) struct InvalidCount(&'static str);
+
+impl std::fmt::Display for InvalidCount {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.write_str(self.0)
+    }
+}
+
+impl std::error::Error for InvalidCount {}
+
 impl Read for Material<'_> {
     fn read(&mut self, buf: &mut [u8]) -> io::Result<usize> {
         if self.remaining == 0 || buf.is_empty() {
@@ -356,7 +373,10 @@ impl Read for Material<'_> {
                     "Offset and length were out of bounds for the array or count is greater than the number of elements from index to the end of the source collection. (Parameter 'count')"
                 }
             };
-            return Err(io::Error::new(io::ErrorKind::InvalidData, message));
+            return Err(io::Error::new(
+                io::ErrorKind::InvalidData,
+                InvalidCount(message),
+            ));
         }
         let n = match self.stream.read(&mut buf[..limit]) {
             Ok(0) => return Err(io::Error::new(io::ErrorKind::UnexpectedEof, SHORT)),

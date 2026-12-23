@@ -445,6 +445,16 @@ fn records(mut input: impl BufRead, tree: bool) -> Result<Vec<Row>> {
     }
     Ok(rows)
 }
+
+// Index-only clients must not enumerate the working tree.
+pub(super) fn tracked_entries(root: &Path, scope: &[String]) -> Result<Vec<Row>> {
+    let mut args = vec!["ls-files", "--stage", "-z"];
+    args.extend(scope.iter().map(String::as_str));
+    run(root, &args, &[], |r| records(r, false))
+        .map_err(|e| e.detail)?
+        .success("git ls-files --stage failed")
+}
+
 pub(super) fn index(root: &Path, paths: Option<Vec<String>>) -> Result<(Vec<Row>, Vec<String>)> {
     let scopes = match paths {
         None => vec![vec![]],
@@ -455,11 +465,7 @@ pub(super) fn index(root: &Path, paths: Option<Vec<String>>) -> Result<(Vec<Row>
     let mut tracked = Vec::<Row>::new();
     let mut previous = std::collections::HashMap::<String, usize>::new();
     for scope in &scopes {
-        let mut args = vec!["ls-files", "--stage", "-z"];
-        args.extend(scope.iter().map(String::as_str));
-        let rows = run(root, &args, &[], |r| records(r, false))
-            .map_err(|e| e.detail)?
-            .success("git ls-files --stage failed")?;
+        let rows = tracked_entries(root, scope)?;
         if scopes.len() == 1 {
             tracked = rows;
             break;

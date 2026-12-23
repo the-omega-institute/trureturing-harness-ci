@@ -31,13 +31,20 @@ jobs:
         with:
           repository: ${{ steps.managed.outputs.repository }}
           ref: ${{ steps.managed.outputs.source }}
+          path: pinned-scribe-source
+          persist-credentials: false
+      - name: Check out the independent legacy test suites
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+        with:
+          repository: the-omega-institute/trureturing-tools
+          ref: c15570bb25055b39908fc87bf66f17e019a7fb7b
           path: pinned-tools-source
           persist-credentials: false
       - uses: actions/setup-dotnet@26b0ec14cb23fa6904739307f278c14f94c95bf1
         env:
           DOTNET_INSTALL_DIR: ${{ runner.temp }}/admission-dotnet
         with:
-          global-json-file: pinned-tools-source/global.json
+          global-json-file: pinned-scribe-source/global.json
       - name: Build the registered command
         working-directory: ci-detect
         env:
@@ -47,15 +54,15 @@ jobs:
           cargo test --locked --lib --bin trureturing-admission --bin admission-materials
           cargo build --locked --release --bin trureturing-admission --bin admission-materials
           cargo rustc --locked --release --lib --crate-type cdylib
-      - name: Publish the managed rules and renderer dependencies
-        working-directory: pinned-tools-source
+      - name: Publish the pinned Scribe application
+        working-directory: pinned-scribe-source
         env:
           PROJECT: ${{ steps.managed.outputs.project }}
           REVISION: ${{ steps.managed.outputs.source }}
         run: |
           test "$(git rev-parse HEAD)" = "$REVISION"
           dotnet publish "$PROJECT" -c Release --self-contained false -p:UseAppHost=false \
-            -p:RestoreLockedMode=true "-p:PathMap=$PWD=/trureturing-tools" --output "$RUNNER_TEMP/admission-managed"
+            -p:RestoreLockedMode=true "-p:PathMap=$PWD=/trureturing-harness-scribe" --output "$RUNNER_TEMP/admission-managed"
       - name: Install the SDK host locator and its notices
         env:
           RUNTIME: ${{ matrix.runtime }}
@@ -180,6 +187,12 @@ jobs:
             --pattern "$asset" --dir "$RUNNER_TEMP/admission-input"
           "$RUNNER_TEMP/admission-target/release/admission-materials" "$PLATFORM" \
             "$RUNNER_TEMP/admission-input/$asset" "$RUNNER_TEMP/admission-sources"
+          # admission-materials verifies the platform digest before extraction.
+          mkdir "$RUNNER_TEMP/reference"
+          tar -xzf "$RUNNER_TEMP/admission-input/$asset" -C "$RUNNER_TEMP/reference"
+          diff -r "$RUNNER_TEMP/admission-sources/CheckMaterials" "$RUNNER_TEMP/reference/managed/CheckMaterials"
+          test ! -e "$RUNNER_TEMP/admission-managed/CheckMaterials"
+          cp -R "$RUNNER_TEMP/admission-sources/CheckMaterials" "$RUNNER_TEMP/admission-managed/"
       - name: Exercise the installed platform archive
         env:
           PLATFORM: ${{ matrix.platform }}
@@ -187,13 +200,14 @@ jobs:
         run: |
           driver="$RUNNER_TEMP/admission-target/release/trureturing-admission"
           archive="$RUNNER_TEMP/trureturing-admission-$PLATFORM.tar.gz"
-          python3 -I -B ci-detect/package_admission.py "$driver" "$RUNNER_TEMP/admission-managed" "$RUNNER_TEMP/admission-sources" "$RUNTIME" "$archive"
-          python3 -I -B ci-detect/package_admission.py "$driver" "$RUNNER_TEMP/admission-managed" "$RUNNER_TEMP/admission-sources" "$RUNTIME" "$RUNNER_TEMP/repeat.tar.gz"
+          python3 -I -B ci-detect/package_admission.py "$driver" "$RUNNER_TEMP/admission-managed" "$RUNNER_TEMP/admission-sources" pinned-scribe-source "$RUNTIME" "$archive"
+          python3 -I -B ci-detect/package_admission.py "$driver" "$RUNNER_TEMP/admission-managed" "$RUNNER_TEMP/admission-sources" pinned-scribe-source "$RUNTIME" "$RUNNER_TEMP/repeat.tar.gz"
           cmp "$archive" "$RUNNER_TEMP/repeat.tar.gz"
           mkdir "$RUNNER_TEMP/installed" "$RUNNER_TEMP/consumer"
           tar -xzf "$archive" -C "$RUNNER_TEMP/installed"
           cmp "$RUNNER_TEMP/admission-managed"/libnethost.* "$RUNNER_TEMP/installed/managed"/libnethost.*
           diff -r "$RUNNER_TEMP/admission-managed/nethost-notices" "$RUNNER_TEMP/installed/managed/nethost-notices"
+          diff -r "$RUNNER_TEMP/admission-sources/CheckMaterials" "$RUNNER_TEMP/installed/managed/CheckMaterials"
           (
             cd pinned-tools-source
             project=tools/tests/StrataLint.Tests/StrataLint.Tests.csproj
@@ -260,9 +274,9 @@ jobs:
             TRURETURING_NATIVE_GIT_RELEASE=1 TRURETURING_NATIVE_GIT_PROJECTION=1 TRURETURING_NATIVE_GIT_BATCH=1 TRURETURING_NATIVE_GIT_INVENTORY=1 TRURETURING_NATIVE_GIT_RECORDS=1 TRURETURING_ISSUED_SNAPSHOT_LINKS=1 dotnet test "$project" -c Release --no-build --filter "$tests|FullyQualifiedName~GitRepositoryTreeStreamTests|FullyQualifiedName~RepositorySymlinkTests"
           )
           for reader in tools/StrataLint.Engine/RepositoryIo/RegisteredCheckMaterials.cs tools/Trureturing.Truth/YamlSubsetParser.cs; do
-            test "$(git -C pinned-tools-source ls-tree HEAD -- "$reader" | cut -d ' ' -f1)" = 100644
+            test "$(git -C pinned-scribe-source ls-tree HEAD -- "$reader" | cut -d ' ' -f1)" = 100644
             test -f "$RUNNER_TEMP/installed/sources/$reader" && test ! -x "$RUNNER_TEMP/installed/sources/$reader"
-            cmp "pinned-tools-source/$reader" "$RUNNER_TEMP/installed/sources/$reader"
+            cmp "pinned-scribe-source/$reader" "$RUNNER_TEMP/installed/sources/$reader"
           done
           "$RUNNER_TEMP/installed/managed/tools-release-members" 709acceae9da6094ba5b879b6d798a0df019de2552404c8f42ec778d6ceb6c12 empty > "$RUNNER_TEMP/historical-paths"
           python3 -I -B - "$RUNNER_TEMP/historical-paths" <<'PYTHON'
@@ -275,7 +289,7 @@ jobs:
           git init -q
           touch changed
           for stage in original installed; do
-            if test "$stage" = original; then cmd=(dotnet "$RUNNER_TEMP/admission-managed/StrataLint.dll"); else cmd=("$RUNNER_TEMP/installed/trureturing-admission"); fi
+            if test "$stage" = original; then cmd=(dotnet "$RUNNER_TEMP/reference/managed/StrataLint.dll"); else cmd=("$RUNNER_TEMP/installed/trureturing-admission"); fi
             for case in invalid empty source protected source-order delta delta-missing-base; do
               case "$case" in
                 invalid) args=(check-current --protected-base HEAD --changed-paths-from changed) ;;
@@ -296,6 +310,51 @@ jobs:
             cmp "$RUNNER_TEMP/original-$case.failure" "$RUNNER_TEMP/installed-$case.failure"
             cmp "$RUNNER_TEMP/original-$case.out" "$RUNNER_TEMP/installed-$case.out"
           done
+          # A valid empty manifest reaches Scribe. An option error must still
+          # win before the first CLR request, even with a missing assembly.
+          cli="$RUNNER_TEMP/installed/trureturing-admission"
+          managed="$RUNNER_TEMP/installed/managed"
+          for file in StrataLint.dll StrataLint.deps.json StrataLint.runtimeconfig.json StrataLint.Scribe.Tests.dll; do
+            test ! -e "$managed/$file"
+          done
+          grep -Fx 'INFRASTRUCTURE_FAILURE missing producer registration: Meta/ReportProducers/scribe-content.json' "$RUNNER_TEMP/installed-empty.failure"
+          mv "$managed/StrataLint.Scribe.dll" "$RUNNER_TEMP/saved.dll"
+          rc=0
+          "$cli" check-current --protected-base HEAD --changed-paths-from changed > invalid.out 2> invalid.err || rc=$?
+          test "$rc" -eq 2
+          cmp invalid.out "$RUNNER_TEMP/installed-invalid.out"
+          cmp invalid.err "$RUNNER_TEMP/installed-invalid.err"
+          rc=0
+          "$cli" check-current --changed-paths-from changed > missing.out 2> missing.err || rc=$?
+          test "$rc" -eq 2
+          test ! -s missing.out
+          grep -E '^INFRASTRUCTURE_FAILURE Missing Scribe installation file .*/managed/StrataLint[.]Scribe[.]dll$' missing.err
+          # The audit must use the index even without the Scribe application.
+          for state in empty blocked recovered; do
+            case "$state" in
+              empty) expected=0 ;;
+              blocked)
+                awk 'BEGIN {for(i=0;i<1001;i++) print "x"}' > audited.md
+                git add audited.md
+                : > audited.md
+                expected=1 ;;
+              recovered) git add audited.md; expected=0 ;;
+            esac
+            for stage in reference installed; do
+              rc=0
+              "$RUNNER_TEMP/$stage/trureturing-admission" capacity-audit > "$stage.out" 2> "$stage.err" || rc=$?
+              test "$rc" -eq "$expected"
+            done
+            cmp reference.out installed.out
+            cmp reference.err installed.err
+          done
+          mv "$RUNNER_TEMP/saved.dll" "$managed/StrataLint.Scribe.dll"
+          rc=0
+          "$cli" check-current --changed-paths-from changed > restored.out 2> restored.err || rc=$?
+          test "$rc" -eq 2
+          cmp restored.out "$RUNNER_TEMP/installed-empty.out"
+          grep '^INFRASTRUCTURE_FAILURE ' restored.err > restored.failure
+          cmp restored.failure "$RUNNER_TEMP/installed-empty.failure"
           mkdir Golden
           cat > Golden/gate-authority-roots.toml <<'TOML'
           schema = "gate-authority-roots-v1"
@@ -313,7 +372,7 @@ jobs:
             esac
             for implementation in original installed; do
               if test "$implementation" = original; then
-                command=(dotnet "$RUNNER_TEMP/admission-managed/StrataLint.dll")
+                command=(dotnet "$RUNNER_TEMP/reference/managed/StrataLint.dll")
               else
                 command=(env PATH="$RUNNER_TEMP/no-runtime" "$RUNNER_TEMP/installed/trureturing-admission")
               fi

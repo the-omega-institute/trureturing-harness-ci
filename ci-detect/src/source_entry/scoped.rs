@@ -1,5 +1,4 @@
-//! Native current/delta input stage. The installed commands still run
-//! the complete managed admission pipeline after validating their arguments.
+//! Native current and protected delta admission with in-process Scribe facts.
 mod bootstrap;
 pub use bootstrap::Delta;
 mod closure;
@@ -46,6 +45,7 @@ pub struct Options<'a> {
     manifest: &'a Path,
     pub reports: Option<&'a Path>,
     base: Option<Cow<'a, str>>,
+    installed_handoff: bool,
 }
 
 pub fn parse(arguments: &[OsString]) -> Option<Options<'_>> {
@@ -85,6 +85,7 @@ pub fn parse(arguments: &[OsString]) -> Option<Options<'_>> {
         manifest: manifest?,
         reports,
         base,
+        installed_handoff: false,
     })
 }
 
@@ -275,8 +276,9 @@ impl<F: FnOnce(&str) -> Result<Vec<String>>> Read<'_, F> {
                     projection::binding(self.options.delta, |key| std::env::var_os(key));
                 data.unchanged_inspector = dependencies::installed(&data.current, root, managed)
                     .unchanged(
-                        std::env::var_os("TRURETURING_NATIVE_INSPECTOR_HANDOFF").as_deref()
-                            == Some("1".as_ref()),
+                        self.options.installed_handoff
+                            || std::env::var_os("TRURETURING_NATIVE_INSPECTOR_HANDOFF").as_deref()
+                                == Some("1".as_ref()),
                         data.prepared.as_ref(),
                         &data.paths,
                     )?;
@@ -428,6 +430,7 @@ mod tests {
             base: Some("a".into()),
             manifest: Path::new("unused"),
             reports: None,
+            installed_handoff: false,
         };
         let mut baseline = snapshot::Snapshot::default();
         baseline.files.insert(

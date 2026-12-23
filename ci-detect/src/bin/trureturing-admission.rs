@@ -1,8 +1,8 @@
-use std::{env, ffi::OsString, io, os::unix::process::CommandExt, path::Path, process::Command};
+use std::{env, ffi::OsString, io, path::Path};
 use trureturing_ci_detect::policy::{gate_authority_options_complete, source_options_complete};
 use trureturing_ci_detect::rule_build_inputs::RuleBuildInputs;
-use trureturing_ci_detect::source_entry::check_source;
-use trureturing_ci_detect::source_entry::scoped::{self, USAGE, installed_report_workspace};
+use trureturing_ci_detect::source_entry::scoped::{self, USAGE};
+use trureturing_ci_detect::source_entry::{capacity_audit, check_source};
 
 const SOURCE_USAGE: &str =
     "INFRASTRUCTURE_FAILURE USAGE: StrataLint check-source --current [--protected-base SHA]";
@@ -176,46 +176,30 @@ fn main() {
         eprintln!("INFRASTRUCTURE_FAILURE cannot locate current admission: {error}");
         std::process::exit(2);
     });
+    let root = env::current_dir().unwrap_or_else(|error| {
+        use io::Write;
+        let stage = if arguments[0] == "capacity-audit" {
+            "capacity-audit: stage=index-enumeration "
+        } else {
+            ""
+        };
+        let _ = writeln!(io::stderr().lock(), "INFRASTRUCTURE_FAILURE {stage}{error}");
+        std::process::exit(2);
+    });
     let managed = executable.with_file_name("managed");
-    if arguments[0] == "check-source" {
-        let root = env::current_dir().unwrap_or_else(|error| {
-            use std::io::Write;
-            let _ = writeln!(io::stderr().lock(), "INFRASTRUCTURE_FAILURE {error}");
-            std::process::exit(2);
-        });
-        std::process::exit(check_source(&root, &managed, &arguments[1..]).write_console());
-    }
-    // The decoded manifest determines whether this check consumes a report.
-    let mut command = Command::new("dotnet");
-    if !env::var_os(REPORT_WORKSPACE)
-        .is_some_and(|path| installed_report_workspace(Path::new(&path)))
-    {
-        command.env_remove(REPORT_WORKSPACE);
-    }
-    let error = command
-        .env("TRURETURING_INSPECTOR_AGREEMENT", &executable)
-        .env("TRURETURING_CURRENT_CAPACITY", &executable)
-        .env("TRURETURING_NATIVE_FIRST_FREEZE", "1")
-        .env("TRURETURING_NATIVE_ENGINEERING", "1")
-        .env("TRURETURING_NATIVE_COORDINATES", "1")
-        .env("TRURETURING_NATIVE_ADMISSION_PLANE", "1")
-        .env("TRURETURING_NATIVE_FILEMAP_INDEX", "1")
-        .env("TRURETURING_ISSUED_SNAPSHOT_LINKS", "1")
-        .env("TRURETURING_NATIVE_GIT_RECORDS", "1")
-        .env("TRURETURING_NATIVE_GIT_INVENTORY", "1")
-        .env("TRURETURING_NATIVE_GIT_BATCH", "1")
-        .env("TRURETURING_NATIVE_GIT_PROJECTION", "1")
-        .env("TRURETURING_NATIVE_GIT_RELEASE", "1")
-        .env("TRURETURING_NATIVE_REPORT_AGREEMENT", "1")
-        .env("TRURETURING_NATIVE_INSPECTOR_HANDOFF", "1")
-        .env("TRURETURING_NATIVE_TOWER", "1")
-        .env("TRURETURING_TOWER_SCHEMA", &executable)
-        .env("TRURETURING_MATERIAL_SOURCES", &executable)
-        .arg(managed.join("StrataLint.dll"))
-        .args(arguments)
-        .exec();
-    eprintln!("INFRASTRUCTURE_FAILURE cannot start current admission: {error}");
-    std::process::exit(2);
+    let result = if arguments[0] == "capacity-audit" {
+        capacity_audit(&root, &executable)
+    } else if arguments[0] == "check-source" {
+        check_source(&root, &managed, &arguments[1..])
+    } else {
+        let options = scoped::parse(&arguments).expect("validated scoped arguments");
+        let workspace = env::var_os(REPORT_WORKSPACE);
+        // SAFETY: the release binds this executable to its adjacent Scribe
+        // application and nethost. The command owns the CLR and uses the
+        // caller's trusted dotnet installation outside the checked tree.
+        unsafe { options.check_installed(&root, &managed, workspace.as_deref().map(Path::new)) }
+    };
+    std::process::exit(result.write_console());
 }
 
 fn material_sources(
@@ -356,6 +340,7 @@ mod tests {
     use super::*;
     use std::os::unix::fs::PermissionsExt;
     use trureturing_ci_detect::policy::report_workspace_allowed;
+    use trureturing_ci_detect::source_entry::scoped::installed_report_workspace;
 
     #[test]
     fn report_workspace_requires_an_absolute_executable_file() {
@@ -381,6 +366,21 @@ mod tests {
 
     fn check(args: &[&str]) -> bool {
         accepts(&args.iter().map(OsString::from).collect::<Vec<_>>())
+    }
+
+    #[test]
+    fn capacity_audit_only_accepts_the_implicit_index() {
+        assert!(check(&["capacity-audit"]));
+        for extra in [
+            "",
+            "--current",
+            "--base=HEAD",
+            "--branch=dev",
+            "--event=push",
+            "--tier=repository",
+        ] {
+            assert!(!check(&["capacity-audit", extra]));
+        }
     }
 
     #[test]

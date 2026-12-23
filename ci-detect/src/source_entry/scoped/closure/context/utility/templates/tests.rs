@@ -118,3 +118,21 @@ fn independent_failures_are_observed_each_time() {
     assert_eq!(out.findings.len(), 2);
     assert!(out.findings.iter().all(|f| f.effect == Some(0)));
 }
+#[test]
+fn material_filter_uses_the_failure_class_even_when_messages_match() {
+    use crate::policy::lean_report::MaterialFault::*;
+    let message = "Unable to read beyond the end of the stream.";
+    for kind in [ShortRead, InvalidCount, InvalidOffset, Other] {
+        let fault = super::Fault::material((kind, message.into()));
+        match fault {
+            super::Fault::Observe(text) => {
+                assert_ne!(kind, Other);
+                assert_eq!(text, message);
+            }
+            super::Fault::Escape(text) => {
+                assert_eq!(kind, Other);
+                assert_eq!(text, message);
+            }
+        }
+    }
+}
