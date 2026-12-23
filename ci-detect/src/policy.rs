@@ -476,6 +476,13 @@ pub fn retired_inspector(registered: bool, complete: bool, no_overlay: bool, mat
     registered && complete && no_overlay && matched
 }
 
+// A snapshot exposing the physical release pin uses the project registry.
+pub fn use_rule_binding(pin: bool, binding_listed: bool) -> (bound: bool)
+    ensures bound == (!pin && binding_listed),
+{
+    !pin && binding_listed
+}
+
 // The binding is parsed only after the legacy pin has disappeared from both views.
 pub fn rule_retirement_binding(pin_read: bool, pin_listed: bool, binding_read: bool)
     -> (allowed: bool)
@@ -1040,6 +1047,21 @@ pub fn manifest_change(kind: u8) -> (included: bool)
         kind <= 3 ==> (included == (kind == 0 || kind == 1 || kind == 2)),
 {
     kind != 3
+}
+
+// Both the owner and the changed file must still exist. A copy source
+// can affect rule implementation without requiring new Lean evidence.
+pub fn delta_evidence(kind: u8, member: bool, owner: bool, input: bool, reported: bool)
+    -> (valid: bool)
+    ensures !valid == (kind != 3 && member && owner && input && !reported),
+{
+    !manifest_change(kind) || !member || !owner || !input || reported
+}
+
+pub fn base_fact_affected(implementation: bool, raw: bool) -> (affected: bool)
+    ensures affected == (implementation || raw),
+{
+    implementation || raw
 }
 
 pub fn git_preferred_change(first: u8, second: u8) -> (kind: u8)

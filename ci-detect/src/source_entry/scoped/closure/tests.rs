@@ -263,6 +263,7 @@ fn only_delta_checks_project_registration_after_a_successful_closure() {
     };
     let check = |delta| run(delta).unwrap_or_else(|o| panic!("{}", o.stderr));
     assert!(check(false).delta().is_none());
+    assert!(check(false).delta_context(root).ok().unwrap().is_none());
     let o = run(true).err().unwrap();
     assert_eq!(o.exit, 2);
     assert_eq!(
@@ -286,7 +287,14 @@ fn only_delta_checks_project_registration_after_a_successful_closure() {
     git(&["add", "--", "Notes.txt"]);
     fs::write(&changes, b"Notes.txt\0Meta/engineering-projects.json\0").unwrap();
     let scope = check(true);
-    let delta = scope.delta().unwrap();
+    let context = scope
+        .delta_context(root)
+        .unwrap_or_else(|o| panic!("{}", o.stderr))
+        .unwrap();
+    assert!(context.implementation_changed());
+    assert!(context.base_fact_affected("unrelated"));
+    assert!(!context.module_state_affected());
+    let delta = context.changes();
     assert_eq!(
         scope.inputs().paths,
         ["Notes.txt", "Meta/engineering-projects.json"]
@@ -312,4 +320,218 @@ fn only_delta_checks_project_registration_after_a_successful_closure() {
     fs::write(root.join("Notes.txt"), b"no longer a copy").unwrap();
     git(&["add", "--", "Notes.txt"]);
     assert!(check(true).delta().unwrap().protected().is_none());
+
+    // A pure copy from a registered file triggers the implementation
+    // recheck even though the caller supplies only the destination.
+    git(&[
+        "-c",
+        "user.name=Fixture",
+        "-c",
+        "user.email=test@example.invalid",
+        "-c",
+        "commit.gpgSign=false",
+        "commit",
+        "-qm",
+        "registered",
+    ]);
+    let base = git(&["rev-parse", "HEAD"]);
+    let options = Options {
+        delta: true,
+        manifest: &changes,
+        reports: None,
+        base: Some(base.as_str().into()),
+    };
+    fs::write(&changes, b"New.txt\0").unwrap();
+    for copy in [false, true, false] {
+        if copy {
+            fs::copy(
+                root.join("Meta/engineering-projects.json"),
+                root.join("New.txt"),
+            )
+            .unwrap();
+        } else {
+            fs::write(root.join("New.txt"), b"new text").unwrap();
+        }
+        git(&["add", "--", "New.txt"]);
+        let scope = options
+            .check_scope(
+                root,
+                root,
+                None,
+                |_, _| Ok(IndexMap::new()),
+                |_| Ok(false),
+                |_| Ok(vec![]),
+            )
+            .unwrap_or_else(|o| panic!("{}", o.stderr));
+        let context = scope
+            .delta_context(root)
+            .unwrap_or_else(|o| panic!("{}", o.stderr))
+            .unwrap();
+        assert_eq!(context.implementation_changed(), copy);
+        assert!(context.base_fact_affected("New.txt"));
+        assert_eq!(context.base_fact_affected("unrelated"), copy);
+    }
+}
+
+#[test]
+fn changed_input_order_uses_current_presence_before_registration() {
+    let owner = "D5/Module_A.lean";
+    let frozen = "Golden/Frozen/state/D5/Module_A.lean.json";
+    let changes = [
+        ("D5/Copied.lean".to_owned(), 3),
+        ("Golden/Frozen/state/D5/bad.lean.json".into(), 0),
+        (frozen.into(), 1),
+        ("Reg/A.lean".into(), 0),
+    ]
+    .into();
+    let profile = Profile::evaluate(&changes).unwrap();
+    let baseline = Snapshot::default();
+    let mut current = Snapshot::default();
+    for path in changes
+        .keys()
+        .map(String::as_str)
+        .chain([owner, "D5/bad.lean"])
+    {
+        put(&mut current, path, None);
+    }
+    let failure = |current: &Snapshot, keys: &[&str]| {
+        DeltaRuleContext::create(
+            profile.view(&changes),
+            current,
+            &baseline,
+            |path| keys.contains(&path),
+            Path::new("install/managed"),
+        )
+        .err()
+        .unwrap()
+    };
+    let missing = |path| format!("scoped Lean evidence is missing for changed input {path}");
+    assert_eq!(failure(&current, &[]), missing(frozen));
+    assert_eq!(failure(&current, &[owner]), missing("Reg/A.lean"));
+    current.files.shift_remove(owner);
+    assert_eq!(failure(&current, &[]), missing("Reg/A.lean"));
+    put(&mut current, owner, None);
+    current.files.shift_remove(frozen);
+    assert_eq!(failure(&current, &[]), missing("Reg/A.lean"));
+    assert_eq!(
+        failure(&current, &["Reg/A.lean"]),
+        "missing engineering project registration: Meta/engineering-projects.json"
+    );
+}
+
+#[test]
+fn physical_pin_selects_the_registry_but_is_not_implementation_input() {
+    use crate::source_entry::{git::PIN, materials::ENGINEERING};
+    let binding = "Meta/ReportProducers/source-rule-build-inputs.json";
+    let mut current = Snapshot::default();
+    put(&mut current, ENGINEERING, Some(br#"{"version":1,"projects":[],"historical_projects":[],"rule_build_inputs":["Meta/tools-release.json"]}"#));
+    put(&mut current, PIN, Some(b"pin"));
+    current.inventory.insert(binding.into(), None);
+    let changes = [(PIN.to_owned(), 1)].into();
+    let profile = Profile::evaluate(&changes).unwrap();
+    let baseline = Snapshot::default();
+    let create = || {
+        DeltaRuleContext::create(
+            profile.view(&changes),
+            &current,
+            &baseline,
+            |_| false,
+            Path::new("install/managed"),
+        )
+    };
+    let context = create().unwrap();
+    assert!(context.registered_inputs().contains(PIN));
+    assert!(context.registered_inputs().contains(ENGINEERING));
+    assert!(!context.implementation_changed());
+    assert!(context.base_fact_affected(PIN));
+    assert!(!context.base_fact_affected("meta/tools-release.json"));
+    current.files.shift_remove(PIN);
+    assert_eq!(
+        DeltaRuleContext::create(
+            profile.view(&changes),
+            &current,
+            &baseline,
+            |_| false,
+            Path::new("install/managed")
+        )
+        .err()
+        .unwrap(),
+        format!("invalid protected rule build input binding: {binding}")
+    );
+}
+
+#[test]
+fn protected_registration_never_substitutes_an_unread_file() {
+    use crate::source_entry::materials::{ENGINEERING, build_inputs};
+    let binding = "Meta/ReportProducers/source-rule-build-inputs.json";
+    let profile = "Meta/current-admission/mise.toml";
+    let path = "tools/Architecture/BannedSymbols.txt";
+    let mut current = Snapshot::default();
+    let dir = tempfile::tempdir().unwrap();
+    let read = |snapshot: &Snapshot| build_inputs(snapshot, &dir.path().join("managed"));
+    put(
+        &mut current,
+        binding,
+        Some(br#"{"schema":"source-rule-build-inputs-v1"}"#),
+    );
+    current.inventory.insert(binding.into(), None);
+    put(&mut current, ENGINEERING, None);
+    assert_eq!(
+        read(&current).unwrap_err(),
+        format!("missing engineering project registration: {ENGINEERING}")
+    );
+    put(&mut current, ENGINEERING, Some(br#"{"version":1,"projects":[],"historical_projects":[],"rule_build_inputs":["tools/Architecture/BannedSymbols.txt"]}"#));
+    current
+        .inventory
+        .insert(profile.into(), Some("100644".into()));
+    put(&mut current, profile, Some(b"profile"));
+    current.files[profile].mode = "120000";
+    assert_eq!(
+        read(&current).unwrap_err(),
+        format!("registered admission profile is absent or not a tracked regular file: {profile}")
+    );
+    put(&mut current, profile, Some(b"profile"));
+    put(&mut current, path, None);
+    assert_eq!(
+        read(&current).unwrap_err(),
+        format!("registered rule build input is absent: {path} (registration {ENGINEERING})")
+    );
+    put(&mut current, path, Some(b""));
+    assert!(read(&current).unwrap().contains(path));
+}
+
+#[test]
+fn module_state_requires_a_new_d5_addition_even_when_implementation_changes() {
+    use crate::source_entry::materials::ENGINEERING;
+    let path = "D5/X_Frontier/New.lean";
+    let mut current = Snapshot::default();
+    put(
+        &mut current,
+        ENGINEERING,
+        Some(br#"{"version":1,"projects":[],"historical_projects":[],"rule_build_inputs":[]}"#),
+    );
+    put(&mut current, path, Some(b""));
+    for (kind, existed, hit) in [
+        (0, false, true),
+        (0, true, false),
+        (1, false, false),
+        (3, false, false),
+    ] {
+        let mut base = Snapshot::default();
+        if existed {
+            put(&mut base, path, None);
+        }
+        let changes = [(ENGINEERING.to_owned(), 3), (path.to_owned(), kind)].into();
+        let profile = Profile::evaluate(&changes).unwrap();
+        let context = DeltaRuleContext::create(
+            profile.view(&changes),
+            &current,
+            &base,
+            |key| key == path,
+            Path::new("install/managed"),
+        )
+        .unwrap();
+        assert!(context.implementation_changed());
+        assert_eq!(context.module_state_affected(), hit);
+    }
 }

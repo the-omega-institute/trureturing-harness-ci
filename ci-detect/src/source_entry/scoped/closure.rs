@@ -8,6 +8,9 @@ use crate::policy::lean_closure;
 use indexmap::{IndexMap, IndexSet};
 use std::path::Path;
 
+mod context;
+pub use context::DeltaRuleContext;
+
 /// A successful scope still needs the current or delta rule pass.
 pub struct CheckedScope {
     inputs: Inputs,
