@@ -158,19 +158,11 @@ impl<'de, K: Deserialize<'de>> Deserialize<'de> for Members<'de, K> {
     }
 }
 
-fn hashes(members: Members<'_>, analyzer: bool) -> Result<HashMap<String, String>> {
+fn analyzer_digests(members: Members<'_>) -> Result<HashMap<String, String>> {
     let mut result = HashMap::new();
     for (key, raw) in members.0 {
-        if !analyzer && !PUBLISHED.contains(&key.as_str()) {
-            return Err(format!("unknown published_materials path: {key}"));
-        }
-        let kind = if analyzer {
-            "analyzer"
-        } else {
-            "published_materials"
-        };
-        let invalid = || format!("invalid or duplicate {kind} digest: {key}");
-        if analyzer && !ANALYZERS.contains(&key.as_str()) || result.contains_key(&key) {
+        let invalid = || format!("invalid or duplicate analyzer digest: {key}");
+        if !ANALYZERS.contains(&key.as_str()) || result.contains_key(&key) {
             return Err(invalid());
         }
         let hash = serde_json::from_str::<String>(raw.get())
@@ -179,13 +171,13 @@ fn hashes(members: Members<'_>, analyzer: bool) -> Result<HashMap<String, String
             .ok_or_else(invalid)?;
         result.insert(key, hash);
     }
-    if analyzer && result.len() != ANALYZERS.len() {
+    if result.len() != ANALYZERS.len() {
         return Err("expected all three analyzer digests".into());
     }
     Ok(result)
 }
 
-fn published_hashes(text: &str) -> Result<HashMap<String, String>> {
+fn published_hashes(text: &str) -> std::result::Result<HashMap<String, String>, Failure> {
     let root: Members = serde_json::from_str(text).map_err(|e| e.to_string())?;
     let mut values = root
         .0
@@ -195,11 +187,11 @@ fn published_hashes(text: &str) -> Result<HashMap<String, String>> {
         return Ok(HashMap::new());
     };
     if values.next().is_some() {
-        return Err("duplicate published_materials declaration".into());
+        return Err(Failure::Invalid(
+            "duplicate published_materials declaration".into(),
+        ));
     }
-    let rows =
-        serde_json::from_str(raw.get()).map_err(|_| "published_materials must be an object")?;
-    hashes(rows, false)
+    formula::published_digests(raw.get().as_bytes())
 }
 
 fn analyzer_hashes(text: &str) -> Result<HashMap<String, String>> {
@@ -229,7 +221,7 @@ fn analyzer_hashes(text: &str) -> Result<HashMap<String, String>> {
         return Err(invalid.into());
     }
     let rows = serde_json::from_str(get("files")?).map_err(|_| invalid)?;
-    hashes(rows, true)
+    analyzer_digests(rows)
 }
 
 // Named records have required constructor arguments, including nullable ones.
@@ -1604,20 +1596,25 @@ mod tests {
 
     #[test]
     fn published_members_keep_duplicates_and_the_first_error() {
+        let invalid = |text: &str| match published_hashes(text) {
+            Err(Failure::Invalid(message)) => message,
+            _ => panic!("expected an invalid declaration: {text}"),
+        };
         let first = r#"{"published_materials":{"z":false,"a":false}}"#;
+        assert_eq!(invalid(first), "unknown published_materials path: z");
         assert_eq!(
-            published_hashes(first).unwrap_err(),
-            "unknown published_materials path: z"
+            invalid(r#"{"published_materials":[]}"#),
+            "published_materials must be an object"
         );
         let repeated = r#"{"published_materials":null,"published_materials":{}}"#;
         assert_eq!(
-            published_hashes(repeated).unwrap_err(),
+            invalid(repeated),
             "duplicate published_materials declaration"
         );
         let entry = format!(r#""{}":"{}""#, PUBLISHED[0], "0".repeat(64));
         let text = format!(r#"{{"published_materials":{{{entry},{entry}}}}}"#);
         assert_eq!(
-            published_hashes(&text).unwrap_err(),
+            invalid(&text),
             format!(
                 "invalid or duplicate published_materials digest: {}",
                 PUBLISHED[0]

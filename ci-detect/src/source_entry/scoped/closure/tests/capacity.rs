@@ -101,6 +101,52 @@ fn current_capacity_reads_registration_before_buckets_and_leaves_block_implicit(
 }
 
 #[test]
+fn current_capacity_reports_published_material_errors_in_order_and_recovers() {
+    use crate::source_entry::rules;
+    const REGISTRY: &str = "Meta/ci-checks.json";
+    const LOCK: &str = "tools/StrataLint.Cli/packages.lock.json";
+    let read = |now: &mut Snapshot, bindings: &str| {
+        let registration = r#"{"schema":"ci-check-input-registration-v2","checks":[
+            {"id":"SL-003","materials":["CLI"],"material_excludes":[]},
+            {"id":"SL-004","materials":["CLI"],"material_excludes":[]},
+            {"id":"SL-015","materials":[],"material_excludes":[]}
+        ],"published_materials":BINDINGS}"#
+            .replace("BINDINGS", bindings)
+            .replace("CLI", LOCK)
+            .replace("HASH", &"a".repeat(64));
+        put(now, REGISTRY, Some(registration.as_bytes()));
+        rows(&rules::current_capacity(now, Path::new("install/managed")).unwrap())
+    };
+    let mut now = Snapshot::default();
+    let high = "invalid published_materials string: Cannot read incomplete UTF-16 JSON text as string with missing low surrogate.";
+    let low = "invalid published_materials string: Cannot read invalid UTF-16 JSON text as string. Invalid surrogate value: '0xDFFF'.";
+    let unknown = "unknown published_materials path: other.json";
+    let digest = format!("invalid or duplicate published_materials digest: {LOCK}");
+    for (bindings, detail) in [
+        (r#"{"\uD800":"HASH"}"#, high),
+        (r#"{"CLI":"\uD800"}"#, high),
+        (r#"{"CLI":"HASH","CLI":"\uD800"}"#, high),
+        (r#"{"CLI":"\uDFFF","\uD800":"HASH"}"#, low),
+        (r#"{"CLI":"bad","\uD800":"HASH"}"#, digest.as_str()),
+        (r#"{"other.json":"\uD800"}"#, unknown),
+        (r#"{"other.json":"HASH","\uD800":"HASH"}"#, unknown),
+        (
+            r#"{"\uD800":"HASH"},"published_materials":{}"#,
+            "duplicate published_materials declaration",
+        ),
+    ] {
+        let message = format!("invalid check material registration: {REGISTRY}: SL-003: {detail}");
+        assert_eq!(
+            read(&mut now, bindings),
+            [(REGISTRY.into(), message, None)],
+            "{bindings}"
+        );
+    }
+    put(&mut now, LOCK, Some(b"{}\n"));
+    assert!(read(&mut now, r#"{"CLI":"HASH"}"#).is_empty());
+}
+
+#[test]
 fn current_capacity_distinguishes_present_and_index_only_pins() {
     use crate::source_entry::{git::PIN, rules};
     let mut now = Snapshot::default();
