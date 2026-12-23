@@ -5,6 +5,27 @@ use vstd::prelude::*;
 
 verus! {
 
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum InflateStep { Deliver, Refill, Continue, Reject }
+
+// Never read the next buffer before delivering the current bytes. A codec
+// that makes no progress with input remaining must not spin or skip data.
+pub fn inflate_step(end: bool, produced: usize, consumed: usize, available: usize)
+    -> (step: InflateStep)
+    ensures
+        (step is Reject) == (consumed > available ||
+            (!end && produced == 0 && consumed == 0 && available > 0)),
+        (step is Deliver) == (consumed <= available && (end || produced > 0)),
+        (step is Refill) == (!end && produced == 0 && consumed == available),
+        (step is Continue) == (!end && produced == 0 && 0 < consumed < available),
+{
+    if consumed > available { InflateStep::Reject }
+    else if end || produced > 0 { InflateStep::Deliver }
+    else if consumed == available { InflateStep::Refill }
+    else if consumed == 0 { InflateStep::Reject }
+    else { InflateStep::Continue }
+}
+
 // The writer presents one fragment at a time. Only a complete match
 // advances the offset. A short actual slice denotes an unexpected EOF.
 pub fn matched(expected: &[u8], actual: &[u8]) -> (n: usize)

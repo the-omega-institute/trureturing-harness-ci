@@ -2,7 +2,7 @@
 //! directory and each local stream refer to the same open file.
 use super::super::super::capture::{SharedFile, file_exists};
 use crate::{policy::lean_closure, source_entry::changed};
-use flate2::read::DeflateDecoder;
+mod deflate;
 use indexmap::IndexMap;
 use std::{
     fs::File,
@@ -245,6 +245,14 @@ impl Archive {
     }
 
     pub(super) fn reader(&mut self, name: &str) -> Result<Box<dyn Read + '_>, String> {
+        self.open_reader(name, None)
+    }
+
+    pub(super) fn open_reader(
+        &mut self,
+        name: &str,
+        demand: Option<usize>,
+    ) -> Result<Box<dyn Read + '_>, String> {
         let entry = self.entries.get(name).ok_or_else(|| {
             format!(
                 "Lean statement material is missing for {}.",
@@ -293,11 +301,12 @@ impl Archive {
         };
         let compressed = file.take(length);
         let stream: Box<dyn Read + '_> = match entry.method {
-            8 => Box::new(DeflateDecoder::new(compressed)),
+            8 => Box::new(deflate::Reader::new(compressed)),
             _ => Box::new(compressed),
         };
         Ok(Box::new(Material {
             stream,
+            demand,
             remaining: entry.length,
             entry,
         }))
@@ -306,6 +315,7 @@ impl Archive {
 
 struct Material<'a> {
     stream: Box<dyn Read + 'a>,
+    demand: Option<usize>,
     remaining: u64,
     entry: &'a Entry,
 }
@@ -316,9 +326,21 @@ impl Read for Material<'_> {
             return Ok(0);
         }
         let limit = self.remaining.min(buf.len() as u64) as usize;
-        let capacity = if self.entry.method == 0 { limit } else { 8192 };
+        // SubReadStream checks the remaining signed count against the
+        // caller's buffer. A whole-body request is independent of Vec growth.
+        let stored = self.entry.method == 0;
+        let capacity = if stored {
+            self.demand.unwrap_or(limit)
+        } else {
+            deflate::INPUT
+        };
+        let consumed = if stored {
+            self.entry.length - self.remaining
+        } else {
+            0
+        };
         if self.entry.compressed > i64::MAX as u64
-            && self.entry.compressed as i32 as usize > capacity
+            && self.entry.compressed.wrapping_sub(consumed) as i32 as usize > capacity
         {
             let message = match self.entry.method {
                 0 => "Specified argument was out of the range of valid values.",

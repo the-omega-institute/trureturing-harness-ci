@@ -465,6 +465,7 @@ dependencies = [
  "toml_edit",
  "unicode-general-category",
  "verus_builtin_macros",
+ "zlib-rs",
 ]
 
 [[package]]
