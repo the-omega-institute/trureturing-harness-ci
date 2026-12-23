@@ -252,21 +252,18 @@ fn only_delta_checks_project_registration_after_a_successful_closure() {
             reports: None,
             base: Some(base.as_str().into()),
         };
-        options
-            .check_scope(
-                root,
-                root,
-                None,
-                |_, _| Ok(IndexMap::new()),
-                |_| Ok(false),
-                |_| Ok(vec![]),
-            )
-            .map(|_| ())
+        options.check_scope(
+            root,
+            root,
+            None,
+            |_, _| Ok(IndexMap::new()),
+            |_| Ok(false),
+            |_| Ok(vec![]),
+        )
     };
-    if let Err(o) = run(false) {
-        panic!("{}", o.stderr);
-    }
-    let o = run(true).unwrap_err();
+    let check = |delta| run(delta).unwrap_or_else(|o| panic!("{}", o.stderr));
+    assert!(check(false).delta().is_none());
+    let o = run(true).err().unwrap();
     assert_eq!(o.exit, 2);
     assert_eq!(
         o.stderr,
@@ -278,10 +275,41 @@ fn only_delta_checks_project_registration_after_a_successful_closure() {
     )
     .unwrap();
     git(&["add", "--", "Meta"]);
-    let stale = run(true).unwrap_err();
+    let stale = run(true).err().unwrap();
     assert!(stale.stderr.contains("changed-path manifest differs"));
     fs::write(&changes, b"Meta/engineering-projects.json\0").unwrap();
-    if let Err(o) = run(true) {
-        panic!("{}", o.stderr);
-    }
+    assert!(check(true).delta().unwrap().protected().is_none());
+
+    // --find-copies-harder sees a protected source even though the caller
+    // must supply only the destination and the new registration.
+    fs::copy(root.join("Meta/domains.yaml"), root.join("Notes.txt")).unwrap();
+    git(&["add", "--", "Notes.txt"]);
+    fs::write(&changes, b"Notes.txt\0Meta/engineering-projects.json\0").unwrap();
+    let scope = check(true);
+    let delta = scope.delta().unwrap();
+    assert_eq!(
+        scope.inputs().paths,
+        ["Notes.txt", "Meta/engineering-projects.json"]
+    );
+    assert_eq!(
+        delta.rule_inputs().collect::<Vec<_>>(),
+        [
+            ("Meta/domains.yaml", 3),
+            ("Meta/engineering-projects.json", 0),
+            ("Notes.txt", 0)
+        ]
+    );
+    assert_eq!(delta.protected().unwrap(), ["Meta/domains.yaml"]);
+    assert!(delta.bootstrap_affected().unwrap());
+    assert_eq!(
+        delta.bootstrap_findings().unwrap(),
+        [(
+            "Meta/domains.yaml",
+            "protected-surface change detected (SL-022)"
+        )]
+    );
+    assert!(check(false).delta().is_none());
+    fs::write(root.join("Notes.txt"), b"no longer a copy").unwrap();
+    git(&["add", "--", "Notes.txt"]);
+    assert!(check(true).delta().unwrap().protected().is_none());
 }
