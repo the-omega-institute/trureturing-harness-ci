@@ -721,6 +721,52 @@ fn registration_import_direction_reads_base_first_and_propagates_the_reg_failure
 }
 
 #[test]
+fn scribe_sees_deleted_index_entries_and_untracked_files_before_and_after_planning() {
+    use crate::source_entry::git::PIN;
+    let analyzer = "tools/Architecture/BannedSymbols.txt";
+    let definition = "Blueprint/A.scribe.cs";
+    let mut scope = scope(&[
+        (definition, Some(b"definition")),
+        (analyzer, Some(b"local")),
+    ]);
+    scope.inputs.paths.push(PIN.into());
+    scope.plan.definitions.insert(definition.into(), vec![]);
+    for pin_mode in [Some("100644"), None, Some("100755")] {
+        scope.inputs.current.inventory = IndexMap::from([
+            (PIN.into(), pin_mode.map(str::to_owned)),
+            (definition.into(), Some("100644".into())),
+            (analyzer.into(), None),
+        ]);
+        let inputs = scope.inputs();
+        let expected = [
+            (PIN, pin_mode),
+            (definition, Some("100644")),
+            (analyzer, None),
+        ];
+        assert!(inputs.index_modes().eq(expected));
+        assert!(!inputs.snapshot().any(|(path, _)| path == PIN));
+        let out = scope.run(
+            Path::new("install/managed"),
+            |request| {
+                assert_eq!(request.selected, [definition]);
+                assert_eq!(request.changes(), [PIN]);
+                assert!(request.index_modes().eq(expected));
+                assert!(request.snapshot().eq(inputs.snapshot()));
+                assert_eq!(
+                    request.snapshot().last(),
+                    Some((analyzer, Some(&b"local"[..])))
+                );
+                Err(ScribeFailure::Infrastructure("SDK unavailable".into()))
+            },
+            |_| panic!("rules after SDK failure"),
+            |_| panic!("unexpected delta"),
+        );
+        assert_eq!(out.exit, 2);
+        assert_eq!(out.stderr, "INFRASTRUCTURE_FAILURE SDK unavailable\n");
+    }
+}
+
+#[test]
 fn verify_even_when_only_the_projection_changed_and_stop_before_rules() {
     let mut scope = scope(&[("Blueprint/A.scribe.cs", Some(b"bad")), ("missing", None)]);
     scope.plan.projection_affected = true;
