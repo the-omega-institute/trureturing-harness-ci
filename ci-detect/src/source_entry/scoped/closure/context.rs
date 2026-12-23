@@ -3,6 +3,10 @@ use super::{CheckedScope, Delta, Output, Path, Result, Snapshot, reports};
 use crate::{coordinates, gid::semantic_path::frozen_owner, policy, source_entry::materials};
 use std::collections::HashSet;
 
+mod affected;
+mod utility;
+pub use affected::DeltaRule;
+
 pub struct DeltaRuleContext<'a> {
     delta: Delta<'a>,
     current: &'a Snapshot,

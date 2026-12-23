@@ -1,6 +1,6 @@
 // Schema shared with selftest_governance_policy at 13ecd64 (#463).
 // SL-019 only checks the structure. Architecture findings belong to selftest.
-mod yaml;
+pub(crate) mod yaml;
 use std::collections::BTreeMap;
 use yaml::Value;
 

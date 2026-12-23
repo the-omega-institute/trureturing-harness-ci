@@ -15,7 +15,7 @@ use std::{cell::RefCell, path::Path};
 use unicode_general_category::{GeneralCategory as Category, get_general_category};
 
 // Same descriptors and priority as the source subset of RuleCatalog.
-const PRIORITY: &[u8] = &[
+pub(super) const PRIORITY: &[u8] = &[
     22, 23, 2, 12, 31, 26, 6, 25, 4, 10, 11, 21, 28, 15, 19, 8, 20, 1, 17, 3, 30, 32, 34,
 ];
 

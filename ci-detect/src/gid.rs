@@ -161,7 +161,7 @@ fn parse(value: &str) -> Option<Address<'_>> {
     })
 }
 
-pub(crate) fn utility_declaration_path(value: &str) -> Option<String> {
+fn issued_address(value: &str) -> Option<Address<'_>> {
     use unicode_general_category::{GeneralCategory as C, get_general_category};
 
     // ParseIssuedTarget checks Char.IsLetter on UTF-16 units before the native parser.
@@ -180,8 +180,16 @@ pub(crate) fn utility_declaration_path(value: &str) -> Option<String> {
         return None;
     }
     let address = parse(value)?;
-    (address.plane == "F" && address.selector.is_some() && address.print() == value)
-        .then_some(address.path)
+    (address.print() == value).then_some(address)
+}
+
+pub(crate) fn target_path(value: &str) -> Option<String> {
+    issued_address(value).map(|address| address.path)
+}
+
+pub(crate) fn utility_declaration_path(value: &str) -> Option<String> {
+    let address = issued_address(value)?;
+    (address.plane == "F" && address.selector.is_some()).then_some(address.path)
 }
 
 #[derive(Serialize, Debug)]

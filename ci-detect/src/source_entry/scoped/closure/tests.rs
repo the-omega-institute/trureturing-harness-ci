@@ -1,3 +1,5 @@
+mod affected;
+
 use super::*;
 use crate::source_entry::{render::Diagnostic, scoped::Declaration, snapshot::Entry};
 

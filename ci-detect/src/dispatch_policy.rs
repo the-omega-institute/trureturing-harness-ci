@@ -30,6 +30,31 @@ pub fn exact(expected: &[u8], supplied: &[u8]) -> (ok: bool)
     true
 }
 
+// Registration- and environment-based changes use the semantic delta.
+pub fn lean_producer(report: bool, tools: bool, tests: bool, registered: bool,
+    workflow: bool, environment: bool) -> (affected: bool)
+    ensures affected == (report || (tools && !tests) || registered || workflow || environment),
+{
+    report || (tools && !tests) || registered || workflow || environment
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum DeltaStep { Skip, Execute, Ask }
+
+// The installed check-delta has no current phase and no selection filter.
+// SL-034 must consult its own applicability even after an implementation change.
+pub fn delta_step(id: u8, has_delta: bool, changed: bool) -> (step: DeltaStep)
+    ensures
+        (step is Skip) == !has_delta,
+        (step is Execute) == (has_delta && id != 34 && changed),
+        (step is Ask) == (has_delta && (id == 34 || !changed)),
+{
+    let plan = phases(false, true, false, true, has_delta, id != 34, changed);
+    if plan == 2 { DeltaStep::Execute }
+    else if plan == 4 { DeltaStep::Ask }
+    else { DeltaStep::Skip }
+}
+
 // 1 runs current, 2 runs delta, 4 asks the caller to measure applicability.
 pub fn phases(include_current: bool, selected: bool, current: bool, delta: bool,
     has_delta: bool, recheck: bool, changed: bool) -> (plan: i32)

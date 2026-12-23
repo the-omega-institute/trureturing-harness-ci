@@ -47,24 +47,57 @@ pub(super) fn refutation(text: &str) -> Option<(&str, &str)> {
 }
 
 fn header(text: &str) -> Option<Declaration<'_>> {
-    // Only the ordinary header can contribute references. The digest is greedy
-    // within its line, and the header need not consume the rest of the file.
-    static HEADER: LazyLock<Regex> = LazyLock::new(|| {
-        Regex::new(concat!(
+    // Dependency discovery only uses ordinary headers with a utility field.
+    declaration(raw_header(text, false)??)
+}
+
+fn pattern(anchors: &str) -> Regex {
+    Regex::new(&format!(
+        concat!(
             r"\A/- GID: [^\n]+\n",
             r"   generality: [GIE]\n",
             r"   mirror-B: [^\n]+\n",
             r"   mirror-E: [^\n]+\n",
-            r"   anchors: \[[^\n]*\]\n",
-            r"   utility: (?<utility>[^\n]*)\n",
-            r"   digest: (?<digest>[^\n]+) -/",
+            r"   anchors: \[(?<anchors>{})\]\n",
+            r"(?:   utility: (?<utility>[^\n]*)\n)?",
+            r"   digest: (?<digest>[^\n]+) -/\n?",
+        ),
+        anchors
+    ))
+    .expect("Lean header grammar")
+}
+
+fn canonical_anchor(value: &str) -> bool {
+    static ANCHOR: LazyLock<Regex> = LazyLock::new(|| {
+        Regex::new(concat!(
+            r"\A(?:lit/[a-z]+[0-9]{4}[a-z][a-z0-9]*|",
+            r"(?:lake/module|mathlib/(?:module|decl))/",
+            r"[A-Za-z_][A-Za-z0-9_]*(?:\.[A-Za-z_][A-Za-z0-9_]*)+)\z",
         ))
-        .expect("canonical Lean header with utility")
+        .expect("canonical external anchor grammar")
     });
-    HEADER
-        .captures(text)
-        .filter(|header| !header["digest"].trim().is_empty())
-        .and_then(|header| declaration(header.name("utility")?.as_str()))
+    ANCHOR.is_match(value)
+}
+
+// The outer option records header validity. A valid legacy header has no
+// utility capture, while a present, empty utility is an ordinal empty string.
+pub(super) fn raw_header(text: &str, wrapped: bool) -> Option<Option<&str>> {
+    static ORDINARY: LazyLock<Regex> = LazyLock::new(|| pattern(r"[^\n]*"));
+    static WRAPPED: LazyLock<Regex> = LazyLock::new(|| pattern(r"[^\]\n]*(?:,\n[ \t]+[^\]\n]*)+"));
+    let found = if wrapped { &WRAPPED } else { &ORDINARY }.captures(text)?;
+    if !policy::lean_closure::nonblank(&found["digest"].encode_utf16().collect::<Vec<_>>()) {
+        return None;
+    }
+    if wrapped
+        && !found["anchors"]
+            .split(',')
+            .map(str::trim)
+            .filter(|s| !s.is_empty())
+            .all(canonical_anchor)
+    {
+        return None;
+    }
+    Some(found.name("utility").map(|m| m.as_str()))
 }
 
 fn declaration(text: &str) -> Option<Declaration<'_>> {

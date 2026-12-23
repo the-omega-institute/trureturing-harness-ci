@@ -1,7 +1,7 @@
 // Grammar and diagnostic order follow Trureturing.Truth.YamlSubsetParser.
 use std::collections::BTreeMap;
 
-pub(super) enum Value {
+pub(crate) enum Value {
     Map(BTreeMap<String, Value>),
     List(Vec<Value>),
     Text(String),
@@ -16,7 +16,7 @@ struct Line<'a> {
     number: usize,
 }
 
-pub(super) fn parse(text: &str) -> Result<Value, String> {
+pub(crate) fn parse(text: &str) -> Result<Value, String> {
     let lines: Vec<_> = text
         .split('\n')
         .enumerate()

@@ -50,16 +50,20 @@ pub(super) fn module(path: &str) -> Option<(Source, String)> {
     Some((source, name.replace('/', ".")))
 }
 
+pub(super) fn stem_kind(path: &str) -> u8 {
+    policy::blueprint::stem_kind(
+        &path.encode_utf16().collect::<Vec<_>>(),
+        &b"Blueprint/".map(u16::from),
+        &b".md".map(u16::from),
+        &b".scribe.cs".map(u16::from),
+    )
+}
+
 impl Inputs {
     fn scribe_paths(&self) -> Result<IndexSet<String>> {
         let mut result: IndexSet<_> = self.paths.iter().cloned().collect();
         for path in &self.paths {
-            let kind = policy::blueprint::stem_kind(
-                &path.encode_utf16().collect::<Vec<_>>(),
-                &b"Blueprint/".map(u16::from),
-                &b".md".map(u16::from),
-                &b".scribe.cs".map(u16::from),
-            );
+            let kind = stem_kind(path);
             let stem = match kind {
                 1 => &path[..path.len() - ".md".len()],
                 2 => &path[..path.len() - ".scribe.cs".len()],
