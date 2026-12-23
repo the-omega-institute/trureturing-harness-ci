@@ -930,18 +930,26 @@ fn plan_requires_each_admission_binding_only_when_invoked() {
     fs::write(root.join("plan"), r#"{"targets":[],"programs":[]}"#).unwrap();
     let runner = root.join("bound check");
     let dotnet = root.join("dotnet");
-    fs::write(&runner, "#!/bin/sh\necho \"$1\" >> calls\n").unwrap();
+    fs::write(
+        &runner,
+        "#!/bin/sh\necho \"$1\" >> calls\nexit \"$MOCK_CODE\"\n",
+    )
+    .unwrap();
     fs::write(&dotnet, "#!/bin/sh\necho checkout >> calls\n").unwrap();
     for program in [&runner, &dotnet] {
         fs::set_permissions(program, fs::Permissions::from_mode(0o755)).unwrap();
     }
-    let invoke = |current: Option<&std::path::Path>, delta: Option<&std::path::Path>, protected| {
+    let invoke = |current: Option<&std::path::Path>,
+                  delta: Option<&std::path::Path>,
+                  protected,
+                  code: i32| {
         fs::write(root.join("calls"), "").unwrap();
         let mut check = Command::new(env!("CARGO_BIN_EXE_trureturing-ci-check"));
         check
             .current_dir(root)
             .args(["read-lean-plan", "paths", "--read-plan", "plan"])
-            .env("PATH", root);
+            .env("PATH", root)
+            .env("MOCK_CODE", code.to_string());
         if protected {
             check.args(["--protected-base", "abc"]);
         }
@@ -963,18 +971,20 @@ fn plan_requires_each_admission_binding_only_when_invoked() {
     };
     let installed = Some(runner.as_path());
     for missing in [None, Some(std::path::Path::new(""))] {
-        let (code, calls, error) = invoke(missing, installed, true);
+        let (code, calls, error) = invoke(missing, installed, true, 0);
         assert_eq!((code, calls.as_str()), (Some(2), ""));
         assert!(error.contains("TRURETURING_ADMISSION"));
-        let (code, calls, error) = invoke(installed, missing, true);
-        assert_eq!((code, calls.as_str()), (Some(2), "check-current\n"));
-        assert!(error.contains("TRURETURING_DELTA_ADMISSION"));
+        for (current, expected) in [(0, 2), (17, 17), (143, 143), (124, 124), (1, 1), (3, 2)] {
+            let (code, calls, error) = invoke(installed, missing, true, current);
+            assert_eq!((code, calls.as_str()), (Some(expected), "check-current\n"));
+            assert!(error.contains("TRURETURING_DELTA_ADMISSION"));
+        }
         assert_eq!(
-            invoke(installed, missing, false),
+            invoke(installed, missing, false, 0),
             (Some(0), "check-current\n".into(), String::new())
         );
         assert_eq!(
-            invoke(installed, installed, true),
+            invoke(installed, installed, true, 0),
             (
                 Some(0),
                 "check-current\ncheck-delta\n".into(),

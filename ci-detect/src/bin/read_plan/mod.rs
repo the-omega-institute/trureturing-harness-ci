@@ -410,8 +410,15 @@ fn execute(
     }
     let result = super::shell_exit(current.status()?);
     if let Some(base) = protected {
+        let mut command = match admission_command("TRURETURING_DELTA_ADMISSION") {
+            Ok(command) => command,
+            Err(error) => {
+                eprintln!("CI_CHECK_ERROR {error}");
+                return Ok(policy::missing_delta_exit(result));
+            }
+        };
         let delta = super::shell_exit(
-            admission_command("TRURETURING_DELTA_ADMISSION")?
+            command
                 .args(["check-delta", "--protected-base"])
                 .arg(base)
                 .arg("--changed-paths-from")
