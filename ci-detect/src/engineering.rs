@@ -149,6 +149,51 @@ pub unsafe extern "C" fn trureturing_engineering_v1(
 }
 
 #[cfg(test)]
+pub(crate) mod installed {
+    use std::{
+        env,
+        ffi::{CStr, CString, c_void},
+        os::unix::ffi::OsStrExt,
+        path::PathBuf,
+    };
+
+    pub(crate) struct Library(*mut c_void);
+
+    impl Library {
+        pub(crate) fn symbol(&self, name: &CStr) -> *mut c_void {
+            // SAFETY: the handle remains open for the duration of the check.
+            let symbol = unsafe { libc::dlsym(self.0, name.as_ptr()) };
+            assert!(!symbol.is_null(), "missing export {name:?}");
+            symbol
+        }
+    }
+
+    impl Drop for Library {
+        fn drop(&mut self) {
+            // SAFETY: each handle has one owner. All queries have returned.
+            let status = unsafe { libc::dlclose(self.0) };
+            if !std::thread::panicking() {
+                assert_eq!(status, 0);
+            }
+        }
+    }
+
+    pub(crate) fn check_archives(check: impl Fn(&Library)) {
+        let root = PathBuf::from(env::var_os("RUNNER_TEMP").expect("archive directory"));
+        assert!(root.is_absolute());
+        for package in ["reference", "installed"] {
+            let file = root.join(package).join("managed/trureturing-engineering");
+            assert!(file.symlink_metadata().unwrap().is_file());
+            let path = CString::new(file.as_os_str().as_bytes()).unwrap();
+            // SAFETY: the workflow verifies both archives before invoking this test.
+            let handle = unsafe { libc::dlopen(path.as_ptr(), libc::RTLD_NOW | libc::RTLD_LOCAL) };
+            assert!(!handle.is_null(), "cannot open {}", file.display());
+            check(&Library(handle));
+        }
+    }
+}
+
+#[cfg(test)]
 mod tests {
     use super::*;
     use serde_json::json;
@@ -199,6 +244,7 @@ mod tests {
 
     fn inputs_contract(evaluate: Evaluate) {
         let call = |op, text: &str| call(evaluate, op, text);
+        assert_eq!(call(1, "[]"), 0);
         assert_eq!(call(1, &json!(["a/f.cs", "A/f.cs"]).to_string()), 0);
         for set in [
             json!(null),
@@ -235,6 +281,14 @@ mod tests {
         assert_eq!(call(2, &json!([first, test, independent]).to_string()), 0);
         assert_eq!(call(2, &json!([independent, independent]).to_string()), 257);
         for (key, value, code) in [
+            ("Owner", test["Owner"].clone(), 4),
+            ("TestPartition", json!(null), 5),
+        ] {
+            let mut bad = independent.clone();
+            bad[key] = value;
+            assert_eq!(call(2, &json!([bad]).to_string()), code);
+        }
+        for (key, value, code) in [
             ("Path", json!("P.csproj"), 1),
             ("Assembly", json!("A:B"), 2),
             ("Assembly", json!(null), 2),
@@ -255,28 +309,13 @@ mod tests {
     #[test]
     #[ignore = "requires the verified reference and freshly installed platform archives"]
     fn installed_engineering_contract() {
-        use std::{env, ffi::CString, os::unix::ffi::OsStrExt, path::PathBuf};
-        let root = PathBuf::from(env::var_os("RUNNER_TEMP").expect("archive directory"));
-        assert!(root.is_absolute());
-        for package in ["reference", "installed"] {
-            let file = root.join(package).join("managed/trureturing-engineering");
-            assert!(file.symlink_metadata().unwrap().is_file());
-            let path = CString::new(file.as_os_str().as_bytes()).unwrap();
-            // SAFETY: the workflow verifies both archives before invoking this test.
-            // Resolve only the fixed V1 export, keeping the handle through all calls.
-            let library = unsafe { libc::dlopen(path.as_ptr(), libc::RTLD_NOW | libc::RTLD_LOCAL) };
-            assert!(!library.is_null(), "cannot open {}", file.display());
-            let symbol = unsafe { libc::dlsym(library, c"trureturing_engineering_v1".as_ptr()) };
-            assert!(
-                !symbol.is_null(),
-                "missing engineering V1 in {}",
-                file.display()
-            );
+        installed::check_archives(|library| {
+            let symbol = library.symbol(c"trureturing_engineering_v1");
+            // SAFETY: this is the V1 signature. All calls finish before unload.
             let entry = unsafe { std::mem::transmute::<*mut libc::c_void, Evaluate>(symbol) };
             paths(entry);
             inputs_contract(entry);
             declaration_contract(entry);
-            assert_eq!(unsafe { libc::dlclose(library) }, 0);
-        }
+        });
     }
 }

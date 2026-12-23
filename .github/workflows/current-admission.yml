@@ -211,9 +211,12 @@ jobs:
           (
             cd ci-detect
             export CARGO_TARGET_DIR="$RUNNER_TEMP/admission-target"
-            cargo test --locked --lib engineering::tests::installed_engineering_contract -- --ignored --exact \
-              > "$RUNNER_TEMP/engineering-contract.log" || { cat "$RUNNER_TEMP/engineering-contract.log"; exit 1; }
-            grep -F 'test result: ok. 1 passed;' "$RUNNER_TEMP/engineering-contract.log"
+            for contract in engineering::tests::installed_engineering_contract admission_plane::manifest::tests::installed_filemap_contract; do
+              log="$RUNNER_TEMP/$contract.log"
+              cargo test --locked --lib "$contract" -- --ignored --exact > "$log" || { cat "$log"; exit 1; }
+              grep -F "test $contract ... ok" "$log"
+              grep -F 'test result: ok. 1 passed;' "$log"
+            done
           )
           (
             cd pinned-tools-source
