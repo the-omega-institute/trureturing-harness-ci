@@ -297,8 +297,8 @@ fn delta<C: FnMut() -> Option<Duration>, W: Write>(
     })
 }
 
-// Run a transferred body only after visit_rules selects it. The other
-// rules still require their caller, including when their findings are empty.
+// Evaluate only the selected rule. SL-031 uses this same authenticated
+// report set for both template binding and utility admission.
 fn delta_body(
     ctx: &DeltaRuleContext<'_>,
     rule: DeltaRule,
@@ -306,7 +306,6 @@ fn delta_body(
     root: &std::path::Path,
     managed: &std::path::Path,
     scan: impl FnMut(&str) -> Result<Vec<Vec<u16>>>,
-    remaining: impl FnOnce(&DeltaRuleContext<'_>, DeltaRule) -> Result<Vec<Finding>>,
 ) -> Result<Vec<Finding>> {
     match rule {
         DeltaRule::Narrative => ctx.narrative_findings(scan),
@@ -328,7 +327,7 @@ fn delta_body(
             .into_iter()
             .map(|(path, message)| Finding::new(&path, &message, None))
             .collect()),
-        DeltaRule::Utility => remaining(ctx, rule),
+        DeltaRule::Utility => ctx.utility_findings(files, managed),
     }
 }
 
@@ -403,7 +402,6 @@ impl super::CheckedScope {
         &self,
         managed: &std::path::Path,
         mut scan: impl FnMut(&str) -> Result<Vec<Vec<u16>>>,
-        mut body: impl FnMut(&DeltaRuleContext<'_>, DeltaRule) -> Result<Vec<Finding>>,
     ) -> Output {
         let plane = &self.inputs.observations;
         stage::check_delta(
@@ -421,7 +419,6 @@ impl super::CheckedScope {
                     &self.inputs.root,
                     managed,
                     &mut scan,
-                    &mut body,
                 )
             },
         )
