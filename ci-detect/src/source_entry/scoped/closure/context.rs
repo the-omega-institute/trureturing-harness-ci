@@ -7,6 +7,7 @@ mod affected;
 mod badges;
 mod blueprint;
 mod content;
+mod hearts;
 mod module_state;
 mod utility;
 pub use affected::DeltaRule;

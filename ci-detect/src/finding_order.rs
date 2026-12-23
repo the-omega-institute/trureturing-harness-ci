@@ -8,6 +8,7 @@ mod constructor_budget;
 mod domains;
 pub(crate) use domains::scoped as scoped_domains;
 mod frozen;
+pub(crate) use frozen::evaluate as run_frozen;
 mod hearts_delta;
 mod judge_inputs;
 mod ledger_scan;
