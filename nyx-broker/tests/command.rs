@@ -28,11 +28,11 @@ fn published_contract_suite_is_complete() {
 
 fn install_carrier(dir: &Path) {
     // Cargo builds examples for an unfiltered test run. Each fixture owns
-    // its copy so the launch-failure case can remove it after listing.
+    // its own link so removal is local and no writable descriptor is opened.
     let mock = Path::new(env!("CARGO_BIN_EXE_trureturing-nyx-broker"))
         .with_file_name("examples")
         .join("nyxid-mock");
-    fs::copy(&mock, dir.join("nyxid"))
+    symlink(&mock, dir.join("nyxid"))
         .unwrap_or_else(|err| panic!("cannot install mock from {}: {err}", mock.display()));
 }
 

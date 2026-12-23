@@ -6,7 +6,10 @@ use std::path::Path;
 use std::process::ExitCode;
 
 fn main() -> ExitCode {
-    let executable = env::current_exe().unwrap();
+    // Use the private invocation path, even when multiple fixtures share one binary.
+    let executable = env::current_dir()
+        .unwrap()
+        .join(env::args_os().next().unwrap());
     if executable.file_name() != Some(std::ffi::OsStr::new("nyxid")) {
         return ExitCode::from(99);
     }
