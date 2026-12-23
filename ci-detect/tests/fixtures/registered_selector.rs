@@ -5,9 +5,10 @@ use std::{env, fs, io, process::ExitCode};
 fn main() -> ExitCode {
     let mut request = fs::File::create_new("request").unwrap();
     io::copy(&mut io::stdin().lock(), &mut request).unwrap();
+    let rule = fs::read_to_string("rule").unwrap();
     assert_eq!(
         env::args().skip(1).collect::<Vec<_>>(),
-        ["registered-check-materials", "SL-003"]
+        ["registered-check-materials", rule.as_str()]
     );
     print!("{}", fs::read_to_string("stdout").unwrap());
     eprint!("{}", fs::read_to_string("stderr").unwrap());

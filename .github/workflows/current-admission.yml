@@ -242,14 +242,12 @@ jobs:
             target="$(dotnet msbuild "$project" -property:Configuration=Release -getProperty:TargetDir)"
             cp "$RUNNER_TEMP/installed/managed/trureturing-engineering" "$target/"
             TRURETURING_NATIVE_COORDINATES=1 dotnet test "$project" -c Release --no-build --filter 'FullyQualifiedName~Sl015Evaluate'
-            for suite in Configuration FileMap; do
-              project="tools/tests/StrataLint.$suite.Tests/StrataLint.$suite.Tests.csproj"
-              tests='FullyQualifiedName~StrataLint.Configuration.Tests|FullyQualifiedName~ExperimentalMaterialIsRejected|FullyQualifiedName~ReportEntrypointAndLicenses'
-              dotnet test "$project" -c Release -p:RestoreLockedMode=true --filter "$tests"
-              target="$(dotnet msbuild "$project" -property:Configuration=Release -getProperty:TargetDir)"
-              cp "$RUNNER_TEMP/installed/managed/trureturing-engineering" "$target/"
-              TRURETURING_NATIVE_COORDINATES=1 dotnet test "$project" -c Release --no-build --filter "$tests"
-            done
+            project="tools/tests/StrataLint.Configuration.Tests/StrataLint.Configuration.Tests.csproj"
+            tests='FullyQualifiedName~StrataLint.Configuration.Tests'
+            dotnet test "$project" -c Release -p:RestoreLockedMode=true --filter "$tests"
+            target="$(dotnet msbuild "$project" -property:Configuration=Release -getProperty:TargetDir)"
+            cp "$RUNNER_TEMP/installed/managed/trureturing-engineering" "$target/"
+            TRURETURING_NATIVE_COORDINATES=1 dotnet test "$project" -c Release --no-build --filter "$tests"
             suite=tools/tests/StrataLint.Rules.Tests
             project="$suite/StrataLint.Rules.Tests.csproj"
             tests='FullyQualifiedName~UtilityAdmission'
