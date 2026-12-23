@@ -168,6 +168,8 @@ jobs:
           shasum -a 256 -c "$fixtures/selector.sha256"
       - name: Compare the original reader with the released selector
         working-directory: pinned-tools-source
+        env:
+          PLATFORM: ${{ matrix.platform }}
         run: |
           selector="$RUNNER_TEMP/registered-material-selector"
           tests=tools/tests/StrataLint.Engine.Tests/StrataLint.Engine.Tests.csproj
