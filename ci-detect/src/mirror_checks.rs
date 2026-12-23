@@ -51,41 +51,19 @@ impl Reader {
     }
 
     fn check(&self, column: Mirror) -> Result<()> {
-        let (field, family, label, missing) = match column {
-            Mirror::Blueprint => (Field::Blueprint, b"D5/B/", "mirror-B", "missing mirror "),
-            Mirror::Evidence => (
-                Field::Evidence,
-                b"D5/E/",
-                "mirror-E",
-                "missing evidence mirror ",
-            ),
+        let field = match column {
+            Mirror::Blueprint => Field::Blueprint,
+            Mirror::Evidence => Field::Evidence,
         };
         let value = self.text(field)?.ok_or(())?;
-        let start = b"none(waiver:".map(u16::from);
-        let mut step = mirror::classify(&value, &start, &family.map(u16::from));
-        let mut path = None;
-        let message: Vec<u16> = loop {
-            let hit = match step {
-                Check::Reason => nonblank(&value[start.len()..value.len() - 1]),
-                Check::Parse => {
-                    path = self.text(Field::Parse)?;
-                    path.is_some()
-                }
-                Check::Lookup => self.flag(Field::Present)?,
-                Check::Accept => return Ok(()),
-                Check::EmptyReason => {
-                    break format!("{label} waiver has no reason")
-                        .encode_utf16()
-                        .collect();
-                }
-                Check::Invalid => {
-                    break format!("{label} must be a full GID or explicit waiver")
-                        .encode_utf16()
-                        .collect();
-                }
-                Check::Missing => break missing.encode_utf16().chain(path.ok_or(())?).collect(),
-            };
-            step = mirror::answer(step, hit);
+        let Some(message) = message(
+            column,
+            &value,
+            || self.text(Field::Parse),
+            |_| self.flag(Field::Present),
+        )?
+        else {
+            return Ok(());
         };
         let size = i32::try_from(message.len()).map_err(|_| ())?;
         ((self.emit)(message.as_ptr(), size) == 0)
@@ -101,6 +79,47 @@ impl Reader {
         }
         Ok(())
     }
+}
+
+// Both readers ask for a GID only after the family check, and look up
+// the resolved path only after a successful parse.
+pub(crate) fn message(
+    column: Mirror,
+    value: &[u16],
+    mut parse: impl FnMut() -> Result<Option<Vec<u16>>>,
+    mut present: impl FnMut(&[u16]) -> Result<bool>,
+) -> Result<Option<Vec<u16>>> {
+    let (family, label, missing) = match column {
+        Mirror::Blueprint => (b"D5/B/", "mirror-B", "missing mirror "),
+        Mirror::Evidence => (b"D5/E/", "mirror-E", "missing evidence mirror "),
+    };
+    let start = b"none(waiver:".map(u16::from);
+    let mut step = mirror::classify(value, &start, &family.map(u16::from));
+    let mut path = None;
+    let message: Vec<u16> = loop {
+        let hit = match step {
+            Check::Reason => nonblank(&value[start.len()..value.len() - 1]),
+            Check::Parse => {
+                path = parse()?;
+                path.is_some()
+            }
+            Check::Lookup => present(path.as_deref().ok_or(())?)?,
+            Check::Accept => return Ok(None),
+            Check::EmptyReason => {
+                break format!("{label} waiver has no reason")
+                    .encode_utf16()
+                    .collect();
+            }
+            Check::Invalid => {
+                break format!("{label} must be a full GID or explicit waiver")
+                    .encode_utf16()
+                    .collect();
+            }
+            Check::Missing => break missing.encode_utf16().chain(path.ok_or(())?).collect(),
+        };
+        step = mirror::answer(step, hit);
+    };
+    Ok(Some(message))
 }
 
 /// # Safety

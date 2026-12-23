@@ -70,6 +70,35 @@ fn message(addr: Address<'_>, policy: &[&[u16]]) -> Option<Vec<u16>> {
     Some(result)
 }
 
+/// The manifest decoder has already rejected duplicate domains and levels
+/// outside S0..S4. Domain lookup is exact, independently of map iteration order.
+pub(crate) fn scoped<'a>(
+    paths: impl Iterator<Item = &'a String>,
+    domains: &std::collections::HashMap<String, i32>,
+) -> Vec<crate::source_entry::scoped::Finding> {
+    let policy: Vec<Vec<u16>> = domains
+        .iter()
+        .flat_map(|(name, level)| {
+            [
+                name.encode_utf16().collect(),
+                format!("S{level}").encode_utf16().collect(),
+            ]
+        })
+        .collect();
+    let policy: Vec<&[u16]> = policy.iter().map(Vec::as_slice).collect();
+    paths
+        .filter_map(|name| {
+            let path: Vec<_> = name.encode_utf16().collect();
+            let text = message(address(&path)?, &policy)?;
+            Some(crate::source_entry::scoped::Finding {
+                path: Some(path),
+                message: Some(text),
+                effect: None,
+            })
+        })
+        .collect()
+}
+
 fn evaluate(data: &[&[u16]], files: usize, emit: Option<Emit>) -> Result<i32, ()> {
     let (paths, policy) = data.split_at_checked(files).ok_or(())?;
     let Some(emit) = emit else {
@@ -122,6 +151,42 @@ mod tests {
 
     fn wide(text: &str) -> Vec<u16> {
         text.encode_utf16().collect()
+    }
+
+    #[test]
+    fn scoped_domains_keep_snapshot_order_and_the_issued_mirror_label() {
+        let names = [
+            "D5/S0/Alpha/x",
+            "Evidence/D5/S0/Alpha/y",
+            "D5/S2/alpha/unknown",
+            "Blueprint/D5/S3/β/other",
+            "Blueprint/D5/S3/Alpha/other",
+            "D5/S2/Alpha",
+            "Reg/S0/Alpha/z",
+            "D5/S5/Missing/o",
+            "Evidence/D5/S4/β/other",
+            "Blueprint/D5/S4/Delta/nested/x",
+        ]
+        .map(str::to_owned);
+        let input = [("Delta".to_owned(), 4), ("Alpha".to_owned(), 0)];
+        for domains in [
+            input.clone().into_iter().collect(),
+            input.into_iter().rev().collect(),
+        ] {
+            let rows = scoped(names.iter(), &domains);
+            let expected = [
+                (2, "domain 'alpha' is not controlled"),
+                (3, "mirror domain 'β' is not controlled"),
+                (4, "domain Alpha belongs to S0, not S3"),
+                (8, "domain 'β' is not controlled"),
+            ];
+            assert_eq!(rows.len(), expected.len());
+            for (row, (i, message)) in rows.iter().zip(expected) {
+                assert_eq!(row.path, Some(wide(&names[i])));
+                assert_eq!(row.message, Some(wide(message)));
+                assert_eq!(row.effect, None);
+            }
+        }
     }
 
     #[test]

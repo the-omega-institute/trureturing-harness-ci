@@ -6,6 +6,7 @@ mod anchor_references;
 pub(crate) mod blueprint_stems;
 mod constructor_budget;
 mod domains;
+pub(crate) use domains::scoped as scoped_domains;
 mod frozen;
 mod hearts_delta;
 mod judge_inputs;

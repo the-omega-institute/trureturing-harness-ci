@@ -6,6 +6,7 @@ use serde::Serialize;
 mod canonical_headers;
 #[path = "mirror_checks.rs"]
 mod mirror_checks;
+pub(crate) use mirror_checks::message as mirror_message;
 #[path = "reg_path.rs"]
 mod reg_path;
 #[path = "semantic_path.rs"]
