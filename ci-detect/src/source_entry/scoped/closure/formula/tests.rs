@@ -174,3 +174,100 @@ evidence.artifact_kinds.txt={profile="opaque-text",selectors=["x"],path_selector
     put(&mut scope.inputs.current, "tools/a.json", b"{}");
     assert!(run(&scope).unwrap().is_empty());
 }
+
+#[test]
+#[ignore = "requires the installed admission package"]
+fn installed_formula_materials_contract() {
+    use super::super::tests::scope;
+    use crate::report_sources::sha256_hex;
+    use serde_json::{Value, json};
+    use std::{fs, path::PathBuf};
+
+    const REGISTRY: &str = "Meta/ci-checks.json";
+    const CLI: &str = "tools/StrataLint.Cli/packages.lock.json";
+    const LEAN: &str = "tools/StrataLint.Lean/packages.lock.json";
+    const TOWER: &str = "tools/TOWER.yaml";
+    let paths = [
+        CLI,
+        "tools/StrataLint.Engine/packages.lock.json",
+        LEAN,
+        "tools/StrataLint.Scribe/packages.lock.json",
+        "tools/Trureturing.Truth/packages.lock.json",
+        TOWER,
+    ];
+    assert!(std::env::var_os("TRURETURING_CHECK_MATERIALS").is_none_or(|s| s.is_empty()));
+    let root = PathBuf::from(std::env::var_os("RUNNER_TEMP").unwrap());
+    let installed = root.join("installed");
+    let package = tempfile::tempdir_in(root).unwrap();
+    let managed = package.path().join("managed");
+    let command = "trureturing-admission";
+    fs::copy(installed.join(command), package.path().join(command)).unwrap();
+    let original =
+        |path: &str| fs::read(installed.join("managed/CheckMaterials").join(path)).unwrap();
+    let publish = |path: &str, bytes: &[u8]| {
+        let file = managed.join("CheckMaterials").join(path);
+        fs::create_dir_all(file.parent().unwrap()).unwrap();
+        fs::write(file, bytes).unwrap();
+        json!(sha256_hex(bytes))
+    };
+    let mut hashes = json!({});
+    for path in paths {
+        hashes[path] = publish(path, &original(path));
+    }
+    let check = |s: &mut CheckedScope, hashes: &Value, expected: &[(&str, &str)]| {
+        let registration = json!({
+            "schema": "ci-check-input-registration-v2",
+            "checks": [{"id":"SL-015","materials":paths,"material_excludes":[]}],
+            "published_materials": hashes
+        });
+        put(
+            &mut s.inputs.current,
+            REGISTRY,
+            registration.to_string().as_bytes(),
+        );
+        let rows = s.formula_findings(&managed).unwrap();
+        assert_eq!(rows.len(), expected.len(), "{rows:?}");
+        for (row, &(path, message)) in rows.into_iter().zip(expected) {
+            assert_eq!(String::from_utf16(&row.path.unwrap()).unwrap(), path);
+            assert_eq!(String::from_utf16(&row.message.unwrap()).unwrap(), message);
+            assert_eq!(row.effect, None);
+        }
+    };
+
+    // The host registers all five locks but has no FILEMAP match for the Lean lock.
+    let map = br#"schema_version=6
+files=[{pattern="tools/**",exclude=["tools/StrataLint.Lean/packages.lock.json"],kind="program",admission_plane="judge",produced_by="none",consumed_by=["dotnet"],verified_by=["dotnet-test"],artifact_id="none",runtime_disposition="committed-source"}]
+residence_policy={case_id="X",desired="x",known_violation_count=0,status="x"}
+evidence.artifact_kinds.txt={profile="opaque-text",selectors=["x"],path_selectors=["formal"]}
+"#;
+    let mut host = scope(&[("Meta/FILEMAP.toml", Some(map))]);
+    let mismatch = |path: &str| {
+        format!(
+            "invalid check material registration: {REGISTRY}: SL-015: \
+                 invalid published material: {path}: published member SHA-256 mismatch"
+        )
+    };
+    hashes[CLI] = publish(CLI, b"{");
+    let mut stale = hashes.clone();
+    stale[TOWER] = json!("0".repeat(64));
+    check(&mut host, &stale, &[(REGISTRY, &mismatch(TOWER))]);
+    let invalid = "invalid JSON: Expected depth to be zero at the end of the JSON payload. \
+                   There is an open JSON object or array that should be closed. \
+                   LineNumber: 0 | BytePositionInLine: 1.";
+    check(&mut host, &hashes, &[(CLI, invalid)]);
+
+    let unbound = br#"{"dependencies":[{"formula":"unbound","refs":{}}]}"#;
+    let message = "unbound formula ref unbound";
+    hashes[CLI] = publish(CLI, unbound);
+    let lean_hash = publish(LEAN, unbound);
+    check(&mut host, &hashes, &[(REGISTRY, &mismatch(LEAN))]);
+    hashes[LEAN] = lean_hash;
+    check(&mut host, &hashes, &[(CLI, message)]);
+    let mut all = scope(&[]);
+    check(&mut all, &hashes, &[(CLI, message), (LEAN, message)]);
+    for path in [CLI, LEAN] {
+        hashes[path] = publish(path, &original(path));
+    }
+    check(&mut host, &hashes, &[]);
+    check(&mut all, &hashes, &[]);
+}

@@ -273,3 +273,116 @@ evidence.artifact_kinds.txt={profile="opaque-text",selectors=["x"],path_selector
     put(&mut scope.inputs.current, "a.json", b"{}");
     assert!(scope.current_ledger(managed).unwrap().is_empty());
 }
+
+#[test]
+#[ignore = "requires the installed admission package"]
+fn installed_ledger_tower_contract() {
+    use super::super::tests::scope;
+    use crate::report_sources::sha256_hex;
+    use std::{fs, path::PathBuf};
+
+    const TOWER: &str = "tools/TOWER.yaml";
+    const COMMAND: &str = "trureturing-admission";
+    const ENDING: &str = "structured artifact must end with exactly one LF";
+    const ROOT: &str = "invalid TOWER schema: tower root keys are not canonical";
+    let root = PathBuf::from(std::env::var_os("RUNNER_TEMP").expect("RUNNER_TEMP"));
+    let installed = root.join("installed");
+    let temp = tempfile::tempdir_in(root).unwrap();
+    let managed = temp.path().join("managed");
+    let member = managed.join("CheckMaterials").join(TOWER);
+    fs::create_dir_all(member.parent().unwrap()).unwrap();
+    let valid = fs::read(installed.join("managed/CheckMaterials").join(TOWER)).unwrap();
+    let registered = |bytes: &[u8]| {
+        let registration = serde_json::json!({
+            "schema": "ci-check-input-registration-v2",
+            "checks": [{"id":"SL-015","materials":[TOWER],"material_excludes":[]}],
+            "published_materials": {(TOWER): sha256_hex(bytes)}
+        });
+        scope(&[(
+            "Meta/ci-checks.json",
+            Some(registration.to_string().as_bytes()),
+        )])
+    };
+    let check = |candidate: &CheckedScope, expected: Option<&str>| {
+        let rows = candidate.current_ledger(&managed).unwrap();
+        assert_eq!(
+            rows.len(),
+            usize::from(expected.is_some()),
+            "{expected:?}: {rows:?}"
+        );
+        if let Some(message) = expected {
+            assert_eq!(rows[0].path, Some(wide(TOWER)));
+            assert_eq!(rows[0].effect, None);
+            assert_eq!(
+                String::from_utf16(rows[0].message.as_ref().unwrap()).unwrap(),
+                message
+            );
+        }
+    };
+
+    // A format failure must not even start the schema reader.
+    check(
+        &scope(&[(TOWER, Some(b"missing_required: []"))]),
+        Some(ENDING),
+    );
+    fs::copy(installed.join(COMMAND), temp.path().join(COMMAND)).unwrap();
+    for (text, message) in [
+        ("missing_required: []\n", ROOT),
+        ("schema_version: 1\ncomponents: []\nother: []\n", ROOT),
+        (
+            "schema_version: 1\nschema_version: 2\n",
+            "invalid TOWER schema: duplicate key 'schema_version' on line 2",
+        ),
+        (
+            "schema_version: 1\ncomponents:\n  - id: x\nbootstrap: []\n",
+            "invalid TOWER schema: tower components[0] keys are not canonical",
+        ),
+        (
+            "schema_version: 1\ncomponents: []\nbootstrap: []\n",
+            "invalid TOWER schema: tower bootstrap must be a mapping",
+        ),
+        ("missing_required: []", ENDING),
+    ] {
+        let bytes = text.as_bytes();
+        fs::write(&member, bytes).unwrap();
+        let mut candidate = registered(bytes);
+        check(&candidate, Some(message));
+        put(&mut candidate.inputs.current, TOWER, bytes);
+        check(&candidate, Some(message));
+        fs::remove_file(&member).unwrap();
+        check(&candidate, Some(message));
+        candidate.inputs.current.files.shift_remove(TOWER);
+        check(&candidate, None);
+    }
+
+    let original = registered(&valid);
+    let bad = b"missing_required: []\n";
+    fs::write(&member, bad).unwrap();
+    check(&original, None);
+    let mut candidate = registered(bad);
+    check(&candidate, Some(ROOT));
+    put(&mut candidate.inputs.current, TOWER, &valid);
+    check(&candidate, None);
+    candidate.inputs.current.files.shift_remove(TOWER);
+    candidate
+        .inputs
+        .current
+        .inventory
+        .insert(TOWER.into(), Some("100644".into()));
+    check(&candidate, None);
+
+    let minimal = b"schema_version: 1\ncomponents: []\nbootstrap:\n  id: root\n  judge: x\n  reason: external\n  commit: abc\n  pull_request: 1\n  verification: pending\n";
+    for (bytes, candidate) in [
+        (minimal.as_slice(), registered(minimal)),
+        (valid.as_slice(), original),
+    ] {
+        fs::write(&member, bytes).unwrap();
+        assert_eq!(
+            materials::published_tower(&candidate.inputs.current, &managed)
+                .unwrap()
+                .as_deref(),
+            Some(bytes)
+        );
+        check(&candidate, None);
+    }
+}

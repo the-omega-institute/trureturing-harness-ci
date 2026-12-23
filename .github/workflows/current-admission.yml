@@ -219,7 +219,13 @@ jobs:
           (
             cd ci-detect
             export CARGO_TARGET_DIR="$RUNNER_TEMP/admission-target"
-            for contract in engineering::tests::installed_engineering_contract admission_plane::manifest::tests::installed_filemap_contract; do
+            for contract in \
+              engineering::tests::installed_engineering_contract \
+              admission_plane::manifest::tests::installed_filemap_contract \
+              source_entry::materials::tests::installed_registered_materials_contract \
+              source_entry::materials::tower::tests::installed_published_tower_contract \
+              source_entry::scoped::closure::formula::tests::installed_formula_materials_contract \
+              source_entry::scoped::closure::ledger::tests::installed_ledger_tower_contract; do
               log="$RUNNER_TEMP/$contract.log"
               cargo test --locked --lib "$contract" -- --ignored --exact > "$log" || { cat "$log"; exit 1; }
               grep -F "test $contract ... ok" "$log"

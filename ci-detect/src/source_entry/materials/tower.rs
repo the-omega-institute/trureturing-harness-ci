@@ -86,3 +86,91 @@ pub(in crate::source_entry) fn published_tower(
         _ => Err("invalid installed material source selection".into()),
     }
 }
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::{report_sources::sha256_hex, source_entry::snapshot::Entry};
+    use serde_json::{Value, json};
+
+    #[test]
+    #[ignore = "requires the installed admission package"]
+    fn installed_published_tower_contract() {
+        let root =
+            Path::new(&std::env::var_os("RUNNER_TEMP").expect("RUNNER_TEMP")).join("installed");
+        assert!(root.is_absolute());
+        let managed = root.join("managed");
+        let bytes = std::fs::read(managed.join("CheckMaterials").join(TOWER)).unwrap();
+        let digest = sha256_hex(&bytes);
+        let entry = |text: &str| Entry {
+            body: Some(Arc::from(text.as_bytes())),
+            identity: None,
+            mode: "100644",
+        };
+        let snapshot = |materials: &[&str], hash: &str| {
+            let registration = json!({
+                "schema": "ci-check-input-registration-v2",
+                "checks": [{"id": "SL-015", "materials": materials, "material_excludes": []}],
+                "published_materials": {(TOWER): hash}
+            });
+            let mut s = Snapshot::default();
+            s.files
+                .insert(REGISTRY.into(), entry(&registration.to_string()));
+            s
+        };
+        let check = |s: &Snapshot, expected: bool, case: &str| {
+            let actual = published_tower(s, &managed).unwrap();
+            assert_eq!(actual.is_some(), expected, "{case}");
+            if let Some(raw) = actual {
+                assert!(
+                    raw.as_ref() == bytes.as_slice(),
+                    "{case}: wrong TOWER bytes"
+                );
+            }
+        };
+
+        let glob = "tools/*.yaml";
+        check(&snapshot(&[], &digest), false, "not declared");
+        check(&snapshot(&[glob], &digest), false, "glob only");
+        check(&snapshot(&[glob, TOWER], &digest), true, "glob and literal");
+        check(&snapshot(&[TOWER], &"0".repeat(64)), false, "wrong digest");
+        let mut s = snapshot(&[TOWER], &digest);
+        check(&s, true, "literal");
+        s.inventory.insert(TOWER.into(), Some("100644".into()));
+        check(&s, false, "indexed but absent");
+        s.inventory.insert(TOWER.into(), None);
+        check(&s, true, "observed without pin");
+        s.files.insert(TOWER.into(), entry("local\n"));
+        check(&s, false, "local");
+
+        let mut pinned = snapshot(&[TOWER], &digest);
+        pinned.inventory.insert(PIN.into(), Some("100644".into()));
+        check(&pinned, false, "indexed but absent pin");
+        let unknown = json!({"sha256": "f".repeat(64)});
+        pinned.files.insert(PIN.into(), entry(&unknown.to_string()));
+        check(&pinned, false, "unrecognized pin");
+
+        let fixtures: Value =
+            serde_json::from_str(include_str!("../../../tests/protected-delta.json")).unwrap();
+        let mut counts = [0, 0];
+        for archive in fixtures["archives"].as_array().unwrap() {
+            let Some(expected) = archive["tower"].as_bool() else {
+                continue;
+            };
+            counts[usize::from(expected)] += 1;
+            let tag = archive["tag"].as_str().unwrap();
+            let pin = json!({"sha256": archive["sha256"].as_str().unwrap()});
+            let mut s = snapshot(&[TOWER], &digest);
+            s.files.insert(PIN.into(), entry(&pin.to_string()));
+            check(&s, expected, tag);
+            s.inventory.insert(TOWER.into(), None);
+            check(&s, false, "observed with pin");
+            s.inventory.insert(TOWER.into(), Some("100644".into()));
+            check(&s, false, "indexed with pin");
+            s.inventory.shift_remove(TOWER);
+            s.files.insert(TOWER.into(), entry("local\n"));
+            check(&s, false, "local with pin");
+        }
+        assert_eq!(counts, [1, 3]);
+    }
+}

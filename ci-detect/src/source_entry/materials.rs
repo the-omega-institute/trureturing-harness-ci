@@ -1591,6 +1591,216 @@ mod tests {
     const CLI_LOCK: &str = "tools/StrataLint.Cli/packages.lock.json";
 
     #[test]
+    fn globs_do_not_issue_members_and_missing_literals_keep_declaration_order() {
+        use crate::source_entry::snapshot::Entry;
+        let entry = |body: &[u8]| Entry {
+            body: Some(body.into()),
+            mode: "100644",
+            identity: None,
+        };
+        let engine = "tools/StrataLint.Engine/packages.lock.json";
+        let package = tempfile::tempdir().unwrap();
+        let managed = package.path();
+        let lock = managed.join("CheckMaterials").join(CLI_LOCK);
+        fs::create_dir_all(lock.parent().unwrap()).unwrap();
+        let raw = b"{}\n";
+        fs::write(&lock, raw).unwrap();
+        let select = |paths: &[&str], local: bool| {
+            let mut now = Snapshot::default();
+            now.files.insert(ANALYZER.into(), entry(b"bad declaration"));
+            let registry = json!({
+                "schema":"ci-check-input-registration-v2",
+                "checks":[{"id":"SL-003","materials": paths,"material_excludes":[]}],
+                "published_materials":{(CLI_LOCK):sha256_hex(raw)}
+            });
+            now.files
+                .insert(REGISTRY.into(), entry(registry.to_string().as_bytes()));
+            if local {
+                now.files.insert(engine.into(), entry(b"local"));
+            }
+            read(&now, managed).map_err(|e| match e {
+                Failure::Invalid(m) => m,
+                Failure::Infrastructure(m) => panic!("{m}"),
+            })
+        };
+        let glob = "tools/*/packages.lock.json";
+        let analyzers = "tools/Architecture/*.txt";
+        let items = select(&[glob, analyzers], true).unwrap();
+        assert_eq!(items, [(engine.into(), Arc::from(b"local".as_slice()))]);
+        let items = select(&[glob, analyzers, CLI_LOCK], false).unwrap();
+        assert_eq!(items, [(CLI_LOCK.into(), Arc::from(raw.as_slice()))]);
+
+        fs::write(&lock, b"corrupt").unwrap();
+        for missing in [engine, "tools/TOWER.yaml", "tools/Architecture/Other.txt"] {
+            assert_eq!(
+                select(&[missing, CLI_LOCK, ANALYZERS[0]], false).unwrap_err(),
+                format!(
+                    "invalid check material registration: {REGISTRY}: SL-003: registered input is absent: SL-003: {missing}"
+                )
+            );
+        }
+        assert_eq!(
+            select(&[CLI_LOCK, engine], false).unwrap_err(),
+            format!(
+                "invalid check material registration: {REGISTRY}: SL-003: invalid published material: {CLI_LOCK}: published member SHA-256 mismatch"
+            )
+        );
+    }
+
+    // The two registrations are unmodified inputs from trureturing 5d8e06d4.
+    // Compare the bytes with the independent release, not the staging directory.
+    #[test]
+    #[ignore = "requires the installed admission package"]
+    fn installed_registered_materials_contract() {
+        use crate::source_entry::{git::PIN, snapshot::Entry};
+        use std::path::PathBuf;
+        let root = PathBuf::from(std::env::var_os("RUNNER_TEMP").unwrap());
+        let managed = root.join("installed/managed");
+        let reference = root.join("reference/managed");
+        let mut now = Snapshot::default();
+        let mut put = |path: &str, body: &[u8]| {
+            now.files.insert(
+                path.into(),
+                Entry {
+                    body: Some(body.into()),
+                    mode: "100644",
+                    identity: None,
+                },
+            );
+        };
+        put(
+            REGISTRY,
+            include_bytes!("../../tests/fixtures/ci-checks.json"),
+        );
+        put(
+            ANALYZER,
+            include_bytes!("../../tests/fixtures/managed-analyzer-inputs.json"),
+        );
+        for name in [
+            "global.json",
+            "Directory.Build.props",
+            "Directory.Packages.props",
+            ".editorconfig",
+            ".config/mise/conf.d/reg-interface.toml",
+            ".config/mise/conf.d/reg-workspace.toml",
+            "Reg/lakefile.toml",
+            "Reg/lake-manifest.json",
+            "Meta/domains.yaml",
+        ] {
+            put(name, format!("{name}\r\n").as_bytes());
+        }
+        let verify = |snapshot: &Snapshot| {
+            for (formula, result) in [
+                (false, read(snapshot, &managed)),
+                (true, formula_inputs(snapshot, &managed)),
+            ] {
+                let entries = result.unwrap_or_else(|e| match e {
+                    Failure::Invalid(m) | Failure::Infrastructure(m) => panic!("{m}"),
+                });
+                let mut expected: Vec<&str> = snapshot
+                    .files
+                    .keys()
+                    .map(String::as_str)
+                    .filter(|path| {
+                        formula
+                            || !path.starts_with(".config/") && ![REGISTRY, ANALYZER].contains(path)
+                    })
+                    .chain(ANALYZERS)
+                    .chain(
+                        PUBLISHED
+                            .into_iter()
+                            .filter(|p| formula || *p != "tools/TOWER.yaml"),
+                    )
+                    .collect();
+                expected.sort_unstable();
+                assert_eq!(expected.len(), if formula { 20 } else { 15 });
+                assert_eq!(
+                    entries.iter().map(|(p, _)| p.as_str()).collect::<Vec<_>>(),
+                    expected
+                );
+                for (path, body) in entries {
+                    if let Some(local) = snapshot.files.get(&path) {
+                        assert_eq!(body.as_ref(), local.bytes(), "{path}");
+                    } else {
+                        let member = if ANALYZERS.contains(&path.as_str()) {
+                            reference
+                                .join("Scripting")
+                                .join(Path::new(&path).file_name().unwrap())
+                        } else {
+                            reference.join("CheckMaterials").join(&path)
+                        };
+                        assert_eq!(body.as_ref(), fs::read(member).unwrap(), "{path}");
+                    }
+                }
+            }
+        };
+        verify(&now);
+        now.inventory.insert(PIN.into(), None);
+        now.inventory.insert(CLI_LOCK.into(), None);
+        verify(&now);
+        for key in [CLI_LOCK, PIN] {
+            now.inventory.insert(key.into(), Some("100644".into()));
+            assert!(matches!(read(&now,&managed),Err(Failure::Invalid(m))
+                if m == format!("invalid check material registration: {REGISTRY}: SL-003: registered input is absent: SL-003: {CLI_LOCK}")));
+            assert!(
+                matches!(formula_inputs(&now,&managed),Err(Failure::Invalid(m))
+                if m == format!("invalid check material registration: {REGISTRY}: SL-015: registered input is absent: SL-015: {CLI_LOCK}"))
+            );
+            now.inventory.insert(key.into(), None);
+        }
+        now.inventory.clear();
+        // Bad analyzer declarations must fail through both actual consumers.
+        let original = now.files[ANALYZER].body.clone();
+        let declaration: Value = serde_json::from_str(now.text(ANALYZER).unwrap()).unwrap();
+        let main = ANALYZERS[0];
+        let valid = declaration.to_string();
+        let hash = declaration["files"][main].as_str().unwrap();
+        // Keep duplicate properties in the input to the declaration reader.
+        let extra =
+            |key: &str| valid.replace(r#""files":{"#, &format!(r#""files":{{"{key}":"{hash}","#));
+        let invalid = format!("invalid or duplicate analyzer digest: {main}");
+        let mut incomplete = declaration.clone();
+        incomplete["files"].as_object_mut().unwrap().remove(main);
+        for (document, reason) in [
+            (
+                valid.replace("inputs-v1", "inputs-v2"),
+                "expected managed-analyzer-inputs-v1 with files",
+            ),
+            (
+                valid.replace(hash, &hash.to_ascii_uppercase()),
+                invalid.as_str(),
+            ),
+            (extra(main), invalid.as_str()),
+            (
+                extra("other.txt"),
+                "invalid or duplicate analyzer digest: other.txt",
+            ),
+            (
+                incomplete.to_string(),
+                "expected all three analyzer digests",
+            ),
+        ] {
+            now.files.get_mut(ANALYZER).unwrap().body = Some(document.into_bytes().into());
+            for (id, result) in [
+                ("SL-003", read(&now, &managed)),
+                ("SL-015", formula_inputs(&now, &managed)),
+            ] {
+                let expected = format!(
+                    "invalid check material registration: {REGISTRY}: {id}: invalid analyzer declaration: {ANALYZER}: {reason}"
+                );
+                assert!(
+                    matches!(result, Err(Failure::Invalid(message)) if message == expected),
+                    "{id}"
+                );
+            }
+        }
+        now.files.get_mut(ANALYZER).unwrap().body = original;
+        verify(&now);
+        assert_eq!(now.files.len(), 11);
+        assert!(now.files.keys().all(|name| !name.starts_with("tools/")));
+    }
+
+    #[test]
     fn published_lock_rejects_missing_empty_and_linked_members_then_recovers() {
         let package = tempfile::tempdir().unwrap();
         let root = package.path();
