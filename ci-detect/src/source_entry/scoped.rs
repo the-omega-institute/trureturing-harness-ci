@@ -1,5 +1,4 @@
-//! Native current/delta input stage. The installed commands still run
-//! the complete managed admission pipeline after validating their arguments.
+//! Native current and protected delta admission with in-process Scribe facts.
 mod bootstrap;
 pub use bootstrap::Delta;
 mod closure;

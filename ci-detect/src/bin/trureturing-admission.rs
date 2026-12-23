@@ -177,13 +177,23 @@ fn main() {
         std::process::exit(2);
     });
     let managed = executable.with_file_name("managed");
-    if arguments[0] == "check-source" {
+    if arguments[0] != "capacity-audit" {
         let root = env::current_dir().unwrap_or_else(|error| {
             use std::io::Write;
             let _ = writeln!(io::stderr().lock(), "INFRASTRUCTURE_FAILURE {error}");
             std::process::exit(2);
         });
-        std::process::exit(check_source(&root, &managed, &arguments[1..]).write_console());
+        let result = if arguments[0] == "check-source" {
+            check_source(&root, &managed, &arguments[1..])
+        } else {
+            let options = scoped::parse(&arguments).expect("validated scoped arguments");
+            let workspace = env::var_os(REPORT_WORKSPACE);
+            // SAFETY: the release binds this executable to its adjacent Scribe
+            // application and nethost. The command owns the CLR and uses the
+            // caller's trusted dotnet installation outside the checked tree.
+            unsafe { options.check_installed(&root, &managed, workspace.as_deref().map(Path::new)) }
+        };
+        std::process::exit(result.write_console());
     }
     // The decoded manifest determines whether this check consumes a report.
     let mut command = Command::new("dotnet");
