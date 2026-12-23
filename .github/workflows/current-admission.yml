@@ -329,6 +329,25 @@ jobs:
           test "$rc" -eq 2
           test ! -s missing.out
           grep -E '^INFRASTRUCTURE_FAILURE Missing Scribe installation file .*/managed/StrataLint[.]Scribe[.]dll$' missing.err
+          # The audit must use the index even without the Scribe application.
+          for state in empty blocked recovered; do
+            case "$state" in
+              empty) expected=0 ;;
+              blocked)
+                awk 'BEGIN {for(i=0;i<1001;i++) print "x"}' > audited.md
+                git add audited.md
+                : > audited.md
+                expected=1 ;;
+              recovered) git add audited.md; expected=0 ;;
+            esac
+            for stage in reference installed; do
+              rc=0
+              "$RUNNER_TEMP/$stage/trureturing-admission" capacity-audit > "$stage.out" 2> "$stage.err" || rc=$?
+              test "$rc" -eq "$expected"
+            done
+            cmp reference.out installed.out
+            cmp reference.err installed.err
+          done
           mv "$RUNNER_TEMP/saved.dll" "$managed/StrataLint.Scribe.dll"
           rc=0
           "$cli" check-current --changed-paths-from changed > restored.out 2> restored.err || rc=$?

@@ -259,6 +259,18 @@ pub fn capacity_audit_blocks(count: u32, hard: u32, directory: bool, tolerance: 
     current_capacity(count, hard, hard, directory, tolerance) == 2
 }
 
+// Reject an oversized entry before requesting the preceding batch.
+// The target is a split point, not an individual blob limit.
+pub fn audit_batch(used: usize, frame: usize, target: usize, maximum: usize)
+    -> (split: Option<bool>)
+    ensures
+        split.is_none() == (frame > maximum),
+        split.is_some() ==> split.unwrap() == (used != 0 && used as int + frame as int > target),
+{
+    if frame > maximum { None }
+    else { Some(used != 0 && (used > target || frame > target - used)) }
+}
+
 pub fn gid_digits(digits: &[u8], count: usize) -> (valid: bool)
     ensures valid == (digits@.len() == count
         && forall|i: int| 0 <= i < digits@.len() ==> 48 <= #[trigger] digits@[i] <= 57),

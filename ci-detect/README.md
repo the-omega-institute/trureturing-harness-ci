@@ -34,6 +34,8 @@ Verus checks the option mask transition and the required changed-paths option. T
 
 `trureturing-admission check-source --current [--protected-base SHA]` runs the local gate and CI source prerequisite in Rust. Run it from the checkout root with Git on a trusted PATH. The reader takes the current snapshot before validating the optional protected base. It uses the installed materials and native helpers under `managed/` without starting .NET. It writes the rule catalog to stdout and findings to stderr. Exit 0 accepts the source, 1 reports a blocking finding and 2 reports a usage or infrastructure failure.
 
+Run `trureturing-admission capacity-audit` from the checkout root to inspect the staged blobs. This Rust command reads the Git index, batches the objects and runs the installed audit-counts evaluator without starting .NET. Exit 0 accepts the index, 1 prints capacity findings and 2 indicates a usage or infrastructure failure.
+
 A closed pipe on either output stream preserves the check result and output on the other stream. Other errors writing the catalog or diagnostics exit 2.
 
 Verus checks argument forms, stage order and the decision to stop at the first failed step. Files, Git and process execution are trusted inputs. The native reader searches PATH for Git. It preserves the launch error for an inaccessible regular file named `git` in the checkout and does not implicitly run a checkout executable.

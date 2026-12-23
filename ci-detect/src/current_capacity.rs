@@ -22,7 +22,7 @@ struct Row {
     count: u32,
 }
 
-#[derive(Serialize)]
+#[derive(Deserialize, Serialize)]
 #[serde(rename_all = "PascalCase")]
 struct Finding {
     path: String,
@@ -179,7 +179,7 @@ pub fn stages(input: impl Read, output: impl Write) -> Result<(), Box<dyn std::e
     Ok(())
 }
 
-#[derive(Deserialize)]
+#[derive(Deserialize, Serialize)]
 #[serde(deny_unknown_fields)]
 struct Audit {
     hard: u32,
@@ -187,6 +187,61 @@ struct Audit {
     tolerance: u32,
     artifacts: Vec<Row>,
     directories: Vec<Row>,
+}
+
+// The repository audit receives the complete index, including data files.
+pub(crate) fn index_audit_request(files: &[(String, u32)]) -> impl Serialize {
+    use crate::capacity_facts;
+    let names: Vec<Vec<_>> = files
+        .iter()
+        .map(|(path, _)| path.encode_utf16().collect())
+        .collect();
+    let paths: Vec<_> = names.iter().map(Vec::as_slice).collect();
+    let artifacts = files
+        .iter()
+        .zip(&paths)
+        .filter(|(_, path)| capacity_facts::exclusions(path) & 2 == 0)
+        .map(|((path, count), _)| Row {
+            path: path.clone(),
+            count: *count,
+        })
+        .collect();
+    let directories = capacity_facts::groups(&paths, None, true)
+        .into_iter()
+        .map(|(name, group)| Row {
+            path: String::from_utf16_lossy(name),
+            count: group.count as u32,
+        })
+        .collect();
+    Audit {
+        hard: 1000,
+        limit: 96,
+        tolerance: 192,
+        artifacts,
+        directories,
+    }
+}
+
+// Only the CLI sorts the combined findings. audit-counts keeps input order.
+pub(crate) fn index_audit_reply(data: &[u8]) -> Result<Vec<(String, String)>, String> {
+    const INVALID: &str = "invalid audit-counts diagnostics";
+    let mut rows: Vec<Finding> = serde_json::from_slice(data).map_err(|_| INVALID)?;
+    if rows
+        .iter()
+        .any(|row| row.path.is_empty() || row.message.is_empty())
+    {
+        return Err(INVALID.into());
+    }
+    rows.sort_by(|a, b| {
+        a.path
+            .encode_utf16()
+            .cmp(b.path.encode_utf16())
+            .then_with(|| a.message.encode_utf16().cmp(b.message.encode_utf16()))
+    });
+    Ok(rows
+        .into_iter()
+        .map(|row| (row.path, row.message))
+        .collect())
 }
 
 pub fn audit(input: impl Read, output: impl Write) -> Result<(), Box<dyn std::error::Error>> {
