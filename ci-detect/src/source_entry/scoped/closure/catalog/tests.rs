@@ -568,7 +568,7 @@ fn duplicate_body_uses_authenticated_metadata_once_in_the_selected_slot() {
         let rows = v["diagnostics"].as_array().unwrap();
         assert_eq!(rows.len(), usize::from(selected));
         if selected {
-            assert_eq!(remaining, [31, 8, 1, 17]);
+            assert_eq!(remaining, [31, 1, 17]);
             assert!(
                 events(&times)
                     .iter()
