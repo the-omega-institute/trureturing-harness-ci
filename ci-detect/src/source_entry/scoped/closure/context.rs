@@ -4,11 +4,13 @@ use crate::{coordinates, gid::semantic_path::frozen_owner, policy, source_entry:
 use std::collections::HashSet;
 
 mod affected;
+mod anchors;
 mod badges;
 mod blueprint;
 mod content;
 mod hearts;
 mod hearts_delta;
+mod literature;
 mod manifests;
 mod module_state;
 mod utility;

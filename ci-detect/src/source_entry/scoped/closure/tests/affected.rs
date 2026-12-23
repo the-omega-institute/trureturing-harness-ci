@@ -139,7 +139,7 @@ fn a_body_failure_precedes_later_applicability_and_preserves_replay() {
             } else {
                 assert_eq!(
                     error,
-                    "Repository file must be strict UTF-8: Library/queries.yaml."
+                    "Unable to translate bytes [FF] at index 0 from specified code page to Unicode."
                 );
                 assert_eq!(visits, &PRIORITY[..18]);
             }

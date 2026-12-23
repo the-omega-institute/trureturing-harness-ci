@@ -3,13 +3,12 @@
 use super::{DeltaRuleContext, Result, utility};
 use crate::source_entry::scoped::seeds::stem_kind;
 use crate::{
-    capacity_facts, gid,
+    capacity_facts,
     policy::{
         dispatch::{self, DeltaStep},
         duplicate, hearts_delta, judge_inputs, lean_closure,
     },
     source_entry::rules::PRIORITY,
-    tower::yaml::{self, Value},
 };
 
 #[repr(u8)]
@@ -72,30 +71,6 @@ impl DeltaRuleContext<'_> {
                 ),
             )
         })
-    }
-
-    fn literature_affected(&self) -> Result<bool> {
-        const QUERIES: &str = "Library/queries.yaml";
-        let changes = self.delta.raw();
-        if changes.contains_key(QUERIES) {
-            return Ok(true);
-        }
-        if !self.current.files.contains_key(QUERIES) {
-            return Ok(false);
-        }
-        // A malformed query document contributes no references here.
-        let Ok(Value::Map(root)) = yaml::parse(self.current.text(QUERIES)?) else {
-            return Ok(false);
-        };
-        let Some(Value::List(queries)) = root.get("queries") else {
-            return Ok(false);
-        };
-        Ok(queries.iter().any(|query| {
-            let Value::Map(fields) = query else { return false };
-            matches!(fields.get("source_path"), Some(Value::Text(path)) if changes.contains_key(path))
-                || matches!(fields.get("target_gid"), Some(Value::Text(gid)) if
-                    gid::target_path(gid).is_some_and(|path| changes.contains_key(&path)))
-        }))
     }
 
     fn affected(&self, rule: DeltaRule) -> Result<bool> {

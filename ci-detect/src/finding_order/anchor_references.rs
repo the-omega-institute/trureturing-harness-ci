@@ -6,7 +6,7 @@ type Result<T> = std::result::Result<T, ()>;
 
 #[repr(i32)]
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
-enum Field {
+pub(crate) enum Field {
     Header,
     Affected,
     Parse,
@@ -26,22 +26,14 @@ struct Reader {
     lookup: Lookup,
 }
 
-impl Reader {
-    fn number(&self, field: Field, file: i32, index: i32) -> Result<i32> {
+impl AnchorReader<()> for Reader {
+    fn number(&mut self, field: Field, file: i32, index: i32) -> Result<i32> {
         let mut ignored = ptr::null();
         let n = (self.read)(field, file, index, &mut ignored);
         (n >= 0).then_some(n).ok_or(())
     }
 
-    fn flag(&self, field: Field, file: i32, index: i32) -> Result<bool> {
-        match self.number(field, file, index)? {
-            0 => Ok(false),
-            1 => Ok(true),
-            _ => Err(()),
-        }
-    }
-
-    fn text(&self, field: Field, file: i32, index: i32) -> Result<Option<Vec<u16>>> {
+    fn text(&mut self, field: Field, file: i32, index: i32) -> Result<Option<Vec<u16>>> {
         let mut data = ptr::null();
         match (self.read)(field, file, index, &mut data) {
             -1 if field == Field::Import => Ok(None),
@@ -55,9 +47,40 @@ impl Reader {
         }
     }
 
-    fn reachable(&self, file: i32, index: i32) -> Result<bool> {
-        let start = self.text(Field::Start, file, index)?.ok_or(())?;
-        let target = self.text(Field::Target, file, index)?.ok_or(())?;
+    fn lookup(&mut self, module: &[u16]) -> Result<i32> {
+        Ok((self.lookup)(module.as_ptr(), module.len() as i32))
+    }
+
+    fn invalid() {}
+}
+
+// Both readers observe the same ordered headers and lazy import lookups.
+pub(crate) trait AnchorReader<E> {
+    fn number(&mut self, field: Field, file: i32, index: i32) -> std::result::Result<i32, E>;
+    fn text(
+        &mut self,
+        field: Field,
+        file: i32,
+        index: i32,
+    ) -> std::result::Result<Option<Vec<u16>>, E>;
+    fn lookup(&mut self, module: &[u16]) -> std::result::Result<i32, E>;
+    fn invalid() -> E;
+
+    fn flag(&mut self, field: Field, file: i32, index: i32) -> std::result::Result<bool, E> {
+        match self.number(field, file, index)? {
+            0 => Ok(false),
+            1 => Ok(true),
+            _ => Err(Self::invalid()),
+        }
+    }
+
+    fn reachable(&mut self, file: i32, index: i32) -> std::result::Result<bool, E> {
+        let start = self
+            .text(Field::Start, file, index)?
+            .ok_or_else(Self::invalid)?;
+        let target = self
+            .text(Field::Target, file, index)?
+            .ok_or_else(Self::invalid)?;
         let mut pending = vec![start];
         let mut visited = IndexSet::new();
         while let Some(module) = anchor::take(&mut pending) {
@@ -66,10 +89,10 @@ impl Reader {
                 continue;
             }
             let module = &visited[slot];
-            let count = (self.lookup)(module.as_ptr(), module.len() as i32);
+            let count = self.lookup(module)?;
             match count {
                 -1 => continue,
-                n if n < 0 => return Err(()),
+                n if n < 0 => return Err(Self::invalid()),
                 _ => {}
             }
             for row in 0..count {
@@ -80,7 +103,7 @@ impl Reader {
                 // A null import compares unequal and then reaches the original
                 // dictionary lookup, which owns the argument exception.
                 if self.flag(Field::Contains, file, row)? {
-                    let child = import.ok_or(())?;
+                    let child = import.ok_or_else(Self::invalid)?;
                     let seen = visited.contains(&child);
                     anchor::follow(&mut pending, child, seen);
                 }
@@ -89,7 +112,7 @@ impl Reader {
         Ok(false)
     }
 
-    fn evaluate(&self, paths: &[&[u16]], all: bool) -> Result<()> {
+    fn evaluate(&mut self, paths: &[&[u16]], all: bool) -> std::result::Result<(), E> {
         for file in super::ordered(paths, 0) {
             let count = self.number(Field::Header, file, 0)?;
             let mut scope = anchor::scope(count as usize, all, None);
@@ -107,7 +130,7 @@ impl Reader {
                     2 => Kind::MathlibModule,
                     3 => Kind::MathlibDeclaration,
                     4 => Kind::Other,
-                    _ => return Err(()),
+                    _ => return Err(Self::invalid()),
                 };
                 let mut action = anchor::judge(kind, None);
                 if action == Action::Search {
@@ -117,10 +140,10 @@ impl Reader {
                     Action::Skip => continue,
                     Action::Undecidable => Field::Undecidable,
                     Action::Unreachable => Field::Unreachable,
-                    Action::Search => return Err(()),
+                    Action::Search => return Err(Self::invalid()),
                 };
                 if self.number(field, file, index)? != 0 {
-                    return Err(());
+                    return Err(Self::invalid());
                 }
             }
         }

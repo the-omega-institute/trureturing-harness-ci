@@ -24,7 +24,7 @@ pub(in super::super) fn member(path: &str) -> bool {
     )
 }
 
-pub(super) use crate::source_entry::reg::module;
+pub(in super::super) use crate::source_entry::reg::module;
 
 impl<'a> ReportScope<'a> {
     pub(super) fn project(

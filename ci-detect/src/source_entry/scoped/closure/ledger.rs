@@ -34,7 +34,7 @@ impl CheckedScope {
     }
 }
 
-fn tasks(snapshot: &Snapshot) -> Result<Tasks> {
+pub(super) fn tasks(snapshot: &Snapshot) -> Result<Tasks> {
     let mut formal: Vec<_> = snapshot
         .files
         .iter()

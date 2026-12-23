@@ -2,7 +2,7 @@ use crate::coordinates::{Exchange, Issue, PathRule};
 use crate::policy::{blueprint, finding};
 use std::{mem, ptr, slice};
 
-mod anchor_references;
+pub(crate) mod anchor_references;
 pub(crate) mod blueprint_stems;
 mod constructor_budget;
 mod domains;
