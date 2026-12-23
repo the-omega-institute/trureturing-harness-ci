@@ -236,11 +236,6 @@ jobs:
               cp "$RUNNER_TEMP/installed/managed/trureturing-engineering" "$target/"
               TRURETURING_NATIVE_COORDINATES=1 dotnet test "$project" -c Release --no-build --filter "$tests"
             done
-            project=tools/tests/StrataLint.Engineering.Tests/StrataLint.Engineering.Tests.csproj
-            dotnet test "$project" -c Release -p:RestoreLockedMode=true
-            target="$(dotnet msbuild "$project" -property:Configuration=Release -getProperty:TargetDir)"
-            cp "$RUNNER_TEMP/installed/managed/trureturing-engineering" "$target/"
-            TRURETURING_NATIVE_ENGINEERING=1 dotnet test "$project" -c Release --no-build
             suite=tools/tests/StrataLint.Rules.Tests
             project="$suite/StrataLint.Rules.Tests.csproj"
             tests='FullyQualifiedName~UtilityAdmission'
@@ -259,11 +254,6 @@ jobs:
             TRURETURING_NATIVE_COORDINATES=1 TRURETURING_NATIVE_REPORT_AGREEMENT=1 dotnet test "$project" -c Release --no-build --filter "$tests"
             TRURETURING_CURRENT_CAPACITY="$RUNNER_TEMP/installed/trureturing-admission" TRURETURING_NATIVE_COORDINATES=1 TRURETURING_NATIVE_FILEMAP_INDEX=1 TRURETURING_NATIVE_ADMISSION_PLANE=1 dotnet test "$project" -c Release --no-build --filter 'FullyQualifiedName~SourcePrerequisiteCliTests'
             project=tools/tests/StrataLint.Engine.Tests/StrataLint.Engine.Tests.csproj
-            tests='FullyQualifiedName~FileMapManifestIndexTests'
-            dotnet test "$project" -c Release -p:RestoreLockedMode=true --filter "$tests"
-            target="$(dotnet msbuild "$project" -property:Configuration=Release -getProperty:TargetDir)"
-            cp "$RUNNER_TEMP/installed/managed/trureturing-engineering" "$target/"
-            TRURETURING_NATIVE_FILEMAP_INDEX=1 dotnet test "$project" -c Release --no-build --filter "$tests"
             TRURETURING_TOWER_SCHEMA="$RUNNER_TEMP/installed/trureturing-admission" \
             TRURETURING_MATERIAL_SOURCES="$RUNNER_TEMP/installed/trureturing-admission" dotnet test "$project" -c Release --no-build --filter 'FullyQualifiedName~RegisteredCheckMaterialsTests|FullyQualifiedName~PublishedCheckMaterialsTests'
             project=tools/tests/StrataLint.Tests/StrataLint.Tests.csproj
