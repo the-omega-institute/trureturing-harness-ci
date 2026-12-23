@@ -10,6 +10,7 @@ use trureturing_ci_detect::policy::{
     gate_authority_options_complete, report_workspace_allowed, source_options_complete,
 };
 use trureturing_ci_detect::rule_build_inputs::RuleBuildInputs;
+use trureturing_ci_detect::source_entry::check_source;
 use trureturing_ci_detect::source_entry::scoped::{self, USAGE};
 
 const SOURCE_USAGE: &str =
@@ -194,7 +195,15 @@ fn main() {
         eprintln!("INFRASTRUCTURE_FAILURE cannot locate current admission: {error}");
         std::process::exit(2);
     });
-    let managed = executable.with_file_name("managed").join("StrataLint.dll");
+    let managed = executable.with_file_name("managed");
+    if arguments[0] == "check-source" {
+        let root = env::current_dir().unwrap_or_else(|error| {
+            use std::io::Write;
+            let _ = writeln!(io::stderr().lock(), "INFRASTRUCTURE_FAILURE {error}");
+            std::process::exit(2);
+        });
+        std::process::exit(check_source(&root, &managed, &arguments[1..]).write_console());
+    }
     // The decoded manifest determines whether this check consumes a report.
     let mut command = Command::new("dotnet");
     if !env::var_os(REPORT_WORKSPACE)
@@ -221,7 +230,7 @@ fn main() {
         .env("TRURETURING_NATIVE_TOWER", "1")
         .env("TRURETURING_TOWER_SCHEMA", &executable)
         .env("TRURETURING_MATERIAL_SOURCES", &executable)
-        .arg(managed)
+        .arg(managed.join("StrataLint.dll"))
         .args(arguments)
         .exec();
     eprintln!("INFRASTRUCTURE_FAILURE cannot start current admission: {error}");
@@ -395,7 +404,7 @@ mod tests {
     #[test]
     fn source_requires_current_then_an_optional_protected_base_pair() {
         assert!(check(&["check-source", "--current"]));
-        // The managed repository reader validates the base after reading current inputs.
+        // The repository reader validates the base after reading current inputs.
         for base in ["", "HEAD", "0123456789abcdef0123456789abcdef01234567"] {
             assert!(check(&[
                 "check-source",

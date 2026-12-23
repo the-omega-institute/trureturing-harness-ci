@@ -1,5 +1,4 @@
-//! Native check-source candidate. Keep the installed dispatcher unchanged
-//! until historical releases and the remaining policy grammar are qualified.
+//! Native source prerequisites for the installed admission command.
 mod archive;
 mod changed;
 mod delta;
@@ -20,7 +19,7 @@ mod snapshot;
 
 use crate::{git_release::Changes, policy::source_catalog};
 use snapshot::Snapshot;
-use std::{ffi::OsString, path::Path, time::Instant};
+use std::{ffi::OsString, io::Write, path::Path, time::Instant};
 
 type Result<T> = std::result::Result<T, String>;
 
@@ -45,6 +44,54 @@ pub struct Output {
     pub exit: i32,
     pub stdout: Vec<u8>,
     pub stderr: String,
+}
+
+// The standard Rust console treats EBADF as a successful write. Admission
+// must fail if a redirected descriptor is open only for reading.
+struct ConsoleStream<F>(F);
+
+impl<F: std::os::fd::AsFd> Write for ConsoleStream<F> {
+    fn write(&mut self, bytes: &[u8]) -> std::io::Result<usize> {
+        rustix::io::write(&self.0, bytes).map_err(Into::into)
+    }
+
+    fn flush(&mut self) -> std::io::Result<()> {
+        Ok(())
+    }
+}
+
+impl Output {
+    /// Preserve the catalog bytes, diagnostic line endings and rule exit status.
+    pub fn write_console(&self) -> i32 {
+        self.write_to(
+            ConsoleStream(std::io::stdout().lock()),
+            ConsoleStream(std::io::stderr().lock()),
+        )
+    }
+
+    fn write_to(&self, mut out: impl Write, mut err: impl Write) -> i32 {
+        // Like the managed console, allow a reader to stop consuming either
+        // stream without suppressing the other stream or changing the verdict.
+        fn write(stream: &mut impl Write, bytes: &[u8]) -> std::io::Result<()> {
+            match stream.write_all(bytes) {
+                Err(e) if e.kind() == std::io::ErrorKind::BrokenPipe => Ok(()),
+                result => result,
+            }
+        }
+        if let Err(error) = write(&mut out, &self.stdout) {
+            let message = if error.raw_os_error() == Some(rustix::io::Errno::BADF.raw_os_error()) {
+                "Access to the path is denied.".to_owned()
+            } else {
+                error.to_string()
+            };
+            let _ = writeln!(err, "INFRASTRUCTURE_FAILURE output: {message}");
+            return 2;
+        }
+        if write(&mut err, self.stderr.as_bytes()).is_err() {
+            return 2;
+        }
+        self.exit
+    }
 }
 
 struct Command<'a> {
@@ -75,7 +122,8 @@ fn timed<T, E>(
         } else {
             "passed"
         };
-        eprintln!(
+        let _ = writeln!(
+            std::io::stderr().lock(),
             "{}",
             serde_json::json!({"event":"gate_stage_timing","level":"information",
             "scope":"admission-check","stage":name,"status":status,"elapsed_seconds":elapsed.as_secs_f64()})
@@ -218,6 +266,64 @@ mod tests {
                 assert!(source_catalog::execute(&steps, &mut reader));
                 assert_eq!(reader.seen[i + 1..], *expected);
             }
+        }
+    }
+
+    #[test]
+    fn source_results_keep_both_streams_and_propagate_write_errors() {
+        let result = Output {
+            exit: 1,
+            stdout: b"{\"diagnostics\":[]}\n".to_vec(),
+            stderr: "SL-003 文件\n".into(),
+        };
+        let (mut out, mut err) = (Vec::new(), Vec::new());
+        assert_eq!(result.write_to(&mut out, &mut err), 1);
+        assert_eq!(out, result.stdout);
+        assert_eq!(err, result.stderr.as_bytes());
+        let mut empty = [];
+        err.clear();
+        assert_eq!(result.write_to(&mut empty[..], &mut err), 2);
+        assert!(err.starts_with(b"INFRASTRUCTURE_FAILURE output: "));
+        assert_eq!(result.write_to(std::io::sink(), &mut empty[..]), 2);
+    }
+
+    #[test]
+    fn a_read_only_console_descriptor_cannot_accept_the_catalog() {
+        let result = Output {
+            exit: 0,
+            stdout: b"{}\n".to_vec(),
+            stderr: "diagnostic\n".into(),
+        };
+        let read_only = || ConsoleStream(std::fs::File::open("/dev/null").unwrap());
+        let mut err = Vec::new();
+        assert_eq!(result.write_to(read_only(), &mut err), 2);
+        assert_eq!(
+            err,
+            b"INFRASTRUCTURE_FAILURE output: Access to the path is denied.\n"
+        );
+        assert_eq!(result.write_to(std::io::sink(), read_only()), 2);
+    }
+
+    #[test]
+    fn a_closed_pipe_preserves_the_verdict_and_the_other_stream() {
+        fn closed() -> std::io::PipeWriter {
+            let (reader, writer) = std::io::pipe().unwrap();
+            drop(reader);
+            writer
+        }
+        for exit in 0..=2 {
+            let result = Output {
+                exit,
+                stdout: b"{}\n".to_vec(),
+                stderr: "diagnostic\n".into(),
+            };
+            let mut remaining = Vec::new();
+            assert_eq!(result.write_to(closed(), &mut remaining), exit);
+            assert_eq!(remaining, result.stderr.as_bytes());
+            remaining.clear();
+            assert_eq!(result.write_to(&mut remaining, closed()), exit);
+            assert_eq!(remaining, result.stdout);
+            assert_eq!(result.write_to(closed(), closed()), exit);
         }
     }
 
