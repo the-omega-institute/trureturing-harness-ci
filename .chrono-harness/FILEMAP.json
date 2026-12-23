@@ -1020,6 +1020,18 @@
       ]
     },
     {
+      "path": "ci-detect/tests/fixtures/scoped_workspace.rs",
+      "owner": "ci-detect-tests",
+      "surface": "product",
+      "cost": "unmeasured",
+      "edges": [
+        {
+          "kind": "test-execution",
+          "to": "test:ci-detect-tests"
+        }
+      ]
+    },
+    {
       "path": "ci-detect/tests/fixtures/selector-paths.json",
       "owner": "ci-detect-tests",
       "surface": "product",
