@@ -3,13 +3,11 @@ on:
   pull_request:
     paths:
       - tool-headroom/**
-      - .github/scripts/check-tool-headroom.py
       - .github/workflows/tool-headroom.yml
   push:
     branches: [dev]
     paths:
       - tool-headroom/**
-      - .github/scripts/check-tool-headroom.py
       - .github/workflows/tool-headroom.yml
 permissions:
   contents: read
@@ -36,28 +34,15 @@ jobs:
         with:
           ref: ${{ github.event.pull_request.head.sha || github.sha }}
           persist-credentials: false
-      - name: Check out the historical tree used by the command comparison
-        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
-        with:
-          repository: the-omega-institute/trureturing-tools
-          ref: 19f97caf9a2d6ae91fa3915202a93b417bca2352
-          path: historical-tools
-          persist-credentials: false
-      - uses: actions/setup-python@v6
-        with:
-          python-version: "3.14"
       - name: Build and test the native survey
         working-directory: tool-headroom
         run: |
           cargo fmt --check
           cargo test --locked
-          cargo build --release --locked
-      - name: Compare the published historical Tools command and the tracked tree
-        env:
-          GH_TOKEN: ${{ github.token }}
-        run: |
-          gh release download v0.1.1-pr.226.346.g0a658f91eff9 --repo the-omega-institute/trureturing-tools --pattern trureturing-tools.tar.gz --dir "$RUNNER_TEMP"
-          python3 .github/scripts/check-tool-headroom.py tool-headroom/target/release/trureturing-tool-headroom "$RUNNER_TEMP/trureturing-tools.tar.gz" historical-tools
+          cargo build --release --locked --bin trureturing-tool-headroom --example survey-mock
+      - name: Replay archived and tracked surveys before and after export
+        working-directory: tool-headroom
+        run: cargo test --release --locked --test command
       - name: Verify the executable headroom policy
         if: matrix.verus != ''
         env:

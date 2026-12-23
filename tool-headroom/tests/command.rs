@@ -28,9 +28,15 @@ struct Repo(TempDir);
 impl Repo {
     fn new() -> Self {
         let repo = Self(tempfile::tempdir().unwrap());
-        repo.git(&["init", "-q", "--template="]);
-        repo.git(&["config", "user.name", "Fixture"]);
-        repo.git(&["config", "user.email", "fixture@example.invalid"]);
+        let mock = Path::new(BIN)
+            .with_file_name("examples")
+            .join("survey-mock");
+        assert!(mock.is_file(), "build the survey-mock example first");
+        fs::create_dir(repo.path().join("bin")).unwrap();
+        fs::create_dir(repo.path().join("snapshots")).unwrap();
+        for name in ["git", "python3"] {
+            symlink(&mock, repo.path().join("bin").join(name)).unwrap();
+        }
         repo
     }
 
@@ -38,14 +44,77 @@ impl Repo {
         self.0.path()
     }
 
-    fn git(&self, args: &[&str]) -> String {
-        let output = Command::new("git")
-            .args(args)
-            .current_dir(self.path())
-            .output()
-            .unwrap();
-        assert!(output.status.success(), "{args:?}: {:?}", output);
-        String::from_utf8(output.stdout).unwrap().trim().to_owned()
+    fn command(&self) -> Command {
+        let mut cmd = Command::new(BIN);
+        cmd.current_dir(self.path())
+            .env_clear()
+            .env("PATH", self.path().join("bin"))
+            .env("TMPDIR", self.path())
+            .env("SURVEY_ROOT", self.path().canonicalize().unwrap());
+        cmd
+    }
+
+    fn capture(&self, name: &str, rows: &mut Vec<String>) {
+        let file = self.path().join(name);
+        let stat = fs::symlink_metadata(&file).unwrap();
+        if stat.is_dir() {
+            for entry in fs::read_dir(&file).unwrap() {
+                let entry = entry.unwrap();
+                self.capture(
+                    &format!("{name}/{}", entry.file_name().to_str().unwrap()),
+                    rows,
+                );
+            }
+            return;
+        }
+        let (mode, data) = if stat.is_symlink() {
+            (
+                "120000",
+                fs::read_link(&file)
+                    .unwrap()
+                    .as_os_str()
+                    .as_encoded_bytes()
+                    .to_vec(),
+            )
+        } else {
+            (
+                if stat.permissions().mode() & 0o111 != 0 {
+                    "100755"
+                } else {
+                    "100644"
+                },
+                fs::read(&file).unwrap(),
+            )
+        };
+        let oid = &digest(&data)[..40];
+        self.put(&format!("snapshots/blobs/{oid}"), data);
+        rows.push(format!("{mode} blob {oid}\t{name}\n"));
+    }
+
+    fn commit(&self, paths: &[&str]) -> String {
+        let mut rows = Vec::new();
+        for name in paths {
+            self.capture(name, &mut rows);
+        }
+        rows.sort_by(|a, b| {
+            a.split_once('\t')
+                .unwrap()
+                .1
+                .cmp(b.split_once('\t').unwrap().1)
+        });
+        let parent = fs::read_to_string(self.path().join("snapshots/HEAD")).unwrap_or_default();
+        let listing = rows.concat();
+        let tree = &digest(listing.as_bytes())[..40];
+        let rev = digest(format!("tree {tree}\nparent {parent}\n").as_bytes())[..40].to_owned();
+        assert_ne!(rev, tree);
+        self.put(&format!("snapshots/trees/{tree}"), listing);
+        self.put(&format!("snapshots/commits/{rev}"), tree);
+        self.put("snapshots/HEAD", &rev);
+        rev
+    }
+
+    fn tree(&self, commit: &str) -> String {
+        fs::read_to_string(self.path().join("snapshots/commits").join(commit)).unwrap()
     }
 
     fn put(&self, name: &str, bytes: impl AsRef<[u8]>) -> PathBuf {
@@ -55,20 +124,8 @@ impl Repo {
         path
     }
 
-    fn commit(&self, paths: &[&str]) -> String {
-        let mut args = vec!["add", "--"];
-        args.extend_from_slice(paths);
-        self.git(&args);
-        self.git(&["commit", "-qm", "fixture"]);
-        self.git(&["rev-parse", "HEAD"])
-    }
-
     fn run(&self, args: &[&str]) -> Output {
-        Command::new(BIN)
-            .args(args)
-            .current_dir(self.path())
-            .output()
-            .unwrap()
+        self.command().args(args).output().unwrap()
     }
 
     fn pin(&self, digest: &str) {
@@ -167,13 +224,14 @@ fn tracked_tree_reports_strict_margin_signed_headroom_ties_and_lf_bytes() {
     repo.put("tools/dir/helper.sh", b"\n\n\n");
     symlink("A.cs", repo.path().join("tools/dir/Linked.cs")).unwrap();
     let rev = repo.commit(&["tools"]);
-    repo.git(&["update-ref", "refs/remotes/origin/dev", &rev]);
+    repo.put("snapshots/origin/dev", &rev);
 
     repo.put(RULE, b"not a capacity rule");
     repo.put("tools/dir/A.cs", b"actual working file");
     repo.put("tools/dir/untracked.cs", b"\n\n\n");
-    repo.git(&["add", "tools/dir/A.cs"]);
-    let output = Command::new(BIN)
+    repo.put("index", b"staged changes must be ignored");
+    let output = repo
+        .command()
         .args(["HEAD", "1"])
         .current_dir(repo.path().join("tools/dir"))
         .output()
@@ -201,27 +259,60 @@ fn tracked_tree_reports_strict_margin_signed_headroom_ties_and_lf_bytes() {
 }
 
 #[test]
+fn tracked_survey_and_export_select_a_while_head_stays_at_b() {
+    let repo = Repo::new();
+    repo.put("LICENSE", b"fixture");
+    repo.put(RULE, RULE_BYTES);
+    repo.put("tools/src/Example.cs", b"\n".repeat(4));
+    let a = repo.commit(&["LICENSE", "tools"]);
+    let first = received(repo.run(&["HEAD", "0"]));
+    assert!(first.contains("余量  -1     4 行  src/Example.cs"));
+
+    repo.put("tools/src/Example.cs", b"\n".repeat(9));
+    let b = repo.commit(&["LICENSE", "tools"]);
+    let current = received(repo.run(&["HEAD", "0"]));
+    assert!(current.contains("余量  -6     9 行  src/Example.cs"));
+    let tree = repo.tree(&a);
+    rejected(
+        repo.run(&["export", "--source", &tree, "--output-dir", "invalid"]),
+        2,
+        "tree export source is not the full ID of a Tools commit",
+    );
+    assert!(!repo.path().join("invalid").exists());
+    assert_eq!(
+        received(repo.run(&[&a, "0"])),
+        first.replacen("HEAD", &a, 1)
+    );
+
+    for (commit, count) in [(&a, 4), (&b, 9)] {
+        assert_eq!(
+            received(repo.run(&["export", "--source", commit, "--output-dir", "out"])),
+            ""
+        );
+        let bytes = fs::read(repo.path().join("out/headroom-input.rows.json")).unwrap();
+        assert_eq!(
+            serde_json::from_slice::<Value>(&bytes).unwrap(),
+            body(commit, [3, 2], count)
+        );
+    }
+    assert_eq!(received(repo.run(&["HEAD", "0"])), current);
+}
+
+#[test]
 fn historical_digest_is_checked_for_the_consumed_archive_and_cold_cache() {
     let repo = Repo::new();
     let bytes = archive(4);
     let sha = digest(&bytes);
     repo.pin(&sha);
     repo.put(RULE, b"bad tracked rule, pin takes precedence");
-    repo.commit(&["Meta", "tools"]);
-    let tree = repo.git(&["rev-parse", "HEAD^{tree}"]);
+    let pinned = repo.commit(&["Meta", "tools"]);
+    let installer = format!("{}\n{sha}", repo.tree(&pinned));
 
     let cache = repo.cache(&sha, b"untrusted cache contents");
     rejected(repo.run(&["HEAD"]), 2, "tools release digest mismatch");
     fs::remove_file(&cache).unwrap();
     repo.put("provided.tar.gz", &bytes);
-    repo.put(
-        INSTALLER,
-        format!(
-            "from pathlib import Path\nimport sys\n\
-             assert sys.argv[1:] == ['--cache-revision', '{tree}']\n\
-             Path('build/tools-releases/{sha}.tar.gz').write_bytes(Path('provided.tar.gz').read_bytes())\n"
-        ),
-    );
+    repo.put(INSTALLER, &installer);
     let cold = received(repo.run(&["HEAD", "2"]));
     assert!(cache.is_file());
     assert!(cold.contains("余量  -1     4 行  src/Example.cs"));
@@ -232,11 +323,19 @@ fn historical_digest_is_checked_for_the_consumed_archive_and_cold_cache() {
 
     // The installer may return success while writing bytes with a different digest.
     fs::remove_file(&cache).unwrap();
-    repo.put(
-        INSTALLER,
-        format!("from pathlib import Path\nPath('build/tools-releases/{sha}.tar.gz').write_bytes(b'wrong')\n"),
-    );
+    repo.put(INSTALLER, &installer);
+    repo.put("provided.tar.gz", b"wrong");
     rejected(repo.run(&["HEAD"]), 2, "tools release digest mismatch");
+
+    fs::remove_file(&cache).unwrap();
+    repo.put(RULE, b"different tree with the same pin");
+    repo.commit(&["Meta", "tools"]);
+    repo.put("provided.tar.gz", &bytes);
+    assert_eq!(
+        received(repo.run(&[&pinned, "2"])),
+        cold.replacen("HEAD", &pinned, 1)
+    );
+    assert_eq!(received(repo.run(&["HEAD", "2"])), cold);
 }
 
 #[test]
@@ -421,3 +520,6 @@ fn invalid_arguments_and_source_less_revisions_exit_with_empty_stdout() {
     let margin = format!("-{margin}");
     assert_eq!(received(repo.run(&["HEAD", &margin])).lines().count(), 3);
 }
+
+#[path = "command/replay.rs"]
+mod replay;

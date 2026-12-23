@@ -15,3 +15,7 @@ sha2 = "0.10"
 tar = "0.4"
 tempfile = "3"
 verus_builtin_macros = "=0.0.0-2026-11-22-0344"
+
+[[example]]
+name = "survey-mock"
+path = "tests/command/mock.rs"
