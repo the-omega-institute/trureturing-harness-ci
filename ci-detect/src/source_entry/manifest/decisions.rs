@@ -55,6 +55,16 @@ pub fn escape(c: u32) -> (code: u8)
     }
 }
 
+// Printable ASCII which cannot begin a TOML key, header or comment.
+pub fn unexpected_key_byte(c: u8) -> (bad: bool)
+    ensures
+        bad <==> 33 <= c <= 126
+            && !(48 <= c <= 57 || 65 <= c <= 90 || 97 <= c <= 122)
+            && c != 34 && c != 35 && c != 39 && c != 45 && c != 91 && c != 95,
+{
+    matches!(c, 33 | 36..=38 | 40..=44 | 46..=47 | 58..=64 | 92..=94 | 96 | 123..=126)
+}
+
 // A projection relaxes byte framing and empty rows only for its own root.
 pub fn strict(full: bool, root: bool) -> (yes: bool)
     ensures !yes <==> !full && root
