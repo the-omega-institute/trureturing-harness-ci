@@ -45,20 +45,6 @@ impl From<String> for Failure {
     }
 }
 fn member(managed: &Path, path: &str, hash: &str, analyzer: bool) -> Result<Arc<[u8]>> {
-    member_with(managed, path, hash, analyzer, |bytes| {
-        std::str::from_utf8(bytes)
-            .map(|_| ())
-            .map_err(|e| e.to_string())
-    })
-}
-
-fn member_with(
-    managed: &Path,
-    path: &str,
-    hash: &str,
-    analyzer: bool,
-    decode: fn(&[u8]) -> Result<()>,
-) -> Result<Arc<[u8]>> {
     let missing = "missing, empty or non-regular published member";
     let read = || -> Result<_> {
         if !managed.is_absolute() {
@@ -90,7 +76,7 @@ fn member_with(
         if digest != hash {
             return Err("published member SHA-256 mismatch".into());
         }
-        decode(&raw)?;
+        process::strict(&raw)?;
         Ok(Arc::from(raw))
     };
     let label = if analyzer {
@@ -1016,12 +1002,14 @@ fn published(
     literals: &[String],
     hashes: &HashMap<String, String>,
 ) -> Result<indexmap::IndexMap<String, Arc<[u8]>>> {
+    // Any observed analyzer excludes the published group. For individual
+    // lock files only a real index entry reserves a missing local path.
     let enabled = literals.iter().any(|s| ANALYZERS.contains(&s.as_str()))
         && !snapshot.files.contains_key(super::git::PIN)
         && snapshot.files.contains_key(ANALYZER)
         && !ANALYZERS
             .iter()
-            .any(|&p| snapshot.inventory.contains_key(p));
+            .any(|&p| snapshot.inventory.contains_key(p) || snapshot.files.contains_key(p));
     let mut result = indexmap::IndexMap::new();
     if !enabled && hashes.is_empty() {
         return Ok(result);
@@ -1030,7 +1018,7 @@ fn published(
     for p in literals.iter().filter(|p| !p.contains('*')) {
         let source = policy::material_source(
             snapshot.files.contains_key(p),
-            snapshot.inventory.contains_key(p),
+            snapshot.index_mode(p).is_some(),
             enabled && ANALYZERS.contains(&p.as_str()),
             hashes.contains_key(p),
         );
@@ -1126,7 +1114,11 @@ fn select_registered(
     let issued = if id == "SL-015" {
         formula::members(snapshot, managed, path, text, &includes)?
     } else {
-        let hashes = if path == REGISTRY && !snapshot.inventory.contains_key(super::git::PIN) {
+        let hashes = if path == REGISTRY
+            && policy::rule_material_lookup(
+                snapshot.files.contains_key(super::git::PIN),
+                snapshot.index_mode(super::git::PIN).is_some(),
+            ) {
             published_hashes(text)?
         } else {
             HashMap::new()
@@ -1432,6 +1424,8 @@ pub(super) fn build_inputs(snapshot: &Snapshot, managed: &Path) -> Result<HashSe
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::report_sources::sha256_hex;
+    use std::os::unix::fs::symlink;
 
     const OPEN: &str = "Expected depth to be zero at the end of the JSON payload. There is an open JSON object or array that should be closed.";
 
@@ -1592,6 +1586,79 @@ mod tests {
                 .material_excludes
                 .is_none()
         );
+    }
+
+    const CLI_LOCK: &str = "tools/StrataLint.Cli/packages.lock.json";
+
+    #[test]
+    fn published_lock_rejects_missing_empty_and_linked_members_then_recovers() {
+        let package = tempfile::tempdir().unwrap();
+        let root = package.path();
+        let file = root.join("CheckMaterials").join(CLI_LOCK);
+        let dir = file.parent().unwrap();
+        fs::create_dir_all(dir).unwrap();
+        let bytes = b"{}\r\n";
+        let hash = sha256_hex(bytes);
+        let read = || member(root, CLI_LOCK, &hash, false);
+        let missing = format!(
+            "invalid published material: {CLI_LOCK}: missing, empty or non-regular published member"
+        );
+        assert_eq!(read().unwrap_err(), missing);
+        fs::write(&file, b"").unwrap();
+        assert_eq!(read().unwrap_err(), missing);
+
+        fs::write(&file, bytes).unwrap();
+        let saved = root.join("saved");
+        for target in [file.as_path(), dir] {
+            fs::rename(target, &saved).unwrap();
+            symlink(&saved, target).unwrap();
+            assert_eq!(read().unwrap_err(), missing, "{}", target.display());
+            fs::remove_file(target).unwrap();
+            fs::rename(&saved, target).unwrap();
+        }
+
+        fs::write(&file, b"\xff").unwrap();
+        assert_eq!(
+            read().unwrap_err(),
+            format!("invalid published material: {CLI_LOCK}: published member SHA-256 mismatch")
+        );
+        fs::write(&file, bytes).unwrap();
+        assert_eq!(read().unwrap().as_ref(), bytes);
+    }
+
+    #[test]
+    fn published_lock_reports_the_invalid_byte_after_digest_verification() {
+        let package = tempfile::tempdir().unwrap();
+        let file = package.path().join("CheckMaterials").join(CLI_LOCK);
+        fs::create_dir_all(file.parent().unwrap()).unwrap();
+        let bytes = b"\xff";
+        fs::write(file, bytes).unwrap();
+        assert_eq!(
+            member(package.path(), CLI_LOCK, &sha256_hex(bytes), false).unwrap_err(),
+            format!(
+                "invalid published material: {CLI_LOCK}: Unable to translate bytes [FF] at index 0 from specified code page to Unicode."
+            )
+        );
+    }
+
+    #[test]
+    fn published_analyzer_reports_truncated_utf8_at_the_original_byte_offset() {
+        let package = tempfile::tempdir().unwrap();
+        let path = "tools/Architecture/BannedSymbols.txt";
+        let file = package.path().join("Scripting/BannedSymbols.txt");
+        fs::create_dir(file.parent().unwrap()).unwrap();
+        let read = |bytes: &[u8]| {
+            fs::write(&file, bytes).unwrap();
+            member(package.path(), path, &sha256_hex(bytes), true)
+        };
+        assert_eq!(
+            read(b"\xc3\xa9\xe2\x82").unwrap_err(),
+            format!(
+                "invalid published analyzer material: {path}: Unable to translate bytes [E2][82] at index 2 from specified code page to Unicode."
+            )
+        );
+        let restored = b"\xc3\xa9\xe2\x82\xac\n";
+        assert_eq!(read(restored).unwrap().as_ref(), restored);
     }
 
     #[test]
