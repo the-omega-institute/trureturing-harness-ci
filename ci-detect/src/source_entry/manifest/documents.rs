@@ -230,6 +230,177 @@ pub(in crate::source_entry) fn syntax(at: &str, text: &str, error: toml_edit::To
     error.to_string()
 }
 
+// Value tokens and key tokens have distinct Tomlyn diagnostics. Limit
+// recovery to short token sequences whose replacement parses as a scalar.
+fn value_token(at: &str, text: &str, error: &toml_edit::TomlError) -> Option<String> {
+    let message = error.message();
+    let mut start = error.span()?.start;
+    if message.starts_with("extra comma in inline table") {
+        let before = text.get(..start)?.trim_end().strip_suffix('{')?.trim_end();
+        let tail = text.get(start..)?.strip_prefix(',')?.trim();
+        if !matches!(tail, "" | "]" | "}") {
+            return None;
+        }
+        let (row, col) = position(text, start);
+        let mut out = format!(
+            "{at}({row},{col}) : error : Unexpected token `Comma` while parsing inline table. Expecting a bare key or string instead of `,`\n"
+        );
+        if before.ends_with('=') {
+            out.push_str(&format!("{at}({row},{col}) : error : Unexpected token found `,` (token: `comma`) while expecting token `newline`\n"));
+            if tail == "}" {
+                let (r, c) = position(text, text.trim_end().len() - 1);
+                out.push_str(&format!(
+                    "{at}({r},{c}) : error : Unexpected token [}}] found\n"
+                ));
+            }
+        }
+        return Some(out);
+    }
+    if message.starts_with("redundant numeric sign") {
+        start = start.checked_sub(1)?;
+    } else if ![
+        "string values must be quoted",
+        "missing inline table opening",
+        "unexpected `=` in array",
+        "invalid mantissa",
+    ]
+    .iter()
+    .any(|s| message.starts_with(s))
+    {
+        return None;
+    }
+    let before = text.get(..start)?.trim_end();
+    let array = before.ends_with(['[', ',']);
+    let raw = text
+        .get(start..)?
+        .split(|c: char| c.is_whitespace() || ",]#".contains(c))
+        .next()?;
+    let first = *raw.as_bytes().first()?;
+    if !first.is_ascii() {
+        return None;
+    }
+    let word = |s: &str| s.bytes().all(|b| b.is_ascii_alphabetic());
+    let (token, rest) = if word(raw) {
+        (raw, "")
+    } else if decisions::unexpected_key_byte(first) {
+        raw.split_at(1)
+    } else {
+        return None;
+    };
+    let end = start + raw.len();
+    let mut repaired = text.to_owned();
+    repaired.replace_range(start..end, "0");
+    Document::parse(repaired.as_str()).ok()?;
+    let (row, col) = position(text, start);
+    let mut out = format!("{at}({row},{col}) : error : Unexpected token `{token}` for a value\n");
+    if rest.is_empty() {
+        return Some(out);
+    }
+    let next = col + 1;
+    if array && rest.bytes().all(|b| b.is_ascii_digit()) {
+        out.push_str(&format!("{at}({row},{next}) : error : Missing a `,` (token: comma) to separate items in an array\n"));
+    } else if word(rest) || (rest.len() == 1 && decisions::unexpected_key_byte(rest.as_bytes()[0]))
+    {
+        if array {
+            out.push_str(&format!("{at}({row},{next}) : error : Unexpected token `{rest}` (token: `Invalid`). Expecting a closing `]` for an array\n"));
+        }
+        out.push_str(&format!("{at}({row},{next}) : error : Unexpected token found `{rest}` while expecting token `newline`\n"));
+        if array {
+            let tail = text[end..].trim_start();
+            let close = tail.find(']')?;
+            let extra = &tail[..close];
+            if !extra.is_empty() {
+                let n = extra.strip_prefix(',')?.trim();
+                if n.is_empty() || !n.bytes().all(|b| b.is_ascii_digit()) || !extra.ends_with('\n')
+                {
+                    return None;
+                }
+                let comma = text.len() - tail.len();
+                let (r, c) = position(text, comma);
+                let (_, last) = position(text, comma + extra.trim_end().len());
+                out.push_str(&format!("{at}({r},{c}) : error : Unexpected token [,] found\n{at}({r},{last}) : error : Expecting `=` after a key instead of ␤\n"));
+            }
+            let (r, c) = position(text, text.len() - tail.len() + close);
+            out.push_str(&format!(
+                "{at}({r},{c}) : error : Unexpected token []] found\n"
+            ));
+        }
+    } else {
+        return None;
+    }
+    Some(out)
+}
+
+// Restrict recovery to punctuation at a rejected key, never to a value.
+// Consume complete bad prefixes and comment-only lines in a single pass.
+// Reparse only the remainder, so multiline strings and tables stay opaque.
+fn key_tokens(at: &str, text: &str, error: &toml_edit::TomlError) -> Option<String> {
+    if ![
+        "invalid key-value pair",
+        "invalid unquoted key",
+        "unquoted keys cannot be empty",
+        "key with no value",
+        "missing value for key",
+        "missing table open",
+    ]
+    .iter()
+    .any(|s| error.message().starts_with(s))
+    {
+        return None;
+    }
+    let offset = error.span()?.start;
+    let start = text.get(..offset)?.rfind('\n').map_or(0, |i| i + 1);
+    let (mut row, _) = position(text, start);
+    let mut out = String::new();
+    let mut line_start = start;
+    for line in text[start..].split_inclusive('\n') {
+        let body = line.trim_end_matches(['\r', '\n']);
+        let mut rest = body.trim_start_matches([' ', '\t']);
+        while let Some(&byte) = rest
+            .as_bytes()
+            .first()
+            .filter(|&&b| decisions::unexpected_key_byte(b))
+        {
+            let col = body.len() - rest.len() + 1;
+            out.push_str(&format!(
+                "{at}({row},{col}) : error : Unexpected token [{}] found\n",
+                char::from(byte)
+            ));
+            rest = rest[1..].trim_start_matches([' ', '\t']);
+        }
+        if out.is_empty() {
+            return None;
+        }
+        if !rest.is_empty() && !rest.starts_with('#') {
+            let tail = &text[line_start + body.len() - rest.len()..];
+            if let Err(next) = Document::parse(tail) {
+                if next.message().starts_with("key with no value")
+                    && next.span()?.start <= rest.len()
+                {
+                    let col = body.chars().count() + 1;
+                    let token = if line.ends_with('\n') { "␤" } else { "<eof>" };
+                    out.push_str(&format!(
+                        "{at}({row},{col}) : error : Expecting `=` after a key instead of {token}\n"
+                    ));
+                } else {
+                    let pos = next.span()?.start;
+                    if rest.as_bytes().get(pos) != Some(&b'}')
+                        || Document::parse(rest[..pos].trim_end()).is_err()
+                    {
+                        return None;
+                    }
+                    let col = body.len() - rest.len() + rest[..pos].chars().count() + 1;
+                    out.push_str(&format!("{at}({row},{col}) : error : Unexpected token found `}}` (token: `closebrace`) while expecting token `newline`\n"));
+                }
+            }
+            break;
+        }
+        line_start += line.len();
+        row += 1;
+    }
+    Some(out)
+}
+
 fn decode<'a>(
     snapshot: &'a Snapshot,
     path: &str,
@@ -267,8 +438,12 @@ fn decode<'a>(
     }
     let text =
         std::str::from_utf8(bytes).map_err(|_| parse_error(at, "bytes are not strict UTF-8"))?;
-    Document::parse(text)
-        .map_err(|e| parse_error(at, &format!("invalid TOML: {}", syntax(at, text, e))))
+    Document::parse(text).map_err(|e| {
+        let reason = key_tokens(at, text, &e)
+            .or_else(|| value_token(at, text, &e))
+            .unwrap_or_else(|| syntax(at, text, e));
+        parse_error(at, &format!("invalid TOML: {reason}"))
+    })
 }
 
 pub(super) fn resolve(
@@ -605,6 +780,147 @@ evidence.artifact_kinds.txt={profile="opaque-text",selectors=["x"],path_selector
                 .unwrap()
                 .contains("include must be a nonempty array")
         );
+    }
+
+    #[test]
+    fn filemap_tokens_keep_positions_and_do_not_override_byte_framing() {
+        for (input, problem) in [
+            ("{", "(1,1) : error : Unexpected token [{] found\n"),
+            (" \t{ \n", "(1,3) : error : Unexpected token [{] found\n"),
+            (
+                "schema_version=6\r\n   }\r\n",
+                "(2,4) : error : Unexpected token [}] found\n",
+            ),
+            (
+                "x=1\n\n# near\n\t{ \t# err\n",
+                "(4,2) : error : Unexpected token [{] found\n",
+            ),
+            (
+                "x = {a=1}\n{",
+                "(2,1) : error : Unexpected token [{] found\n",
+            ),
+            (
+                "{\nkey = 1\n",
+                "(1,1) : error : Unexpected token [{] found\n",
+            ),
+            (
+                "{ #\n}\n",
+                "(1,1) : error : Unexpected token [{] found\nMeta/FILEMAP.toml(2,1) : error : Unexpected token [}] found\n",
+            ),
+            (
+                "{}",
+                "(1,1) : error : Unexpected token [{] found\nMeta/FILEMAP.toml(1,2) : error : Unexpected token [}] found\n",
+            ),
+            (
+                "%name",
+                "(1,1) : error : Unexpected token [%] found\nMeta/FILEMAP.toml(1,6) : error : Expecting `=` after a key instead of <eof>\n",
+            ),
+            (
+                "{a=1}",
+                "(1,1) : error : Unexpected token [{] found\nMeta/FILEMAP.toml(1,5) : error : Unexpected token found `}` (token: `closebrace`) while expecting token `newline`\n",
+            ),
+            (
+                "a = [\n%\n]\n",
+                "(2,1) : error : Unexpected token `%` for a value\n",
+            ),
+            (
+                "a = [% , 1]\n",
+                "(1,6) : error : Unexpected token `%` for a value\n",
+            ),
+            (
+                "a = [\n% # note\n]\n",
+                "(2,1) : error : Unexpected token `%` for a value\n",
+            ),
+            (
+                "a = {\na = %\n}\n",
+                "(2,5) : error : Unexpected token `%` for a value\n",
+            ),
+            (
+                "!\nfoo = \"\"\"\n}\n\"\"\"\n",
+                "(1,1) : error : Unexpected token [!] found\n",
+            ),
+            (
+                "x = [\n{\n a=1\n}\n]\n{\n",
+                "(6,1) : error : Unexpected token [{] found\n",
+            ),
+            (
+                "{abc\n",
+                "(1,1) : error : Unexpected token [{] found\nMeta/FILEMAP.toml(1,5) : error : Expecting `=` after a key instead of ␤\n",
+            ),
+            (
+                "{a=1}\n",
+                "(1,1) : error : Unexpected token [{] found\nMeta/FILEMAP.toml(1,5) : error : Unexpected token found `}` (token: `closebrace`) while expecting token `newline`\n",
+            ),
+            (
+                "a=[%foo]\n",
+                "(1,4) : error : Unexpected token `%` for a value\nMeta/FILEMAP.toml(1,5) : error : Unexpected token `foo` (token: `Invalid`). Expecting a closing `]` for an array\nMeta/FILEMAP.toml(1,5) : error : Unexpected token found `foo` while expecting token `newline`\nMeta/FILEMAP.toml(1,8) : error : Unexpected token []] found\n",
+            ),
+            (
+                "a=[.5]\n",
+                "(1,4) : error : Unexpected token `.` for a value\nMeta/FILEMAP.toml(1,5) : error : Missing a `,` (token: comma) to separate items in an array\n",
+            ),
+            (
+                "a=[}]\n",
+                "(1,4) : error : Unexpected token `}` for a value\n",
+            ),
+            (
+                "a={,}\n",
+                "(1,4) : error : Unexpected token `Comma` while parsing inline table. Expecting a bare key or string instead of `,`\nMeta/FILEMAP.toml(1,4) : error : Unexpected token found `,` (token: `comma`) while expecting token `newline`\nMeta/FILEMAP.toml(1,5) : error : Unexpected token [}] found\n",
+            ),
+            (
+                "a=[{,]\n",
+                "(1,5) : error : Unexpected token `Comma` while parsing inline table. Expecting a bare key or string instead of `,`\n",
+            ),
+            (
+                "a=!!\n",
+                "(1,3) : error : Unexpected token `!` for a value\nMeta/FILEMAP.toml(1,4) : error : Unexpected token found `!` while expecting token `newline`\n",
+            ),
+            (
+                "a = [\n%foo, 3\n]\n",
+                "(2,1) : error : Unexpected token `%` for a value\nMeta/FILEMAP.toml(2,2) : error : Unexpected token `foo` (token: `Invalid`). Expecting a closing `]` for an array\nMeta/FILEMAP.toml(2,2) : error : Unexpected token found `foo` while expecting token `newline`\nMeta/FILEMAP.toml(2,5) : error : Unexpected token [,] found\nMeta/FILEMAP.toml(2,8) : error : Expecting `=` after a key instead of ␤\nMeta/FILEMAP.toml(3,1) : error : Unexpected token []] found\n",
+            ),
+            (
+                "a=[\n++\n ]\n",
+                "(2,1) : error : Unexpected token `+` for a value\nMeta/FILEMAP.toml(2,2) : error : Unexpected token `+` (token: `Invalid`). Expecting a closing `]` for an array\nMeta/FILEMAP.toml(2,2) : error : Unexpected token found `+` while expecting token `newline`\nMeta/FILEMAP.toml(3,2) : error : Unexpected token []] found\n",
+            ),
+            (
+                "a = [\nabc\n]\n",
+                "(2,1) : error : Unexpected token `abc` for a value\n",
+            ),
+        ] {
+            let data = snapshot(input);
+            let error = format!("Invalid FILEMAP at {MAP}: invalid TOML: {MAP}{problem}.");
+            for (source, detail) in [
+                ("candidate", error.clone()),
+                (
+                    "protected-base",
+                    error.replace(MAP, &format!("protected-base {MAP}")),
+                ),
+            ] {
+                assert_eq!(
+                    projection(&data, source).err().unwrap(),
+                    format!("{source} FILEMAP cannot be parsed: {detail}"),
+                    "{input:?}"
+                );
+            }
+            if input.ends_with('\n') && !input.contains('\r') {
+                assert_eq!(load(&data).err().unwrap(), error);
+            } else {
+                assert!(load(&data).err().unwrap().contains("end in LF"));
+            }
+        }
+        for token in r"{}=;@?!+:%)(/\,~".chars() {
+            let data = snapshot(&format!("{token}\n"));
+            assert_eq!(
+                load(&data).err().unwrap(),
+                format!(
+                    "Invalid FILEMAP at {MAP}: invalid TOML: {MAP}(1,1) : error : Unexpected token [{token}] found\n."
+                )
+            );
+        }
+        let valid = full(&[row("**", "")]);
+        assert!(projection(&valid, "candidate").is_ok());
+        assert!(load(&valid).is_ok());
     }
 
     #[test]
