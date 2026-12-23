@@ -310,19 +310,20 @@ impl Options<'_> {
     /// Invoke the scoped rule pass with one lazily loaded Scribe application.
     ///
     /// # Safety
-    /// See [ScribeSyntax::new]. The installed assembly must additionally
-    /// implement the ScopedSession V1 ABI. Callbacks are synchronous, on
-    /// the calling thread, and may not keep native addresses across calls.
+    /// This command owns CLR initialization. PATH must identify a trusted
+    /// .NET installation outside the checked repository. The verified
+    /// application directory must contain the matching nethost library and
+    /// Scribe assembly with the syntax and session V1 ABIs. All callbacks
+    /// must be synchronous, on the caller thread, with no escaping pointers.
     pub unsafe fn check_installed(
         &self,
         root: &Path,
         managed: &Path,
         workspace: Option<&Path>,
-        hostfxr: &Path,
     ) -> Output {
         let session = Session {
             root,
-            syntax: unsafe { ScribeSyntax::new(hostfxr, managed) },
+            syntax: unsafe { ScribeSyntax::installed(root, managed) },
             selected: OnceCell::new(),
         };
         self.check_releasing(root, managed, workspace, &session, || {

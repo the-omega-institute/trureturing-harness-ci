@@ -1,5 +1,7 @@
 //! Resolve the installed Scribe assembly in a single application context.
 //! Signatures and constants follow hostfxr.h and coreclr_delegates.h (.NET 10).
+mod locator;
+
 use super::{Count, Methods, Scan};
 use std::ffi::{CStr, CString, c_char, c_void};
 use std::os::unix::ffi::OsStrExt;
@@ -53,6 +55,16 @@ impl Drop for Library {
 }
 
 impl Library {
+    // SAFETY: only use trusted native libraries with the expected architecture.
+    unsafe fn open(path: &Path) -> Result<Self, String> {
+        let name = CString::new(path.as_os_str().as_bytes()).map_err(|e| e.to_string())?;
+        let raw = unsafe { libc::dlopen(name.as_ptr(), libc::RTLD_NOW | libc::RTLD_LOCAL) };
+        if raw.is_null() {
+            return Err(format!("Cannot load .NET host {}", path.display()));
+        }
+        Ok(Self(raw))
+    }
+
     fn symbol(&self, name: &CStr) -> Result<Handle, String> {
         // All callers pass a fixed hostfxr symbol and match its C signature.
         let symbol = unsafe { libc::dlsym(self.0, name.as_ptr()) };
@@ -75,6 +87,12 @@ fn checked(stage: &str, code: i32, handle: Handle) -> Result<Handle, String> {
     }
 }
 
+pub(super) unsafe fn load_installed(repository: &Path, managed: &Path) -> Result<Methods, String> {
+    // SAFETY: nethost is shipped alongside Scribe in the verified package.
+    let fxr = locator::locate(repository, managed)?;
+    unsafe { load(&fxr, managed) }
+}
+
 // The caller supplies the trusted library and installation, never paths from
 // the repository being checked. Initialize as an application so Scripting/
 // metadata, .deps.json and the Roslyn assemblies resolve beside Scribe.
@@ -89,7 +107,7 @@ pub(super) unsafe fn load(fxr: &Path, managed: &Path) -> Result<Methods, String>
         &dll.with_extension("runtimeconfig.json"),
         &dll.with_extension("deps.json"),
     ] {
-        if !file.is_file() {
+        if !file.symlink_metadata().is_ok_and(|m| m.is_file()) {
             return Err(format!(
                 "Missing Scribe installation file {}",
                 file.display()
@@ -97,14 +115,9 @@ pub(super) unsafe fn load(fxr: &Path, managed: &Path) -> Result<Methods, String>
         }
     }
     let app = path(&dll)?;
-    let library = path(fxr)?;
-    // SAFETY: The host is trusted by the constructor. No process-global
-    // symbol lookup or fallback. Hold the library until hostfxr_close.
-    let raw = unsafe { libc::dlopen(library.as_ptr(), libc::RTLD_NOW | libc::RTLD_LOCAL) };
-    if raw.is_null() {
-        return Err(format!("Cannot load .NET host {}", fxr.display()));
-    }
-    let lib = Library(raw);
+    // SAFETY: the constructor trusts the fixed installation. Keep the
+    // local library alive until hostfxr_close, with no global lookup.
+    let lib = unsafe { Library::open(fxr)? };
     // SAFETY: Fixed hostfxr exports, C strings alive across calls and a
     // single application context. No pointers into the host escape.
     let get = unsafe {

@@ -74,10 +74,15 @@ unsafe extern "C" fn failure(ctx: *mut Reply, text: *const u16, len: i32) -> i32
     unsafe { receive(ctx, text, len, true) }
 }
 
+enum Host<'a> {
+    Explicit(&'a Path),
+    Installed { repository: &'a Path },
+}
+
 /// One instance per admission command. The CLR owns the loaded assembly
 /// until process exit. A failed bind must not try another installation.
 pub struct ScribeSyntax<'a> {
-    hostfxr: &'a Path,
+    host: Host<'a>,
     managed: &'a Path,
     methods: OnceCell<Result<Methods>>,
 }
@@ -90,7 +95,17 @@ impl<'a> ScribeSyntax<'a> {
     /// The command must own CLR initialization for this process.
     pub unsafe fn new(hostfxr: &'a Path, managed: &'a Path) -> Self {
         Self {
-            hostfxr,
+            host: Host::Explicit(hostfxr),
+            managed,
+            methods: OnceCell::new(),
+        }
+    }
+
+    // The installed command trusts its adjacent package and the caller's
+    // system PATH. Do not probe either before the first managed operation.
+    unsafe fn installed(repository: &'a Path, managed: &'a Path) -> Self {
+        Self {
+            host: Host::Installed { repository },
             managed,
             methods: OnceCell::new(),
         }
@@ -99,8 +114,14 @@ impl<'a> ScribeSyntax<'a> {
     fn bind(&self) -> Result<&Methods> {
         self.methods
             .get_or_init(|| {
-                // SAFETY: the constructor guarantees both installation paths.
-                unsafe { host::load(self.hostfxr, self.managed) }
+                // SAFETY: the constructor guarantees trusted installations.
+                // Never retry a failed lookup in a different application.
+                match self.host {
+                    Host::Explicit(fxr) => unsafe { host::load(fxr, self.managed) },
+                    Host::Installed { repository } => unsafe {
+                        host::load_installed(repository, self.managed)
+                    },
+                }
             })
             .as_ref()
             .map_err(Clone::clone)
