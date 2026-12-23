@@ -271,6 +271,7 @@ jobs:
               admission_plane::manifest::tests::installed_filemap_contract \
               source_entry::materials::tests::installed_registered_materials_contract \
               source_entry::materials::tower::tests::installed_published_tower_contract \
+              source_entry::scoped::closure::context::manifests::tests::installed_inspector_contract \
               source_entry::scoped::closure::formula::tests::installed_formula_materials_contract \
               source_entry::scoped::closure::ledger::tests::installed_ledger_tower_contract; do
               log="$RUNNER_TEMP/$contract.log"
@@ -281,11 +282,6 @@ jobs:
           )
           (
             cd pinned-tools-source
-            project=tools/tests/StrataLint.Tests/StrataLint.Tests.csproj
-            tests='FullyQualifiedName~RegManifestAgreementTests'
-            dotnet test "$project" -c Release -p:RestoreLockedMode=true --filter "$tests"
-            TRURETURING_INSPECTOR_AGREEMENT="$RUNNER_TEMP/installed/trureturing-admission" \
-              dotnet test "$project" -c Release --no-build --filter "$tests"
             project=tools/tests/StrataLint.CliIntegration.Tests/StrataLint.CliIntegration.Tests.csproj
             tests='FullyQualifiedName~ScopedBatchesCheckMembershipProvenanceAndAgreementOfSharedDependencies'
             dotnet test "$project" -c Release -p:RestoreLockedMode=true --filter "$tests"
