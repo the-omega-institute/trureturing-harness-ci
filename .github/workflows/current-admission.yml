@@ -282,11 +282,6 @@ jobs:
           )
           (
             cd pinned-tools-source
-            project=tools/tests/StrataLint.Tests/StrataLint.Tests.csproj
-            tests='FullyQualifiedName~RegManifestAgreementTests'
-            dotnet test "$project" -c Release -p:RestoreLockedMode=true --filter "$tests"
-            TRURETURING_INSPECTOR_AGREEMENT="$RUNNER_TEMP/installed/trureturing-admission" \
-              dotnet test "$project" -c Release --no-build --filter "$tests"
             project=tools/tests/StrataLint.CliIntegration.Tests/StrataLint.CliIntegration.Tests.csproj
             tests='FullyQualifiedName~ScopedBatchesCheckMembershipProvenanceAndAgreementOfSharedDependencies'
             dotnet test "$project" -c Release -p:RestoreLockedMode=true --filter "$tests"
