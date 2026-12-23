@@ -15,6 +15,8 @@ mod render;
 mod retired;
 mod rules;
 pub mod scoped;
+mod scribe_syntax;
+pub use scribe_syntax::ScribeSyntax;
 mod snapshot;
 
 use crate::{git_release::Changes, policy::source_catalog};

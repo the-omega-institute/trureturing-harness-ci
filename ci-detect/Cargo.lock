@@ -454,6 +454,7 @@ dependencies = [
  "flate2",
  "getrandom",
  "indexmap",
+ "libc",
  "regex",
  "rustix",
  "serde",
