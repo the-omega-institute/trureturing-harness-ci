@@ -1,44 +1,40 @@
 use serde_json::Value;
-use std::fs::{self, Permissions};
-use std::os::unix::fs::{PermissionsExt, symlink};
+use std::fs;
+use std::os::unix::fs::symlink;
 use std::path::Path;
 use std::process::{Command, Output};
 use std::time::{Duration, Instant};
 
-const FAKE: &str = r#"#!/bin/sh
-set -eu
-case "$*" in
-  'proxy request oracle api/v1/oracle/pools --output json')
-    printf 'pools\n' >> calls
-    printf '{"pools":[{"slug":"test","is_active":true,"online_workers":1}]}'
-    if [ "${REMOVE_CARRIER:-}" = 1 ]; then rm "$0"; fi
-    ;;
-  'proxy request oracle api/v1/oracle/openai/v1/chat/completions --method POST --stream --data @out.request.json')
-    printf 'chat\n' >> calls
-    cmp expected.request.json out.request.json
-    if [ "${RECOVER_CARRIER:-}" = 1 ]; then
-      if [ ! -f first-attempt ]; then
-        touch first-attempt
-        printf 'data: malformed\n'
-        exit 0
-      fi
-      printf 'data: {"choices":[{"delta":{"content":"answer"},"finish_reason":"stop"}],"oracle":{"task_id":"task"}}\ndata: [DONE]\n'
-      exit 0
-    fi
-    printf 'data: {"choices":[{"delta":{"content":"partial"}}]}\n'
-    printf 'carrier diagnostic\n' >&2
-    if [ "${STALL_CARRIER:-}" = 1 ]; then
-      printf ': keepalive\n\n'
-      exec sleep 8
-    fi
-    if [ "${SIGNAL_CARRIER:-}" = 1 ]; then kill -TERM "$$"; fi
-    exit 4
-    ;;
-  *)
-    exit 99
-    ;;
-esac
-"#;
+#[path = "command/contracts.rs"]
+mod contracts;
+
+#[test]
+fn published_contract_suite_is_complete() {
+    let listing = Command::new(std::env::current_exe().unwrap())
+        .args(["--list", "--format", "terse"])
+        .output()
+        .unwrap();
+    assert!(listing.status.success());
+    let names = String::from_utf8(listing.stdout).unwrap();
+    let count = |prefix: &str| {
+        names
+            .lines()
+            .filter(|name| name.starts_with(prefix))
+            .count()
+    };
+    assert_eq!(count("contracts::test_"), 26);
+    assert_eq!(count("contracts::captures::test_"), 4);
+}
+
+fn install_carrier(dir: &Path) {
+    // Cargo builds examples for an unfiltered test run. Each fixture owns
+    // its own link so removal is local and no writable descriptor is opened.
+    let mock = Path::new(env!("CARGO_BIN_EXE_trureturing-nyx-broker"))
+        .with_file_name("examples")
+        .join("nyxid-mock");
+    symlink(&mock, dir.join("nyxid"))
+        .unwrap_or_else(|err| panic!("cannot install mock from {}: {err}", mock.display()));
+}
 
 struct Fixture {
     dir: tempfile::TempDir,
@@ -48,9 +44,12 @@ impl Fixture {
     fn new() -> Self {
         let dir = tempfile::tempdir().unwrap();
         let path = dir.path();
-        let carrier = path.join("nyxid");
-        fs::write(&carrier, FAKE).unwrap();
-        fs::set_permissions(&carrier, Permissions::from_mode(0o700)).unwrap();
+        install_carrier(path);
+        fs::write(
+            path.join("listing"),
+            r#"{"pools":[{"slug":"test","is_active":true,"online_workers":1}]}"#,
+        )
+        .unwrap();
         fs::write(path.join("brief"), "brief for mock\n").unwrap();
         fs::write(
             path.join("expected.request.json"),
@@ -67,7 +66,7 @@ impl Fixture {
         let mut command = Command::new(env!("CARGO_BIN_EXE_trureturing-nyx-broker"));
         command
             .env_clear()
-            .env("PATH", ".:/usr/bin:/bin")
+            .env("PATH", ".")
             .current_dir(self.path())
             .args(["ask", "brief", "out"]);
         command
@@ -83,6 +82,7 @@ impl Fixture {
 
     fn assert_exit(&self, command: &mut Command, code: i32) -> Output {
         let output = command.output().unwrap();
+        assert!(!self.path().join("unexpected").exists());
         assert_eq!(
             output.status.code(),
             Some(code),

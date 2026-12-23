@@ -12,3 +12,7 @@ serde_json = { version = "1", features = ["arbitrary_precision", "preserve_order
 tempfile = "3"
 unicode-general-category = "1"
 verus_builtin_macros = "=0.0.0-2026-11-22-0344"
+
+[[example]]
+name = "nyxid-mock"
+path = "tests/command/nyxid.rs"
