@@ -1,5 +1,7 @@
 //! Native current/delta input stage. The installed commands still run
 //! the complete managed admission pipeline after validating their arguments.
+mod closure;
+pub use closure::CheckedScope;
 mod consumers;
 mod projection;
 mod reports;
