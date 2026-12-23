@@ -447,7 +447,9 @@ fn malformed_input_keeps_prior_diagnostics_and_recovers() {
 fn mock(project: &Project, name: &str) -> PathBuf {
     let dest = project.0.join("bin").join(name);
     let example = Path::new(BINARY).with_file_name("examples/selfaudit-commands");
-    fs::copy(example, &dest).unwrap();
+    // Cargo places both executables and CARGO_TARGET_TMPDIR on the target volume.
+    // Link immutable executables so a concurrent spawn cannot inherit a writer.
+    fs::hard_link(example, &dest).unwrap();
     dest
 }
 
@@ -514,7 +516,8 @@ fn withdrawn_binary_and_explicit_script_rollback() {
     fs::write(project.0.join("primary.input"), primary()).unwrap();
     let bin = project.0.join("artifact/trureturing-transcript-selfaudit");
     fs::create_dir(bin.parent().unwrap()).unwrap();
-    fs::copy(BINARY, &bin).unwrap();
+    fs::hard_link(BINARY, &bin).unwrap();
+    let original = fs::read(BINARY).unwrap();
     let saved = bin.with_extension("withdrawn");
     let invoke = || project.command(&bin).arg(SELECTED).output();
     let before = invoke().unwrap();
@@ -572,7 +575,7 @@ fn withdrawn_binary_and_explicit_script_rollback() {
         assert_eq!(rollback(script), before);
     }
     fs::rename(saved, &bin).unwrap();
-    assert_eq!(fs::read(&bin).unwrap(), fs::read(BINARY).unwrap());
+    assert_eq!(fs::read(&bin).unwrap(), original);
     assert_eq!(invoke().unwrap(), before);
     for (script, _) in scripts {
         fs::remove_file(project.0.join(script)).unwrap();
