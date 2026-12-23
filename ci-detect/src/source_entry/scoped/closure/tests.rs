@@ -174,6 +174,49 @@ evidence.artifact_kinds.txt={profile="opaque-text",selectors=["x"],path_selector
 "#;
 
 #[test]
+fn release_failure_keeps_plane_observations_and_never_replaces_a_refusal() {
+    let mut inputs = Inputs::default();
+    for mixed in [false, true] {
+        if mixed {
+            inputs.observations.push(Diagnostic {
+                rule: 29,
+                title: "Admission plane partition".into(),
+                severity: 1,
+                effect: 0,
+                path: "Meta/FILEMAP.toml".into(),
+                message: "mixed".into(),
+            });
+        }
+        for exit in 0..=3 {
+            for release in [0, 2] {
+                let output = Output {
+                    exit,
+                    stdout: b"catalog".to_vec(),
+                    stderr: "first".into(),
+                };
+                let result = inputs.after_release(output, release);
+                if release != 0 && matches!(exit, 0 | 3) {
+                    assert_eq!(result.exit, 2);
+                    assert_eq!(
+                        result.stderr,
+                        "INFRASTRUCTURE_FAILURE Scribe session release failed\n"
+                    );
+                    assert_eq!(result.stdout, inputs.failure("later".into()).stdout);
+                    assert_eq!(
+                        String::from_utf8_lossy(&result.stdout).contains("SL-029"),
+                        mixed
+                    );
+                } else {
+                    assert_eq!(result.exit, exit);
+                    assert_eq!(result.stdout, b"catalog");
+                    assert_eq!(result.stderr, "first");
+                }
+            }
+        }
+    }
+}
+
+#[test]
 fn current_policy_precedes_lean_and_both_keep_plane_observations() {
     let mut inputs = Inputs::default();
     inputs.observations.push(Diagnostic {

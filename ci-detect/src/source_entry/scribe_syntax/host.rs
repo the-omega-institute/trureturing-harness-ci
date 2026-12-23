@@ -1,4 +1,4 @@
-//! Only the two fixed entry points from the installed Scribe assembly.
+//! Resolve the installed Scribe assembly in a single application context.
 //! Signatures and constants follow hostfxr.h and coreclr_delegates.h (.NET 10).
 use super::{Count, Methods, Scan};
 use std::ffi::{CStr, CString, c_char, c_void};
@@ -14,7 +14,33 @@ type Close = unsafe extern "C" fn(Handle) -> i32;
 type GetPointer = unsafe extern "C" fn(Text, Text, Text, Handle, Handle, *mut Handle) -> i32;
 const GET_FUNCTION_POINTER: i32 = 6;
 const UNMANAGED_CALLERS_ONLY: Text = -1isize as Text;
-const TYPE: &CStr = c"StrataLint.Scribe.ScopedSyntax, StrataLint.Scribe";
+const SYNTAX: &CStr = c"StrataLint.Scribe.ScopedSyntax, StrataLint.Scribe";
+const SESSION: &CStr = c"StrataLint.Scribe.ScopedSession, StrataLint.Scribe";
+
+pub(super) struct Runtime(GetPointer);
+
+impl Runtime {
+    pub(super) fn session(&self, name: &CStr) -> Result<Handle, String> {
+        self.method(SESSION, name)
+    }
+
+    fn method(&self, class: &CStr, name: &CStr) -> Result<Handle, String> {
+        let mut entry = null_mut();
+        // SAFETY: hdt_get_function_pointer, default load context, fixed
+        // assembly and a static UnmanagedCallersOnly method.
+        let code = unsafe {
+            (self.0)(
+                class.as_ptr(),
+                name.as_ptr(),
+                UNMANAGED_CALLERS_ONLY,
+                null_mut(),
+                null_mut(),
+                &mut entry,
+            )
+        };
+        checked(&name.to_string_lossy(), code, entry)
+    }
+}
 
 struct Library(Handle);
 impl Drop for Library {
@@ -100,28 +126,14 @@ pub(super) unsafe fn load(fxr: &Path, managed: &Path) -> Result<Methods, String>
         }
         std::mem::transmute::<Handle, GetPointer>(function)
     };
-    let method = |name: &CStr| {
-        let mut entry = null_mut();
-        // SAFETY: hdt_get_function_pointer, default load context, fixed
-        // assembly and a static UnmanagedCallersOnly method.
-        let code = unsafe {
-            get(
-                TYPE.as_ptr(),
-                name.as_ptr(),
-                UNMANAGED_CALLERS_ONLY,
-                null_mut(),
-                null_mut(),
-                &mut entry,
-            )
-        };
-        checked(&name.to_string_lossy(), code, entry)
-    };
+    let runtime = Runtime(get);
     // SAFETY: Versioned signatures match ScopedSyntax in the paired Scribe
     // assembly. These addresses belong to CoreCLR, not to libhostfxr.
     unsafe {
         Ok(Methods {
-            count: std::mem::transmute::<Handle, Count>(method(c"CountV1")?),
-            scan: std::mem::transmute::<Handle, Scan>(method(c"ScanV1")?),
+            count: std::mem::transmute::<Handle, Count>(runtime.method(SYNTAX, c"CountV1")?),
+            scan: std::mem::transmute::<Handle, Scan>(runtime.method(SYNTAX, c"ScanV1")?),
+            runtime,
         })
     }
 }

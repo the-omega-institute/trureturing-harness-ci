@@ -13,6 +13,21 @@ pub fn syntax_complete(status: i32, error: bool, invalid: bool) -> (complete: bo
     status == 0 && !error && !invalid
 }
 
+// Only an explicit, intact Scribe rejection is a content diagnostic.
+pub fn scribe_rejected(status: i32, error: bool, invalid: bool) -> (rejected: bool)
+    ensures rejected == (status == 1 && error && !invalid),
+{
+    status == 1 && error && !invalid
+}
+
+// Preserve an earlier refusal. A cleanup failure cannot authorize a pass
+// or a protected annotation that the enclosing gate would accept.
+pub fn scribe_release_failed(exit: i32, release: i32) -> (override_result: bool)
+    ensures override_result == (release != 0 && (exit == 0 || exit == 3)),
+{
+    release != 0 && (exit == 0 || exit == 3)
+}
+
 // The caller supplies sorted copies. Execution itself follows the original priority.
 pub fn exact(expected: &[u8], supplied: &[u8]) -> (ok: bool)
     ensures ok == (expected@ == supplied@ &&
