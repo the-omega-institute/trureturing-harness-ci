@@ -423,6 +423,7 @@ fn only_delta_checks_project_registration_after_a_successful_closure() {
             manifest: &changes,
             reports: None,
             base: Some(base.as_str().into()),
+            installed_handoff: false,
         };
         options.check_scope(
             root,
@@ -465,6 +466,7 @@ fn only_delta_checks_project_registration_after_a_successful_closure() {
         manifest: &changes,
         reports: None,
         base: Some(base.as_str().into()),
+        installed_handoff: false,
     }
     .check_with_scribe(root, root, None, &scribe);
     assert_eq!(
@@ -539,6 +541,7 @@ fn only_delta_checks_project_registration_after_a_successful_closure() {
         manifest: &changes,
         reports: None,
         base: Some(base.as_str().into()),
+        installed_handoff: false,
     };
     fs::write(&changes, b"New.txt\0").unwrap();
     for copy in [false, true, false] {
@@ -947,6 +950,122 @@ impl ScopedScribe for TestScribe {
 }
 
 #[test]
+fn installed_session_checks_retired_inspector_before_scribe_without_changing_the_caller() {
+    use crate::{report_sources::REGISTRATIONS, source_entry::git::PIN};
+    use std::{env, fs, os::unix::fs::PermissionsExt, process::Command};
+
+    const HANDOFF: &str = "TRURETURING_NATIVE_INSPECTOR_HANDOFF";
+    const CONTENT: &str = "TRURETURING_SCRIBE_CONTENT";
+    // Isolate the caller's settings from other tests in the same process.
+    if env::var_os(CONTENT).as_deref() != Some("test-inspector-reader".as_ref()) {
+        for setting in [None, Some("0"), Some("1")] {
+            let mut child = Command::new(env::current_exe().unwrap());
+            child
+                .args(["--exact", std::thread::current().name().unwrap()])
+                .env(CONTENT, "test-inspector-reader")
+                .env_remove(HANDOFF)
+                .env_remove("TRURETURING_SCRIBE_PROJECTION");
+            if let Some(value) = setting {
+                child.env(HANDOFF, value);
+            }
+            let output = child.output().unwrap();
+            let log = String::from_utf8_lossy(&output.stdout);
+            assert!(
+                output.status.success() && log.contains("1 passed"),
+                "{setting:?}: {log}{}",
+                String::from_utf8_lossy(&output.stderr)
+            );
+        }
+        return;
+    }
+
+    let dir = tempfile::tempdir().unwrap();
+    let root = dir.path();
+    let git = |args: &[&str]| {
+        let out = Command::new("git")
+            .current_dir(root)
+            .args(args)
+            .output()
+            .unwrap();
+        assert!(
+            out.status.success(),
+            "{}",
+            String::from_utf8_lossy(&out.stderr)
+        );
+        String::from_utf8(out.stdout).unwrap().trim().to_owned()
+    };
+    git(&["init", "-q", "--object-format=sha1"]);
+    for path in REGISTRATIONS {
+        let file = root.join(path);
+        fs::create_dir_all(file.parent().unwrap()).unwrap();
+        fs::write(file, b"{}").unwrap();
+    }
+    // The malformed binding only fails when the handoff tries to read it.
+    fs::write(root.join(REGISTRATIONS[2]), b"{").unwrap();
+    fs::write(root.join("Meta/FILEMAP.toml"), FILEMAP).unwrap();
+    fs::write(root.join("Meta/domains.yaml"), DOMAINS).unwrap();
+    fs::write(
+        root.join(PIN),
+        format!(r#"{{"sha256":"{}"}}"#, "ab".repeat(32)),
+    )
+    .unwrap();
+    git(&["add", "-f", "."]);
+    git(&[
+        "-c",
+        "user.name=Fixture",
+        "-c",
+        "user.email=test@example.invalid",
+        "-c",
+        "commit.gpgSign=false",
+        "commit",
+        "-qm",
+        "baseline",
+    ]);
+    let base = git(&["rev-parse", "HEAD"]);
+    git(&["rm", "-q", PIN]);
+    let managed = root.join(".git/managed");
+    fs::create_dir(&managed).unwrap();
+    let selector = managed.join("tools-release-members");
+    fs::write(
+        &selector,
+        b"#!/bin/sh\necho tools/lean-inspector/Example.lean\n",
+    )
+    .unwrap();
+    fs::set_permissions(selector, fs::Permissions::from_mode(0o700)).unwrap();
+    let changes = root.join(".git/changes");
+    fs::write(&changes, format!("{PIN}\0")).unwrap();
+    let args = [
+        "check-current",
+        "--scope-base",
+        &base,
+        "--changed-paths-from",
+        changes.to_str().unwrap(),
+    ]
+    .map(std::ffi::OsString::from);
+    let options = crate::source_entry::scoped::parse(&args).unwrap();
+    let before = env::var_os(HANDOFF);
+    let scribe = TestScribe {
+        reject: true,
+        ..Default::default()
+    };
+    let output = options.check_with_scribe(root, &managed, None, &scribe);
+    assert_eq!(output.exit, 2, "{}", output.stderr);
+    assert!(
+        output.stderr.contains("Expected depth to be zero"),
+        "{}",
+        output.stderr
+    );
+    assert!(scribe.calls.into_inner().is_empty());
+    assert_eq!(env::var_os(HANDOFF), before);
+    let lower = options.read_repository(root, &managed);
+    if before.as_deref() == Some("1".as_ref()) {
+        assert_eq!(lower.err().unwrap().stderr, output.stderr);
+    } else {
+        assert!(lower.is_ok_and(|inputs| inputs.unchanged_inspector.is_empty()));
+    }
+}
+
+#[test]
 fn one_scribe_session_owns_records_only_after_successful_verification() {
     use std::{fs, process::Command};
     if rerun_without_installed_projection() {
@@ -975,6 +1094,7 @@ fn one_scribe_session_owns_records_only_after_successful_verification() {
         manifest: &manifest,
         reports: Some(&reports),
         base: None,
+        installed_handoff: false,
     };
     for (missing, reject) in [(true, false), (false, false), (false, true), (false, false)] {
         if !missing {
