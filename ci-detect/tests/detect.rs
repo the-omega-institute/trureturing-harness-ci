@@ -212,82 +212,45 @@ fn source_prerequisite_publishes_the_stage_specific_continuation() {
     let root = temp.path();
     fs::create_dir(root.join("Meta")).unwrap();
     fs::write(root.join("Meta/ci-units.json"), registry().to_string()).unwrap();
-    let dotnet = root.join("dotnet");
-    fs::write(&dotnet, "#!/bin/sh\ncase \"$1\" in restore|build) exit \"$JUDGE_EXIT\";; *) exit \"$SOURCE_EXIT\";; esac\n").unwrap();
-    fs::set_permissions(dotnet, fs::Permissions::from_mode(0o755)).unwrap();
-    let mut paths = vec![root.to_owned()];
-    paths.extend(std::env::split_paths(&std::env::var_os("PATH").unwrap()));
-    let path = std::env::join_paths(paths).unwrap();
-    for (manifest, hit, judge, source, expected, output) in [
-        (
-            "",
-            "false",
-            "1",
-            "1",
-            0,
-            "source_status=not-applicable\ncontinuation=true\n",
-        ),
-        (
-            "src/x\0",
-            "true",
-            "1",
-            "0",
-            0,
-            "source_status=accepted\ncontinuation=true\n",
-        ),
-        (
-            "src/x\0",
-            "false",
-            "1",
-            "0",
-            1,
-            "source_status=judge-failed\ncontinuation=true\n",
-        ),
-        (
-            "src/x\0",
-            "false",
-            "0",
-            "1",
-            1,
-            "source_status=rejected\ncontinuation=false\n",
-        ),
-        (
-            "src/x\0",
-            "true",
-            "1",
-            "2",
-            2,
-            "source_status=infrastructure\ncontinuation=true\n",
-        ),
-        (
-            "src/x\0",
-            "false",
-            "143",
-            "0",
-            143,
-            "source_status=cancelled\ncontinuation=false\n",
-        ),
-        (
-            "src/x\0",
-            "true",
-            "0",
-            "124",
-            124,
-            "source_status=timeout\ncontinuation=false\n",
-        ),
+    let installed = root.join("installed admission");
+    fs::write(
+        &installed,
+        r#"#!/bin/sh
+[ "$1" = check-source ] && [ "$2" = --current ] || exit 91
+if [ "$SOURCE_DELTA" = true ]; then
+    [ "$3" = --protected-base ] && [ "$4" = protected-base ] && [ "$#" = 4 ] || exit 92
+else
+    [ "$#" = 2 ] || exit 93
+fi
+exit "$SOURCE_EXIT"
+"#,
+    )
+    .unwrap();
+    fs::set_permissions(&installed, fs::Permissions::from_mode(0o755)).unwrap();
+    for (delta, hit, expected, status, continuation) in [
+        (false, "false", 0, "accepted", true),
+        (true, "true", 0, "accepted", true),
+        (true, "false", 1, "rejected", false),
+        (true, "true", 2, "infrastructure", true),
+        (true, "false", 143, "cancelled", false),
+        (true, "true", 130, "cancelled", false),
+        (true, "false", 137, "timeout", false),
+        (true, "true", 124, "timeout", false),
     ] {
+        let manifest = if delta { "src/x\0" } else { "ordinary\0" };
+        let output = format!("source_status={status}\ncontinuation={continuation}\n");
         fs::write(root.join("manifest"), manifest).unwrap();
         fs::write(root.join("output"), "prior=yes\n").unwrap();
         let result = Command::new(env!("CARGO_BIN_EXE_trureturing-ci-check"))
             .args(["current", "prerequisite"])
             .current_dir(root)
-            .env("PATH", &path)
+            .env("TRURETURING_SOURCE_ADMISSION", &installed)
+            .env("SOURCE_DELTA", delta.to_string())
             .env("CI_CHANGED_PATHS_FILE", "manifest")
             .env("CI_BASE", "protected-base")
             .env("GITHUB_OUTPUT", "output")
             .env("JUDGE_HIT", hit)
-            .env("JUDGE_EXIT", judge)
-            .env("SOURCE_EXIT", source)
+            .env("SOURCE_EXIT", expected.to_string())
             .env("STRATALINT_CI_COMPUTE_BUDGET", "shared-budget")
             .env("STRATALINT_CI_COMPUTE_ACTIVE", "1")
             .output()
@@ -991,5 +954,94 @@ fn plan_requires_each_admission_binding_only_when_invoked() {
                 String::new()
             )
         );
+    }
+}
+
+#[test]
+fn source_requires_an_installation_only_on_a_hit() {
+    use std::os::unix::fs::PermissionsExt;
+    let temp = tempfile::tempdir().unwrap();
+    let root = temp.path();
+    fs::create_dir(root.join("Meta")).unwrap();
+    fs::write(root.join("Meta/ci-units.json"), registry().to_string()).unwrap();
+    let dotnet = root.join("dotnet");
+    fs::write(&dotnet, "#!/bin/sh\necho old >> checkout\n").unwrap();
+    fs::set_permissions(&dotnet, fs::Permissions::from_mode(0o755)).unwrap();
+    let mut paths = vec![root.to_owned()];
+    paths.extend(std::env::split_paths(&std::env::var_os("PATH").unwrap()));
+    let path = std::env::join_paths(paths).unwrap();
+    fs::write(root.join("manifest"), "src/x\0").unwrap();
+    fs::write(root.join("output"), "prior=yes\n").unwrap();
+    for binding in [None, Some(std::path::Path::new("")), Some(dotnet.as_path())] {
+        let mut check = Command::new(env!("CARGO_BIN_EXE_trureturing-ci-check"));
+        check
+            .args(["current", "prerequisite"])
+            .current_dir(root)
+            .env("CI_CHANGED_PATHS_FILE", "manifest")
+            .env("GITHUB_OUTPUT", "output")
+            .env("PATH", &path)
+            .env_remove("CI_BASE")
+            .env_remove("TRURETURING_SOURCE_ADMISSION");
+        if let Some(value) = binding {
+            check.env("TRURETURING_SOURCE_ADMISSION", value);
+        }
+        let result = check.output().unwrap();
+        assert_eq!(result.status.code(), Some(2));
+        assert_eq!(
+            result.stderr,
+            b"CI_CHECK_ERROR selected source delta requires a readable protected base\n"
+        );
+        assert!(result.stdout.is_empty());
+        assert!(!root.join("checkout").exists());
+        assert_eq!(fs::read(root.join("output")).unwrap(), b"prior=yes\n");
+    }
+    for cached in ["true", "false"] {
+        for binding in [None, Some("")] {
+            for (manifest, code, status) in [
+                ("", 0, "not-applicable"),
+                ("src/x\0", 2, "infrastructure"),
+                ("ordinary\0", 2, "infrastructure"),
+            ] {
+                fs::write(root.join("manifest"), manifest).unwrap();
+                fs::write(root.join("output"), "prior=yes\n").unwrap();
+                let mut check = Command::new(env!("CARGO_BIN_EXE_trureturing-ci-check"));
+                check
+                    .args(["current", "prerequisite"])
+                    .current_dir(root)
+                    .env("PATH", &path)
+                    .env("CI_CHANGED_PATHS_FILE", "manifest")
+                    .env("CI_BASE", "protected-base")
+                    .env("GITHUB_OUTPUT", "output")
+                    .env("JUDGE_HIT", cached)
+                    .env("STRATALINT_CI_COMPUTE_BUDGET", "shared-budget")
+                    .env("STRATALINT_CI_COMPUTE_ACTIVE", "1")
+                    .env_remove("TRURETURING_SOURCE_ADMISSION");
+                if let Some(value) = binding {
+                    check.env("TRURETURING_SOURCE_ADMISSION", value);
+                }
+                let result = check.output().unwrap();
+                assert!(!root.join("checkout").exists());
+                assert_eq!(result.status.code(), Some(code));
+                let out = String::from_utf8(result.stdout).unwrap();
+                assert!(!out.contains("CI_COMMAND"));
+                if code == 2 {
+                    assert!(
+                        String::from_utf8_lossy(&result.stderr)
+                            .contains("TRURETURING_SOURCE_ADMISSION")
+                    );
+                    assert_eq!(
+                        serde_json::from_str::<Value>(
+                            out.trim().strip_prefix("CI_CHECK ").unwrap()
+                        )
+                        .unwrap(),
+                        json!({"check":"source","status":"failure","raw_exit":2,"exit":2})
+                    );
+                }
+                assert_eq!(
+                    fs::read_to_string(root.join("output")).unwrap(),
+                    format!("prior=yes\nsource_status={status}\ncontinuation=true\n")
+                );
+            }
+        }
     }
 }

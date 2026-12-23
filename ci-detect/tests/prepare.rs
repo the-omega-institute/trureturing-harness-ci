@@ -379,30 +379,13 @@ fn gate_mock(program: &Path) {
         "dotnet" => {
             if args[0] == "restore" {
                 assert_eq!(args[2..], ["--locked-mode"]);
-                match args[1].as_str() {
-                    PROJECT => outcome("RESTORE_EXIT"),
-                    "judge.csproj" => outcome("JUDGE_RESTORE_EXIT"),
-                    project => panic!("unexpected project: {project}"),
-                }
+                assert_eq!(args[1], PROJECT);
+                outcome("RESTORE_EXIT");
                 println!("mock restore stdout");
-            } else if args[0] == "build" {
-                assert_eq!(args, ["build", "judge.csproj", "--no-restore"]);
-                outcome("JUDGE_BUILD_EXIT");
-            } else if args.get(1).is_some_and(|s| s == "content-check") {
+            } else {
+                assert_eq!(args[1], "content-check");
                 assert_eq!(fs::read(&args[6]).unwrap(), b"A.lean\0");
                 assert_eq!(fs::read(&args[8]).unwrap(), b"reach.lean\0");
-            } else {
-                assert_eq!(
-                    args,
-                    [
-                        "tools/StrataLint.Cli/bin/Release/net10.0/StrataLint.dll",
-                        "check-source",
-                        "--current",
-                        "--protected-base",
-                        BASE
-                    ]
-                );
-                outcome("SOURCE_EXIT");
             }
         }
         "installed content" => {
@@ -572,6 +555,10 @@ fn exercise_gate() {
             .env("GITHUB_OUTPUT", &actions)
             .env("GATE_PATHS", changed)
             .env("GATE_MOCK", "1")
+            .env(
+                "TRURETURING_SOURCE_ADMISSION",
+                bin.join("installed admission"),
+            )
             .env("TRURETURING_ADMISSION", bin.join("installed current"))
             .env("TRURETURING_DELTA_ADMISSION", bin.join("installed delta"))
             .env("CI_DOTNET_PREPARED", "inherited")
@@ -722,8 +709,6 @@ fn exercise_gate() {
     check_receipts(&out.stdout, &[("cache-base-tools", "failure", Some(17))]);
 
     let cache_ok = ("cache-base-tools", "success", Some(0));
-    let build_ok = ("build-judge", "success", Some(0));
-    let judge_ok = ("restore:judge", "success", Some(0));
     let plan_ok = ("lean-plan", "success", Some(0));
     let elan_ok = ("prepare:lean-toolchain", "success", Some(0));
     let current_ok = ("current", "success", Some(0));
@@ -734,17 +719,7 @@ fn exercise_gate() {
         last_ok,
     ];
     let blocked_units = [("z", "blocked", None), middle_blocked, last_blocked];
-    let installed = bin.join("installed admission");
-    let (source, trace) = invoke(
-        &gate,
-        selected,
-        &[
-            ("TRURETURING_SOURCE_ADMISSION", installed.to_str().unwrap()),
-            ("JUDGE_RESTORE_EXIT", "9"),
-            ("SOURCE_EXIT", "1"),
-        ],
-        1,
-    );
+    let (source, trace) = invoke(&gate, selected, &[("SOURCE_EXIT", "1")], 1);
     let output = String::from_utf8(source.stdout).unwrap();
     assert!(
         output.contains(r#""check":"source""#)
@@ -808,8 +783,6 @@ fn exercise_gate() {
         let (out, trace) = invoke(&gate, selected, &input, 0);
         let mut receipts = vec![
             cache_ok,
-            judge_ok,
-            build_ok,
             ("source", "success", Some(0)),
             plan_ok,
             elan_ok,
@@ -872,21 +845,18 @@ fn exercise_gate() {
             1,
             vec![
                 cache_ok,
-                judge_ok,
-                build_ok,
                 ("source", "failure", Some(1)),
                 ("pr-lean", "blocked", None),
             ],
             false,
         ),
         (
-            "JUDGE_RESTORE_EXIT",
-            "9",
-            9,
+            "TRURETURING_SOURCE_ADMISSION",
+            "",
+            2,
             vec![
                 cache_ok,
-                ("restore:judge", "failure", Some(9)),
-                ("source", "blocked", None),
+                ("source", "failure", Some(2)),
                 plan_ok,
                 elan_ok,
                 ("pr-lean", "success", Some(0)),
@@ -921,8 +891,6 @@ fn exercise_gate() {
             17,
             vec![
                 cache_ok,
-                judge_ok,
-                build_ok,
                 ("source", "success", Some(0)),
                 ("lean-plan", "failure", Some(17)),
                 ("pr-lean", "blocked", None),
@@ -948,8 +916,6 @@ fn exercise_gate() {
     );
     let mut receipts = vec![
         cache_ok,
-        judge_ok,
-        build_ok,
         ("source", "failure", Some(2)),
         plan_ok,
         elan_ok,
@@ -965,8 +931,6 @@ fn exercise_gate() {
     assert!(String::from_utf8_lossy(&out.stderr).contains("empty Lean toolchain pin"));
     let mut receipts = vec![
         cache_ok,
-        judge_ok,
-        build_ok,
         ("source", "failure", Some(9)),
         plan_ok,
         ("pr-lean", "blocked", None),
