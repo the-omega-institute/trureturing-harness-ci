@@ -209,3 +209,150 @@ fn first_prefix_error_discards_partial_findings_and_recovery_starts_fresh() {
     );
     check(&scope, &[("D5/A.lean", INVALID)]);
 }
+
+fn messages(rows: Vec<Finding>) -> Vec<(String, String)> {
+    rows.into_iter()
+        .map(|row| {
+            assert_eq!(row.effect, None);
+            (
+                String::from_utf16(&row.path.unwrap()).unwrap(),
+                String::from_utf16(&row.message.unwrap()).unwrap(),
+            )
+        })
+        .collect()
+}
+
+#[test]
+fn duplicate_groups_follow_first_path_and_keep_the_two_project_headers() {
+    let mut scope = empty();
+    let paths = [
+        "Blueprint/A.csproj",
+        "Blueprint/B.csproj",
+        "D5/S2/A/First.lean",
+        "D5/S2/A/Last.lean",
+    ];
+    for (&path, gid) in paths.iter().zip([" . ", "/z-_0", "/z-_0", "."]).rev() {
+        put(
+            &mut scope.inputs.current,
+            path,
+            Some(header(gid).as_bytes()),
+        );
+    }
+    let rows = messages(scope.duplicate_gids().unwrap());
+    let expected: Vec<_> = [(0, 3, "."), (1, 2, "/z-_0")]
+        .into_iter()
+        .flat_map(|(a, b, gid)| {
+            let message = format!("duplicate GID {gid} at {}, {}", paths[a], paths[b]);
+            [a, b].map(|i| (paths[i].to_owned(), message.clone()))
+        })
+        .collect();
+    assert_eq!(rows, expected);
+    assert!(scope.gid_character_set().unwrap().is_empty());
+}
+
+#[test]
+fn invalid_gids_do_not_collide_but_repeated_invalid_anchors_still_report() {
+    let mut scope = empty();
+    let mut expected = vec![];
+    for path in ["D5/S2/A/First.lean", "D5/S2/A/Last.lean"] {
+        let h = header(" α ").replace(
+            "[]",
+            "[ ,bad, lit/a2025b, lake/module/A.B, mathlib/decl/_.x, \u{a0}bad, ]",
+        );
+        put(&mut scope.inputs.current, path, Some(h.as_bytes()));
+        expected.extend([path; 2].map(|p| {
+            (
+                p.to_owned(),
+                "anchor 'bad' is not a canonical external anchor".to_owned(),
+            )
+        }));
+    }
+    assert!(scope.duplicate_gids().unwrap().is_empty());
+    assert_eq!(messages(scope.header_anchors().unwrap()), expected);
+    let rows = messages(scope.gid_character_set().unwrap());
+    assert_eq!(rows.len(), 2);
+    assert!(
+        rows.iter()
+            .all(|(_, m)| m == "GID violates the machine-field character set")
+    );
+}
+
+#[test]
+fn content_forces_the_whole_text_only_after_path_validation() {
+    let mut scope = empty();
+    for path in [
+        "Meta/BACKFILL.yaml",
+        "Meta/Digestion/atoms/a",
+        "docs/develop/theory/b",
+    ] {
+        put(&mut scope.inputs.current, path, Some(&[0xfe]));
+    }
+    let path = "D5/S2/A/Ring.lean";
+    let good = header(" G ");
+    let mut bad = good.clone().into_bytes();
+    bad.push(0xff);
+    put(&mut scope.inputs.current, path, Some(&bad));
+    assert!(scope.current_headers().is_ok());
+    // SL-012 reads every D5 Lean prefix. SL-015 skips invalid paths.
+    put(
+        &mut scope.inputs.current,
+        "D5/S2/Bad/Invalid.lean",
+        Some(&[0xfe]),
+    );
+    assert!(scope.current_headers().unwrap_err().contains("[FE]"));
+    for result in [
+        scope.duplicate_gids(),
+        scope.gid_character_set(),
+        scope.header_anchors(),
+    ] {
+        assert_eq!(
+            result.unwrap_err(),
+            format!(
+                "Unable to translate bytes [FF] at index {} from specified code page to Unicode.",
+                good.len()
+            )
+        );
+    }
+    put(&mut scope.inputs.current, path, Some(good.as_bytes()));
+    assert!(scope.duplicate_gids().unwrap().is_empty());
+    assert!(scope.gid_character_set().unwrap().is_empty());
+    assert!(scope.header_anchors().unwrap().is_empty());
+}
+
+#[test]
+fn evidence_keys_require_valid_kinds_and_paths_but_never_decode_text() {
+    let mut scope = empty();
+    let mut map = FILEMAP.to_vec();
+    map.extend_from_slice(br#"evidence.artifact_kinds.csv={profile="opaque-text",selectors=["x"],path_selectors=["formal"]}
+"#);
+    put(&mut scope.inputs.current, "Meta/FILEMAP.toml", Some(&map));
+    scope.policy = manifest::load(&scope.inputs.current).unwrap();
+    for stem in [
+        "S2/A/Ring.x",
+        "S2/A/Ring.z",
+        "S2/A/Other.x",
+        "S2/Bad/Other.x",
+    ] {
+        for kind in ["txt", "zzz", "csv"] {
+            if stem == "S2/A/Other.x" && kind == "txt" {
+                continue;
+            }
+            put(
+                &mut scope.inputs.current,
+                &format!("Evidence/D5/{stem}.{kind}"),
+                Some(&[0xff]),
+            );
+        }
+    }
+    let paths = ["Evidence/D5/S2/A/Ring.x.csv", "Evidence/D5/S2/A/Ring.x.txt"];
+    let expected = paths.map(|p| {
+        (
+            p.to_owned(),
+            format!(
+                "evidence selector has multiple artifact kinds: {}",
+                paths.join(", ")
+            ),
+        )
+    });
+    assert_eq!(messages(scope.evidence_selectors().unwrap()), expected);
+}
