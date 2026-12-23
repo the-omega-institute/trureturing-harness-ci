@@ -153,6 +153,86 @@ fn negative_zip64_output_stops_deflate_before_decoding_but_not_stored() {
 }
 
 #[test]
+fn unrelated_io_errors_do_not_become_zip_count_failures() {
+    for kind in [
+        std::io::ErrorKind::InvalidInput,
+        std::io::ErrorKind::InvalidData,
+    ] {
+        let error = std::io::Error::new(
+            kind,
+            "Specified argument was out of the range of valid values.",
+        );
+        assert_eq!(ReadError::from(error).0, MaterialFault::Other);
+    }
+}
+
+#[test]
+fn late_read_keeps_zip64_failure_class_in_the_report_cache() {
+    use MaterialFault::{InvalidCount, InvalidOffset, Other};
+    let dir = tempdir().unwrap();
+    let path = dir.path().join("r");
+    let archive = dir.path().join("r.materials.zip");
+    let name = entry_name(ADDRESS);
+    for (method, field, fault, expected) in [
+        (
+            0,
+            12,
+            InvalidCount,
+            "Specified argument was out of the range",
+        ),
+        (8, 12, InvalidCount, "Offset and length were out of bounds"),
+        (0, 20, InvalidOffset, "Invalid argument"),
+        (0, 4, Other, "Arithmetic operation resulted in an overflow."),
+    ] {
+        // The ZIP64 extra field holds length, compressed length and offset.
+        let mut data = zip::tests::zip64_entry(&name, method, TEXT, TEXT.len() as u64);
+        let header = data.windows(4).position(|w| w == b"PK\x01\x02").unwrap();
+        let start = header + 46 + name.len() + field;
+        data[start..start + 8].copy_from_slice(&u64::MAX.to_le_bytes());
+        fs::write(&archive, data).unwrap();
+        let row = authenticate(&path, "D5/Other.lean", true, vec![declaration()]).unwrap();
+        let message = row.material(0).unwrap_err();
+        assert!(message.starts_with(expected), "{message}");
+        assert_eq!(row.material_with_fault(0).unwrap_err(), (fault, message));
+    }
+}
+
+#[test]
+fn late_read_distinguishes_short_data_from_invalid_or_mismatched_data() {
+    let name = entry_name(ADDRESS);
+    let dir = tempdir().unwrap();
+    for (body, size, expected) in [
+        (b"x".as_slice(), 2, MaterialFault::ShortRead),
+        (b"\xff", 1, MaterialFault::Other),
+        (b"x", 1, MaterialFault::Other),
+    ] {
+        fs::write(
+            dir.path().join("r.materials.zip"),
+            zip(&[(&name, 0, body, size)]),
+        )
+        .unwrap();
+        let row = authenticate(
+            &dir.path().join("r"),
+            "D5/Other.lean",
+            true,
+            vec![declaration()],
+        )
+        .unwrap();
+        let (fault, message) = row.material_with_fault(0).unwrap_err();
+        assert_eq!(fault, expected);
+        assert_eq!(row.material(0).unwrap_err(), message);
+    }
+    assert_eq!(
+        load(true, declaration(), TEXT, TEXT.len() as u32)
+            .unwrap()
+            .material(0)
+            .unwrap()
+            .as_bytes(),
+        TEXT
+    );
+}
+
+#[test]
 fn exact_read_then_utf8_then_hash() {
     let failure = |raw: &[u8], size| load(false, declaration(), raw, size).err().unwrap();
     assert_eq!(

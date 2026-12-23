@@ -6,7 +6,7 @@ mod zip;
 use super::super::{ReportScope, capture};
 use super::{INVALID, Module, Result, changed, lean_report};
 use indexmap::IndexMap;
-use lean_report::{AddressSet, Material};
+use lean_report::{AddressSet, Material, MaterialFault};
 use std::{
     collections::{HashMap, HashSet},
     path::Path,
@@ -14,9 +14,37 @@ use std::{
 };
 use zip::Archive;
 
+#[derive(Clone, Debug)]
+struct ReadError(MaterialFault, String);
+
+impl From<String> for ReadError {
+    fn from(message: String) -> Self {
+        Self(MaterialFault::Other, message)
+    }
+}
+
+impl From<&str> for ReadError {
+    fn from(message: &str) -> Self {
+        message.to_owned().into()
+    }
+}
+
+impl From<std::io::Error> for ReadError {
+    fn from(error: std::io::Error) -> Self {
+        let kind = if error.kind() == std::io::ErrorKind::UnexpectedEof {
+            MaterialFault::ShortRead
+        } else if error.get_ref().is_some_and(|e| e.is::<zip::InvalidCount>()) {
+            MaterialFault::InvalidCount
+        } else {
+            MaterialFault::Other
+        };
+        Self(kind, error.to_string())
+    }
+}
+
 struct Materials {
     archive: Archive,
-    cache: HashMap<String, Result<Arc<str>>>,
+    cache: HashMap<String, std::result::Result<Arc<str>, ReadError>>,
 }
 
 pub struct AuthenticatedModule {
@@ -37,18 +65,28 @@ impl AuthenticatedModule {
     /// A late read checks the material address, not the precomputed statement
     /// identity. Keep failures as well as successes for the life of the report.
     pub fn material(&self, declaration: usize) -> Result<Arc<str>> {
+        self.material_with_fault(declaration)
+            .map_err(|(_, message)| message)
+    }
+
+    pub(in super::super::super) fn material_with_fault(
+        &self,
+        declaration: usize,
+    ) -> std::result::Result<Arc<str>, (MaterialFault, String)> {
+        let invalid = || (MaterialFault::Other, INVALID.to_owned());
         let address = &self
             .row
             .declarations
             .get(declaration)
-            .ok_or(INVALID)?
+            .ok_or_else(invalid)?
             .type_sha256;
-        let mut guard = self.materials.lock().map_err(|_| INVALID)?;
+        let mut guard = self.materials.lock().map_err(|_| invalid())?;
         let Materials { archive, cache } = &mut *guard;
         cache
             .entry(address.clone())
             .or_insert_with(|| identity::read(archive, address))
             .clone()
+            .map_err(|ReadError(kind, message)| (kind, message))
     }
 
     pub(in super::super) fn authenticate(

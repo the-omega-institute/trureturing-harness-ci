@@ -262,9 +262,13 @@ pub(super) fn check(
     theorem: usize,
     definition: usize,
 ) -> Assessment<()> {
-    let material = module.material(theorem).map_err(Fault::material)?;
+    let material = module
+        .material_with_fault(theorem)
+        .map_err(Fault::material)?;
     let (params, ty) = parameters(&material)?;
-    let raw = module.material(definition).map_err(Fault::material)?;
+    let raw = module
+        .material_with_fault(definition)
+        .map_err(Fault::material)?;
     check_materials(
         entry,
         statement,
