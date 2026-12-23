@@ -45,20 +45,6 @@ impl From<String> for Failure {
     }
 }
 fn member(managed: &Path, path: &str, hash: &str, analyzer: bool) -> Result<Arc<[u8]>> {
-    member_with(managed, path, hash, analyzer, |bytes| {
-        std::str::from_utf8(bytes)
-            .map(|_| ())
-            .map_err(|e| e.to_string())
-    })
-}
-
-fn member_with(
-    managed: &Path,
-    path: &str,
-    hash: &str,
-    analyzer: bool,
-    decode: fn(&[u8]) -> Result<()>,
-) -> Result<Arc<[u8]>> {
     let missing = "missing, empty or non-regular published member";
     let read = || -> Result<_> {
         if !managed.is_absolute() {
@@ -90,7 +76,7 @@ fn member_with(
         if digest != hash {
             return Err("published member SHA-256 mismatch".into());
         }
-        decode(&raw)?;
+        process::strict(&raw)?;
         Ok(Arc::from(raw))
     };
     let label = if analyzer {
@@ -158,19 +144,11 @@ impl<'de, K: Deserialize<'de>> Deserialize<'de> for Members<'de, K> {
     }
 }
 
-fn hashes(members: Members<'_>, analyzer: bool) -> Result<HashMap<String, String>> {
+fn analyzer_digests(members: Members<'_>) -> Result<HashMap<String, String>> {
     let mut result = HashMap::new();
     for (key, raw) in members.0 {
-        if !analyzer && !PUBLISHED.contains(&key.as_str()) {
-            return Err(format!("unknown published_materials path: {key}"));
-        }
-        let kind = if analyzer {
-            "analyzer"
-        } else {
-            "published_materials"
-        };
-        let invalid = || format!("invalid or duplicate {kind} digest: {key}");
-        if analyzer && !ANALYZERS.contains(&key.as_str()) || result.contains_key(&key) {
+        let invalid = || format!("invalid or duplicate analyzer digest: {key}");
+        if !ANALYZERS.contains(&key.as_str()) || result.contains_key(&key) {
             return Err(invalid());
         }
         let hash = serde_json::from_str::<String>(raw.get())
@@ -179,13 +157,13 @@ fn hashes(members: Members<'_>, analyzer: bool) -> Result<HashMap<String, String
             .ok_or_else(invalid)?;
         result.insert(key, hash);
     }
-    if analyzer && result.len() != ANALYZERS.len() {
+    if result.len() != ANALYZERS.len() {
         return Err("expected all three analyzer digests".into());
     }
     Ok(result)
 }
 
-fn published_hashes(text: &str) -> Result<HashMap<String, String>> {
+fn published_hashes(text: &str) -> std::result::Result<HashMap<String, String>, Failure> {
     let root: Members = serde_json::from_str(text).map_err(|e| e.to_string())?;
     let mut values = root
         .0
@@ -195,11 +173,11 @@ fn published_hashes(text: &str) -> Result<HashMap<String, String>> {
         return Ok(HashMap::new());
     };
     if values.next().is_some() {
-        return Err("duplicate published_materials declaration".into());
+        return Err(Failure::Invalid(
+            "duplicate published_materials declaration".into(),
+        ));
     }
-    let rows =
-        serde_json::from_str(raw.get()).map_err(|_| "published_materials must be an object")?;
-    hashes(rows, false)
+    formula::published_digests(raw.get().as_bytes())
 }
 
 fn analyzer_hashes(text: &str) -> Result<HashMap<String, String>> {
@@ -229,7 +207,7 @@ fn analyzer_hashes(text: &str) -> Result<HashMap<String, String>> {
         return Err(invalid.into());
     }
     let rows = serde_json::from_str(get("files")?).map_err(|_| invalid)?;
-    hashes(rows, true)
+    analyzer_digests(rows)
 }
 
 // Named records have required constructor arguments, including nullable ones.
@@ -1024,12 +1002,14 @@ fn published(
     literals: &[String],
     hashes: &HashMap<String, String>,
 ) -> Result<indexmap::IndexMap<String, Arc<[u8]>>> {
+    // Any observed analyzer excludes the published group. For individual
+    // lock files only a real index entry reserves a missing local path.
     let enabled = literals.iter().any(|s| ANALYZERS.contains(&s.as_str()))
         && !snapshot.files.contains_key(super::git::PIN)
         && snapshot.files.contains_key(ANALYZER)
         && !ANALYZERS
             .iter()
-            .any(|&p| snapshot.inventory.contains_key(p));
+            .any(|&p| snapshot.inventory.contains_key(p) || snapshot.files.contains_key(p));
     let mut result = indexmap::IndexMap::new();
     if !enabled && hashes.is_empty() {
         return Ok(result);
@@ -1038,7 +1018,7 @@ fn published(
     for p in literals.iter().filter(|p| !p.contains('*')) {
         let source = policy::material_source(
             snapshot.files.contains_key(p),
-            snapshot.inventory.contains_key(p),
+            snapshot.index_mode(p).is_some(),
             enabled && ANALYZERS.contains(&p.as_str()),
             hashes.contains_key(p),
         );
@@ -1134,7 +1114,11 @@ fn select_registered(
     let issued = if id == "SL-015" {
         formula::members(snapshot, managed, path, text, &includes)?
     } else {
-        let hashes = if path == REGISTRY && !snapshot.inventory.contains_key(super::git::PIN) {
+        let hashes = if path == REGISTRY
+            && policy::rule_material_lookup(
+                snapshot.files.contains_key(super::git::PIN),
+                snapshot.index_mode(super::git::PIN).is_some(),
+            ) {
             published_hashes(text)?
         } else {
             HashMap::new()
@@ -1440,6 +1424,8 @@ pub(super) fn build_inputs(snapshot: &Snapshot, managed: &Path) -> Result<HashSe
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::report_sources::sha256_hex;
+    use std::os::unix::fs::symlink;
 
     const OPEN: &str = "Expected depth to be zero at the end of the JSON payload. There is an open JSON object or array that should be closed.";
 
@@ -1602,22 +1588,100 @@ mod tests {
         );
     }
 
+    const CLI_LOCK: &str = "tools/StrataLint.Cli/packages.lock.json";
+
+    #[test]
+    fn published_lock_rejects_missing_empty_and_linked_members_then_recovers() {
+        let package = tempfile::tempdir().unwrap();
+        let root = package.path();
+        let file = root.join("CheckMaterials").join(CLI_LOCK);
+        let dir = file.parent().unwrap();
+        fs::create_dir_all(dir).unwrap();
+        let bytes = b"{}\r\n";
+        let hash = sha256_hex(bytes);
+        let read = || member(root, CLI_LOCK, &hash, false);
+        let missing = format!(
+            "invalid published material: {CLI_LOCK}: missing, empty or non-regular published member"
+        );
+        assert_eq!(read().unwrap_err(), missing);
+        fs::write(&file, b"").unwrap();
+        assert_eq!(read().unwrap_err(), missing);
+
+        fs::write(&file, bytes).unwrap();
+        let saved = root.join("saved");
+        for target in [file.as_path(), dir] {
+            fs::rename(target, &saved).unwrap();
+            symlink(&saved, target).unwrap();
+            assert_eq!(read().unwrap_err(), missing, "{}", target.display());
+            fs::remove_file(target).unwrap();
+            fs::rename(&saved, target).unwrap();
+        }
+
+        fs::write(&file, b"\xff").unwrap();
+        assert_eq!(
+            read().unwrap_err(),
+            format!("invalid published material: {CLI_LOCK}: published member SHA-256 mismatch")
+        );
+        fs::write(&file, bytes).unwrap();
+        assert_eq!(read().unwrap().as_ref(), bytes);
+    }
+
+    #[test]
+    fn published_lock_reports_the_invalid_byte_after_digest_verification() {
+        let package = tempfile::tempdir().unwrap();
+        let file = package.path().join("CheckMaterials").join(CLI_LOCK);
+        fs::create_dir_all(file.parent().unwrap()).unwrap();
+        let bytes = b"\xff";
+        fs::write(file, bytes).unwrap();
+        assert_eq!(
+            member(package.path(), CLI_LOCK, &sha256_hex(bytes), false).unwrap_err(),
+            format!(
+                "invalid published material: {CLI_LOCK}: Unable to translate bytes [FF] at index 0 from specified code page to Unicode."
+            )
+        );
+    }
+
+    #[test]
+    fn published_analyzer_reports_truncated_utf8_at_the_original_byte_offset() {
+        let package = tempfile::tempdir().unwrap();
+        let path = "tools/Architecture/BannedSymbols.txt";
+        let file = package.path().join("Scripting/BannedSymbols.txt");
+        fs::create_dir(file.parent().unwrap()).unwrap();
+        let read = |bytes: &[u8]| {
+            fs::write(&file, bytes).unwrap();
+            member(package.path(), path, &sha256_hex(bytes), true)
+        };
+        assert_eq!(
+            read(b"\xc3\xa9\xe2\x82").unwrap_err(),
+            format!(
+                "invalid published analyzer material: {path}: Unable to translate bytes [E2][82] at index 2 from specified code page to Unicode."
+            )
+        );
+        let restored = b"\xc3\xa9\xe2\x82\xac\n";
+        assert_eq!(read(restored).unwrap().as_ref(), restored);
+    }
+
     #[test]
     fn published_members_keep_duplicates_and_the_first_error() {
+        let invalid = |text: &str| match published_hashes(text) {
+            Err(Failure::Invalid(message)) => message,
+            _ => panic!("expected an invalid declaration: {text}"),
+        };
         let first = r#"{"published_materials":{"z":false,"a":false}}"#;
+        assert_eq!(invalid(first), "unknown published_materials path: z");
         assert_eq!(
-            published_hashes(first).unwrap_err(),
-            "unknown published_materials path: z"
+            invalid(r#"{"published_materials":[]}"#),
+            "published_materials must be an object"
         );
         let repeated = r#"{"published_materials":null,"published_materials":{}}"#;
         assert_eq!(
-            published_hashes(repeated).unwrap_err(),
+            invalid(repeated),
             "duplicate published_materials declaration"
         );
         let entry = format!(r#""{}":"{}""#, PUBLISHED[0], "0".repeat(64));
         let text = format!(r#"{{"published_materials":{{{entry},{entry}}}}}"#);
         assert_eq!(
-            published_hashes(&text).unwrap_err(),
+            invalid(&text),
             format!(
                 "invalid or duplicate published_materials digest: {}",
                 PUBLISHED[0]

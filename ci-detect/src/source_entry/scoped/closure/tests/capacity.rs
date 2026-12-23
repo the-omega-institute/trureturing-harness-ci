@@ -1,5 +1,11 @@
 use super::*;
-use crate::source_entry::materials::ENGINEERING;
+use crate::report_sources::sha256_hex;
+use crate::source_entry::{materials::ENGINEERING, rules};
+use serde_json::json;
+use std::fs;
+
+const REGISTRY: &str = "Meta/ci-checks.json";
+const LOCK: &str = "tools/StrataLint.Cli/packages.lock.json";
 
 fn rows(findings: &[Finding]) -> Vec<(String, String, Option<i32>)> {
     let text = |s: &Option<Vec<u16>>| String::from_utf16(s.as_ref().unwrap()).unwrap();
@@ -101,8 +107,160 @@ fn current_capacity_reads_registration_before_buckets_and_leaves_block_implicit(
 }
 
 #[test]
+fn current_capacity_reports_published_material_errors_in_order_and_recovers() {
+    let read = |now: &mut Snapshot, bindings: &str| {
+        let registration = r#"{"schema":"ci-check-input-registration-v2","checks":[
+            {"id":"SL-003","materials":["CLI"],"material_excludes":[]},
+            {"id":"SL-004","materials":["CLI"],"material_excludes":[]},
+            {"id":"SL-015","materials":[],"material_excludes":[]}
+        ],"published_materials":BINDINGS}"#
+            .replace("BINDINGS", bindings)
+            .replace("CLI", LOCK)
+            .replace("HASH", &"a".repeat(64));
+        put(now, REGISTRY, Some(registration.as_bytes()));
+        rows(&rules::current_capacity(now, Path::new("install/managed")).unwrap())
+    };
+    let mut now = Snapshot::default();
+    let high = "invalid published_materials string: Cannot read incomplete UTF-16 JSON text as string with missing low surrogate.";
+    let low = "invalid published_materials string: Cannot read invalid UTF-16 JSON text as string. Invalid surrogate value: '0xDFFF'.";
+    let unknown = "unknown published_materials path: other.json";
+    let digest = format!("invalid or duplicate published_materials digest: {LOCK}");
+    for (bindings, detail) in [
+        (r#"{"\uD800":"HASH"}"#, high),
+        (r#"{"CLI":"\uD800"}"#, high),
+        (r#"{"CLI":"HASH","CLI":"\uD800"}"#, high),
+        (r#"{"CLI":"\uDFFF","\uD800":"HASH"}"#, low),
+        (r#"{"CLI":"bad","\uD800":"HASH"}"#, digest.as_str()),
+        (r#"{"other.json":"\uD800"}"#, unknown),
+        (r#"{"other.json":"HASH","\uD800":"HASH"}"#, unknown),
+        (
+            r#"{"\uD800":"HASH"},"published_materials":{}"#,
+            "duplicate published_materials declaration",
+        ),
+    ] {
+        let message = format!("invalid check material registration: {REGISTRY}: SL-003: {detail}");
+        assert_eq!(
+            read(&mut now, bindings),
+            [(REGISTRY.into(), message, None)],
+            "{bindings}"
+        );
+    }
+    put(&mut now, LOCK, Some(b"{}\n"));
+    assert!(read(&mut now, r#"{"CLI":"HASH"}"#).is_empty());
+}
+
+fn registered_literal(path: &str, published: serde_json::Value) -> Snapshot {
+    let mut now = Snapshot::default();
+    let registration = json!({
+        "schema": "ci-check-input-registration-v2",
+        "checks": [{"id":"SL-003", "materials":[path], "material_excludes":[]}],
+        "published_materials": published
+    });
+    put(
+        &mut now,
+        REGISTRY,
+        Some(registration.to_string().as_bytes()),
+    );
+    now
+}
+
+#[track_caller]
+fn check_registration(now: &Snapshot, managed: &Path, error: Option<&str>) {
+    let findings = rows(&rules::current_capacity(now, managed).unwrap());
+    if let Some(detail) = error {
+        let message = format!("invalid check material registration: {REGISTRY}: SL-003: {detail}");
+        assert_eq!(findings, [(REGISTRY.into(), message, None)]);
+    } else {
+        assert!(findings.is_empty(), "{findings:?}");
+    }
+}
+
+#[test]
+fn current_capacity_only_skips_published_hashes_for_present_or_indexed_pins() {
+    use crate::source_entry::git::PIN;
+    let mut now = registered_literal(LOCK, json!(null));
+    let managed = Path::new("install/managed");
+    let missing = format!("registered input is absent: SL-003: {LOCK}");
+    now.inventory.insert(PIN.into(), Some("100644".into()));
+    check_registration(&now, managed, Some(&missing));
+    now.inventory.insert(PIN.into(), None);
+    check_registration(&now, managed, Some("published_materials must be an object"));
+    now.inventory.shift_remove(PIN);
+    put(&mut now, PIN, Some(b"{}"));
+    check_registration(&now, managed, Some(&missing));
+}
+
+#[test]
+fn current_capacity_prefers_local_then_index_before_published_literals() {
+    let root = tempfile::tempdir().unwrap();
+    let managed = root.path();
+    let member = managed.join("CheckMaterials").join(LOCK);
+    let bytes = b"{}\n";
+    fs::create_dir_all(member.parent().unwrap()).unwrap();
+    fs::write(&member, bytes).unwrap();
+    let mut now = registered_literal(LOCK, json!({(LOCK): sha256_hex(bytes)}));
+    let missing = format!("registered input is absent: SL-003: {LOCK}");
+    let corrupt = format!("invalid published material: {LOCK}: published member SHA-256 mismatch");
+
+    now.inventory.insert(LOCK.into(), None);
+    check_registration(&now, managed, None);
+    now.inventory.insert(LOCK.into(), Some("100644".into()));
+    check_registration(&now, managed, Some(&missing));
+    fs::write(&member, b"changed").unwrap();
+    put(&mut now, LOCK, Some(b"{\"local\":true}\n"));
+    check_registration(&now, managed, None);
+    now.files.shift_remove(LOCK);
+    now.inventory.insert(LOCK.into(), None);
+    check_registration(&now, managed, Some(&corrupt));
+    fs::write(&member, bytes).unwrap();
+    check_registration(&now, managed, None);
+}
+
+#[test]
+fn current_capacity_any_observed_analyzer_disables_the_whole_published_set() {
+    let paths = [
+        "tools/Architecture/BannedSymbols.txt",
+        "tools/Architecture/BannedSymbols.Determinism.txt",
+        "tools/Architecture/BannedSymbols.Guid.txt",
+    ];
+    let root = tempfile::tempdir().unwrap();
+    let managed = root.path();
+    let scripting = managed.join("Scripting");
+    fs::create_dir(&scripting).unwrap();
+    let bytes = [b'\n'; 1001];
+    let mut files = json!({});
+    for path in paths {
+        fs::write(scripting.join(path.rsplit('/').next().unwrap()), bytes).unwrap();
+        files[path] = json!(sha256_hex(&bytes));
+    }
+    let declaration = json!({"schema":"managed-analyzer-inputs-v1", "files":files}).to_string();
+    for (i, sibling) in paths.into_iter().enumerate() {
+        let selected = paths[(i + 1) % paths.len()];
+        let mut now = registered_literal(selected, json!({}));
+        put(
+            &mut now,
+            "Meta/ReportProducers/managed-analyzer-inputs.json",
+            Some(declaration.as_bytes()),
+        );
+        let missing = format!("registered input is absent: SL-003: {selected}");
+        for mode in [None, Some("100644".into())] {
+            now.inventory.insert(sibling.into(), mode);
+            check_registration(&now, managed, Some(&missing));
+        }
+        now.inventory.shift_remove(sibling);
+        put(&mut now, sibling, Some(b"local\n"));
+        check_registration(&now, managed, Some(&missing));
+        now.files.shift_remove(sibling);
+        assert_eq!(
+            rows(&rules::current_capacity(&now, managed).unwrap()),
+            [(selected.into(), "artifact exceeds 1000 lines".into(), None)]
+        );
+    }
+}
+
+#[test]
 fn current_capacity_distinguishes_present_and_index_only_pins() {
-    use crate::source_entry::{git::PIN, rules};
+    use crate::source_entry::git::PIN;
     let mut now = Snapshot::default();
     let registration = br#"{"schema":"ci-check-input-registration-v2","checks":[{
         "id":"SL-003","materials":["tools/Architecture/BannedSymbols.txt"],"material_excludes":[]}]}"#;

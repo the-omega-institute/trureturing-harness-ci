@@ -2,7 +2,7 @@
 //! finding. Process and deferred string-access failures escape the delegate.
 use super::{
     ANALYZER, ANALYZERS, Failure, Materials, PUBLISHED, REGISTRY, Snapshot, declaration_for,
-    digest, document_members, document_string, member_with, process, registry, select_registered,
+    digest, document_members, document_string, member, process, registry, select_registered,
 };
 use crate::source_entry::{git::PIN, managed_json};
 use Failure::{Infrastructure, Invalid};
@@ -144,6 +144,15 @@ fn analyzer_hashes(bytes: &[u8]) -> Read<Hashes> {
     })
 }
 
+// Both SL-003 and SL-015 inspect the object shape before decoding each key
+// and digest in declaration order. A later invalid escape must not win.
+pub(super) fn published_digests(raw: &[u8]) -> Read<Hashes> {
+    if !raw.starts_with(b"{") {
+        return Err(Invalid("published_materials must be an object".into()));
+    }
+    hashes(raw, false)
+}
+
 fn published_hashes(
     snapshot: &Snapshot,
     managed: &Path,
@@ -192,10 +201,7 @@ fn published_hashes(
     let Some(raw) = found else {
         return Ok(Hashes::new());
     };
-    if !raw.starts_with(b"{") {
-        return Err(Invalid("published_materials must be an object".into()));
-    }
-    let mut map = hashes(raw, false)?;
+    let mut map = published_digests(raw)?;
     if pinned {
         map.retain(|path, _| path == TOWER);
     }
@@ -304,9 +310,7 @@ pub(super) fn members(
             2 => issued.get(p).ok_or_else(missing)?,
             _ => return Err(Invalid(format!("registered input is absent: {ID}: {p}"))),
         };
-        let bytes = member_with(managed, p, hash, choice == 1, |bytes| {
-            process::strict(bytes).map(|_| ())
-        })?;
+        let bytes = member(managed, p, hash, choice == 1)?;
         result.insert(p.clone(), bytes);
     }
     Ok(result)
