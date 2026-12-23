@@ -89,6 +89,16 @@ pub trait ScopedScribe {
     fn scan(&self, source: &str) -> Result<Vec<Vec<u16>>>;
 }
 
+impl Inputs {
+    fn after_release(&self, output: Output, status: i32) -> Output {
+        if crate::policy::dispatch::scribe_release_failed(output.exit, status) {
+            self.failure("Scribe session release failed".into())
+        } else {
+            output
+        }
+    }
+}
+
 impl Options<'_> {
     /// Use the same Scribe session from planning through the selected rule pass.
     pub fn check_with_scribe(
@@ -97,6 +107,17 @@ impl Options<'_> {
         managed: &Path,
         workspace: Option<&Path>,
         scribe: &impl ScopedScribe,
+    ) -> Output {
+        self.check_releasing(root, managed, workspace, scribe, || 0)
+    }
+
+    pub(in crate::source_entry) fn check_releasing(
+        &self,
+        root: &Path,
+        managed: &Path,
+        workspace: Option<&Path>,
+        scribe: &impl ScopedScribe,
+        release: impl FnOnce() -> i32,
     ) -> Output {
         let workspace = workspace.filter(|path| super::installed_report_workspace(path));
         let scope = match self.check_scope(
@@ -108,9 +129,13 @@ impl Options<'_> {
             |_| scribe.fixture_roots(),
         ) {
             Ok(scope) => scope,
-            Err(output) => return output,
+            Err(output) => {
+                // A refusal during planning or authentication owns the first error.
+                release();
+                return output;
+            }
         };
-        scope.run_verified(
+        let output = scope.run_verified(
             managed,
             |request| scribe.verify(request),
             |emissions| {
@@ -118,7 +143,8 @@ impl Options<'_> {
                 scope.current_rules(managed, Some(&rows), |source| scribe.count(source))
             },
             |source| scribe.scan(source),
-        )
+        );
+        scope.inputs.after_release(output, release())
     }
 
     /// The launcher filters the configured workspace. Scribe callbacks see the

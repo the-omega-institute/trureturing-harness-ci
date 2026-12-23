@@ -1,6 +1,7 @@
 //! Synchronous Roslyn facts for the scoped rule pass. The installed runtime
 //! is initialized only when a rule requests its first source.
 mod host;
+mod session;
 
 use super::Result;
 use crate::policy::dispatch::syntax_complete;
@@ -11,6 +12,7 @@ type Count = unsafe extern "C" fn(*const u16, i32, *mut i32, i32, *mut Reply, Em
 type Scan = unsafe extern "C" fn(*const u16, i32, *mut Reply, Emit, Emit) -> i32;
 
 struct Methods {
+    runtime: host::Runtime,
     count: Count,
     scan: Scan,
 }
