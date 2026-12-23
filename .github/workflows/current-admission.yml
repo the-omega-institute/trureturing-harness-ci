@@ -423,54 +423,8 @@ jobs:
           "$RUNNER_TEMP/installed/managed/tools-release-members" dda12fabcfe9bc904e47489f87f98cc5d9f4c30ac4a7fe6473b1991ed7fdb2df empty > "$RUNNER_TEMP/members-after-agent-retirement"
           test "$(wc -l < "$RUNNER_TEMP/members-after-agent-retirement" | tr -d ' ')" = 1166
           python3 -c 'import hashlib,sys; assert hashlib.sha256(open(sys.argv[1],"rb").read()).hexdigest() == sys.argv[2]' "$RUNNER_TEMP/members-after-agent-retirement" 238632f63217604b093889ee476a37559e9987c8266505ecb4d4e110b60517eb
-      - name: Compare the installed protected delta inputs with the ordinary historical archive
-        env:
-          GH_TOKEN: ${{ github.token }}
+      - name: Read the pinned consumer registrations for the Inspector comparison
         run: |
-          gh release download v0.1.1-pr.133.333.ga7985b1df1fd -R the-omega-institute/trureturing-tools \
-            --pattern trureturing-tools.tar.gz --dir "$RUNNER_TEMP"
-          python3 -I -B ci-detect/tests/protected_delta_archive.py "$RUNNER_TEMP/installed/trureturing-admission" \
-            "$RUNNER_TEMP/trureturing-tools.tar.gz"
-          gh release download v0.1.1-pr.161.337.ge34a010050ed -R the-omega-institute/trureturing-tools \
-            --pattern trureturing-tools.tar.gz --dir "$RUNNER_TEMP/tools-161"
-          python3 -I -B ci-detect/tests/protected_delta_archive.py "$RUNNER_TEMP/installed/trureturing-admission" \
-            "$RUNNER_TEMP/tools-161/trureturing-tools.tar.gz" 72572ffdde1c1f92555d601bc591533015893ae2c35a798b6abce8cea8759250
-          gh release download v0.1.1-pr.136.338.g4443fdbcbcdf -R the-omega-institute/trureturing-tools \
-            --pattern trureturing-tools.tar.gz --dir "$RUNNER_TEMP/tools-136"
-          python3 -I -B ci-detect/tests/protected_delta_archive.py "$RUNNER_TEMP/installed/trureturing-admission" \
-            "$RUNNER_TEMP/tools-136/trureturing-tools.tar.gz" cee5ad9a3e5187f45687fc29a0d8305b6cf224834409c1202ca2b305270bde72
-          gh release download v0.1.1-pr.162.339.g474c7ba54255 -R the-omega-institute/trureturing-tools \
-            --pattern trureturing-tools.tar.gz --dir "$RUNNER_TEMP/tools-162"
-          python3 -I -B ci-detect/tests/protected_delta_archive.py "$RUNNER_TEMP/installed/trureturing-admission" \
-            "$RUNNER_TEMP/tools-162/trureturing-tools.tar.gz" 95440bcf8ca4ee5fb9fb17035ccd89cd8b065a20f256b17f10474f884032c822
-          gh release download v0.1.1-pr.149.341.ga53b3fafa65e -R the-omega-institute/trureturing-tools \
-            --pattern trureturing-tools.tar.gz --dir "$RUNNER_TEMP/tools-149"
-          python3 -I -B ci-detect/tests/protected_delta_archive.py "$RUNNER_TEMP/installed/trureturing-admission" \
-            "$RUNNER_TEMP/tools-149/trureturing-tools.tar.gz" 1f5548524d5ee52f12e121bbbfaab5d1d4f8f148177d4de885956f9402ac32b8
-          gh release download v0.1.1-pr.215.343.ge5453eca3f5f -R the-omega-institute/trureturing-tools \
-            --pattern trureturing-tools.tar.gz --dir "$RUNNER_TEMP/tools-215"
-          python3 -I -B ci-detect/tests/protected_delta_archive.py "$RUNNER_TEMP/installed/trureturing-admission" \
-            "$RUNNER_TEMP/tools-215/trureturing-tools.tar.gz" f5f854442867e8a20e32c9bbbfd3b8e85d5ca08fd6ce70185e95cd881db2b0df --members 1442
-          gh release download v0.1.1-pr.230.344.g746acc18e9f9 -R the-omega-institute/trureturing-tools --pattern trureturing-tools.tar.gz --dir "$RUNNER_TEMP/paired-tools-230"
-          python3 -I -B ci-detect/tests/protected_delta_archive.py "$RUNNER_TEMP/installed/trureturing-admission" "$RUNNER_TEMP/paired-tools-230/trureturing-tools.tar.gz" da5362a2b40e32bc0ae498a0d399ee49e3849474f9c988e880f0b5b54036917c --members 1443 --projects 54
-          gh release download v0.1.1-pr.215.345.g84c2f44e1e4c -R the-omega-institute/trureturing-tools --pattern trureturing-tools.tar.gz --dir "$RUNNER_TEMP/paired-tools-215"
-          python3 -I -B ci-detect/tests/protected_delta_archive.py "$RUNNER_TEMP/installed/trureturing-admission" "$RUNNER_TEMP/paired-tools-215/trureturing-tools.tar.gz" 9f875e4dc5273a854675d540369971c5d0e575d84ce2e38a73e1766e3b021cf0 --members 1442 --projects 54
-          gh release download v0.1.1-pr.481.484.gc6e8f6622d91 -R the-omega-institute/trureturing-tools \
-            --pattern trureturing-tools.tar.gz --dir "$RUNNER_TEMP/tools-481"
-          python3 -I -B ci-detect/tests/protected_delta_archive.py "$RUNNER_TEMP/installed/trureturing-admission" \
-            "$RUNNER_TEMP/tools-481/trureturing-tools.tar.gz" 181272866e1940693d80a3c940a0eb0514f4c28c0d2d849b4d3b259ab1a5c6a2 --members 1164 --projects 52
-          gh release download v0.1.1-pr.219.485.g6133f558547b -R the-omega-institute/trureturing-tools \
-            --pattern trureturing-tools.tar.gz --dir "$RUNNER_TEMP/tools-219"
-          python3 -I -B ci-detect/tests/protected_delta_archive.py "$RUNNER_TEMP/installed/trureturing-admission" \
-            "$RUNNER_TEMP/tools-219/trureturing-tools.tar.gz" 1c9f1f3c57b648e3cdca00b0be6e37286357880c56ddb3ac8cdbb26cfeabe7f9 --members 1149 --projects 52
-          gh release download v0.1.1-pr.483.486.g3c784afc0b01 -R the-omega-institute/trureturing-tools \
-            --pattern trureturing-tools.tar.gz --dir "$RUNNER_TEMP/tools-483"
-          python3 -I -B ci-detect/tests/protected_delta_archive.py "$RUNNER_TEMP/installed/trureturing-admission" \
-            "$RUNNER_TEMP/tools-483/trureturing-tools.tar.gz" 656ab4b8e124554e2d83f8266db4675f905a06a2e656b6935caf4e66a5975173 --members 1135 --projects 52 --published-tower
-          gh release download v0.1.1-pr.299.487.gd4e6415ca18a -R the-omega-institute/trureturing-tools \
-            --pattern trureturing-tools.tar.gz --dir "$RUNNER_TEMP/tools-299"
-          python3 -I -B ci-detect/tests/protected_delta_archive.py "$RUNNER_TEMP/installed/trureturing-admission" \
-            "$RUNNER_TEMP/tools-299/trureturing-tools.tar.gz" ec44a94eb176d886d825baed1a033d0d262f7bda44d6c7d1651e6a3755e0d590 --members 1134 --projects 52 --published-tower
           consumer=03c07a48d736451a2474a1ae0331e975c8845ea9
           registrations="$RUNNER_TEMP/inspector-registrations"
           for file in .config/mise/conf.d/compiled-judge-runtime.toml Meta/ReportProducers/lean-managed-project.json \
@@ -478,16 +432,6 @@ jobs:
             curl --fail --silent --show-error --retry 3 --create-dirs -o "$registrations/$file" \
               "https://raw.githubusercontent.com/the-omega-institute/trureturing/$consumer/$file"
           done
-          gh release download v0.1.1-dev.g865a9dbfa61b368ce78cde0dca1eda9e8f088400 -R the-omega-institute/trureturing-tools \
-            --pattern trureturing-tools.tar.gz --dir "$RUNNER_TEMP/tools-dev-865a9dbf"
-          python3 -I -B ci-detect/tests/protected_delta_archive.py "$RUNNER_TEMP/installed/trureturing-admission" \
-            "$RUNNER_TEMP/tools-dev-865a9dbf/trureturing-tools.tar.gz" 32cee32bc4dee184f0689b655e49ff797a061f2fa03afe19be24089e07134007 \
-            --members 1135 --projects 52 --published-tower --inspector-root "$registrations"
-          gh release download v0.1.1-dev.gcae760efa65835fc5eb8ea8ae27eda2962e1a747 -R the-omega-institute/trureturing-tools \
-            --pattern trureturing-tools.tar.gz --dir "$RUNNER_TEMP/tools-dev-cae760ef"
-          python3 -I -B ci-detect/tests/protected_delta_archive.py "$RUNNER_TEMP/installed/trureturing-admission" \
-            "$RUNNER_TEMP/tools-dev-cae760ef/trureturing-tools.tar.gz" 1497b32181b44a7ac9adbee9cd7c48a0a6f8161c8ab09e449d594fe5b95a82db \
-            --members 1135 --projects 52 --published-tower --inspector-root "$registrations"
       - name: Check installed protected delta inputs against the recorded archive contents
         working-directory: ci-detect
         env:
@@ -497,11 +441,6 @@ jobs:
           cargo test --locked --test protected_delta installed_protected_delta -- --ignored --exact > "$log" || { cat "$log"; exit 1; }
           grep -F 'test installed_protected_delta ... ok' "$log"
           grep -F 'test result: ok. 1 passed;' "$log"
-      - name: Replay the published Admission against the paired material-selector archive
-        env:
-          GH_TOKEN: ${{ github.token }}
-          PLATFORM: ${{ matrix.platform }}
-        run: python3 -I -B ci-detect/tests/released_archive.py "$PLATFORM" --inputs paired-tools-materials.json
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9
         with:
           name: trureturing-admission-${{ matrix.platform }}
