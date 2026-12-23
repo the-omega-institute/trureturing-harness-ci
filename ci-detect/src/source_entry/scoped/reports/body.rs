@@ -4,16 +4,18 @@ mod archive;
 pub use archive::AuthenticatedModule;
 mod canonical;
 mod rows;
-use super::{INVALID, Result, changed, process};
+use super::{
+    INVALID, Result,
+    capture::{SharedFile, read_error},
+    changed, process,
+};
 use crate::{
     policy::lean_report::{self, Schema},
-    source_entry::{materials, read_error},
+    source_entry::materials,
 };
 pub use rows::{Declaration, Module, Refutation};
 use std::{
     collections::HashMap,
-    fs,
-    io::{self, Read},
     path::{Path, PathBuf},
 };
 
@@ -21,25 +23,9 @@ const SCOPED: &str = "stratalint-scoped-lean-report-v2";
 const FACTS: &str = "stratalint-scoped-lean-report-facts-v1";
 const SELECTION: &str = "lean-report-fact-selection-v1";
 
-// Read-sharing is nonblocking. Keep the shared file descriptor for the
-// exact lifetime of this read, or for the full life of a material archive.
-fn open_shared(path: &Path) -> io::Result<fs::File> {
-    let file = fs::File::open(path)?;
-    file.try_lock_shared().map_err(io::Error::from)?;
-    Ok(file)
-}
-
 pub(super) fn read(path: &Path) -> Result<Vec<u8>> {
     let path = changed::full_path(path)?;
-    let mut bytes = Vec::new();
-    open_shared(&path).and_then(|mut file| file.read_to_end(&mut bytes)).map_err(|error| {
-        if error.kind() == io::ErrorKind::WouldBlock {
-            format!("The process cannot access the file '{}' because it is being used by another process.", path.display())
-        } else {
-            read_error(&path, error)
-        }
-    })?;
-    Ok(bytes)
+    SharedFile::read(&path).map_err(|error| read_error(&path, error))
 }
 
 #[derive(Debug)]

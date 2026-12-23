@@ -1,8 +1,8 @@
 use super::{Bundle, Result};
-use crate::source_entry::{changed, read_error};
+use crate::source_entry::{self, changed};
 use std::{
     fs::{self, File, Permissions},
-    io,
+    io::{self, Read},
     os::unix::fs::{OpenOptionsExt, PermissionsExt},
     path::{Path, PathBuf},
 };
@@ -28,6 +28,47 @@ pub(super) fn append_suffix(path: &Path, suffix: &str) -> PathBuf {
 
 pub(super) fn file_exists(path: &Path) -> bool {
     fs::symlink_metadata(path).is_ok_and(|m| !(m.is_dir() || m.is_symlink() && path.is_dir()))
+}
+
+/// A single read or a lazy archive owns the shared lock.
+#[derive(Debug)]
+pub(super) struct SharedFile(File);
+
+impl SharedFile {
+    pub(super) fn open(path: &Path) -> io::Result<Self> {
+        let file = File::open(path)?;
+        file.try_lock_shared().map_err(io::Error::from)?;
+        Ok(Self(file))
+    }
+
+    pub(super) fn file(&mut self) -> &mut File {
+        &mut self.0
+    }
+
+    pub(super) fn read(path: &Path) -> io::Result<Vec<u8>> {
+        let mut bytes = Vec::new();
+        Self::open(path)?.file().read_to_end(&mut bytes)?;
+        Ok(bytes)
+    }
+}
+
+impl Drop for SharedFile {
+    fn drop(&mut self) {
+        // A concurrent fork can keep a duplicate open until exec. Release
+        // the lock when this operation ends, even on a failed copy.
+        let _ = self.0.unlock();
+    }
+}
+
+pub(super) fn read_error(path: &Path, error: io::Error) -> String {
+    if error.kind() == io::ErrorKind::WouldBlock {
+        format!(
+            "The process cannot access the file '{}' because it is being used by another process.",
+            path.display()
+        )
+    } else {
+        source_entry::read_error(path, error)
+    }
 }
 
 fn file_error(path: &Path, error: io::Error) -> String {
@@ -105,7 +146,8 @@ impl Captured {
     }
 
     fn copy(&self, from: &Path, suffix: &str) -> Result<()> {
-        let mut input = File::open(from).map_err(|e| file_error(from, e))?;
+        let mut source = SharedFile::open(from).map_err(|e| file_error(from, e))?;
+        let input = source.file();
         let mode = input
             .metadata()
             .map_err(|e| file_error(from, e))?
@@ -119,7 +161,7 @@ impl Captured {
             .mode(mode)
             .open(&to)
             .map_err(|e| file_error(&to, e))?;
-        io::copy(&mut input, &mut output).map_err(|e| file_error(&to, e))?;
+        io::copy(input, &mut output).map_err(|e| file_error(&to, e))?;
         output
             .set_permissions(Permissions::from_mode(mode))
             .map_err(|e| file_error(&to, e))
@@ -131,7 +173,7 @@ impl Captured {
 
     pub(super) fn provenance(&self) -> Result<Vec<u8>> {
         let path = changed::full_path(&append_suffix(self.path(), PROVENANCE))?;
-        fs::read(&path).map_err(|e| file_error(&path, e))
+        SharedFile::read(&path).map_err(|e| file_error(&path, e))
     }
 
     pub(super) fn close(self) -> Result<()> {
