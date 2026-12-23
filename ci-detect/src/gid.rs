@@ -192,9 +192,8 @@ pub(crate) fn target_path(value: &str) -> Option<String> {
 // The evidence collision key preserves both the coordinates and selector.
 // Only a canonical round trip to the original repository path is eligible.
 pub(crate) fn evidence_key(path: &str) -> Option<String> {
-    let value = describe(path)?.gid?;
-    let address = issued_address(&value)?;
-    if address.path != path || !value.contains("/E/") {
+    let value = resolved_gid(path)?;
+    if !value.contains("/E/") {
         return None;
     }
     let (key, _) = value.rsplit_once("--")?;
@@ -274,6 +273,11 @@ fn describe(path: &str) -> Option<Description<'_>> {
         reason: gid.is_none().then_some(reason),
         gid,
     })
+}
+
+pub(crate) fn resolved_gid(path: &str) -> Option<String> {
+    let value = describe(path)?.gid?;
+    (target_path(&value)? == path).then_some(value)
 }
 
 pub(crate) fn exempt(path: &str) -> bool {

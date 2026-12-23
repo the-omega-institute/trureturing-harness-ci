@@ -12,6 +12,7 @@ pub(crate) use frozen::evaluate as run_frozen;
 mod hearts_delta;
 mod judge_inputs;
 mod ledger_scan;
+pub(crate) use ledger_scan::walk as ledger_walk;
 mod module_state;
 pub(crate) use module_state::run as run_module_state;
 mod stratum_imports;

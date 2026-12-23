@@ -11,6 +11,7 @@ use std::path::Path;
 mod catalog;
 pub use catalog::{Canonical, Finding};
 mod context;
+mod ledger;
 pub use context::{DeltaRule, DeltaRuleContext};
 
 /// A successful scope still needs the current or delta rule pass.

@@ -23,7 +23,7 @@ pub(super) const SLOTS: [Slot; 15] = {
     ]
 };
 
-fn key(name: &[u16]) -> Key {
+pub(crate) fn key(name: &[u16]) -> Key {
     let is = |pattern: &[u16]| matches(name, pattern, 0, false);
     if is(&b"coverage_gids".map(u16::from)) {
         Key::Coverage
