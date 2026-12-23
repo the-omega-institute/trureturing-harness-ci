@@ -313,6 +313,7 @@ fn target(root: &Path, path: &str) -> Result<Arc<[u8]>> {
     Ok(Arc::from(data))
 }
 pub(super) fn current(root: &Path, managed: &Path) -> Result<Snapshot> {
+    process::check_repository_git(root)?;
     let snapshot = collect(root, None, wants)?;
     snapshot.links(managed, Some(root))?;
     Ok(snapshot)
