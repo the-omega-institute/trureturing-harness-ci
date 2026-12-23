@@ -10,7 +10,6 @@ use std::time::Instant;
 use std::{env, fmt, io};
 use trureturing_ci_detect::{Result, policy};
 
-const JUDGE: &str = "tools/StrataLint.Cli/bin/Release/net10.0/StrataLint.dll";
 const SCRIBE: &str = "tools/StrataLint.Scribe/bin/Release/net10.0/StrataLint.Scribe.dll";
 const CACHE: &str = "tools/scripts/worktree/lean-cache-run.sh";
 const REPORT_LIMIT: usize = 60_000;
@@ -206,12 +205,21 @@ fn observation_file(path: &Path) -> Result<BTreeMap<String, Timing>> {
     Ok(timers)
 }
 
-fn managed_command(binding: &str, checkout_dll: &str) -> Command {
-    if let Some(executable) = env::var_os(binding).filter(|value| !value.is_empty()) {
+fn admission_command(binding: &str) -> Result<Command> {
+    let executable = env::var_os(binding)
+        .filter(|path| policy::admission_bound(path.as_encoded_bytes()))
+        .ok_or_else(|| format!("missing installed admission binding: {binding}"))?;
+    Ok(Command::new(executable))
+}
+
+fn scribe_command() -> Command {
+    if let Some(executable) =
+        env::var_os("TRURETURING_SCRIBE_CONTENT").filter(|value| !value.is_empty())
+    {
         return Command::new(executable);
     }
     let mut command = Command::new("dotnet");
-    command.arg(checkout_dll);
+    command.arg(SCRIBE);
     command
 }
 
@@ -294,7 +302,7 @@ fn execute(
         let output = Command::new("bash")
             .args([
                 "tools/scripts/workflow/judge-lean-producer.sh",
-                Path::new(JUDGE).parent().unwrap().to_str().unwrap(),
+                "tools/StrataLint.Cli/bin/Release/net10.0",
             ])
             .stderr(Stdio::inherit())
             .output()?;
@@ -376,7 +384,7 @@ fn execute(
             .collect();
         write_list(&roots, &files)?;
         write_list(&documents, &batch.documents)?;
-        let mut scribe = managed_command("TRURETURING_SCRIBE_CONTENT", SCRIBE);
+        let mut scribe = scribe_command();
         if env::var_os("DOTNET_GCConserveMemory").is_none()
             && env::var_os("COMPlus_GCConserveMemory").is_none()
         {
@@ -395,7 +403,7 @@ fn execute(
     }
     let list = temp.path().join("reports");
     write_list(&list, &reports)?;
-    let mut current = managed_command("TRURETURING_ADMISSION", JUDGE);
+    let mut current = admission_command("TRURETURING_ADMISSION")?;
     current
         .arg("check-current")
         .arg("--changed-paths-from")
@@ -412,7 +420,7 @@ fn execute(
     let result = super::shell_exit(current.status()?);
     if let Some(base) = protected {
         let delta = super::shell_exit(
-            managed_command("TRURETURING_DELTA_ADMISSION", JUDGE)
+            admission_command("TRURETURING_DELTA_ADMISSION")?
                 .args(["check-delta", "--protected-base"])
                 .arg(base)
                 .arg("--changed-paths-from")
