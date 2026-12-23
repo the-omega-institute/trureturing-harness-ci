@@ -646,6 +646,32 @@ mod tests {
 
     #[test]
     fn external_materials_take_priority_even_on_missing_or_conflicting_paths() {
+        fn check_exact(path: &str, expected_issues: usize) {
+            let name: Vec<_> = path.encode_utf16().collect();
+            let issues = std::cell::Cell::new(0);
+            crate::finding_order::evaluate_with(
+                0,
+                &[&name],
+                &|event, _, message, _, severity, effect| match event {
+                    Event::Match => Ok((EXACT, 1, 0)),
+                    Event::Shape => {
+                        assert_eq!((event as i32, severity, effect), (0, 2, 1), "{path}");
+                        assert!(
+                            message.contains("trureturing-experiments"),
+                            "{path}: {message}"
+                        );
+                        issues.set(issues.get() + 1);
+                        Ok((0, severity, effect))
+                    }
+                    _ => panic!("{path}: unexpected {event:?}"),
+                },
+                2,
+                1,
+            )
+            .unwrap();
+            assert_eq!(issues.get(), expected_issues, "{path}");
+        }
+
         for count in [0, 1, 2] {
             let flags = if count == 1 { EXACT } else { 0 };
             for path in [
@@ -654,16 +680,34 @@ mod tests {
                 "docs/reports/sub/README.md",
                 "docs/reports/LICENSE/results.txt",
                 "docs/reports/licenses/x.json",
+                "docs/reports/new/results.json",
+                "docs/reports/new/probe.py",
+                "docs/reports/new/README.md",
+                "docs/reports/new/results.txt",
+                "docs/reports/licenses/results.json",
+                "docs/reports/new/results-LICENSE.json",
+                "experiments/new/probe.py",
+                "Evidence/D5/experiments/D5-X0001.run.json",
             ] {
                 assert_eq!(call(0, path, count, flags), 2);
+                if count == 1 {
+                    check_exact(path, 1);
+                }
             }
             for path in [
                 "docs/reports/README.md",
                 "docs/reports/licenses/sub/x.md",
                 "docs/reports/x/third-party-notice.txt",
                 "docs/reports/LICENSE-MIT.txt",
+                "docs/reports/new/library-LICENSE.txt",
+                "docs/reports/new/library-NOTICE.txt",
+                "docs/reports/new/LICENSE-MIT.txt",
+                "docs/reports/licenses/third-party.md",
             ] {
                 assert_eq!(call(0, path, count, flags), if count == 1 { 0 } else { 3 });
+                if count == 1 {
+                    check_exact(path, 0);
+                }
             }
         }
     }
