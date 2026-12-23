@@ -1671,4 +1671,223 @@ mod tests {
             "invalid or duplicate input registration: rule_build_inputs"
         );
     }
+
+    fn engineering_fixture() -> Value {
+        json!({
+            "version": 1,
+            "rule_build_inputs": [],
+            "projects": [{
+                "path": "odd/Program.csproj",
+                "assembly": "Explicit.Checks",
+                "role": "cross-cutting-test",
+                "include": ["missing/Source.cs"],
+                "exclude": [],
+                "root_namespace": "Fixture",
+                "namespace_exclude": [],
+                "global_namespace_exceptions": [],
+                "references": ["unavailable/Dependency.csproj"],
+                "owner": null,
+                "owned_test_assembly": null,
+                "test_partition": "odd"
+            }],
+            "historical_projects": []
+        })
+    }
+
+    fn current_engineering(text: &str) -> Result<Value> {
+        let mut snapshot = Snapshot::default();
+        snapshot.files.insert(
+            ENGINEERING.into(),
+            super::super::snapshot::Entry {
+                body: Some(Arc::from(text.as_bytes())),
+                identity: None,
+                mode: "100644",
+            },
+        );
+        engineering_manifest(&snapshot)
+    }
+
+    #[test]
+    fn engineering_identity_needs_neither_source_inventory_nor_a_resolved_graph() {
+        let text = engineering_fixture().to_string();
+        let current = current_engineering(&text).unwrap();
+        let base = base_declarations(&text).unwrap();
+        for rows in [current["projects"].as_array().unwrap(), &base] {
+            assert_eq!(rows.len(), 1);
+            let row = &rows[0];
+            assert_eq!(row["path"], "odd/Program.csproj");
+            assert_eq!(row["assembly"], "Explicit.Checks");
+            assert_eq!(row["role"], "cross-cutting-test");
+            assert_eq!(row["test_partition"], "odd");
+            assert_eq!(row["references"], json!(["unavailable/Dependency.csproj"]));
+        }
+    }
+
+    #[test]
+    fn engineering_identity_errors_name_the_offending_project_in_both_readers() {
+        let identity = "invalid engineering identity or role";
+        for (field, value, reason) in [
+            ("assembly", Value::Null, identity),
+            ("assembly", json!(" "), identity),
+            (
+                "path",
+                json!("../Outside.csproj"),
+                "invalid or duplicate engineering project registration",
+            ),
+            ("role", json!("test"), identity),
+            (
+                "references",
+                json!(["a.csproj", "a.csproj"]),
+                "invalid or duplicate registered project reference",
+            ),
+            (
+                "owner",
+                json!({"path":"p.csproj","assembly":"P"}),
+                "invalid registered production owner",
+            ),
+            (
+                "test_partition",
+                Value::Null,
+                "invalid registered test partition",
+            ),
+        ] {
+            let mut doc = engineering_fixture();
+            let row = &mut doc["projects"][0];
+            row[field] = value;
+            let expected = format!("{reason}: {}", row["path"].as_str().unwrap());
+            let text = doc.to_string();
+            assert_eq!(current_engineering(&text).unwrap_err(), expected, "{field}");
+            assert_eq!(base_declarations(&text).unwrap_err(), expected, "{field}");
+        }
+    }
+
+    #[test]
+    fn engineering_required_fields_follow_the_consumed_declaration() {
+        for field in [
+            "assembly",
+            "references",
+            "root_namespace",
+            "owner",
+            "owned_test_assembly",
+        ] {
+            let mut doc = engineering_fixture();
+            doc["projects"][0]
+                .as_object_mut()
+                .unwrap()
+                .remove(field)
+                .unwrap();
+            let text = doc.to_string();
+            let missing = format!("was missing required properties including: '{field}'.");
+            assert_eq!(
+                current_engineering(&text).unwrap_err(),
+                format!(
+                    "invalid engineering project registration: JSON deserialization for type '{ROW}' {missing}"
+                )
+            );
+            if field == "root_namespace" {
+                assert_eq!(base_declarations(&text).unwrap().len(), 1);
+            } else {
+                assert_eq!(
+                    base_declarations(&text).unwrap_err(),
+                    format!(
+                        "invalid base engineering declaration: JSON deserialization for type '{BASE_ROW}' {missing}"
+                    )
+                );
+            }
+        }
+    }
+
+    #[test]
+    fn engineering_duplicate_assembly_is_rejected_before_json_keys_can_collapse() {
+        let duplicate = engineering_fixture().to_string().replacen(
+            r#""assembly":"#,
+            r#""assembly":"Other","assembly":"#,
+            1,
+        );
+        let reason = format!(
+            "Duplicate property 'assembly' encountered during deserialization of type '{BASE_ROW}'."
+        );
+        assert_eq!(
+            current_engineering(&duplicate).unwrap_err(),
+            format!("invalid engineering project registration: {reason}")
+        );
+        assert_eq!(
+            base_declarations(&duplicate).unwrap_err(),
+            format!("invalid base engineering declaration: {reason}")
+        );
+    }
+
+    #[test]
+    fn engineering_base_skips_unknown_fields_but_requires_the_consumed_identity() {
+        let mut doc = engineering_fixture();
+        doc["discovery"] = json!(true);
+        let text = doc.to_string();
+        assert_eq!(
+            current_engineering(&text).unwrap_err(),
+            format!(
+                "invalid engineering project registration: The JSON property 'discovery' could not be mapped to any .NET member contained in type '{TOP}'."
+            )
+        );
+        assert_eq!(base_declarations(&text).unwrap().len(), 1);
+
+        let mut doc = engineering_fixture();
+        doc["projects"][0]["ci"] = json!(true);
+        let text = doc.to_string();
+        assert_eq!(base_declarations(&text).unwrap().len(), 1);
+        assert_eq!(
+            current_engineering(&text).unwrap_err(),
+            format!(
+                "invalid engineering project registration: The JSON property 'ci' could not be mapped to any .NET member contained in type '{ROW}'."
+            )
+        );
+        doc["projects"][0]
+            .as_object_mut()
+            .unwrap()
+            .remove("assembly")
+            .unwrap();
+        assert_eq!(
+            base_declarations(&doc.to_string()).unwrap_err(),
+            format!(
+                "invalid base engineering declaration: JSON deserialization for type '{BASE_ROW}' was missing required properties including: 'assembly'."
+            )
+        );
+    }
+
+    #[test]
+    fn engineering_historical_duplicates_report_the_repeated_path() {
+        let mut doc = engineering_fixture();
+        doc["historical_projects"] = doc["projects"].clone();
+        assert_eq!(
+            current_engineering(&doc.to_string()).unwrap_err(),
+            "invalid or duplicate engineering project registration: odd/Program.csproj"
+        );
+        doc["historical_projects"][0]["path"] = json!("old/Retired.csproj");
+        let current = current_engineering(&doc.to_string()).unwrap();
+        assert_eq!(current["historical_projects"], doc["historical_projects"]);
+        let retired = doc["historical_projects"][0].clone();
+        doc["historical_projects"]
+            .as_array_mut()
+            .unwrap()
+            .push(retired);
+        assert_eq!(
+            current_engineering(&doc.to_string()).unwrap_err(),
+            "invalid or duplicate engineering project registration: old/Retired.csproj"
+        );
+    }
+
+    #[test]
+    fn engineering_rule_inputs_are_unique_printable_relative_literals() {
+        let mut doc = engineering_fixture();
+        doc["rule_build_inputs"] = json!(["a.cs", "A.cs"]);
+        let current = current_engineering(&doc.to_string()).unwrap();
+        assert_eq!(current["rule_build_inputs"], json!(["a.cs", "A.cs"]));
+        for input in ["a?", "b*", "../a", "a\tb", " a", "a ", "a:b", "a.cs"] {
+            doc["rule_build_inputs"][1] = json!(input);
+            assert_eq!(
+                current_engineering(&doc.to_string()).unwrap_err(),
+                "invalid or duplicate input registration: rule_build_inputs",
+                "{input:?}"
+            );
+        }
+    }
 }
