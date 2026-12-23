@@ -996,6 +996,18 @@
       ]
     },
     {
+      "path": "ci-detect/tests/fixtures/git_inventory.rs",
+      "owner": "ci-detect-tests",
+      "surface": "product",
+      "cost": "unmeasured",
+      "edges": [
+        {
+          "kind": "test-execution",
+          "to": "test:ci-detect-tests"
+        }
+      ]
+    },
+    {
       "path": "ci-detect/tests/fixtures/inspector-manifests.json",
       "owner": "ci-detect-tests",
       "surface": "product",
@@ -1057,6 +1069,30 @@
     },
     {
       "path": "ci-detect/tests/fixtures/selector.sha256",
+      "owner": "ci-detect-tests",
+      "surface": "product",
+      "cost": "unmeasured",
+      "edges": [
+        {
+          "kind": "test-execution",
+          "to": "test:ci-detect-tests"
+        }
+      ]
+    },
+    {
+      "path": "ci-detect/tests/fixtures/snapshot_links.json",
+      "owner": "ci-detect-tests",
+      "surface": "product",
+      "cost": "unmeasured",
+      "edges": [
+        {
+          "kind": "test-execution",
+          "to": "test:ci-detect-tests"
+        }
+      ]
+    },
+    {
+      "path": "ci-detect/tests/fixtures/snapshot_links.rs",
       "owner": "ci-detect-tests",
       "surface": "product",
       "cost": "unmeasured",
