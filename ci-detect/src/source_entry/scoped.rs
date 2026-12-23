@@ -4,11 +4,12 @@ mod bootstrap;
 pub use bootstrap::Delta;
 mod closure;
 pub use closure::{
-    Canonical, CheckedScope, DeltaRule, DeltaRuleContext, Finding, ScribeFailure, Verification,
+    Canonical, CheckedScope, DeltaRule, DeltaRuleContext, Finding, ScopedScribe, ScribeFailure,
+    Verification,
 };
 mod consumers;
 mod describe;
-pub use describe::{DescribeLatexRecord, describe_latex};
+pub use describe::{DescribeLatexRecord, ScribeEmission, describe_latex};
 mod projection;
 mod reports;
 mod seeds;

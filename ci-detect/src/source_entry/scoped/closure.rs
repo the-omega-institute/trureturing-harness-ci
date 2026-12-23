@@ -2,7 +2,7 @@
 //! and closure validation. Inspector supplements belong only to report loading.
 use super::{
     AuthenticatedModule, Delta, Inputs, LeanPlan, Module, Options, Output, Reports, Result,
-    bootstrap::Profile, manifest, reports, snapshot::Snapshot, timed,
+    ScribeEmission, bootstrap::Profile, manifest, reports, snapshot::Snapshot, timed,
 };
 use crate::policy::lean_closure;
 use indexmap::{IndexMap, IndexSet};
@@ -70,7 +70,56 @@ impl CheckedScope {
     }
 }
 
+/// One synchronous Scribe invocation. Selection captures the original inputs
+/// for the two optional projection calls. Verification may read authenticated
+/// material only during its call. The resulting records belong to Rust.
+pub trait ScopedScribe {
+    fn select(
+        &self,
+        inputs: &Inputs,
+        paths: &IndexSet<String>,
+    ) -> Result<IndexMap<String, Vec<String>>>;
+    fn projection_affected(&self) -> Result<bool>;
+    fn fixture_roots(&self) -> Result<Vec<String>>;
+    fn verify(
+        &self,
+        request: Verification<'_>,
+    ) -> std::result::Result<Vec<ScribeEmission>, ScribeFailure>;
+    fn count(&self, source: &str) -> Result<[i32; 8]>;
+    fn scan(&self, source: &str) -> Result<Vec<Vec<u16>>>;
+}
+
 impl Options<'_> {
+    /// Use the same Scribe session from planning through the selected rule pass.
+    pub fn check_with_scribe(
+        &self,
+        root: &Path,
+        managed: &Path,
+        workspace: Option<&Path>,
+        scribe: &impl ScopedScribe,
+    ) -> Output {
+        let scope = match self.check_scope(
+            root,
+            managed,
+            workspace,
+            |inputs, paths| scribe.select(inputs, paths),
+            |_| scribe.projection_affected(),
+            |_| scribe.fixture_roots(),
+        ) {
+            Ok(scope) => scope,
+            Err(output) => return output,
+        };
+        scope.run_verified(
+            managed,
+            |request| scribe.verify(request),
+            |emissions| {
+                let rows: Vec<_> = emissions.iter().map(ScribeEmission::record).collect();
+                scope.current_rules(managed, Some(&rows), |source| scribe.count(source))
+            },
+            |source| scribe.scan(source),
+        )
+    }
+
     /// The launcher filters the configured workspace. Scribe callbacks see the
     /// exact repository read used for propagation, including deleted paths.
     pub fn check_scope(

@@ -6,15 +6,31 @@ use crate::{
     policy::{blueprint, lean_closure},
 };
 
-/// Borrow the UTF-16 fields of a ScribeDescribeLatexRecord in emission order.
+/// Keep Scribe's UTF-16 code units and distinguish null from an empty value.
 /// HasValidLatex is independent of whether the formula must be Lean-derived.
-pub struct DescribeLatexRecord<'a> {
-    pub node_id: &'a [u16],
-    pub definition_path: &'a [u16],
-    pub kind: Option<&'a [u16]>,
+pub struct DescribeLatex<T> {
+    pub node_id: T,
+    pub definition_path: T,
+    pub kind: Option<T>,
     pub has_valid_latex: bool,
-    pub formula_provenance: Option<&'a [u16]>,
-    pub projection_failure_reason: Option<&'a [u16]>,
+    pub formula_provenance: Option<T>,
+    pub projection_failure_reason: Option<T>,
+}
+
+pub type DescribeLatexRecord<'a> = DescribeLatex<&'a [u16]>;
+pub type ScribeEmission = DescribeLatex<Vec<u16>>;
+
+impl ScribeEmission {
+    pub(super) fn record(&self) -> DescribeLatexRecord<'_> {
+        DescribeLatexRecord {
+            node_id: &self.node_id,
+            definition_path: &self.definition_path,
+            kind: self.kind.as_deref(),
+            has_valid_latex: self.has_valid_latex,
+            formula_provenance: self.formula_provenance.as_deref(),
+            projection_failure_reason: self.projection_failure_reason.as_deref(),
+        }
+    }
 }
 
 fn requires_latex(kind: Option<&[u16]>) -> Result<bool> {

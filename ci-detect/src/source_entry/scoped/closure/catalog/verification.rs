@@ -67,6 +67,21 @@ impl CheckedScope {
         count: impl FnMut(&str) -> Result<[i32; 8]>,
         scan: impl FnMut(&str) -> Result<Vec<Vec<u16>>>,
     ) -> Output {
+        self.run_verified(
+            managed,
+            verify,
+            |records| self.current_rules(managed, Some(records), count),
+            scan,
+        )
+    }
+
+    pub(in crate::source_entry::scoped::closure) fn run_verified<T>(
+        &self,
+        managed: &Path,
+        verify: impl FnOnce(Verification<'_>) -> std::result::Result<T, ScribeFailure>,
+        current: impl FnOnce(T) -> Output,
+        scan: impl FnMut(&str) -> Result<Vec<Vec<u16>>>,
+    ) -> Output {
         use dispatch::ScopedPass;
         match dispatch::scoped_pass(
             self.profile.is_some(),
@@ -78,7 +93,7 @@ impl CheckedScope {
             ScopedPass::VerifyCurrent => {
                 let rows = self.verify(&mut timing::realtime(std::io::stderr()), verify);
                 match rows {
-                    Ok(records) => self.current_rules(managed, Some(records), count),
+                    Ok(records) => current(records),
                     Err(output) => output,
                 }
             }
