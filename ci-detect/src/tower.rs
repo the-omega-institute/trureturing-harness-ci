@@ -1,10 +1,10 @@
 // Schema shared with selftest_governance_policy at 13ecd64 (#463).
 // SL-019 only checks the structure. Architecture findings belong to selftest.
 pub(crate) mod yaml;
-use std::collections::BTreeMap;
+use indexmap::IndexMap;
 use yaml::Value;
 
-type Mapping = BTreeMap<String, Value>;
+type Mapping = IndexMap<String, Value>;
 
 fn mapping<'a>(value: &'a Value, label: &str, keys: &[&str]) -> Result<&'a Mapping, String> {
     let Value::Map(map) = value else {
@@ -27,7 +27,7 @@ fn string<'a>(map: &'a Mapping, key: &str, label: &str) -> Result<&'a str, Strin
 
 fn integer(map: &Mapping, key: &str, label: &str) -> Result<(), String> {
     match map[key] {
-        Value::Integer => Ok(()),
+        Value::Integer(_) => Ok(()),
         _ => Err(format!("tower {label}.{key} must be an integer")),
     }
 }

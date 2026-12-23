@@ -368,6 +368,7 @@ impl super::CheckedScope {
                             &self.policy.domains,
                         )),
                         12 => self.current_headers(),
+                        19 => self.current_ledger(managed),
                         21 => crate::finding_order::scoped_instantiation(
                             self.inputs.current.files.keys(),
                         ),

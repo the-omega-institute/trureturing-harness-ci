@@ -194,6 +194,10 @@ pub(super) fn valid_path(path: &str, policy: &Policy) -> Result<bool> {
     Ok(issues.is_empty())
 }
 
+pub(super) fn resolved(path: &str, policy: &Policy) -> Result<bool> {
+    Ok(valid_path(path, policy)? && crate::gid::resolved_gid(path).is_some())
+}
+
 fn validate_paths<'a>(
     mode: u32,
     names: &[&[u16]],

@@ -468,6 +468,7 @@ fn document_tokens<'a>(text: &'a str, bytes: &[u8]) -> Result<&'a RawValue> {
         rest: text,
         original: Some(bytes),
         base_declarations: false,
+        probe: None,
     };
     reader.value(Shape::Skip, "", 0)?;
     reader.whitespace();
@@ -555,12 +556,40 @@ fn truncated_error(text: &str, shape: Shape, error: &serde_json::Error) -> Optio
         rest: text,
         original: None,
         base_declarations: matches!(shape, Shape::Record(BASE)),
+        probe: None,
     }
     .value(shape, path, 0)
     .err()
 }
 
 mod document;
+mod tower;
+pub(super) use tower::published_tower;
+
+// Utf8JsonReader exposes a property only after its colon. A malformed
+// workflow scalar can expose a key before its value fails to parse.
+struct KeyProbe {
+    matches: fn(&str) -> bool,
+    result: Option<Result<bool>>,
+}
+
+pub(super) fn has_document_key(text: &str, matches: fn(&str) -> bool) -> Result<bool> {
+    let mut probe = KeyProbe {
+        matches,
+        result: None,
+    };
+    let mut reader = Prefix {
+        text,
+        rest: text,
+        original: Some(text.as_bytes()),
+        base_declarations: false,
+        probe: Some(&mut probe),
+    };
+    // Syntax failures end the probe. Errors decoding an exposed key are
+    // distinct from malformed JSON and must escape to the rule catalog.
+    let _ = reader.value(Shape::Skip, "", 0);
+    probe.result.unwrap_or(Ok(false))
+}
 
 struct Prefix<'a> {
     text: &'a str,
@@ -568,6 +597,7 @@ struct Prefix<'a> {
     original: Option<&'a [u8]>,
     // Older declarations ignore fields outside the topology contract, including owner extensions.
     base_declarations: bool,
+    probe: Option<&'a mut KeyProbe>,
 }
 
 impl Prefix<'_> {
@@ -765,6 +795,7 @@ impl Prefix<'_> {
                 }
                 // JsonDocument validates escapes first. Property.Name is decoded
                 // only on enumeration of the selected object.
+                let start = self.rest;
                 let key = if self.original.is_some() {
                     let mut keys =
                         serde_json::Deserializer::from_str(self.rest).into_iter::<&RawValue>();
@@ -791,6 +822,17 @@ impl Prefix<'_> {
                 self.rest = self.rest.strip_prefix(':').ok_or_else(|| {
                     self.at(path, "Expected a value, but instead reached end of data.")
                 })?;
+                if let Some(probe) = self.probe.as_mut() {
+                    let token = start[..start.len() - self.rest.len() - 1].trim_end();
+                    match document_string(token.as_bytes()) {
+                        Ok(Some(name)) if (probe.matches)(&name) => probe.result = Some(Ok(true)),
+                        Err(e) => probe.result = Some(Err(e)),
+                        _ => (),
+                    }
+                    if probe.result.is_some() {
+                        return Ok(());
+                    }
+                }
                 if let Shape::Record(kind) = shape {
                     if key.contains(['.', ' ', '\'', '"', '[', ']', '/', '\\', '\n', '\r', '\t']) {
                         child = format!("{path}['{key}']");
@@ -812,6 +854,9 @@ impl Prefix<'_> {
                 };
             }
             self.value(next, &child, depth)?;
+            if self.probe.as_ref().is_some_and(|p| p.result.is_some()) {
+                return Ok(());
+            }
             index += 1;
         }
     }
@@ -823,7 +868,11 @@ struct Declaration {
 }
 
 fn declaration(text: &str, path: &str) -> Result<Declaration> {
-    let invalid = || format!("invalid check material registration: {path}: SL-003");
+    declaration_for(text, path, "SL-003")
+}
+
+fn declaration_for(text: &str, path: &str, wanted: &str) -> Result<Declaration> {
+    let invalid = || format!("invalid check material registration: {path}: {wanted}");
     let root = raw_document(text, Shape::Record(MANIFEST))?;
     if root.get() == "null" {
         return Err(invalid());
@@ -868,7 +917,7 @@ fn declaration(text: &str, path: &str) -> Result<Declaration> {
             materials: list("materials")?,
             material_excludes: list("material_excludes")?,
         };
-        if id.as_deref() == Some("SL-003") {
+        if id.as_deref() == Some(wanted) {
             selected = Some(check);
         }
         valid &= id.is_some_and(|s| !s.trim().is_empty() && seen.insert(s));
@@ -876,7 +925,7 @@ fn declaration(text: &str, path: &str) -> Result<Declaration> {
     if !valid {
         return Err(invalid());
     }
-    selected.ok_or_else(|| format!("missing check material registration: {path}: SL-003"))
+    selected.ok_or_else(|| format!("missing check material registration: {path}: {wanted}"))
 }
 
 fn published(
@@ -1060,6 +1109,7 @@ fn read_engineering(text: &str, kind: &'static str) -> Result<Value> {
         rest: text,
         original: None,
         base_declarations: kind == BASE,
+        probe: None,
     }
     .value(shape, "$", 0)?;
     serde_json::from_str(text).map_err(|e| e.to_string())
