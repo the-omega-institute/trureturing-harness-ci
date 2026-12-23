@@ -128,8 +128,7 @@ jobs:
           gh release download ci-check-v0.1.0-alpha.120.pr.473 --pattern "$asset" --dir "$checker"
           printf '%s  %s\n' "$digest" "$checker/$asset" | shasum -a 256 -c -
           tar -xzf "$checker/$asset" -C "$RUNNER_TEMP/admission-managed" trureturing-ci-check
-      - name: Compare current admission materials with the released selector and the original reader
-        working-directory: pinned-tools-source
+      - name: Verify the pinned selector release against both host registrations
         env:
           GH_TOKEN: ${{ github.token }}
           PLATFORM: ${{ matrix.platform }}
@@ -147,6 +146,30 @@ jobs:
           selector="$RUNNER_TEMP/registered-material-selector"
           tar -xzOf "$RUNNER_TEMP/$archive" trureturing-ci-check > "$selector"
           chmod +x "$selector"
+          fixtures="$PWD/ci-detect/tests/fixtures"
+          mkdir "$RUNNER_TEMP/issued-selection"
+          cd "$RUNNER_TEMP/issued-selection"
+          for id in SL-003 SL-015; do
+            jq -e --arg id "$id" --slurpfile snapshots "$fixtures/selector-paths.json" \
+              '.checks[] | select(.id == $id) | {paths: $snapshots[0][$id], materials, material_excludes}' \
+              "$fixtures/ci-checks.json" > "$id.json"
+            jq 'del(.paths[] | select(. == "tools/StrataLint.Cli/packages.lock.json"))' \
+              "$id.json" > "$id-missing.json"
+            "$selector" registered-check-materials "$id" < "$id.json" > "$id-ok.out" 2> "$id-ok.err"
+            test ! -s "$id-ok.err"
+            rc=0
+            "$selector" registered-check-materials "$id" < "$id-missing.json" > "$id-missing.out" 2> "$id-missing.err" || rc=$?
+            test "$rc" -eq 1
+            test ! -s "$id-missing.out"
+            "$selector" registered-check-materials "$id" < "$id.json" > "$id-recovered.out" 2> "$id-recovered.err"
+            test ! -s "$id-recovered.err"
+            cmp "$id-ok.out" "$id-recovered.out"
+          done
+          shasum -a 256 -c "$fixtures/selector.sha256"
+      - name: Compare the original reader with the released selector
+        working-directory: pinned-tools-source
+        run: |
+          selector="$RUNNER_TEMP/registered-material-selector"
           tests=tools/tests/StrataLint.Engine.Tests/StrataLint.Engine.Tests.csproj
           cases='FullyQualifiedName~RegisteredCheckMaterialsTests|FullyQualifiedName~PublishedCheckMaterialsTests'
           dotnet test "$tests" -c Release -p:RestoreLockedMode=true --filter "$cases"
