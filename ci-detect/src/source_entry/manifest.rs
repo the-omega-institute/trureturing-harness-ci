@@ -284,3 +284,203 @@ fn filemap(snapshot: &Snapshot) -> Result<(FileMap, entries::Evidence)> {
         evidence,
     ))
 }
+
+#[cfg(test)]
+mod deletion_tests {
+    use super::{Changes, MAP, Result, Snapshot, plane};
+    use crate::source_entry::snapshot::Entry;
+
+    const PATH: &str = "retired/component.txt";
+    const MAP_ONLY: &[u8] = b"schema_version = 2\n[[files]]\n\
+        pattern = 'Meta/FILEMAP.toml'\nadmission_plane = 'judge'";
+    const JUDGE: &[u8] = b"schema_version = 2\n[[files]]\n\
+        pattern = 'retired/component.txt'\nadmission_plane = 'judge'";
+    const CONTENT: &[u8] = b"schema_version = 2\n[[files]]\n\
+        pattern = 'retired/component.txt'\nadmission_plane = 'content'";
+    const BROKEN: &[u8] = b"files = [";
+
+    fn entry(bytes: &[u8]) -> Entry {
+        Entry {
+            body: Some(bytes.into()),
+            identity: None,
+            mode: "100644",
+        }
+    }
+
+    fn snapshot(map: Option<&[u8]>, present: bool) -> Snapshot {
+        let mut data = Snapshot::default();
+        if let Some(bytes) = map {
+            data.files.insert(MAP.into(), entry(bytes));
+        }
+        if present {
+            data.files.insert(PATH.into(), entry(b"component\n"));
+        }
+        data
+    }
+
+    #[track_caller]
+    fn deletion(now: &Snapshot, base: &Snapshot) -> Result<()> {
+        let mut notes = vec![];
+        let result = plane(now, base, &Changes::from([(PATH.into(), 2)]), &mut notes);
+        assert!(notes.is_empty(), "{notes:?}");
+        result
+    }
+
+    #[track_caller]
+    fn selected(mut now: Snapshot, base: &Snapshot, expected: &str) {
+        deletion(&now, base).unwrap();
+        // A second endpoint makes the selected plane observable through SL-029.
+        let original = now.text(MAP).unwrap().to_owned();
+        now.files.insert("peer.txt".into(), entry(b"peer\n"));
+        let changes = Changes::from([(PATH.into(), 2), ("peer.txt".into(), 0)]);
+        for peer in ["judge", "content"] {
+            let map =
+                format!("{original}\n[[files]]\npattern = 'peer.txt'\nadmission_plane = '{peer}'");
+            now.files.insert(MAP.into(), entry(map.as_bytes()));
+            let mut notes = vec![];
+            plane(&now, base, &changes, &mut notes).unwrap();
+            assert_eq!(
+                notes.len(),
+                usize::from(peer != expected),
+                "{peer} vs {expected}"
+            );
+            if let [note] = notes.as_slice() {
+                assert_eq!((note.rule, note.severity, note.effect), (29, 1, 0));
+            }
+        }
+    }
+
+    #[test]
+    fn confirmed_deletions_use_the_base_even_when_the_candidate_disagrees() {
+        for (old, opposite, expected) in [(JUDGE, CONTENT, "judge"), (CONTENT, JUDGE, "content")] {
+            let base = snapshot(Some(old), true);
+            for map in [MAP_ONLY, opposite] {
+                selected(snapshot(Some(map), false), &base, expected);
+            }
+        }
+    }
+
+    #[test]
+    fn a_claimed_deletion_cannot_replace_snapshot_membership() {
+        for (old, current) in [(true, true), (false, true), (false, false)] {
+            let base = snapshot(Some(JUDGE), old);
+            let mut now = snapshot(Some(MAP_ONLY), current);
+            assert_eq!(
+                deletion(&now, &base).unwrap_err(),
+                "changed path must match exactly one FILEMAP entry; \
+                 path=retired/component.txt matches=0 manifest=candidate"
+            );
+            now.files.insert(MAP.into(), entry(CONTENT));
+            selected(now, &base, "content");
+        }
+    }
+
+    #[test]
+    fn present_paths_do_not_parse_a_broken_base() {
+        for (old, map, expected) in [(false, JUDGE, "judge"), (true, CONTENT, "content")] {
+            let base = snapshot(Some(BROKEN), old);
+            selected(snapshot(Some(map), true), &base, expected);
+        }
+    }
+
+    #[test]
+    fn a_deleted_path_needs_one_valid_base_match_even_with_a_candidate_match() {
+        let candidate = b"schema_version = 2\n\
+            [[files]]\npattern = 'Meta/FILEMAP.toml'\nadmission_plane = 'judge'\n\
+            [[files]]\npattern = 'retired/component.txt'\nadmission_plane = 'judge'";
+        let now = snapshot(Some(candidate), false);
+        let missing = "changed path must match exactly one FILEMAP entry; \
+                       path=retired/component.txt matches=0 manifest=protected-base";
+        let schema = "protected-base FILEMAP cannot be parsed: \
+                      Invalid FILEMAP at protected-base Meta/FILEMAP.toml: \
+                      root schema_version must be 2, 3, 4, 5 or 6.";
+        let cases: &[(Option<&[u8]>, &str)] = &[
+            (None, "protected-base FILEMAP is unavailable"),
+            (Some(b"schema_version = 2"), missing),
+            (
+                Some(b"schema_version = 2\n[[files]]\npattern = 'other.txt'\nadmission_plane = 'judge'"),
+                missing,
+            ),
+            (
+                Some(b"schema_version = 2\n\
+                    [[files]]\npattern = '**'\nadmission_plane = 'judge'\n\
+                    [[files]]\npattern = 'retired/*'\nadmission_plane = 'content'"),
+                "changed path must match exactly one FILEMAP entry; \
+                 path=retired/component.txt matches=2 manifest=protected-base",
+            ),
+            (Some(b"[[files]]\npattern = '**'"), schema),
+            (
+                Some(b"[[files]]\npattern = '**'\nadmission_plane = 'observer'"),
+                schema,
+            ),
+            (
+                Some(b"schema_version = 2\n[[files]]\n\
+                    pattern = 'retired/?.txt'\nadmission_plane = 'judge'"),
+                "protected-base FILEMAP: FILEMAP-PATTERN-UNSAFE: \
+                 unsafe FILEMAP pattern: retired/?.txt",
+            ),
+        ];
+        for &(map, expected) in cases {
+            let mut base = snapshot(map, true);
+            assert_eq!(deletion(&now, &base).unwrap_err(), expected, "{map:?}");
+            base.files.insert(MAP.into(), entry(CONTENT));
+            deletion(&now, &base).unwrap();
+        }
+        let mut base = snapshot(Some(BROKEN), true);
+        let error = deletion(&now, &base).unwrap_err();
+        assert!(
+            error.starts_with(
+                "protected-base FILEMAP cannot be parsed: \
+                 Invalid FILEMAP at protected-base Meta/FILEMAP.toml: invalid TOML: "
+            ),
+            "{error}"
+        );
+        base.files.insert(MAP.into(), entry(CONTENT));
+        selected(now, &base, "content");
+    }
+
+    #[test]
+    fn all_deleted_changes_still_validate_candidate_metadata_first() {
+        let mut base = snapshot(Some(JUDGE), true);
+        let schema = "candidate FILEMAP cannot be parsed: Invalid FILEMAP at Meta/FILEMAP.toml: \
+                      root schema_version must be 2, 3, 4, 5 or 6.";
+        let cases: &[(Option<&[u8]>, &str)] = &[
+            (None, "candidate FILEMAP is unavailable"),
+            (Some(b"[[files]]\npattern = 'unrelated'"), schema),
+            (
+                Some(b"[[files]]\npattern = 'unrelated'\nadmission_plane = 'observer'"),
+                schema,
+            ),
+            (
+                Some(b"\xff"),
+                "candidate FILEMAP cannot be parsed: Invalid FILEMAP at Meta/FILEMAP.toml: \
+                 bytes are not strict UTF-8.",
+            ),
+        ];
+        for &(map, expected) in cases {
+            let mut now = snapshot(map, false);
+            assert_eq!(deletion(&now, &base).unwrap_err(), expected, "{map:?}");
+            now.files.insert(MAP.into(), entry(MAP_ONLY));
+            deletion(&now, &base).unwrap();
+        }
+        let mut now = snapshot(Some(BROKEN), false);
+        let error = deletion(&now, &base).unwrap_err();
+        assert!(
+            error.starts_with(
+                "candidate FILEMAP cannot be parsed: Invalid FILEMAP at Meta/FILEMAP.toml: \
+                 invalid TOML: "
+            ),
+            "{error}"
+        );
+        base.files.insert(MAP.into(), entry(b"\xff"));
+        assert_eq!(deletion(&now, &base).unwrap_err(), error);
+        now.files.insert(MAP.into(), entry(MAP_ONLY));
+        assert_eq!(
+            deletion(&now, &base).unwrap_err(),
+            "protected-base FILEMAP cannot be parsed: \
+             Invalid FILEMAP at protected-base Meta/FILEMAP.toml: bytes are not strict UTF-8."
+        );
+        base.files.insert(MAP.into(), entry(JUDGE));
+        deletion(&now, &base).unwrap();
+    }
+}
