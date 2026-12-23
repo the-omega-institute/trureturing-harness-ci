@@ -5,7 +5,7 @@ use crate::policy::{
 
 type Exchange = extern "C" fn(Step, i32) -> i32;
 
-fn run(
+pub(crate) fn run(
     paths: &[&[u16]],
     affected: bool,
     mut query: impl FnMut(Step, i32) -> i32,

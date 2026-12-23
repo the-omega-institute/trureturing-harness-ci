@@ -1,6 +1,8 @@
 use crate::policy::finding;
 use crate::policy::generality::import_path as target;
 use crate::policy::lean_closure::{self, ImportFinding, ImportZone};
+use crate::source_entry::scoped::Finding;
+use indexmap::IndexMap;
 use std::{ptr, slice};
 
 type Read = extern "C" fn(i32, i32, *mut *const u16) -> i32;
@@ -51,14 +53,59 @@ fn allowed(source: &[u16], target: &[u16]) -> bool {
     )
 }
 
-fn evaluate(paths: &[&[u16]], read: Read, visit: Visit) -> Result<(), ()> {
-    let mut files: Vec<_> = paths
+fn sources<T, P: AsRef<[u16]>>(paths: impl Iterator<Item = (T, P)>) -> Vec<(T, P)> {
+    let mut files: Vec<_> = paths.filter(|(_, path)| managed(path.as_ref())).collect();
+    files.sort_by(|a, b| finding::ordinal(a.1.as_ref(), b.1.as_ref()).cmp(&0));
+    files
+}
+
+fn message(source: &[u16], path: Vec<u16>, present: bool) -> Option<Vec<u16>> {
+    let (prefix, suffix) =
+        match lean_closure::import_finding(present, present && allowed(source, &path)) {
+            ImportFinding::None => return None,
+            ImportFinding::Missing => ("managed import ", " does not exist"),
+            ImportFinding::Forbidden => ("stratum closure may not import ", ""),
+        };
+    Some(
+        prefix
+            .encode_utf16()
+            .chain(path)
+            .chain(suffix.encode_utf16())
+            .collect(),
+    )
+}
+
+pub(crate) fn scoped<M>(
+    files: &IndexMap<String, M>,
+    imports: impl Fn(&M) -> &[String],
+    mut present: impl FnMut(&str) -> bool,
+) -> Result<Vec<Finding>, String> {
+    let paths = files
         .iter()
-        .enumerate()
-        .filter(|(_, path)| managed(path))
-        .collect();
-    files.sort_by(|a, b| finding::ordinal(a.1, b.1).cmp(&0));
-    for (index, source) in files {
+        .map(|(p, file)| (file, p.encode_utf16().collect::<Vec<_>>()));
+    let mut findings = Vec::new();
+    for (file, source) in sources(paths) {
+        for name in imports(file) {
+            let Some(path) = target(&name.encode_utf16().collect::<Vec<_>>()) else {
+                continue;
+            };
+            // RepositorySnapshot.TryGetFile checks path syntax before looking up a key.
+            let exists = crate::policy::repository_path(&path)
+                && present(&String::from_utf16(&path).map_err(|_| "invalid native import result")?);
+            if let Some(text) = message(&source, path, exists) {
+                findings.push(Finding {
+                    path: Some(source.clone()),
+                    message: Some(text),
+                    effect: None,
+                });
+            }
+        }
+    }
+    Ok(findings)
+}
+
+fn evaluate(paths: &[&[u16]], read: Read, visit: Visit) -> Result<(), ()> {
+    for (index, source) in sources(paths.iter().copied().enumerate()) {
         let file = index as i32;
         let mut pointer = ptr::null();
         let rows = read(file, -1, &mut pointer);
@@ -84,17 +131,9 @@ fn evaluate(paths: &[&[u16]], read: Read, visit: Visit) -> Result<(), ()> {
                 1 => true,
                 _ => return Err(()),
             };
-            let (prefix, suffix) =
-                match lean_closure::import_finding(present, present && allowed(source, &path)) {
-                    ImportFinding::None => continue,
-                    ImportFinding::Missing => ("managed import ", " does not exist"),
-                    ImportFinding::Forbidden => ("stratum closure may not import ", ""),
-                };
-            let message: Vec<_> = prefix
-                .encode_utf16()
-                .chain(path)
-                .chain(suffix.encode_utf16())
-                .collect();
+            let Some(message) = message(source, path, present) else {
+                continue;
+            };
             let len = i32::try_from(message.len()).map_err(|_| ())?;
             if visit(Operation::Emit, file, message.as_ptr(), len) != 0 {
                 return Err(());
@@ -175,6 +214,85 @@ mod tests {
                 );
             }
         }
+    }
+
+    #[test]
+    fn scoped_uses_snapshot_membership_and_keeps_import_order_and_duplicates() {
+        let files = IndexMap::from([
+            ("Trureturing.lean".into(), vec!["D5.S0.X_Frontier.X".into()]),
+            ("Reg/M.lean".into(), vec!["Reg".into()]),
+            (
+                "D5/S0/A.lean".into(),
+                vec![
+                    "D5.S4.Z".into(),
+                    "D5.No".into(),
+                    "D5.No".into(),
+                    "D5..Bad".into(),
+                    "d5.Ignore".into(),
+                    "Reg.Extra".into(),
+                ],
+            ),
+        ]);
+        let mut lookups = Vec::new();
+        let rows = scoped(
+            &files,
+            |names| {
+                assert_ne!(names[0], "Reg");
+                names
+            },
+            |path| {
+                lookups.push(path.to_owned());
+                path != "D5/No.lean"
+            },
+        )
+        .unwrap();
+        assert_eq!(
+            lookups,
+            [
+                "D5/S4/Z.lean",
+                "D5/No.lean",
+                "D5/No.lean",
+                "D5/S0/X_Frontier/X.lean"
+            ]
+        );
+        let expected = [
+            (
+                "D5/S0/A.lean",
+                "stratum closure may not import D5/S4/Z.lean",
+            ),
+            ("D5/S0/A.lean", "managed import D5/No.lean does not exist"),
+            ("D5/S0/A.lean", "managed import D5/No.lean does not exist"),
+            ("D5/S0/A.lean", "managed import D5//Bad.lean does not exist"),
+            (
+                "Trureturing.lean",
+                "stratum closure may not import D5/S0/X_Frontier/X.lean",
+            ),
+        ];
+        assert_eq!(rows.len(), expected.len());
+        for (row, (path, text)) in rows.iter().zip(expected) {
+            assert_eq!(row.path, Some(wide(path)));
+            assert_eq!(row.message, Some(wide(text)));
+            assert_eq!(row.effect, None);
+        }
+    }
+
+    #[test]
+    fn scoped_sorts_sources_by_utf16_before_reading_their_imports() {
+        let files = IndexMap::from([
+            ("D5/S1/\u{e000}.lean".into(), vec!["D5.B".into()]),
+            ("D5/S1/\u{10000}.lean".into(), vec!["D5.A".into()]),
+        ]);
+        let mut seen = Vec::new();
+        scoped(
+            &files,
+            |names| names,
+            |p| {
+                seen.push(p.to_owned());
+                false
+            },
+        )
+        .unwrap();
+        assert_eq!(seen, ["D5/A.lean", "D5/B.lean"]);
     }
 
     #[test]

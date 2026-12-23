@@ -62,7 +62,9 @@ fn views(names: &[Vec<u16>]) -> Vec<&[u16]> {
     names.iter().map(Vec::as_slice).collect()
 }
 fn lines(bytes: &[u8]) -> Option<u32> {
-    let text = std::str::from_utf8(bytes).ok()?;
+    text_lines(std::str::from_utf8(bytes).ok()?)
+}
+fn text_lines(text: &str) -> Option<u32> {
     policy::artifact_lines(&text.encode_utf16().collect::<Vec<_>>())
         .try_into()
         .ok()
@@ -123,16 +125,24 @@ pub(super) fn delta_capacity(
     changes: &Changes,
 ) -> Result<Vec<scoped::Finding>> {
     let names = wide(current.files.keys());
-    delta_findings(&views(&names), baseline, changes, |i| {
+    // The snapshot writer stops at the first failed line-count request.
+    // Preserve that Text error separately from a malformed capacity request.
+    let mut failure = None;
+    let result = delta_findings(&views(&names), baseline, changes, |i| {
         let (path, file) = current.files.get_index(i)?;
-        // RepositoryFile.Text is empty for opaque entries, even if bytes are present.
-        lines(if semantic_path::historical(path) >= 2 {
-            &[]
+        let text = if semantic_path::historical(path) >= 2 {
+            ""
         } else {
-            file.bytes()
-        })
-    })
-    .map(scoped_rows)
+            super::process::strict(file.bytes())
+                .map_err(|e| failure = Some(e))
+                .ok()?
+        };
+        text_lines(text)
+    });
+    match failure {
+        Some(error) => Err(error),
+        None => result.map(scoped_rows),
+    }
 }
 
 fn stratum(s: &str) -> Option<i32> {

@@ -187,7 +187,7 @@ fn missing_registered_owner_stops_current_at_sl020_and_recovers() {
         );
         assert!(canonicalized);
         assert!(!visited.contains(&2) && !visited.contains(&20));
-        assert_eq!(visited.contains(&1), !missing);
+        assert!(!visited.contains(&1));
         if missing {
             assert_eq!(out.exit, 2);
             assert!(out.stdout.is_empty());
@@ -200,6 +200,13 @@ fn missing_registered_owner_stops_current_at_sl020_and_recovers() {
         } else {
             assert_eq!(out.exit, 1);
             let v: serde_json::Value = serde_json::from_slice(&out.stdout).unwrap();
+            assert!(
+                v["executed"]
+                    .as_array()
+                    .unwrap()
+                    .iter()
+                    .any(|id| id == "SL-001")
+            );
             assert_eq!(v["diagnostics"].as_array().unwrap().len(), 2, "{v}");
             assert_eq!(v["diagnostics"][1]["RuleId"]["Value"], "SL-003");
             assert_eq!(

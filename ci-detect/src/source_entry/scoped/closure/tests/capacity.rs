@@ -131,6 +131,33 @@ fn current_capacity_distinguishes_present_and_index_only_pins() {
 }
 
 #[test]
+fn delta_capacity_preserves_the_first_lazy_text_error_then_recovers() {
+    use crate::source_entry::rules::delta_capacity;
+    let mut now = Snapshot::default();
+    let old = Snapshot::default();
+    let added = "D5/B.lean";
+    let copied = "D5/A.lean";
+    let opaque = "docs/develop/theory/x";
+    let changes = IndexMap::from([(opaque.into(), 0), (added.into(), 0), (copied.into(), 3)]);
+    put(&mut now, copied, Some(b"\xff"));
+    put(&mut now, opaque, Some(b"\xfe"));
+    put(&mut now, added, Some(b"a\xe2\x82"));
+    assert!(now.decode().is_err());
+    // An explicitly constructed lazy snapshot can reach the rule without decode.
+    for (path, bytes, index) in [(added, "[E2][82]", 1), (copied, "[FF]", 0)] {
+        assert_eq!(
+            delta_capacity(&now, &old, &changes).err(),
+            Some(format!(
+                "Unable to translate bytes {bytes} at index {index} from specified code page to Unicode."
+            ))
+        );
+        put(&mut now, path, Some(b"ok"));
+    }
+    now.decode().unwrap();
+    assert!(delta_capacity(&now, &old, &changes).unwrap().is_empty());
+}
+
+#[test]
 fn delta_capacity_keeps_raw_copy_sources_and_reads_only_delta_inputs() {
     let mut now = Snapshot::default();
     let mut old = Snapshot::default();

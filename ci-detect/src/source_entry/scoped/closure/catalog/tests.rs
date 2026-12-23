@@ -568,7 +568,12 @@ fn duplicate_body_uses_authenticated_metadata_once_in_the_selected_slot() {
         let rows = v["diagnostics"].as_array().unwrap();
         assert_eq!(rows.len(), usize::from(selected));
         if selected {
-            assert_eq!(remaining, [31, 8, 1, 17, 34]);
+            assert_eq!(remaining, [31, 8, 1, 17]);
+            assert!(
+                events(&times)
+                    .iter()
+                    .any(|(name, state)| name == "rule-sl-034" && state == "passed")
+            );
             assert_eq!(rows[0]["RuleId"]["Value"], "SL-028");
             assert_eq!(rows[0]["AdmissionEffect"], OBSERVE);
             assert_eq!(rows[0]["DisplaySeverity"], 1);
@@ -579,6 +584,91 @@ fn duplicate_body_uses_authenticated_metadata_once_in_the_selected_slot() {
             );
         }
     }
+}
+
+#[test]
+fn pin_and_assumptions_skip_state_findings_but_assumptions_still_need_bootstrap() {
+    use crate::source_entry::scoped::AuthenticatedModule;
+    let path = "D5/Pinned.lean";
+    let assumptions = "D5/Sub/X_Assumptions/A.lean";
+    let paths = [
+        (path, 0),
+        ("Golden/Frozen/state/D5/Pinned.lean.json", 1),
+        (assumptions, 0),
+    ];
+    let files = [path, assumptions]
+        .map(|p| {
+            (
+                p.to_owned(),
+                AuthenticatedModule::duplicate_fixture(p, vec![]),
+            )
+        })
+        .into();
+    let (out, times) = scoped(&paths, false, &[], |ctx, rule| {
+        delta_body(ctx, rule, &files, |_, _| Ok(vec![]))
+    });
+    let v = parsed(&out);
+    assert_eq!(out.exit, 3, "{v}");
+    assert!(events(&times).iter().any(|(n, _)| n == "rule-sl-034"));
+    let rows = v["diagnostics"].as_array().unwrap();
+    assert_eq!(rows.len(), 1, "{v}");
+    assert_eq!(rows[0]["RuleId"]["Value"], "SL-022");
+    assert_eq!(rows[0]["AdmissionEffect"], HUMAN);
+    assert_eq!(rows[0]["Path"], assumptions);
+}
+
+#[test]
+fn module_state_reports_only_unpinned_closed_additions_and_never_blocks() {
+    use crate::source_entry::scoped::AuthenticatedModule;
+    let paths = [
+        ("D5/lower.lean", 0),
+        ("D5/Z.lean", 0),
+        ("D5/Old.lean", 1),
+        ("D5/X_Frontier/F.lean", 0),
+        ("D5/Sub/X_Frontier/F.lean", 0),
+    ];
+    let files = paths
+        .iter()
+        .filter(|(p, _)| p.ends_with(".lean"))
+        .map(|&(p, _)| {
+            (
+                p.to_owned(),
+                AuthenticatedModule::duplicate_fixture(p, vec![]),
+            )
+        })
+        .collect();
+    let (out, times) = scoped(&paths, false, &[], |ctx, rule| {
+        delta_body(ctx, rule, &files, |_, other| {
+            assert_ne!(other, DeltaRule::ModuleState);
+            Ok(vec![])
+        })
+    });
+    assert_eq!(out.exit, 0, "{}", out.stderr);
+    assert_eq!(
+        events(&times)
+            .iter()
+            .filter(|(n, _)| n == "rule-sl-034")
+            .count(),
+        1
+    );
+    let v = parsed(&out);
+    let rows = v["diagnostics"].as_array().unwrap();
+    assert_eq!(rows.len(), 2, "{v}");
+    for row in rows {
+        assert_eq!(row["RuleId"]["Value"], "SL-034");
+        assert_eq!(row["AdmissionEffect"], OBSERVE);
+        assert_eq!(row["DisplaySeverity"], 1);
+    }
+    assert_eq!(rows[0]["Path"], "D5/Z.lean");
+    assert_eq!(
+        rows[0]["Message"],
+        "MODULE_STATE_MISSING module=D5/Z.lean: Closed module has no Golden/Frozen/state/D5/Z.lean.json"
+    );
+    assert_eq!(rows[1]["Path"], "D5/lower.lean");
+    assert_eq!(
+        rows[1]["Message"],
+        "MODULE_STATE_INPUT_INVALID module=D5/lower.lean: path does not encode a canonical repository Lean module"
+    );
 }
 
 #[test]

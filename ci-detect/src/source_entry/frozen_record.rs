@@ -17,7 +17,7 @@ const KINDS: [&str; 8] = [
     "recursor",
     "theorem",
 ];
-const AXIOMS: [&str; 3] = ["Classical.choice", "Quot.sound", "propext"];
+pub(super) const AXIOMS: [&str; 3] = ["Classical.choice", "Quot.sound", "propext"];
 const IDENTITY: &str = "strict_omega declaration identity must match its official declaration";
 
 #[derive(Serialize)]

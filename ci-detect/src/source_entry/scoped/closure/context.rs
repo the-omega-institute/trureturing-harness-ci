@@ -6,6 +6,7 @@ use std::collections::HashSet;
 mod affected;
 mod badges;
 mod blueprint;
+mod module_state;
 mod utility;
 pub use affected::DeltaRule;
 
