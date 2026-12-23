@@ -14,11 +14,7 @@ fn current_capacity_reads_registration_before_buckets_and_leaves_block_implicit(
     let mut inputs = Inputs::default();
     let now = &mut inputs.current;
     put(now, "Meta/FILEMAP.toml", Some(FILEMAP));
-    put(
-        now,
-        "Meta/domains.yaml",
-        Some(b"domains: {A: {stratum: S2, definition: text}}"),
-    );
+    put(now, "Meta/domains.yaml", Some(DOMAINS));
     for i in 0..193 {
         put(now, &format!("D/{i}"), None);
     }

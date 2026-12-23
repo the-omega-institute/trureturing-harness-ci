@@ -138,6 +138,7 @@ fn closure_validates_blank_fields_and_preserves_frozen_address_syntax() {
     }
 }
 
+const DOMAINS: &[u8] = b"domains:\n  A:\n    stratum: S2\n    definition: text\n";
 const FILEMAP: &[u8] = br#"schema_version=6
 files=[{pattern="**",kind="truth",admission_plane="content",produced_by="none",consumed_by=["Lean"],verified_by=["lean-build"],artifact_id="none",runtime_disposition="committed-source"}]
 residence_policy={case_id="X",desired="x",known_violation_count=0,status="x"}
@@ -202,11 +203,7 @@ fn empty_scope_reads_no_reports_and_preserves_planning_failure_order() {
     git(&["init", "-q", "--object-format=sha1"]);
     fs::create_dir(root.join("Meta")).unwrap();
     fs::write(root.join("Meta/FILEMAP.toml"), FILEMAP).unwrap();
-    fs::write(
-        root.join("Meta/domains.yaml"),
-        "domains: {A: {stratum: S2, definition: text}}",
-    )
-    .unwrap();
+    fs::write(root.join("Meta/domains.yaml"), DOMAINS).unwrap();
     git(&["add", "--", "Meta"]);
     let changes = root.join(".git/changes");
     fs::write(&changes, []).unwrap();

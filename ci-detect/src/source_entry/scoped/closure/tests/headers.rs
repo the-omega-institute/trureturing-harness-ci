@@ -12,11 +12,7 @@ fn header(gid: &str) -> String {
 fn empty() -> CheckedScope {
     let mut inputs = Inputs::default();
     put(&mut inputs.current, "Meta/FILEMAP.toml", Some(FILEMAP));
-    put(
-        &mut inputs.current,
-        "Meta/domains.yaml",
-        Some(b"domains: {A: {stratum: S2, definition: text}}"),
-    );
+    put(&mut inputs.current, "Meta/domains.yaml", Some(DOMAINS));
     CheckedScope {
         policy: manifest::load(&inputs.current).unwrap(),
         inputs,
@@ -39,6 +35,29 @@ fn check(scope: &CheckedScope, expected: &[(&str, &str)]) {
         assert_eq!(row.message, Some(message.encode_utf16().collect()));
         assert_eq!(row.effect, None);
     }
+}
+
+#[test]
+fn noncanonical_domains_preserve_findings_and_stop_before_artifacts() {
+    let mut scope = empty();
+    put(&mut scope.inputs.current, "D5/A.lean", Some(b"prelude"));
+    put(
+        &mut scope.inputs.current,
+        "Meta/domains.yaml",
+        Some(b"domains: {A: {stratum: S2, definition: text}}"),
+    );
+    scope.policy = manifest::load(&scope.inputs.current).unwrap();
+    let out = scope.current_rules(
+        Path::new("install/managed"),
+        || Ok(|_| Ok(vec![])),
+        || panic!("artifact pass"),
+    );
+    assert_eq!(out.exit, 2);
+    assert!(String::from_utf8_lossy(&out.stdout).contains("SL-012"));
+    assert_eq!(
+        out.stderr,
+        "INFRASTRUCTURE_FAILURE Repository canonicalization failed closed: Repository domain bytes do not match the validated canonical policy.\n"
+    );
 }
 
 #[test]

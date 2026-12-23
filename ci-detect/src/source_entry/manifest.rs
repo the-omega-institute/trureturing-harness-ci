@@ -10,6 +10,7 @@ use crate::{
 };
 use std::collections::{HashMap, HashSet};
 use toml_edit::{Item, TableLike};
+mod canonical;
 mod documents;
 pub(super) use documents::syntax as toml_syntax;
 mod domains;
@@ -20,17 +21,22 @@ use documents::{Fault, invalid, parse_error, resolve, tables};
 
 const MAP: &str = "Meta/FILEMAP.toml";
 const DOMAINS: &str = "Meta/domains.yaml";
-pub struct Policy {
+struct FileMap {
     index: Manifest,
     flags: Vec<(String, u32)>,
+    canonical: std::sync::Arc<[u8]>,
+}
+pub struct Policy {
+    map: FileMap,
+    canonical_domains: Vec<u8>,
     pub domains: HashMap<String, i32>,
     pub evidence: HashMap<String, (Vec<String>, Vec<String>)>,
 }
 impl Policy {
     pub fn lookup(&self, path: &str) -> (u32, i32, i32) {
-        let hits = self.index.matches(path);
+        let hits = self.map.index.matches(path);
         let flags = if let [i] = hits[..] {
-            let (name, flags) = &self.flags[i];
+            let (name, flags) = &self.map.flags[i];
             *flags | u32::from(name == path)
         } else {
             0
@@ -184,6 +190,17 @@ pub(super) fn load(snapshot: &Snapshot) -> Result<Policy> {
     if !snapshot.files.contains_key(DOMAINS) {
         return Err(format!("current snapshot lacks {DOMAINS}"));
     }
+    let (map, evidence) = filemap(snapshot)?;
+    let (domains, canonical_domains) = domains::parse_with_bytes(snapshot.text(DOMAINS)?)?;
+    Ok(Policy {
+        map,
+        domains,
+        canonical_domains,
+        evidence,
+    })
+}
+
+fn filemap(snapshot: &Snapshot) -> Result<(FileMap, entries::Evidence)> {
     let docs = resolve(snapshot, true, false)?;
     let root = docs[0].1.as_table();
     entries::root(root)?;
@@ -228,7 +245,9 @@ pub(super) fn load(snapshot: &Snapshot) -> Result<Policy> {
     let mut links = vec![];
     let mut flags = vec![];
     let mut rows = vec![];
+    let mut sources = Vec::new();
     for entry in entries {
+        sources.push(entry.source);
         if entry.link {
             links.push(entry.row.pattern.clone());
         }
@@ -245,11 +264,13 @@ pub(super) fn load(snapshot: &Snapshot) -> Result<Policy> {
         }
     }
     let evidence = entries::evidence(root)?;
-    let domains = domains::parse(snapshot.text(DOMAINS)?)?;
-    Ok(Policy {
-        index,
-        flags,
-        domains,
+    let canonical = canonical::write(root, sources)?.into();
+    Ok((
+        FileMap {
+            index,
+            flags,
+            canonical,
+        },
         evidence,
-    })
+    ))
 }
