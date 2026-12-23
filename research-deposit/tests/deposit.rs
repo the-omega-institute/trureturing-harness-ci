@@ -130,7 +130,13 @@ fn provider(
     plan.step(&call, reply, code);
 }
 
-fn deposit(mode: &str, code: i32) {
+#[derive(Debug)]
+enum Caller {
+    Worktree,
+    External,
+}
+
+fn deposit(mode: &str, code: i32, caller: Caller) {
     let fixture = Fixture::new();
     let root = &fixture.0;
     let tree = root.join("research tree");
@@ -154,7 +160,12 @@ fn deposit(mode: &str, code: i32) {
     fs::write(tree.join("prose.cs"), "new\n").unwrap();
     let trailer = root.join("trailer");
     fs::write(&trailer, "Research-Input: controlled\n").unwrap();
-    run(&fixture, &before, mode, code);
+    let anchor = match caller {
+        Caller::Worktree => &tree,
+        Caller::External => root,
+    };
+    println!("deposit caller: {caller:?}, case: {mode}");
+    run(&fixture, &before, anchor, mode, code);
     if code != 0 || mode == "push" {
         // Clear only the injected fault. Keep the caller, worktree, index and refs.
         let retry = if mode == "push" {
@@ -162,12 +173,12 @@ fn deposit(mode: &str, code: i32) {
         } else {
             "retry"
         };
-        run(&fixture, &before, retry, 0);
+        run(&fixture, &before, anchor, retry, 0);
         println!("deposit {mode}: recovered in the same worktree");
     }
 }
 
-fn run(fixture: &Fixture, before: &BTreeMap<String, String>, mode: &str, code: i32) {
+fn run(fixture: &Fixture, before: &BTreeMap<String, String>, anchor: &Path, mode: &str, code: i32) {
     let root = &fixture.0;
     let tree = root.join("research tree");
     let retry_push = mode == "retry-push";
@@ -186,12 +197,8 @@ fn run(fixture: &Fixture, before: &BTreeMap<String, String>, mode: &str, code: i
     let mut error = String::new();
     let mut generated = before.clone();
     generated.insert("prose.cs".into(), "new\n".into());
-    let anchor = if mode == "success" {
-        tree
-    } else {
-        root.to_str().unwrap()
-    };
     cmd.current_dir(anchor);
+    let anchor = anchor.to_str().unwrap();
     let foreign = mode == "foreign";
     let reply = if foreign {
         r#"{"common_dir":"actual","expected_common_dir":"wanted"}"#
@@ -439,17 +446,18 @@ fn main() {
     drop(fixture);
     for (mode, code) in [
         ("foreign", 7),
-        ("ancestry", 4),
         ("report", 2),
-        ("scoped", 19),
         ("missing", 3),
         ("emit1", 5),
         ("emit2", 5),
         ("header", 6),
         ("corpus", 0),
-        ("push", 0),
         ("success", 0),
     ] {
-        deposit(mode, code);
+        deposit(mode, code, Caller::Worktree);
+        deposit(mode, code, Caller::External);
+    }
+    for (mode, code) in [("ancestry", 4), ("scoped", 19), ("push", 0)] {
+        deposit(mode, code, Caller::External);
     }
 }

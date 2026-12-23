@@ -1,6 +1,8 @@
 use super::{Fixture, Plan};
 use std::fs;
 
+const MERGE_BASE: &str = "dbabc1234567890abcdef1234567890abcdef123";
+
 pub fn check(fixture: &Fixture) {
     let root = &fixture.0;
     let attempt = root.join("consensus-rnd/sshx/w72/attempt-1");
@@ -55,21 +57,22 @@ pub fn check(fixture: &Fixture) {
         );
         plan.step(
             &["git", "-C", tree, "merge-base", "origin/dev", "HEAD"],
-            "dbabc12\n",
+            &format!("{MERGE_BASE}\n"),
             0,
         );
+        let range = format!("{MERGE_BASE}..HEAD");
         plan.step(
-            &["git", "-C", tree, "log", "--oneline", "dbabc12..HEAD"],
+            &["git", "-C", tree, "log", "--oneline", &range],
             "adc1234 New atom\n",
             0,
         );
         plan.step(
-            &["git", "-C", tree, "diff", "--name-status", "dbabc12..HEAD"],
+            &["git", "-C", tree, "diff", "--name-status", &range],
             "A\tD5/Test/Atom.lean\nM\tREADME\n",
             0,
         );
         plan.step(
-            &["git", "-C", tree, "diff", "--name-only", "dbabc12..HEAD"],
+            &["git", "-C", tree, "diff", "--name-only", &range],
             "D5/Test/Atom.lean\nREADME\n",
             0,
         );
@@ -81,7 +84,7 @@ pub fn check(fixture: &Fixture) {
                 "diff",
                 "--name-only",
                 "--diff-filter=A",
-                "dbabc12..HEAD",
+                &range,
             ],
             "D5/Test/Atom.lean\n",
             0,
@@ -132,20 +135,25 @@ pub fn check(fixture: &Fixture) {
         false,
     );
     fs::write(attempt.join("completion.sentinel"), []).unwrap();
-    fs::write(attempt.join("result.json"), r#"{"conclusion":{"lane":"w72","atoms":[
-        {"atom_id":"A","outcome":"ejected","notes":"needs review","known_source_defects":["δ"],"clause_matrix":[1,2]}]}}"#).unwrap();
+    let literal = r#"{"conclusion":{"lane":"w72","atoms":[
+        {"atom_id":"A","outcome":"ejected","notes":"needs review","known_source_defects":["δ"],"clause_matrix":[1,2]}]}}"#;
+    let escaped = literal.replace('δ', r"\u03b4");
+    assert_ne!(literal, escaped);
     let envelope = concat!(
         "sentinel=present\n=== envelope\nlane w72 branch None base None pr null\n",
         "lean None scribe None mt None gate None door_closed None\n",
         "  A ejected   \n     needs review\n     clause_matrix rows: 2 | tautology_check: None\n",
         "routing_check: null\nksd: [[\"δ\"]]\n"
     );
-    report(
-        &["w72", lane.to_str().unwrap(), "1"],
-        "collection",
-        envelope,
-        false,
-    );
+    for result in [literal, &escaped] {
+        fs::write(attempt.join("result.json"), result).unwrap();
+        report(
+            &["w72", lane.to_str().unwrap(), "1"],
+            "collection",
+            envelope,
+            false,
+        );
+    }
     report(&linked, "linked", envelope, true);
     refused(
         &["w72", linked[1], "2"],
