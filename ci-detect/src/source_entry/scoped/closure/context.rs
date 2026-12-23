@@ -28,6 +28,19 @@ impl<'a> DeltaRuleContext<'a> {
         self.implementation_changed
     }
 
+    /// SL-028 returns only Observe findings, in rule order.
+    pub(crate) fn duplicate_advisory(
+        &self,
+        files: &indexmap::IndexMap<String, super::AuthenticatedModule>,
+    ) -> Result<Vec<(String, String)>> {
+        crate::duplicate_advisory::scoped_findings(
+            self.changes().raw(),
+            self.implementation_changed(),
+            &self.current.files,
+            files,
+        )
+    }
+
     pub fn base_fact_affected(&self, path: &str) -> bool {
         policy::base_fact_affected(
             self.implementation_changed,
@@ -120,3 +133,6 @@ impl CheckedScope {
             .map_err(|e| self.inputs.failure(e))
     }
 }
+
+#[cfg(test)]
+mod duplicate_tests;

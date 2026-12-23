@@ -241,3 +241,20 @@ fn first_late_read_uses_original_handle_and_shares_cached_result() {
     assert_eq!(bad.material(0).unwrap_err(), error);
     assert_eq!(bad.materials.lock().unwrap().cache.len(), 1);
 }
+
+// A protected dependency may have no material. The advisory only needs
+// its authenticated declaration metadata, even for eligible declarations.
+impl AuthenticatedModule {
+    pub(in crate::source_entry::scoped) fn duplicate_fixture(
+        name: &str,
+        rows: Vec<Declaration>,
+    ) -> Self {
+        let dir = tempdir().unwrap();
+        fs::write(dir.path().join("r.materials.zip"), zip(&[])).unwrap();
+        authenticate(&dir.path().join("r"), name, true, rows).unwrap()
+    }
+
+    pub(in crate::source_entry::scoped) fn duplicate_materials_unread(&self) -> bool {
+        self.materials.lock().unwrap().cache.is_empty()
+    }
+}

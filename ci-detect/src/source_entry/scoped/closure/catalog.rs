@@ -296,6 +296,24 @@ fn delta<C: FnMut() -> Option<Duration>, W: Write>(
     })
 }
 
+// Run a transferred body only after visit_rules selects it. The other
+// rules still require their caller, including when their findings are empty.
+fn delta_body(
+    ctx: &DeltaRuleContext<'_>,
+    rule: DeltaRule,
+    files: &indexmap::IndexMap<String, super::AuthenticatedModule>,
+    remaining: impl FnOnce(&DeltaRuleContext<'_>, DeltaRule) -> Result<Vec<Finding>>,
+) -> Result<Vec<Finding>> {
+    match rule {
+        DeltaRule::Duplicate => Ok(ctx
+            .duplicate_advisory(files)?
+            .into_iter()
+            .map(|(path, message)| Finding::new(&path, &message, None))
+            .collect()),
+        _ => remaining(ctx, rule),
+    }
+}
+
 impl super::CheckedScope {
     /// Called after Scribe verification. Create the rule context inside the
     /// rule-passes timer. The caller must supply every current body.
@@ -331,11 +349,11 @@ impl super::CheckedScope {
     }
 
     /// The validated protected comparison supplies both the registry and the
-    /// iteration order. The caller must supply every selected delta body.
+    /// iteration order. The caller supplies the remaining selected bodies.
     pub fn delta_rules(
         &self,
         managed: &std::path::Path,
-        body: impl FnMut(&DeltaRuleContext<'_>, DeltaRule) -> Result<Vec<Finding>>,
+        mut body: impl FnMut(&DeltaRuleContext<'_>, DeltaRule) -> Result<Vec<Finding>>,
     ) -> Output {
         let plane = &self.inputs.observations;
         stage::check_delta(
@@ -345,7 +363,7 @@ impl super::CheckedScope {
                 self.delta_context(managed)?
                     .ok_or_else(|| self.inputs.failure("expected a delta check".into()))
             },
-            body,
+            |ctx, rule| delta_body(ctx, rule, self.files(), &mut body),
         )
     }
 }
