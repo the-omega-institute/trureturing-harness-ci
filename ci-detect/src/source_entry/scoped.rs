@@ -28,6 +28,19 @@ use std::{borrow::Cow, collections::HashSet, ffi::OsString, path::Path};
 
 pub const USAGE: &str = "INFRASTRUCTURE_FAILURE USAGE: check-current [--scope-base SHA] | check-delta --protected-base SHA. Supply --changed-paths-from FILE [--scoped-reports-from FILE]";
 
+/// Filter the launcher setting before admission. Report loading decides
+/// whether a missing binding matters, after validating the manifest.
+pub fn installed_report_workspace(path: &Path) -> bool {
+    use std::os::unix::fs::PermissionsExt;
+    path.metadata().is_ok_and(|info| {
+        crate::policy::report_workspace_allowed(
+            path.is_absolute(),
+            info.is_file(),
+            info.permissions().mode(),
+        )
+    })
+}
+
 pub struct Options<'a> {
     delta: bool,
     manifest: &'a Path,
