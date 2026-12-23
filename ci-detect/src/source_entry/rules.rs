@@ -176,12 +176,37 @@ fn paths(
     policy: &Policy,
     out: &mut Vec<Diagnostic>,
 ) -> Result<()> {
-    let diagnostics = RefCell::new(out);
-    finding_order::evaluate_with(
+    validate_paths(
         3,
         names,
+        |i| current.files.get_index(i).map(|(p, _)| p.as_str()),
+        policy,
+        out,
+    )
+}
+
+// The content delegates call Validate on one path. A composition diagnostic
+// belongs to the complete inventory and must not suppress a valid file.
+pub(super) fn valid_path(path: &str, policy: &Policy) -> Result<bool> {
+    let name: Vec<_> = path.encode_utf16().collect();
+    let mut issues = Vec::new();
+    validate_paths(0, &[&name], |_| Some(path), policy, &mut issues)?;
+    Ok(issues.is_empty())
+}
+
+fn validate_paths<'a>(
+    mode: u32,
+    names: &[&[u16]],
+    lookup: impl Fn(usize) -> Option<&'a str>,
+    policy: &Policy,
+    out: &mut Vec<Diagnostic>,
+) -> Result<()> {
+    let diagnostics = RefCell::new(out);
+    finding_order::evaluate_with(
+        mode,
+        names,
         &|event, index, x, y, first, second| {
-            let (path, _) = current.files.get_index(index as usize).ok_or(())?;
+            let path = lookup(index as usize).ok_or(())?;
             let flags = match event {
                 Event::Scope => 1,
                 Event::Match => return Ok(policy.lookup(if x.is_empty() { path } else { x })),
@@ -229,7 +254,7 @@ fn paths(
                         .to_owned(),
                         severity: first,
                         effect: second,
-                        path: path.as_str().into(),
+                        path: path.into(),
                         message: x.into(),
                     });
                     0

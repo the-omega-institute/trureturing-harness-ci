@@ -189,6 +189,19 @@ pub(crate) fn target_path(value: &str) -> Option<String> {
     issued_address(value).map(|address| address.path)
 }
 
+// The evidence collision key preserves both the coordinates and selector.
+// Only a canonical round trip to the original repository path is eligible.
+pub(crate) fn evidence_key(path: &str) -> Option<String> {
+    let value = describe(path)?.gid?;
+    let address = issued_address(&value)?;
+    if address.path != path || !value.contains("/E/") {
+        return None;
+    }
+    let (key, _) = value.rsplit_once("--")?;
+    let (coordinates, _) = key.rsplit_once('.')?;
+    (!coordinates.is_empty()).then(|| key.to_owned())
+}
+
 pub(crate) fn utility_declaration_path(value: &str) -> Option<String> {
     let address = issued_address(value)?;
     (address.plane == "F" && address.selector.is_some()).then_some(address.path)

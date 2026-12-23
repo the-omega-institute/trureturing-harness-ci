@@ -67,7 +67,7 @@ fn pattern(anchors: &str) -> Regex {
     .expect("Lean header grammar")
 }
 
-fn canonical_anchor(value: &str) -> bool {
+pub(super) fn canonical_anchor(value: &str) -> bool {
     static ANCHOR: LazyLock<Regex> = LazyLock::new(|| {
         Regex::new(concat!(
             r"\A(?:lit/[a-z]+[0-9]{4}[a-z][a-z0-9]*|",
@@ -96,6 +96,14 @@ fn captures(text: &str, wrapped: bool) -> Option<regex::Captures<'_>> {
         return None;
     }
     Some(found)
+}
+
+pub(super) fn content_fields(text: &str) -> Option<(&str, &str)> {
+    let found = captures(text, false)?;
+    Some((
+        found.name("gid")?.as_str().trim(),
+        found.name("anchors")?.as_str(),
+    ))
 }
 
 pub(super) fn mirror_fields(text: &str) -> Option<(&str, &str)> {
