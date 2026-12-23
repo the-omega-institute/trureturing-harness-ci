@@ -1,6 +1,6 @@
 //! StatementMaterialArchive.Load and ZipArchiveEntry.Open. The central
 //! directory and each local stream refer to the same open file.
-use super::super::super::capture::file_exists;
+use super::super::super::capture::{SharedFile, file_exists};
 use crate::{policy::lean_closure, source_entry::changed};
 use flate2::read::DeflateDecoder;
 use indexmap::IndexMap;
@@ -17,7 +17,7 @@ const SPLIT: &str = "Split or spanned archives are not supported.";
 
 #[derive(Debug)]
 pub(super) struct Archive {
-    file: File,
+    file: SharedFile,
     path: PathBuf,
     disk: u32,
     entries: IndexMap<String, Entry>,
@@ -218,13 +218,13 @@ impl Archive {
         if !file_exists(&path) {
             return Err(description("is missing"));
         }
-        let mut file = super::super::open_shared(&path).map_err(|error| match error.kind() {
+        let mut file = SharedFile::open(&path).map_err(|error| match error.kind() {
             io::ErrorKind::PermissionDenied | io::ErrorKind::IsADirectory => {
                 format!("Access to the path '{}' is denied.", path.display())
             }
             _ => description("cannot be read"),
         })?;
-        let (disk, entries) = index(&mut file).map_err(|error| match error.kind() {
+        let (disk, entries) = index(file.file()).map_err(|error| match error.kind() {
             io::ErrorKind::InvalidData | io::ErrorKind::UnexpectedEof => description("is invalid"),
             _ => description("cannot be read"),
         })?;
@@ -271,7 +271,7 @@ impl Archive {
         if entry.offset > i64::MAX as u64 {
             return Err(format!("Invalid argument : '{}'", self.path.display()));
         }
-        let file = &mut self.file;
+        let file = self.file.file();
         let header = at::<30>(file, entry.offset).map_err(|_| LOCAL)?;
         // The local name and extra field locate the data. The central
         // directory supplies the method and sizes even with a descriptor.

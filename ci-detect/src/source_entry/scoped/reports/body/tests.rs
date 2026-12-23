@@ -1,4 +1,5 @@
 use super::*;
+use std::fs;
 
 fn parse(bytes: &[u8]) -> Result<ReportBody<'_>> {
     ReportBody::parse_with(bytes, || None)

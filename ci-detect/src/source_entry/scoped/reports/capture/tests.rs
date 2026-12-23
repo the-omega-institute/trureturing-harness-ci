@@ -280,3 +280,88 @@ fn unreadable_file_and_disposal_failure_keep_the_failing_path() {
         );
     }
 }
+
+fn in_use(path: &Path) -> String {
+    format!(
+        "The process cannot access the file '{}' because it is being used by another process.",
+        path.display()
+    )
+}
+
+#[test]
+fn exclusive_sources_stop_in_copy_order_and_release_every_handle() {
+    let source = tempfile::tempdir().unwrap();
+    let report = source.path().join("原始.report");
+    let work = source.path().join("captures");
+    let parts = SUFFIXES.map(|suffix| append_suffix(&report, suffix));
+    for file in &parts {
+        fs::write(file, b"data").unwrap();
+    }
+    let locks = parts.each_ref().map(|path| File::open(path).unwrap());
+    for mask in 1_u32..32 {
+        for (index, file) in locks.iter().enumerate().rev() {
+            if mask & (1 << index) != 0 {
+                file.try_lock().unwrap();
+            } else {
+                file.try_lock_shared().unwrap();
+            }
+        }
+        let first = &parts[mask.trailing_zeros() as usize];
+        assert_eq!(
+            Captured::capture_in(&report, &work).unwrap_err(),
+            in_use(first)
+        );
+        assert_eq!(work.read_dir().unwrap().count(), 0);
+        for file in &locks {
+            file.unlock().unwrap();
+        }
+        let copy = Captured::capture_in(&report, &work).unwrap();
+        // File.Copy releases the source before the caller parses the copy.
+        for file in &locks {
+            file.try_lock().unwrap();
+        }
+        assert_eq!(copy.provenance().unwrap(), b"data");
+        copy.close().unwrap();
+        assert_eq!(work.read_dir().unwrap().count(), 0);
+        for file in &locks {
+            file.unlock().unwrap();
+        }
+    }
+}
+
+#[test]
+fn shared_sources_are_allowed_and_the_provenance_copy_has_its_own_lock() {
+    let source = tempfile::tempdir().unwrap();
+    let report = source.path().join("report");
+    let _shared = SUFFIXES.map(|suffix| {
+        let path = append_suffix(&report, suffix);
+        fs::write(&path, b"data").unwrap();
+        let file = File::open(path).unwrap();
+        file.try_lock_shared().unwrap();
+        file
+    });
+    let copy = capture(&report).unwrap();
+    let path = append_suffix(copy.path(), PROVENANCE);
+    let lock = File::open(&path).unwrap();
+    lock.try_lock().unwrap();
+    assert_eq!(copy.provenance().unwrap_err(), in_use(&path));
+    lock.unlock().unwrap();
+    assert_eq!(copy.provenance().unwrap(), b"data");
+    lock.try_lock().unwrap();
+    copy.close().unwrap();
+    assert!(!path.exists());
+}
+
+#[test]
+fn closing_a_read_releases_the_lock_even_if_a_descriptor_was_duplicated() {
+    let file = tempfile::NamedTempFile::new().unwrap();
+    let mut reader = SharedFile::open(file.path()).unwrap();
+    let duplicate = reader.file().try_clone().unwrap();
+    assert!(matches!(
+        file.as_file().try_lock(),
+        Err(fs::TryLockError::WouldBlock)
+    ));
+    drop(reader);
+    file.as_file().try_lock().unwrap();
+    drop(duplicate);
+}
