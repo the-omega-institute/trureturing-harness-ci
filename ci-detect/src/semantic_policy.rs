@@ -32,6 +32,20 @@ pub fn snapshot_body(opaque: bool, utf8: bool, valid_oid: bool) -> (status: u32)
     else { 0 }
 }
 
+// A full historical projection is sorted by ordinal path. A second
+// occurrence therefore follows the first body, before any later path.
+pub fn projected_body(opaque: bool, utf8: bool, valid_oid: bool, repeated: bool) -> (status: u32)
+    ensures
+        status <= 3,
+        (status == 0) == ((opaque || utf8) && valid_oid && !repeated),
+        (status == 1) == (!opaque && !utf8),
+        (status == 2) == ((opaque || utf8) && !valid_oid),
+        (status == 3) == ((opaque || utf8) && valid_oid && repeated),
+{
+    let first = snapshot_body(opaque, utf8, valid_oid);
+    if first == 0 && repeated { 3 } else { first }
+}
+
 // Theory numbers are lexical. D05 is a future coordinate even though D5 is not.
 pub fn future_number(number: &[u8]) -> (accepted: bool)
     ensures accepted == (number@.len() > 0

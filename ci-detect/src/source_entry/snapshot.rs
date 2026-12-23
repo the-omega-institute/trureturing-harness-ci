@@ -16,9 +16,16 @@ impl Entry {
     }
 }
 
+fn duplicate(path: &str) -> String {
+    format!("Repository path is duplicated or case-colliding: {path}.")
+}
+
 #[derive(Default)]
 pub(super) struct Snapshot {
     pub files: IndexMap<String, Entry>,
+    // The first exact duplicate in the sorted Git projection. Earlier stages
+    // look up the first row. Decode must still reject the second occurrence.
+    repeated: Option<String>,
     // Keep index mode even when a tracked path is absent from the worktree.
     pub inventory: IndexMap<String, Option<String>>,
 }
@@ -43,16 +50,15 @@ impl Snapshot {
                 return Err(format!("Repository path is invalid: {path}."));
             }
             if !paths.insert(fold_path(path)) {
-                return Err(format!(
-                    "Repository path is duplicated or case-colliding: {path}."
-                ));
+                return Err(duplicate(path));
             }
-            match policy::semantic::snapshot_body(
+            match policy::semantic::projected_body(
                 semantic_path::historical(path) >= 2,
                 std::str::from_utf8(file.bytes()).is_ok(),
                 file.identity
                     .as_deref()
                     .is_none_or(semantic_path::trusted_blob),
+                self.repeated.as_ref() == Some(path),
             ) {
                 1 => return Err(format!("Repository file must be strict UTF-8: {path}.")),
                 2 => {
@@ -60,6 +66,7 @@ impl Snapshot {
                         "Repository file has an invalid trusted Git blob identity: {path}."
                     ));
                 }
+                3 => return Err(duplicate(path)),
                 _ => (),
             }
         }
@@ -467,8 +474,7 @@ pub(super) fn projected_baseline(
     let rows = git::tree(root, revision)?;
     let plan = projection(&rows, &requested)?;
     let blobs = git::batch(root, &rows, &plan)?;
-    let mut snapshot = Snapshot::default();
-    snapshot.append(rows, plan, &blobs)?;
+    let mut snapshot = Snapshot::projected(rows, plan, &blobs)?;
     snapshot.links(managed, None)?;
     if let Some(paths) = retired {
         snapshot.add_retired(paths)?;
@@ -538,11 +544,47 @@ impl Snapshot {
         Ok(())
     }
 
+    fn projected(
+        rows: Vec<git::Row>,
+        plan: git_projection::ProjectionPlan,
+        blobs: &[Option<Arc<[u8]>>],
+    ) -> Result<Self> {
+        // git::tree sorts by UTF-16 path before projection. The batch has
+        // already read every requested object, including both duplicate rows.
+        let linked = rows.iter().any(|row| row.mode == "120000");
+        let mut snapshot = Self::default();
+        let mut repeated = None;
+        snapshot.append_rows(rows, plan, blobs, |path| {
+            if linked {
+                // FileMapSymlinkPolicy builds its dictionary before checking links.
+                return Err(format!(
+                    "An item with the same key has already been added. Key: {path}"
+                ));
+            }
+            repeated.get_or_insert_with(|| path.to_owned());
+            Ok(())
+        })?;
+        snapshot.repeated = repeated;
+        Ok(snapshot)
+    }
+
     pub(super) fn append(
         &mut self,
         rows: Vec<git::Row>,
         plan: git_projection::ProjectionPlan,
         blobs: &[Option<Arc<[u8]>>],
+    ) -> Result<()> {
+        self.append_rows(rows, plan, blobs, |path| {
+            Err(format!("duplicate repository entry: {path}"))
+        })
+    }
+
+    fn append_rows(
+        &mut self,
+        rows: Vec<git::Row>,
+        plan: git_projection::ProjectionPlan,
+        blobs: &[Option<Arc<[u8]>>],
+        mut on_duplicate: impl FnMut(&str) -> Result<()>,
     ) -> Result<()> {
         for (row, delivery) in rows.into_iter().zip(plan.rows) {
             let body = delivery
@@ -566,9 +608,12 @@ impl Snapshot {
                 identity: Some(format!("{algorithm}{}", row.oid)),
                 mode,
             };
-            self.inventory.insert(row.path.clone(), Some(row.mode));
-            if self.files.insert(row.path.clone(), entry).is_some() {
-                return Err(format!("duplicate repository entry: {}", row.path));
+            match self.files.entry(row.path) {
+                indexmap::map::Entry::Occupied(slot) => on_duplicate(slot.key())?,
+                indexmap::map::Entry::Vacant(slot) => {
+                    self.inventory.insert(slot.key().clone(), Some(row.mode));
+                    slot.insert(entry);
+                }
             }
         }
 
@@ -650,6 +695,75 @@ mod tests {
         for name in ["Meta/FILEMAP.toml", git::PIN, "link"] {
             assert_eq!(snapshot.files[name].bytes(), b"a");
         }
+    }
+
+    fn repeated_rows(names: &[(&str, &str)], bodies: &[u8]) -> Result<Snapshot> {
+        let rows = names
+            .iter()
+            .enumerate()
+            .map(|(i, &(path, mode))| git::Row {
+                path: path.into(),
+                mode: mode.into(),
+                kind: "blob".into(),
+                oid: format!("{i:040x}"),
+                size: 1,
+            })
+            .collect::<Vec<_>>();
+        let plan = projection(&rows, |_| true)?;
+        let bytes = bodies
+            .iter()
+            .map(|&b| Some(Arc::<[u8]>::from([b])))
+            .collect::<Vec<_>>();
+        Snapshot::projected(rows, plan, &bytes)
+    }
+
+    #[test]
+    fn repeated_historical_rows_follow_the_first_body_and_precede_later_errors() {
+        let file = ("tools/P.csproj", "100644");
+        let later = ("tools/Q.csproj", "100644");
+        let rows = [file, file, later, later];
+        let s = repeated_rows(&rows, &[b'a', 255, 255, 255]).unwrap();
+        assert_eq!(s.files[file.0].bytes(), b"a");
+        assert_eq!(
+            s.decode().unwrap_err(),
+            "Repository path is duplicated or case-colliding: tools/P.csproj."
+        );
+        let s = repeated_rows(&rows, &[255, b'a', b'b', b'c']).unwrap();
+        assert_eq!(
+            s.decode().unwrap_err(),
+            "Repository file must be strict UTF-8: tools/P.csproj."
+        );
+        let restored = repeated_rows(&[file, later], b"ab").unwrap();
+        restored.decode().unwrap();
+    }
+
+    #[test]
+    fn duplicate_link_and_selected_inventory_are_rejected_before_decode() {
+        let file = ("tools/P.csproj", "100644");
+        for rows in [
+            [file, (file.0, "120000"), ("x", "100644")],
+            [file, file, ("x", "120000")],
+        ] {
+            assert_eq!(
+                repeated_rows(&rows, b"abc").err().unwrap(),
+                "An item with the same key has already been added. Key: tools/P.csproj"
+            );
+        }
+        let mut selected = repeated_rows(&[file], b"a").unwrap();
+        let rows = vec![git::Row {
+            path: file.0.into(),
+            mode: file.1.into(),
+            kind: "blob".into(),
+            oid: "a".repeat(40),
+            size: 1,
+        }];
+        let plan = projection(&rows, |_| true).unwrap();
+        assert_eq!(
+            selected
+                .append(rows, plan, &[Some(Arc::from(b"b".as_slice()))])
+                .unwrap_err(),
+            "duplicate repository entry: tools/P.csproj"
+        );
     }
 
     #[test]
