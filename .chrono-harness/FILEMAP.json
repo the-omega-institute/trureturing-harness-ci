@@ -1946,7 +1946,31 @@
       ]
     },
     {
-      "path": "research-deposit/tests/collect.py",
+      "path": "research-deposit/tests/cases/collect.rs",
+      "owner": "research-deposit-tests",
+      "surface": "product",
+      "cost": "unmeasured",
+      "edges": [
+        {
+          "kind": "test-execution",
+          "to": "test:research-deposit-tests"
+        }
+      ]
+    },
+    {
+      "path": "research-deposit/tests/cases/lane_status.rs",
+      "owner": "research-deposit-tests",
+      "surface": "product",
+      "cost": "unmeasured",
+      "edges": [
+        {
+          "kind": "test-execution",
+          "to": "test:research-deposit-tests"
+        }
+      ]
+    },
+    {
+      "path": "research-deposit/tests/cases/mod.rs",
       "owner": "research-deposit-tests",
       "surface": "product",
       "cost": "unmeasured",
@@ -1970,31 +1994,7 @@
       ]
     },
     {
-      "path": "research-deposit/tests/deposit.py",
-      "owner": "research-deposit-tests",
-      "surface": "product",
-      "cost": "unmeasured",
-      "edges": [
-        {
-          "kind": "test-execution",
-          "to": "test:research-deposit-tests"
-        }
-      ]
-    },
-    {
       "path": "research-deposit/tests/deposit.rs",
-      "owner": "research-deposit-tests",
-      "surface": "product",
-      "cost": "unmeasured",
-      "edges": [
-        {
-          "kind": "test-execution",
-          "to": "test:research-deposit-tests"
-        }
-      ]
-    },
-    {
-      "path": "research-deposit/tests/lane_status.py",
       "owner": "research-deposit-tests",
       "surface": "product",
       "cost": "unmeasured",

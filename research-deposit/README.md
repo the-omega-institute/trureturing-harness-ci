@@ -4,7 +4,11 @@ From the checkout that owns the research worktree profile, run `trureturing-rese
 
 The command checks worktree identity, merges origin/dev, generates a scoped Lean report, freezes the module, renders twice, checks the corpus and header, then commits the files and pushes BRANCH. As in the historical command, a corpus failure is reported and the header check decides whether to proceed. Inspect PUSH_EXIT for the push outcome.
 
-The Verus policy proves the worktree, ancestry, frozen-file, emission and header refusal codes. The external Git, Make and mise processes supply their outcomes. Cargo exercises the orchestration in temporary repositories whose origin is a local bare repository. Setting RESEARCH_DEPOSIT_ORIGINAL to the original op-land.sh also compares the eight scenarios with the historical caller.
+The Verus policy proves the worktree, ancestry, frozen-file, emission and header refusal codes. Run `cargo test --locked` in this directory. The tests run the production command with an isolated PATH of Rust mocks and check command order, arguments, both output streams, exit codes and the commit message.
+
+The tests compare the complete worktree file set, index and simulated commits. Each blocking failure is retried in the same directory with the generated files left in place. A rejected push leaves a local commit and no remote research ref. On retry the mock reports no changes to commit (`COMMIT_EXIT=1`) and the command pushes the existing commit. The tests compare the remote ref with the local commit ID. These IDs are synthetic. No real Git repository or remote is used.
+
+The command creates stage logs in `/tmp`. Test cleanup checks the device and inode recorded by the mock for each log. The stale-file checks use private fixtures.
 
 To collect a completed deposit lane, run the following command from the operator's environment.
 

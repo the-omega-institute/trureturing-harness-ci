@@ -30,22 +30,8 @@ jobs:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
         with:
           persist-credentials: false
-      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
-        with:
-          repository: the-omega-institute/trureturing-tools
-          ref: 1847cfcd889f27626e91fab8d19701d0c4b003e4
-          path: original-tools
-          sparse-checkout-cone-mode: false
-          sparse-checkout: |
-            /tools/scripts/agent/openproblem/
-            /tools/scripts/agent/collect_lane.sh
-          persist-credentials: false
-      - name: Compare the original deposit command and the Rust entry with private Git remotes
+      - name: Check deposit, collection and lane status with Rust command mocks
         working-directory: research-deposit
-        env:
-          RESEARCH_COLLECT_ORIGINAL: ${{ github.workspace }}/original-tools/tools/scripts/agent/collect_lane.sh
-          RESEARCH_LANE_ORIGINAL: ${{ github.workspace }}/original-tools/tools/scripts/agent/openproblem/lane.sh
-          RESEARCH_DEPOSIT_ORIGINAL: ${{ github.workspace }}/original-tools/tools/scripts/agent/openproblem/op-land.sh
         run: |
           cargo fmt --check
           cargo test --locked

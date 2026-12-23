@@ -8,5 +8,10 @@ publish = false
 [dependencies]
 serde_json = { version = "1", features = ["preserve_order", "float_roundtrip"] }
 
+[[test]]
+name = "deposit"
+path = "tests/deposit.rs"
+harness = false
+
 [lints.rust]
 unexpected_cfgs = { level = "warn", check-cfg = ['cfg(verus_keep_ghost)'] }
