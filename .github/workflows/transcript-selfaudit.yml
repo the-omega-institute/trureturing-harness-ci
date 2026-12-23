@@ -42,12 +42,7 @@ jobs:
           cargo build --release --locked
       - name: Verify the release executable against the transcript and rollback cases
         working-directory: transcript-selfaudit
-        env:
-          SELFAUDIT_MOCK: ${{ runner.temp }}/selfaudit-commands
-        run: |
-          rustfmt --edition 2024 --check tests/fixtures/commands.rs
-          rustc --edition 2024 tests/fixtures/commands.rs -o "$SELFAUDIT_MOCK"
-          cargo test --locked --release --test original_parity -- --include-ignored
+        run: cargo test --locked --release
       - name: Verify the executable audit decisions
         if: matrix.verus != ''
         env:

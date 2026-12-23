@@ -1,6 +1,7 @@
-//! Reference inputs and output differences from the pinned comparisons in
-//! ea708705:transcript-selfaudit/tests/original_parity.py. Only the candidate runs.
+//! The pins and expected streams in fixtures/history.json come from the CI
+//! comparison contract. Only the candidate and Rust command fixtures run.
 use serde_json::{Value, json};
+use std::collections::BTreeSet;
 use std::env;
 use std::fmt::Write;
 use std::fs::{self, File};
@@ -157,8 +158,7 @@ fn selection_and_recovery() {
     check(project.run(&[]), 0, &full, PRIMARY_ERR);
 }
 
-fn single(project: &Project, command: &str, background: bool, finding: &str) {
-    project.put(SELECTED, &record(&[bash(command, background)]), 100);
+fn control_result(command: &str, finding: &str) -> Value {
     let (counts, tag) = match finding {
         "" => ([1, 0, 0, 0, 0], ""),
         "i" => ([1, 1, 0, 0, 0], "i  "),
@@ -171,7 +171,17 @@ fn single(project: &Project, command: &str, background: bool, finding: &str) {
     } else {
         format!("[{tag} #0] {command}\n")
     };
-    check(project.run(&[SELECTED]), 0, &summary(counts), &stderr);
+    json!({"exit": 0, "stdout": summary(counts), "stderr": stderr})
+}
+
+fn single(project: &Project, command: &str, background: bool, expected: &Value) {
+    project.put(SELECTED, &record(&[bash(command, background)]), 100);
+    check(
+        project.run(&[SELECTED]),
+        i32::try_from(expected["exit"].as_i64().unwrap()).unwrap(),
+        expected["stdout"].as_str().unwrap(),
+        expected["stderr"].as_str().unwrap(),
+    );
 }
 
 fn fixtures() -> Value {
@@ -181,15 +191,32 @@ fn fixtures() -> Value {
 #[test]
 fn predecessor_controls_and_selftest() {
     let project = Project::new("controls");
+    let history: Value = serde_json::from_str(include_str!("fixtures/history.json")).unwrap();
+    let originals = history["legacy_controls"].as_object().unwrap();
+    let overrides = history["predecessor_changes"].as_object().unwrap();
+    assert_eq!(originals.len(), 24);
+    assert_eq!(overrides.len(), 3);
     // Last two fields are the #226/#229/alpha.1 finding and the #282 finding.
     let cases: Vec<(String, String, bool, String, String)> =
         serde_json::from_value(fixtures()["controls"].take()).unwrap();
     assert_eq!(cases.len(), 24);
+    assert_eq!(
+        cases
+            .iter()
+            .map(|case| &case.0)
+            .collect::<BTreeSet<_>>()
+            .len(),
+        24
+    );
     let mut changes = Vec::new();
     let mut legacy = Vec::new();
     let mut selftest = String::new();
     for (index, (name, command, bg, old, finding)) in cases.iter().enumerate() {
-        single(&project, command, *bg, finding);
+        let original = &originals[name];
+        let paired = overrides.get(name).unwrap_or(original);
+        assert_eq!(*original, control_result(command, old), "{name}");
+        assert_eq!(*paired, control_result(command, finding), "{name}");
+        single(&project, command, *bg, paired);
         if old != finding {
             changes.push((name.as_str(), old.as_str(), finding.as_str()));
         }
@@ -216,6 +243,15 @@ fn predecessor_controls_and_selftest() {
     );
     assert_eq!(legacy.len(), 15);
     selftest.push_str("SELFTEST_PASS cases=24 failed=0\n");
+    let original = legacy.concat() + "SELFTEST_PASS cases=15 failed=0\n";
+    assert_eq!(
+        history["selftests"]["legacy"],
+        json!({"exit": 0, "stdout": original, "stderr": ""})
+    );
+    assert_eq!(
+        history["selftests"]["predecessor"],
+        json!({"exit": 0, "stdout": selftest, "stderr": ""})
+    );
     for args in [&["--selftest"][..], &["--selftest", "not a window"]] {
         let output = project.run(args);
         let lines: Vec<_> = std::str::from_utf8(&output.stdout)
@@ -233,7 +269,7 @@ fn predecessor_controls_and_selftest() {
             &project,
             &command,
             false,
-            if foreground { "ii" } else { "" },
+            &control_result(&command, if foreground { "ii" } else { "" }),
         );
     }
 }
@@ -410,16 +446,12 @@ fn malformed_input_keeps_prior_diagnostics_and_recovers() {
 
 fn mock(project: &Project, name: &str) -> PathBuf {
     let dest = project.0.join("bin").join(name);
-    fs::copy(
-        env::var_os("SELFAUDIT_MOCK").expect("missing Rust command fixture"),
-        &dest,
-    )
-    .unwrap();
+    let example = Path::new(BINARY).with_file_name("examples/selfaudit-commands");
+    fs::copy(example, &dest).unwrap();
     dest
 }
 
 #[test]
-#[ignore = "requires the standalone Rust command fixture"]
 fn linked_checkout_uses_common_directory_and_recovers() {
     let project = Project::new("linked");
     mock(&project, "git");
@@ -475,7 +507,6 @@ fn linked_checkout_uses_common_directory_and_recovers() {
 }
 
 #[test]
-#[ignore = "requires the standalone Rust command fixture"]
 fn withdrawn_binary_and_explicit_script_rollback() {
     let project = Project::new("withdraw");
     let shell = mock(&project, "bash");
@@ -500,21 +531,52 @@ fn withdrawn_binary_and_explicit_script_rollback() {
     };
     let path = bin.to_str().unwrap();
     unavailable(&["-c", "\"$@\"", "bash", path, SELECTED], path);
-    let original = "tools/scripts/agent/selfaudit.sh";
-    for script in [original, "tools-282-selfaudit.sh"] {
-        assert_eq!(
-            project
-                .command(&shell)
-                .args([script, SELECTED])
-                .output()
-                .unwrap(),
-            before
+    // These are inert, path-specific stand-ins for two explicit operator choices.
+    let scripts = [
+        (
+            "tools/scripts/agent/selfaudit.sh",
+            b"fixture\0selfaudit 313068d2e25587ad4963a11e993058d7959d7772226546d11303c488f46b8490\n",
+        ),
+        (
+            "tools-282-selfaudit.sh",
+            b"fixture\0selfaudit cef25e4a4eb2c3706f4b5abc0b3e08fa42581757df4395dc0b43b9e29c144b1a\n",
+        ),
+    ];
+    let rollback = |script: &str| {
+        project
+            .command(&shell)
+            .args([script, SELECTED])
+            .output()
+            .unwrap()
+    };
+    for (script, bytes) in scripts {
+        let file = project.0.join(script);
+        fs::create_dir_all(file.parent().unwrap()).unwrap();
+        fs::write(file, bytes).unwrap();
+    }
+    for (index, (script, bytes)) in scripts.iter().copied().enumerate() {
+        let (other, wrong) = scripts[1 - index];
+        let file = project.0.join(script);
+        assert_eq!(rollback(script), before);
+        fs::remove_file(&file).unwrap();
+        unavailable(&[script, SELECTED], script);
+        assert_eq!(rollback(other), before);
+        fs::write(&file, wrong).unwrap();
+        check(
+            rollback(script),
+            126,
+            "",
+            &format!("bash: {script}: invalid selfaudit fixture\n"),
         );
+        fs::write(&file, bytes).unwrap();
+        assert_eq!(rollback(script), before);
     }
     fs::rename(saved, &bin).unwrap();
     assert_eq!(fs::read(&bin).unwrap(), fs::read(BINARY).unwrap());
     assert_eq!(invoke().unwrap(), before);
-    fs::write(project.0.join("script-withdrawn"), "").unwrap();
-    unavailable(&[original, SELECTED], original);
+    for (script, _) in scripts {
+        fs::remove_file(project.0.join(script)).unwrap();
+        unavailable(&[script, SELECTED], script);
+    }
     assert_eq!(invoke().unwrap(), before);
 }

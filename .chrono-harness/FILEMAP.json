@@ -144,6 +144,18 @@
       ]
     },
     {
+      "path": "transcript-selfaudit/tests/fixtures/history.json",
+      "owner": "transcript-selfaudit-tests",
+      "surface": "product",
+      "cost": "unmeasured",
+      "edges": [
+        {
+          "kind": "test-execution",
+          "to": "test:transcript-selfaudit-tests"
+        }
+      ]
+    },
+    {
       "path": "transcript-selfaudit/tests/original_parity.rs",
       "owner": "transcript-selfaudit-tests",
       "surface": "product",

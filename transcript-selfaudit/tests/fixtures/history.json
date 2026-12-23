@@ -1,0 +1,187 @@
+{
+  "sources": {
+    "basis": "Fixed expectations from the CI comparison assertions and control inputs. No historical executable or captured process log is included.",
+    "ci": {
+      "commit": "ea70870518061d510d732d75a4b2aeadffb1c46b",
+      "pins": ".github/workflows/transcript-selfaudit.yml:51-65",
+      "assertions": "transcript-selfaudit/tests/original_parity.py:18-48,87-93,128-150,184-195,320-393,431-454",
+      "comparison_blob": "ddf39a7801d8e218bd6ab48b052c25233a231222",
+      "controls": "acedf9cde1005545ece3f0dbad1a827db49116e4:transcript-selfaudit/tests/fixtures/audit.json",
+      "selected_and_selftests": "acedf9cde1005545ece3f0dbad1a827db49116e4:transcript-selfaudit/tests/original_parity.rs:16-18,104-117,181-228"
+    },
+    "legacy": {
+      "archives_sha256": {
+        "v0.1.1-pr.226.346.g0a658f91eff9/trureturing-tools.tar.gz": "52225403dac10bdc180239ddd139fea5f1e82e6efff4ef2bf6fef929096b8a40",
+        "v0.1.1-pr.229.347.gae0a5e284599/trureturing-tools.tar.gz": "0e9dee83bcc8a134be601e34d3eb8ad2df94bbf68c206de55a52f442e4205b52"
+      },
+      "member": "tools/scripts/agent/selfaudit.sh",
+      "member_sha256": "313068d2e25587ad4963a11e993058d7959d7772226546d11303c488f46b8490",
+      "alpha1": "transcript-selfaudit-v0.1.0-alpha.1.pr.285",
+      "alpha1_archives_sha256": {
+        "trureturing-transcript-selfaudit-linux-x86_64.tar.gz": "52609a6ff4912b5e073df9c03303e2a22d9127adf00dc874b5f3f2ec3cd89382",
+        "trureturing-transcript-selfaudit-linux-aarch64.tar.gz": "91eca9d81b3dd99ab57939efdd9fafcd5f8f4a04a78c6f86c03fdbd5da7d68f5",
+        "trureturing-transcript-selfaudit-macos-aarch64.tar.gz": "1d3dfe9a3deb1a34102df86807e8258af5c560a9e891856d33e7788fae02c6b3"
+      }
+    },
+    "predecessor": {
+      "script": "53bf33c77307d3497ed2811633e472f5554e4735:tools/scripts/agent/selfaudit.sh",
+      "sha256": "cef25e4a4eb2c3706f4b5abc0b3e08fa42581757df4395dc0b43b9e29c144b1a"
+    }
+  },
+  "selected": {
+    "exit": 0,
+    "stdout": "bash_calls=4 viol_i_amp_no_wait=1 legal_amp_with_wait=0 viol_ii_foreground_long=1 viol_iii_extra_wait_channel=1\n",
+    "stderr": "[ii  #0] make test\n[i   #1] printf done &\n[iii-a #0] TaskOutput block=true\n"
+  },
+  "selftests": {
+    "legacy": {
+      "exit": 0,
+      "stdout": "  ok   真ii 前台长任务              exp=(False, True, False) got=(False, True, False)\n  ok   真ii 前台 dotnet test     exp=(False, True, False) got=(False, True, False)\n  ok   真i  尾随&无wait           exp=(True, False, False) got=(True, False, False)\n  ok   合法 &+wait              exp=(False, False, False) got=(False, False, False)\n  ok   负 后台长任务                exp=(False, False, False) got=(False, False, False)\n  ok   负 引号内(grep模式)          exp=(False, False, False) got=(False, False, False)\n  ok   负 引号内(命令位置)            exp=(False, False, False) got=(False, False, False)\n  ok   真ii 前台 oracle 提问       exp=(False, True, False) got=(False, True, False)\n  ok   负 --help 不是长任务         exp=(False, False, False) got=(False, False, False)\n  ok   负 引号内(py -c体)          exp=(False, False, False) got=(False, False, False)\n  ok   真iii sleep 后读任务输出      exp=(False, False, True) got=(False, False, True)\n  ok   真iii until 轮询任务输出      exp=(False, False, True) got=(False, False, True)\n  ok   负iii 通知后单次读            exp=(False, False, False) got=(False, False, False)\n  ok   负iii 只sleep不碰任务        exp=(False, False, False) got=(False, False, False)\n  ok   负iii 创建后台作业            exp=(False, False, False) got=(False, False, False)\nSELFTEST_PASS cases=15 failed=0\n",
+      "stderr": ""
+    },
+    "predecessor": {
+      "exit": 0,
+      "stdout": "  ok   真ii 前台长任务              exp=(False, True, False) got=(False, True, False)\n  ok   真ii 前台 dotnet test     exp=(False, True, False) got=(False, True, False)\n  ok   真i  尾随&无wait           exp=(True, False, False) got=(True, False, False)\n  ok   合法 &+wait              exp=(False, False, False) got=(False, False, False)\n  ok   负 后台长任务                exp=(False, False, False) got=(False, False, False)\n  ok   负 引号内(grep模式)          exp=(False, False, False) got=(False, False, False)\n  ok   负 引号内(命令位置)            exp=(False, False, False) got=(False, False, False)\n  ok   真ii 前台 oracle 提问       exp=(False, True, False) got=(False, True, False)\n  ok   负 --help 不是长任务         exp=(False, False, False) got=(False, False, False)\n  ok   真ii 前台历史 worker        exp=(False, True, False) got=(False, True, False)\n  ok   真ii 前台 mise broker     exp=(False, True, False) got=(False, True, False)\n  ok   真ii 前台 native broker   exp=(False, True, False) got=(False, True, False)\n  ok   负 mise 后台任务            exp=(False, False, False) got=(False, False, False)\n  ok   负 mise broker 帮助       exp=(False, False, False) got=(False, False, False)\n  ok   负 mise broker pools    exp=(False, False, False) got=(False, False, False)\n  ok   负 broker 只是参数          exp=(False, False, False) got=(False, False, False)\n  ok   负 历史 broker 只是参数       exp=(False, False, False) got=(False, False, False)\n  ok   负 引号内 mise 命令          exp=(False, False, False) got=(False, False, False)\n  ok   负 引号内(py -c体)          exp=(False, False, False) got=(False, False, False)\n  ok   真iii sleep 后读任务输出      exp=(False, False, True) got=(False, False, True)\n  ok   真iii until 轮询任务输出      exp=(False, False, True) got=(False, False, True)\n  ok   负iii 通知后单次读            exp=(False, False, False) got=(False, False, False)\n  ok   负iii 只sleep不碰任务        exp=(False, False, False) got=(False, False, False)\n  ok   负iii 创建后台作业            exp=(False, False, False) got=(False, False, False)\nSELFTEST_PASS cases=24 failed=0\n",
+      "stderr": ""
+    }
+  },
+  "legacy_controls": {
+    "真ii 前台长任务": {
+      "exit": 0,
+      "stdout": "bash_calls=1 viol_i_amp_no_wait=0 legal_amp_with_wait=0 viol_ii_foreground_long=1 viol_iii_extra_wait_channel=0\n",
+      "stderr": "[ii  #0] make lean-report > x.log\n"
+    },
+    "真ii 前台 dotnet test": {
+      "exit": 0,
+      "stdout": "bash_calls=1 viol_i_amp_no_wait=0 legal_amp_with_wait=0 viol_ii_foreground_long=1 viol_iii_extra_wait_channel=0\n",
+      "stderr": "[ii  #0] cd t && dotnet test proj.csproj\n"
+    },
+    "真i  尾随&无wait": {
+      "exit": 0,
+      "stdout": "bash_calls=1 viol_i_amp_no_wait=1 legal_amp_with_wait=0 viol_ii_foreground_long=0 viol_iii_extra_wait_channel=0\n",
+      "stderr": "[i   #0] bash seat.sh dispatch a b > x.log &\n"
+    },
+    "合法 &+wait": {
+      "exit": 0,
+      "stdout": "bash_calls=1 viol_i_amp_no_wait=0 legal_amp_with_wait=0 viol_ii_foreground_long=0 viol_iii_extra_wait_channel=0\n",
+      "stderr": ""
+    },
+    "负 后台长任务": {
+      "exit": 0,
+      "stdout": "bash_calls=1 viol_i_amp_no_wait=0 legal_amp_with_wait=0 viol_ii_foreground_long=0 viol_iii_extra_wait_channel=0\n",
+      "stderr": ""
+    },
+    "负 引号内(grep模式)": {
+      "exit": 0,
+      "stdout": "bash_calls=1 viol_i_amp_no_wait=0 legal_amp_with_wait=0 viol_ii_foreground_long=0 viol_iii_extra_wait_channel=0\n",
+      "stderr": ""
+    },
+    "负 引号内(命令位置)": {
+      "exit": 0,
+      "stdout": "bash_calls=1 viol_i_amp_no_wait=0 legal_amp_with_wait=0 viol_ii_foreground_long=0 viol_iii_extra_wait_channel=0\n",
+      "stderr": ""
+    },
+    "真ii 前台 oracle 提问": {
+      "exit": 0,
+      "stdout": "bash_calls=1 viol_i_amp_no_wait=0 legal_amp_with_wait=0 viol_ii_foreground_long=1 viol_iii_extra_wait_channel=0\n",
+      "stderr": "[ii  #0] python3 tools/scripts/agent/nyx/nyx.py ask b.md a.txt\n"
+    },
+    "负 --help 不是长任务": {
+      "exit": 0,
+      "stdout": "bash_calls=1 viol_i_amp_no_wait=0 legal_amp_with_wait=0 viol_ii_foreground_long=0 viol_iii_extra_wait_channel=0\n",
+      "stderr": ""
+    },
+    "真ii 前台历史 worker": {
+      "exit": 0,
+      "stdout": "bash_calls=1 viol_i_amp_no_wait=0 legal_amp_with_wait=0 viol_ii_foreground_long=1 viol_iii_extra_wait_channel=0\n",
+      "stderr": "[ii  #0] python3 -u /run/run-oracle-worker.py input\n"
+    },
+    "真ii 前台 mise broker": {
+      "exit": 0,
+      "stdout": "bash_calls=1 viol_i_amp_no_wait=0 legal_amp_with_wait=0 viol_ii_foreground_long=0 viol_iii_extra_wait_channel=0\n",
+      "stderr": ""
+    },
+    "真ii 前台 native broker": {
+      "exit": 0,
+      "stdout": "bash_calls=1 viol_i_amp_no_wait=0 legal_amp_with_wait=0 viol_ii_foreground_long=0 viol_iii_extra_wait_channel=0\n",
+      "stderr": ""
+    },
+    "负 mise 后台任务": {
+      "exit": 0,
+      "stdout": "bash_calls=1 viol_i_amp_no_wait=0 legal_amp_with_wait=0 viol_ii_foreground_long=0 viol_iii_extra_wait_channel=0\n",
+      "stderr": ""
+    },
+    "负 mise broker 帮助": {
+      "exit": 0,
+      "stdout": "bash_calls=1 viol_i_amp_no_wait=0 legal_amp_with_wait=0 viol_ii_foreground_long=0 viol_iii_extra_wait_channel=0\n",
+      "stderr": ""
+    },
+    "负 mise broker pools": {
+      "exit": 0,
+      "stdout": "bash_calls=1 viol_i_amp_no_wait=0 legal_amp_with_wait=0 viol_ii_foreground_long=0 viol_iii_extra_wait_channel=0\n",
+      "stderr": ""
+    },
+    "负 broker 只是参数": {
+      "exit": 0,
+      "stdout": "bash_calls=1 viol_i_amp_no_wait=0 legal_amp_with_wait=0 viol_ii_foreground_long=0 viol_iii_extra_wait_channel=0\n",
+      "stderr": ""
+    },
+    "负 历史 broker 只是参数": {
+      "exit": 0,
+      "stdout": "bash_calls=1 viol_i_amp_no_wait=0 legal_amp_with_wait=0 viol_ii_foreground_long=1 viol_iii_extra_wait_channel=0\n",
+      "stderr": "[ii  #0] python3 wrapper.py tools/scripts/agent/nyx/nyx.py ask b a\n"
+    },
+    "负 引号内 mise 命令": {
+      "exit": 0,
+      "stdout": "bash_calls=1 viol_i_amp_no_wait=0 legal_amp_with_wait=0 viol_ii_foreground_long=0 viol_iii_extra_wait_channel=0\n",
+      "stderr": ""
+    },
+    "负 引号内(py -c体)": {
+      "exit": 0,
+      "stdout": "bash_calls=1 viol_i_amp_no_wait=0 legal_amp_with_wait=0 viol_ii_foreground_long=0 viol_iii_extra_wait_channel=0\n",
+      "stderr": ""
+    },
+    "真iii sleep 后读任务输出": {
+      "exit": 0,
+      "stdout": "bash_calls=1 viol_i_amp_no_wait=0 legal_amp_with_wait=0 viol_ii_foreground_long=0 viol_iii_extra_wait_channel=1\n",
+      "stderr": "[iii #0] sleep 90; cat /tmp/p/tasks/babc.output\n"
+    },
+    "真iii until 轮询任务输出": {
+      "exit": 0,
+      "stdout": "bash_calls=1 viol_i_amp_no_wait=0 legal_amp_with_wait=0 viol_ii_foreground_long=0 viol_iii_extra_wait_channel=1\n",
+      "stderr": "[iii #0] until [ -s /tmp/p/tasks/bq.output ]; do sleep 5; done\n"
+    },
+    "负iii 通知后单次读": {
+      "exit": 0,
+      "stdout": "bash_calls=1 viol_i_amp_no_wait=0 legal_amp_with_wait=0 viol_ii_foreground_long=0 viol_iii_extra_wait_channel=0\n",
+      "stderr": ""
+    },
+    "负iii 只sleep不碰任务": {
+      "exit": 0,
+      "stdout": "bash_calls=1 viol_i_amp_no_wait=0 legal_amp_with_wait=0 viol_ii_foreground_long=0 viol_iii_extra_wait_channel=0\n",
+      "stderr": ""
+    },
+    "负iii 创建后台作业": {
+      "exit": 0,
+      "stdout": "bash_calls=1 viol_i_amp_no_wait=0 legal_amp_with_wait=0 viol_ii_foreground_long=0 viol_iii_extra_wait_channel=0\n",
+      "stderr": ""
+    }
+  },
+  "predecessor_changes": {
+    "真ii 前台 mise broker": {
+      "exit": 0,
+      "stdout": "bash_calls=1 viol_i_amp_no_wait=0 legal_amp_with_wait=0 viol_ii_foreground_long=1 viol_iii_extra_wait_channel=0\n",
+      "stderr": "[ii  #0] cd \"main checkout\" && mise --quiet exec http:trureturing-nyx-broker -- trureturing-nyx-broker ask \"brief file\" \"result file\" > log\n"
+    },
+    "真ii 前台 native broker": {
+      "exit": 0,
+      "stdout": "bash_calls=1 viol_i_amp_no_wait=0 legal_amp_with_wait=0 viol_ii_foreground_long=1 viol_iii_extra_wait_channel=0\n",
+      "stderr": "[ii  #0] /installed/trureturing-nyx-broker ask brief out\n"
+    },
+    "负 历史 broker 只是参数": {
+      "exit": 0,
+      "stdout": "bash_calls=1 viol_i_amp_no_wait=0 legal_amp_with_wait=0 viol_ii_foreground_long=0 viol_iii_extra_wait_channel=0\n",
+      "stderr": ""
+    }
+  }
+}
