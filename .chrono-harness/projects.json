@@ -8,6 +8,8 @@
     "ci-detect",
     "ci-detect-tests",
     "operator-await",
+    "solution-filemap",
+    "solution-filemap-tests",
     "tool-headroom",
     "tool-headroom-tests",
     "transcript-selfaudit",
@@ -206,6 +208,43 @@
           "argv": [
             "-c",
             "cd transcript-selfaudit && exec cargo test --locked"
+          ]
+        }
+      }
+    },
+    {
+      "id": "solution-filemap",
+      "kind": "production",
+      "language": "rust",
+      "root": "solution-filemap",
+      "test_project": "solution-filemap-tests",
+      "actions": {
+        "build": {
+          "operation": "build.solution-filemap",
+          "tool": "sh",
+          "argv": [
+            "-c",
+            "cd solution-filemap && exec cargo build --release --locked"
+          ]
+        }
+      }
+    },
+    {
+      "id": "solution-filemap-tests",
+      "kind": "test",
+      "language": "rust",
+      "root": "solution-filemap/tests",
+      "tests_for": "solution-filemap",
+      "test_groups": {
+        "solution-filemap-tests": "execute"
+      },
+      "actions": {
+        "execute": {
+          "operation": "test.solution-filemap",
+          "tool": "sh",
+          "argv": [
+            "-c",
+            "cd solution-filemap && exec cargo test --locked"
           ]
         }
       }
