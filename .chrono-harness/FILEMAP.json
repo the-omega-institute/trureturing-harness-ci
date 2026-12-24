@@ -743,6 +743,14 @@
       "verification": {"role": "data", "roots": []}
     },
     {
+      "path": "solution-source/lean-contributor.patch",
+      "owner": "host",
+      "surface": "product",
+      "cost": "unmeasured",
+      "edges": [],
+      "verification": {"role": "data", "roots": []}
+    },
+    {
       "path": "solution-source/registry.patch",
       "owner": "host",
       "surface": "product",

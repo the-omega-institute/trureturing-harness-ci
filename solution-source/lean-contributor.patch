@@ -1,0 +1,1176 @@
+diff --git a/tools/lean-inspector/tests/native-report.mk b/tools/lean-inspector/tests/native-report.mk
+new file mode 100644
+index 0000000000000000000000000000000000000000..1e970ccf1039b6885f92547c8e9de9499414a45c
+--- /dev/null
++++ b/tools/lean-inspector/tests/native-report.mk
+@@ -0,0 +1,30 @@
++# Explicit downstream replay only. Ordinary and recursive Make use the host Makefile.
++fixture_targets := lean-report-scoped lean-report-prepare lean-cache-to-github-without-mathlib
++SHELL := /bin/bash
++.PHONY: $(fixture_targets) check-reg-interface
++export SCOPED_LEAN_TARGETS := $(value LEAN_TARGETS)
++export TRURETURING_REG_CONFIG_DIR := $(CURDIR)/.config/mise/conf.d
++$(fixture_targets): | check-reg-interface
++check-reg-interface:
++	@test -x "$$TRURETURING_INTERFACE_INVENTORY" && test -x "$$TRURETURING_REG_MANIFEST"
++
++lean-cache-to-github-without-mathlib:
++	@test "$$FULL_BUILD" = 1 && test "$$STRATALINT_CACHE_REPO" = fixture/cache && test "$$RELEASE_FIXTURE" = "$(CURDIR)/releases"
++	@/bin/bash tools/scripts/worktree/lean-cache-publish.sh publish --repository . --mode production --source-ref "" --source-commit ""
++
++ifneq ($(strip $(LEAN_TARGETS)),)
++lean-report-prepare: prepare_runner := mise exec http:trureturing-scoped-report --
++lean-report-prepare: export STRATALINT_LEAN_SCOPE_SELECTOR := trureturing-scoped-report
++endif
++lean-report-prepare:
++	@$(prepare_runner) python3 -B tools/lean-inspector/build_inputs.py prepare --targets "$$SCOPED_LEAN_TARGETS"
++
++lean-report-scoped:
++ifneq ($(or $(strip $(STRATALINT_REPORT_FACT_SELECTION)),$(filter-out undefined,$(origin STRATALINT_SCOPED_REPORT_DRIVER))),)
++	@tools/scripts/report/lean-report-scoped.sh --targets "$$SCOPED_LEAN_TARGETS"
++else
++	@mise exec http:trureturing-lean-report -- tools/scripts/report/report-supervisor.sh --role lean-producer --lean-slot -- \
++		trureturing-lean-report produce --repository . --targets "$$SCOPED_LEAN_TARGETS" \
++		--report "$${LEAN_REPORT:-.lake/build/stratalint/scoped-lean-report.json}" \
++		$${STRATALINT_LEAN_REPORT_LOG_DIR:+--log-dir "$$STRATALINT_LEAN_REPORT_LOG_DIR"}
++endif
+diff --git a/tools/lean-inspector/tests/packages/reg.py b/tools/lean-inspector/tests/packages/reg.py
+index 8f888d75dd37932451764bb7dc249b87ccb30c64..9048c7a59c1234ae5a695a84fbb639f4b64aa60b 100644
+--- a/tools/lean-inspector/tests/packages/reg.py
++++ b/tools/lean-inspector/tests/packages/reg.py
+@@ -22,8 +22,7 @@ class NativeRegSupport:
+         self.write('lean-report-inputs.json', json.dumps(policy))
+
+     def make_lean(self, *targets, success=True):
+-        result = self.guarded_command(['make', 'lean', 'LEAN_TARGETS=' + ' '.join(targets)],
+-                                     cwd=self.root, env=self.env, timeout=120)
++        result = self.cache_make(self.guarded_command, 'lean', 'LEAN_TARGETS=' + ' '.join(targets))
+         self.assertEqual(result.returncode == 0, success, result.stdout + result.stderr)
+         return result
+
+@@ -47,7 +46,7 @@ class NativeRegTests(NativeRegSupport):
+         self.assertIn('REG-MANIFEST-GIT-AGREEMENT', result.stdout + result.stderr)
+         self.assertFalse((self.root / 'Reg/.lake').exists())
+         self.assertFalse((self.root / '.lake/packages/mathlib').exists())
+-        result = self.guarded_command(['make', 'lean-cache-prepare'], cwd=self.root, env=self.env, timeout=120)
++        result = self.cache_make(self.guarded_command, 'lean-cache-prepare')
+         self.assertNotEqual(result.returncode, 0, result.stdout + result.stderr)
+         self.assertIn('REG-MANIFEST-GIT-AGREEMENT', result.stdout + result.stderr)
+         self.assertFalse((self.root / 'Reg/.lake').exists())
+@@ -95,7 +94,7 @@ class NativeRegConsumerTests(NativeRegSupport):
+         self.write('Reg/Support/Entry.lean', 'import D5.A\nimport LeanInformationAuditInterface.Contract.Core\n'
+                    'def registrationValue := value\n')
+         self.prepare_report_modules('Reg.Support.Entry', workspace='tools/lean-inspector-reg')
+-        result = self.guarded_command(['make', 'lean-cache-prepare'], cwd=self.root, env=self.env, timeout=120)
++        result = self.cache_make(self.guarded_command, 'lean-cache-prepare')
+         self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
+         rows = self.report()[0]
+         row = next(r for r in rows if r['module'] == 'Reg.Support.Entry')
+diff --git a/tools/lean-inspector/tests/test_native_packaging.py b/tools/lean-inspector/tests/test_native_packaging.py
+index 6e549424c39e394a4f7ba599b9267e3337ab4f42..fcee78148533c4ab7538fbcef3e733a116b9bf0d 100644
+--- a/tools/lean-inspector/tests/test_native_packaging.py
++++ b/tools/lean-inspector/tests/test_native_packaging.py
+@@ -132,6 +132,7 @@ exec {shlex.quote(shutil.which('git', path=self.env['PATH']))} "$@"
+         (self.root / 'bin/git').chmod(0o755)
+         self.write('.gitignore', '.lake/\nbuild/\n__pycache__/\nfixture-mathlib/\nactivity.jsonl\nutility-calls\n'
+             'tmp/\ninput-memo/\nsupervisor/\nreleases/\ngh-calls.jsonl\n')
++        self.fixture_makefile()
+         self.commit_release_source('native Release source')
+
+     def commit_release_source(self, message):
+@@ -482,14 +483,12 @@ class NativePackageConsumerTests(NativeReleaseSupport):
+             manifest = (clone / 'lean-report-inputs.json').read_text()
+             self.write('lean-report-inputs.json', manifest.replace('"schema_version": 1',
+                                                                  '"schema_version": 0'))
+-            rejected = subprocess.run(['make', 'lean-cache-prepare'], cwd=clone, env=self.env,
+-                text=True, capture_output=True, timeout=120)
++            rejected = self.cache_make(subprocess.run, 'lean-cache-prepare')
+             self.assertNotEqual(rejected.returncode, 0, rejected.stdout + rejected.stderr)
+             self.assertIn('schema_version', rejected.stderr)
+             self.assertFalse((clone / '.lake').exists(), 'rejected inputs must preserve donor eligibility')
+             self.write('lean-report-inputs.json', manifest)
+-            result = subprocess.run(['make', 'lean-cache-ensure', 'FULL_BUILD=1'], cwd=clone, env=self.env,
+-                text=True, capture_output=True, timeout=120)
++            result = self.cache_make(subprocess.run, 'lean-cache-ensure', 'FULL_BUILD=1')
+             output = result.stdout + result.stderr
+             receipts = [line.removeprefix('LEAN_CACHE ') for line in output.splitlines()
+                         if line.startswith('LEAN_CACHE ')]
+@@ -508,8 +507,7 @@ class NativePackageConsumerTests(NativeReleaseSupport):
+                     for p in (donor / '.lake').rglob('*') if p.is_file()})
+                 return
+             self.assertEqual(result.returncode, 0, output)
+-            result = subprocess.run(['make', 'lean-cache-prepare'],
+-                cwd=clone, env=self.env, text=True, capture_output=True, timeout=120)
++            result = self.cache_make(subprocess.run, 'lean-cache-prepare')
+             self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
+             self.assertEqual(receipt['status'], 'seeded')
+             self.assertEqual(receipt['method'], 'clonefile')
+@@ -524,8 +522,7 @@ class NativePackageConsumerTests(NativeReleaseSupport):
+             self.write('activity.jsonl', '')
+             # Exercise the restored production writer with the native package
+             # facet against real cloned build outputs.
+-            result = subprocess.run(['make', 'lean', 'LEAN_TARGETS=:moduleReports'], cwd=clone,
+-                env=self.env, text=True, capture_output=True, timeout=120)
++            result = self.cache_make(subprocess.run, 'lean', 'LEAN_TARGETS=:moduleReports')
+             self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
+             self.assertEqual(before, self.stamps())
+             self.assertEqual((clone / 'activity.jsonl').read_text(), '')
+@@ -565,7 +562,7 @@ class NativePackageConsumerTests(NativeReleaseSupport):
+         self.assertFalse((self.root / '.lake/build').exists())
+         self.assertEqual([['api', 'repos/fixture/cache/git/ref/heads/lean-cache-published'], ['api', 'graphql']],
+             [json.loads(line)[:2] for line in (self.root / 'gh-calls.jsonl').read_text().splitlines()])
+-        first = self.guarded_command(['make', 'lean-cache-to-github-without-mathlib'],
++        first = self.guarded_command(['make', '-f', 'native-report.mk', 'lean-cache-to-github-without-mathlib'],
+             env=dict(self.env, STRATALINT_ACCEPT_COLD_BUILD='1'))
+         self.assertEqual(first.returncode, 0, first.stdout + first.stderr
+             + subprocess.check_output(['git', 'status', '--porcelain'], cwd=self.root, env=self.env, text=True))
+diff --git a/tools/lean-inspector/tests/test_native_publication.py b/tools/lean-inspector/tests/test_native_publication.py
+index 4871186712962cd5d6cc8114cc44ceb3feb9c375..1d680ca96e6522e950742cbe0b96731d01bf9898 100644
+--- a/tools/lean-inspector/tests/test_native_publication.py
++++ b/tools/lean-inspector/tests/test_native_publication.py
+@@ -403,7 +403,8 @@ class NativeColdPublicationTests:
+             self.run_lake('-d', workspace, 'build', '+D5.A:olean')
+             probe = self.run_lake('-d', workspace, 'build', '+D5.A:report', success=False)
+             self.assertIn('out-of-date', probe.stdout + probe.stderr)
+-            with patch.dict(os.environ, self.env, clear=True):
++            environment = dict(self.env, TRURETURING_REG_MANIFEST=self.reg_manifest())
++            with patch.dict(os.environ, environment, clear=True):
+                 generation.build_facets(self.root, ['report/D5.A'], {'report/D5.A': {'deps': ['D5.A']}})
+             bundle = build / generation.facet_paths('report/D5.A')[0]
+             with zipfile.ZipFile(bundle) as archive:
+diff --git a/tools/lean-inspector/tests/test_native_recovery.py b/tools/lean-inspector/tests/test_native_recovery.py
+index a68a1aaa9d43b96db50effab2b6c6eb4150a5305..babe7f4332eae9803c44f1cb4e6ef6c8f57146a2 100644
+--- a/tools/lean-inspector/tests/test_native_recovery.py
++++ b/tools/lean-inspector/tests/test_native_recovery.py
+@@ -191,7 +191,7 @@ class NativeBatchCompatibilityConsumerTests:
+         self.ensure()
+         self.restore_compiler()
+         self.prepare_report_modules(workspace='tools/lean-inspector-reg')
+-        result = self.guarded_command(['make', 'lean-cache-prepare', 'REGENERATE_REPORT_ARTIFACTS=1'],
++        result = self.cache_make(self.guarded_command, 'lean-cache-prepare', 'REGENERATE_REPORT_ARTIFACTS=1',
+             env=dict(self.env, STRATALINT_NATIVE_BATCH_MODULES=str(size),
+                      STRATALINT_ACCEPT_COLD_BUILD='1', LEAN_NUM_THREADS='1'))
+         self.record_result(f'capacity-{size}-{getattr(self, "capacity_sequence", 0)}',
+@@ -277,6 +277,7 @@ class NativeBatchCapacityConsumerTests:
+         expected = {'D5.A', 'D5.Alone', 'D5.B', 'Fixture'}
+         environment = dict(self.env, STRATALINT_ACCEPT_COLD_BUILD='1', GITHUB_RUN_ID='17',
+                            GITHUB_RUN_ATTEMPT='2')
++        environment['TRURETURING_REG_MANIFEST'] = self.reg_manifest()
+         state = native.state(self.root)
+         command = [sys.executable, '-B', 'tools/lean-inspector/build_inputs.py', 'prepare-cache']
+
+diff --git a/tools/lean-inspector/tests/test_native_reuse.py b/tools/lean-inspector/tests/test_native_reuse.py
+index c5c4326bb319a7365dd05e9da75d753ba70faf52..f12cfa9e78ba149d9ce14aa7fa6a664043386cc4 100644
+--- a/tools/lean-inspector/tests/test_native_reuse.py
++++ b/tools/lean-inspector/tests/test_native_reuse.py
+@@ -377,8 +377,7 @@ package_facet compilerRegistrationContender (pkg : Package) : Unit := do
+         output = self.root / 'public.json'
+
+         def entry(phase, *, env=None):
+-            result = self.guarded_command(['make', 'lean-cache-prepare'],
+-                env=self.env if env is None else env)
++            result = self.cache_make(self.guarded_command, 'lean-cache-prepare', env=env)
+             self.record_result(phase, dict(exit_code=result.returncode,
+                 stdout=result.stdout, stderr=result.stderr, targets=targets))
+             return result
+diff --git a/tools/lean-inspector/tests/test_native_support.py b/tools/lean-inspector/tests/test_native_support.py
+index 29ec823cc01707e97ea71e8d3ec35929885976cf..ec9bdd11b0e456c19ac9fa0679335859064c63c2 100644
+--- a/tools/lean-inspector/tests/test_native_support.py
++++ b/tools/lean-inspector/tests/test_native_support.py
+@@ -108,6 +108,8 @@ import scoped
+
+
+ class NativeTestSupport:
++    reg_profiles = ('.config/mise/conf.d/reg-interface.toml', '.config/mise/conf.d/reg-workspace.toml')
++
+     # Process-table ownership is still sampled while a command runs, but the
+     # old 100 ms cadence made every long native build spend a material share
+     # of its wall budget in repeated `ps` scans.  Timeout enforcement remains
+@@ -167,7 +169,8 @@ defaultFacets = ["static"]
+         git = dict(type='git', name='mathlib', url=str(mathlib), rev=rev, inputRev=rev,
+                    subDir=None, configFile='lakefile.toml', manifestFile='lake-manifest.json',
+                    scope='', inherited=False)
+-        self.write('lake-manifest.json', json.dumps(dict(version='1.2.0',
++        reg = json.loads((ROOT / 'Reg/lake-manifest.json').read_text())
++        self.write('lake-manifest.json', json.dumps(dict(version=reg['version'],
+             packagesDir='.lake/packages', packages=[dict(type='path', scope='',
+                 name='leanInspector', manifestFile='lake-manifest.json', inherited=False,
+                 dir='tools/lean-inspector', configFile='lakefile.lean'), git],
+@@ -175,13 +178,25 @@ defaultFacets = ["static"]
+         # Admission runs during compiler staging, before any per-case setup.
+         # Even root-selected tests need the mandatory, valid empty Reg package.
+         self.copy('Reg/lakefile.toml')
+-        reg = json.loads((ROOT / 'Reg/lake-manifest.json').read_text())
+         # The fixture root requires the Impl package, so it reaches Reg through
+         # `trureturing` as an inherited path entry (the real root requires none).
+-        reg['packages'] = [p for p in reg['packages'] if p['type'] == 'path'] + [
++        reg['packages'] = [p for p in reg['packages'] if not p['inherited']] + [
+             dict(type='path', scope='', name='leanInspector', manifestFile='lake-manifest.json',
+                  inherited=True, dir='../tools/lean-inspector', configFile='lakefile.lean'),
+             dict(git, inherited=True)]
++        # Bind a host Git requirement to the fixture's private Interface package.
++        for i, dep in enumerate(reg['packages']):
++            if dep['name'] == 'leanInspectorInterface' and dep['type'] == 'git':
++                interface = '../tools/lean-inspector-interface'
++                config = (self.root / 'Reg/lakefile.toml').read_text()
++                requirement = '[[require]]\nname = "leanInspectorInterface"\n'
++                git_source = (requirement + f'git = "{dep["url"]}"\nrev = "{dep["inputRev"]}"\n'
++                              + 'subDir = "reg-interface"\n')
++                if dep['subDir'] != 'reg-interface' or config.count(git_source) != 1:
++                    raise ValueError('expected one matching Reg interface Git requirement')
++                self.write('Reg/lakefile.toml', config.replace(git_source, requirement + f'path = "{interface}"\n'))
++                reg['packages'][i] = dict(type='path', scope='', name=dep['name'], inherited=False,
++                    dir=interface, manifestFile='lake-manifest.json', configFile='lakefile.toml')
+         self.write('Reg/lake-manifest.json', json.dumps(reg))
+         self.copy('tools/lean-inspector-reg/lakefile.toml')
+         host = json.loads((ROOT / 'tools/lean-inspector-reg/lake-manifest.json').read_text())
+@@ -253,6 +268,7 @@ defaultFacets = ["static"]
+                      'tools/scripts/worktree/lean_module_shards.py', 'tools/scripts/worktree/lean_compile_layers.py',
+                      'tools/scripts/worktree/lean_release_index.py',
+                      'lean-toolchain', 'Makefile',
++                     *self.reg_profiles,
+                      'tools/scripts/worktree/lean-cache-ensure.sh', 'tools/scripts/worktree/lean-cache-run.sh',
+                      'tools/scripts/worktree/lean-git/git',
+                      'tools/scripts/report/report-supervisor.sh',
+@@ -262,6 +278,14 @@ defaultFacets = ["static"]
+         self.write('bin/dotnet', '#!/usr/bin/env python3\nimport os, sys\nfrom pathlib import Path\n'
+             + f'dotnet, cli = {self.dotnet!r}, {str(self.cli)!r}\n'
+             + 'operation = next((word for word in sys.argv if word in ("ensure-cache", "with-cache-writer", "with-cache-reader")), None)\n'
++            + 'if operation and "STRATALINT_NATIVE_CACHE_ROOT" in os.environ:\n'
++            + '    pos = sys.argv.index(operation) + 1\n'
++            + '    root = Path(os.environ.pop("STRATALINT_NATIVE_CACHE_ROOT"))\n'
++            + '    sys.argv[pos:pos] = ["--path", str(root)]\n'
++            + '    if operation == "with-cache-reader" and "-d" in sys.argv[pos:]:\n'
++            + '        index = sys.argv.index("-d", pos) + 1\n'
++            + '        workspace = Path(sys.argv[index]).relative_to(Path.cwd())\n'
++            + '        sys.argv[index] = str(root / workspace)\n'
+             + 'if operation: os.execv(dotnet, [dotnet, cli, *sys.argv[sys.argv.index(operation):]])\n'
+             + 'if sys.argv[1] == "build": print(cli); raise SystemExit(0)  # later calls route by operation\n'
+             + 'if "--scope" in sys.argv:\n'
+@@ -289,7 +313,10 @@ defaultFacets = ["static"]
+                 'scribe-content': dict(include=[], exclude=[])})
+         self.write('lean-report-inputs.json', json.dumps(policy))
+         # Make's cache wrapper and direct fixture calls use the same resolved Lake.
+-        self.env = dict(os.environ, FULL_BUILD="1", PATH=os.pathsep.join([
++        # Consumers copy only pinned profiles into fresh roots outside the host checkout.
++        self.env = dict(os.environ, FULL_BUILD="1",
++            MISE_TRUSTED_CONFIG_PATHS=str(self.root.resolve() / '.config/mise/conf.d'),
++            PATH=os.pathsep.join([
+             str(self.root / 'bin'), str(Path(self.lake).parent), os.environ['PATH']]), LAKE_BIN=self.lake,
+             STRATALINT_LEAN_BUILD_TARGETS='[]', STRATALINT_LEAN_PRODUCER_DLL=str(self.cli),
+             LAKE_CACHE_DIR=str(self.root / '.lake/artifact-cache'), LAKE_ARTIFACT_CACHE='true', LAKE_RESTORE_ARTIFACTS='true',
+@@ -546,9 +573,70 @@ defaultFacets = ["static"]
+             return subprocess.CompletedProcess(args, process.returncode,
+                 stdout.read().decode('utf-8', 'replace'), stderr.read().decode('utf-8', 'replace'))
+
++    def reg_tools(self, *names):
++        config = self.root / '.config/mise/conf.d'
++        env = dict(self.env, TRURETURING_REG_CONFIG_DIR=str(config))
++        self.guarded_command(['make', '-f', 'Makefile', 'install-reg-interface'], env=env).check_returncode()
++        env.update(MISE_OVERRIDE_CONFIG_FILENAMES='reg-interface.toml', MISE_CEILING_PATHS=str(config.parent))
++        paths = []
++        for name in names:
++            result = self.guarded_command(['mise', '-C', str(config), 'which', name,
++                                           '--tool', 'http:trureturing-interface-inventory'], env=env)
++            result.check_returncode()
++            path = Path(result.stdout.rstrip('\n'))
++            if not path.is_absolute() or not path.is_file() or not os.access(path, os.X_OK):
++                raise ValueError(f'invalid installed {name} path: {result.stdout!r}')
++            paths.append(str(path))
++        return paths
++
++    def reg_manifest(self):
++        return self.reg_tools('trureturing-reg-manifest')[0]
++
++    def fixture_makefile(self):
++        # Direct verification and publication run outside Make's exported environment.
++        inventory, manifest = self.reg_tools('trureturing-interface-inventory', 'trureturing-reg-manifest')
++        self.env.update(TRURETURING_INTERFACE_INVENTORY=inventory, TRURETURING_REG_MANIFEST=manifest)
++        shutil.copyfile(Path(__file__).with_name('native-report.mk'), self.root / 'native-report.mk')
++
++    def cache_make(self, run, target, *args, env=None):
++        # The release installs its immutable tools in a separate Git root.
++        # Validate the same pins there and run the cache writer on the actual fixture.
++        with tempfile.TemporaryDirectory(prefix='inspector-native.runtime.', dir=self.root.parent) as name:
++            runtime = Path(name)
++            profiles = {'lean-cache-ensure': 'lean-cache-ensure', 'lean-cache-prepare': 'cache-build-work',
++                        'lean': 'lean-build-workspace'}
++            for relative in ['Makefile', 'lean-toolchain', 'lakefile.toml', 'lake-manifest.json',
++                             'Reg/lakefile.toml', 'Reg/lake-manifest.json', *self.reg_profiles]:
++                dest = runtime / relative
++                dest.parent.mkdir(parents=True, exist_ok=True)
++                shutil.copyfile(self.root / relative, dest)
++            profile = Path('Meta') / profiles[target] / 'mise.toml'
++            (runtime / profile.parent).mkdir(parents=True)
++            shutil.copyfile(ROOT / profile, runtime / profile)
++            subprocess.run(['git', 'init', '--quiet', str(runtime)], check=True, capture_output=True)
++            env = dict(self.env if env is None else env, STRATALINT_NATIVE_CACHE_ROOT=str(self.root),
++                       TRURETURING_REG_CONFIG_DIR=str(runtime / '.config/mise/conf.d'))
++            if target == 'lean-cache-prepare':
++                # The issued build-work driver supports a separate source workspace.
++                launcher = runtime / 'bin/python3'
++                launcher.parent.mkdir()
++                launcher.write_text('#!/bin/sh\n'
++                    'if [ "$1" = -B ] && [ "$2" = tools/lean-inspector/cache_build_work_inputs.py ] && [ "$3" = prepare-cache ]; then\n'
++                    '    export TRURETURING_CACHE_PREPARE_INSTALLED_ROOT="$STRATALINT_NATIVE_CACHE_ROOT"\n'
++                    '    unset STRATALINT_NATIVE_CACHE_ROOT\n'
++                    'fi\n'
++                    'exec "$STRATALINT_NATIVE_PYTHON" "$@"\n')
++                launcher.chmod(0o755)
++                # Keep the fixture launcher first even when mise activates a pinned Python.
++                # It delegates to the interpreter running this test.
++                env['MISE_DISABLE_TOOLS'] = ','.join(filter(None, (env.get('MISE_DISABLE_TOOLS'), 'python')))
++                env.update(STRATALINT_NATIVE_PYTHON=sys.executable,
++                           PATH=str(launcher.parent) + os.pathsep + env['PATH'])
++            return run(['make', target, *args], cwd=runtime, env=env,
++                       text=True, capture_output=True, timeout=120)
++
+     def ensure(self):
+-        result = self.guarded_command(['make', 'lean-cache-ensure', 'FULL_BUILD=1'], cwd=self.root, env=self.env,
+-            text=True, capture_output=True, timeout=120)
++        result = self.cache_make(self.guarded_command, 'lean-cache-ensure', 'FULL_BUILD=1')
+         self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
+         return json.loads(next(line.removeprefix('LEAN_CACHE ') for line in result.stdout.splitlines()
+                                if line.startswith('LEAN_CACHE ')))
+diff --git a/tools/lean-inspector/tests/test_report_make.py b/tools/lean-inspector/tests/test_report_make.py
+new file mode 100644
+index 0000000000000000000000000000000000000000..e403ab6f51ada48d6152724a4ef2f95c9594ecc0
+--- /dev/null
++++ b/tools/lean-inspector/tests/test_report_make.py
+@@ -0,0 +1,302 @@
++"""Run the checked-out host Makefile with local program boundaries, without a Lean build."""
++import json
++import os
++from pathlib import Path
++import shlex
++import shutil
++import subprocess
++import sys
++import tempfile
++import tomllib
++import unittest
++
++
++RUNTIME = 'trureturing-compiled-judge-runtime'
++PUBLISHER = 'trureturing-compiler-publication'
++INVENTORY = 'trureturing-interface-inventory'
++MANIFEST = 'trureturing-reg-manifest'
++SELECTOR = 'trureturing-scoped-report'
++REPORT = 'trureturing-lean-report'
++CACHE = 'trureturing-compiler-cache'
++PREPARE = 'lean-report-prepare'
++SCOPED = 'lean-report-scoped'
++PUBLISH = 'lean-cache-to-github-without-mathlib'
++TARGETS = 'Fixture D5.A'
++REV = '1' * 40
++REF = 'refs/heads/verification'
++COMPONENT = 'requires a component release'
++REG_KEYS = ('TRURETURING_INTERFACE_INVENTORY', 'TRURETURING_REG_MANIFEST')
++
++
++def record(tool, args):
++    root = Path(os.environ['RECORDER_ROOT'])
++    fault = os.environ.get('FAULT')
++
++    def log(*event, name='calls'):
++        with (root / name).open('a') as stream:
++            print(json.dumps(event), file=stream)
++
++    def require_profile(path, tool_id):
++        if tool_id not in tomllib.loads(path.read_text())['tools']:
++            raise SystemExit(f'{tool_id} absent from {path}')
++
++    if tool == 'mise':
++        profile = ''
++        if args[0] == '-C':
++            profile, args = args[1], args[2:]
++        if args[0] in ('install', 'which'):
++            config = root / '.config/mise/conf.d'
++            if (Path(profile) != config or os.getenv('MISE_OVERRIDE_CONFIG_FILENAMES') != 'reg-interface.toml'
++                    or Path(os.environ['MISE_CEILING_PATHS']).resolve() != config.parent):
++                raise SystemExit('wrong Reg profile')
++            require_profile(config / 'reg-interface.toml', 'http:' + INVENTORY)
++            log(*args, name='reg')
++            ready = root / 'installed'
++            if args == ['install', 'http:' + INVENTORY]:
++                if fault == 'install':
++                    return 41
++                ready.touch()
++                return 0
++            if (args[1] not in (INVENTORY, MANIFEST) or args != ['which', args[1], '--tool', 'http:' + INVENTORY]
++                    or not ready.is_file() or fault == args[1]):
++                return 42
++            print('' if fault == 'empty' else root / 'bin' / args[1])
++            return 0
++
++        if args[0] != 'exec' or args[2] != '--':
++            raise SystemExit('unexpected mise invocation')
++        command = args[3:]
++        log('mise', profile, args[1], *(command if args[1] == 'http:' + RUNTIME else []))
++        if profile:
++            if os.getenv('MISE_ACTIVATE_AGGRESSIVE') != '1':
++                raise SystemExit('inactive profile')
++            os.chdir(profile)
++            require_profile(Path('mise.toml'), args[1])
++        else:
++            file = {'http:' + REPORT: 'lean-inspector.toml', 'http:' + SELECTOR: 'lean-scoped-targets.toml'}
++            require_profile(root / '.config/mise/conf.d' / file[args[1]], args[1])
++        if fault == args[1]:
++            return 43
++        if args[1] in ('http:' + RUNTIME, 'http:' + CACHE):
++            os.environ['PATH'] = str(Path.cwd() / 'bin') + os.pathsep + os.environ['PATH']
++        os.execvp(command[0], command)
++
++    if tool == 'git':
++        log(tool, *args)
++        if args == ['rev-parse', '--verify', REV + '^{commit}']:
++            print('0' * 40 if fault == 'commit' else REV)
++        elif args == ['rev-parse', '--verify', REV + ':tools']:
++            print('2' * 40)
++        elif args == ['write-tree', '--prefix=tools/']:
++            print('0' * 40 if fault == 'tree' else '2' * 40)
++        elif args == ['diff', '--quiet', REV, '--', 'tools/lean-inspector/build_inputs.py']:
++            return int(fault == 'dirty')
++        else:
++            raise SystemExit('unexpected git invocation')
++        return 0
++
++    if Path.cwd() != root:
++        raise SystemExit('command outside the host root')
++    if tool != PUBLISHER and [os.getenv(k) for k in REG_KEYS] != [str(root / 'bin' / k) for k in (INVENTORY, MANIFEST)]:
++        raise SystemExit('missing installed Reg tools')
++    log(tool, *args, {k: os.environ[k] for k in (
++        'STRATALINT_LEAN_SCOPE_SELECTOR', 'STRATALINT_REPORT_FACT_SELECTION', 'LEAN_REPORT',
++        'STRATALINT_LEAN_REPORT_LOG_DIR', 'LEAN_CACHE_SOURCE_PREPARED') if k in os.environ})
++    return 47 if fault == tool else 0
++
++
++if __name__ == '__main__' and sys.argv[1:2] == ['--record']:
++    sys.exit(record(Path(sys.argv[2]).name, sys.argv[3:]))
++
++from test_native_support import NativeTestSupport, ROOT
++
++
++def mise(profile, tool):
++    return ['mise', 'Meta/' + profile if profile else '', 'http:' + tool,
++            *(['/usr/bin/which', RUNTIME] if tool == RUNTIME else [])]
++
++
++class ReportMakeTests(unittest.TestCase):
++    def setUp(self):
++        self.host = NativeTestSupport()
++        self.host.temporary = tempfile.TemporaryDirectory(prefix='report make ', dir=os.getenv('STRATALINT_NATIVE_TMPDIR'))
++        self.addCleanup(self.host.cleanup_fixture)
++        self.root = self.host.root = Path(self.host.temporary.name).resolve()
++        self.host.env = dict(PATH=str(self.root / 'bin') + ':/usr/bin:/bin', HOME=str(self.root),
++                             RECORDER_ROOT=str(self.root), LC_ALL='C')
++        shutil.copyfile(ROOT / 'Makefile', self.root / 'Makefile')
++        for path in ('.config/mise/conf.d/reg-interface.toml',
++                     '.config/mise/conf.d/lean-inspector.toml', '.config/mise/conf.d/lean-scoped-targets.toml'):
++            self.host.copy(path)
++        for tool in ('mise', 'git', 'python3', INVENTORY, MANIFEST):
++            self.launcher('bin/' + tool)
++        for profile in ('report-prepare-workspace', 'scoped-report-workspace', 'protected-report-inspector',
++                        'report-prepare', 'public-cache-preflight', 'verification-indexed-runtime',
++                        'custom-v4-publisher', 'candidate-v4-publisher'):
++            self.host.copy(f'Meta/{profile}/mise.toml')
++            if profile.endswith('-workspace'):
++                self.launcher(f'Meta/{profile}/bin/{RUNTIME}')
++            elif profile not in ('report-prepare', 'protected-report-inspector'):
++                self.launcher(f'Meta/{profile}/bin/{PUBLISHER}')
++
++    def launcher(self, name):
++        command = shlex.join([sys.executable, '-ISB', str(Path(__file__).resolve()), '--record'])
++        self.host.write(name, '#!/bin/sh\nexec ' + command + ' "$0" "$@"\n')
++        (self.root / name).chmod(0o755)
++
++    def events(self, name='calls'):
++        path = self.root / name
++        return [json.loads(line) for line in path.read_text().splitlines()] if path.exists() else []
++
++    def check_make(self, args, expected, *, env=None, fault='', error='', makefile='Makefile'):
++        for name in ('calls', 'reg', 'installed'):
++            (self.root / name).unlink(missing_ok=True)
++        result = self.host.guarded_command(['make', '-f', makefile, *args],
++            env=dict(self.host.env, FAULT=fault) | (env or {}))
++        output = result.stdout + result.stderr
++        self.assertEqual(self.events(), expected, output)
++        self.assertEqual(result.returncode, 2 if error else 0, output)
++        if makefile == 'native-report.mk':
++            self.assertEqual(self.events('reg'), [], output)
++        if error:
++            self.assertIn(error, result.stderr, output)
++
++    def exercise(self, args, expected, **kwargs):
++        self.check_make(args, expected, fault=expected[-1][0], error='Error 47', **kwargs)
++        self.check_make(args, expected, **kwargs)
++
++    def test_prepare_dispatch(self):
++        args = [PREPARE, 'LEAN_TARGETS=' + TARGETS]
++        lookup = mise('report-prepare-workspace', RUNTIME)
++        self.exercise(args, [lookup, mise('', SELECTOR),
++            [RUNTIME, '--host-root', str(self.root), 'prepare', TARGETS, dict(STRATALINT_LEAN_SCOPE_SELECTOR=SELECTOR)]])
++        self.check_make(args, [lookup], fault='http:' + RUNTIME, error='Error 43')
++        self.check_make(args, [lookup, mise('', SELECTOR)], fault='http:' + SELECTOR, error='Error 43')
++        self.check_make([PREPARE], [], error='full build requires explicit FULL_BUILD=1')
++        self.exercise([PREPARE, 'FULL_BUILD=1'], [lookup, [RUNTIME, '--host-root', str(self.root), 'prepare-full', {}]])
++
++    def test_solution_prepare_checks_revision_tree_and_script(self):
++        self.host.write('.git/trureturing-solution-source', REV + '\n')
++        args = [PREPARE, 'LEAN_TARGETS=' + TARGETS]
++        checks = [['git', 'rev-parse', '--verify', REV + '^{commit}'],
++                  ['git', 'rev-parse', '--verify', REV + ':tools'],
++                  ['git', 'write-tree', '--prefix=tools/'],
++                  ['git', 'diff', '--quiet', REV, '--', 'tools/lean-inspector/build_inputs.py']]
++        for fault, stop in (('commit', 1), ('tree', 3), ('dirty', 4)):
++            with self.subTest(fault=fault):
++                self.check_make(args, checks[:stop], fault=fault, error='Error 1')
++        self.exercise(args, [*checks, mise('', SELECTOR),
++            ['python3', '-B', 'tools/lean-inspector/build_inputs.py', 'prepare', '--targets', TARGETS,
++             dict(STRATALINT_LEAN_SCOPE_SELECTOR=SELECTOR)]])
++        for profile in ('report-prepare', 'report-prepare-workspace'):
++            with self.subTest(profile=profile):
++                path = f'Meta/{profile}/mise.toml'
++                (self.root / path).unlink()
++                self.check_make(args, [], error=COMPONENT)
++                self.host.copy(path)
++
++    def test_scoped_workspace_and_facts(self):
++        args = [SCOPED, 'LEAN_TARGETS=' + TARGETS]
++        lookup = mise('scoped-report-workspace', RUNTIME)
++        env = dict(LEAN_REPORT=str(self.root / 'report output.json'),
++                   STRATALINT_LEAN_REPORT_LOG_DIR=str(self.root / 'work logs'))
++        ordinary = [lookup, mise('', REPORT), [RUNTIME, '--host-root', str(self.root), 'report', TARGETS, env]]
++        facts = dict(env, STRATALINT_REPORT_FACT_SELECTION=str(self.root / 'selected facts.json'))
++        protected = [lookup, mise('protected-report-inspector', REPORT),
++                     [RUNTIME, '--host-root', str(self.root), 'report', TARGETS, facts]]
++        self.exercise(args, ordinary, env=env)
++        empty = dict(env, STRATALINT_REPORT_FACT_SELECTION='')
++        self.check_make(args, [lookup, mise('', REPORT),
++            [RUNTIME, '--host-root', str(self.root), 'report', TARGETS, empty]], env=empty)
++        self.exercise(args, protected, env=facts)
++        self.check_make(args, protected[:2], env=facts, fault='http:' + REPORT, error='Error 43')
++        (self.root / 'Meta/protected-report-inspector/mise.toml').unlink()
++        self.check_make(args, [], env=facts, error=COMPONENT)
++        self.check_make(args, ordinary, env=env)
++        self.host.copy('Meta/protected-report-inspector/mise.toml')
++        (self.root / 'Meta/scoped-report-workspace/mise.toml').unlink()
++        self.check_make(args, [], env=env, error=COMPONENT)
++        self.check_make(args, [], env=facts, error=COMPONENT)
++
++    def test_publish_dispatch(self):
++        full = [PUBLISH, 'FULL_BUILD=1']
++        source = ['LEAN_CACHE_SOURCE_REF=' + REF, 'LEAN_CACHE_SOURCE_COMMIT=' + REV]
++        only = dict(LEAN_CACHE_PUBLISH_ONLY='1', LEAN_CACHE_SOURCE_PREPARED='1')
++        custom = dict(STRATALINT_CACHE_REPO='fixture/cache')
++        self.check_make([PUBLISH], [], error='full build requires explicit FULL_BUILD=1')
++        self.check_make(full, [], env=custom, error=COMPONENT)
++        self.exercise(full, [mise('public-cache-preflight', CACHE),
++            [PUBLISHER, 'public-production-preflight', '.', '', '', {}]])
++        prepared = dict(LEAN_CACHE_SOURCE_PREPARED='1')
++        verify = [*full, 'LEAN_CACHE_INDEXED=1', 'LEAN_CACHE_MODE=verification', *source]
++        self.exercise(verify, [mise('verification-indexed-runtime', CACHE),
++            [PUBLISHER, 'publish-verified-indexed', '.', REF, REV, prepared]], env=only)
++        self.check_make(verify, [], error=COMPONENT)
++        self.check_make(verify, [], env=only, fault='install', error='Error 41')
++        repo = str(self.root / 'separate source')
++        Path(repo).mkdir()
++        for mode, profile, verb in (('production', 'custom-v4-publisher', 'publish-custom-v4'),
++                                    ('candidate', 'candidate-v4-publisher', 'publish-candidate-v4')):
++            with self.subTest(mode=mode):
++                args = [*full, 'LEAN_CACHE_MODE=' + mode, 'LEAN_CACHE_REPOSITORY=' + repo, *source]
++                self.exercise(args, [mise(profile, CACHE), [PUBLISHER, verb, repo, REF, REV, prepared]], env=only | custom)
++                self.check_make(args, [], env=only | custom | dict(LEAN_CACHE_SPARSE_PLAN='plan'), error=COMPONENT)
++                self.check_make([*full, 'LEAN_CACHE_MODE=' + mode], [], env=only | custom, error=COMPONENT)
++
++    def test_reg_install_and_lookup_failures(self):
++        calls = [['install', 'http:' + INVENTORY],
++                 ['which', INVENTORY, '--tool', 'http:' + INVENTORY],
++                 ['which', MANIFEST, '--tool', 'http:' + INVENTORY]]
++        for fault, status, count in (('install', 2, 1), (INVENTORY, 42, 2), (MANIFEST, 42, 3)):
++            with self.subTest(fault=fault):
++                self.host.env['FAULT'] = fault
++                with self.assertRaises(subprocess.CalledProcessError) as failure:
++                    self.host.fixture_makefile()
++                self.assertEqual(failure.exception.returncode, status)
++                self.assertEqual(self.events('reg'), calls[:count])
++                self.assertTrue(all(k not in self.host.env for k in REG_KEYS))
++                self.assertFalse((self.root / 'native-report.mk').exists())
++                (self.root / 'reg').unlink()
++                (self.root / 'installed').unlink(missing_ok=True)
++        self.host.env['FAULT'] = 'empty'
++        with self.assertRaisesRegex(ValueError, INVENTORY):
++            self.host.fixture_makefile()
++        self.assertEqual(self.events('reg'), calls[:2])
++        self.host.env.pop('FAULT')
++        (self.root / 'reg').unlink()
++        (self.root / 'installed').unlink()
++        self.assertEqual(self.host.reg_manifest(), str(self.root / 'bin' / MANIFEST))
++        self.assertEqual(self.events('reg'), [calls[0], calls[2]])
++        (self.root / 'reg').unlink()
++        (self.root / 'installed').unlink()
++        self.host.fixture_makefile()
++        self.assertEqual(self.events('reg'), calls)
++
++    def test_downstream_replay_is_explicit(self):
++        self.host.fixture_makefile()
++        self.assertFalse((self.root / 'GNUmakefile').exists())
++        self.exercise([PREPARE, 'LEAN_TARGETS=' + TARGETS], [mise('', SELECTOR),
++            ['python3', '-B', 'tools/lean-inspector/build_inputs.py', 'prepare', '--targets', TARGETS,
++             dict(STRATALINT_LEAN_SCOPE_SELECTOR=SELECTOR)]], makefile='native-report.mk')
++        self.host.copy('tools/scripts/report/lean-report-scoped.sh')
++        self.launcher('tools/scripts/report/report-supervisor.sh')
++        flags = ['report-supervisor.sh', '--role', 'lean-producer', '--lean-slot', '--']
++        args = [SCOPED, 'LEAN_TARGETS=' + TARGETS]
++        env = dict(LEAN_REPORT='report output.json', STRATALINT_LEAN_REPORT_LOG_DIR='work logs')
++        self.exercise(args, [mise('', REPORT), [*flags, REPORT, 'produce', '--repository', '.', '--targets',
++            TARGETS, '--report', env['LEAN_REPORT'], '--log-dir', env['STRATALINT_LEAN_REPORT_LOG_DIR'], env]],
++            env=env, makefile='native-report.mk')
++        facts = dict(env, STRATALINT_REPORT_FACT_SELECTION='facts.json')
++        self.exercise(args, [[*flags, 'python3', '-B', str(self.root / 'tools/lean-inspector/scoped.py'),
++            'produce', '--repository', str(self.root), '--report', env['LEAN_REPORT'], '--targets', TARGETS,
++            '--log-dir', env['STRATALINT_LEAN_REPORT_LOG_DIR'], facts]], env=facts, makefile='native-report.mk')
++        self.host.copy('tools/scripts/worktree/lean-cache-publish.sh')
++        release = dict(FULL_BUILD='1', STRATALINT_CACHE_REPO='fixture/cache', RELEASE_FIXTURE=str(self.root / 'releases'))
++        self.check_make([PUBLISH], [], env=release, error=COMPONENT)
++        self.check_make([PUBLISH], [], env=dict(release, LEAN_CACHE_MODE='candidate', LEAN_CACHE_PUBLISH_ONLY='1'),
++                        error=COMPONENT)
++        self.check_make([PUBLISH], [], env=dict(release, RELEASE_FIXTURE='elsewhere'),
++                        error='Error 1', makefile='native-report.mk')
++        self.exercise([PUBLISH], [['python3', str(self.root / 'tools/scripts/worktree/lean_cache_release.py'),
++            'publish', '--repository', '.', '--mode', 'production', '--source-ref', '', '--source-commit', '', {}]],
++            env=release, makefile='native-report.mk')
+diff --git a/tools/scripts/agent/research_readouts/test_compiled_dependencies.py b/tools/scripts/agent/research_readouts/test_compiled_dependencies.py
+index fb44f0790b2599d5798e45ee182457adef1b61ce..df694e98aaf57d5330a0efeafc68ba208a29df6e 100644
+--- a/tools/scripts/agent/research_readouts/test_compiled_dependencies.py
++++ b/tools/scripts/agent/research_readouts/test_compiled_dependencies.py
+@@ -191,7 +191,7 @@ class DependencyEntryTests(unittest.TestCase):
+         with patch.dict(os.environ, {"STRATALINT_NATIVE_TMPDIR": parent.name}):
+             fixture.setUp()
+         self.addCleanup(fixture.cleanup_fixture)
+-        for name in ["tools/Makefile",
++        for name in ["tools/Makefile", "Meta/lean-build-workspace/mise.toml",
+                      "tools/scripts/agent/research_readouts/compiled_dependencies.py",
+                      "tools/lean-inspector/DependencyReadoutMain.lean",
+                      "tools/lean-inspector/LeanInformationAudit/DependencyReadout.lean",
+@@ -210,10 +210,11 @@ class DependencyEntryTests(unittest.TestCase):
+         config.write_text(source)
+         # Route the unmodified cache entry to the same built producer used by native tests.
+         # Cold-build consent applies only to this private core-only project.
+-        fixture.env.update(STRATALINT_LEAN_PRODUCER_DLL=str(fixture.cli),
+-                           STRATALINT_ACCEPT_COLD_BUILD="1",
+-                           PATH=os.pathsep.join([str(Path(fixture.dotnet).parent),
+-                                               str(Path(fixture.lake).parent), os.environ["PATH"]]))
++        fixture.env.update(STRATALINT_LEAN_PRODUCER_DLL=str(fixture.cli), STRATALINT_ACCEPT_COLD_BUILD="1")
++        native = dependency.ROOT / "tools/tests/StrataLint.Lean.Tests/Native"
++        with patch.object(sys, "path", [str(native), *sys.path]):
++            from shared_artifact_cache import package_fixture_tools
++        package_fixture_tools(fixture.root)
+         fixture.write(".gitignore", ".lake/\n")
+         subprocess.run(["git", "-C", str(fixture.root), "add", "."], check=True, capture_output=True)
+         subprocess.run(["git", "-C", str(fixture.root), "-c", "user.name=Fixture",
+@@ -221,7 +222,11 @@ class DependencyEntryTests(unittest.TestCase):
+                         "commit", "-qm", "compiled dependency fixture"], check=True, capture_output=True)
+         self.revision = subprocess.check_output(
+             ["git", "-C", str(fixture.root), "rev-parse", "HEAD"], text=True).strip()
++        # Keep the native cache adapter for ensure, then use the real CLI for the Make reader.
+         receipt = fixture.ensure()
++        fixture.env.update(TRURETURING_REG_MANIFEST=fixture.reg_manifest(),
++                           PATH=os.pathsep.join([str(Path(fixture.dotnet).parent),
++                                               str(Path(fixture.lake).parent), os.environ["PATH"]]))
+         self.assertEqual(receipt["project_olean_state"], "cold")
+
+     def read(self, targets, expected_exit):
+diff --git a/tools/tests/StrataLint.Lean.Tests/Native/InspectorNativeTests.cs b/tools/tests/StrataLint.Lean.Tests/Native/InspectorNativeTests.cs
+index f6733efe7a0f95e6344821c9c3f6dc287cb7f7d3..1ed8968f58b7fe8f839fdfafa4a7822c8ac21991 100644
+--- a/tools/tests/StrataLint.Lean.Tests/Native/InspectorNativeTests.cs
++++ b/tools/tests/StrataLint.Lean.Tests/Native/InspectorNativeTests.cs
+@@ -13,6 +13,7 @@ public sealed class InspectorNativeTests(InspectorCompilerFixture compiler) : IC
+     [InlineData("test_streaming")]
+     [InlineData("test_reuse")]
+     [InlineData("test_guarded_command.GuardedCommandTests")]
++    [InlineData("test_report_make.ReportMakeTests")]
+     public void InspectorArtifactBehavior(string suite) => InspectorNativeTestRunner.Run(compiler, suite);
+
+     [Fact]
+diff --git a/tools/tests/StrataLint.Lean.Tests/Native/LeanReportScopedTests.cs b/tools/tests/StrataLint.Lean.Tests/Native/LeanReportScopedTests.cs
+index 116155a2a08b8582c2cd903c6bdc935f1fae6246..7aa3fd1921f54f296ca568f2b597ca8062db32c1 100644
+--- a/tools/tests/StrataLint.Lean.Tests/Native/LeanReportScopedTests.cs
++++ b/tools/tests/StrataLint.Lean.Tests/Native/LeanReportScopedTests.cs
+@@ -25,6 +25,7 @@ public sealed class LeanReportScopedTests(InspectorCompilerFixture compiler) : I
+     [InlineData("test_native_explicit_module_preparation")]
+     [InlineData("test_native_scope_reuses_unchanged_staged_readers")]
+     [InlineData("test_native_default_make_reuses_and_repairs_only_missing_or_corrupt_reports")]
++    [InlineData("test_native_default_make_publishes_requested_report")]
+     [InlineData("test_native_scoped_retry_after_contention_and_interrupted_publication")]
+     [InlineData("test_native_real_batch_classifies_private_registration")]
+     [InlineData("test_native_scope_tracks_changed_imports_and_external_utility_claims")]
+diff --git a/tools/tests/StrataLint.Lean.Tests/Native/cache_interrupt_contract.py b/tools/tests/StrataLint.Lean.Tests/Native/cache_interrupt_contract.py
+index dca5fd08b512b73da903808ee215faa7a1d49c6c..f9c6908caa3f90ce7506dbea0491bf762b44ecdb 100644
+--- a/tools/tests/StrataLint.Lean.Tests/Native/cache_interrupt_contract.py
++++ b/tools/tests/StrataLint.Lean.Tests/Native/cache_interrupt_contract.py
+@@ -159,11 +159,21 @@ class InterruptionTests(unittest.TestCase):
+             self.env.pop(name, None)
+         subprocess.run(["git", "init", "--initial-branch=dev", str(self.root)],
+                        check=True, capture_output=True)
+-        for name in ("lean-toolchain", "lake-manifest.json", "Reg/lakefile.toml", "Reg/lake-manifest.json",
++        for name in ("lean-toolchain", "lake-manifest.json", ".config/mise/conf.d/reg-interface.toml",
++                     "tools/lean-inspector-interface/lakefile.toml", "tools/lean-inspector-interface/lake-manifest.json",
++                     "tools/lean-inspector/lakefile.lean", "tools/lean-inspector/lake-manifest.json",
++                     "Reg/lakefile.toml", "Reg/lake-manifest.json",
+                      "tools/lean-inspector-reg/lakefile.toml", "tools/lean-inspector-reg/lake-manifest.json"):
+             target = self.root / name
+             target.parent.mkdir(parents=True, exist_ok=True)
+             shutil.copy2(REPOSITORY / name, target)
++        config = self.root / ".config/mise/conf.d"
++        self.env["TRURETURING_REG_MANIFEST"] = subprocess.check_output(
++            ["mise", "-C", str(config), "which", "trureturing-reg-manifest",
++             "--tool", "http:trureturing-interface-inventory"], cwd=self.root, text=True,
++            env=dict(os.environ, MISE_OVERRIDE_CONFIG_FILENAMES="reg-interface.toml",
++                     MISE_TRUSTED_CONFIG_PATHS=str(config.resolve()),
++                     MISE_CEILING_PATHS=str(config.parent))).rstrip("\n")
+         revision = next(package["rev"] for package in json.loads(
+             (self.root / "lake-manifest.json").read_text())["packages"] if package["name"] == "mathlib")
+         lake = self.root / ".lake"
+diff --git a/tools/tests/StrataLint.Lean.Tests/Native/lean_report_scoped_fixture.py b/tools/tests/StrataLint.Lean.Tests/Native/lean_report_scoped_fixture.py
+index 0140c178e6f7a6a77e91702c346ec0fb36d6e7d3..09a9cf3b55e183e43235903ae406886f35f1c22d 100644
+--- a/tools/tests/StrataLint.Lean.Tests/Native/lean_report_scoped_fixture.py
++++ b/tools/tests/StrataLint.Lean.Tests/Native/lean_report_scoped_fixture.py
+@@ -19,6 +19,7 @@ sys.path.insert(0, str(ROOT / 'tools/lean-inspector/tests'))
+ sys.path.insert(0, str(ROOT / 'tools/lean-inspector'))
+ import materials
+ import publication
++import cached_roots
+ from test_reuse import ReuseTests, EXECUTION
+ from test_native_support import NativeDependencyTestSupport
+ from test_input_discovery_batch import InputDiscoveryBatchContract
+@@ -245,7 +246,9 @@ class NativeScopedContracts(InputDiscoveryBatchContract, NativeDependencyTestSup
+     def setUp(self):
+         super().setUp()
+         api(self)
+-        for name in ('tools/lean-inspector/scoped.py', 'tools/scripts/report/lean-report-scoped.sh'):
++        self.fixture_makefile()
++        for name in ('.config/mise/conf.d/lean-inspector.toml', '.config/mise/conf.d/lean-scoped-targets.toml',
++                     'tools/lean-inspector/scoped.py', 'tools/scripts/report/lean-report-scoped.sh'):
+             self.copy(name)
+         policy = json.loads((self.root / 'lean-report-inputs.json').read_text())
+         policy['report_execution'] = copy.deepcopy(EXECUTION)
+@@ -256,8 +259,15 @@ class NativeScopedContracts(InputDiscoveryBatchContract, NativeDependencyTestSup
+     def prepare(self, *modules):
+         return self.prepare_report_modules(*modules, workspace='tools/lean-inspector-reg')
+
++    def select_protected_report(self):
++        # Replay the reader script with a cold selection. ReportMakeTests checks host dispatch.
++        selection = 'restored-report-facts.json'
++        self.write(selection, json.dumps(dict(schema=cached_roots.SELECTION, keys={}, rows={})))
++        self.env['STRATALINT_REPORT_FACT_SELECTION'] = str(self.root / selection)
++        self.env.pop('STRATALINT_SCOPED_REPORT_DRIVER', None)
++
+     def scoped(self, targets, success=True, **environment):
+-        result = self.guarded_command(['make', 'lean-report-scoped', 'LEAN_TARGETS=' + targets],
++        result = self.guarded_command(['make', '-f', 'native-report.mk', 'lean-report-scoped', 'LEAN_TARGETS=' + targets],
+             cwd=self.root, env=dict(self.env, LEAN_REPORT=str(self.output),
+                                     STRATALINT_LEAN_REPORT_LOG_DIR=str(self.logs), **environment))
+         if success:
+@@ -323,7 +333,7 @@ class NativeScopedContracts(InputDiscoveryBatchContract, NativeDependencyTestSup
+         seeded = json.loads(stamp.read_text())
+         seeded['mathlib_revision'] = '0' * 40
+         stamp.write_text(json.dumps(seeded))
+-        result = self.guarded_command(['make', 'lean-report-prepare', 'LEAN_TARGETS=Fixture'],
++        result = self.guarded_command(['make', '-f', 'native-report.mk', 'lean-report-prepare', 'LEAN_TARGETS=Fixture'],
+                                       cwd=self.root, env=dict(self.env, STRATALINT_ACCEPT_COLD_BUILD='1'))
+         self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
+         directory = self.root / '.lake/build/lib/lean'
+@@ -357,7 +367,7 @@ os.execv(os.environ["FIXTURE_LAKE"], [os.environ["FIXTURE_LAKE"], *sys.argv[1:]]
+         wrapper.chmod(0o755)
+         env = dict(self.env, LAKE_BIN=str(wrapper), FIXTURE_LAKE=self.lake, FULL_BUILD='1')
+         env.pop('STRATALINT_ACCEPT_COLD_BUILD', None)
+-        result = self.guarded_command(['make', 'lean-report-prepare', 'LEAN_TARGETS=Fixture'], env=env)
++        result = self.guarded_command(['make', '-f', 'native-report.mk', 'lean-report-prepare', 'LEAN_TARGETS=Fixture'], env=env)
+         self.assertEqual(0, result.returncode, result.stdout + result.stderr)
+         discover, build = [json.loads(line) for line in (self.root / 'scope-commands').read_text().splitlines()]
+         workspace = ['-d', str((self.root / 'tools/lean-inspector-reg').resolve())]
+@@ -473,6 +483,15 @@ os.execv(os.environ["FIXTURE_LAKE"], [os.environ["FIXTURE_LAKE"], *sys.argv[1:]]
+         self.assertEqual(work['extracted_modules'], 0, '[FAIL] traced_module_facets_reuse_warm_artifacts')
+         self.assertIsInstance(work['compiled_modules'], int)
+
++    def test_native_default_make_publishes_requested_report(self):
++        # Exercise the downstream producer and verify its report independently of host dispatch.
++        self.env.pop('STRATALINT_REPORT_FACT_SELECTION', None)
++        self.env.pop('STRATALINT_SCOPED_REPORT_DRIVER', None)
++        self.prepare('Fixture', 'External')
++        self.scoped('Fixture')
++        self.assertEqual(set(self.rows()), {'Fixture', 'D5.A', 'D5.B'})
++        self.verify('Fixture')
++
+     def test_native_default_make_reuses_and_repairs_only_missing_or_corrupt_reports(self):
+         self.write('D5/Typed.lean', 'module\npublic section\n'
+                    'namespace LeanInformationAudit.Contract\nstructure Registration where\n'
+@@ -483,7 +502,7 @@ os.execv(os.environ["FIXTURE_LAKE"], [os.environ["FIXTURE_LAKE"], *sys.argv[1:]]
+         self.write('bin/lake', '#!/bin/sh\ntouch lake-called\nexit 94\n')
+         trap.chmod(0o755)
+         self.env['LAKE_BIN'] = str(trap)
+-        self.env.pop('STRATALINT_SCOPED_REPORT_DRIVER', None)
++        self.select_protected_report()
+         self.env['STRATALINT_NATIVE_REPORT_WORKERS'] = 'auto'
+         wanted = ['D5.A', 'D5.B', 'D5.Typed', 'Fixture']
+         targets = 'Fixture D5.Typed'
+@@ -527,7 +546,7 @@ os.execv(os.environ["FIXTURE_LAKE"], [os.environ["FIXTURE_LAKE"], *sys.argv[1:]]
+
+     def test_native_scoped_retry_after_contention_and_interrupted_publication(self):
+         self.prepare('Fixture', 'External')
+-        self.env.pop('STRATALINT_SCOPED_REPORT_DRIVER', None)
++        self.select_protected_report()
+         child = self.root / 'tools/lean-inspector/direct_report.py'
+         setup = """
+ import os, signal, time
+@@ -536,7 +555,7 @@ if fault:
+     replace = os.replace
+     def replace_at_barrier(source, target):
+         replace(source, target)
+-        if str(target) != fault:
++        if Path(target).resolve() != Path(fault).resolve():
+             return
+         Path('at-replace').touch()
+         if os.environ['FIXTURE_REPLACE_ACTION'] == 'kill':
+diff --git a/tools/tests/StrataLint.Lean.Tests/Native/shared_artifact_cache.py b/tools/tests/StrataLint.Lean.Tests/Native/shared_artifact_cache.py
+index faae2d242c31da394ec83a59317f11241093a578..aae411d437a09810907bddd04efd58c473c34751 100644
+--- a/tools/tests/StrataLint.Lean.Tests/Native/shared_artifact_cache.py
++++ b/tools/tests/StrataLint.Lean.Tests/Native/shared_artifact_cache.py
+@@ -5,12 +5,28 @@ import os
+ from pathlib import Path
+ import shutil
+ import subprocess
++import tarfile
+ import tempfile
+ import unittest
+
+ ROOT = Path(__file__).resolve().parents[4]
+
+
++def package_fixture_tools(root):
++    """Pin this fixture's local Lake packages for the installed-archive build route."""
++    directory = root / "build/tools-releases"
++    directory.mkdir(parents=True, exist_ok=True)
++    archive = directory / "fixture.tar.gz"
++    with tarfile.open(archive, "w:gz") as bundle:
++        bundle.add(root / "tools", arcname="tools",
++                   filter=lambda item: None if ".lake" in Path(item.name).parts else item)
++    digest = hashlib.sha256(archive.read_bytes()).hexdigest()
++    archive.rename(directory / (digest + ".tar.gz"))
++    (directory / "install.lock").touch()
++    (root / "Meta/tools-release.json").write_text(json.dumps({"version": "v0.1.0", "sha256": digest}))
++    (root / "tools/.release-sha256").write_text(digest + "\n")
++
++
+ class SharedArtifactCacheTests(unittest.TestCase):
+     def test_warm_and_scoped_readers(self):
+         with tempfile.TemporaryDirectory() as temporary:
+@@ -57,7 +73,9 @@ class SharedArtifactCacheTests(unittest.TestCase):
+             commit(mathlib)
+             rev = call(mathlib, 'git', 'rev-parse', 'HEAD')
+             write(main, '.gitignore', '.lake/\n')
+-            for name in ('lean-toolchain', 'Makefile', 'tools/scripts/worktree/lean-cache-run.sh',
++            for name in ('lean-toolchain', 'Makefile', '.config/mise/conf.d/reg-interface.toml',
++                         '.config/mise/conf.d/reg-workspace.toml', 'Meta/warm-donor/mise.toml',
++                         'Meta/lean-build-workspace/mise.toml', 'tools/scripts/worktree/lean-cache-run.sh',
+                          'tools/scripts/worktree/warm-donor.sh', 'tools/scripts/worktree/lean-git/git'):
+                 (main / name).parent.mkdir(parents=True, exist_ok=True)
+                 shutil.copy2(ROOT / name, main / name)
+@@ -84,14 +102,14 @@ class SharedArtifactCacheTests(unittest.TestCase):
+             for directory in (main, main / 'tools/lean-inspector-interface', main / 'tools/lean-inspector',
+                               main / 'Reg', main / 'tools/lean-inspector-reg'):
+                 call(directory, 'lake', 'update')
+-            # Keep the repository's canonical relative paths for inherited packages.
+-            for package in ('Reg', 'tools/lean-inspector-reg'):
+-                path = Path(package) / 'lake-manifest.json'
+-                actual = json.loads((main / path).read_text())
+-                expected = json.loads((ROOT / path).read_text())
+-                actual['packages'] = ([p for p in expected['packages'] if p['type'] == 'path'] +
+-                                      [p for p in actual['packages'] if p['type'] == 'git'])
+-                (main / path).write_text(json.dumps(actual))
++            # Reg directly requires the fixture's path interface. Only normalize inherited paths.
++            path = Path('tools/lean-inspector-reg/lake-manifest.json')
++            actual = json.loads((main / path).read_text())
++            expected = json.loads((ROOT / path).read_text())
++            actual['packages'] = ([p for p in expected['packages'] if p['type'] == 'path'] +
++                                  [p for p in actual['packages'] if p['type'] == 'git'])
++            (main / path).write_text(json.dumps(actual))
++            package_fixture_tools(main)
+             call(main, 'git', 'init', '-qb', 'dev')
+             commit(main)
+             call(main, 'git', 'remote', 'add', 'origin', str(main))
+diff --git a/tools/tests/StrataLint.ScriptTests/StandaloneLeanBootstrapScriptTests.cs b/tools/tests/StrataLint.ScriptTests/StandaloneLeanBootstrapScriptTests.cs
+index 337a54b771d04768c2f6a88aa3450e7a783c123f..6dd4b9d43b34738d5715717b36b82552aa78a75b 100644
+--- a/tools/tests/StrataLint.ScriptTests/StandaloneLeanBootstrapScriptTests.cs
++++ b/tools/tests/StrataLint.ScriptTests/StandaloneLeanBootstrapScriptTests.cs
+@@ -105,14 +105,16 @@ public sealed class StandaloneLeanBootstrapScriptTests
+             bin = Path.Combine(temporary.Path, "bin");
+             ScriptHarnessScratch.EnsureDirectory(bin);
+             foreach (var path in new[] { "Makefile", WrapperPath("lean"), WrapperPath("lean-cache-ensure"),
+-                "tools/scripts/worktree/lean-git/git" })
++                "tools/scripts/worktree/lean-git/git", ".config/mise/conf.d/reg-interface.toml" })
+                 ScriptHarnessScratch.CopyScriptInto(Path.Combine(TestRepositoryLayout.FindRoot(), path), Path.Combine(root, path));
+-            var physicalRoot = TestProcessRunner.Run("/bin/pwd", ["-P"], root,
+-                TestBudgets.ScriptProcessHangGuard, 1024);
+-            AssertSuccess(physicalRoot);
+-            root = Encoding.UTF8.GetString(physicalRoot.StandardOutput).Trim();
+-            AssertSuccess(TestProcessRunner.Run("git", ["init", "--quiet", root], root,
+-                TestBudgets.ScriptProcessHangGuard, 1024));
++            // Run the source bootstrap recipes alongside the host's real prerequisite rules.
++            Write("standalone.mk",
++                ".PHONY: standalone-lean standalone-lean-cache-ensure\n" +
++                "standalone-lean standalone-lean-cache-ensure: require-full-build | install-reg-interface\n" +
++                "standalone-lean:\n\t@/bin/bash tools/scripts/worktree/lean-cache-run.sh --build $(LEAN_TARGETS)\n" +
++                "standalone-lean-cache-ensure: export LEAN_CACHE_RESTORE_DEPENDENCIES := $(if $(filter command line,$(origin RESTORE_DEPENDENCIES)),$(value RESTORE_DEPENDENCIES),0)\n" +
++                "standalone-lean-cache-ensure:\n\t@/bin/bash tools/scripts/worktree/lean-cache-ensure.sh\n");
++            root = InitializeCheckout(root);
+             Write(projectDirectory + "/" + projectName + ".csproj", $$"""
+                 <Project Sdk="Microsoft.NET.Sdk">
+                   <PropertyGroup>
+@@ -134,6 +136,17 @@ public sealed class StandaloneLeanBootstrapScriptTests
+             WriteExecutable(Path.Combine(bin, "gh"), "exit 97");
+         }
+
++        private string InitializeCheckout(string directory)
++        {
++            var physicalRoot = TestProcessRunner.Run("/bin/pwd", ["-P"], directory,
++                TestBudgets.ScriptProcessHangGuard, 1024);
++            AssertSuccess(physicalRoot);
++            var checkout = Encoding.UTF8.GetString(physicalRoot.StandardOutput).TrimEnd('\n');
++            AssertSuccess(TestProcessRunner.Run("git", ["init", "--quiet", checkout], checkout,
++                TestBudgets.ScriptProcessHangGuard, 1024));
++            return checkout;
++        }
++
+         internal string[] CliCalls => Calls("cli.log");
+         internal string[] BuildCalls => Calls("bootstrap.log");
+         internal string[] LakeCalls => Calls("lake.log");
+@@ -144,20 +157,55 @@ public sealed class StandaloneLeanBootstrapScriptTests
+             using System;
+             using System.Diagnostics;
+             using System.IO;
+-            var root = Environment.GetEnvironmentVariable("LEAN_BOOTSTRAP_ROOT");
++            var root = Environment.GetEnvironmentVariable("LEAN_BOOTSTRAP_ROOT")
++                ?? throw new InvalidOperationException("LEAN_BOOTSTRAP_ROOT is missing");
+             File.AppendAllText(Path.Combine(root, "cli.log"), "{{marker}}\n");
+-            if (args is ["ensure-cache"]) return int.Parse(Environment.GetEnvironmentVariable("LEAN_BOOTSTRAP_PRODUCER_EXIT"));
++            if (args is ["ensure-cache"])
++                return int.Parse(Environment.GetEnvironmentVariable("LEAN_BOOTSTRAP_PRODUCER_EXIT")
++                    ?? throw new InvalidOperationException("LEAN_BOOTSTRAP_PRODUCER_EXIT is missing"));
+             if (args.Length < 3 || args[0] != "with-cache-reader" || args[1] != "--") return 92;
+             var start = new ProcessStartInfo(args[2]) { UseShellExecute = false };
+             foreach (var argument in args[3..]) start.ArgumentList.Add(argument);
+-            using var process = Process.Start(start);
++            using var process = Process.Start(start)
++                ?? throw new InvalidOperationException("Reader command did not start");
+             process.WaitForExit();
+             return process.ExitCode;
+             """);
+
+         internal void BreakSource() => Write(projectDirectory + "/Program.cs", "return MissingBootstrapSymbol;\n");
+
+-        internal ProcessOutput Make(string target) => Run(false, 0, "make", "-o", "install-tools", "-C", root, target, "FULL_BUILD=1");
++        internal ProcessOutput Make(string target)
++        {
++            var result = Run(false, 0, "make", "-o", "install-tools", "-C", root, "-f", "Makefile", "-f", "standalone.mk",
++                "standalone-" + target, "FULL_BUILD=1");
++            if (result.ExitCode == 0) VerifyComponent(target);
++            return result;
++        }
++
++        // Public Make targets consume a prebuilt DLL. Keep the runtime's staged files separate
++        // from the source wrappers and use the exact producer just built by those wrappers.
++        private void VerifyComponent(string target)
++        {
++            using var checkout = new TemporaryDirectory();
++            foreach (var path in new[] { "Makefile", "lean-toolchain", "lakefile.toml", "lake-manifest.json",
++                "Reg/lakefile.toml", "Reg/lake-manifest.json", ".config/mise/conf.d/reg-interface.toml",
++                ".config/mise/conf.d/reg-workspace.toml", target == "lean"
++                    ? "Meta/lean-build-workspace/mise.toml" : "Meta/lean-cache-ensure/mise.toml" })
++                ScriptHarnessScratch.CopyScriptInto(Path.Combine(TestRepositoryLayout.FindRoot(), path),
++                    Path.Combine(checkout.Path, path));
++            var workspace = InitializeCheckout(checkout.Path);
++            var builds = BuildCalls.Length;
++            AssertSuccess(Run(true, 0, "/usr/bin/env", $"LEAN_BOOTSTRAP_ROOT={workspace}",
++                "make", "-C", workspace, target, "FULL_BUILD=1"));
++            Assert.Equal(builds, BuildCalls.Length);
++            Assert.Equal(Enumerable.Repeat(CliCalls[^1], target == "lean" ? 4 : 1),
++                ScriptHarnessScratch.ReadRecordedCalls(Path.Combine(workspace, "cli.log")));
++            Assert.Equal(target == "lean"
++                ? new[] { "--log-level=error build", $"--log-level=error -d {workspace}/tools/lean-inspector build",
++                    $"--log-level=error -d {workspace}/Reg build",
++                    $"--log-level=error -d {workspace}/tools/lean-inspector-reg build" }
++                : [], ScriptHarnessScratch.ReadRecordedCalls(Path.Combine(workspace, "lake.log")));
++        }
+
+         internal ProcessOutput Wrapper(string target, bool prebuilt, int producerExit = 0) => Run(prebuilt, producerExit,
+             new[] { "/bin/bash", Path.Combine(root, WrapperPath(target)) }
+diff --git a/tools/tests/StrataLint.WorkflowScript.Tests/LeanCacheEnsureScriptTests.cs b/tools/tests/StrataLint.WorkflowScript.Tests/LeanCacheEnsureScriptTests.cs
+index 56856bdeae6ff8fe2553b2c678712c35c8ddaaa8..4d26cbf21788603268efb0b2bcd0fe298adf8b99 100644
+--- a/tools/tests/StrataLint.WorkflowScript.Tests/LeanCacheEnsureScriptTests.cs
++++ b/tools/tests/StrataLint.WorkflowScript.Tests/LeanCacheEnsureScriptTests.cs
+@@ -19,17 +19,53 @@ public sealed class LeanCacheEnsureScriptTests
+         var installed = InstallScript(fixture.Path);
+         File.Copy(Path.Combine(TestRepositoryLayout.FindRoot(), "Makefile"),
+             Path.Combine(installed.Repository, "Makefile"));
++        foreach (var profile in new[] { ".config/mise/conf.d/reg-interface.toml", "Meta/lean-cache-ensure/mise.toml" })
++        {
++            var target = Path.Combine(installed.Repository, profile);
++            Directory.CreateDirectory(Path.GetDirectoryName(target)!);
++            File.Copy(Path.Combine(TestRepositoryLayout.FindRoot(), profile), target);
++        }
+         Directory.CreateDirectory(installed.Bin);
+-        var dotnet = Path.Combine(installed.Bin, "dotnet");
+-        File.WriteAllText(dotnet, "#!/bin/bash\nprintf '%s\\n' \"$@\" > \"$DOTNET_ARGUMENTS\"\n");
+-        File.SetUnixFileMode(dotnet,
+-            UnixFileMode.UserRead | UnixFileMode.UserWrite | UnixFileMode.UserExecute);
+-
+-        var result = TestProcessRunner.Run("/bin/bash",
+-            ["-c", "PATH=\"$1:$PATH\" DOTNET_ARGUMENTS=\"$2\" exec make -o install-tools lean-cache-ensure FULL_BUILD=1 RESTORE_DEPENDENCIES=\"$3\"",
+-                "restore-option-test", installed.Bin, installed.ArgumentsPath, option],
++        TestExecutable.WriteExecutable(Path.Combine(installed.Bin, "mise"), """
++            #!/bin/bash
++            set -eu
++            [[ $1 == -C ]]
++            if [[ $2 == "$PWD/.config/mise/conf.d" ]]; then
++              [[ $MISE_OVERRIDE_CONFIG_FILENAMES == reg-interface.toml && -s "$2/reg-interface.toml" ]]
++              case "$3" in
++                install) [[ $# == 4 && $4 == http:trureturing-interface-inventory ]] && touch "$PROBE/installed" ;;
++                which) [[ $4 == trureturing-interface-inventory || $4 == trureturing-reg-manifest ]]
++                       [[ $# == 6 && $5 == --tool && $6 == http:trureturing-interface-inventory ]]
++                       printf '%s\n' "$PROBE/$4" ;;
++                *) exit 90 ;;
++              esac
++              exit
++            fi
++            [[ $2 == Meta/lean-cache-ensure && -s "$2/mise.toml" && $MISE_ACTIVATE_AGGRESSIVE == 1 ]]
++            [[ $3 == exec && $4 == http:trureturing-compiled-judge-runtime && $5 == -- ]]
++            cd "$2"
++            shift 5
++            exec "$@"
++            """);
++        // Record the host handoff before the mock delegates to the script under test.
++        // The released runtime implements the producer arguments itself.
++        TestExecutable.WriteExecutable(Path.Combine(installed.Bin, "trureturing-compiled-judge-runtime"), """
++            #!/bin/bash
++            set -eu
++            [[ -f "$PROBE/installed" && $# == 3 && $1 == --host-root && $2 == "$PWD" && $3 == ensure-cache ]]
++            printf '%s\0' "$FULL_BUILD" "$LEAN_CACHE_RESTORE_DEPENDENCIES" >> "$PROBE/dispatch"
++            exec /bin/bash tools/scripts/worktree/lean-cache-ensure.sh
++            """);
++        TestExecutable.WriteExecutable(Path.Combine(installed.Bin, "dotnet"),
++            "#!/bin/bash\nprintf '%s\\n' \"$@\" >> \"$DOTNET_ARGUMENTS\"\n");
++
++        var result = TestProcessRunner.Run("/usr/bin/env",
++            ["-i", $"PATH={installed.Bin}:/usr/bin:/bin", $"DOTNET_ARGUMENTS={installed.ArgumentsPath}",
++                $"PROBE={installed.Bin}", "make", "--no-print-directory", "lean-cache-ensure",
++                "FULL_BUILD=1", $"RESTORE_DEPENDENCIES={option}"],
+             installed.Repository, TestBudgets.ScriptProcessHangGuard, 64 * 1024);
+-
++        Assert.Equal(new[] { "1", option, "" },
++            installed.DispatchText.Split('\0'));
+         Assert.Equal(exitCode, result.ExitCode);
+         if (exitCode != 0)
+         {
+@@ -41,6 +77,8 @@ public sealed class LeanCacheEnsureScriptTests
+             var arguments = installed.ArgumentsText.Split('\n', StringSplitOptions.RemoveEmptyEntries);
+             Assert.Contains("ensure-cache", arguments);
+             Assert.Equal(forwarded, arguments.Contains("--restore-dependencies"));
++            Assert.Equal(forwarded ? new[] { "ensure-cache", "--restore-dependencies" } : ["ensure-cache"],
++                arguments[Array.IndexOf(arguments, "ensure-cache")..]);
+         }
+     }
+
+@@ -197,6 +235,8 @@ public sealed class LeanCacheEnsureScriptTests
+
+         internal string DotnetCwdPath => Path.Combine(FixtureRoot, "dotnet-cwd");
+
++        internal string DispatchText => File.ReadAllText(Path.Combine(Bin, "dispatch"));
++
+         internal string ArgumentsText => File.ReadAllText(ArgumentsPath);
+
+         internal string DotnetCwdText => File.ReadAllText(DotnetCwdPath);
+diff --git a/tools/tests/StrataLint.WorkflowScript.Tests/MakeWorkflowTests.Dispatch.cs b/tools/tests/StrataLint.WorkflowScript.Tests/MakeWorkflowTests.Dispatch.cs
+index 4ce96b09893242d46d8b84f1840becda60721234..485dc035ab5bc63a06fa28501e4053d31070fdf6 100644
+--- a/tools/tests/StrataLint.WorkflowScript.Tests/MakeWorkflowTests.Dispatch.cs
++++ b/tools/tests/StrataLint.WorkflowScript.Tests/MakeWorkflowTests.Dispatch.cs
+@@ -165,25 +165,55 @@ public sealed partial class MakeWorkflowTests
+     [Fact]
+     public void RootMakefileExposesOnlyThinPrOpenAndPrWatchDispatch()
+     {
+-        var makefile = File.ReadAllText(Path.Combine(TestRepositoryLayout.FindRoot(), "Makefile"));
+-        var openRecipe = Recipe(makefile, "pr-open");
+-        var watchRecipe = Recipe(makefile, "pr-watch");
+-
++        var root = TestRepositoryLayout.FindRoot();
++        var makefile = File.ReadAllText(Path.Combine(root, "Makefile"));
+         Assert.Contains("AUTO_MERGE ?= 1", makefile, StringComparison.Ordinal);
+         Assert.Contains("pr: pr-open", makefile, StringComparison.Ordinal);
+-        Assert.Contains("$(if $(filter 1,$(DRAFT)),--draft,", openRecipe, StringComparison.Ordinal);
+-        Assert.Contains("$(if $(filter 1,$(AUTO_MERGE)),--auto-merge,)", openRecipe, StringComparison.Ordinal);
+-        Assert.Contains("--timeout-seconds \"$(WATCH_TIMEOUT_SECONDS)\"", openRecipe, StringComparison.Ordinal);
+-        Assert.Contains("--interval-seconds \"$(WATCH_INTERVAL_SECONDS)\"", openRecipe, StringComparison.Ordinal);
+-        Assert.Contains("--pr \"$(PR)\"", watchRecipe, StringComparison.Ordinal);
+-        Assert.Contains("--head-sha \"$(HEAD_SHA)\"", watchRecipe, StringComparison.Ordinal);
+-        Assert.Contains("--timeout-seconds \"$(WATCH_TIMEOUT_SECONDS)\"", watchRecipe, StringComparison.Ordinal);
+-        Assert.Contains("--interval-seconds \"$(WATCH_INTERVAL_SECONDS)\"", watchRecipe, StringComparison.Ordinal);
+-        foreach (var recipe in new[] { openRecipe, watchRecipe })
++
++        // Let Make select the rule after target-specific assignments, then join only continued lines.
++        string Dispatch(params string[] args)
+         {
++            var result = TestProcessRunner.Run("make", ["--no-print-directory", "-n", .. args], root,
++                BoundedProcessRunner.HangDetectionBudget, 64 * 1024);
++            Assert.True(result.ExitCode == 0, Encoding.UTF8.GetString(result.StandardError));
++            var expanded = Encoding.UTF8.GetString(result.StandardOutput).ReplaceLineEndings("\n")
++                .Replace("\\\n", "", StringComparison.Ordinal);
++            var recipe = Assert.Single(expanded.TrimEnd('\n').Split('\n'));
+             Assert.DoesNotContain("gh ", recipe, StringComparison.Ordinal);
+             Assert.DoesNotContain("while", recipe, StringComparison.Ordinal);
+             Assert.DoesNotContain("sleep", recipe, StringComparison.Ordinal);
++            return recipe;
++        }
++
++        var openRecipe = Recipe(makefile.ReplaceLineEndings("\n").Replace("\\\n", "", StringComparison.Ordinal), "pr-open");
++        Assert.Contains("$(if $(filter 1,$(DRAFT)),--draft,", openRecipe, StringComparison.Ordinal);
++        Assert.Contains("$(if $(filter 1,$(AUTO_MERGE)),--auto-merge)", openRecipe, StringComparison.Ordinal);
++        var open = Dispatch("pr-open", "DRAFT=0", "AUTO_MERGE=1");
++        Assert.StartsWith("mise exec http:chrono-pr -- chrono-pr pr-open --config .chrono-harness/pr-open.json --resolve-head ", open, StringComparison.Ordinal);
++        Assert.Contains("--head \"$HEAD\" --message-file \"$MESSAGE\"", open, StringComparison.Ordinal);
++        Assert.Contains("--watch-receipt", open, StringComparison.Ordinal);
++        Assert.Contains("--auto-merge", open, StringComparison.Ordinal);
++        Assert.DoesNotContain("--draft", open, StringComparison.Ordinal);
++        Assert.Contains("--timeout-seconds \"${WATCH_TIMEOUT_SECONDS:-${PR_WATCH_TIMEOUT_SECONDS:-4200}}\"", open, StringComparison.Ordinal);
++        Assert.Contains("--interval-seconds \"${WATCH_INTERVAL_SECONDS:-${PR_WATCH_INTERVAL_SECONDS:-10}}\"", open, StringComparison.Ordinal);
++        Assert.Equal(open.Replace("--auto-merge", "--draft", StringComparison.Ordinal),
++            Dispatch("pr-open", "DRAFT=1", "AUTO_MERGE=1"));
++        Assert.Equal(open.Replace("--auto-merge", "", StringComparison.Ordinal),
++            Dispatch("pr-open", "DRAFT=0", "AUTO_MERGE=0"));
++
++        Assert.Contains("pr-watch: export WATCH_PR_NUMBER := $(value PR)", makefile, StringComparison.Ordinal);
++        Assert.Contains("pr-watch: export WATCH_EXPECTED_HEAD := $(value HEAD_SHA)", makefile, StringComparison.Ordinal);
++        Assert.Contains("pr-watch: export WATCH_TIMEOUT := $(if $(WATCH_TIMEOUT_SECONDS),$(value WATCH_TIMEOUT_SECONDS),", makefile, StringComparison.Ordinal);
++        Assert.Contains("pr-watch: export WATCH_INTERVAL := $(if $(WATCH_INTERVAL_SECONDS),$(value WATCH_INTERVAL_SECONDS),", makefile, StringComparison.Ordinal);
++        foreach (var mode in new[] { "protected", "legacy" })
++        {
++            var watch = Dispatch("pr-watch", mode == "legacy" ? "PR_WATCH_EVENTS=legacy" : "PR_WATCH_EVENTS=");
++            if (mode == "protected")
++                Assert.StartsWith("mise exec http:chrono-pr -- chrono-pr pr-watch --protected-receipt ", watch, StringComparison.Ordinal);
++            Assert.Contains($"chrono-pr pr-watch --{mode}-receipt", watch, StringComparison.Ordinal);
++            Assert.Contains("--pr \"$WATCH_PR_NUMBER\" --head-sha \"$WATCH_EXPECTED_HEAD\"", watch, StringComparison.Ordinal);
++            Assert.Contains("--timeout-seconds \"$WATCH_TIMEOUT\"", watch, StringComparison.Ordinal);
++            Assert.Contains("--interval-seconds \"$WATCH_INTERVAL\"", watch, StringComparison.Ordinal);
+         }
+     }
+
+@@ -449,7 +479,8 @@ public sealed partial class MakeWorkflowTests
+         var makefile = File.ReadAllText(Path.Combine(root, "Makefile"));
+         Assert.DoesNotContain("DIGEST", Recipe(makefile, "filemap"), StringComparison.Ordinal);
+         Assert.DoesNotContain("scribe-release-fetch", Recipe(makefile, "filemap"), StringComparison.Ordinal);
+-        Assert.Contains("-- filemap", Recipe(makefile, "filemap"), StringComparison.Ordinal);
++        Assert.Equal("\t@mise exec http:trureturing-scribe-filemap -- trureturing-scribe filemap",
++            Recipe(makefile, "filemap"));
+
+         Assert.Equal(0, toolsResult.ExitCode);
+         var toolsOutput = System.Text.Encoding.UTF8.GetString(toolsResult.StandardOutput);

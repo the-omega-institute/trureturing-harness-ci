@@ -180,3 +180,39 @@ builds unchanged.
 Verify the digest and both trees before testing. To roll back, restore the
 #902 snapshot in a fresh private clone and repeat the unfiltered test.
 Compare all test IDs and outcomes, including any remaining failures.
+
+## Contributor fixtures for Lean, cache and standalone bootstrap
+
+The [patch](lean-contributor.patch) applies to the #908 test input. It
+keeps the project set, private registry, version table and dependency
+locks unchanged. Use `solution-source-v0.1.0-alpha.7.pr.907` only with
+the full contributor test.
+
+| Input | Value |
+| --- | --- |
+| Asset | `tools-213.pack`, 3,469,273 bytes, 1,701 objects |
+| SHA-256 | `71f4fcce5124e6e87d847d22d3745ebd85e8845496e6cc0dd578440861fd4e39` |
+| Shallow commit | `684c96c0c0670c7a393f12fc8491456b1793e5b6` |
+| Root tree | `27cbcd8a38c5efdbd83f1c696b2c379f90481888` |
+| Tools tree | `1a723ef01a430f4ab64d55388bb2db6fc7a3a94a` |
+| Registry SHA-256 | `ef2311818ed09457410445931411e213603bdd11d3631f12b137554ff5e54f98` |
+
+- [Lean fixtures](https://github.com/the-omega-institute/trureturing-harness-ci/issues/907)
+  separate the temporary runtime installation from the source and cache
+  under test. Make installs the Reg tools before either lookup. The host
+  tests use its real Makefile and record calls at the program boundary.
+  The downstream replay selects `native-report.mk` explicitly. During
+  cache preparation the private launcher passes the test workspace to
+  the pinned driver and runs the test's Python interpreter.
+- [Make dispatch](https://github.com/the-omega-institute/trureturing-harness-ci/issues/911)
+  checks PR arguments, the Scribe entry and the cache restore option.
+  The option tests record the handoff and exercise the historical script.
+  They do not contact GitHub.
+- [Standalone bootstrap](https://github.com/the-omega-institute/trureturing-harness-ci/issues/912)
+  checks both the historical source bootstrap and the public prebuilt
+  entry. A test producer and Lake recorder capture the call sequence.
+
+Verify the digest and both trees before running the unfiltered solution.
+To roll back, use the #908 URL, digest and commit in a new private checkout.
+Compare test IDs, display names and outcomes. Keep the standalone builds
+on #896.
