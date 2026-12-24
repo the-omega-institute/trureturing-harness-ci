@@ -114,7 +114,7 @@ index 6d2511c058da5d07e30b3e12c07cecd702a488f3..e688357677a5d6fcfdc9a10be212841e
          repository = self.root / "checkout with spaces"
          scripts = repository / "tools/scripts"
 diff --git a/tools/tests/StrataLint.WorkflowScript.Tests/MakeWorkflowTests.Dispatch.cs b/tools/tests/StrataLint.WorkflowScript.Tests/MakeWorkflowTests.Dispatch.cs
-index 485dc035ab5bc63a06fa28501e4053d31070fdf6..dad248353a898caf60179913d95024deabd4e080 100644
+index 485dc035ab5bc63a06fa28501e4053d31070fdf6..d6a06b45adb881c6bb0569fed6937c89c39bf767 100644
 --- a/tools/tests/StrataLint.WorkflowScript.Tests/MakeWorkflowTests.Dispatch.cs
 +++ b/tools/tests/StrataLint.WorkflowScript.Tests/MakeWorkflowTests.Dispatch.cs
 @@ -24,11 +24,76 @@ public sealed partial class MakeWorkflowTests
@@ -409,7 +409,7 @@ index 485dc035ab5bc63a06fa28501e4053d31070fdf6..dad248353a898caf60179913d95024de
 +            var result = TestProcessRunner.Run("/usr/bin/env",
 +                ["-i", $"PATH={sandbox.Path}:/usr/bin:/bin", "LC_ALL=C", "make", "--no-print-directory",
 +                    "-rRn", $"SHELL={shell}", "MAKE=make", .. args],
-+                root, BoundedProcessRunner.HangDetectionBudget, 1024 * 1024);
++                root, BoundedProcessRunner.HangDetectionBudget, args[0] == "-p" ? 1024 * 1024 : 64 * 1024);
 +            var error = Encoding.UTF8.GetString(result.StandardError);
 +            var output = Encoding.UTF8.GetString(result.StandardOutput).ReplaceLineEndings("\n");
 +            if (args[0] == "require-component")

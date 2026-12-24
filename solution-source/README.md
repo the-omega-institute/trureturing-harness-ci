@@ -226,17 +226,19 @@ Makefile and production worktree policy are unchanged. The prerelease is
 
 | Input | Value |
 | --- | --- |
-| Asset | `tools-213.pack`, 3,480,701 bytes, 1,701 objects |
-| SHA-256 | `272117701f906dcbd59d98153a50a158c8e361ad014738394a6e0d47114f9988` |
-| Shallow commit | `9497c4cfa163768586bf8cc521177336aee6bcf2` |
-| Root tree | `e026c54700a1c36061076f0fc34bfc7653927def` |
-| Tools tree | `eb3df4c852fbaf98ea8ae4a486bfc35b516e7454` |
+| Asset | `tools-213.pack`, 3,480,718 bytes, 1,701 objects |
+| SHA-256 | `c1e004a41de6de59e1a6f835359b460f4ef5dd2b2fa06727dda8898ef7bc82cf` |
+| Shallow commit | `1f15b5e0ea79822d37f45d67c7374513f420974b` |
+| Root tree | `f91ce5eb281eee7c53f3ea3db396272b04ecd39c` |
+| Tools tree | `af4212fcdb3a9295cd74b7457542a873d2f00a89` |
 | Registry SHA-256 | `ef2311818ed09457410445931411e213603bdd11d3631f12b137554ff5e54f98` |
 
 - [Make dispatch](https://github.com/the-omega-institute/trureturing-harness-ci/issues/915)
   checks a separate list of 66 default targets and 31 help lines. A dry
   run substitutes the recipe shell to prevent recursive execution. It
-  checks command order, arguments and order-only prerequisites. The historical caller keeps its
+  checks command order, arguments and order-only prerequisites. Recipe
+  previews retain the 64 KiB limit. Only the Make database query uses
+  the 1 MiB limit. The historical caller keeps its
   own recipe checks. The preview does not open a PR or publish a release.
 - [Low disk admission](https://github.com/the-omega-institute/trureturing-harness-ci/issues/916)
   exercises the bundled script with its historical caller. Separately,
