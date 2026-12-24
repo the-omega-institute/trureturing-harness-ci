@@ -653,6 +653,7 @@ mod tests {
         assert!(message.contains("stdout.bytes=unknown"));
         assert!(message.contains("stderr.bytes.before-cancel=17#"));
         assert!(message.contains("has-exited.before-cleanup=false("));
+        assert!(message.contains("exit-wait.complete=unknown;"));
         let recovered = invoke("fixture-recover")
             .map_err(|failure| failure.detail)
             .unwrap();

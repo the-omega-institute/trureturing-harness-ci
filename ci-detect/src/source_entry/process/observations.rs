@@ -74,13 +74,8 @@ impl Observations {
     pub(super) fn timeout(&self, program: &str, seconds: u64, exited: bool) -> String {
         let mut state = self.0.lock().unwrap();
         state.record("cancellation.callback", "invoked", true);
-        if !exited {
-            state.record(
-                "exit-wait.complete",
-                "threw(System.Threading.Tasks.TaskCanceledException)",
-                true,
-            );
-        }
+        // The task status and its completion observation are separate samples.
+        // A pending child cannot tell us that the observer ran before cleanup.
         state.record(
             "has-exited.before-cleanup",
             format!("{exited}(cancel-before=true)"),
@@ -130,6 +125,29 @@ impl Observations {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn timeout_without_an_exit_observation_does_not_consume_a_sequence_number() {
+        let obs = Observations::new(true);
+        let snapshot = obs.timeout("git", 120, false);
+        // A late observation during cleanup cannot change the frozen message.
+        obs.record("exit-wait.complete", "completed");
+        assert!(snapshot.contains("exit-wait.complete=unknown;"));
+        assert!(snapshot.contains("cancellation.callback=invoked#2("));
+        assert!(snapshot.contains("has-exited.before-cleanup=false(cancel-before=true)#3("));
+        assert!(snapshot.ends_with("exit-wait=Canceled]"));
+    }
+
+    #[test]
+    fn timeout_while_draining_preserves_the_observed_exit() {
+        let obs = Observations::new(true);
+        obs.record("exit-wait.complete", "completed");
+        let snapshot = obs.timeout("git", 120, true);
+        assert!(snapshot.contains("exit-wait.complete=completed#2(cancel-requested=false)"));
+        assert!(snapshot.contains("cancellation.callback=invoked#3("));
+        assert!(snapshot.contains("has-exited.before-cleanup=true(cancel-before=true)#4("));
+        assert!(snapshot.ends_with("exit-wait=RanToCompletion]"));
+    }
 
     #[test]
     fn inherited_input_preserves_the_observed_reader_order() {
