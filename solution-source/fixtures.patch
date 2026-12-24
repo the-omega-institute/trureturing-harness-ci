@@ -1,0 +1,334 @@
+diff --git a/tools/TestSupport/StrataLint.AdmissionTestSupport/TransactionFixture.cs b/tools/TestSupport/StrataLint.AdmissionTestSupport/TransactionFixture.cs
+index 6d3afba8c592eee5167c21d66dabe5451bdae545..c2405fc4221980b28166be1fcacef649712d9a5f 100644
+--- a/tools/TestSupport/StrataLint.AdmissionTestSupport/TransactionFixture.cs
++++ b/tools/TestSupport/StrataLint.AdmissionTestSupport/TransactionFixture.cs
+@@ -78,10 +78,63 @@ internal sealed partial class TransactionFixture : IDisposable
+
+     internal string Root { get; }
+
++    internal void InstallDepositInputs()
++    {
++        var consumer = TestRepositoryLayout.FindRoot();
++        foreach (var path in new[]
++        {
++            ".config/mise/conf.d/reg-interface.toml",
++            "Meta/lean-deposit-standalone/mise.toml", "Meta/frozen-membership/mise.toml",
++            "Meta/scoped-report-workspace/mise.toml", "Meta/inspector-manifests/mise.toml",
++            "Reg/lakefile.toml", "Reg/lake-manifest.json", "lake-manifest.json",
++        })
++        {
++            var destination = Path.Combine(Root, path);
++            Directory.CreateDirectory(Path.GetDirectoryName(destination)!);
++            File.Copy(Path.Combine(consumer, path), destination, overwrite: true);
++        }
++    }
++
+     internal string BackfillContents() => File.ReadAllText(Path.Combine(Root, BackfillPath));
+
+     internal string EmissionContents() => File.ReadAllText(Path.Combine(Root, EmissionPath));
+
++    internal void PreparePackagedFreeze()
++    {
++        InstallDepositInputs();
++        var consumer = TestRepositoryLayout.FindRoot();
++        foreach (var document in FileMapDocuments.Resolve(
++            File.ReadAllBytes(Path.Combine(consumer, FileMapLoader.RelativePath)), FileMapLoader.RelativePath,
++            path => File.ReadAllBytes(Path.Combine(consumer, path))))
++            File.WriteAllBytes(Path.Combine(Root, document.Path), document.Bytes.AsSpan());
++        foreach (var path in new[] { "Meta/domains.yaml", "lean-report-inputs.json", "lean-toolchain" })
++            File.Copy(Path.Combine(consumer, path), Path.Combine(Root, path));
++        var source = ExactSixLineLean(Gid, "example : True := by trivial\n")
++            .Replace("   digest:", "   utility: none\n   digest:", StringComparison.Ordinal);
++        WriteFile(LeanPath, source);
++        var digest = Convert.ToHexStringLower(System.Security.Cryptography.SHA256.HashData(Encoding.UTF8.GetBytes(source)));
++        // Same canonical spacing and order as the packaged scoped report reader.
++        WriteFile("bin/scoped.json", """
++            {"modules": [{"declarations": [], "imports": ["Init"], "module": "D5.S0.Carrier.Probe", "source_path": "D5/S0/Carrier/Probe.lean", "source_sha256": "sha256:DIGEST"}], "schema": "stratalint-scoped-lean-report-v2"}
++            """.Replace("DIGEST", digest, StringComparison.Ordinal) + "\n");
++        // The synthetic example has no exported declarations. Double only the measurement.
++        WriteExecutable("measure", """
++            [[ $# == 3 && $1 == measure-dependencies && $(cat "$2") == '["D5.S0.Carrier.Probe"]' ]] || exit 78
++            printf 'measure:Probe\n' >> "$PLAYBOOK_TEST_CALLS"
++            echo '[{"module":"D5.S0.Carrier.Probe","strictEligible":false,"declarations":[]}]' > "$3"
++            """);
++        WriteExecutable("mise", """
++            real_mise=$(PATH="${PATH#*:}" command -v mise)
++            if [[ $* == '-C Meta/frozen-membership exec http:trureturing-frozen-refresh -- /usr/bin/which trureturing-frozen-refresh' ]]; then
++              printf '%s/bin/measure\n' "$PWD"
++            else
++              exec "$real_mise" "$@"
++            fi
++            """);
++        using var zip = System.IO.Compression.ZipFile.Open(Path.Combine(binPath, "materials.zip"),
++            System.IO.Compression.ZipArchiveMode.Create);
++    }
++
+     internal void ChangeFormalization()
+     {
+         WriteFile(LeanPath, ExactSixLineLean(Gid, "theorem probe : True := by\n  trivial\n"));
+@@ -270,6 +323,10 @@ internal sealed partial class TransactionFixture
+               [[ "$argument" != LEAN_REPORT=* ]] || report_path="${argument#LEAN_REPORT=}"
+             done
+             printf '{"schema":"synthetic-lean-report"}\n' > "$report_path"
++            if [[ -f bin/scoped.json ]]; then
++              cp bin/scoped.json "$report_path"
++              cp bin/materials.zip "$report_path.materials.zip"
++            fi
+             if [[ ${PLAYBOOK_STALE_REPORT:-0} != 1 ]]; then
+               cp D5/S0/Carrier/Probe.lean .report-source
+             fi
+diff --git a/tools/tests/StrataLint.PlaybookScript.Tests/DepositCoverWorkflowScriptTests.cs b/tools/tests/StrataLint.PlaybookScript.Tests/DepositCoverWorkflowScriptTests.cs
+index 3fff026885ed9ffae1feb491401919c61265ae15..0a9f81c68f59439301fbb757a607478e0424754c 100644
+--- a/tools/tests/StrataLint.PlaybookScript.Tests/DepositCoverWorkflowScriptTests.cs
++++ b/tools/tests/StrataLint.PlaybookScript.Tests/DepositCoverWorkflowScriptTests.cs
+@@ -21,6 +21,7 @@ public sealed partial class DepositCoverWorkflowScriptTests
+         using var fixture = new TransactionFixture();
+         fixture.ChangeFormalization();
+
++        if (throughMake) fixture.InstallDepositInputs();
+         var result = fixture.Run("deposit-uncovered", atomId: atomId, throughMake: throughMake);
+
+         Assert.NotEqual(0, result.ExitCode);
+@@ -41,25 +42,37 @@ public sealed partial class DepositCoverWorkflowScriptTests
+         var commitsBefore = fixture.CommitCount();
+         var backfillBefore = fixture.BackfillContents();
+
++        if (throughMake) fixture.PreparePackagedFreeze();
+         var result = fixture.Run("deposit-uncovered", atomId: null, throughMake: throughMake);
+
+         Assert.True(result.ExitCode == 0, Diagnostics(result));
+         Assert.Equal(1, fixture.FreezeCount());
+         Assert.Equal(commitsBefore, fixture.CommitCount());
+         Assert.Equal(backfillBefore, fixture.BackfillContents());
+-        Assert.Equal(
+-            [
+-                "make:lean-report-prepare", "make:lean-report-scoped",
+-                "dotnet:deposit-header-check",
+-                "make:emit",
+-                "dotnet:ledger-frozen",
+-                "dotnet:ledger-align",
+-                "dotnet:ledger-frozen",
+-            ],
+-            fixture.CallKinds());
+-        Assert.Contains(
+-            $"dotnet:deposit-header-check --target {TransactionFixture.LeanPath} --protected-base {fixture.HeadRevision()}",
+-            fixture.Calls());
++        if (throughMake)
++        {
++            Assert.Equal(["make:lean-report-prepare", "make:lean-report-scoped", "make:emit", "measure:Probe"],
++                fixture.CallKinds());
++            Assert.Contains($"DEPOSIT_HEADER_CHECKED SL-012 {LeanPath}", Diagnostics(result), StringComparison.Ordinal);
++            Assert.Contains($"detail=ledger-align --add {LeanPath}", Diagnostics(result), StringComparison.Ordinal);
++            Assert.Contains("changed=0 added=1 unchanged=0 conflicts=0", Diagnostics(result), StringComparison.Ordinal);
++        }
++        else
++        {
++            Assert.Equal(
++                [
++                    "make:lean-report-prepare", "make:lean-report-scoped",
++                    "dotnet:deposit-header-check",
++                    "make:emit",
++                    "dotnet:ledger-frozen",
++                    "dotnet:ledger-align",
++                    "dotnet:ledger-frozen",
++                ],
++                fixture.CallKinds());
++            Assert.Contains(
++                $"dotnet:deposit-header-check --target {TransactionFixture.LeanPath} --protected-base {fixture.HeadRevision()}",
++                fixture.Calls());
++        }
+         Assert.Contains(
+             $"PLAYBOOK_DEPOSIT_FROZEN gid={TransactionFixture.Gid}",
+             Diagnostics(result), StringComparison.Ordinal);
+diff --git a/tools/tests/StrataLint.ScriptTests/Fixtures/lean_release_verification.py b/tools/tests/StrataLint.ScriptTests/Fixtures/lean_release_verification.py
+index cc81433a4b0e23bc87a39978c35e04044d460113..9591816bcfd6070d071c10d4999c547d6c5da283 100644
+--- a/tools/tests/StrataLint.ScriptTests/Fixtures/lean_release_verification.py
++++ b/tools/tests/StrataLint.ScriptTests/Fixtures/lean_release_verification.py
+@@ -746,16 +746,63 @@ if sys.argv[0].endswith("lean_cache_release.py"):
+         self.assertNotEqual(0, production_fetch.returncode)
+         self.assertFalse((self.root / ".lake/build").exists())
+
++    def release_make(self, *, separate_source):
++        # Only the v4 publishers require a controller outside the prepared checkout.
++        host, options = self.root, []
++        if separate_source:
++            host = pathlib.Path(self.enterContext(tempfile.TemporaryDirectory()))
++            shutil.copy2(ROOT / "Makefile", host / "Makefile")
++            options.append("LEAN_CACHE_REPOSITORY=" + str(self.root))
++        for name in ("mise", "trureturing-compiler-publication", "trureturing-lean-cache-fetch"):
++            shutil.copyfile(pathlib.Path(__file__).with_name("lean_seed_transport_fake.py"), self.bin / name)
++            (self.bin / name).chmod(0o755)
++        return [shutil.which("make"), "-C", str(host), *options]
++
+     def test_verification_make_parameters_reach_the_same_program(self):
+-        self.verification_fixture()
+-        result = subprocess.run([shutil.which("make"), "-o", "install-tools", "-C", str(self.root), "lean-cache-to-github-without-mathlib",
+-            "LEAN_CACHE_MODE=verification", "LEAN_CACHE_SOURCE_REF=" + self.verification_ref,
+-            "LEAN_CACHE_SOURCE_COMMIT=" + self.verification_commit], text=True, capture_output=True,
+-            env=self.transport_environment(**self.verification_environment))
++        # Indexed verification must recover a strict subset before the full restore.
++        target = "D5/S0/Tower/GoldenGapWord"
++        write(self.root / (target + ".lean"), "def fixtureGap := 1\n")
++        build = self.root / ".lake/build"
++        write(build / "lib/lean" / (target + ".olean"), "scoped olean")
++        write(build / "lib/lean" / (target + ".ilean"), "scoped ilean")
++        write(build / "lib/lean" / (target + ".trace"),
++              '{"outputs":{"o":["fixture.olean"],"i":"fixture.ilean","c":"fixture.c"}}')
++        write(build / "ir" / (target + ".c"), "scoped C")
++        self.prepare_indexed_candidate()
++
++        # The non-indexed transport still owns the v1 namespace.
++        result = self.verification("publish", arguments=("--no-build",))
+         self.assertEqual(0, result.returncode, result.stdout + result.stderr)
+         self.assertIn('"status":"published"', result.stdout)
+         self.assertIn("lean-cache-verify-v1-", result.stdout)
+
++        # Make publishes the indexed snapshot for the same source and run.
++        indexed = subprocess.run([*self.release_make(separate_source=False), "lean-cache-to-github-without-mathlib",
++            "LEAN_CACHE_MODE=verification", "LEAN_CACHE_INDEXED=1", "LEAN_CACHE_PUBLISH_ONLY=1",
++            "LEAN_CACHE_SOURCE_REF=" + self.verification_ref, "LEAN_CACHE_SOURCE_COMMIT=" + self.verification_commit],
++            text=True, capture_output=True, env=self.transport_environment(**self.verification_environment,
++                LEAN_CACHE_RELEASE_VOLUMES="0", LEAN_CACHE_SOURCE_PREPARED="1", FAKE_BUILD_EXIT="91"))
++        self.assertEqual(0, indexed.returncode, indexed.stdout + indexed.stderr)
++        self.assertIn('"status":"published"', indexed.stdout)
++        published = json.loads(next(line.partition(" ")[2] for line in indexed.stdout.splitlines()
++                                    if line.startswith("LEAN_CACHE_PUBLISH ")))
++        self.assertEqual("published", published["status"])
++        tag = published["tag"]
++        self.assertTrue(tag.startswith("lean-cache-verify-v2-"), tag)
++        self.assertIn(tag.replace("lean-cache-verify-v2-", "lean-cache-verify-v1-"), result.stdout)
++        manifest = json.loads((self.remote / tag / "manifest.json").read_text())
++        restores = [json.loads(line.partition(" ")[2]) for line in indexed.stdout.splitlines()
++                    if line.startswith("LEAN_CACHE_FETCH ")]
++        self.assertEqual(["scoped", "unpacked"], [row["status"] for row in restores])
++        scoped = restores[0]
++        self.assertEqual((tag, ["D5.S0.Tower.GoldenGapWord"]), (scoped["resolved"], scoped["modules"]))
++        self.assertTrue(0 < scoped["data_bytes"] < manifest["archive_bytes"])
++        self.assertEqual((self.verification_ref, self.verification_commit, "123", "1"),
++                         tuple(manifest[key] for key in ("source_ref", "producer_commit_sha",
++                                                        "workflow_run_id", "workflow_run_attempt")))
++        self.assertEqual("scoped olean", (build / "lib/lean" / (target + ".olean")).read_text())
++        self.assertFalse((self.root / "build-runs").exists())
++
+     def candidate_transport(self, verb, tag="", **changes):
+         return self.transport(verb, arguments=("--mode", "candidate", "--source-commit",
+             self.verification_commit, "--tag", tag, *(("--no-build",) if verb == "publish" else ())),
+@@ -979,8 +1026,8 @@ if sys.argv[0].endswith("lean_cache_release.py"):
+         self.candidate_fixture()
+         environment = self.transport_environment(**{**self.verification_environment,
+             "GITHUB_ACTIONS": "false", "FAKE_BUILD_EXIT": "91"})
+-        publish = subprocess.run([shutil.which("make"), "-o", "install-tools", "-C", str(self.root),
+-            "lean-cache-to-github-without-mathlib", "LEAN_CACHE_REPOSITORY=" + str(self.root),
++        make = self.release_make(separate_source=True)
++        publish = subprocess.run([*make, "lean-cache-to-github-without-mathlib",
+             "LEAN_CACHE_MODE=candidate", "LEAN_CACHE_SOURCE_COMMIT=" + self.verification_commit,
+             "LEAN_CACHE_PUBLISH_ONLY=1"], text=True, capture_output=True, env=environment)
+         self.assertEqual(0, publish.returncode, publish.stdout + publish.stderr)
+@@ -988,12 +1035,14 @@ if sys.argv[0].endswith("lean_cache_release.py"):
+         tag = json.loads(next(line.partition(" ")[2] for line in publish.stdout.splitlines()
+                              if line.startswith("LEAN_CACHE_PUBLISH ")))["tag"]
+         shutil.rmtree(self.root / ".lake/build")
+-        fetch = subprocess.run([shutil.which("make"), "-o", "install-tools", "-C", str(self.root),
+-            "lean-cache-from-github-without-mathlib", "LEAN_CACHE_REPOSITORY=" + str(self.root),
++        fetch = subprocess.run([*make, "lean-cache-from-github-without-mathlib",
+             "LEAN_CACHE_MODE=candidate", "LEAN_CACHE_SOURCE_COMMIT=" + self.verification_commit,
+             "LEAN_CACHE_TAG=" + tag], text=True, capture_output=True,
+-            env={**environment, **self.candidate_consumer()})
++            env={**environment, **self.candidate_consumer(), "GITHUB_ENV": str(self.root / "env"),
++                 "GITHUB_OUTPUT": str(self.root / "output")})
+         self.assertEqual(0, fetch.returncode, fetch.stdout + fetch.stderr)
++        self.assertEqual("STRATALINT_RELEASE_CACHE_SEEDED=1\n", (self.root / "env").read_text())
++        self.assertEqual("restored=true\n", (self.root / "output").read_text())
+         self.assertEqual("locally-produced-olean", (self.root / ".lake/build/lib/lean/D5/A.olean").read_text())
+         self.assertFalse((self.root / "build-runs").exists())
+
+diff --git a/tools/tests/StrataLint.ScriptTests/Fixtures/lean_seed_contract.py b/tools/tests/StrataLint.ScriptTests/Fixtures/lean_seed_contract.py
+index 95bbbebfb81acba84bbfb2b0d30a4bd3e3381422..076658230b3da9b17dac844949fbda100b2b87f6 100644
+--- a/tools/tests/StrataLint.ScriptTests/Fixtures/lean_seed_contract.py
++++ b/tools/tests/StrataLint.ScriptTests/Fixtures/lean_seed_contract.py
+@@ -738,7 +738,8 @@ ctypes.CDLL = cdll
+     def test_local_make_publication_and_restore_use_current_protected_head(self):
+         # Local make callers publish clean protected-dev snapshots with UTC suffixes.
+         before = datetime.datetime.now(datetime.timezone.utc)
+-        result = subprocess.run([shutil.which("make"), "-o", "install-tools", "-C", str(self.root), "lean-cache-to-github-without-mathlib"],
++        result = subprocess.run([*self.release_make(separate_source=True),
++            "lean-cache-to-github-without-mathlib", "LEAN_CACHE_PUBLISH_ONLY=1"],
+             text=True, capture_output=True, env=self.transport_environment(**self.local_environment(),
+                 FAKE_GH_LOG=str(self.root / "local-gh-calls")))
+         after = datetime.datetime.now(datetime.timezone.utc)
+@@ -757,6 +758,8 @@ ctypes.CDLL = cdll
+         self.assertEqual(suffix, manifest["publication_id"])
+         self.assertNotIn("workflow_run_id", manifest)
+         calls = [json.loads(line) for line in (self.root / "local-gh-calls").read_text().splitlines()]
++        self.assertIn(["api", "repos/fixture/cache/branches/dev"], [call[:2] for call in calls])
++        self.assertFalse((self.root / "build-runs").exists())
+         self.assertFalse(any(call[0] == "api" and "/actions/" in call[1] for call in calls))
+         second = self.transport("publish", **self.local_environment())
+         self.assertIn('"status":"published"', second.stdout)
+diff --git a/tools/tests/StrataLint.ScriptTests/Fixtures/lean_seed_transport_fake.py b/tools/tests/StrataLint.ScriptTests/Fixtures/lean_seed_transport_fake.py
+index 05a6f9df7fc1d01b5a000e20bad1f19fe3c8acb5..6601fd14011044399c7f379b6504c13e3b857e55 100644
+--- a/tools/tests/StrataLint.ScriptTests/Fixtures/lean_seed_transport_fake.py
++++ b/tools/tests/StrataLint.ScriptTests/Fixtures/lean_seed_transport_fake.py
+@@ -1,4 +1,49 @@
+-"""Private GitHub executable fixture used by release transport tests."""
++#!/usr/bin/env python3
++"""Private executable fixtures used by release transport tests."""
++import os
++from pathlib import Path
++import sys
++
++
++def run_component(program, args):
++    # Only translate the component interface. Let the fixture's transport
++    # produce the receipts, archives, restored files and exit status.
++    root = Path(__file__).resolve().parents[1]
++    if Path(os.environ["FAKE_REMOTE"]).resolve() != root / "remote":
++        sys.exit("expected the fixture's private remote")
++    mode = os.environ["LEAN_CACHE_MODE"]
++    profile, operation = {
++        "candidate": ("Meta/candidate-v4-publisher", "publish-candidate-v4"),
++        "production": ("Meta/custom-v4-publisher", "publish-custom-v4"),
++        "verification": ("Meta/verification-indexed-runtime", "publish-verified-indexed"),
++    }[mode]
++    if program == "mise":
++        split = args.index("--")
++        options, command = args[:split], args[split + 1:]
++        if options == ["-C", profile, "exec", "http:trureturing-compiler-cache"]:
++            if command[:2] != ["/bin/sh", "-c"] or command[-5] != "trureturing-compiler-publication":
++                sys.exit("unexpected publication command")
++        elif options != ["exec", "http:trureturing-compiler-cache", "http:chrono-compiler-restore-cache",
++                         "http:trureturing-lean-report"] or command[0] != "trureturing-lean-cache-fetch":
++            sys.exit("unexpected component invocation")
++        os.execvp(command[0], command)
++    if program == "trureturing-compiler-publication":
++        action, source, ref, commit = args
++        if action != operation or Path(source).resolve() != root or os.environ["LEAN_CACHE_PUBLISH_ONLY"] != "1":
++            sys.exit("unexpected publication request")
++        request = ["publish", "--repository", source, "--mode", mode, "--source-ref", ref,
++                   "--source-commit", commit, "--no-build"]
++        if mode == "verification":
++            request.append("--indexed")
++    elif program == "trureturing-lean-cache-fetch" and args[0] == "--repository" and Path(args[1]).resolve() == root:
++        request = ["fetch", *args]
++    else:
++        sys.exit("unexpected release request")
++    os.execv(sys.executable, [sys.executable, "-B", root / "tools/scripts/worktree/lean_cache_release.py", *request])
++
++
++if __name__ == "__main__":
++    run_component(Path(sys.argv[0]).name, sys.argv[1:])
+
+ FAKE_GH = '''#!/usr/bin/env python3
+ import hashlib, json, os, pathlib, shutil, sys
+diff --git a/tools/tests/StrataLint.ScriptTests/UtilityDepositEntryTests.cs b/tools/tests/StrataLint.ScriptTests/UtilityDepositEntryTests.cs
+index c2c66f6d69e3a8b2f4b77bf03bcdaba0f5411eee..cca54f9e1cb8be3c7a2c75e6dc30464fe95897c5 100644
+--- a/tools/tests/StrataLint.ScriptTests/UtilityDepositEntryTests.cs
++++ b/tools/tests/StrataLint.ScriptTests/UtilityDepositEntryTests.cs
+@@ -79,6 +79,7 @@ public sealed class UtilityDepositEntryTests
+             shift
+             exec "$UTILITY_TEST_CLI" "$@"
+             """);
++        fixture.InstallDepositInputs();
+         var baseline = Encoding.UTF8.GetString(RequireSuccess(TestProcessRunner.Run("git", ["rev-parse", "HEAD"], root,
+             TestBudgets.LeanProcessHangGuard, 8 * 1024 * 1024)).StandardOutput).Trim();
+         var result = TestProcessRunner.Run("env", [

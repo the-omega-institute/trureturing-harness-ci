@@ -110,3 +110,38 @@ repository containing both packs with `git diff a9ef1201 ce88e801 -- tools`.
 To reproduce the previous failure, select the #896 test pack and its original
 digest and revision in a fresh checkout. Keep the 18.1.2 version table in
 both runs. This change leaves the two standalone builds on #896.
+
+## Contributor fixtures for deposit, cache and project registration
+
+Use `solution-source-v0.1.0-alpha.5.pr.902` for the private contributor
+test only. Keep both standalone builds on #896. The [test changes](fixtures.patch)
+apply to the #898 tree. The [registry change](registry.patch) applies to
+the host registry at [27d5c177](https://github.com/the-omega-institute/trureturing/blob/27d5c177015505db397401bbb3bea45b7bcf641d/Meta/engineering-projects.json).
+The snapshot includes the resulting registry alongside the tools tree.
+
+| Input | Value |
+| --- | --- |
+| Asset | `tools-213.pack`, 3,456,001 bytes, 1,699 objects |
+| SHA-256 | `31dbda30b33cfb290f8ab6dc987fc23148982fdfec3cb88f6119a43339cf8e35` |
+| Shallow commit | `93d72648b9932e293826c167c02722ae2bd2e81a` |
+| Root tree | `e3a79b00b1d08f0f5afc574dddd256e4183eced9` |
+| Tools tree | `5722a04b2b27c191fb130528b596627fd91a4622` |
+| Registry SHA-256 | `ef2311818ed09457410445931411e213603bdd11d3631f12b137554ff5e54f98` |
+
+- [Deposit tests](https://github.com/the-omega-institute/trureturing-harness-ci/issues/902)
+  supply the manifests and profiles needed by the public Make route. The freeze
+  fixture uses a synthetic scoped report and doubles dependency measurement.
+  The two utility cases still run Lean.
+- [Cache tests](https://github.com/the-omega-institute/trureturing-harness-ci/issues/903)
+  exercise the current Make parameters against a private transport. They
+  check both scoped and complete recovery. They do not publish to GitHub.
+- [Project checks](https://github.com/the-omega-institute/trureturing-harness-ci/issues/904)
+  need the HeaderScript entry for the historical 53-project solution. Apply
+  the paired registry only in the disposable host clone. Reject a changed
+  host registry or a different file type before writing. Leave the production
+  registry unchanged.
+
+Verify the digest, shallow commit and both trees before running the same
+unfiltered test with YamlDotNet 18.1.2. For rollback, use #898 in a new
+private clone with the host registry. Compare test identities and outcomes
+even when unrelated failures cause a nonzero exit.
