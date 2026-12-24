@@ -314,6 +314,26 @@ const PREPARE_PACKAGE: workspace_package::Package = workspace_package::Package {
                 ),
             ],
         },
+        workspace_package::Release {
+            version: "0.1.0-alpha.66.pr.839.from.337",
+            assets: &[
+                (
+                    "linux-arm64",
+                    "sha256:2c43fcd915aae6497fac74f50edc86ba8643520c5d54ddfeb331001e4e7ba52d",
+                    "e8368f359dbdc4197535ccabecba4ebe84e2ee6529dc02606254a8d5ee6e0642",
+                ),
+                (
+                    "linux-x64",
+                    "sha256:90d94bbc396539c3eea8e576b9bee41f068dab9f3b1326cf8f20010a42c9ae95",
+                    "8e57f5ebafed0a402e58f9222ef7c310266934f894d4c4ac5926fff3e75da042",
+                ),
+                (
+                    "macos-arm64",
+                    "sha256:717717351efb91705dfa6aac7920086f679bb56f4234ee90f8020fc2ee8358f0",
+                    "03de8f138410c71078242c0e81c1cc5582fa7f2f694584be1134cad6254205aa",
+                ),
+            ],
+        },
     ],
 };
 
@@ -517,6 +537,7 @@ mod tests {
             "0.1.0-alpha.6.pr.298",
             "0.1.0-alpha.7.pr.301",
             "0.1.0-alpha.9.pr.337",
+            "0.1.0-alpha.66.pr.839.from.337",
         ];
         assert_eq!(versions.len(), PREPARE_PACKAGE.releases.len());
         for version in versions {
@@ -533,6 +554,15 @@ mod tests {
                         .unwrap(),
                     executable
                 );
+                if version == "0.1.0-alpha.66.pr.839.from.337" {
+                    let original = PREPARE_PACKAGE
+                        .releases
+                        .iter()
+                        .find(|r| r.version == "0.1.0-alpha.9.pr.337")
+                        .unwrap();
+                    let &(_, _, native) = original.assets.iter().find(|a| a.0 == platform).unwrap();
+                    assert_eq!(executable, native);
+                }
                 for &(other, _, _) in release.assets {
                     if other != platform {
                         assert!(
