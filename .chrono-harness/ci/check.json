@@ -21,6 +21,7 @@
       "oeis-readings/target/",
       "ci-detect/target/",
       "operator-await/target/",
+      "solution-filemap/target/",
       "tool-headroom/target/",
       "transcript-selfaudit/target/",
       "nyx-broker/target/",
@@ -68,6 +69,12 @@
           "test:transcript-selfaudit-tests"
         ],
         "report_path": ".chrono-harness/state/transcript-selfaudit-tests/check.json"
+      },
+      "solution-filemap-tests": {
+        "tests": [
+          "test:solution-filemap-tests"
+        ],
+        "report_path": ".chrono-harness/state/solution-filemap-tests/check.json"
       },
       "tool-headroom-tests": {
         "tests": [
