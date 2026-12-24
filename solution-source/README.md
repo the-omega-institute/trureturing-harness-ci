@@ -60,3 +60,28 @@ commit as the shallow boundary, restore the original tag locally and
 check out that tag in a new directory. Confirm HEAD and the full index
 before running `make -C tools dotnet`. Keep restore failures visible.
 The standalone checkout does not need a host test marker.
+
+## Locked builds with YamlDotNet 18.1.2
+
+The [dependency repair](https://github.com/the-omega-institute/trureturing/issues/46653)
+uses the three files in `solution-source-v0.1.0-alpha.3.pr.896`. Each snapshot
+has the corresponding original commit above as its parent. Only
+`Directory.Packages.props` and the locks that reference YamlDotNet change.
+The pack contains the new commit and its complete tree. The original
+releases remain available for reproducing the 16.3.0 audit failure.
+
+| Input | Contributor test (#213) | Earlier build (#226) | Default build (#229) |
+| --- | --- | --- | --- |
+| Asset | `tools-213.pack` | `tools-226.pack` | `tools-229.pack` |
+| Commit | `a9ef1201911eaf9f43ea8f08b2b1c3456ab8ca65` | `9f4354443e8c3688fbbcc0266b1744ca8f4c9030` | `f0da65d79f644e9d8845264b2d50181e180fd348` |
+| SHA-256 | `d261d82f9689c5ba51ff6d50efe465b4711d9d8a9920586ad73ce46fb08a65f9` | `cfb1ffdf614cdae4876e6ba2e081cc218f03054ad514e149853b9ec102373cef` | `a875ca4418207de3da7f3b2a34ba6f69ff07dce6e42d670878438f19543fd7d6` |
+| Updated locks | 35 | 36 | 35 |
+
+Verify the digest and use the new commit as the shallow boundary.
+For a standalone checkout, use the local tag `solution-226-yamldotnet-18.1.2`
+or `solution-229-yamldotnet-18.1.2` and run `make -C tools dotnet` as above.
+For the full test, restore the #213 tools tree
+`b9bea881c4a3f16d7bdadd386f6b68c913ff399d` with the host's 18.1.2 version
+table. Keep the source marker, index checks and unfiltered test command.
+When replaying the old test, restore its version table along with the old
+snapshot. Keep NuGet auditing enabled in both cases.
