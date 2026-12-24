@@ -90,8 +90,8 @@ snapshot. Keep NuGet auditing enabled in both cases.
 
 [Issue #898](https://github.com/the-omega-institute/trureturing-harness-ci/issues/898)
 provides a separate contributor test input in
-`solution-source-v0.1.0-alpha.4.pr.898`. The only change from the #896 test
-snapshot is `tools/tests/StrataLint.LeanCacheScript.Tests/Fixtures/lean_build_lock_contract.py`.
+`solution-source-v0.1.0-alpha.4.pr.898`. The [reviewable change](lean-build-lock.patch) from the
+#896 test snapshot affects only `tools/tests/StrataLint.LeanCacheScript.Tests/Fixtures/lean_build_lock_contract.py`.
 It copies the host's real Lake manifests, toolchain and mise profiles before
 invoking `make lean`. Each test limits Git discovery to the temporary
 directory and uses private mise state and shims. The direct wrapper, test
