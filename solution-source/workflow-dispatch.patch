@@ -1,0 +1,808 @@
+diff --git a/tools/tests/StrataLint.WorkflowScript.Tests/Fixtures/host_cleanup_tests.py b/tools/tests/StrataLint.WorkflowScript.Tests/Fixtures/host_cleanup_tests.py
+index 6d2511c058da5d07e30b3e12c07cecd702a488f3..e688357677a5d6fcfdc9a10be212841edfd55ce2 100644
+--- a/tools/tests/StrataLint.WorkflowScript.Tests/Fixtures/host_cleanup_tests.py
++++ b/tools/tests/StrataLint.WorkflowScript.Tests/Fixtures/host_cleanup_tests.py
+@@ -340,7 +340,16 @@ class HostCleanupTests(unittest.TestCase):
+         scripts.mkdir(parents=True)
+         shutil.copy(SCRIPT, scripts / SCRIPT.name)
+         shutil.copy(SCRIPT.with_name("worktree-init.sh"), scripts / "worktree-init.sh")
+-        shutil.copy(SCRIPT.parents[2] / "Makefile", repository / "Makefile")
++        # Replay the bundled script with its historical caller. The next test checks the host Makefile.
++        (repository / "Makefile").write_text(
++            'SHELL := /bin/bash\n'
++            'BASE ?= origin/dev\n'
++            'ALLOW_LOW_DISK ?= 0\n'
++            'WORKTREE_DEST = $(if $(DEST),$(DEST),../trureturing-$(NAME))\n'
++            'worktree:\n'
++            '\t@/bin/bash tools/scripts/worktree-init.sh "$(KIND)" "$(NAME)" "$(WORKTREE_DEST)" "$(BASE)" "$${WORKTREE_ALLOW_LOW_DISK}"\n'
++            'worktree: export WORKTREE_REUSE_ANY := $(if $(DEST),0,1)\n'
++            'worktree: export WORKTREE_ALLOW_LOW_DISK := $(if $(filter command line,$(origin ALLOW_LOW_DISK)),$(value ALLOW_LOW_DISK),0)\n')
+         bin_dir = self.root / "bin"
+         bin_dir.mkdir()
+         python = bin_dir / "python3"
+@@ -355,8 +364,8 @@ class HostCleanupTests(unittest.TestCase):
+         dotnet.write_text("#!/bin/sh\nprintf 'DOTNET_INVOKED\\nDISK_CHECK_PENDING=%s\\n' \"${WORKTREE_REQUIRE_DISK_CHECK:-0}\"\n")
+         python.chmod(0o700)
+         dotnet.chmod(0o700)
+-        env = dict(os.environ, PATH=str(bin_dir) + os.pathsep + os.environ["PATH"], TEST_DISK_FREE="4")
+-        arguments = ["make", "-o", "install-tools", "-C", str(repository), "worktree", "KIND=governance", "NAME=test", "DEST=../new tree"]
++        env = {"PATH": str(bin_dir) + os.pathsep + os.environ["PATH"], "TEST_DISK_FREE": "4"}
++        arguments = ["make", "-C", str(repository), "worktree", "KIND=governance", "NAME=test", "DEST=../new tree"]
+         blocked = subprocess.run(arguments, cwd=self.root, env=env, capture_output=True, text=True)
+         self.assertNotEqual(0, blocked.returncode)
+         self.assertIn("WORKTREE_LOW_DISK", blocked.stderr)
+@@ -372,6 +381,8 @@ class HostCleanupTests(unittest.TestCase):
+         self.assertEqual(0, exact.returncode, exact.stderr)
+         invalid = subprocess.run(arguments + ["ALLOW_LOW_DISK=2"], cwd=self.root, env=env, capture_output=True, text=True)
+         self.assertNotEqual(0, invalid.returncode)
++        self.assertIn("WORKTREE_INIT_INVALID_ALLOW_LOW_DISK", invalid.stderr)
++        self.assertNotIn("WORKTREE_LOW_DISK", invalid.stderr)
+         self.assertNotIn("DOTNET_INVOKED", invalid.stdout)
+         implicit = subprocess.run([arg for arg in arguments if not arg.startswith("DEST=")],
+                                   cwd=self.root, env=env, capture_output=True, text=True)
+@@ -387,6 +398,72 @@ class HostCleanupTests(unittest.TestCase):
+         self.assertIn("DISK_CHECK_PENDING=1", existing.stdout)
+         self.assertNotIn("WORKTREE_LOW_DISK", existing.stderr)
+
++    def test_worktree_make_preserves_allocator_disk_inputs_and_refusal(self):
++        host = SCRIPT.parents[2]
++        repository = self.root / "checkout with spaces"
++        profile = repository / "Meta/worktree-allocator"
++        profile.mkdir(parents=True)
++        shutil.copy(host / "Makefile", repository / "Makefile")
++        mise = self.root / "mise"
++        mise.write_text(
++            '#!/bin/sh\nset -eu\n'
++            'test "$1" = -C && test "$2" = Meta/worktree-allocator || exit 91\n'
++            'test "$3" = exec && test "$4" = http:chrono-worktree && test "$5" = -- || exit 92\n'
++            'cd "$2"\nshift 5\nexport VIA_MISE=1\nexec "$@"\n')
++        allocator = self.root / "chrono-worktree"
++        allocator.write_text(
++            '#!/bin/sh\nset -eu\ntest "$VIA_MISE" = 1\ntest "$PWD" = "$CHECKOUT"\n'
++            'printf "%s\\0" "$@"\n'
++            'if [ "$RECORDER_EXIT" != 0 ]; then echo "allocator refused $RECORDER_EXIT" >&2; fi\n'
++            'exit "$RECORDER_EXIT"\n')
++        for command in (mise, allocator):
++            command.chmod(0o700)
++        env = {"PATH": str(self.root) + ":/usr/bin:/bin", "CHECKOUT": str(repository), "RECORDER_EXIT": "0"}
++        args = ["make", "--no-print-directory", "worktree", "KIND=governance", "NAME=test"]
++        pin = profile / "mise.toml"
++        for empty in (False, True):
++            if empty:
++                pin.touch()
++            missing = subprocess.run(args + ["DEST=../new tree"], cwd=repository, text=True, capture_output=True, env=env)
++            self.assertEqual(2, missing.returncode)
++            self.assertIn("missing or empty worktree pin: Meta/worktree-allocator/mise.toml", missing.stderr)
++            self.assertEqual("", missing.stdout)
++        shutil.copy(host / "Meta/worktree-allocator/mise.toml", pin)
++
++        # The recorder checks dispatch and error propagation. It makes no disk decision.
++        for override, inherited, implicit, existing, status in (
++            (None, False, False, False, 37), (None, True, False, False, 37),
++            ("0", True, False, False, 0), ("1", False, False, False, 0),
++            ("2", False, False, False, 38), (None, False, True, False, 0),
++            ("", True, False, False, 38), (None, False, False, True, 0),
++        ):
++            with self.subTest(override=override, inherited=inherited, implicit=implicit, existing=existing):
++                dest = "../trureturing-test" if implicit else "../new tree"
++                if existing:
++                    (repository / dest).mkdir()
++                command = args.copy()
++                if not implicit:
++                    command.append("DEST=" + dest)
++                if override is not None:
++                    command.append("ALLOW_LOW_DISK=" + override)
++                inputs = dict(env, RECORDER_EXIT=str(status))
++                if inherited:
++                    inputs["ALLOW_LOW_DISK"] = "1"
++                result = subprocess.run(command, cwd=repository, text=True, capture_output=True, env=inputs)
++                self.assertEqual(2 if status else 0, result.returncode, result.stderr)
++                self.assertEqual([
++                    "allocate", "--host-root", ".", "--kind", "governance", "--name", "test",
++                    "--path", dest, "--base", "origin/dev", "--selection", "any" if implicit else "exact",
++                    "--allow-low-disk", "0" if override is None else override, "--identity-env", "WORKTREE_AGENT_ID",
++                    "--identity-env", "CODEX_THREAD_ID=codex", "--identity-env", "CODEX_SESSION_ID=codex",
++                    "--identity-env", "CLAUDE_CODE_SESSION_ID=claude", "",
++                ], result.stdout.split("\0"))
++                if status:
++                    self.assertIn(f"allocator refused {status}\n", result.stderr)
++                else:
++                    self.assertEqual("", result.stderr)
++                self.assertEqual(existing, (repository / dest).exists())
++
+     def test_cleanup_make_forwards_paths_flags_and_literal_shell_characters(self):
+         repository = self.root / "checkout with spaces"
+         scripts = repository / "tools/scripts"
+diff --git a/tools/tests/StrataLint.WorkflowScript.Tests/MakeWorkflowTests.Dispatch.cs b/tools/tests/StrataLint.WorkflowScript.Tests/MakeWorkflowTests.Dispatch.cs
+index 485dc035ab5bc63a06fa28501e4053d31070fdf6..d6a06b45adb881c6bb0569fed6937c89c39bf767 100644
+--- a/tools/tests/StrataLint.WorkflowScript.Tests/MakeWorkflowTests.Dispatch.cs
++++ b/tools/tests/StrataLint.WorkflowScript.Tests/MakeWorkflowTests.Dispatch.cs
+@@ -24,11 +24,76 @@ public sealed partial class MakeWorkflowTests
+     [Fact]
+     public void ThinDispatchCountsAnIndependentCommandAfterTheCurrentHelpContinuation()
+     {
+-        var makefile = File.ReadAllText(Path.Combine(TestRepositoryLayout.FindRoot(), "Makefile"));
+-        Assert.Equal(1, RecipeCount(makefile, "help"));
+-        Assert.Contains("\\\n\t\t", makefile, StringComparison.Ordinal);
++        var root = TestRepositoryLayout.FindRoot();
++        AssertHelpDispatch(root, File.ReadAllText(Path.Combine(root, "Makefile")));
++    }
+
+-        Assert.Equal(2, RecipeCount(makefile.Replace("\\\n\t\t", "\n\t\t", StringComparison.Ordinal), "help"));
++    // The two leading help commands and the continued command are separate
++    // user-facing output. Keep the arguments, order and spacing independent.
++    private static readonly string[] ComponentHelp =
++    [
++        "make tools-help  Show the pinned command reference for a tools source checkout",
++        "make formalization-setup  Install the pinned Lean build runtime and Reg interface inventory",
++        "make frozen-refresh  Remeasure declaration dependencies for existing frozen modules with matching statement pins",
++        "make pr HEAD=branch MESSAGE=file [AUTO_MERGE=0] [DRAFT=1]  Open a PR and wait for checks; this is no merge certificate; after MERGED and first dev push verification continue in the same worktree from fresh dev per CLAUDE.md 6.1; use worktree-stale when finished; auto-merge defaults on; drafts return without watching CI",
++        "make pr-open HEAD=branch MESSAGE=file  Same options as make pr",
++        "make pr-open-only HEAD=branch MESSAGE=file  Open or reuse a PR and report its head",
++        "make pr-watch PR=number HEAD_SHA=sha  Wait for required CI on the exact commit; this is no merge certificate",
++        "make lean-cache-ensure FULL_BUILD=1 [RESTORE_DEPENDENCIES=1]  Prepare the cache for a full build",
++        "make lean LEAN_TARGETS=\"...\" | make lean FULL_BUILD=1 [LEAN_SKIP_LOCK=1]  Build Lean; set LEAN_SKIP_LOCK=1 to skip the shared build lock",
++        "make test [BASE=origin/dev]  Check current using affected Lean inputs",
++        "make worktree KIND=x NAME=y [BASE=origin/dev] [DEST=DIR] [ALLOW_LOW_DISK=1]  Reuse compatible clean trees; notify background maintenance without waiting for cleanup",
++        "make gate [BASE=origin/dev] [PURPOSE=pull-request|push]  Run all applicable shared CI checks",
++        "make gate-plan [BASE=origin/dev] [PURPOSE=pull-request|push]  Show identities and applicable checks without execution",
++        "make ci-unit UNIT=id  Run one declared CI unit with its canonical preparation and evidence",
++        "make lean-report-scoped LEAN_TARGETS=\"D5.Module [Reg.Module ...]\"  Inspect prebuilt targets, named utility inputs and imports",
++        "make lean-cache-prepare FULL_BUILD=1  Prepare compiler artifacts and module reports for the Actions cache",
++        "make lean-report-prepare LEAN_TARGETS=\"...\" | make lean-report-prepare FULL_BUILD=1  Build the report tools and inputs",
++        "make emit [BASE=origin/dev] [PATHS=FILE]  Emit from selected scoped Lean inputs",
++        "make filemap  Render FILEMAP on demand from Meta/FILEMAP.toml",
++        "make filemap-conform [FILEMAP_SCOPE=path | FILEMAP_PRODUCER=name]  Build and run standalone conformance",
++        "make scribe-release  Rebuild and verify local Scribe release assets",
++        "make scribe-release-publish TARGET=COMMIT [PREFIX=scribe-resources]  Publish or verify the exact Scribe resource release",
++        "make scribe-release-fetch DIGEST=HEX64 [PREFIX=scribe-resources]  Fetch and verify the exact Scribe resource pack",
++        "make worktree-historical COMMIT=OID DEST=DIR  Check out a fixed local commit in a new detached worktree",
++        "make worktree-pending  Show the current-agent advisory pending view",
++        "make worktree-checkpoint MESSAGE=FILE  Commit the ordinary whole working snapshot",
++        "make worktree-publish HEAD=BRANCH [COMMIT=HEAD]  Non-force publication with fresh remote ancestry confirmation",
++        "make worktree-finalize HEAD=BRANCH WRITERS_JOINED=1  Publish after host joins this task writers",
++        "make worktree-stale [WORKTREE_PATH=DIR]  Mark the current branch stale",
++        "make worktree-return [WORKTREE_PATH=DIR]  Same native stale marker",
++        "make worktree-remove NAMES=\"DIR [DIR ...]\" [FORCE=1]  Remove named worktrees after checking leases and preserving source",
++    ];
++
++    private static bool UsesComponentDispatch(string root) =>
++        !File.Exists(Path.Combine(root, "Meta", "tools-release.json")) &&
++        File.Exists(Path.Combine(root, "Meta", "current-admission", "mise.toml"));
++
++    private static string PrintHelp(params string[] messages) => "printf '%s\\n' '" + string.Join("' '", messages) + "'";
++
++    private static Action<string>[] HelpCommands() =>
++        [Command(PrintHelp(ComponentHelp[0])), Command(PrintHelp(ComponentHelp[1])), Command(PrintHelp(ComponentHelp[2..]))];
++
++    private static void AssertHelpDispatch(string root, string makefile)
++    {
++        makefile = makefile.ReplaceLineEndings("\n");
++        var lines = RecipeLines(makefile, "help");
++        var component = UsesComponentDispatch(root);
++        if (component)
++        {
++            Assert.Collection(lines,
++                line => Assert.Equal("\t@" + PrintHelp(ComponentHelp[0]), line),
++                line => Assert.Equal("\t@" + PrintHelp(ComponentHelp[1]), line),
++                line => Assert.Equal("\t@" + PrintHelp(ComponentHelp[2..25]) + " \\", line),
++                line => Assert.Equal("\t\t'" + string.Join("' '", ComponentHelp[25..]) + "'", line));
++        }
++        var help = "help:\n" + string.Join('\n', lines);
++        Assert.Equal(component ? 3 : 1, RecipeCount(makefile, "help"));
++        Assert.Equal(component ? 4 : 2, RecipeCount(help.Replace("\\\n\t\t", "\n\t\t", StringComparison.Ordinal), "help"));
++        var continued = component ? "help:\n" + string.Join('\n', lines.Skip(2)) : help;
++        Assert.Equal(1, RecipeCount(continued, "help"));
++        Assert.Contains("\\\n\t\t", continued, StringComparison.Ordinal);
++        Assert.Equal(2, RecipeCount(continued.Replace("\\\n\t\t", "\n\t\t", StringComparison.Ordinal), "help"));
+     }
+
+     [Fact(DisplayName = "Makefile remains a thin complete dispatch table")]
+@@ -38,28 +103,38 @@ public sealed partial class MakeWorkflowTests
+         var makefile = File.ReadAllText(Path.Combine(root, "Makefile"));
+
+         Assert.Contains(".DEFAULT_GOAL := help", makefile, StringComparison.Ordinal);
+-        var targets = TestProcessRunner.Run("make", ["-pRn", "help"], root,
+-            BoundedProcessRunner.HangDetectionBudget, 1024 * 1024);
+-        Assert.Equal(0, targets.ExitCode);
+-        var declared = Assert.Single(Encoding.UTF8.GetString(targets.StandardOutput).Split('\n'),
+-            static line => line.StartsWith(".PHONY:", StringComparison.Ordinal));
++        using var preview = new MakePreview(root);
++        AssertHelpDispatch(root, makefile);
++        AssertCacheScripts(root);
++        Assert.Contains("build: lean", makefile, StringComparison.Ordinal);
++        Assert.Equal(0, RecipeCount(makefile, "build"));
++        Assert.DoesNotContain("scribe-strip", makefile, StringComparison.Ordinal);
++        Assert.DoesNotContain("strip-scribe-receipts", makefile, StringComparison.Ordinal);
++        // Creating a worktree must never authorize collection of another lane.
++        Assert.DoesNotContain("worktree: worktree-clean", makefile, StringComparison.Ordinal);
++        Assert.Contains("WORKTREE_DEST = $(if $(DEST)", makefile, StringComparison.Ordinal);
++        Assert.DoesNotContain("$(origin PATH)", makefile, StringComparison.Ordinal);
++        Assert.DoesNotContain("$(PATH)", makefile, StringComparison.Ordinal);
++        Assert.DoesNotContain("pr-update", makefile, StringComparison.Ordinal);
++        Assert.DoesNotContain("\ntools-test:", "\n" + makefile, StringComparison.Ordinal);
++
++        if (UsesComponentDispatch(root))
++        {
++            AssertComponentBindings(makefile.ReplaceLineEndings("\n"));
++            AssertComponentDispatch(root, makefile, preview);
++            return;
++        }
++
+         var expectedTargets = File.Exists(Path.Combine(root, "Meta", "tools-release.json"))
+             ? RootTargets.Append("install-tools")
+             : RootTargets;
+-        Assert.Equal(expectedTargets.Order(StringComparer.Ordinal),
+-            declared[".PHONY:".Length..].Split(' ', StringSplitOptions.RemoveEmptyEntries)
+-                .Order(StringComparer.Ordinal));
++        CheckPhony(preview.Read("-p", "help"), expectedTargets);
+         foreach (var target in expectedTargets)
+         {
+             Assert.Matches(new Regex($"(?m)^{Regex.Escape(target)}:", RegexOptions.CultureInvariant), makefile);
+             Assert.InRange(RecipeCount(makefile, target), 0, target == "test" ? 2 : 1);
+         }
+
+-        Assert.Contains("build: lean", makefile, StringComparison.Ordinal);
+-        Assert.Equal(0, RecipeCount(makefile, "build"));
+-        // `scribe-strip` is not a supported target or help entry.
+-        Assert.DoesNotContain("scribe-strip", makefile, StringComparison.Ordinal);
+-        Assert.DoesNotContain("strip-scribe-receipts", makefile, StringComparison.Ordinal);
+         var mathematicalTestRecipe = string.Join('\n', RecipeLines(makefile, "test"));
+         Assert.DoesNotContain("dotnet test", mathematicalTestRecipe, StringComparison.Ordinal);
+         Assert.Contains("ci_pr_lean.py", mathematicalTestRecipe, StringComparison.Ordinal);
+@@ -69,27 +144,6 @@ public sealed partial class MakeWorkflowTests
+         Assert.Equal(
+             $"\t@/bin/bash {WarmDonorScriptPath}",
+             Recipe(makefile, "warm-donor"));
+-        var warmDonor = File.ReadAllText(Path.Combine(root, WarmDonorScriptPath));
+-        Assert.Contains("git pull --ff-only origin dev", warmDonor, StringComparison.Ordinal);
+-        Assert.Contains("make -C \"$ROOT\" lean", warmDonor, StringComparison.Ordinal);
+-        Assert.DoesNotContain("lsof", warmDonor, StringComparison.Ordinal);
+-        Assert.DoesNotContain("LeanCacheBusyProbe", warmDonor, StringComparison.Ordinal);
+-        foreach (var excludedCaller in new[]
+-        {
+-            WorktreeInitScriptPath,
+-            LeanCacheEnsureScriptPath,
+-        })
+-        {
+-            var excludedText = File.ReadAllText(Path.Combine(root, excludedCaller));
+-            Assert.DoesNotContain(
+-                WarmDonorScriptPath,
+-                excludedText,
+-                StringComparison.Ordinal);
+-            Assert.DoesNotContain(
+-                "warm-donor",
+-                excludedText,
+-                StringComparison.Ordinal);
+-        }
+         var leanRecipe = Recipe(makefile, "lean");
+         Assert.Equal($"\t@/bin/bash {LeanCacheRunScriptPath} --build $(LEAN_TARGETS)", leanRecipe);
+         Assert.Contains("build_inputs.py prepare-cache", Recipe(makefile, "lean-cache-prepare"), StringComparison.Ordinal);
+@@ -114,9 +168,6 @@ public sealed partial class MakeWorkflowTests
+         Assert.Equal(1, leanCommands);
+         Assert.Equal(1, leanEnsures);
+         Assert.Equal(1, buildEnsures);
+-        var cacheEnsure = File.ReadAllText(Path.Combine(root, LeanCacheEnsureScriptPath));
+-        Assert.DoesNotContain("[[ -L", cacheEnsure, StringComparison.Ordinal);
+-        Assert.DoesNotContain("[[ -d", cacheEnsure, StringComparison.Ordinal);
+         Assert.Contains(ScribeScriptPath + " emit", Recipe(makefile, "emit"), StringComparison.Ordinal);
+         Assert.Equal($"\t@/bin/bash {ScribeReleaseScriptPath}", Recipe(makefile, "scribe-release"));
+         Assert.Equal(
+@@ -137,19 +188,11 @@ public sealed partial class MakeWorkflowTests
+         Assert.Contains(WorktreeInitScriptPath, worktreeRecipe, StringComparison.Ordinal);
+         Assert.Contains("\"$(KIND)\" \"$(NAME)\"", worktreeRecipe, StringComparison.Ordinal);
+         Assert.Contains("\"$(WORKTREE_DEST)\"", worktreeRecipe, StringComparison.Ordinal);
+-        // 回收不得是建树的前置:「已合并且干净」不能区分已完成与正在使用的 lane。
+-        // `--lanes-only` 只限定 lane 类型,不限定会话所有权。
+-        Assert.DoesNotContain("worktree: worktree-clean", makefile, StringComparison.Ordinal);
+-        // `worktree-clean` 是显式目标,建树不隐含回收。
+         var worktreeCleanRecipe = Recipe(makefile, "worktree-clean");
+         Assert.Contains(CleanLanesScriptPath, worktreeCleanRecipe, StringComparison.Ordinal);
+         Assert.Contains("--lanes-only", worktreeCleanRecipe, StringComparison.Ordinal);
+         Assert.Contains("--force", worktreeCleanRecipe, StringComparison.Ordinal);
+-        Assert.Contains("WORKTREE_DEST = $(if $(DEST)", makefile, StringComparison.Ordinal);
+-        Assert.DoesNotContain("$(origin PATH)", makefile, StringComparison.Ordinal);
+-        Assert.DoesNotContain("$(PATH)", makefile, StringComparison.Ordinal);
+         Assert.Contains("--head \"$(HEAD)\"", Recipe(makefile, "pr-open"), StringComparison.Ordinal);
+-        Assert.DoesNotContain("pr-update", makefile, StringComparison.Ordinal);
+         var forwarded = new[] { "filemap-conform", "compiled-judge-test" };
+         foreach (var target in forwarded)
+         {
+@@ -159,7 +202,457 @@ public sealed partial class MakeWorkflowTests
+         {
+             Assert.DoesNotContain($"\n{removed}:", "\n" + makefile, StringComparison.Ordinal);
+         }
+-        Assert.DoesNotContain("\ntools-test:", "\n" + makefile, StringComparison.Ordinal);
++    }
++
++    private static void AssertCacheScripts(string root)
++    {
++        var warmDonor = File.ReadAllText(Path.Combine(root, WarmDonorScriptPath));
++        Assert.Contains("git pull --ff-only origin dev", warmDonor, StringComparison.Ordinal);
++        Assert.Contains("make -C \"$ROOT\" lean", warmDonor, StringComparison.Ordinal);
++        Assert.DoesNotContain("lsof", warmDonor, StringComparison.Ordinal);
++        Assert.DoesNotContain("LeanCacheBusyProbe", warmDonor, StringComparison.Ordinal);
++        foreach (var excludedCaller in new[]
++        {
++            WorktreeInitScriptPath,
++            LeanCacheEnsureScriptPath,
++        })
++        {
++            var excludedText = File.ReadAllText(Path.Combine(root, excludedCaller));
++            Assert.DoesNotContain(
++                WarmDonorScriptPath,
++                excludedText,
++                StringComparison.Ordinal);
++            Assert.DoesNotContain(
++                "warm-donor",
++                excludedText,
++                StringComparison.Ordinal);
++        }
++        var cacheEnsure = File.ReadAllText(Path.Combine(root, LeanCacheEnsureScriptPath));
++        Assert.DoesNotContain("[[ -L", cacheEnsure, StringComparison.Ordinal);
++        Assert.DoesNotContain("[[ -d", cacheEnsure, StringComparison.Ordinal);
++    }
++
++    private static void AssertComponentBindings(string makefile)
++    {
++        var lines = makefile.Split('\n');
++        foreach (var binding in new[]
++        {
++            "test: export CHECK_BASE := $(value BASE)",
++            "gate: export GATE_BASE := $(value BASE)",
++            "gate: export GATE_PURPOSE := $(if $(PURPOSE),$(value PURPOSE),pull-request)",
++            "install-base-reg-interface: export REG_BASE := $(value BASE)",
++            "lean-report-scoped: export SCOPED_LEAN_TARGETS := $(value LEAN_TARGETS)",
++            "lean-report-prepare: export SCOPED_PREPARE_ROOTS := $(value LEAN_TARGETS)",
++            "emit: export BASE ?= origin/dev",
++            "emit: export PATHS ?=",
++            "filemap-conform: export QUERY_PRODUCER := $(value FILEMAP_PRODUCER)",
++            "filemap-conform: export QUERY_SCOPE := $(value FILEMAP_SCOPE)",
++            "scribe-release-publish scribe-release-verify-publish scribe-release-fetch: export PREFIX ?= scribe-resources",
++            "scribe-release-publish: export TARGET ?=",
++            "scribe-release-verify-publish: export VERIFY_BRANCH ?=",
++            "scribe-release-fetch: export DIGEST ?=",
++            "worktree-clean: override WORKTREE_CLEAN_BASE := $(value BASE)",
++            "worktree-remove: override WORKTREE_REMOVE_NAMES := $(value NAMES)",
++            "worktree: export ALLOCATE_LOW_DISK := $(if $(filter command line,$(origin ALLOW_LOW_DISK)),$(value ALLOW_LOW_DISK),0)",
++            "worktree: export WORKTREE_ALLOW_LOW_DISK := $(if $(filter command line,$(origin ALLOW_LOW_DISK)),$(value ALLOW_LOW_DISK),0)",
++        })
++            Assert.Contains(binding, lines);
++
++        // Both allocation routes must forward the caller's values.
++        foreach (var binding in new[]
++        {
++            "ALLOCATE_KIND := $(value KIND)",
++            "ALLOCATE_NAME := $(value NAME)",
++            "ALLOCATE_PATH := $(if $(DEST),$(value DEST),../trureturing-$(value NAME))",
++            "ALLOCATE_BASE := $(value BASE)",
++            "ALLOCATE_SELECTION := $(if $(DEST),exact,any)",
++        })
++            Assert.Equal(2, lines.Count(line => line == "worktree: export " + binding));
++    }
++
++    // GNU Make still runs recursive and '+' lines under -n. Never pass these
++    // commands (or parse-time shell lookups) to a real recipe shell.
++    private sealed class MakePreview(string root) : IDisposable
++    {
++        private readonly TemporaryDirectory sandbox = new();
++
++        public void Dispose() => sandbox.Dispose();
++
++        public string Read(params string[] args)
++        {
++            const string shell = "dispatch-preview";
++            var path = Path.Combine(sandbox.Path, shell);
++            if (!File.Exists(path))
++            {
++                if (OperatingSystem.IsWindows())
++                    throw new PlatformNotSupportedException("The host Makefile requires a POSIX shell.");
++                WriteExecutable(path, """
++                    #!/bin/sh
++                    case "$2" in
++                      'uname -s') printf 'Darwin\n' ;;
++                      'uname -m') printf 'arm64\n' ;;
++                    esac
++                    """);
++            }
++
++            var result = TestProcessRunner.Run("/usr/bin/env",
++                ["-i", $"PATH={sandbox.Path}:/usr/bin:/bin", "LC_ALL=C", "make", "--no-print-directory",
++                    "-rRn", $"SHELL={shell}", "MAKE=make", .. args],
++                root, BoundedProcessRunner.HangDetectionBudget, args[0] == "-p" ? 1024 * 1024 : 64 * 1024);
++            var error = Encoding.UTF8.GetString(result.StandardError);
++            var output = Encoding.UTF8.GetString(result.StandardOutput).ReplaceLineEndings("\n");
++            if (args[0] == "require-component")
++            {
++                Assert.Equal(2, result.ExitCode);
++                Assert.Contains("This target requires a component release. Use the component defaults", error, StringComparison.Ordinal);
++                Assert.Empty(output);
++            }
++            else
++            {
++                Assert.True(result.ExitCode == 0, $"make {string.Join(' ', args)}: {error}");
++                Assert.Empty(error);
++            }
++            return output;
++        }
++
++        public void Verify(string target, Action<string>[] steps, params string[] options)
++        {
++            var output = Read([target, .. options]);
++            var joined = Regex.Replace(output, @"[ \t]*\\\n[ \t]*", " ");
++            var commands = joined.Split('\n', StringSplitOptions.RemoveEmptyEntries);
++            Assert.True(commands.Length == steps.Length,
++                $"make {target}: expected {steps.Length} commands, found {commands.Length}\n{output}");
++            for (var i = 0; i < commands.Length; i++)
++            {
++                var command = commands[i].Trim();
++                // Keep the checkout path byte-for-byte when folding Make's continuation indentation.
++                steps[i](target == "help" ? command : string.Join(root,
++                    command.Split(root, StringSplitOptions.None).Select(static part => Regex.Replace(part, @"[ \t]+", " "))));
++            }
++        }
++    }
++
++    private static string[] CheckPhony(string database, IEnumerable<string> expected)
++    {
++        var lines = database.Split('\n');
++        var declared = Assert.Single(lines, static line => line.StartsWith(".PHONY:", StringComparison.Ordinal));
++        Assert.Equal(expected.Order(StringComparer.Ordinal),
++            declared[".PHONY:".Length..].Split(' ', StringSplitOptions.RemoveEmptyEntries).Order(StringComparer.Ordinal));
++        return lines;
++    }
++
++    // A single fragment is the entire command. For compound shell commands
++    // check both ends and require each intermediate operation in order.
++    private static Action<string> Command(string first, params string[] rest) => actual =>
++    {
++        if (rest.Length == 0)
++        {
++            Assert.Equal(first, actual);
++            return;
++        }
++        Assert.StartsWith(first, actual, StringComparison.Ordinal);
++        var offset = first.Length;
++        foreach (var fragment in rest)
++        {
++            var start = actual.IndexOf(fragment, offset, StringComparison.Ordinal);
++            Assert.True(start >= 0, $"Missing or out of order: {fragment}\n{actual}");
++            offset = start + fragment.Length;
++        }
++        Assert.Equal(actual.Length, offset);
++    };
++
++    private static void AssertComponentDispatch(string root, string makefile, MakePreview preview)
++    {
++        // The reviewed inventory is independent of Make's declarations. Each
++        // entry includes prerequisite commands, in execution order.
++        var rules = new Dictionary<string, Action<string>[]>(StringComparer.Ordinal);
++        void Rule(string target, params Action<string>[] steps) => rules.Add(target, steps);
++
++        const string activate = "MISE_ACTIVATE_AGGRESSIVE=1 mise -C ";
++        const string directory = "/bin/sh -c 'CDPATH= cd \"$1\" && shift && exec /usr/bin/env \"$@\"' env-in-directory ";
++        var here = directory + $"\"{root}\" ";
++        var pwd = directory + "\"$PWD\" ";
++        const string runtime = "trureturing-compiled-judge-runtime";
++        var host = $"{runtime} --host-root \"{root}\" ";
++        var config = $"{root}/.config/mise/conf.d";
++        var inventory = $"MISE_OVERRIDE_CONFIG_FILENAMES=reg-interface.toml MISE_CEILING_PATHS=\"{config}/..\" mise -C \"{config}\" ";
++        var reg = Command(inventory + "install http:trureturing-interface-inventory");
++        var inspector = Command($"MISE_CEILING_PATHS=\"{root}/Meta\" mise -C Meta/inspector-manifests install http:{runtime}");
++        var baseReg = Command("set -eu; pin=.config/mise/conf.d/reg-interface.toml;",
++            "git rev-parse --verify --end-of-options \"$REG_BASE^{tree}\"", "git ls-tree \"$tree\" -- \"$pin\"",
++            "100644 blob ", "git rev-parse \"$tree:$pin\"", "git hash-object \"$pin\"", "unregistered base Reg inventory pin",
++            "git cat-file blob \"$blob\" > \"$work/reg-interface.toml\"; make --no-print-directory install-reg-interface TRURETURING_REG_CONFIG_DIR=\"$work\"");
++        const string fullGuard = " = 1 || { echo 'full build requires explicit FULL_BUILD=1; use scoped targets instead' >&2; exit 2; }";
++        var full = Command("test \"0\"" + fullGuard);
++        Rule("require-full-build", full);
++        Rule("require-component");
++        Rule("install-reg-interface", reg);
++        Rule("install-inspector-manifests", inspector);
++        Rule("install-base-reg-interface", baseReg);
++        Rule("formalization-setup", reg, Command($"mise -C Meta/lean-build-workspace install http:{runtime}"));
++        Rule("help", HelpCommands());
++        Rule("tools-help", Command("mise --quiet -C Meta/tools-help install http:trureturing-tools-help && " +
++            "reference=$(mise --quiet -C Meta/tools-help where http:trureturing-tools-help) && cat \"$reference/trureturing-tools-help\""));
++
++        const string sdk = "if [ -z \"${SCRIBE_DOTNET+x}\" ] && [ -z \"${DOTNET_HOST_PATH+x}\" ] && [ -z \"${DOTNET_ROOT:-}\" ] && " +
++            "sdk_host=\"$(command -v dotnet)\" && [ -f \"$sdk_host\" ] && [ -x \"$sdk_host\" ]; then " +
++            "if [[ \"$sdk_host\" != /* ]]; then sdk_host=\"$PWD/$sdk_host\"; fi; export SCRIBE_DOTNET=\"$sdk_host\"; fi; ";
++        const string admission = activate + "Meta/current-admission exec http:trureturing-admission -- /bin/sh -ec " +
++            "'admission=$(mise -q which trureturing-admission --tool http:trureturing-admission); cd \"$1\"; shift; " +
++            "scribe=$(mise -q -C Meta/local-gate exec http:trureturing-scribe-lean-inputs -- sh -c \"command -v trureturing-scribe\"); ";
++        var topology = $"topology_runtime=$(MISE_ACTIVATE_AGGRESSIVE=1 mise -q -C \"{root}\" exec http:{runtime} -- /usr/bin/which {runtime}); " +
++            "topology_dir=${topology_runtime%/*}; topology_files=\"$topology_dir/engineering-project-files.txt:$topology_dir/historical-engineering-project-files.txt\"; " +
++            "if test -f \"$topology_dir/pre-worktree-retirement-engineering-project-files.txt\"; then " +
++            "topology_files=\"$topology_files:$topology_dir/pre-worktree-retirement-engineering-project-files.txt:$topology_dir/original-engineering-project-files.txt\"; fi; ";
++        const string materials = "report_workspace=$(MISE_ACTIVATE_AGGRESSIVE=1 mise -q -C Meta/local-report-workspace " +
++            "exec http:trureturing-compiled-judge-runtime -- /usr/bin/which trureturing-compiled-judge-runtime); " +
++            "scribe_content=$(MISE_ACTIVATE_AGGRESSIVE=1 mise -q -C Meta/scribe-content exec http:trureturing-scribe-content -- /usr/bin/which trureturing-scribe); " +
++            "test -s Meta/registered-check-materials/mise.toml; check_materials=$(MISE_CEILING_PATHS=\"$PWD/Meta\" MISE_OVERRIDE_CONFIG_FILENAMES=mise.toml " +
++            "MISE_ACTIVATE_AGGRESSIVE=1 mise -q -C Meta/registered-check-materials exec -- mise -q which trureturing-ci-check --tool http:trureturing-ci-check); " +
++            "exec env TRURETURING_CHECK_MATERIALS=\"$check_materials\" TRURETURING_PROGRAM_WORKSPACE=\"$report_workspace\" ";
++        const string report = "TRURETURING_ADMISSION_REPORT_WORKSPACE=\"$report_workspace\" ";
++        var gate = "TRURETURING_SCRIBE_CONTENT=\"$scribe_content\" TRURETURING_ADMISSION=\"$admission\" " +
++            $"TRURETURING_SCRIBE_PROJECTION=\"$scribe\" \"$@\"' sh \"{root}\" env " + activate + "Meta/local-gate exec ";
++        const string checks = "http:trureturing-ci-check http:trureturing-scribe-lean-inputs -- ";
++        var test = Command("set -e; work=\"$(mktemp -d)\"; trap 'rm -rf \"$work\"' EXIT; paths=\"$work/paths\"; " +
++            "base=\"$(git rev-parse --verify --end-of-options \"$CHECK_BASE^{commit}\")\"; " +
++            activate + "Meta/local-ci-paths exec http:chrono-ci -- " + here + "chrono-ci worktree-paths \"$base\" \"$paths\"; " +
++            activate + "Meta/ci-unit-definition exec http:trureturing-scribe-lean-inputs -- " + here +
++            "trureturing-scribe lean-inputs --affected --paths-from \"$paths\" --base \"$base\" > \"$work/plan.json\"; " +
++            admission + materials + report + "STRATALINT_LEAN_PRODUCER_DLL=\"${report_workspace%/*}/managed/StrataLint.Lean.dll\" " +
++            gate + checks + here + "trureturing-ci-check read-lean-plan \"$paths\" --base \"$base\" --read-plan \"$work/plan.json\"");
++        Rule("test", reg, inspector, actual =>
++        {
++            Assert.DoesNotContain("dotnet test", actual, StringComparison.Ordinal);
++            Assert.DoesNotContain("ci_pr_lean.py", actual, StringComparison.Ordinal);
++            test(actual);
++        });
++        Rule("gate", reg, inspector, baseReg, Command(sdk + admission + topology + materials +
++            "TRURETURING_SOURCE_ADMISSION=\"$admission\" TRURETURING_DELTA_ADMISSION=\"$admission\" " +
++            "TRURETURING_DELTA_SCRIBE_PROJECTION=\"$scribe\" TRURETURING_ENGINEERING_PROJECT_FILES=\"$topology_files\" " +
++            report + gate + "http:chrono-ci " + checks + here + "trureturing-ci-check local-gate \"$GATE_BASE\" \"$GATE_PURPOSE\""));
++        const string ci = " exec http:chrono-ci http:trureturing-ci-check -- ";
++        Rule("gate-plan", Command(activate + "Meta/local-gate-plan" + ci + here + "trureturing-ci-check local-plan \"$GATE_BASE\" \"$GATE_PURPOSE\""));
++        Rule("ci-unit", reg, Command(activate + "Meta/local-ci-unit" + ci + here + "trureturing-ci-check local-unit \"$CI_UNIT\""));
++        Rule("compiled-judge-test", reg,
++            Command("test -s .config/mise/conf.d/compiled-judge.toml || { echo 'missing compiled-judge.toml' >&2; exit 2; }"),
++            Command("test -s Meta/compiled-judge-test/mise.toml || { echo 'missing Meta/compiled-judge-test/mise.toml' >&2; exit 2; }"),
++            Command($"set -e; driver=\"$(MISE_OVERRIDE_CONFIG_FILENAMES=compiled-judge.toml MISE_CEILING_PATHS=\"{root}/.config/mise\" " +
++                $"mise -q -C \"{config}\" exec -- mise -q which trureturing-compiled-judge --tool http:trureturing-compiled-judge)\"; " +
++                $"runtime=\"$(MISE_OVERRIDE_CONFIG_FILENAMES=mise.toml MISE_CEILING_PATHS=\"{root}/Meta\" " +
++                $"mise -q -C \"{root}/Meta/compiled-judge-test\" exec -- mise -q which {runtime} --tool http:{runtime})\"; " +
++                "PATH=\"${driver%/*}:$PATH\" \"$runtime\" --host-root " + $"\"{root}\" --standalone"));
++
++        var ensurePin = Command("test -f \"Meta/lean-cache-ensure/mise.toml\"");
++        var ensure = Command(activate + $"\"Meta/lean-cache-ensure\" exec http:{runtime} -- " + here + host + "ensure-cache");
++        Rule("lean-cache-ensure", full, ensurePin, ensure);
++        var buildPin = Command("test -f \"Meta/lean-build-workspace/mise.toml\"");
++        var build = activate + $"\"Meta/lean-build-workspace\" exec http:{runtime} -- " + here + host + "build";
++        Rule("lean", full, reg, buildPin, Command(build));
++        Rule("build", full, reg, buildPin, Command(build));
++        Rule("warm-donor", full, Command(activate + "Meta/warm-donor exec http:trureturing-lean-warm-donor -- " + here +
++            $"trureturing-lean-warm-donor --repository \"{root}\""));
++        var prepare = activate + $"Meta/cache-build-work exec http:{runtime} -- " + here +
++            "TRURETURING_CACHE_PREPARE_INSTALLED=0 " + host + "prepare-cache";
++        Rule("lean-cache-prepare", full, reg, Command(prepare));
++        static string Workspace(string profile) =>
++            $"set -e; workspace=\"$({activate}Meta/{profile} exec http:{runtime} -- /usr/bin/which {runtime})\"; ";
++        var workspace = $"\"$workspace\" --host-root \"{root}\" ";
++        Rule("lean-report-scoped", reg, Command(Workspace("scoped-report-workspace") +
++            "mise exec http:trureturing-lean-report -- " + here + workspace + "report \"$SCOPED_LEAN_TARGETS\""));
++        var solution = File.Exists(Path.Combine(root, ".git", "trureturing-solution-source"));
++        const string verifySolution = "revision=\"$(cat .git/trureturing-solution-source)\" && " +
++            "test \"$(git rev-parse --verify \"${revision}^{commit}\")\" = \"$revision\" && " +
++            "test \"$(git rev-parse --verify \"${revision}:tools\")\" = \"$(git write-tree --prefix=tools/)\" && " +
++            "git diff --quiet \"$revision\" -- tools/lean-inspector/build_inputs.py && ";
++        const string script = "python3 -B tools/lean-inspector/build_inputs.py prepare --targets ";
++        const string selector = "mise exec http:trureturing-scoped-report -- ";
++        Rule("lean-report-prepare", full, reg, Command(solution
++            ? verifySolution + script + "\"\""
++            : Workspace("report-prepare-workspace") + workspace + "prepare-full"));
++        Rule("lean-cache-to-github-without-mathlib", full, Command($"MISE_CEILING_PATHS=\"{root}/Meta\" " +
++            "MISE_ACTIVATE_AGGRESSIVE=1 exec mise -C Meta/public-cache-preflight exec http:trureturing-compiler-cache -- " + here +
++            "trureturing-compiler-publication public-production-preflight \"$LEAN_CACHE_REPOSITORY\" \"$LEAN_CACHE_SOURCE_REF\" \"$LEAN_CACHE_SOURCE_COMMIT\""));
++        Rule("lean-cache-from-github-without-mathlib", Command("args=();", "--approved-tag \"$LEAN_CACHE_APPROVED_TAG\"",
++            "--approved-producer \"$LEAN_CACHE_APPROVED_PRODUCER\"", "--local-assets \"$LEAN_CACHE_LOCAL_ASSETS\"",
++            "args+=(--indexed)", "args+=(--target \"$target\")", "mise exec http:trureturing-compiler-cache " +
++            "http:chrono-compiler-restore-cache http:trureturing-lean-report -- trureturing-lean-cache-fetch " +
++            "--repository \"$LEAN_CACHE_REPOSITORY\" --mode \"$LEAN_CACHE_MODE\" --source-ref \"$LEAN_CACHE_SOURCE_REF\" " +
++            "--source-commit \"$LEAN_CACHE_SOURCE_COMMIT\" --tag \"$LEAN_CACHE_TAG\" \"${args[@]}\""));
++
++        Rule("emit", Command("set -e; " + sdk + activate + "Meta/scribe-emit exec http:trureturing-scribe -- trureturing-scribe emit"));
++        Rule("scribe-release", Command("mise exec http:trureturing-scribe -- trureturing-scribe release"));
++        var publish = activate + "Meta/scribe-publish exec http:trureturing-scribe-publish http:chrono-host-release -- " + here +
++            "trureturing-scribe-publish --release-page --prefix \"$PREFIX\" ";
++        Rule("scribe-release-publish", Command(publish + "--target \"$TARGET\""));
++        Rule("scribe-release-verify-publish", Command(publish + "--verification-branch \"$VERIFY_BRANCH\""));
++        Rule("scribe-release-fetch", Command(activate + "Meta/scribe-fetch exec http:trureturing-scribe-fetch http:chrono-distribution -- " +
++            "trureturing-scribe-fetch \"$DIGEST\" --prefix \"$PREFIX\""));
++        Rule("filemap", Command("mise exec http:trureturing-scribe-filemap -- trureturing-scribe filemap"));
++        const string producer = activate + "Meta/filemap-producer exec http:trureturing-ci-check ";
++        var conform = "mise install http:trureturing-lean-report && TRURETURING_FILEMAP_LEAN_REPORT_PACKAGE=\"$(mise where http:trureturing-lean-report)\" && " +
++            "export TRURETURING_FILEMAP_LEAN_REPORT_PACKAGE && " +
++            $"mise install http:{runtime} && filemap_runtime=\"$(mise which {runtime} --tool http:{runtime})\" && " +
++            "TRURETURING_FILEMAP_COMPILED_JUDGE_RUNTIME=\"$filemap_runtime\" " + producer +
++            "http:chrono-ci http:trureturing-scribe-filemap -- " + here + "trureturing-ci-check filemap-conform";
++        Rule("filemap-conform", Command(conform));
++
++        const string open = "mise exec http:chrono-pr -- chrono-pr pr-open --config .chrono-harness/pr-open.json --resolve-head " +
++            "--head \"$HEAD\" --message-file \"$MESSAGE\" ${PR_OPEN_REPO:+--repository \"$PR_OPEN_REPO\"} " +
++            "${PR_OPEN_BASE:+--base \"$PR_OPEN_BASE\"} ${PR_OPEN_TIMEOUT_SECONDS:+--api-timeout-seconds \"$PR_OPEN_TIMEOUT_SECONDS\"}";
++        var watched = Command(open + " --watch-receipt --auto-merge --timeout-seconds \"${WATCH_TIMEOUT_SECONDS:-${PR_WATCH_TIMEOUT_SECONDS:-4200}}\" " +
++            "--interval-seconds \"${WATCH_INTERVAL_SECONDS:-${PR_WATCH_INTERVAL_SECONDS:-10}}\"");
++        Rule("pr", watched);
++        Rule("pr-open", watched);
++        Rule("pr-open-only", Command("command -v python3 >/dev/null || { printf '%s\\n' 'pr-open-only requires python3' >&2; exit 127; }; " +
++            "set -o pipefail; " + open + " | python3 -I -c \"$PR_OPEN_ONLY_FILTER\""));
++        Rule("pr-watch", Command("mise exec http:chrono-pr -- chrono-pr pr-watch --protected-receipt ${PR_WATCH_RUN:+--run \"$PR_WATCH_RUN\"} " +
++            "--pr \"$WATCH_PR_NUMBER\" --head-sha \"$WATCH_EXPECTED_HEAD\" --repository \"$WATCH_REPOSITORY\" --base \"$WATCH_BASE\" " +
++            "--timeout-seconds \"$WATCH_TIMEOUT\" --api-timeout-seconds \"$WATCH_API_TIMEOUT\" --interval-seconds \"$WATCH_INTERVAL\""));
++        Rule("contribution-queue", Command("case \"$(uname -s)/$(uname -m)\" in ", "profile=Meta/contribution-queue;",
++            "set -- --repo \"$QUEUE_REPOSITORY\";", "set -- \"$@\" --pr \"$QUEUE_PR\";", "set -- --help;",
++            "mise --quiet -C \"$profile\" exec \"$tool\" -- chrono-pr contribution-queue \"$@\""));
++
++        static string Pin(string file) => $"test -f \"{file}\" && test -s \"{file}\" || " +
++            $"{{ echo \"missing or empty worktree pin: {file}\" >&2; exit 2; }}; ";
++        const string identities = "--identity-env WORKTREE_AGENT_ID --identity-env CODEX_THREAD_ID=codex " +
++            "--identity-env CODEX_SESSION_ID=codex --identity-env CLAUDE_CODE_SESSION_ID=claude";
++        const string allocation = "--kind \"$ALLOCATE_KIND\" --name \"$ALLOCATE_NAME\" --path \"$ALLOCATE_PATH\" " +
++            "--base \"$ALLOCATE_BASE\" --selection \"$ALLOCATE_SELECTION\" --allow-low-disk ";
++        Rule("worktree", Command(Pin("Meta/worktree-allocator/mise.toml") + activate +
++            "Meta/worktree-allocator exec http:chrono-worktree -- " + pwd + "chrono-worktree allocate --host-root . " +
++            allocation + "\"$ALLOCATE_LOW_DISK\" " + identities));
++        const string worktreePin = ".config/mise/conf.d/chrono-worktree.toml";
++        var protocol = Pin(worktreePin) + "mise exec http:chrono-worktree -- chrono-worktree ";
++        Rule("worktree-clean", Command(protocol + "sweep-expired --host-root . --base \"$WORKTREE_CLEAN_BASE\" --summary"));
++        Rule("worktree-historical", Command("test -n \"$HISTORICAL_DESTINATION\" || { echo 'Set DEST to an unused worktree path' >&2; exit 64; }"),
++            Command(protocol + "checkout-detached --host-root . --commit \"$HISTORICAL_COMMIT\" --path \"$HISTORICAL_DESTINATION\""));
++        const string pending = "trap 'make --no-print-directory worktree-pending >/dev/null || :' EXIT; ";
++        Rule("worktree-checkpoint", Command(pending + protocol + "checkpoint --host-root . --message-file \"$CHECKPOINT_MESSAGE\""));
++        Rule("worktree-publish", Command(pending + protocol + "publish --host-root . --branch \"$PUBLICATION_BRANCH\" --commit \"$PUBLICATION_COMMIT\""));
++        Rule("worktree-finalize", Command(pending + protocol + "finalize --host-root . --branch \"$PUBLICATION_BRANCH\" --writers-joined \"$FINALIZATION_JOINED\""));
++        foreach (var target in new[] { "worktree-return", "worktree-stale" })
++            Rule(target, Command(pending + protocol + "mark-stale --host-root . --path \"$STALE_PATH\""));
++        var profile = Pin("$profile/mise.toml") + activate + "\"$profile\" exec \"$tool\" -- " + here + "chrono-worktree ";
++        Rule("worktree-remove", Command(pending + "case ", "profile=Meta/worktree-remove;", "profile=Meta/worktree-remove/source;",
++            profile + "remove-named --host-root . --names \"$WORKTREE_REMOVE_NAMES\" --summary"));
++        Rule("worktree-pending", Command("case ", "profile=Meta/worktree-pending/source;", "profile=Meta/worktree-pending;",
++            profile + "agent-pending --host-root \"$PWD\" --stale-key worktreeStaleHead " + identities, "--hint ", "NAMES=DIR.'"));
++        void Maintenance(string name, string operation, string arguments = "", string tools = "")
++        {
++            var dir = $"Meta/worktree-{name}";
++            Rule($"worktree-maintenance-{name}", Command(Pin(dir + "/mise.toml") + activate +
++                dir + " exec http:chrono-worktree" + tools + " -- " + here + "chrono-worktree " + operation + " --host-root ." + arguments));
++        }
++        const string label = " --label-prefix org.trureturing.worktree-maintenance";
++        Maintenance("install", "host-maintenance-install", label + " --worker-pin " + worktreePin, " http:chrono-distribution");
++        Maintenance("uninstall", "host-maintenance-uninstall", label);
++        Maintenance("notify", "host-maintenance-notify");
++        Maintenance("run", "host-maintenance", " --summary");
++        Maintenance("status", "host-maintenance-status");
++
++        var getInventory = "set -e; inventory=\"$(" + inventory +
++            "which trureturing-interface-inventory --tool http:trureturing-interface-inventory)\"; ";
++        foreach (var target in new[] { "deposit", "deposit-uncovered" })
++            Rule(target, reg, Command(getInventory, "Meta/frozen-membership", "TRURETURING_FROZEN_INTERFACE_INVENTORY=\"$inventory\"",
++                "STRATALINT_FROZEN_REFRESH_MEASURER=\"$measurer\"", "SCRIBE_LEAN_INTERFACE_INVENTORY=\"$inventory\"",
++                "Meta/lean-deposit-standalone/mise.toml", activate + "Meta/lean-deposit-standalone exec \"http:trureturing-lean-deposit@$version\" -- " +
++                here + $"trureturing-lean-deposit --packaged \"{target}\" \"$DEPOSIT_BASE\" \"$DEPOSIT_GID\""));
++        Rule("frozen-refresh", reg, Command(getInventory + "export TRURETURING_FROZEN_INTERFACE_INVENTORY=\"$inventory\"; " +
++            activate + $"Meta/frozen-refresh-workspace exec http:{runtime} -- " + here + host + "frozen-refresh --driver-profile=frozen-membership"));
++        const string edges = "mise -C Meta/deposit-proof-edges exec http:trureturing-proof-edges -- ";
++        Rule("deposit-evidence-table", Command("table=$(mise -C Meta/deposit-evidence-table exec http:trureturing-deposit-table -- " +
++            "/usr/bin/which trureturing-deposit-table) && " + edges + here + "\"$table\" \"$DEPOSIT_EVIDENCE_TREE\" \"$DEPOSIT_EVIDENCE_MODULE\""));
++        Rule("deposit-proof-edges", Command("MISE_ACTIVATE_AGGRESSIVE=1 " + edges + here +
++            "trureturing-proof-edges \"$PROOF_TREE\" \"$PROOF_MODULE\" \"$PROOF_JSON\""));
++        Rule("research-amend", Command("test -s Meta/research-amend/mise.toml || { echo 'missing Meta/research-amend/mise.toml' >&2; exit 2; }"),
++            Command($"set -e; amend=\"$(MISE_CEILING_PATHS=\"{root}/Meta\" MISE_OVERRIDE_CONFIG_FILENAMES=mise.toml " +
++                $"mise -q -C Meta/research-amend exec -- mise -q which trureturing-research-amend --tool http:trureturing-research-amend)\"; exec \"$amend\" \"{root}\""));
++        Rule("research-deposit", Command("MISE_ACTIVATE_AGGRESSIVE=1 mise --quiet -C Meta/research-deposit exec http:trureturing-research-deposit -- " +
++            here + $"trureturing-research-deposit \"{root}\" \"$RESEARCH_MODULE\" \"$RESEARCH_BRANCH\" \"$RESEARCH_TITLE\" \"$RESEARCH_TRAILER\""));
++        foreach (var target in new[] { "research-ledger-add", "research-ledger-repin" })
++            Rule(target, reg, Command($"set -e; if [ \"{target}\" = research-ledger-add ]; then set -- --add \"$RESEARCH_MODULE\";",
++                "for owner in $RESEARCH_MODULES; do set -- \"$@\" --selector \"$owner\";", "Meta/research-deposit-ledger/mise.toml",
++                "Meta/frozen-membership", "Meta/research-deposit-ledger exec \"http:trureturing-lean-deposit@$version\" -- " +
++                here + "trureturing-lean-deposit ledger-align \"$@\" --candidate-lean-report \"$RESEARCH_REPORT\""));
++        Rule("research-readouts", Command("mise exec http:trureturing-research-readouts -- trureturing-research-readouts --as-of \"$READOUT_AS_OF\""));
++        Rule("verify-omegamath-release", Command(activate + "Meta/omegamath-verifier exec http:trureturing-omega-release http:chrono-distribution -- " +
++            here + "trureturing-omega-release"));
++        foreach (var target in new[] { "check-fast", "selftest" })
++            Rule(target, Command($"mise --quiet -C Meta/admission-{target} exec http:trureturing-admission -- " + pwd + $"trureturing-admission {target}"));
++        Rule("compile-proof", Command("test \"$COMPILE_PROOF_CHOICE\" = capability-proof -o \"$COMPILE_PROOF_CHOICE\" = banned-api-proof || ",
++            "exit 2; }; mise --quiet -C Meta/admission-compile-proof exec http:trureturing-admission -- " +
++            pwd + "trureturing-admission compile-proof \"$COMPILE_PROOF_CHOICE\""));
++        Rule("test-project", Command("version=$(mise --quiet config get --file Meta/admission-test-project/mise.toml ",
++            "mise --quiet -C Meta/admission-test-project exec \"http:trureturing-admission@$version\" -- " +
++            "/usr/bin/env -C \"$PWD\" trureturing-admission project-test \"$TRURETURING_PROJECT_TEST_PROJECT\""));
++        Rule("clean-all", Command("args=(clean --repository \"$HOST_CLEAN_REPOSITORY\" --base \"$HOST_CLEAN_BASE\" --min-age-hours \"$HOST_CLEAN_AGE\");",
++            "case \"$HOST_CLEAN_FORCE\" in 0) ;; 1) args+=(--delete)", "case \"$HOST_CLEAN_VERBOSE\" in 0) ;; 1) args+=(--verbose)",
++            "--codex-home \"$HOST_CLEAN_CODEX\"", "--sshx-home \"$HOST_CLEAN_SSHX\"", "--tmp-root \"$HOST_CLEAN_TMP\"",
++            "exec mise --quiet -C Meta/host-clean-all exec http:trureturing-host-cleanup cargo:chrono-harness/chrono-harness-worktree -- " +
++            pwd + "trureturing-host-cleanup \"${args[@]}\""));
++        Rule("clean-lanes", Command("test -s Meta/clean-lanes/mise.toml || ", "exit 2; }; args=(clean-lanes --host-root . " +
++            "--base refs/remotes/origin/dev --report-base \"$CLEAN_LANES_BASE\"); case \"$CLEAN_LANES_FORCE\" in 0) ;; 1) args+=(--force)",
++            "mise --quiet -C Meta/clean-lanes exec cargo:chrono-harness/chrono-harness-worktree -- " +
++            pwd + "chrono-worktree \"${args[@]}\" || status=$?;", "chrono-worktree agent-pending --host-root .", identities, "exit \"$status\""));
++
++        string[] expected =
++        [
++            .. RootTargets,
++            "check-fast", "clean-all", "clean-lanes", "compile-proof", "contribution-queue",
++            "deposit-evidence-table", "deposit-proof-edges", "formalization-setup", "install-base-reg-interface",
++            "install-inspector-manifests", "install-reg-interface", "pr-open-only", "require-component",
++            "research-amend", "research-deposit", "research-ledger-add", "research-ledger-repin",
++            "research-readouts", "scribe-release-verify-publish", "selftest", "test-project", "tools-help",
++            "verify-omegamath-release", "worktree-historical", "worktree-maintenance-install",
++            "worktree-maintenance-notify", "worktree-maintenance-run", "worktree-maintenance-status",
++            "worktree-maintenance-uninstall",
++        ];
++        Assert.Equal(expected.Order(StringComparer.Ordinal), rules.Keys.Order(StringComparer.Ordinal));
++        var database = CheckPhony(preview.Read("-p", "help"), expected);
++        Assert.Contains(".DEFAULT_GOAL := help", database);
++        Assert.Contains("build: lean", database);
++        Assert.Contains("pr: pr-open", database);
++        Assert.Contains("worktree:", database);
++        Assert.Contains("lean: require-full-build | install-reg-interface", database);
++        Assert.Contains("test: | install-reg-interface install-inspector-manifests", database);
++        Assert.Contains("gate: | install-reg-interface install-inspector-manifests install-base-reg-interface", database);
++        foreach (var removed in ToolsTargets.Except(rules.Keys, StringComparer.Ordinal).Append("tools-test"))
++        {
++            Assert.DoesNotContain($"\n{removed}:", "\n" + makefile, StringComparison.Ordinal);
++            Assert.DoesNotContain(database, line => line.StartsWith(removed + ":", StringComparison.Ordinal));
++        }
++        foreach (var (target, steps) in rules)
++            preview.Verify(target, steps);
++
++        foreach (var target in new[] { "lean", "build" })
++            preview.Verify(target, [reg, buildPin, Command(build + " D5.Probe Reg.Probe")], "LEAN_TARGETS=D5.Probe Reg.Probe");
++        preview.Verify("lean-cache-ensure", [Command("test \"1\"" + fullGuard), reg, ensurePin, ensure], "FULL_BUILD=1");
++        preview.Verify("lean-cache-prepare", [full, reg, Command(prepare + " --regenerate")], "REGENERATE_REPORT_ARTIFACTS=1");
++        preview.Verify("lean-report-prepare", [reg, Command(solution
++            ? verifySolution + selector + script + "\"D5.Probe Reg.Probe\""
++            : Workspace("report-prepare-workspace") + selector + workspace + "prepare \"$SCOPED_PREPARE_ROOTS\"")],
++            "LEAN_TARGETS=D5.Probe Reg.Probe");
++        const string scope = " --scope \"$QUERY_SCOPE\"";
++        preview.Verify("filemap-conform", [Command(conform + scope)], "FILEMAP_SCOPE=some path");
++        preview.Verify("filemap-conform", [Command(producer + "-- " + here + "trureturing-ci-check filemap-conform" +
++            scope + " --producer-write-set \"$QUERY_PRODUCER\"")], "FILEMAP_SCOPE=some path", "FILEMAP_PRODUCER=probe");
++
++        const string legacy = "WORKTREE_ALLOCATOR=legacy";
++        CheckPhony(preview.Read("-p", "help", legacy), expected.Append("worktree-resume-manifest"));
++        preview.Verify("worktree", [
++            Command("case ", "profile=Meta/worktree-allocator/admission;", "profile=Meta/worktree-allocator/admission/source;",
++                Pin("$profile/mise.toml") + "mise -C \"$profile\" exec \"$tool\" -- " + here +
++                "chrono-worktree allocation-admission --host-root . " + allocation + "\"$WORKTREE_ALLOW_LOW_DISK\" --minimum-available-percent 5 " +
++                "--low-disk-remedy 'run make clean-all FORCE=1 or explicitly pass ALLOW_LOW_DISK=1'"),
++            Command(Pin("Meta/worktree-allocator/dispatch/mise.toml") + activate + "\"Meta/worktree-allocator/dispatch\" exec \"$WORKTREE_COMPONENT_TOOL\" -- " +
++                here + "chrono-worktree allocate-contributor --host-root . --routes Meta/worktree-allocator/contributors.json " +
++                allocation + "\"$WORKTREE_ALLOW_LOW_DISK\"")], legacy);
++        preview.Verify("worktree-resume-manifest", [
++            Command("test ! -e tools && test ! -L tools"),
++            Command("test -f .config/mise/conf.d/reg-interface.toml"),
++            Command("jq -n --rawfile root_manifest lake-manifest.json --rawfile reg_manifest Reg/lake-manifest.json " +
++                "--rawfile reg_lakefile Reg/lakefile.toml '$ARGS.named' | \"$WORKTREE_REG_VERIFIER\"")], legacy);
+     }
+
+     [Fact]
+@@ -171,13 +664,10 @@ public sealed partial class MakeWorkflowTests
+         Assert.Contains("pr: pr-open", makefile, StringComparison.Ordinal);
+
+         // Let Make select the rule after target-specific assignments, then join only continued lines.
++        using var preview = new MakePreview(root);
+         string Dispatch(params string[] args)
+         {
+-            var result = TestProcessRunner.Run("make", ["--no-print-directory", "-n", .. args], root,
+-                BoundedProcessRunner.HangDetectionBudget, 64 * 1024);
+-            Assert.True(result.ExitCode == 0, Encoding.UTF8.GetString(result.StandardError));
+-            var expanded = Encoding.UTF8.GetString(result.StandardOutput).ReplaceLineEndings("\n")
+-                .Replace("\\\n", "", StringComparison.Ordinal);
++            var expanded = preview.Read(args).Replace("\\\n", "", StringComparison.Ordinal);
+             var recipe = Assert.Single(expanded.TrimEnd('\n').Split('\n'));
+             Assert.DoesNotContain("gh ", recipe, StringComparison.Ordinal);
+             Assert.DoesNotContain("while", recipe, StringComparison.Ordinal);
+@@ -443,6 +933,13 @@ public sealed partial class MakeWorkflowTests
+     public void HelpRunsAndNamesEveryTarget()
+     {
+         var root = TestRepositoryLayout.FindRoot();
++        if (UsesComponentDispatch(root))
++        {
++            // Verify help before executing its three printf commands.
++            AssertHelpDispatch(root, File.ReadAllText(Path.Combine(root, "Makefile")));
++            using var preview = new MakePreview(root);
++            preview.Verify("help", HelpCommands());
++        }
+         var rootResult = TestProcessRunner.Run(
+             "make",
+             ["help"],
+@@ -465,6 +962,8 @@ public sealed partial class MakeWorkflowTests
+
+         Assert.Equal(0, rootResult.ExitCode);
+         var rootOutput = System.Text.Encoding.UTF8.GetString(rootResult.StandardOutput);
++        if (UsesComponentDispatch(root))
++            Assert.Equal(string.Join('\n', ComponentHelp) + "\n", rootOutput.ReplaceLineEndings("\n"));
+         Assert.Contains("make lean-cache-prepare FULL_BUILD=1", rootOutput, StringComparison.Ordinal);
+         Assert.Contains("make gate [BASE=origin/dev] [PURPOSE=pull-request|push]  Run all applicable shared CI checks", rootOutput, StringComparison.Ordinal);
+         Assert.Contains("make lean-report-scoped LEAN_TARGETS=", rootOutput, StringComparison.Ordinal);
