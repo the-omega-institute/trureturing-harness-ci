@@ -216,3 +216,35 @@ Verify the digest and both trees before running the unfiltered solution.
 To roll back, use the #908 URL, digest and commit in a new private checkout.
 Compare test IDs, display names and outcomes. Keep the standalone builds
 on #896.
+
+## Contributor checks for Make dispatch and disk admission
+
+Apply the [patch](workflow-dispatch.patch) to the #907 input for the full
+contributor test. It changes two test files. The project list, locks, host
+Makefile and production worktree policy are unchanged. The prerelease is
+`solution-source-v0.1.0-alpha.8.pr.915`.
+
+| Input | Value |
+| --- | --- |
+| Asset | `tools-213.pack`, 3,480,701 bytes, 1,701 objects |
+| SHA-256 | `272117701f906dcbd59d98153a50a158c8e361ad014738394a6e0d47114f9988` |
+| Shallow commit | `9497c4cfa163768586bf8cc521177336aee6bcf2` |
+| Root tree | `e026c54700a1c36061076f0fc34bfc7653927def` |
+| Tools tree | `eb3df4c852fbaf98ea8ae4a486bfc35b516e7454` |
+| Registry SHA-256 | `ef2311818ed09457410445931411e213603bdd11d3631f12b137554ff5e54f98` |
+
+- [Make dispatch](https://github.com/the-omega-institute/trureturing-harness-ci/issues/915)
+  checks a separate list of 66 default targets and 31 help lines. A dry
+  run substitutes the recipe shell to prevent recursive execution. It
+  checks command order, arguments and order-only prerequisites. The historical caller keeps its
+  own recipe checks. The preview does not open a PR or publish a release.
+- [Low disk admission](https://github.com/the-omega-institute/trureturing-harness-ci/issues/916)
+  exercises the bundled script with its historical caller. Separately,
+  the current host Makefile passes the selected destination, override
+  and identity arguments to a recorder. Its exit values test propagation
+  only. Check the installed allocator separately for real policy decisions.
+
+Verify the pack and both trees before running the unfiltered solution.
+For rollback, restore the #907 URL, digest and commit together in a new
+private checkout. Compare all test IDs, names and outcomes. Keep the two
+standalone builds on #896.
