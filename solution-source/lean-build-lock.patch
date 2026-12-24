@@ -1,0 +1,57 @@
+diff --git a/tools/tests/StrataLint.LeanCacheScript.Tests/Fixtures/lean_build_lock_contract.py b/tools/tests/StrataLint.LeanCacheScript.Tests/Fixtures/lean_build_lock_contract.py
+index df8c287b73c9cdfd0c9824ca9a73659cafdb35cf..ed9361a770ca319d89ccef4c14b076411ef2ba4b 100644
+--- a/tools/tests/StrataLint.LeanCacheScript.Tests/Fixtures/lean_build_lock_contract.py
++++ b/tools/tests/StrataLint.LeanCacheScript.Tests/Fixtures/lean_build_lock_contract.py
+@@ -38,5 +38,13 @@ class LeanBuildLockTests(unittest.TestCase):
+                             "raise SystemExit(int(sys.stdin.readline()))\n")
+         producer.chmod(0o755)
+-        self.env = dict(os.environ, FULL_BUILD="1", PATH=str(bin_directory) + os.pathsep + os.environ["PATH"],
++        # Keep the no-repository case outside the enclosing checkout and
++        # keep mise's per-directory state local to these disposable roots.
++        self.env = dict(os.environ, FULL_BUILD="1",
++                        GIT_CEILING_DIRECTORIES=str(self.directory.resolve()),
++                        MISE_STATE_DIR=str(self.directory / "mise-state"),
++                        MISE_SHIMS_DIR=str(self.directory / "shims"),
++                        MISE_TRUSTED_CONFIG_PATHS=str(self.directory.resolve()),
++                        MISE_QUIET="1",
++                        PATH=str(bin_directory) + os.pathsep + os.environ["PATH"],
+                         STRATALINT_LEAN_PRODUCER_DLL="", STRATALINT_LEAN_CACHE_DONOR_REPOSITORY="")
+         for name in ("MAKEFLAGS", "MFLAGS", "MAKELEVEL", "GIT_DIR", "GIT_WORK_TREE", "GIT_COMMON_DIR",
+@@ -46,9 +54,11 @@ class LeanBuildLockTests(unittest.TestCase):
+     @staticmethod
+     def copy_sources(root):
+-        for name in ("Makefile", WRAPPER, "tools/scripts/worktree/lean-git/git"):
++        for name in ("Makefile", "lakefile.toml", "lake-manifest.json", "lean-toolchain",
++                     "Reg/lakefile.toml", "Reg/lake-manifest.json",
++                     ".config/mise/conf.d/reg-interface.toml", ".config/mise/conf.d/reg-workspace.toml",
++                     ".config/mise/conf.d/distribution.toml", "Meta/lean-build-workspace/mise.toml",
++                     WRAPPER, "tools/scripts/worktree/lean-git/git"):
+             (root / name).parent.mkdir(parents=True, exist_ok=True)
+             shutil.copy2(REPO / name, root / name)
+-        (root / "Reg").mkdir()
+-        (root / "Reg/lakefile.toml").touch()
+
+     @staticmethod
+@@ -58,5 +68,5 @@ class LeanBuildLockTests(unittest.TestCase):
+     def start(self, root, targets="D5.Probe", wrapper=False, skip_lock=None):
+         command = (["bash", WRAPPER, "--build", *targets.split()] if wrapper else
+-                   ["make", "--no-print-directory", "-s", "-o", "install-tools", "lean", "LEAN_TARGETS=" + targets])
++                   ["make", "--no-print-directory", "-s", "lean", "LEAN_TARGETS=" + targets])
+         env = dict(self.env)
+         if skip_lock is not None:
+@@ -73,9 +83,10 @@ class LeanBuildLockTests(unittest.TestCase):
+     @staticmethod
+     def cleanup_process(process):
+-        try:
+-            os.killpg(process.pid, signal.SIGKILL)
+-        except ProcessLookupError:
+-            pass
+-        process.wait()
++        if process.poll() is None:
++            try:
++                os.killpg(process.pid, signal.SIGKILL)
++            except ProcessLookupError:
++                pass
++            process.wait()
+         process.stdin.close()
+         process.stdout.close()

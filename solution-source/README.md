@@ -85,3 +85,28 @@ For the full test, restore the #213 tools tree
 table. Keep the source marker, index checks and unfiltered test command.
 When replaying the old test, restore its version table along with the old
 snapshot. Keep NuGet auditing enabled in both cases.
+
+## Lean build lock fixture
+
+[Issue #898](https://github.com/the-omega-institute/trureturing-harness-ci/issues/898)
+provides a separate contributor test input in
+`solution-source-v0.1.0-alpha.4.pr.898`. The [reviewable change](lean-build-lock.patch) from the
+#896 test snapshot affects only `tools/tests/StrataLint.LeanCacheScript.Tests/Fixtures/lean_build_lock_contract.py`.
+It copies the host's real Lake manifests, toolchain and mise profiles before
+invoking `make lean`. Each test limits Git discovery to the temporary
+directory and uses private mise state and shims. The direct wrapper, test
+producer, assertions and 10-second process guard remain in place.
+
+| Input | Value |
+| --- | --- |
+| Asset | `tools-213.pack` |
+| SHA-256 | `234adf18fd335035374bbde164d11be21f517a11c4c35f4f0ef52f7d33168817` |
+| Shallow commit | `ce88e8014af2488eac59a71e9539e1fa82c76ac5` |
+| Root tree | `69e47fb17e780f6dd4e34ef3549885c3a895238e` |
+| Tools tree | `0762c01ebc9f3b06b512ca5b8623b65d26fa4421` |
+
+Follow the locked restore procedure above. Compare the two commits in a
+repository containing both packs with `git diff a9ef1201 ce88e801 -- tools`.
+To reproduce the previous failure, select the #896 test pack and its original
+digest and revision in a fresh checkout. Keep the 18.1.2 version table in
+both runs. This change leaves the two standalone builds on #896.
