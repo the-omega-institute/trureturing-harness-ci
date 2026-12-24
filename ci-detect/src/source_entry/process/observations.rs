@@ -36,15 +36,12 @@ impl State {
     }
 }
 impl Observations {
-    pub(super) fn new(streaming: bool, inherited: bool) -> Self {
+    pub(super) fn new(streaming: bool) -> Self {
         let obs = Self::default();
         if !streaming {
             obs.record("stdout.bytes", 0);
         }
         obs.record("stderr.bytes", 0);
-        if inherited {
-            obs.record("stdin", "not-redirected");
-        }
         obs
     }
     pub(super) fn record(&self, key: &'static str, value: impl std::fmt::Display) {
@@ -127,5 +124,32 @@ impl Observations {
             state.status("stdout.complete"),
             state.status("stderr.complete")
         )
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn inherited_input_preserves_the_observed_reader_order() {
+        for early_read in [true, false] {
+            let obs = Observations::new(true);
+            if early_read {
+                obs.read("stderr", 17);
+            }
+            obs.record("stdin", "not-redirected");
+            if !early_read {
+                obs.read("stderr", 17);
+            }
+            let message = obs.timeout("git", 120, false);
+            let (read, input) = if early_read { (2, 3) } else { (3, 2) };
+            assert!(message.contains(&format!("stdin=not-redirected#{input}(")));
+            for field in ["stderr.bytes", "stderr.bytes.before-cancel"] {
+                assert!(message.contains(&format!("{field}=17#{read}(")));
+            }
+            assert!(message.contains("stdout.bytes=unknown"));
+            assert!(message.contains("stdin.write=unknown"));
+        }
     }
 }
