@@ -3,8 +3,11 @@ use super::{Result, facts::Mode, release};
 use std::path::Path;
 
 const PROFILE: &str = "Meta/compiler-release-startup/mise.toml";
-// Lean #219 beta.4.owned.2. Bind the full host profile, including all platform pins.
-const PROFILE_DIGEST: &str = "b2f2fbf55b20c1d85f7e3b9a8a3cd9643dd4d7f12a612abbbbf267270cb3a8cd";
+// Bind both complete host profiles, including the compiler-cache and all platform pins.
+const PROFILE_DIGESTS: [&str; 2] = [
+    "b2f2fbf55b20c1d85f7e3b9a8a3cd9643dd4d7f12a612abbbbf267270cb3a8cd",
+    "fb55d3e571e44a53e10ca52810e537982fc6d9b92154d7946e7d8faf129d114b",
+];
 
 // Most inputs are identical to the authenticated reader source. These paths
 // have a distinct compiler revision or are inspected before loading the reader.
@@ -62,7 +65,7 @@ pub(super) fn matches(host: &Path, name: &str, published: Option<(Mode, &[u8])>)
     if !host.join(PROFILE).is_file() {
         return Ok(false);
     }
-    staged_copy(host, name, published, member, PROFILE_DIGEST)
+    staged_copy(host, name, published, member, PROFILE_DIGESTS)
 }
 
 fn staged_copy(
@@ -70,13 +73,14 @@ fn staged_copy(
     name: &str,
     published: Option<(Mode, &[u8])>,
     member: Option<(Mode, &str)>,
-    profile_digest: &str,
+    [original, reissued]: [&str; 2],
 ) -> Result<bool> {
     if super::facts::entry_exists(&host.join(release::PIN))? {
         return Ok(false);
     }
     let root = release::open_root(host)?;
-    if crate::sha256_hex(&release::read_plain_source(&root, PROFILE)?) != profile_digest {
+    let digest = crate::sha256_hex(&release::read_plain_source(&root, PROFILE)?);
+    if !crate::policy::filemap_profile_identity(&digest, original, reissued) {
         return Ok(false);
     }
     let mode = member.map(|(m, _)| m).or_else(|| published.map(|(m, _)| m));
@@ -119,6 +123,8 @@ mod tests {
         fs::create_dir_all(root.join(PROFILE).parent().unwrap()).unwrap();
         fs::write(root.join(PROFILE), b"profile").unwrap();
         let profile = crate::sha256_hex(b"profile");
+        let reissued = crate::sha256_hex(b"reissued");
+        let profiles = [profile.as_str(), reissued.as_str()];
         let digest = crate::sha256_hex(b"compiler");
         let check = || {
             staged_copy(
@@ -126,7 +132,7 @@ mod tests {
                 INPUT,
                 Some((Mode::Plain, b"reader")),
                 Some((Mode::Plain, &digest)),
-                &profile,
+                profiles,
             )
         };
         assert!(!check().unwrap());
@@ -134,9 +140,16 @@ mod tests {
         fs::set_permissions(&file, fs::Permissions::from_mode(0o644)).unwrap();
         assert!(check().unwrap());
         assert!(!matches(root, INPUT, None).unwrap());
+        fs::write(root.join(PROFILE), b"reissued\n").unwrap();
+        assert!(!check().unwrap());
+        fs::write(root.join(PROFILE), b"reissued").unwrap();
+        assert!(check().unwrap());
+        fs::write(root.join(PROFILE), b"profile").unwrap();
+        assert!(check().unwrap());
+        fs::write(root.join(PROFILE), b"reissued").unwrap();
         fs::write(&file, b"reader").unwrap();
         assert!(!check().unwrap());
-        assert!(staged_copy(root, INPUT, Some((Mode::Plain, b"reader")), None, &profile).unwrap());
+        assert!(staged_copy(root, INPUT, Some((Mode::Plain, b"reader")), None, profiles).unwrap());
         fs::write(&file, b"compiler").unwrap();
         fs::write(root.join(release::PIN), b"locked").unwrap();
         assert!(!check().unwrap());

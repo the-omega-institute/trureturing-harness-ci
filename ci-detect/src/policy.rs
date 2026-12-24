@@ -401,6 +401,14 @@ pub fn filemap_issued_runtime_pin(fixed: bool, layout: bool, canonical: bool, di
     filemap_scoped_lean_runtime_pin(fixed, layout, canonical, digest) && same_bytes(digest, issued)
 }
 
+/// A reissue keeps the original profile's input selection. Compare the complete identity.
+pub fn filemap_profile_identity(value: &str, original: &str, reissued: &str) -> (accepted: bool)
+    ensures accepted == (value.spec_bytes() == original.spec_bytes()
+        || value.spec_bytes() == reissued.spec_bytes()),
+{
+    same_bytes(value.as_bytes(), original.as_bytes()) || same_bytes(value.as_bytes(), reissued.as_bytes())
+}
+
 pub fn filemap_deposit_binding(source: bool, executable: bool) -> (eligible: bool)
     ensures eligible == ((source && !executable) || (!source && executable)),
 {

@@ -186,6 +186,26 @@ const PACKAGE: workspace_package::Package = workspace_package::Package {
                 ),
             ],
         },
+        workspace_package::Release {
+            version: "0.1.0-alpha.66.pr.839.from.451",
+            assets: &[
+                (
+                    "linux-arm64",
+                    "sha256:ec74eaf7ab09b2f83a39e58e329e1d60f8a781b58b6ef1152bfac318945b1dc6",
+                    "709ca984142d5c848ad528a02f37b498303df982aed088136bd269981f3f18e3",
+                ),
+                (
+                    "linux-x64",
+                    "sha256:51a9680ca0c15ad80e325685eefd080eabaaf9cd899292cf5f13d782a153b0f0",
+                    "351694216eeb84d7b0fd4cf42e826e0c5e8258feffe17f16d2332cf92521f087",
+                ),
+                (
+                    "macos-arm64",
+                    "sha256:364a9bf6682fa3cdfb8a479a2dade6ce10d462c2939197fdfd8be648e23dc939",
+                    "d0a4bfe5abb740ff4a859823d7d24804a379db1122cd63dfcec9fc3c8bfb27be",
+                ),
+            ],
+        },
     ],
 };
 
@@ -355,7 +375,7 @@ mod tests {
     };
     #[test]
     fn public_build_checks_version_platform_and_checksum_together() {
-        assert_eq!(PACKAGE.releases.len(), 5);
+        assert_eq!(PACKAGE.releases.len(), 6);
         for release in PACKAGE.releases {
             assert_eq!(release.assets.len(), 3);
             for &(platform, checksum, native) in release.assets {
@@ -394,6 +414,29 @@ mod tests {
                     }
                 }
             }
+        }
+    }
+
+    #[test]
+    fn reissued_public_build_keeps_the_native_command() {
+        let original = PACKAGE
+            .releases
+            .iter()
+            .find(|r| r.version == "0.1.0-beta.5.pr.451")
+            .unwrap();
+        let reissued = PACKAGE
+            .releases
+            .iter()
+            .find(|r| r.version == "0.1.0-alpha.66.pr.839.from.451")
+            .unwrap();
+        for &(platform, checksum, _) in reissued.assets {
+            let &(_, _, native) = original.assets.iter().find(|a| a.0 == platform).unwrap();
+            assert_eq!(
+                PACKAGE
+                    .native_digest(reissued.version, platform, checksum)
+                    .unwrap(),
+                native
+            );
         }
     }
 
