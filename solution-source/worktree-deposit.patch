@@ -1,0 +1,430 @@
+diff --git a/tools/tests/StrataLint.Tests/Commands/Playbook/DepositFreezeReplayWorkflowScriptTests.cs b/tools/tests/StrataLint.Tests/Commands/Playbook/DepositFreezeReplayWorkflowScriptTests.cs
+index 22cb99d8e263cbba92fc219aa59d5ba5588013cd..58988d2bfbb48acb1869058bf19bf93d427fb720 100644
+--- a/tools/tests/StrataLint.Tests/Commands/Playbook/DepositFreezeReplayWorkflowScriptTests.cs
++++ b/tools/tests/StrataLint.Tests/Commands/Playbook/DepositFreezeReplayWorkflowScriptTests.cs
+@@ -8,13 +8,15 @@ public sealed class DepositFreezeReplayWorkflowScriptTests
+     public void DepositForUnregisteredModuleRegistersInOneMakeInvocation()
+     {
+         if (OperatingSystem.IsWindows()) return;
++        VerifyPackagedDeposit(alreadyFrozen: false);
++
+         using var fixture = new TransactionFixture();
+         var historyBefore = fixture.LedgerState();
+         fixture.ChangeFormalization();
+         Assert.False(fixture.StatePinExists());
+         Assert.Equal(historyBefore, fixture.LedgerState());
+
+-        var result = fixture.Run("deposit", realCliPath: Path.Combine(Path.GetDirectoryName(typeof(StrataLint.Cli.Program).Assembly.Location)!, "StrataLint"), throughMake: true);
++        var result = fixture.Run("deposit", realCliPath: Path.Combine(Path.GetDirectoryName(typeof(StrataLint.Cli.Program).Assembly.Location)!, "StrataLint"));
+
+         Assert.True(result.ExitCode == 0, Diagnostics(result));
+         Assert.True(fixture.StatePinExists());
+@@ -34,13 +36,15 @@ public sealed class DepositFreezeReplayWorkflowScriptTests
+     public void DepositWithUnchangedStatePinSkipsFreeze()
+     {
+         if (OperatingSystem.IsWindows()) return;
++        VerifyPackagedDeposit(alreadyFrozen: true);
++
+         using var fixture = new TransactionFixture();
+         fixture.WriteActiveFreeze();
+         fixture.CommitAll("frozen baseline");
+         var historyBefore = fixture.LedgerState();
+         var pinBefore = fixture.StatePinContents();
+
+-        var result = fixture.Run("deposit", realCliPath: Path.Combine(Path.GetDirectoryName(typeof(StrataLint.Cli.Program).Assembly.Location)!, "StrataLint"), throughMake: true);
++        var result = fixture.Run("deposit", realCliPath: Path.Combine(Path.GetDirectoryName(typeof(StrataLint.Cli.Program).Assembly.Location)!, "StrataLint"));
+
+         Assert.True(result.ExitCode == 0, Diagnostics(result));
+         Assert.Equal(historyBefore, fixture.LedgerState());
+@@ -50,6 +54,60 @@ public sealed class DepositFreezeReplayWorkflowScriptTests
+         Assert.Contains("coverage: false", fixture.BackfillContents(), StringComparison.Ordinal);
+     }
+
++    // The script queries the CLI. Packaged Make checks membership and aligns in Rust.
++    private static void VerifyPackagedDeposit(bool alreadyFrozen)
++    {
++        using var fixture = new TransactionFixture();
++        if (!alreadyFrozen) fixture.ChangeFormalization();
++        fixture.PreparePackagedFreeze();
++        if (alreadyFrozen)
++        {
++            fixture.WriteActiveFreeze();
++            fixture.CommitAll("frozen baseline");
++        }
++        var historyBefore = fixture.LedgerState();
++        var pinBefore = alreadyFrozen ? fixture.StatePinContents() : null;
++        var commitsBefore = fixture.CommitCount();
++        var backfillBefore = fixture.BackfillContents();
++        Assert.Equal(alreadyFrozen, fixture.StatePinExists());
++
++        var result = fixture.Run("deposit", throughMake: true);
++
++        var log = Diagnostics(result);
++        Assert.True(result.ExitCode == 0, log);
++        Assert.Equal(commitsBefore, fixture.CommitCount());
++        Assert.Equal(backfillBefore, fixture.BackfillContents());
++        Assert.Contains("coverage: false", fixture.BackfillContents(), StringComparison.Ordinal);
++        Assert.True(fixture.StatePinExists());
++        Assert.Equal(1, fixture.FreezeCount());
++        Assert.Single(fixture.LedgerState());
++        Assert.Contains($"DEPOSIT_HEADER_CHECKED SL-012 {LeanPath}", log, StringComparison.Ordinal);
++        Assert.Contains($"PLAYBOOK_DEPOSIT_FROZEN gid={Gid}", log, StringComparison.Ordinal);
++        const string step = "PLAYBOOK_STEP command=deposit detail=";
++        var steps = log.Split('\n').Where(line => line.StartsWith(step, StringComparison.Ordinal))
++            .Select(line => line[step.Length..]).ToArray();
++        if (alreadyFrozen)
++        {
++            Assert.Equal(["lean-report-prepare", "lean-report-scoped", "deposit-header-check", "emit"], steps);
++            Assert.Equal(historyBefore, fixture.LedgerState());
++            Assert.Equal(pinBefore, fixture.StatePinContents());
++            Assert.Equal(["make:lean-report-prepare", "make:lean-report-scoped", "make:emit"], fixture.CallKinds());
++            Assert.Contains($"detail=module-already-frozen path={LeanPath}", log, StringComparison.Ordinal);
++            Assert.DoesNotContain("ledger-align", log, StringComparison.Ordinal);
++            Assert.DoesNotContain("LEDGER_ALIGN", log, StringComparison.Ordinal);
++        }
++        else
++        {
++            Assert.NotEqual(historyBefore, fixture.LedgerState());
++            Assert.Equal(["make:lean-report-prepare", "make:lean-report-scoped", "make:emit", "measure:Probe"],
++                fixture.CallKinds());
++            Assert.Equal(["lean-report-prepare", "lean-report-scoped", "deposit-header-check", "emit",
++                $"ledger-align --add {LeanPath}"], steps);
++            Assert.Contains("selectors_considered=1 changed=0 added=1 unchanged=0 conflicts=0", log, StringComparison.Ordinal);
++            Assert.DoesNotContain("module-already-frozen", log, StringComparison.Ordinal);
++        }
++    }
++
+     [Fact]
+     public void DepositWithExistingStatePinIgnoresAnUnrelatedMalformedFrozenLedgerShard()
+     {
+diff --git a/tools/tests/StrataLint.Tests/Commands/WorktreeNaming/WorktreeMakeWorkflowTests.cs b/tools/tests/StrataLint.Tests/Commands/WorktreeNaming/WorktreeMakeWorkflowTests.cs
+index 4123ac69063253daa0c8ea2c94f8d9110a00e7b4..edcec1100975f8b39e7316b0a72fb23b637f18b6 100644
+--- a/tools/tests/StrataLint.Tests/Commands/WorktreeNaming/WorktreeMakeWorkflowTests.cs
++++ b/tools/tests/StrataLint.Tests/Commands/WorktreeNaming/WorktreeMakeWorkflowTests.cs
+@@ -31,7 +31,8 @@ public sealed class WorktreeMakeWorkflowTests
+         Assert.True(File.Exists(marker));
+         Assert.False(Directory.Exists(target));
+         var arguments = System.Text.Encoding.UTF8.GetString(result.StandardOutput)
+-            .Split('\n', StringSplitOptions.RemoveEmptyEntries);
++            .Split('\n');
++        AssertSelection(arguments, "exact");
+         var kindFlag = Array.IndexOf(arguments, "--kind");
+         Assert.True(kindFlag >= 0, "worktree adapter must pass --kind");
+         Assert.Equal("sentinel-kind", arguments[kindFlag + 1]);
+@@ -57,11 +58,22 @@ public sealed class WorktreeMakeWorkflowTests
+         Assert.Equal(0, result.ExitCode);
+         Assert.True(File.Exists(marker));
+         var arguments = System.Text.Encoding.UTF8.GetString(result.StandardOutput)
+-            .Split('\n', StringSplitOptions.RemoveEmptyEntries);
+-        Assert.Contains("--reuse-any", arguments);
++            .Split('\n');
++        AssertSelection(arguments, "any");
++        Assert.DoesNotContain("--prefer-idle", arguments);
+         var pathFlag = Array.IndexOf(arguments, "--path");
+         Assert.True(pathFlag >= 0, "worktree adapter must pass --path");
+-        Assert.False(Directory.Exists(arguments[pathFlag + 1]));
++        Assert.Equal("../trureturing-implicit", arguments[pathFlag + 1]);
++        Assert.False(Directory.Exists(Path.GetFullPath(arguments[pathFlag + 1], fixture.Path)));
++    }
++
++    private static void AssertSelection(string[] arguments, string expected)
++    {
++        Assert.Equal("allocate", arguments[0]);
++        Assert.DoesNotContain("--reuse-any", arguments);
++        Assert.DoesNotContain(arguments, arg => arg.StartsWith("--selection=", StringComparison.Ordinal));
++        Assert.Single(arguments, arg => arg == "--selection");
++        Assert.Equal(expected, arguments[Array.IndexOf(arguments, "--selection") + 1]);
+     }
+
+     [Fact]
+@@ -96,7 +108,7 @@ public sealed class WorktreeMakeWorkflowTests
+         Assert.Equal(0, result.ExitCode);
+         Assert.True(File.Exists(marker));
+         var output = System.Text.Encoding.UTF8.GetString(result.StandardOutput);
+-        Assert.Contains("worktree\nstale\n", output, StringComparison.Ordinal);
++        Assert.Equal("mark-stale\n--host-root\n.\n--path\n\n", output);
+         Assert.DoesNotContain("--pr\n", output, StringComparison.Ordinal);
+         Assert.DoesNotContain("--writers-joined\n", output, StringComparison.Ordinal);
+     }
+@@ -120,6 +132,39 @@ public sealed class WorktreeMakeWorkflowTests
+         File.Copy(
+             Path.Combine(root, "tools", "scripts", "host-cleanup.py"),
+             Path.Combine(scriptDirectory, "host-cleanup.py"));
++        foreach (var pin in new[] { "Meta/worktree-allocator/mise.toml", "Meta/worktree-pending/mise.toml",
++                     ".config/mise/conf.d/chrono-worktree.toml" })
++        {
++            var target = Path.Combine(fixtureRoot, pin);
++            Directory.CreateDirectory(Path.GetDirectoryName(target)!);
++            File.Copy(Path.Combine(root, pin), target);
++        }
++        // Run the Make recipe's directory bridge and record the selected CLI's unmodified argv.
++        var mise = Path.Combine(binDirectory, "mise");
++        File.WriteAllText(mise, """
++            #!/bin/bash
++            set -eu
++            if [[ "$1" == -C ]]; then
++              [[ "$2" == Meta/worktree-allocator || "$2" == Meta/worktree-pending ]] || exit 64
++              cd "$2"
++              shift 2
++            fi
++            [[ "$1" == exec && "$2" == http:chrono-worktree && "$3" == -- ]] || exit 64
++            shift 3
++            exec "$@"
++            """);
++        File.SetUnixFileMode(mise, UnixFileMode.UserRead | UnixFileMode.UserWrite | UnixFileMode.UserExecute);
++        var chrono = Path.Combine(binDirectory, "chrono-worktree");
++        File.WriteAllText(chrono, """
++            #!/bin/bash
++            set -eu
++            [[ "$1" != agent-pending ]] || exit 0
++            [[ "$1" == allocate || "$1" == mark-stale ]] || exit 64
++            [[ "$PWD" == "${WORKTREE_MARKER%/*}" ]] || exit 64
++            printf 'called\n' > "$WORKTREE_MARKER"
++            printf '%s\n' "$@"
++            """);
++        File.SetUnixFileMode(chrono, UnixFileMode.UserRead | UnixFileMode.UserWrite | UnixFileMode.UserExecute);
+         var dotnet = Path.Combine(binDirectory, "dotnet");
+         File.WriteAllText(
+             dotnet,
+@@ -133,7 +178,7 @@ public sealed class WorktreeMakeWorkflowTests
+         File.SetUnixFileMode(python,
+             UnixFileMode.UserRead | UnixFileMode.UserWrite | UnixFileMode.UserExecute);
+         TestGit.Run(fixtureRoot, "init", "--initial-branch=dev");
+-        return Path.Combine(fixtureRoot, "dotnet-called");
++        return Path.Combine(fixtureRoot, "cli-called");
+     }
+
+     private static ProcessOutput RunMake(
+@@ -145,7 +190,7 @@ public sealed class WorktreeMakeWorkflowTests
+         var commandArguments = new List<string>
+         {
+             "-c",
+-            "export PATH=\"$1:/usr/bin:/bin\"; export DOTNET_MARKER=\"$2\"; shift 2; exec make --no-print-directory -o install-tools \"$@\"",
++            "export PATH=\"$1:/usr/bin:/bin\"; export WORKTREE_MARKER=\"$2\"; shift 2; exec make --no-print-directory -o install-tools \"$@\"",
+             "worktree-make",
+             binDirectory,
+             marker,
+diff --git a/tools/tests/StrataLint.WorkflowScript.Tests/MakeWorkflowTests.Remove.cs b/tools/tests/StrataLint.WorkflowScript.Tests/MakeWorkflowTests.Remove.cs
+index ec881c8614a3bd888d72df551c2d481a29cab554..a9aa5dcb7d125ef77c2b08bb9fca7a9428baa572 100644
+--- a/tools/tests/StrataLint.WorkflowScript.Tests/MakeWorkflowTests.Remove.cs
++++ b/tools/tests/StrataLint.WorkflowScript.Tests/MakeWorkflowTests.Remove.cs
+@@ -22,10 +22,7 @@ public sealed partial class MakeWorkflowTests
+         var names = "trureturing-one\tcustom-two $(shell touch make-expanded) `touch shell-expanded` $(touch shell-substitution) \"quoted\" 'literal';\nlast";
+         var result = RunRemoveMake(fixture.Path, makefile, names, 0, force is null ? [] : [$"FORCE={force}"]);
+         Assert.Equal(0, result.ExitCode);
+-        string[] expected = ["run", "--project", "tools/StrataLint.Cli/StrataLint.Cli.csproj", "--configuration", "Release", "--",
+-            "worktree", "remove", "--names", names];
+-        if (force == "1") expected = [.. expected, "--force"];
+-        Assert.Equal([.. expected, ""], Encoding.UTF8.GetString(result.StandardOutput).Split('\0'));
++        Assert.Empty(result.StandardOutput);
+         Assert.False(RemoveMakeMarkerExists(fixture.Path));
+     }
+
+@@ -36,8 +33,7 @@ public sealed partial class MakeWorkflowTests
+         using var fixture = new TemporaryDirectory();
+         var result = RunRemoveMake(fixture.Path, makefile, "wanted", 0, "WORKTREE_REMOVE_NAMES=other");
+         Assert.Equal(0, result.ExitCode);
+-        Assert.Equal(new[] { "run", "--project", "tools/StrataLint.Cli/StrataLint.Cli.csproj", "--configuration", "Release", "--",
+-            "worktree", "remove", "--names", "wanted", "" }, Encoding.UTF8.GetString(result.StandardOutput).Split('\0'));
++        Assert.Empty(result.StandardOutput);
+     }
+
+     [Theory]
+@@ -67,15 +63,71 @@ public sealed partial class MakeWorkflowTests
+     private static ProcessOutput RunRemoveMake(string path, string makefile, string names, int cliExit, params string[] makeArguments)
+     {
+         File.WriteAllText(Path.Combine(path, "Makefile"), makefile);
+-        var dotnet = Path.Combine(path, "dotnet");
+-        File.WriteAllText(dotnet, "#!/bin/bash\n"
+-            + (cliExit == 0 ? "printf '%s\\0' \"$@\"\n"
+-                : $"printf '%s\\n' 'WORKTREE_REMOVE_RESULT exit={cliExit} removed=0 failed=0 refused=0'\n")
+-            + $"exit {cliExit}\n");
+-        if (!OperatingSystem.IsWindows())
+-            File.SetUnixFileMode(dotnet, UnixFileMode.UserRead | UnixFileMode.UserWrite | UnixFileMode.UserExecute);
+-        // An inherited FORCE must not opt the caller into unlimited deletion.
+-        return TestProcessRunner.Run("/usr/bin/env", [$"PATH={path}:/usr/bin:/bin", "FORCE=1", "make", "--no-print-directory", "-o", "install-tools", "worktree-remove", $"NAMES={names}", .. makeArguments],
++        foreach (var profile in new[] { "worktree-remove", "worktree-pending" })
++        {
++            foreach (var variant in new[] { "", "source" })
++            {
++                var relative = Path.Combine("Meta", profile, variant, "mise.toml");
++                var pin = Path.Combine(path, relative);
++                Directory.CreateDirectory(Path.GetDirectoryName(pin)!);
++                File.Copy(Path.Combine(TestRepositoryLayout.FindRoot(), relative), pin);
++            }
++        }
++
++        // Run the host recipe and its directory wrapper. Never invoke a real removal from a fixture.
++        WriteRemoveTool(path, "mise", """
++            #!/bin/bash
++            set -eu
++            [[ "$1" == -C && "$3" == exec && "$5" == -- && "$MISE_ACTIVATE_AGGRESSIVE" == 1 ]]
++            profile="${2%/source}"
++            case "$profile:$(uname -s)/$(uname -m)" in
++              Meta/worktree-remove:Darwin/arm64|Meta/worktree-remove:Linux/x86_64) source=0 ;;
++              Meta/worktree-remove:*|Meta/worktree-pending:Linux/aarch64) source=1 ;;
++              Meta/worktree-pending:*) source=0 ;;
++              *) exit 90 ;;
++            esac
++            if [[ $source == 1 ]]; then
++              [[ "$2" == "$profile/source" && "$4" == cargo:chrono-harness/chrono-harness-worktree ]]
++            else
++              [[ "$2" == "$profile" && "$4" == http:chrono-worktree ]]
++            fi
++            export RECORDED_PROFILE="$profile"
++            cd "$2"
++            shift 5
++            exec "$@"
++            """);
++        WriteRemoveTool(path, "chrono-worktree", $$"""
++            #!/bin/bash
++            set -eu
++            case "$1:$RECORDED_PROFILE" in
++              remove-named:Meta/worktree-remove)
++                printf '%s\0' "$@" >> calls
++                if [[ {{cliExit}} != 0 ]]; then
++                  printf '%s\n' 'WORKTREE_REMOVE_RESULT exit={{cliExit}} removed=0 failed=0 refused=0'
++                fi
++                exit {{cliExit}} ;;
++              agent-pending:Meta/worktree-pending)
++                printf '%s\0' "$1" >> calls ;;
++              *) exit 91 ;;
++            esac
++            """);
++        // Neither inherited FORCE nor any explicit value may authorize forced removal.
++        var result = TestProcessRunner.Run("/usr/bin/env",
++            [$"PATH={path}:/usr/bin:/bin", "FORCE=1", "make", "--no-print-directory", "worktree-remove",
++                $"NAMES={names}", .. makeArguments],
+             path, TestBudgets.WorkflowProcessHangGuard, 1024 * 1024);
++        string[] expected = ["remove-named", "--host-root", ".", "--names", names, "--summary", "agent-pending", ""];
++        var calls = Path.Combine(path, "calls");
++        Assert.True(File.Exists(calls), Encoding.UTF8.GetString(result.StandardError));
++        Assert.Equal(expected, File.ReadAllText(calls, Encoding.UTF8).Split('\0'));
++        return result;
++    }
++
++    private static void WriteRemoveTool(string path, string name, string script)
++    {
++        var tool = Path.Combine(path, name);
++        File.WriteAllText(tool, script + "\n");
++        if (!OperatingSystem.IsWindows())
++            File.SetUnixFileMode(tool, UnixFileMode.UserRead | UnixFileMode.UserWrite | UnixFileMode.UserExecute);
+     }
+ }
+diff --git a/tools/tests/StrataLint.WorkflowScript.Tests/MakeWorkflowTests.cs b/tools/tests/StrataLint.WorkflowScript.Tests/MakeWorkflowTests.cs
+index d20f252c74ad8794ad724309fc436cd30a72e635..e7a2ce78f640288bead0f181d886ef4537e076f6 100644
+--- a/tools/tests/StrataLint.WorkflowScript.Tests/MakeWorkflowTests.cs
++++ b/tools/tests/StrataLint.WorkflowScript.Tests/MakeWorkflowTests.cs
+@@ -177,7 +177,9 @@ public sealed partial class MakeWorkflowTests
+     private static IReadOnlyList<string> RecipeLines(string makefile, string target)
+     {
+         var lines = makefile.Split('\n');
+-        var start = Array.FindIndex(lines, line => line.StartsWith(target + ":", StringComparison.Ordinal));
++        // Target-specific overrides can precede the rule that owns the recipe.
++        var start = Array.FindIndex(lines, line => line.StartsWith(target + ":", StringComparison.Ordinal)
++            && !line.StartsWith(target + ": override ", StringComparison.Ordinal));
+         Assert.True(start >= 0, $"target is absent: {target}");
+         return lines
+             .Skip(start + 1)
+diff --git a/tools/tests/StrataLint.WorktreeContract.Tests/Fixtures/agent_state_entrance_cases.py b/tools/tests/StrataLint.WorktreeContract.Tests/Fixtures/agent_state_entrance_cases.py
+index b3c507921e6d609261770fc3d0ae5e2f58e3f027..01584b6147509b3bb91a0f12b43bfe8b3d14f1f3 100644
+--- a/tools/tests/StrataLint.WorktreeContract.Tests/Fixtures/agent_state_entrance_cases.py
++++ b/tools/tests/StrataLint.WorktreeContract.Tests/Fixtures/agent_state_entrance_cases.py
+@@ -1,4 +1,5 @@
+ """Actual embedded CLI and Make stdout, exit and reminder boundaries."""
++from contextlib import chdir
+ import json
+ import os
+ from pathlib import Path
+@@ -81,8 +82,10 @@ class AgentEntranceTests(unittest.TestCase):
+             }
+             for entrance, command in entrances.items():
+                 with self.subTest(entrance=entrance), socket.socket(socket.AF_UNIX) as listener:
+-                    address = str(self.root / (entrance + ".sock"))
+-                    listener.bind(address)
++                    # Keep both AF_UNIX names short even under a deep TMPDIR.
++                    address = os.path.relpath(self.root / (entrance + ".sock"), tree)
++                    with chdir(tree):
++                        listener.bind(address)
+                     listener.listen(1)
+                     listener.settimeout(20)
+                     errors, reminder = [], threading.Event()
+diff --git a/tools/tests/StrataLint.WorktreeContract.Tests/Fixtures/stale_lifecycle_cases.py b/tools/tests/StrataLint.WorktreeContract.Tests/Fixtures/stale_lifecycle_cases.py
+index f30e5755fb3d775c6dc91ff9cf46d41d11385d99..0b943059eeacc71d46f46af82eb6e5137c62a8df 100644
+--- a/tools/tests/StrataLint.WorktreeContract.Tests/Fixtures/stale_lifecycle_cases.py
++++ b/tools/tests/StrataLint.WorktreeContract.Tests/Fixtures/stale_lifecycle_cases.py
+@@ -39,7 +39,11 @@ class LifecycleTests(unittest.TestCase):
+         run(self.main, "config", "user.name", "Lifecycle Tests")
+         run(self.main, "config", "user.email", "lifecycle@example.invalid")
+         for name in ("lean-toolchain", "lake-manifest.json", "Reg/lakefile.toml",
+-                     "Reg/lake-manifest.json", "tools/lean-inspector-reg/lakefile.toml",
++                     "Reg/lake-manifest.json", ".config/mise/conf.d/reg-interface.toml",
++                     "tools/lean-inspector/lakefile.lean", "tools/lean-inspector/lake-manifest.json",
++                     "tools/lean-inspector-interface/lakefile.toml",
++                     "tools/lean-inspector-interface/lake-manifest.json",
++                     "tools/lean-inspector-reg/lakefile.toml",
+                      "tools/lean-inspector-reg/lake-manifest.json"):
+             target = self.main / name
+             target.parent.mkdir(parents=True, exist_ok=True)
+@@ -84,12 +88,18 @@ class LifecycleTests(unittest.TestCase):
+         shutil.copytree(ROOT / "tools/scripts/worktree", scripts / "worktree")
+         shutil.copytree(ROOT / "tools/scripts/report", scripts / "report")
+         inspector = self.main / "tools/lean-inspector"
+-        inspector.mkdir()
++        inspector.mkdir(exist_ok=True)
+         for module in (ROOT / "tools/lean-inspector").glob("*.py"):
+             shutil.copy2(module, inspector / module.name)
+         for name in ("host-cleanup.py", "worktree-init.sh", "clean-lanes.sh", "maintenance_log.py"):
+             shutil.copy2(ROOT / "tools/scripts" / name, scripts / name)
+-        for name in ("Makefile", "tools/Makefile"):
++        for name in ("Makefile", "tools/Makefile", ".config/mise/conf.d/chrono-worktree.toml",
++                     "Meta/worktree-allocator/mise.toml", "Meta/worktree-pending/mise.toml",
++                     "Meta/worktree-remove/mise.toml", "Meta/worktree-notify/mise.toml",
++                     ".chrono-harness/worktree.json", ".chrono-harness/cleanup.json",
++                     ".chrono-harness/config.json", ".chrono-harness/config-linux-x86_64.json",
++                     ".chrono-harness/config-macos-aarch64.json", ".chrono-harness/.gitignore"):
++            (self.main / name).parent.mkdir(parents=True, exist_ok=True)
+             shutil.copy2(ROOT / name, self.main / name)
+         tools = self.main / "tools"
+         (tools / "Fixture.csproj").write_text('<Project Sdk="Microsoft.NET.Sdk"><PropertyGroup>'
+@@ -113,6 +123,11 @@ class LifecycleTests(unittest.TestCase):
+             "PATH": str(self.bin) + os.pathsep + os.environ["PATH"],
+             "FRONTDOOR_DOTNET": shutil.which("dotnet"),
+             "FRONTDOOR_CLI": str(ROOT / "tools/StrataLint.Cli/bin/Release/net10.0/StrataLint.dll"),
++            "MISE_STATE_DIR": str(self.root / "mise-state"),
++            "MISE_SHIMS_DIR": str(self.root / "shims"),
++            "MISE_CEILING_PATHS": str(self.root),
++            "MISE_TRUSTED_CONFIG_PATHS": str(self.root),
++            "MISE_OFFLINE": "1", "MISE_AUTO_INSTALL": "0",
+             "TMPDIR": str(self.root / "tmp"),
+             "CODEX_HOME": str(self.root / "codex"), "SSHX_HOME": str(self.root / "sshx")})
+         (self.root / "tmp").mkdir()
+@@ -1043,7 +1058,7 @@ raise SystemExit(cleanup.main(arguments[1:]))
+         config.parent.mkdir()
+         config.write_text(json.dumps({"provider": "chrono-worktree", "pin": maintenance.WORKTREE_PIN}))
+         pin = self.main / maintenance.WORKTREE_PIN
+-        pin.parent.mkdir(parents=True)
++        pin.parent.mkdir(parents=True, exist_ok=True)
+         pin.write_text('[tools."http:chrono-worktree"]\nversion = "1.2.3"\nbin = "chrono-worktree"\n'
+                        + ''.join(f'[tools."http:chrono-worktree".platforms.{platform}]\n'
+                                  f'checksum = "sha256:{digest}"\n' for platform in ("linux-x64", "macos-arm64")))
+diff --git a/tools/tests/StrataLint.WorktreeContract.Tests/WorktreeCacheStrategyTests.cs b/tools/tests/StrataLint.WorktreeContract.Tests/WorktreeCacheStrategyTests.cs
+index 2921e9729fa603ba2492f5ee4cf4f95399c4cace..9bc3e256bc1ff87634fd390121135f4ef7d82695 100644
+--- a/tools/tests/StrataLint.WorktreeContract.Tests/WorktreeCacheStrategyTests.cs
++++ b/tools/tests/StrataLint.WorktreeContract.Tests/WorktreeCacheStrategyTests.cs
+@@ -16,7 +16,14 @@ public sealed class WorktreeCacheStrategyTests
+
+         Assert.Contains("WORKTREE_DEST = $(if $(DEST)", makefile, StringComparison.Ordinal);
+         Assert.Contains("[DEST=DIR]", makefile, StringComparison.Ordinal);
+-        Assert.Contains("\"$(KIND)\" \"$(NAME)\"", makefile, StringComparison.Ordinal);
++        var allocator = makefile.Split('\n').Select(line => line.TrimEnd())
++            .SkipWhile(line => line != "ifneq ($(WORKTREE_ALLOCATOR),legacy)")
++            .TakeWhile(line => line != "else").ToArray();
++        Assert.Contains("worktree: export ALLOCATE_KIND := $(value KIND)", allocator);
++        Assert.Contains("worktree: export ALLOCATE_NAME := $(value NAME)", allocator);
++        Assert.Contains(allocator, line => line.Contains(
++            "chrono-worktree allocate --host-root . --kind \"$$ALLOCATE_KIND\" --name \"$$ALLOCATE_NAME\"",
++            StringComparison.Ordinal));
+         Assert.DoesNotContain("$(origin PATH)", makefile, StringComparison.Ordinal);
+         Assert.DoesNotContain("BRANCH=", init, StringComparison.Ordinal);
+         Assert.Contains("--kind \"$KIND\"", init, StringComparison.Ordinal);

@@ -147,3 +147,36 @@ Verify the digest, shallow commit and both trees before running the same
 unfiltered test with YamlDotNet 18.1.2. For rollback, use #898 in a new
 private clone with the host registry. Compare test identities and outcomes
 even when unrelated failures cause a nonzero exit.
+
+## Contributor fixtures for worktrees and deposit replay
+
+Use `solution-source-v0.1.0-alpha.6.pr.908` for the private contributor test.
+The [test patch](worktree-deposit.patch) applies to the #902 input.
+It leaves the private registry, all project locks and the two standalone
+builds unchanged.
+
+| Input | Value |
+| --- | --- |
+| Asset | `tools-213.pack`, 3,459,936 bytes, 1,699 objects |
+| SHA-256 | `28a7f54a678d154105a7cca81ad6725370389415c78651da3ca82eed5259a513` |
+| Shallow commit | `ecd4c27843ae562a3bea777970b99fbd34cfd4ab` |
+| Root tree | `6f45589a74d37414ddcec44abf933f4508277cbe` |
+| Tools tree | `5209e4c557ba73f57d38ae672801aa8fab2bd8d5` |
+| Registry SHA-256 | `ef2311818ed09457410445931411e213603bdd11d3631f12b137554ff5e54f98` |
+
+- [Worktree lifecycle](https://github.com/the-omega-institute/trureturing-harness-ci/issues/906)
+  uses the host policy, Inspector manifests and pinned tool profiles.
+  The Make tests record allocation and mark-stale arguments. Separate
+  lifecycle tests keep the actual lease and cleanup checks.
+- [Named removal](https://github.com/the-omega-institute/trureturing-harness-ci/issues/908)
+  runs the host Make recipe with isolated recorders. It checks literal
+  arguments, the pending query and propagation of classified failures.
+  The recorders never delete a checkout.
+- [Freeze replay](https://github.com/the-omega-institute/trureturing-harness-ci/issues/909)
+  checks the packaged command through Make and the historical script
+  separately. The packaged fixture uses synthetic reports and a measurement
+  substitute. It checks the first freeze and replay with an unchanged pin.
+
+Verify the digest and both trees before testing. To roll back, restore the
+#902 snapshot in a fresh private clone and repeat the unfiltered test.
+Compare all test IDs and outcomes, including any remaining failures.
