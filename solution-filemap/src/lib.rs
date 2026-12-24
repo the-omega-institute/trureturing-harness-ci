@@ -16,7 +16,17 @@ pub trait Git {
 pub const STATE: &str = "TRURETURING_SOLUTION_FILEMAP";
 
 pub fn forbidden(key: &str) -> bool {
-    key.starts_with("TRURETURING_FILEMAP_")
+    // MSBuild imports environment properties without regard to case.
+    [
+        "VSTestTestCaseFilter",
+        "VSTestSetting",
+        "RunSettingsFilePath",
+        "VSTestCLIRunSettings",
+        "VSTestListTests",
+    ]
+    .iter()
+    .any(|property| key.eq_ignore_ascii_case(property))
+        || key.starts_with("TRURETURING_FILEMAP_")
         || matches!(
             key,
             STATE
@@ -25,8 +35,13 @@ pub fn forbidden(key: &str) -> bool {
                 | "GIT_INDEX_FILE"
                 | "GIT_COMMON_DIR"
                 | "GIT_OBJECT_DIRECTORY"
+                | "GIT_ALTERNATE_OBJECT_DIRECTORIES"
                 | "GIT_CONFIG_COUNT"
                 | "GIT_CONFIG_PARAMETERS"
+                | "GIT_NAMESPACE"
+                | "GIT_SHALLOW_FILE"
+                | "GIT_QUARANTINE_PATH"
+                | "GIT_PREFIX"
                 | "MAKEFLAGS"
                 | "MAKEFILES"
                 | "GNUMAKEFLAGS"

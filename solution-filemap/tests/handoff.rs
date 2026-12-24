@@ -9,7 +9,25 @@ fn filters_inherited_results_and_make_overrides_are_rejected() {
         "TEST_PROJECT",
         "SELECTED_TEST_PROJECT",
         "TEST_FILTER",
+        "VSTestTestCaseFilter",
+        "vsTestTESTcaseFilter",
+        "VSTESTTESTCASEFILTER",
+        "VSTestSetting",
+        "VSTestCLIRunSettings",
+        "vstestlisttests",
+        "RunSettingsFilePath",
+        "GIT_DIR",
+        "GIT_WORK_TREE",
         "GIT_INDEX_FILE",
+        "GIT_COMMON_DIR",
+        "GIT_OBJECT_DIRECTORY",
+        "GIT_CONFIG_COUNT",
+        "GIT_CONFIG_PARAMETERS",
+        "GIT_NAMESPACE",
+        "GIT_SHALLOW_FILE",
+        "GIT_QUARANTINE_PATH",
+        "GIT_PREFIX",
+        "GIT_ALTERNATE_OBJECT_DIRECTORIES",
         "TRURETURING_FILEMAP_INJECT",
         "FILEMAP_PRODUCER",
         "FILEMAP_SCOPE",
@@ -19,6 +37,7 @@ fn filters_inherited_results_and_make_overrides_are_rejected() {
     ] {
         assert!(forbidden(key), "{key}");
     }
+    assert!(!forbidden("VSTestTestCaseFilterExtra"));
     assert!(!forbidden("TEST_RESULTS_DIRECTORY"));
     assert!(!forbidden("MISE_CEILING_PATHS"));
 }

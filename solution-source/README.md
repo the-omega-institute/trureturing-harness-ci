@@ -271,13 +271,16 @@ checkout, the standalone build inputs and the production registry intact.
 | Private test snapshot | Value |
 | --- | --- |
 | Release | `solution-source-v0.1.0-alpha.9.pr.914` |
-| Asset | `tools-213.pack`, 3,496,235 bytes, 1,712 objects |
-| SHA-256 | `10eb8028f15c1fd8825b32bfbaa7aeabafca63357c320c85d8f9951e9e81d3ba` |
-| Shallow commit | `b9d0d19ef8d8f4b3f290b7eae3d114f516a2ce62` |
-| Root tree | `2d775fa82835b0b8eabe71b5407ef8c3810462f7` |
+| Asset | `tools-213.pack`, 3,496,423 bytes, 1,712 objects |
+| SHA-256 | `8c68e6d7b89d3fcc8f779e77b164bba516a15b2a90cc8c5643cc834f69e694f6` |
+| Shallow commit | `b4a330775e37a79d57610976645c00defd86e5cb` |
+| Root tree | `e5faf65a796df927ce0636977c0cc62f2d3289b5` |
 | Tools tree | `edd32aa01f46c74ee3b3b8ea24ccad3301456cb6` |
 
-The command rejects inherited results and filters. It checks the detached
+Before the first Git command the host rejects inherited Git repository
+overrides, including an empty or absolute index override. Use a clean shell.
+The Rust command rejects inherited results, Make filters and MSBuild test
+selection properties regardless of the latter's casing. It checks the detached
 host, the pinned tool files and the producer configuration. Only the
 expected FILEMAP base in HEAD, index and working copy admits the 327
 private registrations. A changed checkout stops dispatch. An ordinary
