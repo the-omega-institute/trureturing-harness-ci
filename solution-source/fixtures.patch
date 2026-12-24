@@ -243,10 +243,18 @@ index cc81433a4b0e23bc87a39978c35e04044d460113..9591816bcfd6070d071c10d4999c547d
          self.assertFalse((self.root / "build-runs").exists())
 
 diff --git a/tools/tests/StrataLint.ScriptTests/Fixtures/lean_seed_contract.py b/tools/tests/StrataLint.ScriptTests/Fixtures/lean_seed_contract.py
-index 95bbbebfb81acba84bbfb2b0d30a4bd3e3381422..076658230b3da9b17dac844949fbda100b2b87f6 100644
+index 95bbbebfb81acba84bbfb2b0d30a4bd3e3381422..e361751c62d8e4398d0a2293df626f71a5b44b50 100644
 --- a/tools/tests/StrataLint.ScriptTests/Fixtures/lean_seed_contract.py
 +++ b/tools/tests/StrataLint.ScriptTests/Fixtures/lean_seed_contract.py
-@@ -738,7 +738,8 @@ ctypes.CDLL = cdll
+@@ -526,6 +526,7 @@ ctypes.CDLL = cdll
+
+     @unittest.skipUnless(sys.platform == "darwin", "native clonefile requires macOS")
+     def test_local_assets_native_private_stage_and_make_handoff(self):
++        self.install_fetch_profiles()
+         # Both the single-asset and assembled multipart paths use real native clones.
+         previous = self.root
+         self.root = previous / "checkout with spaces"
+@@ -738,7 +739,8 @@ ctypes.CDLL = cdll
      def test_local_make_publication_and_restore_use_current_protected_head(self):
          # Local make callers publish clean protected-dev snapshots with UTC suffixes.
          before = datetime.datetime.now(datetime.timezone.utc)
@@ -256,7 +264,7 @@ index 95bbbebfb81acba84bbfb2b0d30a4bd3e3381422..076658230b3da9b17dac844949fbda10
              text=True, capture_output=True, env=self.transport_environment(**self.local_environment(),
                  FAKE_GH_LOG=str(self.root / "local-gh-calls")))
          after = datetime.datetime.now(datetime.timezone.utc)
-@@ -757,6 +758,8 @@ ctypes.CDLL = cdll
+@@ -757,6 +759,8 @@ ctypes.CDLL = cdll
          self.assertEqual(suffix, manifest["publication_id"])
          self.assertNotIn("workflow_run_id", manifest)
          calls = [json.loads(line) for line in (self.root / "local-gh-calls").read_text().splitlines()]
@@ -265,6 +273,27 @@ index 95bbbebfb81acba84bbfb2b0d30a4bd3e3381422..076658230b3da9b17dac844949fbda10
          self.assertFalse(any(call[0] == "api" and "/actions/" in call[1] for call in calls))
          second = self.transport("publish", **self.local_environment())
          self.assertIn('"status":"published"', second.stdout)
+diff --git a/tools/tests/StrataLint.ScriptTests/Fixtures/lean_seed_transport.py b/tools/tests/StrataLint.ScriptTests/Fixtures/lean_seed_transport.py
+index a41be9e91787ad79352abf9aec90ac72bf16406c..d4d6b0127982b9305de791247cfa426f5e51c77d 100644
+--- a/tools/tests/StrataLint.ScriptTests/Fixtures/lean_seed_transport.py
++++ b/tools/tests/StrataLint.ScriptTests/Fixtures/lean_seed_transport.py
+@@ -806,7 +806,16 @@ subprocess.run = transfer_run
+                 if call["args"][:2] == ["release", "download"]
+                 and any(value.startswith("lean-build.tgz") for value in call["args"])]
+
++    def install_fetch_profiles(self):
++        # Make runs the issued fetcher inside the private checkout. Keep
++        # selection independent of any mise profiles above the temp directory.
++        relative = pathlib.Path(".config/mise/conf.d")
++        (self.root / relative).mkdir(parents=True, exist_ok=True)
++        for profile in ("trureturing-compiler-cache.toml", "lean-inspector.toml"):
++            shutil.copy2(ROOT / relative / profile, self.root / relative / profile)
++
+     def test_release_asset_transfer_has_no_total_deadline_in_script_or_make(self):
++        self.install_fetch_profiles()
+         self.assertEqual(0, self.transport("publish").returncode)
+         for entry in ("script", "make"):
+             with self.subTest(entry=entry):
 diff --git a/tools/tests/StrataLint.ScriptTests/Fixtures/lean_seed_transport_fake.py b/tools/tests/StrataLint.ScriptTests/Fixtures/lean_seed_transport_fake.py
 index 05a6f9df7fc1d01b5a000e20bad1f19fe3c8acb5..6601fd14011044399c7f379b6504c13e3b857e55 100644
 --- a/tools/tests/StrataLint.ScriptTests/Fixtures/lean_seed_transport_fake.py
