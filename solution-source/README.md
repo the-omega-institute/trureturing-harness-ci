@@ -250,3 +250,53 @@ Verify the pack and both trees before running the unfiltered solution.
 For rollback, restore the #907 URL, digest and commit together in a new
 private checkout. Compare all test IDs, names and outcomes. Keep the two
 standalone builds on #896.
+
+## Whole-repository FILEMAP check for the contributor solution
+
+The five tests tracked by [#914](https://github.com/the-omega-institute/trureturing-harness-ci/issues/914)
+use the original managed test IDs. Four need registrations that belong
+only to the private snapshot. The fifth checks the whole repository.
+The retired checker cannot read all the current role bindings. The
+[contributor command](../solution-filemap/src/main.rs) runs the host's
+unscoped `make -f Makefile filemap-conform` with its registered readers,
+then runs the unfiltered managed solution in the same checkout.
+
+Apply [filemap.patch](filemap.patch) to the #915 input. Copy the locked
+manifest, Rust toolchain and production `src/` from `solution-filemap/` to
+`Meta/solution-filemap/` in the snapshot. The host unpacks this directory
+under the private clone's Git directory. Run the built command at the
+clone root with the two full commit IDs, host first. Keep the caller's
+checkout, the standalone build inputs and the production registry intact.
+
+| Private test snapshot | Value |
+| --- | --- |
+| Release | `solution-source-v0.1.0-alpha.9.pr.914` |
+| Asset | `tools-213.pack`, 3,496,423 bytes, 1,712 objects |
+| SHA-256 | `8c68e6d7b89d3fcc8f779e77b164bba516a15b2a90cc8c5643cc834f69e694f6` |
+| Shallow commit | `b4a330775e37a79d57610976645c00defd86e5cb` |
+| Root tree | `e5faf65a796df927ce0636977c0cc62f2d3289b5` |
+| Tools tree | `edd32aa01f46c74ee3b3b8ea24ccad3301456cb6` |
+
+Before the first Git command the host rejects inherited Git repository
+overrides, including an empty or absolute index override. Use a clean shell.
+The Rust command rejects inherited results, Make filters and MSBuild test
+selection properties regardless of the latter's casing. It checks the detached
+host, the pinned tool files and the producer configuration. Only the
+expected FILEMAP base in HEAD, index and working copy admits the 327
+private registrations. A changed checkout stops dispatch. An ordinary
+FILEMAP failure still runs the solution. Inspect the command's reported
+directory for the original status, stdout and stderr. The test checks
+the current binding and requires an empty findings stream and exit 0.
+Revert to the complete #915 preparation and test command in a new
+private clone to roll back.
+
+[Production policy](../solution-filemap/src/policy.rs) is verified with
+Verus. `same_input` compares two 32-byte observations. `finish` preserves
+a nonzero solution status, then a failed check. Success requires both
+commands to succeed, no findings and stable inputs. The verified functions
+trust the observations supplied by the caller. The command relies on Git,
+the filesystem, the Rust toolchain, SHA-256, the pinned readers and the
+process runner. It checks Git-visible files, modes and link targets before
+and after inspection and after the tests. This cannot detect a transient
+change between observations or authenticate a separately launched DLL.
+Use only the complete command as evidence.

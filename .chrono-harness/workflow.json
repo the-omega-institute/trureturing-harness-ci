@@ -21,6 +21,7 @@
       "readings-tests",
       "ci-detect-tests",
       "operator-await-tests",
+      "solution-filemap-tests",
       "tool-headroom-tests",
       "transcript-selfaudit-tests",
       "nyx-broker-tests",
