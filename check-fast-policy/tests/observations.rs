@@ -448,3 +448,25 @@ fn as_expression_preserves_the_original_argument_type() {
         failed(&wrapper(&source), FailureKind::Assertion).ends_with(".BinaryExpressionSyntax)")
     );
 }
+
+#[test]
+fn all_csharp_line_terminators_preserve_directive_boundaries() {
+    for newline in ["\n", "\r\n", "\r", "\u{85}", "\u{2028}", "\u{2029}"] {
+        for directive in ["else", "elif true"] {
+            let source=WRAPPERS.replace("void Delete", &format!("#if false\n// unused{newline}#{directive}{newline}bool Other(string path) => System.IO.File.Exists(path);\n#endif{newline}void Delete"));
+            assert!(
+                failed(&wrapper(&source), FailureKind::Assertion)
+                    .ends_with(".IdentifierNameSyntax)")
+            );
+            let guarded = source.replace(
+                "File.Exists(path);",
+                "File.Exists(EnsureTemporaryPath(path));",
+            );
+            assert_eq!(wrapper(&guarded).outcome, Outcome::Passed);
+            assert_eq!(
+                wrapper(&guarded.replace('\n', newline)).outcome,
+                Outcome::Passed
+            );
+        }
+    }
+}

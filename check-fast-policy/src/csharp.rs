@@ -409,16 +409,17 @@ pub fn wrappers(source: &str) -> Check {
             .parse(text, None)
             .ok_or_else(|| unsupported("C# parsing did not complete"))
     };
-    let mut tree = parse(source)?;
-    let mut active = Cow::Borrowed(source);
+    let mut active = String::from_utf8(policy::line_view(source.as_bytes()))
+        .map_err(|_| unsupported("invalid C# line view"))?;
+    let mut tree = parse(&active)?;
     while let Some(next) = active_source(&active, tree.root_node())? {
-        active = Cow::Owned(next);
+        active = next;
         tree = parse(&active)?;
     }
     if tree.root_node().has_error() {
         // Roslyn can supply a missing final brace without changing the
         // wrapper declarations. Require a clean parse of that recovery.
-        active.to_mut().push_str("\n}");
+        active.push_str("\n}");
         tree = parse(&active)?;
     }
     let root = tree.root_node();

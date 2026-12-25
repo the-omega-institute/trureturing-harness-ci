@@ -341,4 +341,40 @@ pub fn blank(bytes: &mut [u8])
     }
 }
 
+// Present all C# line boundaries to the parser as LF or CRLF, keeping
+// every following byte at its original offset for raw expression spans.
+pub open spec fn line_byte(s:Seq<u8>, i:int) -> u8 {
+    if s[i]==13 && (i+1==s.len() || s[i+1]!=10) {10}
+    else if s[i]==194 && i+1<s.len() && s[i+1]==133 {32}
+    else if s[i]==133 && i>0 && s[i-1]==194 {10}
+    else if s[i]==226 && i+2<s.len() && s[i+1]==128 && (s[i+2]==168 || s[i+2]==169) {32}
+    else if s[i]==128 && i>0 && s[i-1]==226 && i+1<s.len() && (s[i+1]==168 || s[i+1]==169) {32}
+    else if (s[i]==168 || s[i]==169) && i>=2 && s[i-2]==226 && s[i-1]==128 {10}
+    else {s[i]}
+}
+
+pub fn line_view(s:&[u8]) -> (out:Vec<u8>)
+    ensures
+        out.len()==s.len(),
+        forall|i:int| 0<=i<s.len() ==> #[trigger] out@[i]==line_byte(s@,i),
+{
+    let mut out=Vec::new();
+    let mut i=0;
+    while i<s.len()
+        invariant out.len()==i, i<=s.len(),
+            forall|j:int| 0<=j<i ==> #[trigger] out@[j]==line_byte(s@,j),
+        decreases s.len()-i,
+    {
+        let value=if s[i]==13 && (i+1==s.len() || s[i+1]!=10) {10}
+            else if s[i]==194 && i+1<s.len() && s[i+1]==133 {32}
+            else if s[i]==133 && i>0 && s[i-1]==194 {10}
+            else if (s[i]==226 && s.len()-i>2 && s[i+1]==128 && (s[i+2]==168 || s[i+2]==169))
+                 || (s[i]==128 && i>0 && s[i-1]==226 && i+1<s.len() && (s[i+1]==168 || s[i+1]==169)) {32}
+            else if (s[i]==168 || s[i]==169) && i>=2 && s[i-2]==226 && s[i-1]==128 {10}
+            else {s[i]};
+        out.push(value);
+        i+=1;
+    }
+    out
+}
 }
