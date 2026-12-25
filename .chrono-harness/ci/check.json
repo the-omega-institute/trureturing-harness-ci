@@ -21,6 +21,7 @@
       "oeis-readings/target/",
       "ci-detect/target/",
       "operator-await/target/",
+      "restore-inputs/target/",
       "solution-filemap/target/",
       "tool-headroom/target/",
       "transcript-selfaudit/target/",
@@ -80,6 +81,12 @@
           "test:transcript-selfaudit-tests"
         ],
         "report_path": ".chrono-harness/state/transcript-selfaudit-tests/check.json"
+      },
+      "restore-inputs-tests": {
+        "tests": [
+          "test:restore-inputs-tests"
+        ],
+        "report_path": ".chrono-harness/state/restore-inputs-tests/check.json"
       },
       "solution-filemap-tests": {
         "tests": [
