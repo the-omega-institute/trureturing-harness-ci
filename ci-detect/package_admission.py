@@ -3,9 +3,7 @@ import argparse
 import gzip
 import hashlib
 import io
-from itertools import chain
 import json
-import subprocess
 import tarfile
 from pathlib import Path
 
@@ -13,23 +11,7 @@ from pathlib import Path
 PROJECT_TEST_OWNERS = ("StrataLint.TestEvidence.Tests", "StrataLint.Engineering.Tests")
 
 
-def selftest_materials(command, checkouts):
-    for checkout in checkouts:
-        inventory = subprocess.check_output([command, "selftest-source-inventory", checkout])
-        data = json.loads(inventory)
-        commit = subprocess.check_output(["git", "-C", checkout, "rev-parse", "HEAD"], text=True).strip()
-        if data["source"] != commit:
-            raise ValueError("selftest inventory belongs to another Git revision")
-        prefix = "selftest-sources/" + commit + "/"
-        yield prefix + "inventory.json", inventory
-        for name, expected in data["policy"].items():
-            contents = subprocess.check_output(["git", "-C", checkout, "cat-file", "blob", commit + ":" + name])
-            if hashlib.sha256(contents).hexdigest() != expected:
-                raise ValueError(f"selftest policy input differs from its inventory: {name}")
-            yield prefix + name, contents
-
-
-def package(command, managed, source, runtime, output, check_fast, project_tests, selftest_checkouts=()):
+def package(command, managed, source, runtime, output, check_fast, project_tests):
     files = {"trureturing-admission": command}
     for path in sorted(managed.rglob("*")):
         if not path.is_file():
@@ -107,12 +89,11 @@ def package(command, managed, source, runtime, output, check_fast, project_tests
                 member.mode = 0o755 if name in ("trureturing-admission", "managed/tools-release-members") else 0o644
                 with path.open("rb") as contents:
                     archive.addfile(member, contents)
-            for name, data in chain([("check-fast/filter", selection.encode())],
-                                    selftest_materials(command.resolve(), selftest_checkouts)):
-                member = tarfile.TarInfo(name)
-                member.size = len(data)
-                member.mode = 0o644
-                archive.addfile(member, io.BytesIO(data))
+            data = selection.encode()
+            member = tarfile.TarInfo("check-fast/filter")
+            member.size = len(data)
+            member.mode = 0o644
+            archive.addfile(member, io.BytesIO(data))
 
 
 if __name__ == "__main__":
@@ -124,7 +105,6 @@ if __name__ == "__main__":
     parser.add_argument("output", type=Path)
     parser.add_argument("--check-fast", type=Path, required=True)
     parser.add_argument("--project-tests", type=Path, required=True)
-    parser.add_argument("--selftest-source", type=Path, action="append", default=[])
     args = parser.parse_args()
     package(args.command, args.managed, args.source, args.runtime, args.output,
-            args.check_fast, args.project_tests, args.selftest_source)
+            args.check_fast, args.project_tests)

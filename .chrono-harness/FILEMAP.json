@@ -888,151 +888,7 @@
       ]
     },
     {
-      "path": "ci-detect/src/selftest.rs",
-      "owner": "ci-detect",
-      "surface": "product",
-      "cost": "unmeasured",
-      "edges": [
-        {
-          "kind": "test-execution",
-          "to": "test:ci-detect-tests"
-        }
-      ]
-    },
-    {
-      "path": "ci-detect/src/selftest_governance.rs",
-      "owner": "ci-detect",
-      "surface": "product",
-      "cost": "unmeasured",
-      "edges": [
-        {
-          "kind": "test-execution",
-          "to": "test:ci-detect-tests"
-        }
-      ]
-    },
-    {
-      "path": "ci-detect/src/selftest_governance_policy.rs",
-      "owner": "ci-detect",
-      "surface": "product",
-      "cost": "unmeasured",
-      "edges": [
-        {
-          "kind": "test-execution",
-          "to": "test:ci-detect-tests"
-        }
-      ]
-    },
-    {
-      "path": "ci-detect/src/selftest_governance_policy/decision.rs",
-      "owner": "ci-detect",
-      "surface": "product",
-      "cost": "unmeasured",
-      "edges": [
-        {
-          "kind": "test-execution",
-          "to": "test:ci-detect-tests"
-        }
-      ]
-    },
-    {
-      "path": "ci-detect/src/selftest_governance_policy/project.rs",
-      "owner": "ci-detect",
-      "surface": "product",
-      "cost": "unmeasured",
-      "edges": [
-        {
-          "kind": "test-execution",
-          "to": "test:ci-detect-tests"
-        }
-      ]
-    },
-    {
-      "path": "ci-detect/src/selftest_governance_policy/symbols.rs",
-      "owner": "ci-detect",
-      "surface": "product",
-      "cost": "unmeasured",
-      "edges": [
-        {
-          "kind": "test-execution",
-          "to": "test:ci-detect-tests"
-        }
-      ]
-    },
-    {
-      "path": "ci-detect/src/selftest_governance_policy/tower.rs",
-      "owner": "ci-detect",
-      "surface": "product",
-      "cost": "unmeasured",
-      "edges": [
-        {
-          "kind": "test-execution",
-          "to": "test:ci-detect-tests"
-        }
-      ]
-    },
-    {
-      "path": "ci-detect/src/selftest_governance_policy/yaml.rs",
-      "owner": "ci-detect",
-      "surface": "product",
-      "cost": "unmeasured",
-      "edges": [
-        {
-          "kind": "test-execution",
-          "to": "test:ci-detect-tests"
-        }
-      ]
-    },
-    {
-      "path": "ci-detect/src/selftest_namespace.rs",
-      "owner": "ci-detect",
-      "surface": "product",
-      "cost": "unmeasured",
-      "edges": [
-        {
-          "kind": "test-execution",
-          "to": "test:ci-detect-tests"
-        }
-      ]
-    },
-    {
       "path": "ci-detect/src/selftest_namespace/glob.rs",
-      "owner": "ci-detect",
-      "surface": "product",
-      "cost": "unmeasured",
-      "edges": [
-        {
-          "kind": "test-execution",
-          "to": "test:ci-detect-tests"
-        }
-      ]
-    },
-    {
-      "path": "ci-detect/src/selftest_namespace/policy.rs",
-      "owner": "ci-detect",
-      "surface": "product",
-      "cost": "unmeasured",
-      "edges": [
-        {
-          "kind": "test-execution",
-          "to": "test:ci-detect-tests"
-        }
-      ]
-    },
-    {
-      "path": "ci-detect/src/selftest_namespace/schema.rs",
-      "owner": "ci-detect",
-      "surface": "product",
-      "cost": "unmeasured",
-      "edges": [
-        {
-          "kind": "test-execution",
-          "to": "test:ci-detect-tests"
-        }
-      ]
-    },
-    {
-      "path": "ci-detect/src/selftest_namespace/tests.rs",
       "owner": "ci-detect",
       "surface": "product",
       "cost": "unmeasured",
@@ -1080,6 +936,30 @@
       ]
     },
     {
+      "path": "ci-detect/tests/independent_project_regressions.json",
+      "owner": "ci-detect",
+      "surface": "product",
+      "cost": "unmeasured",
+      "edges": [
+        {
+          "kind": "test-execution",
+          "to": "test:ci-detect-tests"
+        }
+      ]
+    },
+    {
+      "path": "ci-detect/tests/installed_admission.rs",
+      "owner": "ci-detect-tests",
+      "surface": "product",
+      "cost": "unmeasured",
+      "edges": [
+        {
+          "kind": "test-execution",
+          "to": "test:ci-detect-tests"
+        }
+      ]
+    },
+    {
       "path": "ci-detect/tests/installed_check_fast.py",
       "owner": "ci-detect",
       "surface": "product",
@@ -1105,18 +985,6 @@
     },
     {
       "path": "ci-detect/tests/installed_project_test.py",
-      "owner": "ci-detect",
-      "surface": "product",
-      "cost": "unmeasured",
-      "edges": [
-        {
-          "kind": "test-execution",
-          "to": "test:ci-detect-tests"
-        }
-      ]
-    },
-    {
-      "path": "ci-detect/tests/installed_selftest.py",
       "owner": "ci-detect",
       "surface": "product",
       "cost": "unmeasured",

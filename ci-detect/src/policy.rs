@@ -8,8 +8,7 @@ use vstd::string::StringSliceAdditionalSpecFns;
 
 verus! {
 
-/// Equality of the actual bytes observed by the admission command. Used for both
-/// routed values and the two independently computed selftest transcripts.
+/// Compare fast-test selections and project-test inputs byte for byte.
 pub fn selftest_bytes_equal(left: &[u8], right: &[u8]) -> (equal: bool)
     ensures equal == (left@ == right@),
 {
@@ -92,12 +91,6 @@ pub fn prepared_project_path(filename: &[u8]) -> (project: Option<&'static str>)
     } else {
         None
     }
-}
-
-pub fn selftest_probe_matches(gid: &[u8], path: &[u8], expected_gid: &[u8], expected_path: &[u8]) -> (matches: bool)
-    ensures matches == (gid@ == expected_gid@ && path@ == expected_path@),
-{
-    selftest_bytes_equal(gid, expected_gid) && selftest_bytes_equal(path, expected_path)
 }
 
 pub fn proof_rows_match(expected: &[usize], actual: &[usize]) -> (matched: bool)
