@@ -7,7 +7,7 @@ pub fn quoted(value: &str) -> String {
     escaped_preview(value, 50, true)
 }
 
-fn escaped_preview(value: &str, limit: usize, escape_quotes: bool) -> String {
+fn escaped_preview(value: &str, limit: usize, collection: bool) -> String {
     let mut escaped = String::new();
     for c in value.chars().take(limit + 1) {
         match c {
@@ -20,7 +20,11 @@ fn escaped_preview(value: &str, limit: usize, escape_quotes: bool) -> String {
             '\x08' => escaped.push_str("\\b"),
             '\x0c' => escaped.push_str("\\f"),
             '\x0b' => escaped.push_str("\\v"),
-            '"' if escape_quotes => escaped.push_str("\\\""),
+            '"' if collection => escaped.push_str("\\\""),
+            '\x00'..='\x1f' if collection => escaped.push_str(&format!("\\x{:02x}", c as u32)),
+            '\u{fffe}' | '\u{ffff}' if collection => {
+                escaped.push_str(&format!("\\x{:04x}", c as u32))
+            }
             _ => escaped.push(c),
         }
     }

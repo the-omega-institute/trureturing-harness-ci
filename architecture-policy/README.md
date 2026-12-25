@@ -41,8 +41,9 @@ same-line, same-semicolon-segment predicate. Neither is a language parser.
 Verus checks the production functions in `src/policy.rs`. They cover scan
 eligibility, non-overlapping byte counts, argument boundaries, occurrence
 parity, membership and cardinality decisions, first failed predicates,
-the first difference of ordered byte lists and the compatibility of parsed
-XML declaration fields with the detected encoding. The proof trusts
+the first difference of ordered byte lists, XML declaration compatibility,
+the residual BOM check and the reserved XML processing instruction target
+at a given byte offset. The proof trusts
 enumeration, path and token recognition, the file system, encoding
 detection, decoding, declaration parsing, label normalization, XML parsing,
 ordinal ordering and message rendering.
@@ -51,7 +52,10 @@ Plain text uses UTF-8 or BOM-marked UTF-16/32. Project XML can also signal
 byte order in its opening markup. Before comparing references the reader
 checks the declaration against the observed bytes and applies the
 [.NET 10 version prefix and standalone rules](https://github.com/dotnet/runtime/blob/v10.0.3/src/libraries/System.Private.Xml/src/System/Xml/Core/XmlTextReaderImpl.cs#L3784-L3828).
-In particular the version must start with `1.0`. The reader supports Unicode
+The version must start with `1.0`. A second leading BOM is invalid. The
+case-insensitive target `xml` is reserved for the lowercase declaration at
+offset zero. Parsed targets keep comments, CDATA and longer names such as
+`xml-stylesheet` outside that check. The reader supports Unicode
 project files and ASCII-only inputs with an ASCII label. Unknown encodings
 fail as `UnsupportedSyntax`. The document parser is `roxmltree` without DTD
 expansion. The library does not verify the compiler, Git index or other

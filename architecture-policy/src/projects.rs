@@ -98,7 +98,7 @@ fn declaration_valid(text: &str, detected: policy::Encoding) -> bool {
 
 pub fn references(path: &Path, expected: &[&str]) -> Check {
     let (encoding, text) = crate::read_text(path, true)?;
-    if !declaration_valid(&text, encoding) {
+    if !policy::xml_start(text.as_bytes()) || !declaration_valid(&text, encoding) {
         return Err((
             FailureKind::UnsupportedSyntax,
             format!(
@@ -113,6 +113,22 @@ pub fn references(path: &Path, expected: &[&str]) -> Check {
             format!("{}: {e}", path.display()),
         )
     })?;
+    // A valid leading declaration may appear as a PI when its separator is
+    // a tab or line break. Inspect parsed targets, never comment or CDATA text.
+    for node in doc.descendants() {
+        if let Some(pi) = node.pi()
+            && !policy::xml_instruction(pi.target.as_bytes(), node.range().start)
+        {
+            return Err((
+                FailureKind::UnsupportedSyntax,
+                format!(
+                    "{}: reserved XML processing instruction target '{}'",
+                    path.display(),
+                    pi.target
+                ),
+            ));
+        }
+    }
     let mut actual: Vec<_> = doc
         .descendants()
         .filter_map(|node| {

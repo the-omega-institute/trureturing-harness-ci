@@ -555,3 +555,113 @@ fn substring_preview_preserves_quotes_and_escapes_backslashes() -> io::Result<()
     );
     Ok(())
 }
+
+#[test]
+fn reserved_xml_instructions_fail_before_references_in_any_position() -> io::Result<()> {
+    let tmp = tempfile::NamedTempFile::new()?;
+    let p = tmp.path();
+    let check = || METHODS[12].execute(empty(p));
+    let good = project(&["Scribe"], &["Registration", ""]);
+    for body in [good.as_str(), "<ProjectReference Include='Bogus'/>"] {
+        for prefix in [
+            "<?XML version='1.0'?>",
+            " <?xml\tversion='1.0'?>",
+            "<?xml version='1.0'?><?xml\tversion='1.0'?>",
+            "<!--comment--><?XmL version='1.0'?>",
+            "<?xml?>",
+        ] {
+            fs::write(p, format!("{prefix}{body}"))?;
+            failure(&check(), FailureKind::UnsupportedSyntax);
+        }
+        for invalid in [
+            format!("<root><?xMl data?>{body}</root>"),
+            format!("{body}<?XML?>"),
+        ] {
+            fs::write(p, invalid)?;
+            failure(&check(), FailureKind::UnsupportedSyntax);
+        }
+    }
+    for prefix in [
+        "<?xml\tversion='1.0'?>",
+        "<?xml\nversion='1.0'?>",
+        "<?xml-stylesheet href='test'?>",
+        "<?xMLother data?>",
+        "<!--<?XML version='1.0'?>-->",
+    ] {
+        fs::write(p, format!("{prefix}{good}"))?;
+        assert_eq!(check().outcome, Outcome::Passed, "{prefix}");
+    }
+    fs::write(p, format!("<root><![CDATA[<?xml?>]]>{good}</root>"))?;
+    assert_eq!(check().outcome, Outcome::Passed);
+    Ok(())
+}
+
+#[test]
+fn only_one_xml_bom_is_consumed_before_validating_the_declaration() -> io::Result<()> {
+    let tmp = tempfile::NamedTempFile::new()?;
+    let p = tmp.path();
+    let check = || METHODS[12].execute(empty(p));
+    let good = project(&["Scribe"], &["Registration", ""]);
+    for body in [good.as_str(), "<ProjectReference Include='Bogus'/>"] {
+        for decl in ["", "<?xml version='2.0'?>"] {
+            let doubled = format!("\u{feff}\u{feff}{decl}{body}");
+            for bytes in [
+                doubled.as_bytes().to_vec(),
+                doubled.encode_utf16().flat_map(u16::to_be_bytes).collect(),
+                doubled
+                    .chars()
+                    .flat_map(|c| (c as u32).to_le_bytes())
+                    .collect(),
+            ] {
+                fs::write(p, bytes)?;
+                failure(&check(), FailureKind::UnsupportedSyntax);
+            }
+        }
+    }
+    fs::write(
+        p,
+        format!("\u{feff}<?xml\tversion='1.0'?><!--\u{feff}-->{good}"),
+    )?;
+    assert_eq!(check().outcome, Outcome::Passed);
+    Ok(())
+}
+
+#[test]
+fn collection_control_escapes_do_not_change_substring_previews() -> io::Result<()> {
+    let tmp = tempfile::NamedTempFile::new()?;
+    let p = tmp.path();
+    let files = [file("tools/tests/a.cs", p)];
+    for (source, rendered) in [
+        ("// x\x1by", r"// x\x1by"),
+        (
+            "\x01\x19\x1a\x1f☃\u{fffe}\u{ffff}",
+            r"\x01\x19\x1a\x1f☃\xfffe\xffff",
+        ),
+        (
+            "\x07\x08\x0b\x0c\0\x7f\u{80}🙂",
+            "\\a\\b\\v\\f\\0\x7f\u{80}🙂",
+        ),
+    ] {
+        fs::write(p, source)?;
+        let row = METHODS[2].execute(Inputs {
+            files: &files,
+            ..empty(p)
+        });
+        assert_eq!(
+            assertion(&row),
+            format!(
+                "Assert.Single() Failure: The collection did not contain any matching items\nExpected:   (predicate expression)\nCollection: [Tuple (\"tools/tests/a.cs\", \"{rendered}\")]"
+            )
+        );
+    }
+    let bridge = [file(BRIDGE, p)];
+    fs::write(p, "\x1bTimeProvider.System.GetUtcNow()retryPause.Wait(25)")?;
+    let row = METHODS[2].execute(Inputs {
+        files: &bridge,
+        ..empty(p)
+    });
+    assert!(assertion(&row).starts_with(
+        "Assert.Contains() Failure: Sub-string not found\nString:    \"\x1bTimeProvider."
+    ));
+    Ok(())
+}
