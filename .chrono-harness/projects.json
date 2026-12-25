@@ -37,6 +37,8 @@
     "architecture-source-graph-tests",
     "architecture-inputs",
     "architecture-inputs-tests",
+    "architecture-type-census",
+    "architecture-type-census-tests",
     "check-fast-capacity",
     "check-fast-capacity-tests",
     "admission-selftest",
@@ -674,6 +676,43 @@
           "argv": [
             "-c",
             "cd architecture-inputs && exec cargo test --locked -j2"
+          ]
+        }
+      }
+    },
+    {
+      "id": "architecture-type-census",
+      "kind": "production",
+      "language": "rust",
+      "root": "architecture-type-census",
+      "test_project": "architecture-type-census-tests",
+      "actions": {
+        "build": {
+          "operation": "build.architecture-type-census",
+          "tool": "sh",
+          "argv": [
+            "-c",
+            "cd architecture-type-census && exec cargo build --release --locked -j2"
+          ]
+        }
+      }
+    },
+    {
+      "id": "architecture-type-census-tests",
+      "kind": "test",
+      "language": "rust",
+      "root": "architecture-type-census/tests",
+      "tests_for": "architecture-type-census",
+      "test_groups": {
+        "architecture-type-census-tests": "execute"
+      },
+      "actions": {
+        "execute": {
+          "operation": "test.architecture-type-census",
+          "tool": "sh",
+          "argv": [
+            "-c",
+            "cd architecture-type-census && exec cargo test --locked -j2"
           ]
         }
       }

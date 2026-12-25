@@ -35,6 +35,7 @@
       "architecture-policy-tests",
       "architecture-source-graph-tests",
       "architecture-inputs-tests",
+      "architecture-type-census-tests",
       "check-fast-capacity-tests",
       "admission-selftest-tests",
       "check-fast-policy-tests",
