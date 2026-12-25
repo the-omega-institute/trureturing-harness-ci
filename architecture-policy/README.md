@@ -44,7 +44,8 @@ parity, membership and cardinality decisions, first failed predicates,
 the first difference of ordered byte lists, XML declaration compatibility,
 the declaration code-unit check, stream restart byte count, residual BOM
 check, initial declaration probe, name-unit membership in supplied ranges,
-namespace declaration uniqueness given prior membership, reserved prefixes,
+namespace declaration uniqueness given prior membership, implicit element
+prefixes, reserved declaration prefixes,
 qualified attribute classification, prefix binding and normalized `xml:space` checks, and processing instruction
 decisions given the target, raw suffix, offset and declaration status.
 Character range data and extraction are trusted. The proof also trusts
@@ -86,8 +87,10 @@ architecture methods.
 Namespace declarations are unique within each start tag, including the
 default namespace and the reserved `xml` binding. The prefix `xmlns` cannot
 be declared. An ordinary qualified attribute such as `q:xmlns` requires a
-bound prefix and leaves the default namespace unchanged. Elements in the
-implicit `xml` namespace retain their local name and namespace URI.
+bound prefix and leaves the default namespace unchanged. The [XDocument namespace manager](https://github.com/dotnet/runtime/blob/dc5fd7a8dce8309e4add8fd4bd5d8718f221b15a/src/libraries/System.Private.Xml/src/System/Xml/XmlNamespacemanager.cs#L56-L71)
+predefines both `xml` and `xmlns`. Elements with either prefix retain their
+local name and namespace URI. In particular, `xmlns:ProjectReference` is
+selected by local name. The attribute `xmlns:xmlns` remains invalid.
 
 The [tree parser](https://github.com/RazrFalcon/roxmltree/blob/b04f75f6a0d17c6248de3eb1b1013bf1bbac44ae/src/parse.rs#L779-L836)
 classifies attributes by local name and only supplies the implicit `xml`

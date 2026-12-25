@@ -370,6 +370,32 @@ pub fn xml_declaration(version: &[u8], standalone: Option<&[u8]>,
     }
 }
 
+/// XDocument predefines both element prefixes. Namespace declarations
+/// follow a separate rule and cannot rebind xmlns.
+pub enum ElementPrefix { Xml, Xmlns, Ordinary }
+
+pub fn element_prefix(prefix: &[u8]) -> (p: ElementPrefix)
+    ensures
+        (p is Xml) == (prefix@ == "xml".spec_bytes()),
+        (p is Xmlns) == (prefix@ == "xmlns".spec_bytes()),
+        (p is Ordinary) == (prefix@ != "xml".spec_bytes() && prefix@ != "xmlns".spec_bytes()),
+{
+    proof {
+        reveal_strlit("xml");
+        reveal_strlit("xmlns");
+        vstd::string::is_ascii_spec_bytes("xml");
+        vstd::string::is_ascii_spec_bytes("xmlns");
+        assert("xml".spec_bytes().len() != "xmlns".spec_bytes().len());
+    }
+    if equal(prefix, "xml".as_bytes()) {
+        ElementPrefix::Xml
+    } else if equal(prefix, "xmlns".as_bytes()) {
+        ElementPrefix::Xmlns
+    } else {
+        ElementPrefix::Ordinary
+    }
+}
+
 /// A qualified attribute with local name xmlns is an ordinary attribute
 /// unless its prefix is xmlns. The caller also tests colliding local names
 /// with their leading escape characters removed.
