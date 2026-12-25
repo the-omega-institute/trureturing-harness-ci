@@ -56,15 +56,8 @@ fn attribute<'a>(input: &mut &'a str, name: &str) -> Option<&'a str> {
 
 // roxmltree checks the document structure but discards declaration values.
 // Keep the byte order seen by the reader until those values have been checked.
-fn declaration_valid(text: &str, detected: policy::Encoding) -> bool {
+fn declaration_valid(after: &str, detected: policy::Encoding, ascii: bool) -> bool {
     use policy::{Declaration, Encoding::*};
-    let Some(after) = text.strip_prefix("<?xml") else {
-        return true;
-    };
-    if !after.starts_with(xml_space) {
-        // xml-stylesheet and other longer processing instruction targets.
-        return !after.starts_with('?');
-    }
     let Some((mut fields, _)) = after.split_once("?>") else {
         return false;
     };
@@ -92,13 +85,19 @@ fn declaration_valid(text: &str, detected: policy::Encoding) -> bool {
         standalone.map(str::as_bytes),
         encoding,
         detected,
-        text.is_ascii(),
+        ascii,
     )
 }
 
 pub fn references(path: &Path, expected: &[&str]) -> Check {
     let (encoding, text) = crate::read_text(path, true)?;
-    if !policy::xml_start(text.as_bytes()) || !declaration_valid(&text, encoding) {
+    let declaration = text
+        .strip_prefix("<?xml")
+        .filter(|tail| tail.starts_with(xml_space));
+    if !policy::xml_start(text.as_bytes())
+        || text.starts_with("<?xml?")
+        || declaration.is_some_and(|tail| !declaration_valid(tail, encoding, text.is_ascii()))
+    {
         return Err((
             FailureKind::UnsupportedSyntax,
             format!(
@@ -116,13 +115,29 @@ pub fn references(path: &Path, expected: &[&str]) -> Check {
     // A valid leading declaration may appear as a PI when its separator is
     // a tab or line break. Inspect parsed targets, never comment or CDATA text.
     for node in doc.descendants() {
-        if let Some(pi) = node.pi()
-            && !policy::xml_instruction(pi.target.as_bytes(), node.range().start)
-        {
+        let Some(pi) = node.pi() else { continue };
+        // The parser skips optional spaces. Inspect the raw bytes after the
+        // target to distinguish a legal separator from unseparated PI data.
+        let span = node.range();
+        let suffix = text[span.clone()]
+            .strip_prefix("<?")
+            .and_then(|s| s.strip_prefix(pi.target))
+            .unwrap_or_default();
+        if !policy::xml_instruction(
+            pi.target.as_bytes(),
+            suffix.as_bytes(),
+            span.start,
+            declaration.is_some(),
+        ) {
+            let reason = if pi.target.eq_ignore_ascii_case("xml") {
+                "reserved"
+            } else {
+                "invalid"
+            };
             return Err((
                 FailureKind::UnsupportedSyntax,
                 format!(
-                    "{}: reserved XML processing instruction target '{}'",
+                    "{}: {reason} XML processing instruction target '{}'",
                     path.display(),
                     pi.target
                 ),

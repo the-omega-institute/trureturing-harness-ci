@@ -61,21 +61,8 @@ fn project(owners: &[&str], support: &[&str]) -> String {
     xml
 }
 
-#[test]
-fn complete_inputs_execute_all_methods_in_order() -> io::Result<()> {
-    let tmp = tempfile::tempdir()?;
-    let path = |s: &str| tmp.path().join(s);
-    let (f, a, s, sl, bridge, anchor, exempt) = (
-        path("f"),
-        path("a"),
-        path("s"),
-        path("solution"),
-        path("bridge"),
-        path("anchor"),
-        path("exempt"),
-    );
-    fs::write(
-        &f,
+fn reference_projects() -> [String; 3] {
+    [
         project(
             &["Cli"],
             &[
@@ -90,9 +77,6 @@ fn complete_inputs_execute_all_methods_in_order() -> io::Result<()> {
                 "",
             ],
         ),
-    )?;
-    fs::write(
-        &a,
         project(
             &[
                 "Cli",
@@ -104,8 +88,26 @@ fn complete_inputs_execute_all_methods_in_order() -> io::Result<()> {
             ],
             &["Admission", "Configuration", "Process", "Registration", ""],
         ),
-    )?;
-    fs::write(&s, project(&["Scribe"], &["Registration", ""]))?;
+        project(&["Scribe"], &["Registration", ""]),
+    ]
+}
+
+#[test]
+fn complete_inputs_execute_all_methods_in_order() -> io::Result<()> {
+    let tmp = tempfile::tempdir()?;
+    let path = |s: &str| tmp.path().join(s);
+    let (f, a, s, sl, bridge, anchor, exempt) = (
+        path("f"),
+        path("a"),
+        path("s"),
+        path("solution"),
+        path("bridge"),
+        path("anchor"),
+        path("exempt"),
+    );
+    for (path, xml) in [&f, &a, &s].into_iter().zip(reference_projects()) {
+        fs::write(path, xml)?;
+    }
     fs::write(&sl, format!("\u{feff} {SLN}\r{SLN}"))?;
     fs::write(&bridge, TOKENS)?;
     fs::write(&anchor, "")?;
@@ -663,5 +665,66 @@ fn collection_control_escapes_do_not_change_substring_previews() -> io::Result<(
     assert!(assertion(&row).starts_with(
         "Assert.Contains() Failure: Sub-string not found\nString:    \"\x1bTimeProvider."
     ));
+    Ok(())
+}
+
+#[test]
+fn processing_instruction_target_requires_a_separator_in_every_project() -> io::Result<()> {
+    let tmp = tempfile::NamedTempFile::new()?;
+    let p = tmp.path();
+    for (method, good) in METHODS[10..].iter().zip(reference_projects()) {
+        let check = || method.execute(empty(p));
+        let bad = good.replacen("Include=\"../../", "Include=\"Bogus/", 1);
+        for body in [&good, &bad] {
+            for prefix in [
+                "<?xmlversion='1.0'?>",
+                "<?xml=\"1.0\"?>",
+                "<?xml!version='1.0'?>",
+                "<?xml\u{a0}version='1.0'?>",
+                "<?xml-stylesheet='oops'?>",
+                "<?PI!?>",
+                "<?a:b?>",
+                "<?other?text?>",
+            ] {
+                fs::write(p, format!("{prefix}{body}"))?;
+                failure(&check(), FailureKind::UnsupportedSyntax);
+            }
+            fs::write(p, format!("<root>{body}<?other=x?></root>"))?;
+            failure(&check(), FailureKind::UnsupportedSyntax);
+        }
+        fs::write(p, &bad)?;
+        assert!(assertion(&check()).contains("Bogus"));
+        fs::write(p, good)?;
+        assert_eq!(check().outcome, Outcome::Passed);
+    }
+    Ok(())
+}
+
+#[test]
+fn valid_processing_instructions_allow_long_targets_and_xml_whitespace() -> io::Result<()> {
+    let tmp = tempfile::NamedTempFile::new()?;
+    let p = tmp.path();
+    let good = project(&["Scribe"], &["Registration", ""]);
+    for prefix in [
+        "<?xml\tversion='1.0'?>",
+        "<?xml\r\nversion='1.0'?>",
+        "<?xml-stylesheet href='abc'?>",
+        "<?xml-stylesheet?>",
+        "<?xmlversion?>",
+        "<?配置 内容?>",
+        "<!--<?xmlversion='1.0'?>-->",
+    ] {
+        fs::write(p, format!("{prefix}{good}"))?;
+        assert_eq!(
+            METHODS[12].execute(empty(p)).outcome,
+            Outcome::Passed,
+            "{prefix}"
+        );
+    }
+    fs::write(
+        p,
+        format!("<root><?other data?>{good}<![CDATA[<?xml!version='1.0'?>]]></root>"),
+    )?;
+    assert_eq!(METHODS[12].execute(empty(p)).outcome, Outcome::Passed);
     Ok(())
 }

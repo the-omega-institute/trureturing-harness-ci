@@ -336,17 +336,36 @@ pub fn xml_start(text: &[u8]) -> (ok: bool)
     text.len() < 3 || text[0] != 0xef || text[1] != 0xbb || text[2] != 0xbf
 }
 
-/// Only a validated lowercase declaration may occupy the reserved XML target.
-/// A tab or line break after the name makes the parser expose it as a PI.
-pub fn xml_instruction(target: &[u8], offset: usize) -> (ok: bool)
+/// The namespace-aware reader requires an unqualified name. Only a
+/// validated leading declaration can use the reserved XML target.
+pub fn xml_instruction(target: &[u8], suffix: &[u8], offset: usize, declared: bool) -> (ok: bool)
     ensures ok == (
-        target.len() != 3
-        || (target@[0] != 88 && target@[0] != 120)
-        || (target@[1] != 77 && target@[1] != 109)
-        || (target@[2] != 76 && target@[2] != 108)
-        || (offset == 0 && target@[0] == 120 && target@[1] == 109 && target@[2] == 108)
+        target.len() > 0
+        && (forall|i: int| 0 <= i < target.len() ==> #[trigger] target@[i] != 58)
+        && suffix.len() > 0
+        && (suffix@ == "?>".spec_bytes() || suffix@[0] == 9
+            || suffix@[0] == 10 || suffix@[0] == 13 || suffix@[0] == 32)
+        && (target.len() != 3
+            || (target@[0] != 88 && target@[0] != 120)
+            || (target@[1] != 77 && target@[1] != 109)
+            || (target@[2] != 76 && target@[2] != 108)
+            || (declared && offset == 0 && target@[0] == 120 && target@[1] == 109 && target@[2] == 108))
     ),
 {
+    if target.is_empty() || suffix.is_empty() { return false; }
+    if !matches!(suffix[0], 9 | 10 | 13 | 32) && !equal(suffix, "?>".as_bytes()) {
+        return false;
+    }
+    let mut i = 0;
+    while i < target.len()
+        invariant
+            i <= target.len(),
+            forall|j: int| 0 <= j < i ==> #[trigger] target@[j] != 58,
+        decreases target.len() - i,
+    {
+        if target[i] == 58 { return false; }
+        i += 1;
+    }
     if target.len() != 3 { return true; }
     let x = target[0];
     let m = target[1];
@@ -354,6 +373,6 @@ pub fn xml_instruction(target: &[u8], offset: usize) -> (ok: bool)
     if (x != 88 && x != 120) || (m != 77 && m != 109) || (l != 76 && l != 108) {
         return true;
     }
-    offset == 0 && x == 120 && m == 109 && l == 108
+    declared && offset == 0 && x == 120 && m == 109 && l == 108
 }
 }
