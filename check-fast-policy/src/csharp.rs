@@ -63,8 +63,9 @@ fn identifier<'a>(source: &'a str, node: Node<'_>) -> Cow<'a, str> {
     identifier_value(text(source, name))
 }
 
+static FORMAT: LazyLock<Regex> = LazyLock::new(|| Regex::new(r"\p{Cf}").unwrap());
+
 fn identifier_value(raw: &str) -> Cow<'_, str> {
-    static FORMAT: LazyLock<Regex> = LazyLock::new(|| Regex::new(r"\p{Cf}").unwrap());
     let raw = raw.strip_prefix('@').unwrap_or(raw);
     if !raw.contains('\\') {
         return FORMAT.replace_all(raw, "");
@@ -227,12 +228,20 @@ fn wrapper(source: &str, method: Node<'_>) -> Check {
 
 // ParseText starts with no command-line symbols. Keep the parser projection
 // separate from the semantics of symbol updates and conditional expressions.
-fn condition_ast(source: &str, node: Node<'_>, depth: usize) -> Option<policy::Condition> {
+fn condition_ast(
+    source: &str,
+    original: &str,
+    node: Node<'_>,
+    depth: usize,
+) -> Option<policy::Condition> {
     use policy::Condition::*;
-    let child = |node| condition_ast(source, node, depth.checked_sub(1)?).map(Box::new);
+    let child = |node| condition_ast(source, original, node, depth.checked_sub(1)?).map(Box::new);
     match node.kind() {
-        "identifier" | "boolean_literal" => Some(policy::symbol(
-            identifier_value(text(source, node)).as_bytes().to_vec(),
+        "boolean_literal" => Some(Literal(text(source, node) == "true")),
+        "identifier" => Some(policy::symbol(
+            identifier_value(original.get(node.byte_range())?)
+                .as_bytes()
+                .to_vec(),
             b"true",
             b"false",
         )),
@@ -255,7 +264,12 @@ fn condition_ast(source: &str, node: Node<'_>, depth: usize) -> Option<policy::C
 
 // The grammar exposes the first arm as syntax but stores all alternatives
 // together as raw text. Apply the selected branch and reparse its actual text.
-fn active_source(source: &str, root: Node<'_>) -> Result<Option<String>, (FailureKind, String)> {
+fn active_source(
+    source: &str,
+    original: &str,
+    live_else: &mut Vec<usize>,
+    root: Node<'_>,
+) -> Result<Option<String>, (FailureKind, String)> {
     let mut events = descendants(root, "preproc_if");
     let Some(&condition) = events.first() else {
         return Ok(None);
@@ -272,7 +286,9 @@ fn active_source(source: &str, root: Node<'_>) -> Result<Option<String>, (Failur
             let arg = change
                 .named_child(0)
                 .ok_or_else(|| unsupported("missing preprocessor symbol"))?;
-            let name = text(source, arg)
+            let name = original
+                .get(arg.byte_range())
+                .ok_or_else(|| unsupported("invalid symbol span"))?
                 .split("//")
                 .next()
                 .unwrap_or_default()
@@ -283,16 +299,25 @@ fn active_source(source: &str, root: Node<'_>) -> Result<Option<String>, (Failur
             .iter()
             .map(|(s, defined)| (s.as_bytes(), *defined))
             .collect::<Vec<_>>();
-        let ast = condition
+        let test = condition
             .child_by_field_name("condition")
-            .and_then(|test| condition_ast(source, test, 128))
+            .ok_or_else(|| unsupported("missing C# preprocessor condition"))?;
+        let before = &source[condition.start_byte()..test.start_byte()];
+        let after = source[test.end_byte()..]
+            .split(['\r', '\n'])
+            .next()
+            .unwrap_or_default();
+        if test.has_error() || !policy::condition_envelope(before.as_bytes(), after.as_bytes()).0 {
+            return Err(unsupported("incomplete C# preprocessor condition"));
+        }
+        let ast = condition_ast(source, original, test, 128)
             .ok_or_else(|| unsupported("unsupported C# preprocessor condition"))?;
         let open = source[..condition.start_byte()]
             .rfind('#')
             .ok_or_else(|| unsupported("missing #if"))?;
         let enabled = policy::evaluate(&ast, &history);
         if !enabled {
-            return disabled(source, open, condition.end_byte()).map(Some);
+            return disabled(source, open, condition.end_byte(), live_else).map(Some);
         }
     }
     let open = source[..condition.start_byte()]
@@ -302,7 +327,9 @@ fn active_source(source: &str, root: Node<'_>) -> Result<Option<String>, (Failur
     events.extend(
         descendants(root, "preproc_invalid")
             .into_iter()
-            .filter(|n| identifier_value(text(source, *n).trim()) == "endif"),
+            .filter(|n| {
+                identifier_value(original.get(n.byte_range()).unwrap_or_default().trim()) == "endif"
+            }),
     );
     events.sort_by_key(Node::start_byte);
     let opens = events
@@ -323,6 +350,22 @@ fn active_source(source: &str, root: Node<'_>) -> Result<Option<String>, (Failur
         .into_iter()
         .find(|n| n.start_byte() >= last_nested && n.start_byte() < close);
     let mut active = source.to_owned();
+    // A second alternative in an already selected #else is a malformed
+    // directive. Roslyn keeps parsing the following live declarations.
+    if let Some(extra) = alt.filter(|_| live_else.contains(&open)) {
+        let start = extra.start_byte();
+        let stop = start
+            + text(source, extra)
+                .split('\n')
+                .next()
+                .unwrap_or_default()
+                .len();
+        if stop == start {
+            return Err(unsupported("empty conditional alternative"));
+        }
+        mask(&mut active, start..stop);
+        return Ok(Some(active));
+    }
     let (begin, body, boundary, after) = policy::selected_span(
         open,
         condition.end_byte(),
@@ -345,22 +388,22 @@ fn mask(source: &mut String, range: std::ops::Range<usize>) {
     source.replace_range(range, std::str::from_utf8(&blank).expect("ASCII padding"));
 }
 
-// U+FEFF between tokens is padding. Once an identifier has started it is
-// instead a format character, including at the end of the token. Preserve
-// the parser byte offsets and ValueText while keeping the original display.
+// Project one C# identifier as one grammar token. The parser's identifier
+// tables differ from Roslyn's, especially for Cf continuations. Substitute
+// identifier bytes only in the parse view. All values and display text come
+// from the original spans, so distinct identifiers can never alias here.
 fn parser_view(source: &str) -> String {
     static IDENTIFIER: LazyLock<Regex> = LazyLock::new(|| {
-        Regex::new(r"[_\p{L}\p{Nl}][\p{L}\p{Nl}\p{Nd}\p{Pc}\p{Mn}\p{Mc}\p{Cf}]*").unwrap()
+        Regex::new(concat!(
+            r"(?:[_\p{L}\p{Nl}]|\\(?:u[0-9a-fA-F]{4}|U[0-9a-fA-F]{8}))",
+            r"(?:[\p{L}\p{Nl}\p{Nd}\p{Pc}\p{Mn}\p{Mc}\p{Cf}]|\\(?:u[0-9a-fA-F]{4}|U[0-9a-fA-F]{8}))*"
+        )).unwrap()
     });
     let mut view = String::with_capacity(source.len());
     for line in source.split_inclusive('\n') {
         let units = line.chars().map(u32::from).collect::<Vec<_>>();
         let directive = policy::directive_line(&units);
-        if !directive && !line.contains('\u{feff}') {
-            view.push_str(line);
-            continue;
-        }
-        let words = if line.contains('\u{feff}') {
+        let words = if !line.is_ascii() || line.contains('\\') {
             IDENTIFIER
                 .find_iter(line)
                 .map(|m| (m.start(), m.end()))
@@ -369,18 +412,15 @@ fn parser_view(source: &str) -> String {
             Vec::new()
         };
         for (offset, ch) in line.char_indices() {
-            if ch == '\u{feff}' {
-                match policy::bom_role(&words, offset, directive) {
-                    policy::Bom::Padding => view.push_str("   "),
-                    // Keep an unrecognized keyword a single unrecognized token.
-                    // Padding would incorrectly activate a directive prefix.
-                    policy::Bom::Keyword => view.push_str("___"),
-                    // U+200C is a three-byte Cf recognized by the grammar
-                    // as identifier continuation. Both Cf values disappear
-                    // in Identifier.ValueText. Original text is never edited.
-                    policy::Bom::Identifier => view.push('\u{200c}'),
+            let format = !ch.is_ascii() && FORMAT.is_match(&line[offset..offset + ch.len_utf8()]);
+            if format || (directive && (!ch.is_ascii() || ch == '\\')) {
+                let role = policy::token_role(&words, offset, directive);
+                if policy::identifier_projection(role, format) {
+                    view.extend(std::iter::repeat_n('_', ch.len_utf8()));
+                    continue;
                 }
-            } else if directive && policy::directive_padding(ch as u32) {
+            }
+            if (directive && policy::directive_padding(ch as u32)) || ch == '\u{feff}' {
                 view.extend(std::iter::repeat_n(' ', ch.len_utf8()));
             } else {
                 view.push(ch);
@@ -392,7 +432,12 @@ fn parser_view(source: &str) -> String {
 
 // Disabled text does not have C# lexical structure. Even an open comment
 // or string before #else is inert. Enabled text still uses the parsed syntax.
-fn disabled(source: &str, open: usize, body: usize) -> Result<String, (FailureKind, String)> {
+fn disabled(
+    source: &str,
+    open: usize,
+    body: usize,
+    live_else: &mut Vec<usize>,
+) -> Result<String, (FailureKind, String)> {
     use policy::Step;
     let mut depth = 0;
     let mut active = source.to_owned();
@@ -420,6 +465,7 @@ fn disabled(source: &str, open: usize, body: usize) -> Result<String, (FailureKi
                 // Reparse the live arm before locating its terminator. A raw
                 // string in this arm may contain a line that spells #endif.
                 active.replace_range(open..open + 8, "#if true");
+                live_else.push(open);
                 return Ok(active);
             }
             Step::Close(after) => {
@@ -447,7 +493,8 @@ pub fn wrappers(source: &str) -> Check {
         .map_err(|_| unsupported("invalid C# line view"))?;
     let mut active = parser_view(&lines);
     let mut tree = parse(&active)?;
-    while let Some(next) = active_source(&active, tree.root_node())? {
+    let mut live_else = Vec::new();
+    while let Some(next) = active_source(&active, &lines, &mut live_else, tree.root_node())? {
         active = next;
         tree = parse(&active)?;
     }

@@ -561,34 +561,34 @@ pub fn disabled_step(depth:usize,kind:Directive,open:usize,at:usize,word:usize,s
     }
 }
 
-pub enum Bom { Padding, Identifier, Keyword }
+pub enum Token { Outside, Identifier, Keyword }
 
 // The lexer supplies non-overlapping identifier spans in byte order.
-// U+FEFF before the next identifier is whitespace. Within a word it
-// continues that word, including when the word is a directive keyword.
-pub fn bom_role(words: &[(usize,usize)], offset: usize, directive: bool) -> (role: Bom)
+// Only lexical spans determine whether a non-ASCII continuation belongs
+// to an identifier, a directive keyword or the space between tokens.
+pub fn token_role(words: &[(usize,usize)], offset: usize, directive: bool) -> (role: Token)
     ensures
-        (role is Padding) == !(exists|i:int| 0<=i<words.len()
-            && (#[trigger] words@[i]).0 < offset < words@[i].1),
+        (role is Outside) == !(exists|i:int| 0<=i<words.len()
+            && (#[trigger] words@[i]).0 <= offset < words@[i].1),
         (role is Keyword) == (directive && words.len()>0
-            && words@[0].0 < offset < words@[0].1),
-        (role is Identifier) == (!(role is Padding) && !(role is Keyword)),
+            && words@[0].0 <= offset < words@[0].1),
+        (role is Identifier) == (!(role is Outside) && !(role is Keyword)),
 {
     let mut i=0;
     while i<words.len()
         invariant i<=words.len(),
-            forall|j:int| 0<=j<i ==> !((#[trigger] words@[j]).0 < offset < words@[j].1),
+            forall|j:int| 0<=j<i ==> !((#[trigger] words@[j]).0 <= offset < words@[j].1),
         decreases words.len()-i,
     {
         let (start,end)=words[i];
-        if start < offset && offset < end {
-            assert(words@[i as int].0 < offset < words@[i as int].1);
-            if i==0 && directive {return Bom::Keyword;}
-            return Bom::Identifier;
+        if start <= offset && offset < end {
+            assert(words@[i as int].0 <= offset < words@[i as int].1);
+            if i==0 && directive {return Token::Keyword;}
+            return Token::Identifier;
         }
         i+=1;
     }
-    Bom::Padding
+    Token::Outside
 }
 
 
@@ -611,6 +611,38 @@ pub fn escape_code(ch:u32) -> (letter:Option<u8>)
         0=>Some(48),7=>Some(97),8=>Some(98),9=>Some(116),10=>Some(110),
         11=>Some(118),12=>Some(102),13=>Some(114),92=>Some(92),
         _=>None,
+    }
+}
+
+// Both fragments are on a single directive line. The expression must
+// consume the entire line between the keyword and an optional // comment.
+pub fn condition_envelope(before:&[u8], after:&[u8]) -> (result:(bool,usize))
+    ensures
+        result.1<=after.len(),
+        forall|j:int| 0<=j<result.1 ==> #[trigger] after@[j]==32,
+        result.1<after.len() ==> after@[result.1 as int]!=32,
+        result.0 == (before.len()>=2 && before@[0]==105 && before@[1]==102
+            && (forall|j:int| 2<=j<before.len() ==> #[trigger] before@[j]==32)
+            && (result.1==after.len() || (result.1+1<after.len()
+                && after@[result.1 as int]==47 && after@[result.1+1]==47))),
+{
+    let i=skip_padding(after,0);
+    if before.len()<2 || before[0]!=105 || before[1]!=102 {return (false,i);}
+    let prefix=skip_padding(before,2);
+    if prefix!=before.len(){assert(before@[prefix as int]!=32);return (false,i);}
+    let complete=i==after.len() || (after.len()-i>=2 && after[i]==47 && after[i+1]==47);
+    (complete,i)
+}
+
+// A directive keyword must have its literal spelling, even when the
+// identifier ValueText of a longer token has the same prefix.
+pub fn identifier_projection(role:Token,format:bool) -> (map:bool)
+    ensures map == (role is Keyword || (role is Identifier && format)),
+{
+    match role {
+        Token::Outside=>false,
+        Token::Keyword=>true,
+        Token::Identifier=>format,
     }
 }
 }

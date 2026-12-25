@@ -670,3 +670,79 @@ fn string_differences_escape_only_xunit_shorthands_and_read_through_nul() {
         );
     }
 }
+
+#[test]
+fn unicode_format_continuations_are_one_token_but_raw_arguments_keep_their_spelling() {
+    for mark in [
+        "\u{ad}", "\u{61c}", "\u{180e}", "\u{200b}", "\u{200c}", "\u{200d}", "\u{202c}",
+        "\u{2060}", "\u{2063}", "\u{2064}", "\u{2066}", "\u{feff}", "\u{fff9}", r"\u00ad",
+        r"\u200B", r"\u2060",
+    ] {
+        let token = format!("A{mark}B");
+        let definitions = format!(
+            "#if true\n#define {token}\n#if !AB\n#undef AB\n#else\n#define CD\n#endif\n#else\n#undef CD\n#endif"
+        );
+        let good = "System.IO.File.Exists(EnsureTemporaryPath(path))";
+        let bad = "System.IO.File.Exists(path)";
+        for (yes, no) in [(bad, good), (good, bad)] {
+            let branch = format!(
+                "#if !CD\nbool Other(string path) => {no};\n#elif {token} && CD // both\nbool Other(string path) => {yes};\n#else\nbool Other(string path) => {no};\n#endif\n"
+            );
+            let source = format!(
+                "{definitions}\n{}",
+                WRAPPERS.replace("void Delete", &format!("{branch}void Delete"))
+            );
+            let row = wrapper(&source);
+            if yes == good {
+                assert_eq!(row.outcome, Outcome::Passed, "{mark:?}");
+            } else {
+                assert!(failed(&row, FailureKind::Assertion).ends_with(".IdentifierNameSyntax)"));
+            }
+        }
+        let class = WRAPPERS
+            .replace("TemporaryFileSystem", &format!("Temporary{mark}FileSystem"))
+            .replace(good, bad);
+        assert!(
+            failed(&wrapper(&class), FailureKind::Assertion).ends_with(".IdentifierNameSyntax)")
+        );
+        let arg = WRAPPERS.replace("TemporaryPath(path)", &format!("TemporaryPath(pa{mark}th)"));
+        let displayed = mark.replace('\\', "\\\\");
+        assert!(
+            failed(&wrapper(&arg), FailureKind::Assertion)
+                .contains(&format!("Actual:   \"pa{displayed}th\""))
+        );
+    }
+}
+
+#[test]
+fn conditional_prefixes_never_authorize_a_partial_expression() {
+    let source = format!("#if true ignored\n{WRAPPERS}\n#endif\n");
+    assert_eq!(
+        failed(&wrapper(&source), FailureKind::UnsupportedSyntax),
+        "incomplete C# preprocessor condition"
+    );
+    let source = format!("#if true // ignored\n{WRAPPERS}\n#endif\n");
+    assert_eq!(wrapper(&source).outcome, Outcome::Passed);
+    // Equal-length projected tokens still have distinct original names.
+    let source =
+        format!("#define A\u{ad}B\n#if A__B\nclass TemporaryFileSystem {{}}\n#endif\n{WRAPPERS}");
+    assert_eq!(wrapper(&source).outcome, Outcome::Passed);
+}
+
+#[test]
+fn disabled_text_scans_the_entire_directive_keyword_before_comparing_it() {
+    let bad = "bool Other(string path) => System.IO.File.Exists(path);";
+    for tail in [
+        "\u{200c}", r"\u200c", "\u{feff}", "\u{200d}", "\u{ad}", "ß", r"\uFEFF",
+    ] {
+        let hidden = format!("#if false\n#else{tail}\n{bad}\n#endif\n");
+        let live = format!("#if false\n#else{tail}\n// ignored\n#else\n{bad}\n#endif\n");
+        let inject =
+            |text: &str| wrapper(&WRAPPERS.replace("void Delete", &format!("{text}void Delete")));
+        assert_eq!(inject(&hidden).outcome, Outcome::Passed, "{tail:?}");
+        assert!(failed(&inject(&live), FailureKind::Assertion).ends_with(".IdentifierNameSyntax)"));
+    }
+    let repeated = format!("#if false\n#else \u{feff}\n// enabled\n#else\n{bad}\n#endif\n");
+    let source = WRAPPERS.replace("void Delete", &format!("{repeated}void Delete"));
+    assert!(failed(&wrapper(&source), FailureKind::Assertion).ends_with(".IdentifierNameSyntax)"));
+}
