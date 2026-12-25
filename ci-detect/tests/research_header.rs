@@ -55,7 +55,10 @@ fn main() {
         return mock_git();
     }
     let temp = tempfile::tempdir().unwrap();
-    let root = temp.path();
+    // Use one spelling for both invocation and the expected diagnostic.
+    // On macOS /var is a symlink to /private/var.
+    let canonical = temp.path().canonicalize().unwrap();
+    let root = canonical.as_path();
     let install = root.join("installation");
     let owner = install.join(AUTHORITY);
     let binary = install.join("trureturing-admission");
@@ -63,13 +66,7 @@ fn main() {
     fs::create_dir_all(owner.parent().unwrap()).unwrap();
     if let Some(command) = package {
         fs::copy(&command, &binary).unwrap();
-        fs::copy(
-            command
-                .with_file_name("header-check")
-                .join("tools/StrataLint.Engine/Rules/RepositoryRules.Structure.cs"),
-            &owner,
-        )
-        .unwrap();
+        fs::copy(command.parent().unwrap().join(AUTHORITY), &owner).unwrap();
     } else {
         fs::copy(env!("CARGO_BIN_EXE_trureturing-research-header"), &binary).unwrap();
         fs::write(&owner, LIMITS).unwrap();
@@ -163,11 +160,10 @@ fn main() {
         &reject("1001 行，超 SL-003 硬线 1000(判据 >1000;按 C# CountArtifactLines 口径)"),
     );
     fs::write(&m, HEADER).unwrap();
-    let display_owner = owner.canonicalize().unwrap();
     fs::remove_file(&owner).unwrap();
     let artifact = format!(
         "  ✗ 无法从 {} 读出唯一完整的 ArtifactHardLineLimit 数值声明 —— fail closed\n",
-        display_owner.display()
+        owner.display()
     );
     expect(&["missing", MODULE], 1, &artifact);
     fs::write(&owner, LIMITS.repeat(2)).unwrap();
