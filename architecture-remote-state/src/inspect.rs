@@ -43,7 +43,7 @@ fn method(mut n: Node<'_>) -> Option<Node<'_>> {
 
 fn call_name<'a>(source: &'a str, n: Node<'_>) -> Cow<'a, str> {
     n.child_by_field_name("function")
-        .map_or("".into(), |f| name(source, f))
+        .map_or("".into(), |f| invocation_name(source, f))
 }
 
 fn creates(source: &str, n: Node<'_>, wanted: &str) -> bool {
@@ -351,7 +351,14 @@ pub fn inspect(path: &str, source: &str) -> Vec<Finding> {
     };
     let mut calls = Vec::new();
     let mut starts = Vec::new();
+    let mut regions = 0;
     walk(root, |n| {
+        if matches!(n.kind(), "preproc_region" | "preproc_endregion") {
+            match region(regions, 0, n.kind() == "preproc_region") {
+                Ok(next) => regions = next,
+                Err(message) => out.add(n, "unrecognized C#", message),
+            }
+        }
         if n.is_error() || n.is_missing() || n.kind() == "preproc_error" {
             out.add(
                 n,
@@ -370,6 +377,14 @@ pub fn inspect(path: &str, source: &str) -> Vec<Finding> {
             starts.push((n, value, m));
         }
     });
+    if regions != 0 {
+        out.findings.push(Finding {
+            path: path.to_owned(),
+            line: source.lines().count().max(1),
+            operation: "unrecognized C#".into(),
+            message: UNCLOSED.into(),
+        });
+    }
     let mut scopes = HashMap::new();
     for call in calls {
         let m = method(call).unwrap_or(root);

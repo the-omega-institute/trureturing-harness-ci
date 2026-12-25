@@ -477,3 +477,147 @@ fn mixed_findings_preserve_count_order_and_witnesses() {
         "Test.cs:4: git fetch: early-feedback shape match, not a remote-unreachability proof: real checkout command contacts a repository remote"
     );
 }
+
+const FETCH: &str = r#"class C { void M(){ RunGit(TestRepositoryLayout.FindRoot(), "fetch"); } }"#;
+
+#[test]
+fn adjacent_symbol_comments_keep_the_same_active_arm() {
+    for gap in ["", " ", "\t"] {
+        let source = format!("#define LIVE{gap}//active\n#if LIVE\n{FETCH}\n#endif\n");
+        let hits = inspect(WORKTREE, &source);
+        assert_eq!(hits.len(), 1, "{source}");
+        assert_eq!((hits[0].line, hits[0].operation.as_str()), (3, "git fetch"));
+    }
+}
+
+#[test]
+fn undef_stops_at_the_comment_delimiter() {
+    for gap in ["", " ", "\t"] {
+        let source =
+            format!("#define LIVE\n#undef LIVE{gap}//inactive\n#if LIVE\n{FETCH}\n#endif\n");
+        assert!(inspect(WORKTREE, &source).is_empty(), "{source}");
+    }
+}
+
+#[test]
+fn padded_elif_evaluates_its_condition_instead_of_becoming_else() {
+    for gap in [" ", "\t", "", " \t "] {
+        let source = format!("#if false\n#{gap}elif false\n{FETCH}\n#endif\n");
+        assert!(inspect(WORKTREE, &source).is_empty(), "{source}");
+        let chained = format!(
+            "#define LIVE\n#if false\n#{gap}elif !LIVE\n{FETCH}\n#{gap}elif LIVE\n{FETCH}\n#else\n{FETCH}\n#endif\n"
+        );
+        let hits = inspect(WORKTREE, &chained);
+        assert_eq!(hits.len(), 1, "{hits:?}");
+        assert_eq!((hits[0].line, hits[0].operation.as_str()), (6, "git fetch"));
+    }
+}
+
+#[test]
+fn unmatched_regions_are_syntax_findings_before_invocations() {
+    for text in [
+        "#region unused\nclass C {}\n",
+        "#endregion\nclass C {}\n",
+        "#if false\n#region unclosed\n#endif\nclass C {}\n",
+        "#region outer\n#region inner\n#endregion\nclass C {}\n",
+        "#if true\n#region open\n#endif\n#endregion\n",
+    ] {
+        let hits = inspect(WORKTREE, text);
+        assert!(
+            hits.first()
+                .is_some_and(|f| f.operation == "unrecognized C#"),
+            "{text}"
+        );
+    }
+    let hits = inspect(WORKTREE, &format!("#region open\n{FETCH}\n"));
+    assert_eq!(
+        hits.iter()
+            .map(|f| f.operation.as_str())
+            .collect::<Vec<_>>(),
+        ["unrecognized C#", "git fetch"]
+    );
+    assert!(hits[0].message.contains("CS1038"));
+    assert!(
+        inspect(WORKTREE, "#endregion\n")[0]
+            .message
+            .contains("CS1028")
+    );
+}
+
+#[test]
+fn balanced_regions_and_inert_directive_text_do_not_create_findings() {
+    for text in [
+        "#region one\n#region two\nclass C {}\n#endregion\n#endregion\n",
+        "#if false\n#region nested\n#endregion\n#else\nclass C {}\n#endif\n",
+        "#region outer\n#if false\nclass C {}\n#endif\n#endregion\n",
+        "/*\n#region comment\n*/\nclass C {}",
+        "class C { const string S = \"\"\"\n#region text\n\"\"\"; }",
+    ] {
+        assert!(inspect(WORKTREE, text).is_empty(), "{text}");
+    }
+}
+
+#[test]
+fn direct_generics_differ_from_qualified_types_and_invocation_names() {
+    for body in [
+        r#"new HttpClient<int>().GetAsync("https://api.github.com");"#,
+        r#"new GitRepositoryGateway<int>(checkout).ReadRevision("main");"#,
+        "HttpClient<int> c=Make(); c.SendAsync(request);",
+        r#"var p=new ProcessStartInfo<int>("git","fetch"){WorkingDirectory=checkout};"#,
+        r#"RunGit(TestRepositoryLayout<int>.FindRoot(),"fetch");"#,
+        r#"BoundedProcessRunner<int>.Run("git",["fetch"],checkout);"#,
+    ] {
+        assert!(ops(body).is_empty(), "{body}");
+    }
+    assert_eq!(
+        ops(r#"
+        RunGit<int>(checkout,"fetch");
+        new N.GitRepositoryGateway<int>(checkout).ReadRevision<string>("main");
+        new N.HttpClient<int>().GetAsync(uri);
+        new global::HttpClient<int>().SendAsync(request);
+    "#),
+        [
+            "git fetch",
+            "disallowed revision",
+            "remote API",
+            "remote API"
+        ]
+    );
+}
+
+#[test]
+fn file_row_rechecks_each_directive_and_recovers_in_place() -> std::io::Result<()> {
+    let dir = tempfile::tempdir()?;
+    let path = dir.path().join("WorktreeCommandTests.cs");
+    for (text, witness) in [
+        (
+            format!("#define LIVE//now\n#if LIVE\n{FETCH}\n#endif\n"),
+            Some(":3: git fetch"),
+        ),
+        (format!("#if false\n# elif false\n{FETCH}\n#endif\n"), None),
+        ("#region open\nclass C {}\n".to_owned(), Some("CS1038")),
+        ("#endregion\n".to_owned(), Some("CS1028")),
+        (
+            "class C {void M(){new HttpClient<int>().GetAsync(uri);}}".to_owned(),
+            None,
+        ),
+    ] {
+        fs::write(&path, &text)?;
+        let rows = evaluate(&path);
+        for (i, row) in rows.iter().enumerate() {
+            if i == 5
+                && let Some(needle) = witness
+            {
+                assert!(
+                    matches!(&row.outcome,Outcome::Failed{kind:FailureKind::Assertion,message}
+                    if message.contains(WORKTREE) && message.contains(needle)),
+                    "{row:?}"
+                );
+            } else {
+                assert_eq!(row.outcome, Outcome::Passed);
+            }
+        }
+        assert_eq!(fs::read_to_string(&path)?, text);
+    }
+    Ok(())
+}

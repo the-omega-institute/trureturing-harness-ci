@@ -295,4 +295,68 @@ pub fn verdict(single: bool, count: usize, same_path: bool, same_line: bool, det
     else if single && !detail { Verdict::Detail }
     else { Verdict::Pass }
 }
+
+/// Find the first line-comment delimiter in a projected directive argument.
+pub open spec fn comment_at(arg: Seq<u8>, i: int) -> bool {
+    0 <= i && i + 1 < arg.len() && arg[i] == 47 && arg[i+1] == 47
+}
+
+pub fn before_comment(arg: &[u8]) -> (end: usize)
+    ensures
+        end <= arg.len(),
+        end < arg.len() ==> comment_at(arg@,end as int),
+        forall |j: int| 0 <= j < end ==> !#[trigger] comment_at(arg@,j),
+{
+    let mut i = 0;
+    while i < arg.len()
+        invariant
+            i <= arg.len(),
+            forall |j: int| 0 <= j < i ==> !#[trigger] comment_at(arg@,j),
+        decreases arg.len()-i,
+    {
+        if arg[i] == 47 && i + 1 < arg.len() && arg[i + 1] == 47 { return i; }
+        i += 1;
+    }
+    i
+}
+
+/// A generic name on its own supplies an invocation name only. In a
+/// qualified name the right component supplies its identifier in either role.
+pub fn direct_name(identifier: bool, generic: bool, invocation: bool) -> (use_name: bool)
+    ensures use_name == (identifier || (generic && invocation)),
+{
+    identifier || (invocation && generic)
+}
+
+pub enum Alternative { ElseIf, Else, Invalid }
+
+pub fn alternative(word: &[u8]) -> (kind: Alternative)
+    ensures
+        (kind is ElseIf) == (word@ == "elif".spec_bytes()),
+        (kind is Else) == (word@ == "else".spec_bytes()),
+        (kind is Invalid) == (word@ != "else".spec_bytes() && word@ != "elif".spec_bytes()),
+{
+    proof {
+        reveal_strlit("elif"); reveal_strlit("else");
+        vstd::string::is_ascii_spec_bytes("elif"); vstd::string::is_ascii_spec_bytes("else");
+        assert("elif".spec_bytes()[2] != "else".spec_bytes()[2]);
+    }
+    if equal(word,"elif".as_bytes()) { Alternative::ElseIf }
+    else if equal(word,"else".as_bytes()) { Alternative::Else }
+    else { Alternative::Invalid }
+}
+
+/// A closing directive cannot consume a region opened outside its current arm.
+pub fn region_depth(depth: usize, floor: usize, opening: bool) -> (next: Option<usize>)
+    ensures
+        next.is_none() == (if opening { depth == usize::MAX } else { depth <= floor }),
+        match next {
+            Some(n) => if opening { n == depth + 1 } else { n == depth - 1 },
+            None => true,
+        },
+{
+    if opening {
+        if depth == usize::MAX { None } else { Some(depth + 1) }
+    } else if depth <= floor { None } else { Some(depth - 1) }
+}
 } // verus!

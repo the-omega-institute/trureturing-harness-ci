@@ -1,3 +1,4 @@
+use crate::policy::{self, Alternative};
 use regex::Regex;
 use std::{borrow::Cow, collections::HashSet, sync::LazyLock};
 use tree_sitter::{Node, Parser, Tree};
@@ -80,8 +81,18 @@ pub fn initializer(node: Node<'_>) -> Option<Node<'_>> {
 }
 
 pub fn name<'s>(source: &'s str, node: Node<'_>) -> Cow<'s, str> {
+    project_name(source, node, false)
+}
+
+pub fn invocation_name<'s>(source: &'s str, node: Node<'_>) -> Cow<'s, str> {
+    project_name(source, node, true)
+}
+
+fn project_name<'s>(source: &'s str, node: Node<'_>, invocation: bool) -> Cow<'s, str> {
     let id = match node.kind() {
-        "identifier" | "generic_name" => node,
+        kind if policy::direct_name(kind == "identifier", kind == "generic_name", invocation) => {
+            node
+        }
         "member_access_expression"
         | "qualified_name"
         | "alias_qualified_name"
@@ -232,6 +243,48 @@ fn blank(s: &mut String, start: usize, end: usize) {
     s.replace_range(start..end, &padding);
 }
 
+// The grammar stores the text of all alternatives in one preproc_else node.
+// Read only the leading directive keyword. Keep the original offsets when an
+// elif becomes the next if, including any whitespace after the hash.
+fn keyword(line: &str) -> Option<&str> {
+    let rest = line.trim_start().strip_prefix('#')?.trim_start();
+    let end = rest
+        .find(|c: char| !c.is_alphanumeric() && c != '_')
+        .unwrap_or(rest.len());
+    Some(&rest[..end])
+}
+
+const UNEXPECTED: &str = "CS1028: Unexpected preprocessor directive";
+pub const UNCLOSED: &str = "CS1038: #endregion directive expected";
+
+pub fn region(depth: usize, floor: usize, opening: bool) -> Result<usize, &'static str> {
+    policy::region_depth(depth, floor, opening).ok_or(UNEXPECTED)
+}
+
+// Regions must balance inside each conditional arm, including disabled text.
+// Only inspect raw lines in branches the grammar has left inactive. Active
+// code may contain directive-shaped lines inside strings and comments.
+fn check_disabled(text: &str) -> Result<(), &'static str> {
+    let mut depth = 0;
+    let mut floors = vec![0];
+    for word in text.lines().filter_map(keyword) {
+        let floor = *floors.last().ok_or(UNEXPECTED)?;
+        match word {
+            "region" | "endregion" => depth = region(depth, floor, word == "region")?,
+            "if" => floors.push(depth),
+            "elif" | "else" | "endif" if depth != floor => return Err(UNCLOSED),
+            "endif" => {
+                floors.pop();
+            }
+            _ => {}
+        }
+    }
+    if depth != 0 {
+        return Err(UNCLOSED);
+    }
+    Ok(())
+}
+
 pub fn parse(source: &str) -> Result<Tree, String> {
     let mut parser = Parser::new();
     parser
@@ -275,12 +328,13 @@ pub fn parse(source: &str) -> Result<Tree, String> {
             if matches!(n.kind(), "preproc_define" | "preproc_undef")
                 && let Some(arg) = n.named_child(0)
             {
-                let id = identifier_value(
-                    text(source, arg)
-                        .split_whitespace()
-                        .next()
-                        .unwrap_or_default(),
-                );
+                let arg = text(source, arg);
+                let end = policy::before_comment(arg.as_bytes());
+                let symbol = arg[..end].trim();
+                if symbol.is_empty() || symbol.chars().any(char::is_whitespace) {
+                    return Err("Invalid preprocessor symbol".to_owned());
+                }
+                let id = identifier_value(symbol);
                 if n.kind() == "preproc_define" {
                     defined.insert(id.into_owned());
                 } else {
@@ -294,17 +348,25 @@ pub fn parse(source: &str) -> Result<Tree, String> {
             .ok_or("Missing #if condition")?;
         let enabled = condition(source, test, &defined, 128).ok_or("Invalid #if condition")?;
         let mut alternative = None;
-        let mut depth = 0;
+        let mut floors = vec![0];
+        let mut regions = 0;
         let mut end = None;
         for n in &events[index + 1..] {
+            let floor = *floors.last().ok_or(UNEXPECTED)?;
             match n.kind() {
-                "preproc_if" => depth += 1,
-                "preproc_else" if depth == 0 => alternative = Some(*n),
-                "preproc_endif" if depth == 0 => {
-                    end = Some(*n);
-                    break;
+                "preproc_if" => floors.push(regions),
+                "preproc_region" | "preproc_endregion" => {
+                    regions = region(regions, floor, n.kind() == "preproc_region")?
                 }
-                "preproc_endif" => depth -= 1,
+                "preproc_else" | "preproc_endif" if regions != floor => return Err(UNCLOSED.into()),
+                "preproc_else" if floors.len() == 1 => alternative = Some(*n),
+                "preproc_endif" => {
+                    floors.pop();
+                    if floors.is_empty() {
+                        end = Some(*n);
+                        break;
+                    }
+                }
                 _ => {}
             }
         }
@@ -321,15 +383,29 @@ pub fn parse(source: &str) -> Result<Tree, String> {
             return Err("Invalid #if span".to_owned());
         }
         if enabled {
+            check_disabled(&view[alt..close])?;
             blank(&mut view, alt, end.end_byte());
             blank(&mut view, open, test.end_byte());
-        } else if view[alt..].starts_with("#elif") {
-            blank(&mut view, open, alt);
-            view.replace_range(alt..alt + 5, "  #if");
-        } else {
-            let after = view[alt..].find('\n').map_or(view.len(), |v| v + alt);
-            blank(&mut view, close, end.end_byte());
-            blank(&mut view, open, after.min(end.end_byte()));
+            continue;
+        }
+        if alternative.is_none() {
+            blank(&mut view, open, end.end_byte());
+            continue;
+        }
+        let line = view[alt..close].lines().next().ok_or(UNEXPECTED)?;
+        let word = keyword(line).ok_or(UNEXPECTED)?;
+        match policy::alternative(word.as_bytes()) {
+            Alternative::ElseIf => {
+                let begin = alt + line.find(word).ok_or(UNEXPECTED)?;
+                blank(&mut view, open, alt);
+                view.replace_range(begin..begin + 4, "if  ");
+            }
+            Alternative::Else => {
+                let after = alt + line.len();
+                blank(&mut view, close, end.end_byte());
+                blank(&mut view, open, after);
+            }
+            Alternative::Invalid => return Err(UNEXPECTED.into()),
         }
     }
 }

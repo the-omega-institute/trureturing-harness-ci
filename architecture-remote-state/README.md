@@ -46,6 +46,12 @@ The parser uses the same tree-sitter C# grammar and identifier decoding as
 projection for these shapes. A Unicode category match removes format
 characters from identifier values. Invocation recognition follows syntax
 nodes, method-local declarations and initializer chains with cycle detection.
+The parser removes trailing line comments from directive symbols and
+evaluates each conditional arm, including spaced `# elif` directives. It
+checks region nesting across arm boundaries. A direct generic invocation
+contributes its identifier. A direct generic type or receiver contributes
+no rightmost name. Qualified types retain their rightmost identifier.
+
 The first pass collects syntax errors. The next pass inspects invocations
 in source traversal order. The last checks constructor-based
 `ProcessStartInfo` declarations and their argument lists. Original messages,
@@ -54,7 +60,11 @@ paths and physical lines accompany shape matches.
 The [production Verus unit](src/policy.rs) verifies byte equality, allowed
 revisions, dispatch and minimum arity, command sets, the operand scan up to
 `--`, HTTP and process decisions over projected facts and the ordering of
-count, location and detail checks. Run locked Rust tests in this directory
+count, location and detail checks. It also verifies the first comment
+delimiter in a symbol argument, the choice between else and elif, a region
+depth transition and direct name eligibility for the projected syntax role.
+
+Run locked Rust tests in this directory
 and use the [strict workflow command](../.github/workflows/architecture-remote-state.yml)
 from the repository root. The native grammar needs a C compiler at build time.
 
