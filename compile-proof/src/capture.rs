@@ -39,6 +39,8 @@ struct Launcher {
     #[cfg(target_os = "linux")]
     forks: Vec<LaunchChild>,
     #[cfg(target_os = "linux")]
+    exec_cwd: Option<PathBuf>,
+    #[cfg(target_os = "linux")]
     waiting: bool,
 }
 
@@ -180,9 +182,14 @@ impl Forwarding {
     fn sample(pid: u32, pipes: [i32; 2], host: PathBuf) -> Self {
         // A forwarder can run an unrelated inventory and ignore the request.
         #[cfg(target_os = "linux")]
-        if !forwarded_probe(pid) {
+        if forwarded_probe(pid) != Some(true) {
             return Self::default();
         }
+        Self::sample_target(pid, pipes, host)
+    }
+
+    #[cfg(any(target_os = "linux", target_os = "macos"))]
+    fn sample_target(pid: u32, pipes: [i32; 2], host: PathBuf) -> Self {
         Self {
             route: Self::output_route(pid, 1, pipes).unwrap_or(OutputRoute::Unknown),
             error_route: Self::output_route(pid, 2, pipes).unwrap_or(OutputRoute::Unknown),
@@ -341,6 +348,64 @@ fn inventory_spans(bytes: &[u8], rows: &[Vec<u8>], probes: usize) -> Vec<std::op
         .collect()
 }
 
+// Other writers may append bytes before the muxer's exit stop. Only
+// search inside an observed child's interval, never a direct launcher's
+// arbitrary prefix. Require an exact inventory, including row order.
+fn probe_range(bytes: &[u8], inventory: &[u8], observed: bool) -> Option<std::ops::Range<usize>> {
+    if let Some(start) = crate::policy::visible_prefix(bytes, inventory, false) {
+        return Some(start..bytes.len());
+    }
+    if !observed || inventory.is_empty() {
+        return None;
+    }
+    let mut found = None;
+    let mut end = 0;
+    for line in bytes.split_inclusive(|&b| b == b'\n') {
+        end += line.len();
+        if line.ends_with(b"]\n")
+            && let Some(start) = crate::policy::visible_prefix(&bytes[..end], inventory, false)
+        {
+            if found.is_some() {
+                return None;
+            }
+            found = Some(start..end);
+        }
+    }
+    found
+}
+
+// Equal inventories can share overlapping observation windows. Assign
+// one complete copy to each window, starting with the earliest deadline.
+// Ambiguous counts or incomplete coverage cannot retire any bytes.
+#[cfg(target_os = "linux")]
+fn attributable_inventories(
+    pipe: &[u8],
+    rows: &[Vec<u8>],
+    mut windows: Vec<std::ops::Range<usize>>,
+) -> Option<Vec<std::ops::Range<usize>>> {
+    let start = windows.iter().map(|w| w.start).min()?;
+    windows.sort_unstable_by_key(|w| w.end);
+    let bytes = pipe.get(start..windows.last()?.end)?;
+    let copies = inventory_spans(bytes, rows, windows.len());
+    if copies.len() != windows.len() {
+        return None;
+    }
+    let mut available: std::collections::BTreeSet<_> = copies
+        .into_iter()
+        .map(|r| (start + r.start, start + r.end))
+        .collect();
+    let mut assigned = Vec::new();
+    for w in windows {
+        let &(a, b) = available.range((w.start, 0)..).next()?;
+        if b > w.end {
+            return None;
+        }
+        available.remove(&(a, b));
+        assigned.push(a..b);
+    }
+    Some(assigned)
+}
+
 fn reject_probe(output: &mut Output, route: OutputRoute, dir: Option<&Path>) {
     let Some((probes, rows)) = dir.and_then(probe_inventories) else {
         return;
@@ -435,10 +500,18 @@ fn probe_tag() -> String {
 }
 
 #[cfg(target_os = "linux")]
-fn forwarded_probe(pid: u32) -> bool {
-    let expected = format!("--list-runtimes\0{}\0", probe_tag());
-    std::fs::read(format!("/proc/{pid}/cmdline"))
-        .is_ok_and(|args| args.splitn(2, |&b| b == 0).nth(1) == Some(expected.as_bytes()))
+fn forwarded_probe(pid: u32) -> Option<bool> {
+    let tag = probe_tag();
+    let expected = format!("--list-runtimes\0{tag}\0");
+    let args = std::fs::read(format!("/proc/{pid}/cmdline")).ok()?;
+    let tail = args.splitn(2, |&b| b == 0).nth(1)?;
+    if tail == expected.as_bytes() {
+        Some(true)
+    } else if tail.split(|&b| b == 0).any(|word| word == tag.as_bytes()) {
+        None
+    } else {
+        Some(false)
+    }
 }
 
 #[cfg(target_os = "linux")]
@@ -448,6 +521,7 @@ struct LaunchChild {
     started: bool,
     done: bool,
     succeeded: bool,
+    uncertain: bool,
     start: Option<usize>,
     end: Option<[usize; 2]>,
     cwd: Option<PathBuf>,
@@ -492,6 +566,7 @@ impl LaunchChild {
             }
             if error.raw_os_error() == Some(libc::ECHILD) {
                 self.done = true;
+                self.uncertain = true;
                 return Ok(());
             }
             return Err(error);
@@ -528,12 +603,15 @@ impl LaunchChild {
             self.forwarding = Forwarding::default();
             self.cwd = None;
             let pid = self.pid as u32;
-            if let Some(path) = executable(pid)
-                && path.file_name().is_some_and(|n| n == "dotnet")
-            {
-                self.cwd = std::fs::read_link(format!("/proc/{pid}/cwd")).ok();
-                self.forwarding = Forwarding::sample(pid, pipes, path);
-            }
+            self.uncertain = match (executable(pid), forwarded_probe(pid)) {
+                (Some(path), Some(true)) if path.file_name().is_some_and(|n| n == "dotnet") => {
+                    self.cwd = std::fs::read_link(format!("/proc/{pid}/cwd")).ok();
+                    self.forwarding = Forwarding::sample_target(pid, pipes, path);
+                    false
+                }
+                (Some(_), Some(false)) => false,
+                _ => true,
+            };
             let index = usize::from(self.forwarding.route == OutputRoute::Stderr);
             self.start = Self::positions(pipes, output).map(|offsets| offsets[index]);
         } else if status >> 16 == libc::PTRACE_EVENT_EXIT {
@@ -555,14 +633,58 @@ impl LaunchChild {
 
 #[cfg(target_os = "linux")]
 impl Launcher {
+    fn classified_children(&self) -> bool {
+        // A sibling can close the last pipe after the launcher exits.
+        // Its exit stop seals its final image even when the terminal
+        // wait status has not yet arrived. The muxer still needs exit 0.
+        self.forks
+            .iter()
+            .all(|child| (child.done || child.end.is_some()) && !child.uncertain)
+    }
+
+    // A final exec supersedes helpers. When it follows another tagged
+    // recipient, include both in accounting and refuse a proof.
+    fn finish_exec(&mut self, output: &Output) {
+        if self.waiting || self.forwarding.observed_host.is_none() {
+            return;
+        }
+        if let Some(span) = &mut self.forwarding.probe_span {
+            span.end = if self.forwarding.route == OutputRoute::Stderr {
+                output.stderr.len()
+            } else {
+                output.stdout.len()
+            };
+        }
+        if self
+            .forks
+            .iter()
+            .any(|c| c.forwarding.observed_host.is_some())
+        {
+            self.forks.push(LaunchChild {
+                pid: self.pid as i32,
+                done: true,
+                succeeded: output.status.success(),
+                cwd: self.exec_cwd.take(),
+                forwarding: std::mem::take(&mut self.forwarding),
+                ..LaunchChild::default()
+            });
+            self.waiting = true;
+        }
+    }
+
     fn waiting_root(
         &mut self,
         cwd: &Path,
         trace_dir: Option<&Path>,
         output: &mut Output,
     ) -> Option<PathBuf> {
-        let single = self.forks.len() == 1;
-        let child = self.forks.last_mut()?;
+        let complete = self.classified_children();
+        let mut requests = self
+            .forks
+            .iter_mut()
+            .filter(|child| child.forwarding.observed_host.is_some());
+        let child = requests.next()?;
+        let count = 1 + requests.count();
         let sample = &mut child.forwarding;
         let host = sample.observed_host.as_ref()?;
         let root = host.parent()?.to_owned();
@@ -576,7 +698,8 @@ impl Launcher {
                 None => root.join("host/fxr").is_dir(),
             };
         if !crate::policy::waiting_muxer(
-            single,
+            count,
+            complete,
             identified,
             child.succeeded,
             sample.route,
@@ -598,6 +721,122 @@ impl Launcher {
         }
         self.forwarding = std::mem::take(sample);
         Some(root)
+    }
+
+    // Multiple recipients cannot select a compiler. Retire each confirmed
+    // private inventory only on that recipient's pipe and within its own
+    // observed interval. Keep untagged helper writes, even identical lists.
+    fn reject_children(
+        &self,
+        output: &mut Output,
+        dir: Option<&Path>,
+        cwd: &Path,
+        resolver: &Path,
+        interrupted: &AtomicUsize,
+    ) {
+        // A trace-free duplicate can still identify one installation,
+        // but never one invocation. Only ask that installation for a
+        // reference list. Do not initialize a framework or select an SDK.
+        let reference = std::cell::OnceCell::new();
+        let mut remaining = LIMIT;
+        for (route, pipe) in [
+            (OutputRoute::Visible, &mut output.stdout),
+            (OutputRoute::Stderr, &mut output.stderr),
+        ] {
+            let mut groups = std::collections::BTreeMap::new();
+            for child in &self.forks {
+                let sample = &child.forwarding;
+                if !child.succeeded || sample.route != route {
+                    continue;
+                }
+                let (Some(host), Some(span)) = (&sample.observed_host, &sample.probe_span) else {
+                    continue;
+                };
+                let trace =
+                    dir.and_then(|d| host_trace(&d.join(format!("dotnet.{}.log", child.pid))));
+                let rows = if let Some(trace) = trace {
+                    if observed_root(&trace).as_deref() != host.parent() {
+                        continue;
+                    }
+                    traced_inventory(&trace)
+                } else {
+                    reference
+                        .get_or_init(|| self.shared_inventory(cwd, resolver, interrupted))
+                        .clone()
+                };
+                if let Some(rows) = rows {
+                    let Some(left) = remaining.checked_sub(rows.iter().map(Vec::len).sum()) else {
+                        return;
+                    };
+                    remaining = left;
+                    groups
+                        .entry(rows)
+                        .or_insert_with(Vec::new)
+                        .push(span.clone());
+                }
+            }
+            let mut ranges = Vec::new();
+            for (rows, windows) in groups {
+                if let Some(spans) = attributable_inventories(pipe, &rows, windows) {
+                    ranges.extend(spans);
+                }
+            }
+            ranges.sort_unstable_by_key(|span| span.start);
+            let mut end = pipe.len();
+            for span in ranges.into_iter().rev() {
+                if span.end <= end {
+                    end = span.start;
+                    pipe.drain(span);
+                }
+            }
+        }
+    }
+
+    fn shared_inventory(
+        &self,
+        cwd: &Path,
+        resolver: &Path,
+        interrupted: &AtomicUsize,
+    ) -> Option<Vec<Vec<u8>>> {
+        let cwd = cwd.canonicalize().ok()?;
+        let targets: Vec<_> = self
+            .forks
+            .iter()
+            .filter(|c| c.forwarding.observed_host.is_some())
+            .collect();
+        if targets.len() < 2 || !self.classified_children() {
+            return None;
+        }
+        let first = &targets[0].forwarding;
+        let root = first.observed_host.as_ref()?.parent()?;
+        if !root.join("host/fxr").is_dir() || first.settings.is_none() {
+            return None;
+        }
+        for child in targets {
+            if !child.succeeded
+                || child.cwd.as_ref() != Some(&cwd)
+                || child.forwarding.route == OutputRoute::Unknown
+                || child.forwarding.error_route == OutputRoute::Unknown
+                || child.forwarding.observed_host != first.observed_host
+                || child.forwarding.settings != first.settings
+            {
+                return None;
+            }
+        }
+        let mut cmd = Command::new(resolver);
+        cmd.current_dir(cwd).arg(root).arg("--list-runtimes");
+        first.configure(&mut cmd);
+        let output = capture(&mut cmd, None, interrupted).ok()?;
+        if !output.status.success() || output.stdout.is_empty() || output.stdout.len() > LIMIT {
+            return None;
+        }
+        let mut rows: Vec<_> = output
+            .stdout
+            .split_inclusive(|&b| b == b'\n')
+            .map(<[u8]>::to_vec)
+            .collect();
+        rows.sort_unstable();
+        Some(rows)
     }
 
     // A native forwarder or script can itself sit beside host/fxr. Observe
@@ -683,6 +922,12 @@ impl Launcher {
                 && path.file_name().is_some_and(|name| name == "dotnet")
             {
                 self.forwarding = Forwarding::sample(self.pid, pipes, path);
+                if self.forwarding.observed_host.is_some() && !self.forks.is_empty() {
+                    self.exec_cwd = std::fs::read_link(format!("/proc/{pid}/cwd")).ok();
+                    let index = usize::from(self.forwarding.route == OutputRoute::Stderr);
+                    let start = LaunchChild::positions(pipes, output).map(|offsets| offsets[index]);
+                    self.forwarding.probe_span = start.map(|n| n..n);
+                }
             }
             if first {
                 // SAFETY: only the stopped child's exec notifications change.
@@ -749,6 +994,13 @@ pub fn launch(cwd: &Path, engine: &Path, interrupted: &AtomicUsize) -> Result<La
     launcher.watch(&mut command);
     let mut output = capture_process(&mut command, None, interrupted, Some(&mut launcher))?;
     let trace_dir = trace.as_ref().map(|d| d.path());
+    let installation = engine
+        .parent()
+        .and_then(Path::parent)
+        .ok_or("missing admission installation")?;
+    let resolver = installation.join("native/resolve-framework");
+    #[cfg(target_os = "linux")]
+    launcher.finish_exec(&output);
     #[cfg(target_os = "linux")]
     let waiting = launcher.waiting;
     #[cfg(not(target_os = "linux"))]
@@ -763,6 +1015,15 @@ pub fn launch(cwd: &Path, engine: &Path, interrupted: &AtomicUsize) -> Result<La
     };
     #[cfg(not(target_os = "linux"))]
     let child: Option<PathBuf> = None;
+    #[cfg(target_os = "linux")]
+    if waiting && child.is_none() && launcher.forks.len() > 1 {
+        launcher.reject_children(&mut output, trace_dir, cwd, &resolver, interrupted);
+        return Ok(Launch {
+            output,
+            root: None,
+            forwarding: launcher.forwarding,
+        });
+    }
     if crate::policy::stop_at_launcher(output.status.success(), child.is_some()) {
         return Ok(Launch {
             output,
@@ -793,11 +1054,6 @@ pub fn launch(cwd: &Path, engine: &Path, interrupted: &AtomicUsize) -> Result<La
                 forwarding,
             });
         }
-        let installation = engine
-            .parent()
-            .and_then(Path::parent)
-            .ok_or("missing admission installation")?;
-        let resolver = installation.join("native/resolve-framework");
         let resolve = || {
             let mut cmd = Command::new(&resolver);
             cmd.current_dir(cwd).arg(dir);
@@ -818,11 +1074,10 @@ pub fn launch(cwd: &Path, engine: &Path, interrupted: &AtomicUsize) -> Result<La
         let mut matched = true;
         if let Some(pipe) = destination(forwarding.route, &mut output.stdout, &mut output.stderr) {
             let span = forwarding.probe_span.clone().unwrap_or(0..pipe.len());
-            if let Some(n) = pipe
-                .get(span.clone())
-                .and_then(|bytes| crate::policy::visible_prefix(bytes, &inventory.stdout, false))
-            {
-                pipe.drain(span.start + n..span.end);
+            if let Some(range) = pipe.get(span.clone()).and_then(|bytes| {
+                probe_range(bytes, &inventory.stdout, forwarding.probe_span.is_some())
+            }) {
+                pipe.drain(span.start + range.start..span.start + range.end);
             } else {
                 matched = false;
             }
@@ -1253,6 +1508,29 @@ mod tests {
         );
         assert!(inventory_spans(&list[1..], &rows, 1).is_empty());
         assert!(traced_inventory(b"Found FX version [10.0.3]\n").is_none());
+    }
+
+    #[test]
+    fn a_sibling_can_finish_before_the_observed_exit() {
+        let list = b"F 10 [/sdk/shared/F]\n";
+        let bytes = [b"\xff".as_slice(), list, b"\0diag"].concat();
+        assert_eq!(probe_range(&bytes, list, true), Some(1..1 + list.len()));
+        assert_eq!(probe_range(&bytes, list, false), None);
+        let two = [bytes.as_slice(), list, b"tail"].concat();
+        assert_eq!(probe_range(&two, list, true), None);
+        #[cfg(target_os = "linux")]
+        {
+            let rows = [list.to_vec()];
+            let both = 0..two.len();
+            let first = 1..1 + list.len();
+            let last = bytes.len()..bytes.len() + list.len();
+            assert_eq!(
+                attributable_inventories(&two, &rows, vec![both.clone(), first.clone()]),
+                Some(vec![first.clone(), last])
+            );
+            assert!(attributable_inventories(&two, &rows, vec![both.clone()]).is_none());
+            assert!(attributable_inventories(&two, &rows, vec![first, 0..two.len() - 5]).is_none());
+        }
     }
 
     #[test]

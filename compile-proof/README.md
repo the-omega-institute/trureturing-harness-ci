@@ -58,8 +58,11 @@ identifies the first successful executable, superseding the PATH
 prediction if an earlier candidate had a missing interpreter.
 
 On Linux, observe execs of the launcher and its immediate fork or vfork
-children. A later launcher exec takes precedence over earlier helpers.
-A launcher that waits for one muxer can also supply the target. Require
+children. Count recipients of this request separately from other
+commands, including concurrent inventory helpers. A later launcher exec
+takes precedence over helpers. A second recipient, even via exec, cannot
+authorize a proof. For a waiting launcher require one recipient and
+enough exit observations to classify every sibling. Require
 the child's successful exit, matching executable, working directory,
 both output routes and runtime settings. Check the child's PID-specific
 trace against the observed root. If no trace is available, require a
@@ -95,9 +98,14 @@ On this rejection path, use the private verbose .NET 10 traces as data
 only. Compare the complete set of discovered framework names, versions
 and paths with whole inventories on the two pipes. When all probes agree
 and their count matches copies on just one compatible pipe, remove the
-last copy there. Keep surrounding diagnostic bytes, including non-UTF-8
-text. A failed launch without a confirmed successful muxer passes through
-unchanged.
+last copy there. For multiple observed children use the tagged recipients'
+individual traces, output pipes and exec-to-exit intervals instead. When
+tracing is disabled and successful duplicate requests establish the same
+installation, working directory and runtime settings, ask its hostfxr for
+one reference inventory without initializing the framework. Require one
+complete copy per observed interval, including overlapping intervals on a
+shared pipe. Keep surrounding diagnostics, including non-UTF-8 text.
+A failed launch without a confirmed successful muxer passes through unchanged.
 
 When the waiting launcher fails after its one confirmed muxer succeeds,
 retain its status and the bytes following the child's exit on both
@@ -114,7 +122,7 @@ Missing, partial or conflicting evidence leaves the streams intact.
 They can then include an installation path. Trace data establishes a byte
 match only. It cannot identify the writer of an identical replacement.
 The identity check can reject a waiting forwarder without Linux fork
-events, multiple child processes, a short-lived forwarder, a restricted
+events, multiple recipients, a short-lived forwarder, a restricted
 process or a non-pipe macOS destination. Live
 sampling cannot guarantee observation of every intervening exec.
 For a confirmed redirect, keep the entire forwarder prefix and exclude
@@ -135,11 +143,13 @@ the actual device write error. Do not reopen a forwarder's arbitrary path.
 
 [The native resolver](src/bin/resolve-framework.rs) uses SDK nethost and
 that installation's hostfxr in separate child processes. Obtain one reference
-inventory via the native muxer entry point. For a visible muxer, remove
-exactly one matching suffix of the observed output. At a waiting child's
+inventory via the native muxer entry point. For a visible muxer remove
+one matching suffix of the observed output. At a waiting child's
 exec and exit stops, count drained plus queued bytes on its output pipe.
 These offsets exclude the launcher's earlier and later writes from the
-comparison. An unmatched inventory cannot yield a
+comparison. When a concurrent writer appends bytes before the exit stop,
+accept a unique complete match inside the observed interval and retain
+the writer's bytes. An unmatched inventory cannot yield a
 proof. Initialize the target framework configuration without running an
 application. Forward the host's errors with the native driver's application
 path.
@@ -187,7 +197,7 @@ profile to roll back. There is no fallback to another installation.
 [Production Verus functions](src/policy.rs) check argument and byte
 equality, project selection, admission given output route and settings
 availability, early failure given the launch and waiting-child outcomes,
-waiting-child selection given identity, count, exit and
+waiting-child selection given identity, recipient count, completeness, exit and
 stream observations, pipe selection given identity comparisons, path entry
 inclusion given the search and emptiness,
 output denial given route and payload, prefix length given routing and inventory,

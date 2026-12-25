@@ -131,14 +131,14 @@ pub fn launch_observed(route: OutputRoute, settings: bool) -> (known: bool)
     settings && !matches!(route, OutputRoute::Unknown)
 }
 
-// The launcher may wait for one muxer. A log or inventory does not
-// establish the parent relationship or the child's successful exit.
-pub fn waiting_muxer(single: bool, identified: bool, succeeded: bool,
+// Count recipients of this request, independently of sibling commands.
+// A missing observation must not turn two possible recipients into one.
+pub fn waiting_muxer(requests: usize, complete: bool, identified: bool, succeeded: bool,
     out: OutputRoute, err: OutputRoute, settings: bool) -> (accept: bool)
-    ensures accept == (single && identified && succeeded && settings
+    ensures accept == (requests == 1 && complete && identified && succeeded && settings
         && !(out is Unknown) && !(err is Unknown)),
 {
-    single && identified && succeeded
+    requests == 1 && complete && identified && succeeded
         && launch_observed(out, settings) && launch_observed(err, settings)
 }
 

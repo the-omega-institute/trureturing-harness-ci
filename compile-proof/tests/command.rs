@@ -569,6 +569,14 @@ fn forwarded(cli: &Path, bin: &Path, host: &Path, scratch: &Path) {
     }
     run("unobserved FIFO", 2, b"", unidentified, "");
     #[cfg(target_os = "linux")]
+    for case in [
+        "waiting two requests",
+        "waiting parallel requests",
+        "waiting then exec",
+    ] {
+        run(case, 2, b"", unidentified, "--list-runtimes\n");
+    }
+    #[cfg(target_os = "linux")]
     run("waiting static", 2, b"", unidentified, "");
     #[cfg(target_os = "linux")]
     run("exec static", 2, b"", unknown, "");
@@ -579,6 +587,13 @@ fn forwarded(cli: &Path, bin: &Path, host: &Path, scratch: &Path) {
     #[cfg(target_os = "linux")]
     {
         fs::create_dir_all(bin.join("host/fxr")).unwrap();
+        run(
+            "waiting parallel untraced",
+            2,
+            b"",
+            unidentified,
+            "--list-runtimes\n",
+        );
         run(
             "clear environment",
             2,
@@ -607,6 +622,22 @@ fn forwarded(cli: &Path, bin: &Path, host: &Path, scratch: &Path) {
             "",
         );
         run("waiting merged", 2, missing.as_bytes(), b"proxy\n", "");
+        // Only the second muxer received this invocation. A separate
+        // inventory on the other pipe belongs to the launcher.
+        run(
+            "waiting split",
+            2,
+            list.as_bytes(),
+            format!("proxy\n{missing}").as_bytes(),
+            "--list-runtimes\n",
+        );
+        run(
+            "waiting split untraced",
+            2,
+            list.as_bytes(),
+            format!("proxy\n{missing}").as_bytes(),
+            "--list-runtimes\n",
+        );
         for case in ["waiting failure tail", "waiting untraced failure tail"] {
             run(
                 case,
@@ -748,6 +779,9 @@ fn forwarded(cli: &Path, bin: &Path, host: &Path, scratch: &Path) {
         run("waiting", 0, format!(
             "{RESTORE}{BAN_ERROR}{BAN_ERROR}EXPECTED_DIAGNOSTIC {{\"proof\":\"{BAN}\",\"diagnostic\":\"RS0030\",\"status\":\"matched\",\"raw_exit\":1}}\n"
         ).as_bytes(), b"", "restore\nbuild\n");
+        run("waiting concurrent", 0, format!(
+            "{RESTORE}{BAN_ERROR}{BAN_ERROR}EXPECTED_DIAGNOSTIC {{\"proof\":\"{BAN}\",\"diagnostic\":\"RS0030\",\"status\":\"matched\",\"raw_exit\":1}}\n"
+        ).as_bytes(), b"", "--list-runtimes\nrestore\nbuild\n");
         run(
             "waiting hidden",
             2,
@@ -1338,6 +1372,46 @@ fn mock_compiler() -> ! {
                 println!("test");
             }
             if case.contains("waiting") {
+                #[cfg(target_os = "linux")]
+                if case == "waiting then exec" {
+                    assert!(
+                        Command::new(Path::new(&bin).join("dotnet"))
+                            .args(&args)
+                            .stdout(Stdio::null())
+                            .status()
+                            .unwrap()
+                            .success()
+                    );
+                    panic!("{}", target.exec());
+                }
+                #[cfg(target_os = "linux")]
+                if case.starts_with("waiting split") || case == "waiting two requests" {
+                    let mut first = Command::new(Path::new(&bin).join("dotnet"));
+                    if case == "waiting two requests" {
+                        first.args(&args);
+                    } else {
+                        first.arg("--list-runtimes");
+                    }
+                    assert!(first.status().unwrap().success());
+                    target.stdout(Stdio::from(
+                        std::io::stderr().as_fd().try_clone_to_owned().unwrap(),
+                    ));
+                }
+                #[cfg(target_os = "linux")]
+                if case == "waiting concurrent" || case.starts_with("waiting parallel") {
+                    let mut other = Command::new(Path::new(&bin).join("dotnet"));
+                    if case == "waiting concurrent" {
+                        other.arg("--list-runtimes").stdout(Stdio::from(
+                            std::io::stderr().as_fd().try_clone_to_owned().unwrap(),
+                        ));
+                    } else {
+                        other.args(&args);
+                    }
+                    let mut helper = other.spawn().unwrap();
+                    let status = target.status().unwrap();
+                    assert!(helper.wait().unwrap().success());
+                    process::exit(status.code().unwrap());
+                }
                 if case.ends_with(" tail") {
                     let mut pipe: Box<dyn Write> = if case != "waiting merged tail" {
                         Box::new(std::io::stdout())
@@ -1368,7 +1442,7 @@ fn mock_compiler() -> ! {
             }
             panic!("{}", target.exec());
         }
-        writeln!(log, "{}", args[0]).unwrap();
+        log.write_all(format!("{}\n", args[0]).as_bytes()).unwrap();
     }
     if probe_args(&args) == ["--list-runtimes"] {
         // The Darwin sampler needs a live target. Keep the double alive
@@ -1391,7 +1465,11 @@ fn mock_compiler() -> ! {
         } else {
             process::id()
         };
-        if case != "waiting untraced failure tail" {
+        if !matches!(
+            case.as_str(),
+            "waiting untraced failure tail" | "waiting parallel untraced"
+        ) && !(case == "waiting split untraced" && args.len() == 2)
+        {
             fs::write(
                 Path::new(&dir).join(format!("dotnet.{pid}.log")),
                 inventory_trace(&bin),
