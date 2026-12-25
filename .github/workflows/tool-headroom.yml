@@ -40,7 +40,7 @@ jobs:
           cargo fmt --check
           cargo test --locked
           cargo build --release --locked --bin trureturing-tool-headroom --example survey-mock
-      - name: Replay archived and tracked surveys before and after export
+      - name: Check release surveys, rejection and recovery
         working-directory: tool-headroom
         run: cargo test --release --locked --test command
       - name: Verify the executable headroom policy

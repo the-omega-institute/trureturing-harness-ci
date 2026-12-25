@@ -5,6 +5,31 @@ use verus_builtin_macros::verus;
 use vstd::prelude::*;
 
 verus! {
+pub const SCHEMA: u32 = 1;
+
+pub enum Header { Identity, Limits, Valid }
+
+/// Schema and source errors take priority over malformed capacity data.
+/// The parser supplies the identity comparison and digest syntax.
+pub fn projection_header(
+    schema: u32, same_source: bool, lines: u64, files: u64, valid_digest: bool,
+) -> (result: Header)
+    ensures
+        (result is Identity) <==> (schema != SCHEMA || !same_source),
+        (result is Limits) <==> (schema == SCHEMA && same_source &&
+            (lines == 0 || files == 0 || !valid_digest)),
+        (result is Valid) <==> (schema == SCHEMA && same_source &&
+            lines > 0 && files > 0 && valid_digest),
+{
+    if schema != SCHEMA || !same_source {
+        Header::Identity
+    } else if lines == 0 || files == 0 || !valid_digest {
+        Header::Limits
+    } else {
+        Header::Valid
+    }
+}
+
 pub fn remaining(limit: u64, count: u64) -> (left: i128)
     ensures left as int == limit as int - count as int,
 {

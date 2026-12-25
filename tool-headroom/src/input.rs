@@ -3,7 +3,6 @@ use std::{
     fs,
     io::{self, Read, Write},
     path::Path,
-    process::Command,
     str,
     sync::LazyLock,
 };
@@ -13,11 +12,13 @@ use regex::Regex;
 use serde::{Deserialize, Serialize};
 use sha2::{Digest, Sha256};
 
-use crate::{Result, git::Worktree};
+use crate::{
+    Result,
+    git::Worktree,
+    policy::{self, SCHEMA},
+};
 
 pub const RULE: &str = "tools/StrataLint.Engine/Rules/RepositoryRules.Structure.cs";
-const SCHEMA: u32 = 1;
-const PIN: &str = "Meta/tools-release.json";
 const DESCRIPTOR: &str = "Meta/headroom-input.json";
 const PROJECTION: &str = "Meta/headroom-input.rows.json";
 
@@ -177,11 +178,18 @@ fn from_archive(path: &Path, sha256: &str) -> Result<Survey> {
 
 impl Projection {
     fn validate(&self, source: &str) -> Result<()> {
-        if self.schema != SCHEMA || self.source != source {
-            return Err("survey input identity mismatch".into());
-        }
-        if self.limits.contains(&0) || !hex_id(&self.limit_source_sha256, 64) {
-            return Err("invalid capacity limits or rule digest in survey input".into());
+        match policy::projection_header(
+            self.schema,
+            self.source == source,
+            self.limits[0],
+            self.limits[1],
+            hex_id(&self.limit_source_sha256, 64),
+        ) {
+            policy::Header::Identity => return Err("survey input identity mismatch".into()),
+            policy::Header::Limits => {
+                return Err("invalid capacity limits or rule digest in survey input".into());
+            }
+            policy::Header::Valid => {}
         }
         let mut previous = "";
         let mut has_rule = false;
@@ -232,52 +240,12 @@ fn from_descriptor(worktree: &Worktree, tree: &str, descriptor: &Descriptor) -> 
 }
 
 pub fn load(worktree: &Worktree, tree: &str) -> Result<Survey> {
-    let pin: Option<ReleasePin> = worktree
-        .read_path(tree, PIN)?
-        .map(|bytes| serde_json::from_slice(&bytes))
-        .transpose()?;
-    if pin.as_ref().is_some_and(|p| !hex_id(&p.sha256, 64)) {
-        return Err(format!("invalid tools digest in {PIN}").into());
+    // A committed declaration is authoritative. A damaged one must never
+    // be masked by a tracked source tree or an installed package.
+    match worktree.read_path(tree, DESCRIPTOR)? {
+        Some(bytes) => from_descriptor(worktree, tree, &serde_json::from_slice(&bytes)?),
+        None => from_tree(worktree, tree, false),
     }
-    if let Some(bytes) = worktree.read_path(tree, DESCRIPTOR)? {
-        let descriptor: Descriptor = serde_json::from_slice(&bytes)?;
-        let survey = from_descriptor(worktree, tree, &descriptor)?;
-        // An ordinary revision may advance the aggregate before refreshing its survey.
-        // A composed release can keep the same review source and change its archive.
-        if pin.as_ref().is_none_or(|selected| {
-            descriptor.archive_sha256.as_ref() == Some(&selected.sha256)
-                && selected
-                    .source_sha
-                    .as_deref()
-                    .is_none_or(|source| source == descriptor.source)
-        }) {
-            return Ok(survey);
-        }
-    }
-    if let Some(pin) = pin {
-        let path = worktree
-            .root
-            .join("build/tools-releases")
-            .join(format!("{}.tar.gz", pin.sha256));
-        if !path.try_exists()? {
-            let output = Command::new("python3")
-                .current_dir(&worktree.root)
-                .env("GIT_NO_REPLACE_OBJECTS", "1")
-                .arg(worktree.root.join(".github/scripts/install-tools.py"))
-                .args(["--cache-revision", tree])
-                .output()?;
-            if !output.status.success() {
-                return Err(format!(
-                    "historical tools installer failed ({}): {}",
-                    output.status,
-                    String::from_utf8_lossy(&output.stderr).trim()
-                )
-                .into());
-            }
-        }
-        return from_archive(&path, &pin.sha256);
-    }
-    from_tree(worktree, tree, false)
 }
 
 pub fn export_tree(source: &str, output: &Path) -> Result<()> {
