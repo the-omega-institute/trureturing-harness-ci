@@ -29,10 +29,12 @@
     "research-amend-tests",
     "trx-writer",
     "trx-writer-tests",
-    "architecture-remote-state",
-    "architecture-remote-state-tests",
+    "architecture-copy-policy",
+    "architecture-copy-policy-tests",
     "architecture-policy",
     "architecture-policy-tests",
+    "architecture-source-graph",
+    "architecture-source-graph-tests",
     "architecture-inputs",
     "architecture-inputs-tests",
     "check-fast-capacity",
@@ -44,7 +46,9 @@
     "admission-check-fast",
     "architecture-project",
     "admission-check-fast-tests",
-    "architecture-project-tests"
+    "architecture-project-tests",
+    "architecture-remote-state",
+    "architecture-remote-state-tests"
   ],
   "projects": [
     {
@@ -529,38 +533,38 @@
       }
     },
     {
-      "id": "architecture-remote-state",
+      "id": "architecture-copy-policy",
       "kind": "production",
       "language": "rust",
-      "root": "architecture-remote-state",
-      "test_project": "architecture-remote-state-tests",
+      "root": "architecture-copy-policy",
+      "test_project": "architecture-copy-policy-tests",
       "actions": {
         "build": {
-          "operation": "build.architecture-remote-state",
+          "operation": "build.architecture-copy-policy",
           "tool": "sh",
           "argv": [
             "-c",
-            "cd architecture-remote-state && exec cargo build --release --locked -j2"
+            "cd architecture-copy-policy && exec cargo build --release --locked -j2"
           ]
         }
       }
     },
     {
-      "id": "architecture-remote-state-tests",
+      "id": "architecture-copy-policy-tests",
       "kind": "test",
       "language": "rust",
-      "root": "architecture-remote-state/tests",
-      "tests_for": "architecture-remote-state",
+      "root": "architecture-copy-policy/tests",
+      "tests_for": "architecture-copy-policy",
       "test_groups": {
-        "architecture-remote-state-tests": "execute"
+        "architecture-copy-policy-tests": "execute"
       },
       "actions": {
         "execute": {
-          "operation": "test.architecture-remote-state",
+          "operation": "test.architecture-copy-policy",
           "tool": "sh",
           "argv": [
             "-c",
-            "cd architecture-remote-state && exec cargo test --locked -j2"
+            "cd architecture-copy-policy && exec cargo test --locked -j2"
           ]
         }
       }
@@ -598,6 +602,43 @@
           "argv": [
             "-c",
             "cd architecture-policy && exec cargo test --locked -j2"
+          ]
+        }
+      }
+    },
+    {
+      "id": "architecture-source-graph",
+      "kind": "production",
+      "language": "rust",
+      "root": "architecture-source-graph",
+      "test_project": "architecture-source-graph-tests",
+      "actions": {
+        "build": {
+          "operation": "build.architecture-source-graph",
+          "tool": "sh",
+          "argv": [
+            "-c",
+            "cd architecture-source-graph && exec cargo build --release --locked -j2"
+          ]
+        }
+      }
+    },
+    {
+      "id": "architecture-source-graph-tests",
+      "kind": "test",
+      "language": "rust",
+      "root": "architecture-source-graph/tests",
+      "tests_for": "architecture-source-graph",
+      "test_groups": {
+        "architecture-source-graph-tests": "execute"
+      },
+      "actions": {
+        "execute": {
+          "operation": "test.architecture-source-graph",
+          "tool": "sh",
+          "argv": [
+            "-c",
+            "cd architecture-source-graph && exec cargo test --locked -j2"
           ]
         }
       }
@@ -820,6 +861,43 @@
           "argv": [
             "-c",
             "cd architecture-project && exec cargo test --locked -j2"
+          ]
+        }
+      }
+    },
+    {
+      "id": "architecture-remote-state",
+      "kind": "production",
+      "language": "rust",
+      "root": "architecture-remote-state",
+      "test_project": "architecture-remote-state-tests",
+      "actions": {
+        "build": {
+          "operation": "build.architecture-remote-state",
+          "tool": "sh",
+          "argv": [
+            "-c",
+            "cd architecture-remote-state && exec cargo build --release --locked -j2"
+          ]
+        }
+      }
+    },
+    {
+      "id": "architecture-remote-state-tests",
+      "kind": "test",
+      "language": "rust",
+      "root": "architecture-remote-state/tests",
+      "tests_for": "architecture-remote-state",
+      "test_groups": {
+        "architecture-remote-state-tests": "execute"
+      },
+      "actions": {
+        "execute": {
+          "operation": "test.architecture-remote-state",
+          "tool": "sh",
+          "argv": [
+            "-c",
+            "cd architecture-remote-state && exec cargo test --locked -j2"
           ]
         }
       }

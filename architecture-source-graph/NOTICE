@@ -1,0 +1,12 @@
+Architecture source graph
+Copyright 2026 The Omega Institute
+
+The Rust implementation adapts ProductionSourceGraph and
+ProductionSourceGraphTests in tools/tests/StrataLint.ArchitectureTests/
+ProductionReachability from https://github.com/the-omega-institute/trureturing-tools
+at 372fa6de8bc85967fceddb2be5e3226894c80fa1. The four text inputs contain
+the original synthetic sources after literal concatenation. The assertion
+messages follow the xUnit contract. See LICENSE for the Apache License 2.0.
+
+The diagnostic formatting and byte equality code adapt this repository's
+architecture-policy/src/diagnostic.rs and policy.rs under the same license.

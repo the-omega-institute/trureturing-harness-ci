@@ -31,14 +31,16 @@
       "research-deposit/target/",
       "research-amend/target/",
       "trx-writer/target/",
-      "architecture-remote-state/target/",
+      "architecture-copy-policy/target/",
       "architecture-policy/target/",
+      "architecture-source-graph/target/",
       "architecture-inputs/target/",
       "check-fast-capacity/target/",
       "admission-selftest/target/",
       "check-fast-policy/target/",
       "admission-check-fast/target/",
-      "architecture-project/target/"
+      "architecture-project/target/",
+      "architecture-remote-state/target/"
     ],
     "required_inputs": [
       ".chrono-harness/ci/check.json",
@@ -50,12 +52,6 @@
     "registration_config": ".chrono-harness/config.json",
     "facts_config": ".chrono-harness/config.json",
     "units": {
-      "architecture-remote-state-tests": {
-        "tests": [
-          "test:architecture-remote-state-tests"
-        ],
-        "report_path": ".chrono-harness/state/architecture-remote-state-tests/check.json"
-      },
       "readings-tests": {
         "tests": [
           "test:readings-tests"
@@ -134,11 +130,23 @@
         ],
         "report_path": ".chrono-harness/state/trx-writer-tests/check.json"
       },
+      "architecture-copy-policy-tests": {
+        "tests": [
+          "test:architecture-copy-policy-tests"
+        ],
+        "report_path": ".chrono-harness/state/architecture-copy-policy-tests/check.json"
+      },
       "architecture-policy-tests": {
         "tests": [
           "test:architecture-policy-tests"
         ],
         "report_path": ".chrono-harness/state/architecture-policy-tests/check.json"
+      },
+      "architecture-source-graph-tests": {
+        "tests": [
+          "test:architecture-source-graph-tests"
+        ],
+        "report_path": ".chrono-harness/state/architecture-source-graph-tests/check.json"
       },
       "architecture-inputs-tests": {
         "tests": [
@@ -175,6 +183,12 @@
           "test:architecture-project-tests"
         ],
         "report_path": ".chrono-harness/state/architecture-project-tests/check.json"
+      },
+      "architecture-remote-state-tests": {
+        "tests": [
+          "test:architecture-remote-state-tests"
+        ],
+        "report_path": ".chrono-harness/state/architecture-remote-state-tests/check.json"
       }
     },
     "shared_operations": {}
