@@ -17,6 +17,34 @@ retain the child directory and its `canonical.trx`. VSTest failure
 propagates directly. After VSTest success the verifier must find test
 results for the requested assembly. An empty selection fails verification.
 
+## Native execution library
+
+The installed command still uses VSTest. The Rust library in
+[execution.rs](src/execution.rs) accepts a filter predicate over 53
+canonical case identities. Its catalog contains the assembly stem, class,
+method, display name and test UUID. The fixture in
+[execution tests](tests/execution.rs) checks the SHA-256 of the sorted
+five-field, tab-delimited UTF-8 records with LF terminators.
+
+Call `Plan::select` before executing any methods and `Plan::start` once
+per invocation. Execute the cases in plan order. Pass the identity and
+outcome returned by each implementation to `Execution::record`. An
+unexpected identity invalidates that invocation permanently. Treat
+`finish()` returning `None` as infrastructure failure, including for an
+empty selection or missing result.
+
+A complete run counts executed cases and distinct executed methods
+separately. Errors have exit 2. An assertion failure has exit 1 even if
+another case hit a hang guard. An unresolved skip with no assertion
+failure has exit 2. Every selected case must pass for exit 0.
+Decisions use actual observations independently of XML export.
+
+Verus checks each position and identity comparison, the distinct method
+count over the supplied identities, the executed-state predicate and
+the status reduction. The static catalog, filter implementation, method
+dispatch, construction of observations and storage of rows are outside
+these proofs.
+
 ## Source selection
 
 `Meta/admission-selftest/source.json` chooses the revision and pins its

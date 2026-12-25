@@ -2592,6 +2592,10 @@
         {
           "kind": "test-execution",
           "to": "test:architecture-policy-tests"
+        },
+        {
+          "kind": "test-execution",
+          "to": "test:architecture-project-tests"
         }
       ]
     },
@@ -2604,6 +2608,10 @@
         {
           "kind": "test-execution",
           "to": "test:architecture-policy-tests"
+        },
+        {
+          "kind": "test-execution",
+          "to": "test:architecture-project-tests"
         }
       ]
     },
@@ -2623,6 +2631,10 @@
         {
           "kind": "test-execution",
           "to": "test:architecture-policy-tests"
+        },
+        {
+          "kind": "test-execution",
+          "to": "test:architecture-project-tests"
         }
       ]
     },
@@ -2642,6 +2654,10 @@
         {
           "kind": "test-execution",
           "to": "test:architecture-policy-tests"
+        },
+        {
+          "kind": "test-execution",
+          "to": "test:architecture-project-tests"
         }
       ]
     },
@@ -2654,6 +2670,10 @@
         {
           "kind": "test-execution",
           "to": "test:architecture-policy-tests"
+        },
+        {
+          "kind": "test-execution",
+          "to": "test:architecture-project-tests"
         }
       ]
     },
@@ -2666,6 +2686,10 @@
         {
           "kind": "test-execution",
           "to": "test:architecture-policy-tests"
+        },
+        {
+          "kind": "test-execution",
+          "to": "test:architecture-project-tests"
         }
       ]
     },
@@ -2678,6 +2702,10 @@
         {
           "kind": "test-execution",
           "to": "test:architecture-policy-tests"
+        },
+        {
+          "kind": "test-execution",
+          "to": "test:architecture-project-tests"
         }
       ]
     },
@@ -2690,6 +2718,10 @@
         {
           "kind": "test-execution",
           "to": "test:architecture-policy-tests"
+        },
+        {
+          "kind": "test-execution",
+          "to": "test:architecture-project-tests"
         }
       ]
     },
@@ -2702,6 +2734,10 @@
         {
           "kind": "test-execution",
           "to": "test:architecture-policy-tests"
+        },
+        {
+          "kind": "test-execution",
+          "to": "test:architecture-project-tests"
         }
       ]
     },
@@ -2714,6 +2750,10 @@
         {
           "kind": "test-execution",
           "to": "test:architecture-policy-tests"
+        },
+        {
+          "kind": "test-execution",
+          "to": "test:architecture-project-tests"
         }
       ]
     },
@@ -2726,6 +2766,10 @@
         {
           "kind": "test-execution",
           "to": "test:architecture-policy-tests"
+        },
+        {
+          "kind": "test-execution",
+          "to": "test:architecture-project-tests"
         }
       ]
     },
@@ -2738,6 +2782,10 @@
         {
           "kind": "test-execution",
           "to": "test:architecture-policy-tests"
+        },
+        {
+          "kind": "test-execution",
+          "to": "test:architecture-project-tests"
         }
       ]
     },
@@ -2750,6 +2798,10 @@
         {
           "kind": "test-execution",
           "to": "test:architecture-policy-tests"
+        },
+        {
+          "kind": "test-execution",
+          "to": "test:architecture-project-tests"
         }
       ]
     },
@@ -2762,6 +2814,10 @@
         {
           "kind": "test-execution",
           "to": "test:architecture-policy-tests"
+        },
+        {
+          "kind": "test-execution",
+          "to": "test:architecture-project-tests"
         }
       ]
     },
@@ -2774,6 +2830,10 @@
         {
           "kind": "test-execution",
           "to": "test:architecture-policy-tests"
+        },
+        {
+          "kind": "test-execution",
+          "to": "test:architecture-project-tests"
         }
       ]
     },
@@ -4240,6 +4300,18 @@
       ]
     },
     {
+      "path": "architecture-project/src/execution.rs",
+      "owner": "architecture-project",
+      "surface": "product",
+      "cost": "unmeasured",
+      "edges": [
+        {
+          "kind": "test-execution",
+          "to": "test:architecture-project-tests"
+        }
+      ]
+    },
+    {
       "path": "architecture-project/src/lib.rs",
       "owner": "architecture-project",
       "surface": "product",
@@ -4278,6 +4350,18 @@
     {
       "path": "architecture-project/src/sources.rs",
       "owner": "architecture-project",
+      "surface": "product",
+      "cost": "unmeasured",
+      "edges": [
+        {
+          "kind": "test-execution",
+          "to": "test:architecture-project-tests"
+        }
+      ]
+    },
+    {
+      "path": "architecture-project/tests/execution.rs",
+      "owner": "architecture-project-tests",
       "surface": "product",
       "cost": "unmeasured",
       "edges": [
