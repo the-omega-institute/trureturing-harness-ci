@@ -538,7 +538,7 @@ fn directive_spacing_applies_to_definitions_and_both_conditional_arms() {
                 [("false", guarded, unguarded), ("true", unguarded, guarded)]
             {
                 let body = format!(
-                    "{w}#{w}if {test}\r{}\u{85}{w}#{w}{arm}{w}\u{2028}{}\u{2029}#{w}endif\r\n",
+                    "{w}#{w}if {test}\r{}\u{85}{w}#{w}{arm} {w}\u{2028}{}\u{2029}#{w}endif\r\n",
                     method(first),
                     method(second)
                 );
@@ -582,5 +582,91 @@ fn string_diff_repositions_only_the_long_side_at_the_window_boundary() {
                 format!("{}↑ (pos {common})", " ".repeat(up))
             );
         }
+    }
+}
+
+#[test]
+fn format_characters_inside_symbols_survive_tokenization_in_both_directions() {
+    let good = "System.IO.File.Exists(EnsureTemporaryPath(path))";
+    let bad = "System.IO.File.Exists(path)";
+    for (definitions, condition) in [
+        ("#define A\u{feff}B\n", "AB"),
+        ("#define AB\n", "A\u{feff}B"),
+        ("#define AB\n#undef A\u{feff}B\n", "!AB"),
+        ("", "tr\u{feff}ue"),
+        ("#define AB\n", "!fa\u{feff}lse && A\u{feff}\u{feff}B"),
+        ("#define \u{feff}A\u{feff}B\u{feff}\n", "AB && !A"),
+        ("#define AB\n", "A\u{feff}\\u0042"),
+        ("#define AB\n", "\\u0041\u{feff}B"),
+        ("#define A\u{200c}B\n", "A\u{feff}B"),
+        ("#define AB\n", "A\\uFEFFB && tr\\uFEFFue"),
+    ] {
+        for (first, second) in [(bad, good), (good, bad)] {
+            let arms = format!(
+                "#if {condition}\nbool Other(string path) => {first};\n#else\nbool Other(string path) => {second};\n#endif\n"
+            );
+            let source = format!(
+                "{definitions}{}",
+                WRAPPERS.replace("void Delete", &format!("{arms}void Delete"))
+            );
+            let row = wrapper(&source);
+            if first == good {
+                assert_eq!(row.outcome, Outcome::Passed, "{definitions} {condition}");
+            } else {
+                assert!(failed(&row, FailureKind::Assertion).ends_with(".IdentifierNameSyntax)"));
+            }
+        }
+    }
+}
+
+#[test]
+fn format_character_attached_to_else_does_not_enable_a_disabled_arm() {
+    // A malformed directive is inert in disabled text. Whitespace between
+    // the keyword and the format character makes it a valid alternative.
+    for (gap, selected) in [("", false), (" ", true)] {
+        let arms = format!(
+            "\u{feff}#\u{feff}if false\rbool Other(string path) => System.IO.File.Exists(EnsureTemporaryPath(path));\u{85}\u{feff}#\u{feff}else{gap}\u{feff}\u{2028}bool Other(string path) => System.IO.File.Exists(path);\u{2029}#\u{feff}endif\r\n"
+        );
+        let source = WRAPPERS.replace("void Delete", &format!("{arms}void Delete"));
+        if selected {
+            assert!(
+                failed(&wrapper(&source), FailureKind::Assertion)
+                    .ends_with(".IdentifierNameSyntax)")
+            );
+        } else {
+            assert_eq!(wrapper(&source).outcome, Outcome::Passed);
+        }
+    }
+}
+
+#[test]
+fn string_differences_escape_only_xunit_shorthands_and_read_through_nul() {
+    for (input, shown) in [
+        ("\0", r"\0"),
+        ("\x07", r"\a"),
+        ("\x08", r"\b"),
+        ("\t", r"\t"),
+        ("\x0b", r"\v"),
+        ("\x0c", r"\f"),
+        ("\x01", "\x01"),
+        ("\x1a", "\x1a"),
+        ("\x1b", "\x1b"),
+        ("\x1f", "\x1f"),
+        ("\x7f", "\x7f"),
+        ("🪄", "🪄"),
+        (r"\ud83e\ude84", r"\\ud83e\\ude84"),
+        ("\u{feff}", "\u{feff}"),
+    ] {
+        let source = WRAPPERS.replace(
+            "TemporaryPath(path)",
+            &format!("TemporaryPath(path + \"abc{input}def\")"),
+        );
+        let row = wrapper(&source);
+        assert_eq!(
+            failed(&row, FailureKind::Assertion),
+            format!(
+                "Assert.Equal() Failure: Strings differ\nExpected: \"path\"\nActual:   \"path + \"abc{shown}def\"\"\n               ↑ (pos 4)"
+            )
+        );
     }
 }

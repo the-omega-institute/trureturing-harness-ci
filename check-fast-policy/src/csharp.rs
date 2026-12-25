@@ -345,18 +345,42 @@ fn mask(source: &mut String, range: std::ops::Range<usize>) {
     source.replace_range(range, std::str::from_utf8(&blank).expect("ASCII padding"));
 }
 
-// Tree-sitter sees the same directive spacing for every C# whitespace
-// character. The original text remains the source of every display span.
-fn directive_view(source: &str) -> String {
+// U+FEFF between tokens is padding. Once an identifier has started it is
+// instead a format character, including at the end of the token. Preserve
+// the parser byte offsets and ValueText while keeping the original display.
+fn parser_view(source: &str) -> String {
+    static IDENTIFIER: LazyLock<Regex> = LazyLock::new(|| {
+        Regex::new(r"[_\p{L}\p{Nl}][\p{L}\p{Nl}\p{Nd}\p{Pc}\p{Mn}\p{Mc}\p{Cf}]*").unwrap()
+    });
     let mut view = String::with_capacity(source.len());
     for line in source.split_inclusive('\n') {
         let units = line.chars().map(u32::from).collect::<Vec<_>>();
-        if !policy::directive_line(&units) {
+        let directive = policy::directive_line(&units);
+        if !directive && !line.contains('\u{feff}') {
             view.push_str(line);
             continue;
         }
-        for ch in line.chars() {
-            if policy::directive_padding(ch as u32) {
+        let words = if line.contains('\u{feff}') {
+            IDENTIFIER
+                .find_iter(line)
+                .map(|m| (m.start(), m.end()))
+                .collect::<Vec<_>>()
+        } else {
+            Vec::new()
+        };
+        for (offset, ch) in line.char_indices() {
+            if ch == '\u{feff}' {
+                match policy::bom_role(&words, offset, directive) {
+                    policy::Bom::Padding => view.push_str("   "),
+                    // Keep an unrecognized keyword a single unrecognized token.
+                    // Padding would incorrectly activate a directive prefix.
+                    policy::Bom::Keyword => view.push_str("___"),
+                    // U+200C is a three-byte Cf recognized by the grammar
+                    // as identifier continuation. Both Cf values disappear
+                    // in Identifier.ValueText. Original text is never edited.
+                    policy::Bom::Identifier => view.push('\u{200c}'),
+                }
+            } else if directive && policy::directive_padding(ch as u32) {
                 view.extend(std::iter::repeat_n(' ', ch.len_utf8()));
             } else {
                 view.push(ch);
@@ -421,7 +445,7 @@ pub fn wrappers(source: &str) -> Check {
     };
     let lines = String::from_utf8(policy::line_view(source.as_bytes()))
         .map_err(|_| unsupported("invalid C# line view"))?;
-    let mut active = directive_view(&lines);
+    let mut active = parser_view(&lines);
     let mut tree = parse(&active)?;
     while let Some(next) = active_source(&active, tree.root_node())? {
         active = next;

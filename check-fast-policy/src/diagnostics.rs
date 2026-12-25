@@ -113,12 +113,11 @@ pub fn strings(expected: &str, actual: &str) -> String {
             String::from("\"")
         };
         for ch in String::from_utf16_lossy(&input.by_ref().take(41).collect::<Vec<_>>()).chars() {
-            match ch {
-                '\r' => shown.push_str("\\r"),
-                '\n' => shown.push_str("\\n"),
-                '\t' => shown.push_str("\\t"),
-                '\\' => shown.push_str("\\\\"),
-                _ => shown.push(ch),
+            if let Some(code) = policy::escape_code(ch as u32) {
+                shown.push('\\');
+                shown.push(char::from(code));
+            } else {
+                shown.push(ch);
             }
         }
         shown.push('"');

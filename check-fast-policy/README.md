@@ -41,9 +41,12 @@ diagnostic rows, error conditions, membership, counts, first mismatch,
 filter requirements, path-check precedence, symbol lookup, conditional
 expressions, matching directives and text display windows. It also checks
 line boundary projection, directive whitespace, the disabled arm scanner
-on projected bytes, its nesting transitions and mask bounds. Rust decodes
-identifiers, projects the parsed nodes and line spans, extracts diagnostics
-with a regular expression and renders messages.
+on projected bytes, its nesting transitions and mask bounds. The lexical
+projection keeps byte offsets stable for NUL and U+FEFF. Verus classifies
+U+FEFF relative to lexer-supplied identifier spans and checks the short
+escapes used for string differences. Rust decodes identifiers, projects
+parsed nodes and line spans, extracts diagnostics with a regular expression
+and renders messages from original source spans.
 The native tree-sitter C# grammar and parser require a C compiler at build
 time. They are trusted syntax inputs. General Roslyn recovery and arbitrary
 diagnostic rendering are outside the proof. Unresolved syntax or an unmapped

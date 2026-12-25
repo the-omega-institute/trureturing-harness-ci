@@ -324,8 +324,11 @@ pub fn blank(bytes: &mut [u8])
 
 // Present all C# line boundaries to the parser as LF or CRLF, keeping
 // every following byte at its original offset for raw expression spans.
+// The grammar treats NUL as end-of-input. A one-byte control marker
+// preserves literal spans without introducing a token or a delimiter.
 pub open spec fn line_byte(s:Seq<u8>, i:int) -> u8 {
-    if s[i]==13 && (i+1==s.len() || s[i+1]!=10) {10}
+    if s[i]==0 {1}
+    else if s[i]==13 && (i+1==s.len() || s[i+1]!=10) {10}
     else if s[i]==194 && i+1<s.len() && s[i+1]==133 {32}
     else if s[i]==133 && i>0 && s[i-1]==194 {10}
     else if s[i]==226 && i+2<s.len() && s[i+1]==128 && (s[i+2]==168 || s[i+2]==169) {32}
@@ -346,7 +349,8 @@ pub fn line_view(s:&[u8]) -> (out:Vec<u8>)
             forall|j:int| 0<=j<i ==> #[trigger] out@[j]==line_byte(s@,j),
         decreases s.len()-i,
     {
-        let value=if s[i]==13 && (i+1==s.len() || s[i+1]!=10) {10}
+        let value=if s[i]==0 {1}
+            else if s[i]==13 && (i+1==s.len() || s[i+1]!=10) {10}
             else if s[i]==194 && i+1<s.len() && s[i+1]==133 {32}
             else if s[i]==133 && i>0 && s[i-1]==194 {10}
             else if (s[i]==226 && s.len()-i>2 && s[i+1]==128 && (s[i+2]==168 || s[i+2]==169))
@@ -554,6 +558,59 @@ pub fn disabled_step(depth:usize,kind:Directive,open:usize,at:usize,word:usize,s
         Directive::ElseIf if depth==0 =>
             if stop-word<4 {Step::Invalid} else {Step::ElseIf(at,word)},
         _ => Step::Continue(depth),
+    }
+}
+
+pub enum Bom { Padding, Identifier, Keyword }
+
+// The lexer supplies non-overlapping identifier spans in byte order.
+// U+FEFF before the next identifier is whitespace. Within a word it
+// continues that word, including when the word is a directive keyword.
+pub fn bom_role(words: &[(usize,usize)], offset: usize, directive: bool) -> (role: Bom)
+    ensures
+        (role is Padding) == !(exists|i:int| 0<=i<words.len()
+            && (#[trigger] words@[i]).0 < offset < words@[i].1),
+        (role is Keyword) == (directive && words.len()>0
+            && words@[0].0 < offset < words@[0].1),
+        (role is Identifier) == (!(role is Padding) && !(role is Keyword)),
+{
+    let mut i=0;
+    while i<words.len()
+        invariant i<=words.len(),
+            forall|j:int| 0<=j<i ==> !((#[trigger] words@[j]).0 < offset < words@[j].1),
+        decreases words.len()-i,
+    {
+        let (start,end)=words[i];
+        if start < offset && offset < end {
+            assert(words@[i as int].0 < offset < words@[i as int].1);
+            if i==0 && directive {return Bom::Keyword;}
+            return Bom::Identifier;
+        }
+        i+=1;
+    }
+    Bom::Padding
+}
+
+
+// xUnit string differences escape these specific characters after clipping.
+// Values without a shorthand survive unchanged, including other C0 controls.
+pub fn escape_code(ch:u32) -> (letter:Option<u8>)
+    ensures
+        letter.is_none() == !(ch==0 || 7<=ch<=13 || ch==92),
+        ch==0 ==> letter==Some(48u8),
+        ch==7 ==> letter==Some(97u8),
+        ch==8 ==> letter==Some(98u8),
+        ch==9 ==> letter==Some(116u8),
+        ch==10 ==> letter==Some(110u8),
+        ch==11 ==> letter==Some(118u8),
+        ch==12 ==> letter==Some(102u8),
+        ch==13 ==> letter==Some(114u8),
+        ch==92 ==> letter==Some(92u8),
+{
+    match ch {
+        0=>Some(48),7=>Some(97),8=>Some(98),9=>Some(116),10=>Some(110),
+        11=>Some(118),12=>Some(102),13=>Some(114),92=>Some(92),
+        _=>None,
     }
 }
 }
