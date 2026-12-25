@@ -2383,6 +2383,111 @@
       "edges": []
     },
     {
+      "path": "trx-writer/.gitignore",
+      "owner": "host",
+      "surface": "product",
+      "cost": "unmeasured",
+      "edges": []
+    },
+    {
+      "path": "trx-writer/Cargo.lock",
+      "owner": "trx-writer",
+      "surface": "product",
+      "cost": "unmeasured",
+      "edges": [
+        {
+          "kind": "test-execution",
+          "to": "test:trx-writer-tests"
+        }
+      ]
+    },
+    {
+      "path": "trx-writer/Cargo.toml",
+      "owner": "trx-writer",
+      "surface": "product",
+      "cost": "unmeasured",
+      "edges": [
+        {
+          "kind": "test-execution",
+          "to": "test:trx-writer-tests"
+        }
+      ]
+    },
+    {
+      "path": "trx-writer/LICENSE",
+      "owner": "host",
+      "surface": "documentation",
+      "cost": "unmeasured",
+      "edges": []
+    },
+    {
+      "path": "trx-writer/README.md",
+      "owner": "host",
+      "surface": "documentation",
+      "cost": "unmeasured",
+      "edges": []
+    },
+    {
+      "path": "trx-writer/rust-toolchain.toml",
+      "owner": "trx-writer",
+      "surface": "product",
+      "cost": "unmeasured",
+      "edges": [
+        {
+          "kind": "test-execution",
+          "to": "test:trx-writer-tests"
+        }
+      ]
+    },
+    {
+      "path": "trx-writer/src/lib.rs",
+      "owner": "trx-writer",
+      "surface": "product",
+      "cost": "unmeasured",
+      "edges": [
+        {
+          "kind": "test-execution",
+          "to": "test:trx-writer-tests"
+        }
+      ]
+    },
+    {
+      "path": "trx-writer/src/policy.rs",
+      "owner": "trx-writer",
+      "surface": "product",
+      "cost": "unmeasured",
+      "edges": [
+        {
+          "kind": "test-execution",
+          "to": "test:trx-writer-tests"
+        }
+      ]
+    },
+    {
+      "path": "trx-writer/src/xml.rs",
+      "owner": "trx-writer",
+      "surface": "product",
+      "cost": "unmeasured",
+      "edges": [
+        {
+          "kind": "test-execution",
+          "to": "test:trx-writer-tests"
+        }
+      ]
+    },
+    {
+      "path": "trx-writer/tests/observations.rs",
+      "owner": "trx-writer-tests",
+      "surface": "product",
+      "cost": "unmeasured",
+      "edges": [
+        {
+          "kind": "test-execution",
+          "to": "test:trx-writer-tests"
+        }
+      ]
+    },
+    {
       "path": "architecture-inputs/.gitignore",
       "owner": "host",
       "surface": "product",
@@ -3322,6 +3427,13 @@
       "timeout_seconds": 600,
       "output_limit_bytes": 2097152
     },
+    "test:trx-writer-tests": {
+      "operations": [
+        "test.trx-writer"
+      ],
+      "timeout_seconds": 600,
+      "output_limit_bytes": 2097152
+    },
     "test:architecture-inputs-tests": {
       "operations": [
         "test.architecture-inputs"
@@ -3403,6 +3515,10 @@
     },
     {
       "test": "research-amend-tests",
+      "cost": "unmeasured"
+    },
+    {
+      "test": "trx-writer-tests",
       "cost": "unmeasured"
     },
     {
