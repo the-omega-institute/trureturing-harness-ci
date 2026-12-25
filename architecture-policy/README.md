@@ -1,8 +1,10 @@
 # Architecture file policy
 
-The Rust library `architecture_policy` evaluates thirteen file-based and three registration methods of
+The Rust library `architecture_policy` evaluates thirteen file checks, three
+registration checks and five production assembly checks from
 `StrataLint.ArchitectureTests`. It has no command, process launcher, source
-archive, managed dependency, result writer or host configuration.
+archive, managed runtime, result writer or host configuration. The five
+assembly checks require managed assembly files as input data.
 
 ## Calling contract
 
@@ -29,6 +31,44 @@ diagnostic, `InvalidOperation` reports a read failure and `UnsupportedSyntax`
 reports a decoding or XML error. Infrastructure diagnostics are native.
 `ArgumentOutOfRange` is reserved for compatibility with the other policy
 library. The caller owns timing, evidence, filtering and aggregate status.
+
+## Production assembly references
+
+For the five production methods of `DependencyDirectionTests`, iterate
+`dependencies::METHODS` and time each `method.execute(inputs)` separately.
+`dependencies::evaluate(inputs)` returns the same five observations in
+declaration order. Supply two absolute paths in `dependencies::Inputs`.
+
+* `assemblies` selects the matching build's assembly directory
+  (`project-tests/assemblies` in the Admission distribution). Each call
+  opens only its own DLL. The CLI uses `StrataLint.dll`. The other files
+  are `StrataLint.Engine.dll`, `StrataLint.TestEvidence.dll`,
+  `StrataLint.Configuration.dll` and `StrataLint.Scribe.dll`.
+* `test_evidence_project` selects
+  `tools/StrataLint.TestEvidence/StrataLint.TestEvidence.csproj` with the
+  caller's existing issued-file precedence. Only TestEvidence opens this
+  project, after its assembly matches. It uses the same project reader
+  and ordered assertion as the test project checks.
+
+The reader uses [cildec 0.1.0](https://crates.io/crates/cildec/0.1.0)
+under the MIT license to inspect PE/CLI metadata without loading code.
+It checks the declared metadata extent, table stream and assembly name.
+It reads direct `AssemblyRef` simple names, keeps duplicates, removes the
+platform names and sorts in ordinal UTF-16 order. Project and package
+dependencies cannot substitute for emitted references. Missing files
+produce `InvalidOperation`. Metadata read errors and unexpected assembly
+names produce `UnsupportedSyntax`. List differences produce `Assertion`.
+Native input errors do not reproduce CLR loader exceptions.
+
+Verus verifies the production platform filter over the full sequence and
+the first difference of the ordered lists. Input authentication, the DLL
+to project mapping, the expected lists, file reads, PE and XML parsing,
+sorting, method orchestration and diagnostic formatting remain trusted.
+The reader does not validate unrelated code, resolve transitive
+dependencies or establish that the DLL came from the selected build.
+The caller owns provenance and scheduling. Withdrawing the module, its
+dependency and its file registrations leaves both other entry points
+unchanged.
 
 ## Registration and topology
 
@@ -170,7 +210,8 @@ The assertion contracts and original messages come from
 under [Apache-2.0](LICENSE). See [NOTICE](NOTICE). The corresponding files
 are `Determinism/HangGuardRouting{,Tests}.cs`, `Runtime/BoundedProcessRunnerBudgetTests.cs`,
 `Runtime/ColdBuildBudgetReviewLineTests.cs`, `RepositoryIo/WorkflowTestProhibitionTests.cs`,
-`Dependencies/TestProjectTopologyPolicyTests.cs` and `Dependencies/DependencyDirectionTests.cs`.
+`Dependencies/TestProjectTopologyPolicyTests.cs`, `Dependencies/DependencyDirectionTests.cs`
+and [Dependencies/AssemblyReferencePolicy.cs](https://github.com/the-omega-institute/trureturing-tools/blob/372fa6de8bc85967fceddb2be5e3226894c80fa1/tools/tests/StrataLint.ArchitectureTests/Dependencies/AssemblyReferencePolicy.cs).
 The registration checks also follow `RepositoryIo/EngineeringProjectRegistrationTests.cs`,
 `RepositoryLayout.cs`, and the fixed
 [engineering schema](https://github.com/the-omega-institute/trureturing-tools/tree/372fa6de8bc85967fceddb2be5e3226894c80fa1/tools/StrataLint.Engineering)
