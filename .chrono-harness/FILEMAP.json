@@ -1407,6 +1407,18 @@
       ]
     },
     {
+      "path": "ci-detect/directory-admission-limit",
+      "owner": "ci-detect",
+      "surface": "product",
+      "cost": "unmeasured",
+      "edges": [
+        {
+          "kind": "test-execution",
+          "to": "test:ci-detect-tests"
+        }
+      ]
+    },
+    {
       "path": "ci-detect/rust-toolchain.toml",
       "owner": "ci-detect",
       "surface": "product",
@@ -1420,6 +1432,18 @@
     },
     {
       "path": "ci-detect/src/bin/trureturing-ci-check.rs",
+      "owner": "ci-detect",
+      "surface": "product",
+      "cost": "unmeasured",
+      "edges": [
+        {
+          "kind": "test-execution",
+          "to": "test:ci-detect-tests"
+        }
+      ]
+    },
+    {
+      "path": "ci-detect/src/bin/trureturing-formalization-capacity.rs",
       "owner": "ci-detect",
       "surface": "product",
       "cost": "unmeasured",
@@ -1612,6 +1636,18 @@
     },
     {
       "path": "ci-detect/tests/detect.rs",
+      "owner": "ci-detect-tests",
+      "surface": "product",
+      "cost": "unmeasured",
+      "edges": [
+        {
+          "kind": "test-execution",
+          "to": "test:ci-detect-tests"
+        }
+      ]
+    },
+    {
+      "path": "ci-detect/tests/formalization_capacity.rs",
       "owner": "ci-detect-tests",
       "surface": "product",
       "cost": "unmeasured",
