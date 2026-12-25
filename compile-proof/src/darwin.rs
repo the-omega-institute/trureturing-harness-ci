@@ -1,0 +1,80 @@
+//! Darwin observations for our unreaped, direct launcher child only.
+use super::{Forwarding, RollForward};
+use std::{io, mem::size_of, ptr};
+
+// XNU bsd/sys/proc_info.h, proc_fileinfo followed by pipe_info.
+#[repr(C)]
+struct PipeInfo {
+    file: [u64; 3],
+    stat: libc::vinfo_stat,
+    handle: u64,
+    peer: u64,
+    status: i32,
+    reserved: i32,
+}
+
+fn pipe(pid: i32, fd: i32) -> io::Result<PipeInfo> {
+    const PROC_PIDFDPIPEINFO: i32 = 6;
+    let mut info = std::mem::MaybeUninit::<PipeInfo>::zeroed();
+    let len = size_of::<PipeInfo>() as i32;
+    // SAFETY: the buffer has the complete size of Darwin's pipe_fdinfo.
+    let n =
+        unsafe { libc::proc_pidfdinfo(pid, fd, PROC_PIDFDPIPEINFO, info.as_mut_ptr().cast(), len) };
+    if n != len {
+        return Err(io::Error::last_os_error());
+    }
+    // SAFETY: the full structure was returned and contains only integers.
+    Ok(unsafe { info.assume_init() })
+}
+
+impl Forwarding {
+    pub(super) fn redirected(pid: u32, stdout: i32) -> io::Result<bool> {
+        let ours = pipe(std::process::id() as i32, stdout)?;
+        let target = pipe(pid as i32, 1)?;
+        if ours.handle == 0 || target.peer == 0 {
+            return Err(io::ErrorKind::InvalidData.into());
+        }
+        Ok(ours.handle != target.peer)
+    }
+
+    pub(super) fn roll_forward(pid: u32) -> io::Result<RollForward> {
+        let mut mib = [libc::CTL_KERN, libc::KERN_PROCARGS2, pid as i32];
+        let mut len = 0;
+        // SAFETY: both calls use the same three-element MIB for our own
+        // child. The first asks for the length, the second fills that buffer.
+        let mut query = |buf, n: &mut usize| -> io::Result<()> {
+            if unsafe { libc::sysctl(mib.as_mut_ptr(), 3, buf, n, ptr::null_mut(), 0) } != 0 {
+                return Err(io::Error::last_os_error());
+            }
+            Ok(())
+        };
+        query(ptr::null_mut(), &mut len)?;
+        if !(5..=super::LIMIT).contains(&len) {
+            return Err(io::ErrorKind::InvalidData.into());
+        }
+        let mut bytes = vec![0u8; len];
+        query(bytes.as_mut_ptr().cast(), &mut len)?;
+        let data = bytes.get(..len).ok_or(io::ErrorKind::InvalidData)?;
+        // KERN_PROCARGS2 starts with argc, the executable path, alignment
+        // padding and argv. Omitted environment is not proof of unset keys.
+        let (count, data) = data
+            .split_first_chunk::<4>()
+            .ok_or(io::ErrorKind::InvalidData)?;
+        let argc = u32::from_ne_bytes(*count) as usize;
+        let mut fields = data
+            .split(|b| *b == 0)
+            .skip(1)
+            .skip_while(|s| s.is_empty())
+            .skip(argc);
+        let mut settings = RollForward::default();
+        let first = fields
+            .next()
+            .filter(|f| !f.is_empty())
+            .ok_or(io::ErrorKind::InvalidData)?;
+        Self::setting(&mut settings, first);
+        for entry in fields.take_while(|e| !e.is_empty()) {
+            Self::setting(&mut settings, entry);
+        }
+        Ok(settings)
+    }
+}

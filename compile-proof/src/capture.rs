@@ -1,5 +1,5 @@
 //! Each SDK process owns its two pipes, process group and five-minute budget.
-use crate::Result;
+use crate::{Result, policy::OutputRoute};
 use std::sync::atomic::{AtomicUsize, Ordering};
 use std::{
     ffi::OsStr,
@@ -26,6 +26,7 @@ const SIGNAL_INTERVAL: Duration = Duration::from_millis(100);
 #[derive(Default)]
 struct Launcher {
     pid: u32,
+    program: Option<PathBuf>,
     live: Option<PathBuf>,
     forwarding: Forwarding,
     #[cfg(target_os = "linux")]
@@ -45,28 +46,30 @@ type RollForward = [Option<std::ffi::OsString>; ROLL_FORWARD.len()];
 
 #[derive(Default)]
 pub struct Forwarding {
-    pub redirected: bool,
+    pub route: OutputRoute,
     settings: Option<RollForward>,
+    observed_host: Option<PathBuf>,
 }
 
 impl Forwarding {
-    // Inspect only the stopped muxer we launched, before it can run.
+    // Retain only the first value of each host policy key, as getenv does.
+    fn setting(settings: &mut RollForward, entry: &[u8]) {
+        if let Some(pos) = entry.iter().position(|&b| b == b'=') {
+            for (key, value) in ROLL_FORWARD.iter().zip(settings) {
+                if value.is_none() && key.as_bytes() == &entry[..pos] {
+                    *value = Some(OsStr::from_bytes(&entry[pos + 1..]).to_owned());
+                }
+            }
+        }
+    }
+
     #[cfg(target_os = "linux")]
     fn roll_forward(pid: u32) -> io::Result<RollForward> {
         use std::io::{BufRead, BufReader};
         let file = std::fs::File::open(format!("/proc/{pid}/environ"))?;
         let mut settings = RollForward::default();
-        // Never log or propagate the environment. Only retain the first
-        // value of each host policy key, as getenv does.
         for entry in BufReader::new(file).split(0) {
-            let entry = entry?;
-            if let Some(pos) = entry.iter().position(|&b| b == b'=') {
-                for (key, value) in ROLL_FORWARD.iter().zip(&mut settings) {
-                    if value.is_none() && key.as_bytes() == &entry[..pos] {
-                        *value = Some(OsStr::from_bytes(&entry[pos + 1..]).to_owned());
-                    }
-                }
-            }
+            Self::setting(&mut settings, &entry?);
         }
         Ok(settings)
     }
@@ -76,11 +79,8 @@ impl Forwarding {
     fn redirected(pid: u32, stdout: i32) -> io::Result<bool> {
         use std::os::unix::fs::MetadataExt;
         let pipe = std::fs::metadata(format!("/proc/self/fd/{stdout}"))?;
-        match std::fs::metadata(format!("/proc/{pid}/fd/1")) {
-            Ok(fd) => Ok((fd.dev(), fd.ino()) != (pipe.dev(), pipe.ino())),
-            Err(e) if e.kind() == io::ErrorKind::NotFound => Ok(true),
-            Err(e) => Err(e),
-        }
+        let fd = std::fs::metadata(format!("/proc/{pid}/fd/1"))?;
+        Ok((fd.dev(), fd.ino()) != (pipe.dev(), pipe.ino()))
     }
 
     fn configure(&self, cmd: &mut Command) {
@@ -94,7 +94,41 @@ impl Forwarding {
             }
         }
     }
+
+    #[cfg(any(target_os = "linux", target_os = "macos"))]
+    fn sample(pid: u32, stdout: i32, host: PathBuf) -> Self {
+        let route = match Self::redirected(pid, stdout) {
+            Ok(true) => OutputRoute::Redirected,
+            Ok(false) => OutputRoute::Visible,
+            Err(_) => OutputRoute::Unknown,
+        };
+        Self {
+            route,
+            settings: Self::roll_forward(pid).ok(),
+            observed_host: Some(host),
+        }
+    }
+
+    // Bind observations to the final muxer. A snapshot of an intermediate
+    // image cannot establish the final environment or output route.
+    fn bind(&mut self, program: Option<&Path>, root: &Path) -> bool {
+        let host = root.join("dotnet");
+        if self.observed_host.as_ref() == Some(&host) {
+            return self.settings.is_some();
+        }
+        self.settings = None;
+        if self.observed_host.is_none() && program == Some(&host) {
+            self.route = OutputRoute::Visible;
+            return true;
+        }
+        self.route = OutputRoute::Unknown;
+        false
+    }
 }
+
+#[cfg(target_os = "macos")]
+#[path = "darwin.rs"]
+mod darwin;
 
 fn traced_root(dir: &Path, pid: u32) -> Option<PathBuf> {
     let file = OpenOptions::new()
@@ -157,6 +191,7 @@ fn executable(_: u32) -> Option<PathBuf> {
     None
 }
 
+#[cfg(target_os = "linux")]
 fn live_muxer(pid: u32) -> Option<PathBuf> {
     let path = executable(pid)?;
     let root = path.parent()?;
@@ -164,21 +199,45 @@ fn live_muxer(pid: u32) -> Option<PathBuf> {
         .then(|| root.to_owned())
 }
 
-#[cfg(target_os = "linux")]
+#[cfg(any(target_os = "linux", target_os = "macos"))]
 impl Launcher {
-    // Request exec notifications only for our own forwarding child. Ordinary
-    // installations and SDK stages do not use them. A sandbox or an existing
-    // debugger may decline the request. The private host trace still works.
-    fn watch(&mut self, cmd: &mut Command, cwd: &Path, trace_available: bool) {
-        if find_program(cwd)
-            .and_then(|p| p.canonicalize().ok())
-            .is_none_or(|p| {
-                p.parent()
-                    .is_none_or(|dir| trace_available && dir.join("host/fxr").is_dir())
-            })
+    // A debugger may own exec stops. Bracket each live observation by the
+    // same executable and bind it again to the muxer's final root.
+    fn sample_live(&mut self, stdout: i32) {
+        let Some(host) = executable(self.pid) else {
+            return;
+        };
+        if host.file_name().is_none_or(|name| name != "dotnet")
+            || self.forwarding.observed_host.as_ref() == Some(&host)
         {
             return;
         }
+        // A direct launch inherits the driver's pipe and policy. Never
+        // apply a snapshot of the initial forwarder to a different root.
+        if self.program.as_ref() == Some(&host) {
+            self.live = host
+                .parent()
+                .filter(|d| d.join("host/fxr").is_dir())
+                .map(Path::to_owned);
+            self.forwarding = Forwarding::default();
+            return;
+        }
+        let sample = Forwarding::sample(self.pid, stdout, host.clone());
+        if executable(self.pid).as_ref() == Some(&host) {
+            self.live = host
+                .parent()
+                .filter(|d| d.join("host/fxr").is_dir())
+                .map(Path::to_owned);
+            self.forwarding = sample;
+        }
+    }
+}
+
+#[cfg(target_os = "linux")]
+impl Launcher {
+    // A native forwarder or script can itself sit beside host/fxr. Observe
+    // execs in the launch child through the last image, never in SDK stages.
+    fn watch(&mut self, cmd: &mut Command) {
         self.watching = true;
         self.first_exec = true;
         // SAFETY: this no-argument kernel request runs in the child before
@@ -211,6 +270,9 @@ impl Launcher {
             return Err(error);
         }
         if info.si_code != libc::CLD_TRAPPED {
+            if self.first_exec {
+                self.sample_live(stdout);
+            }
             return Ok(());
         }
         // SAFETY: CLD_TRAPPED initializes the signal/exec event status.
@@ -222,17 +284,14 @@ impl Launcher {
         if exec {
             self.first_exec = false;
             self.live = live_muxer(self.pid);
-            if self.live.is_some() {
-                // Direct launches already have the caller's settings and pipe.
-                // Where procfs restricts either observation, fall back to the
-                // ordinary transparent-forwarder contract for that dimension.
-                if !first {
-                    self.forwarding.redirected =
-                        Forwarding::redirected(self.pid, stdout).unwrap_or(false);
-                    self.forwarding.settings = Forwarding::roll_forward(self.pid).ok();
-                }
-                request = libc::PTRACE_DETACH;
-            } else if first {
+            self.forwarding = Forwarding::default();
+            if !first
+                && let Some(path) = executable(self.pid)
+                && path.file_name().is_some_and(|name| name == "dotnet")
+            {
+                self.forwarding = Forwarding::sample(self.pid, stdout, path);
+            }
+            if first {
                 // SAFETY: only the stopped child's exec notifications change.
                 if unsafe {
                     libc::ptrace(
@@ -280,11 +339,14 @@ pub fn launch(cwd: &Path, engine: &Path, interrupted: &AtomicUsize) -> Result<La
             .env("DOTNET_HOST_TRACE_VERBOSITY", "3")
             .env("DOTNET_HOST_TRACEFILE", dir.path());
     }
-    let mut launcher = Launcher::default();
+    let mut launcher = Launcher {
+        program: find_program(cwd).and_then(|path| path.canonicalize().ok()),
+        ..Launcher::default()
+    };
     #[cfg(target_os = "linux")]
-    launcher.watch(&mut command, cwd, trace.is_some());
+    launcher.watch(&mut command);
     let mut output = capture_process(&mut command, None, interrupted, Some(&mut launcher))?;
-    let forwarding = launcher.forwarding;
+    let mut forwarding = launcher.forwarding;
     if !output.status.success() {
         return Ok(Launch {
             output,
@@ -297,6 +359,16 @@ pub fn launch(cwd: &Path, engine: &Path, interrupted: &AtomicUsize) -> Result<La
         .and_then(|d| traced_root(d.path(), launcher.pid))
         .or(launcher.live);
     if let Some(dir) = &root {
+        let settings_known = forwarding.bind(launcher.program.as_deref(), dir);
+        if !crate::policy::launch_observed(forwarding.route, settings_known) {
+            output.stdout.clear();
+            forwarding.route = OutputRoute::Unknown;
+            return Ok(Launch {
+                output,
+                root,
+                forwarding,
+            });
+        }
         let installation = engine
             .parent()
             .and_then(Path::parent)
@@ -311,7 +383,7 @@ pub fn launch(cwd: &Path, engine: &Path, interrupted: &AtomicUsize) -> Result<La
         let inventory = capture(resolve().arg("--list-runtimes"), None, interrupted)?;
         if !inventory.status.success() {
             output.status = inventory.status;
-            if !forwarding.redirected {
+            if forwarding.route == OutputRoute::Visible {
                 output.stdout.extend(inventory.stdout);
             }
             output.stderr.extend(inventory.stderr);
@@ -323,14 +395,17 @@ pub fn launch(cwd: &Path, engine: &Path, interrupted: &AtomicUsize) -> Result<La
         }
         // Strip one whole inventory, never individual matching lines. A
         // forwarder's preceding bytes survive later infrastructure errors.
-        let prefix =
-            crate::policy::visible_prefix(&output.stdout, &inventory.stdout, forwarding.redirected);
+        let prefix = crate::policy::visible_prefix(
+            &output.stdout,
+            &inventory.stdout,
+            forwarding.route == OutputRoute::Redirected,
+        );
         if let Some(n) = prefix {
             output.stdout.truncate(n);
         }
         let resolved = capture(&mut resolve(), None, interrupted)?;
         output.status = resolved.status;
-        if !forwarding.redirected {
+        if forwarding.route == OutputRoute::Visible {
             output.stdout.extend(resolved.stdout);
         }
         output.stderr.extend(resolved.stderr);
@@ -597,7 +672,7 @@ fn capture_process(
     let deadline = budget.map(|limit| Instant::now() + limit);
     let mut read = || -> Result<Output> {
         let mut stdout = child.stdout.take().unwrap();
-        #[cfg(target_os = "linux")]
+        #[cfg(any(target_os = "linux", target_os = "macos"))]
         let stdout_fd = stdout.as_raw_fd();
         let mut stderr = child.stderr.take().unwrap();
         let mut poll = [stdout.as_raw_fd(), stderr.as_raw_fd()].map(|fd| libc::pollfd {
@@ -634,13 +709,8 @@ fn capture_process(
                         launcher = None;
                     }
                 }
-                #[cfg(not(target_os = "linux"))]
-                {
-                    slot.live = live_muxer(child.id());
-                    if slot.live.is_some() {
-                        launcher = None;
-                    }
-                }
+                #[cfg(target_os = "macos")]
+                slot.sample_live(stdout_fd);
             }
             // Wait for both EOFs before reaping. This also bounds inherited pipe writers.
             if poll.iter().all(|p| p.fd < 0) {
@@ -722,6 +792,37 @@ fn capture_process(
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn a_known_root_does_not_establish_the_forwarded_pipe_or_policy() {
+        let root = Path::new("/sdk");
+        let proxy = Path::new("/proxy/dotnet");
+        let host = root.join("dotnet");
+        for (observed, route, settings) in [
+            (host.clone(), OutputRoute::Visible, None),
+            (
+                host.clone(),
+                OutputRoute::Unknown,
+                Some(RollForward::default()),
+            ),
+            (
+                proxy.to_owned(),
+                OutputRoute::Visible,
+                Some(RollForward::default()),
+            ),
+        ] {
+            let mut forwarding = Forwarding {
+                observed_host: Some(observed),
+                route,
+                settings,
+            };
+            let known = forwarding.bind(Some(proxy), root);
+            assert!(!crate::policy::launch_observed(forwarding.route, known));
+        }
+        let mut direct = Forwarding::default();
+        assert!(direct.bind(Some(&host), root));
+        assert!(direct.route == OutputRoute::Visible);
+    }
 
     // Invoked only as an isolated pipe writer by the two tests below.
     #[test]

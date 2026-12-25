@@ -52,29 +52,32 @@ the native .NET 10 host trace for the direct child's PID. A separate
 enumeration started by a forwarder has its own PID. The trace uses a
 private temporary directory when available.
 
-On Linux an exec forwarder can also clear the trace environment. For a
-launcher without an adjacent host/fxr, or if temporary storage is unavailable,
-request exec notifications in that child only. Read its executable path at
-exec stops and detach at the muxer. Restore and build run outside this
-observation. If a debugger or sandbox precludes notifications, the native
-trace can still identify the target. On macOS a live child path is a
-best-effort fallback. Without either witness, stop before reading full-project
-source and suppress the unattributed runtime list. Never use stdout to
-select a library.
+On Linux, request exec notifications only in the launcher child. Follow
+successive images even if the forwarder itself is next to host/fxr.
+Restore and build run outside this observation. When exec stops are
+unavailable, Linux and macOS can also sample the live child. Check that
+the executable path agrees before and after a sample, then bind the
+observation to the final installation. Never use stdout to select a
+library.
 
-At a Linux exec stop for a forwarded muxer, compare its stdout descriptor
-with the captured pipe and read its initial environment through procfs.
-Retain only the three [host roll-forward settings](https://github.com/dotnet/dotnet/blob/c2435c3e0f46de784341ac3ed62863ce77e117b4/src/runtime/src/native/corehost/runtime_config.cpp#L15-L37).
-Apply their observed values or absence to both resolver calls and the SDK
-commands. No other child environment variables are copied back. When the
-muxer's stdout is redirected, preserve the forwarder's entire prefix and
-exclude the hidden target output from the transcript. Restore and build
-still run in order. A hidden compiler observation cannot establish success.
+A direct muxer inherits the driver's pipe and policy. For a forwarded
+muxer, distinguish visible, redirected and unknown stdout. Compare the
+target descriptor with the captured pipe and retain only the three
+[host roll-forward settings](https://github.com/dotnet/dotnet/blob/c2435c3e0f46de784341ac3ed62863ce77e117b4/src/runtime/src/native/corehost/runtime_config.cpp#L15-L37)
+from its initial environment. Linux uses procfs. macOS uses pipe peer
+information and KERN_PROCARGS2 when available. Apply observed values or
+absence to both resolver calls and the SDK commands. No other child
+environment variables are copied back.
 
-Where the stop or procfs observation is unavailable, equivalence requires
-the forwarder to preserve the affected pipe or roll-forward settings.
-These checks concern the driver's captured streams. They do not reproduce
-the contents of a separate file selected by a forwarder or arbitrary
+If installation, forwarded output route or settings cannot be established,
+suppress the unattributed inventory and stop before framework resolution,
+full-project source reads and restore. This can reject a short-lived
+forwarder, a restricted process or a non-pipe macOS destination. Live
+sampling cannot guarantee observation of every intervening exec.
+For a confirmed redirect, keep the entire forwarder prefix and exclude
+hidden target output from the transcript. A hidden compiler observation
+cannot establish success. These checks concern the captured streams.
+They do not reproduce a forwarder's separate output files or arbitrary
 changes to the target environment.
 
 [The native resolver](src/bin/resolve-framework.rs) uses SDK nethost and
@@ -126,7 +129,8 @@ and infrastructure or usage errors return 2. Restore the entire previous
 profile to roll back. There is no fallback to another installation.
 
 [Production Verus functions](src/policy.rs) check argument and byte
-equality, project selection, prefix length given stdout routing and inventory,
+equality, project selection, admission given output route and settings
+availability, prefix length given stdout routing and inventory,
 the branches given launcher success and SDK location predicates, byte
 order marks, stage status, row equality and the final conjunction.
 Execution order, target identification, trace parsing, descriptor and

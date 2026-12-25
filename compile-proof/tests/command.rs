@@ -460,6 +460,8 @@ fn main() {
 fn forwarded(cli: &Path, bin: &Path, host: &Path, scratch: &Path) {
     let proxy = bin.join("forwarder");
     fs::create_dir(&proxy).unwrap();
+    // A forwarder is not the muxer merely because this directory exists.
+    fs::create_dir_all(proxy.join("host/fxr")).unwrap();
     fs::copy(env::current_exe().unwrap(), proxy.join("dotnet")).unwrap();
     let log = proxy.join("log");
     let run = |case: &str, code: i32, stdout: &[u8], stderr: &[u8], steps: &str| {
@@ -510,6 +512,8 @@ fn forwarded(cli: &Path, bin: &Path, host: &Path, scratch: &Path) {
         )
     };
     unavailable(); // full project with a FIFO and no writer
+    let unknown = b"proxy\nINFRASTRUCTURE_FAILURE compile-proof: could not verify the forwarded dotnet output and runtime settings\n";
+    run("unknown route", 2, b"", unknown, "");
     run("no trace", 2, b"", b"proxy\nINFRASTRUCTURE_FAILURE compile-proof: could not identify the launched dotnet installation\n", "");
     let unidentified = b"proxy\nINFRASTRUCTURE_FAILURE compile-proof: could not identify the launched dotnet installation\n";
     run("unobserved FIFO", 2, b"", unidentified, "");
@@ -569,6 +573,7 @@ fn forwarded(cli: &Path, bin: &Path, host: &Path, scratch: &Path) {
         "",
     );
     put(host, SOURCE, "blank\ncall // banned-api-proof\n");
+    run("unknown route", 2, b"", unknown, "");
     run(
         "restore",
         2,
@@ -890,6 +895,11 @@ fn put(root: &Path, path: &str, text: &str) {
 }
 
 fn launcher_prefix_memory() {
+    use trureturing_admission::{OutputRoute::*, launch_observed};
+    for route in [Visible, Redirected, Unknown] {
+        assert!(!launch_observed(route, false));
+        assert_eq!(launch_observed(route, true), route != Unknown);
+    }
     let inventory = b"Microsoft.NETCore.App 10.0.3 [/sdk/shared/Microsoft.NETCore.App]\n";
     assert_eq!(inventory.len(), 65);
     assert_eq!(
@@ -966,6 +976,18 @@ fn mock_compiler() -> ! {
         if env::current_exe().unwrap().parent().unwrap() != Path::new(&bin) {
             writeln!(log, "proxy").unwrap();
             eprintln!("proxy");
+            if case == "unknown route" {
+                // A claimed root and an exact list, but no target exec.
+                writeln!(log, "{}", args[0]).unwrap();
+                let dir = env::var_os("DOTNET_HOST_TRACEFILE").unwrap();
+                fs::write(
+                    Path::new(&dir).join(format!("dotnet.{}.log", process::id())),
+                    format!("Host path: [{bin}/dotnet]\nDotnet path: [{bin}/]\n"),
+                )
+                .unwrap();
+                print!("{}", inventory(&bin));
+                process::exit(0);
+            }
             let mut target = Command::new(Path::new(&bin).join("dotnet"));
             target.args(&args);
             #[cfg(target_os = "linux")]
@@ -999,6 +1021,12 @@ fn mock_compiler() -> ! {
         writeln!(log, "{}", args[0]).unwrap();
     }
     if args == ["--list-runtimes"] {
+        // The Darwin sampler needs a live target. Keep the double alive
+        // across a poll interval, still within the five-second test bound.
+        #[cfg(target_os = "macos")]
+        if env::var_os("LOG").is_some() {
+            std::thread::sleep(Duration::from_millis(50));
+        }
         if case == "no trace" {
             process::exit(0);
         }

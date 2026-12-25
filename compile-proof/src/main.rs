@@ -209,6 +209,9 @@ fn run(name: &str, interrupted: &AtomicUsize, response: &mut Response) -> Result
         return Ok(launch.status.code().unwrap_or(2));
     }
     let sdk_root = sdk_root.ok_or("could not identify the launched dotnet installation")?;
+    if forwarding.route == policy::OutputRoute::Unknown {
+        return Err("could not verify the forwarded dotnet output and runtime settings".into());
+    }
     // A launcher cannot redirect subsequent reads or builds by swapping
     // the selected directory, even if its path is unchanged.
     let current = cwd.metadata()?;
@@ -228,7 +231,7 @@ fn run(name: &str, interrupted: &AtomicUsize, response: &mut Response) -> Result
             // Only completed invocations contribute to the transcript.
             let (raw_exit, diagnostics) =
                 capture::dotnet(cwd, &engine, &sdk_root, &forwarding, args, interrupted)?;
-            if !forwarding.redirected {
+            if forwarding.route == policy::OutputRoute::Visible {
                 response.stdout.extend_from_slice(diagnostics.as_bytes());
             }
             if !policy::completed(fixture_build, raw_exit) {
@@ -291,7 +294,7 @@ fn run(name: &str, interrupted: &AtomicUsize, response: &mut Response) -> Result
     // The outer command parsed one JSON observation. Keep the parser's
     // diagnostics for malformed forwarder text. Even valid JSON from the
     // launcher must never supply or replace compiler observations.
-    if forwarding.redirected
+    if forwarding.route != policy::OutputRoute::Visible
         || response.stdout[..prefix]
             .iter()
             .any(|b| !matches!(b, b' ' | b'\n' | b'\r' | b'\t'))

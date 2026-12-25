@@ -103,6 +103,18 @@
       ]
     },
     {
+      "path": "compile-proof/src/darwin.rs",
+      "owner": "compile-proof",
+      "surface": "product",
+      "cost": "unmeasured",
+      "edges": [
+        {
+          "kind": "test-execution",
+          "to": "test:compile-proof-tests"
+        }
+      ]
+    },
+    {
       "path": "compile-proof/src/inputs.rs",
       "owner": "compile-proof",
       "surface": "product",

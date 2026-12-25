@@ -113,6 +113,21 @@ pub fn visible_prefix(bytes: &[u8], inventory: &[u8], redirected: bool) -> (n: O
     if redirected { Some(bytes.len()) } else { launcher_prefix(bytes, inventory) }
 }
 
+#[derive(Clone, Copy, Default, PartialEq, Eq)]
+pub enum OutputRoute {
+    Visible,
+    Redirected,
+    #[default]
+    Unknown,
+}
+
+// Unknown routing or unresolved policy cannot justify a compiler observation.
+pub fn launch_observed(route: OutputRoute, settings: bool) -> (known: bool)
+    ensures known == (settings && !(route is Unknown)),
+{
+    settings && !matches!(route, OutputRoute::Unknown)
+}
+
 pub enum SdkLocation { Host, Project, Search }
 
 pub fn sdk_location(host: bool, local: bool) -> (location: SdkLocation)
