@@ -577,6 +577,18 @@ fn forwarded(cli: &Path, bin: &Path, host: &Path, scratch: &Path) {
         run(case, 2, b"", unidentified, "--list-runtimes\n");
     }
     #[cfg(target_os = "linux")]
+    {
+        let list = inventory(bin.to_str().unwrap());
+        let middle = [b"left\xff".as_slice(), list.as_bytes(), b"right\0"].concat();
+        run(
+            "waiting gap",
+            2,
+            &middle,
+            unidentified,
+            "--list-runtimes\n--list-runtimes\n",
+        );
+    }
+    #[cfg(target_os = "linux")]
     run("waiting static", 2, b"", unidentified, "");
     #[cfg(target_os = "linux")]
     run("exec static", 2, b"", unknown, "");
@@ -1372,6 +1384,22 @@ fn mock_compiler() -> ! {
                 println!("test");
             }
             if case.contains("waiting") {
+                #[cfg(target_os = "linux")]
+                if case == "waiting gap" {
+                    assert!(target.status().unwrap().success());
+                    let mut out = std::io::stdout();
+                    out.write_all(b"left\xff").unwrap();
+                    out.flush().unwrap();
+                    assert!(
+                        Command::new(Path::new(&bin).join("dotnet"))
+                            .arg("--list-runtimes")
+                            .status()
+                            .unwrap()
+                            .success()
+                    );
+                    out.write_all(b"right\0").unwrap();
+                    out.flush().unwrap();
+                }
                 #[cfg(target_os = "linux")]
                 if case == "waiting then exec" {
                     assert!(

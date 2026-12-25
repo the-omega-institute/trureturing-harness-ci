@@ -150,6 +150,20 @@ pub fn stop_at_launcher(launcher_ok: bool, waiting_muxer_confirmed: bool) -> (st
     !launcher_ok && !waiting_muxer_confirmed
 }
 
+// The observation and the candidate are half-open byte intervals.
+pub open spec fn contains_byte(start: usize, end: usize, offset: int) -> bool {
+    start <= offset < end
+}
+
+pub fn inventory_contained(start: usize, end: usize, a: usize, b: usize) -> (accept: bool)
+    ensures
+        accept == (start <= a && a < b && b <= end),
+        accept ==> b - a <= end - start,
+        accept ==> forall|i: int| #[trigger] contains_byte(a, b, i) ==> contains_byte(start, end, i),
+{
+    start <= a && a < b && b <= end
+}
+
 // A failed identity check cannot authorize a launch. Its private traces
 // can account for an inventory only on one compatible captured pipe.
 pub fn inventory_pipe(route: OutputRoute, probes: usize, out: usize, err: usize) -> (pipe: OutputRoute)

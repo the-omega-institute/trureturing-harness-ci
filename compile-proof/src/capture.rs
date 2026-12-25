@@ -383,21 +383,24 @@ fn attributable_inventories(
     rows: &[Vec<u8>],
     mut windows: Vec<std::ops::Range<usize>>,
 ) -> Option<Vec<std::ops::Range<usize>>> {
-    let start = windows.iter().map(|w| w.start).min()?;
-    windows.sort_unstable_by_key(|w| w.end);
-    let bytes = pipe.get(start..windows.last()?.end)?;
-    let copies = inventory_spans(bytes, rows, windows.len());
-    if copies.len() != windows.len() {
-        return None;
+    // A helper can print an identical list between two requests. Count
+    // only copies wholly inside a recipient's own window. An overlap can
+    // expose the same bytes to multiple recipients, so deduplicate offsets.
+    let mut available = std::collections::BTreeSet::new();
+    for w in &windows {
+        let bytes = pipe.get(w.clone())?;
+        for copy in inventory_spans(bytes, rows, windows.len()) {
+            available.insert((w.start + copy.start, w.start + copy.end));
+            if available.len() > windows.len() {
+                return None;
+            }
+        }
     }
-    let mut available: std::collections::BTreeSet<_> = copies
-        .into_iter()
-        .map(|r| (start + r.start, start + r.end))
-        .collect();
+    windows.sort_unstable_by_key(|w| w.end);
     let mut assigned = Vec::new();
     for w in windows {
         let &(a, b) = available.range((w.start, 0)..).next()?;
-        if b > w.end {
+        if !crate::policy::inventory_contained(w.start, w.end, a, b) {
             return None;
         }
         available.remove(&(a, b));
@@ -1531,6 +1534,28 @@ mod tests {
             assert!(attributable_inventories(&two, &rows, vec![both.clone()]).is_none());
             assert!(attributable_inventories(&two, &rows, vec![first, 0..two.len() - 5]).is_none());
         }
+    }
+
+    #[test]
+    #[cfg(target_os = "linux")]
+    fn inventory_outside_a_request_cannot_count_toward_coverage() {
+        let row = b"F 10 [/sdk/shared/F]\n";
+        let rows = [row.to_vec()];
+        let n = row.len();
+        let pipe = row.repeat(4);
+        let requests = vec![0..n, 3 * n..4 * n];
+        assert_eq!(
+            attributable_inventories(&pipe, &rows, requests.clone()),
+            Some(requests)
+        );
+        // The middle list crosses the boundary and belongs to neither
+        // window, even though their union covers its complete bytes.
+        let spans = vec![0..n + 4, n + 2..3 * n];
+        assert_eq!(
+            attributable_inventories(&pipe, &rows, spans),
+            Some(vec![0..n, 2 * n..3 * n])
+        );
+        assert!(attributable_inventories(&pipe, &rows, vec![0..n, 0..n]).is_none());
     }
 
     #[test]

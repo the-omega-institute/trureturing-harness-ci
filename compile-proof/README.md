@@ -104,7 +104,9 @@ tracing is disabled and successful duplicate requests establish the same
 installation, working directory and runtime settings, ask its hostfxr for
 one reference inventory without initializing the framework. Require one
 complete copy per observed interval, including overlapping intervals on a
-shared pipe. Keep surrounding diagnostics, including non-UTF-8 text.
+shared pipe. Count each complete byte range once. An identical inventory
+between requests stays on its original stream along with any surrounding
+diagnostics, including non-UTF-8 text.
 A failed launch without a confirmed successful muxer passes through unchanged.
 
 When the waiting launcher fails after its one confirmed muxer succeeds,
@@ -197,13 +199,15 @@ profile to roll back. There is no fallback to another installation.
 [Production Verus functions](src/policy.rs) check argument and byte
 equality, project selection, admission given output route and settings
 availability, early failure given the launch and waiting-child outcomes,
-waiting-child selection given identity, recipient count, completeness, exit and
+containment of a proposed inventory in a given interval, waiting-child
+selection given identity, recipient count, completeness, exit and
 stream observations, pipe selection given identity comparisons, path entry
 inclusion given the search and emptiness,
 output denial given route and payload, prefix length given routing and inventory,
 the branches given launcher success and SDK location predicates, byte
 order marks, stage status, row equality and the final conjunction.
-Execution order, target identification, trace parsing, pipe offsets, descriptor and
+Execution order, target identification, trace parsing, matching across
+intervals, pipe offsets, descriptor and
 environment observation and FFI remain outside the proofs. Trust the
 pinned inputs, SHA-256, archive and filesystem operations, process handling,
 text and XML decoding, regular expressions, sorting, SDK host, compiler and
