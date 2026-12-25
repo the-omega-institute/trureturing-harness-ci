@@ -1,0 +1,22 @@
+{
+  "tools/lean-inspector-interface/LeanInformationAuditInterface/Contract/Analysis/Source.lean": {
+    "member": "managed/HistoricalDelta/Analysis/Source.lean",
+    "sha256": "2c93efb167651ec3e3087d87885733abbb1e97daf0c01a824109645840bca68e"
+  },
+  "tools/lean-inspector-interface/LeanInformationAuditInterface/Contract/Catalog.lean": {
+    "member": "managed/HistoricalDelta/Catalog.lean",
+    "sha256": "ed42dc91a4ac6075fdbe3450bf8036f2f6edda52052bd9e4777471ebd4cb5210"
+  },
+  "tools/lean-inspector-interface/LeanInformationAuditInterface/Contract/Core.lean": {
+    "member": "managed/HistoricalDelta/Core.lean",
+    "sha256": "ed49c3c95fb453b270ddb32d14bc3160f474d9db2b254d492ab78cda5f872efa"
+  },
+  "tools/lean-inspector-interface/LeanInformationAuditInterface/Contract/Implementation.lean": {
+    "member": "managed/HistoricalDelta/Implementation.lean",
+    "sha256": "06f2fd408fc12c3e3973de2893460aac2da48dc2c37b7be972eabb1c6b646a44"
+  },
+  "tools/lean-inspector-interface/LeanInformationAuditInterface/Contract/Registration.lean": {
+    "member": "managed/HistoricalDelta/Registration.lean",
+    "sha256": "70d1ce9bb15cb27c9d823c1cfe7801c159dcd44e2ede8396b298e08544220a45"
+  }
+}

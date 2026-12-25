@@ -1,0 +1,122 @@
+[
+  {
+    "name": "missing",
+    "observe": "kind=unparsed basis=n/a target=n/a",
+    "request": {"modules":[{"target":"D5/S0/Carrier/Ring.lean","inputs":{"frozen":false,"previous":null,"tasks":[],"current":"/- GID: D5/S0/Carrier/Ring\n   generality: G\n   mirror-B: D5/B/S0/Carrier/Ring\n   mirror-E: none(waiver:pure-definition)\n   anchors: []\n   digest: StrataLint fixture. -/\ndef goldenRing : Nat := 0\n","report":[{"path":"D5/S0/Carrier/Ring.lean","error":false,"declarations":[{"name":"goldenRing","kind":"def","included":true,"axioms":[]}],"refutation":null}]}}],"graph":[]},
+    "response": [{"target":"D5/S0/Carrier/Ring.lean","finding":"UTILITY-MISSING module=D5/S0/Carrier/Ring.lean"}]
+  },
+  {
+    "name": "unexpected-field",
+    "observe": "kind=unparsed basis=n/a target=n/a",
+    "request": {"modules":[{"target":"D5/S0/Carrier/Ring.lean","inputs":{"frozen":false,"previous":null,"tasks":[],"current":"/- GID: D5/S0/Carrier/Ring\n   generality: G\n   mirror-B: D5/B/S0/Carrier/Ring\n   mirror-E: none(waiver:pure-definition)\n   anchors: []\n   utility: kind=certified-instance; basis=terminal=task:D5-T0001; role=answer\n   digest: StrataLint fixture. -/\ndef goldenRing : Nat := 0\n","report":[{"path":"D5/S0/Carrier/Ring.lean","error":false,"declarations":[{"name":"goldenRing","kind":"def","included":true,"axioms":[]}],"refutation":null}]}}],"graph":[]},
+    "response": [{"target":"D5/S0/Carrier/Ring.lean","finding":"UTILITY-SYNTAX module=D5/S0/Carrier/Ring.lean"}]
+  },
+  {
+    "name": "checker-instance",
+    "observe": "kind=checker basis=terminal target=task:D5-T0001",
+    "request": {"modules":[{"target":"D5/S0/Carrier/Ring.lean","inputs":{"frozen":false,"previous":null,"tasks":[],"current":"/- GID: D5/S0/Carrier/Ring\n   generality: G\n   mirror-B: D5/B/S0/Carrier/Ring\n   mirror-E: none(waiver:pure-definition)\n   anchors: []\n   utility: kind=checker; basis=terminal=task:D5-T0001\n   digest: StrataLint fixture. -/\ndef goldenRing : Nat := 0\n","report":[{"path":"D5/S0/Carrier/Ring.lean","error":false,"declarations":[{"name":"goldenRing","kind":"def","included":true,"axioms":[]}],"refutation":null}]}}],"graph":[]},
+    "response": [{"target":"D5/S0/Carrier/Ring.lean","finding":"UTILITY-INSTANCE-MISSING module=D5/S0/Carrier/Ring.lean"}]
+  },
+  {
+    "name": "numeric-premises",
+    "observe": "kind=numeric-reduction basis=consumer target=D5/S0/Carrier/Ring.goldenRing",
+    "request": {"modules":[{"target":"D5/S0/Carrier/Ring.lean","inputs":{"frozen":false,"previous":null,"tasks":[],"current":"/- GID: D5/S0/Carrier/Ring\n   generality: G\n   mirror-B: D5/B/S0/Carrier/Ring\n   mirror-E: none(waiver:pure-definition)\n   anchors: []\n   utility: kind=numeric-reduction; basis=consumer=D5/S0/Carrier/Ring.goldenRing\n   digest: StrataLint fixture. -/\ndef goldenRing : Nat := 0\n","report":[{"path":"D5/S0/Carrier/Ring.lean","error":false,"declarations":[{"name":"goldenRing","kind":"def","included":true,"axioms":[]}],"refutation":null}]}}],"graph":[{"path":"D5/S0/Carrier/Ring.lean","module":"D5.S0.Carrier.Ring","imports":[]},{"path":"D5/S0/Carrier/ValuesBinding.lean","module":"D5.S0.Carrier.ValuesBinding","imports":[]}]},
+    "response": [{"target":"D5/S0/Carrier/Ring.lean","finding":"UTILITY-PREMISES-MISSING module=D5/S0/Carrier/Ring.lean"}]
+  },
+  {
+    "name": "missing-target",
+    "observe": "kind=numeric-reduction basis=consumer target=D5/S0/Carrier/Ring.missing",
+    "request": {"modules":[{"target":"D5/S0/Carrier/Ring.lean","inputs":{"frozen":false,"previous":null,"tasks":[],"current":"/- GID: D5/S0/Carrier/Ring\n   generality: G\n   mirror-B: D5/B/S0/Carrier/Ring\n   mirror-E: none(waiver:pure-definition)\n   anchors: []\n   utility: kind=numeric-reduction; basis=consumer=D5/S0/Carrier/Ring.missing; premises=D5/S0/Carrier/Ring.goldenRing\n   digest: StrataLint fixture. -/\ndef goldenRing : Nat := 0\n","report":[{"path":"D5/S0/Carrier/Ring.lean","error":false,"declarations":[{"name":"goldenRing","kind":"def","included":true,"axioms":[]}],"refutation":null}]}}],"graph":[{"path":"D5/S0/Carrier/Ring.lean","module":"D5.S0.Carrier.Ring","imports":[]},{"path":"D5/S0/Carrier/ValuesBinding.lean","module":"D5.S0.Carrier.ValuesBinding","imports":[]}]},
+    "response": [{"target":"D5/S0/Carrier/Ring.lean","finding":"UTILITY-TARGET-DANGLING module=D5/S0/Carrier/Ring.lean target=D5/S0/Carrier/Ring.missing"}]
+  },
+  {
+    "name": "missing-owner",
+    "observe": "kind=certified-instance basis=terminal target=task:D5-T0001",
+    "request": {"modules":[{"target":"D5/S0/Carrier/Ring.lean","inputs":{"frozen":false,"previous":null,"tasks":[],"current":"/- GID: D5/S0/Carrier/Ring\n   generality: G\n   mirror-B: D5/B/S0/Carrier/Ring\n   mirror-E: none(waiver:pure-definition)\n   anchors: []\n   utility: kind=certified-instance; basis=terminal=task:D5-T0001\n   digest: StrataLint fixture. -/\ndef goldenRing : Nat := 0\n","report":[]}}],"graph":[]},
+    "response": [{"target":"D5/S0/Carrier/Ring.lean","finding":"UTILITY-INPUT-UNKNOWN module=D5/S0/Carrier/Ring.lean reason=current-lean-report-missing"}]
+  },
+  {
+    "name": "atom-refutation",
+    "observe": "kind=bounded-enumeration basis=refutes target=atom:2d711642b726b04401627ca9fbac32f5c8530fb1903cc4db02258717921a4881",
+    "request": {"modules":[{"target":"D5/S0/Carrier/Ring.lean","inputs":{"frozen":false,"previous":null,"tasks":[],"current":"/- GID: D5/S0/Carrier/Ring\n   generality: G\n   mirror-B: D5/B/S0/Carrier/Ring\n   mirror-E: none(waiver:pure-definition)\n   anchors: []\n   utility: kind=bounded-enumeration; basis=refutes=atom:2d711642b726b04401627ca9fbac32f5c8530fb1903cc4db02258717921a4881; result=D5/S0/Carrier/Ring.refuted_law; claim=D5/S0/Carrier/Ring.proposed_law\n   digest: StrataLint fixture. -/\ndef goldenRing : Nat := 0\n","report":[{"path":"D5/S0/Carrier/Ring.lean","error":false,"declarations":[{"name":"goldenRing","kind":"def","included":true,"axioms":[]},{"name":"proposed_law","kind":"def","included":true,"axioms":[]},{"name":"refuted_law","kind":"theorem","included":true,"axioms":[]}],"refutation":{"claim":"D5/S0/Carrier/Ring.proposed_law","result":"D5/S0/Carrier/Ring.refuted_law","closed":true}}]}}],"graph":[]},
+    "response": [{"target":"D5/S0/Carrier/Ring.lean","finding":"UTILITY-TARGET-DANGLING module=D5/S0/Carrier/Ring.lean target=atom:2d711642b726b04401627ca9fbac32f5c8530fb1903cc4db02258717921a4881 reason=use-a-local-task-or-declaration"}]
+  },
+  {
+    "name": "unreachable",
+    "observe": "kind=numeric-reduction basis=consumer target=D5/S0/Carrier/ValuesBinding.fixtureValue",
+    "request": {"modules":[{"target":"D5/S0/Carrier/Ring.lean","inputs":{"frozen":false,"previous":null,"tasks":[],"current":"/- GID: D5/S0/Carrier/Ring\n   generality: G\n   mirror-B: D5/B/S0/Carrier/Ring\n   mirror-E: none(waiver:pure-definition)\n   anchors: []\n   utility: kind=numeric-reduction; basis=consumer=D5/S0/Carrier/ValuesBinding.fixtureValue; premises=D5/S0/Carrier/Ring.goldenRing\n   digest: StrataLint fixture. -/\ndef goldenRing : Nat := 0\n","report":[{"path":"D5/S0/Carrier/Ring.lean","error":false,"declarations":[{"name":"goldenRing","kind":"def","included":true,"axioms":[]}],"refutation":null},{"path":"D5/S0/Carrier/ValuesBinding.lean","error":false,"declarations":[{"name":"fixtureValue","kind":"def","included":true,"axioms":["Classical.choice","Quot.sound","propext"]}],"refutation":null}]}}],"graph":[{"path":"D5/S0/Carrier/Ring.lean","module":"D5.S0.Carrier.Ring","imports":[]},{"path":"D5/S0/Carrier/ValuesBinding.lean","module":"D5.S0.Carrier.ValuesBinding","imports":[]}]},
+    "response": [{"target":"D5/S0/Carrier/Ring.lean","finding":"UTILITY-CONSUMER-UNREACHABLE module=D5/S0/Carrier/Ring.lean consumer_module=D5/S0/Carrier/ValuesBinding.lean"}]
+  },
+  {
+    "name": "pending-consumer",
+    "observe": "kind=unparsed basis=n/a target=n/a",
+    "request": {"modules":[{"target":"D5/S0/Carrier/Ring.lean","inputs":{"frozen":false,"previous":null,"tasks":[],"current":"/- GID: D5/S0/Carrier/Ring\n   generality: G\n   mirror-B: D5/B/S0/Carrier/Ring\n   mirror-E: none(waiver:pure-definition)\n   anchors: []\n   utility: kind=certified-instance; basis=pending-consumer=D5/S0/Carrier/Ring.goldenRing\n   digest: StrataLint fixture. -/\ndef goldenRing : Nat := 0\n","report":[{"path":"D5/S0/Carrier/Ring.lean","error":false,"declarations":[{"name":"goldenRing","kind":"def","included":true,"axioms":[]}],"refutation":null}]}}],"graph":[]},
+    "response": [{"target":"D5/S0/Carrier/Ring.lean","finding":"UTILITY-SYNTAX module=D5/S0/Carrier/Ring.lean"}]
+  },
+  {
+    "name": "zero-atom",
+    "observe": "kind=checker basis=terminal target=atom:0000000000000000000000000000000000000000000000000000000000000000",
+    "request": {"modules":[{"target":"D5/S0/Carrier/Ring.lean","inputs":{"frozen":false,"previous":null,"tasks":[],"current":"/- GID: D5/S0/Carrier/Ring\n   generality: G\n   mirror-B: D5/B/S0/Carrier/Ring\n   mirror-E: none(waiver:pure-definition)\n   anchors: []\n   utility: kind=checker; basis=terminal=atom:0000000000000000000000000000000000000000000000000000000000000000; instance=D5/S0/Carrier/Ring.goldenRing\n   digest: StrataLint fixture. -/\ndef goldenRing : Nat := 0\n","report":[{"path":"D5/S0/Carrier/Ring.lean","error":false,"declarations":[{"name":"goldenRing","kind":"def","included":true,"axioms":[]}],"refutation":null}]}}],"graph":[]},
+    "response": [{"target":"D5/S0/Carrier/Ring.lean","finding":"UTILITY-TARGET-DANGLING module=D5/S0/Carrier/Ring.lean target=atom:0000000000000000000000000000000000000000000000000000000000000000 reason=use-a-local-task-or-declaration"}]
+  },
+  {
+    "name": "absent-task",
+    "observe": "kind=checker basis=terminal target=task:D5-T0099",
+    "request": {"modules":[{"target":"D5/S0/Carrier/Ring.lean","inputs":{"frozen":false,"previous":null,"tasks":[],"current":"/- GID: D5/S0/Carrier/Ring\n   generality: G\n   mirror-B: D5/B/S0/Carrier/Ring\n   mirror-E: none(waiver:pure-definition)\n   anchors: []\n   utility: kind=checker; basis=terminal=task:D5-T0099; instance=D5/S0/Carrier/Ring.goldenRing\n   digest: StrataLint fixture. -/\ndef goldenRing : Nat := 0\n","report":[{"path":"D5/S0/Carrier/Ring.lean","error":false,"declarations":[{"name":"goldenRing","kind":"def","included":true,"axioms":[]}],"refutation":null}]}}],"graph":[]},
+    "response": [{"target":"D5/S0/Carrier/Ring.lean","finding":"UTILITY-TARGET-DANGLING module=D5/S0/Carrier/Ring.lean target=task:D5-T0099"}]
+  },
+  {
+    "name": "closed-refutation",
+    "observe": "kind=bounded-enumeration basis=refutes target=gid:D5/S0/Carrier/Ring.proposed_law",
+    "request": {"modules":[{"target":"D5/S0/Carrier/Ring.lean","inputs":{"frozen":false,"previous":null,"tasks":[],"current":"/- GID: D5/S0/Carrier/Ring\n   generality: G\n   mirror-B: D5/B/S0/Carrier/Ring\n   mirror-E: none(waiver:pure-definition)\n   anchors: []\n   utility: kind=bounded-enumeration; basis=refutes=gid:D5/S0/Carrier/Ring.proposed_law; result=D5/S0/Carrier/Ring.refuted_law; claim=D5/S0/Carrier/Ring.proposed_law\n   digest: StrataLint fixture. -/\ndef goldenRing : Nat := 0\n","report":[{"path":"D5/S0/Carrier/Ring.lean","error":false,"declarations":[{"name":"goldenRing","kind":"def","included":true,"axioms":[]},{"name":"proposed_law","kind":"def","included":true,"axioms":[]},{"name":"refuted_law","kind":"theorem","included":true,"axioms":[]}],"refutation":{"claim":"D5/S0/Carrier/Ring.proposed_law","result":"D5/S0/Carrier/Ring.refuted_law","closed":true}}]}}],"graph":[]},
+    "response": [{"target":"D5/S0/Carrier/Ring.lean","finding":null}]
+  },
+  {
+    "name": "self",
+    "observe": "kind=numeric-reduction basis=consumer target=D5/S0/Carrier/Ring.goldenRing",
+    "request": {"modules":[{"target":"D5/S0/Carrier/Ring.lean","inputs":{"frozen":false,"previous":null,"tasks":[],"current":"/- GID: D5/S0/Carrier/Ring\n   generality: G\n   mirror-B: D5/B/S0/Carrier/Ring\n   mirror-E: none(waiver:pure-definition)\n   anchors: []\n   utility: kind=numeric-reduction; basis=consumer=D5/S0/Carrier/Ring.goldenRing; premises=D5/S0/Carrier/Ring.goldenRing\n   digest: StrataLint fixture. -/\ndef goldenRing : Nat := 0\n","report":[{"path":"D5/S0/Carrier/Ring.lean","error":false,"declarations":[{"name":"goldenRing","kind":"def","included":true,"axioms":[]}],"refutation":null}]}}],"graph":[{"path":"D5/S0/Carrier/Ring.lean","module":"D5.S0.Carrier.Ring","imports":[]},{"path":"D5/S0/Carrier/ValuesBinding.lean","module":"D5.S0.Carrier.ValuesBinding","imports":[]}]},
+    "response": [{"target":"D5/S0/Carrier/Ring.lean","finding":null}]
+  },
+  {
+    "name": "transitive",
+    "observe": "kind=numeric-reduction basis=consumer target=D5/S0/Carrier/ValuesBinding.fixtureValue",
+    "request": {"modules":[{"target":"D5/S0/Carrier/Ring.lean","inputs":{"frozen":false,"previous":null,"tasks":[],"current":"/- GID: D5/S0/Carrier/Ring\n   generality: G\n   mirror-B: D5/B/S0/Carrier/Ring\n   mirror-E: none(waiver:pure-definition)\n   anchors: []\n   utility: kind=numeric-reduction; basis=consumer=D5/S0/Carrier/ValuesBinding.fixtureValue; premises=D5/S0/Carrier/Ring.goldenRing\n   digest: StrataLint fixture. -/\ndef goldenRing : Nat := 0\n","report":[{"path":"D5/S0/Carrier/Ring.lean","error":false,"declarations":[{"name":"goldenRing","kind":"def","included":true,"axioms":[]}],"refutation":null},{"path":"D5/S0/Carrier/ValuesBinding.lean","error":false,"declarations":[{"name":"fixtureValue","kind":"def","included":true,"axioms":["Classical.choice","Quot.sound","propext"]}],"refutation":null}]}}],"graph":[{"path":"D5/S0/Carrier/Ring.lean","module":"D5.S0.Carrier.Ring","imports":[]},{"path":"D5/S0/Carrier/ValuesBinding.lean","module":"D5.S0.Carrier.ValuesBinding","imports":["D5.S0.Carrier.Intermediate"]},{"path":"D5/S0/Carrier/Intermediate.lean","module":"D5.S0.Carrier.Intermediate","imports":["D5.S0.Carrier.Ring"]}]},
+    "response": [{"target":"D5/S0/Carrier/Ring.lean","finding":null}]
+  },
+  {
+    "name": "direct-with-unknown",
+    "observe": "kind=numeric-reduction basis=consumer target=D5/S0/Carrier/ValuesBinding.fixtureValue",
+    "request": {"modules":[{"target":"D5/S0/Carrier/Ring.lean","inputs":{"frozen":false,"previous":null,"tasks":[],"current":"/- GID: D5/S0/Carrier/Ring\n   generality: G\n   mirror-B: D5/B/S0/Carrier/Ring\n   mirror-E: none(waiver:pure-definition)\n   anchors: []\n   utility: kind=numeric-reduction; basis=consumer=D5/S0/Carrier/ValuesBinding.fixtureValue; premises=D5/S0/Carrier/Ring.goldenRing\n   digest: StrataLint fixture. -/\ndef goldenRing : Nat := 0\n","report":[{"path":"D5/S0/Carrier/Ring.lean","error":false,"declarations":[{"name":"goldenRing","kind":"def","included":true,"axioms":[]}],"refutation":null},{"path":"D5/S0/Carrier/ValuesBinding.lean","error":false,"declarations":[{"name":"fixtureValue","kind":"def","included":true,"axioms":["Classical.choice","Quot.sound","propext"]}],"refutation":null}]}}],"graph":[{"path":"D5/S0/Carrier/Ring.lean","module":"D5.S0.Carrier.Ring","imports":[]},{"path":"D5/S0/Carrier/ValuesBinding.lean","module":"D5.S0.Carrier.ValuesBinding","imports":["D5.S0.Carrier.Absent","D5.S0.Carrier.Ring"]},{"path":"D5/S0/Carrier/Absent.lean","module":"D5.S0.Carrier.Absent","imports":null}]},
+    "response": [{"target":"D5/S0/Carrier/Ring.lean","finding":null}]
+  },
+  {
+    "name": "missing-or-rejected-intermediate",
+    "observe": "kind=numeric-reduction basis=consumer target=D5/S0/Carrier/ValuesBinding.fixtureValue",
+    "request": {"modules":[{"target":"D5/S0/Carrier/Ring.lean","inputs":{"frozen":false,"previous":null,"tasks":[],"current":"/- GID: D5/S0/Carrier/Ring\n   generality: G\n   mirror-B: D5/B/S0/Carrier/Ring\n   mirror-E: none(waiver:pure-definition)\n   anchors: []\n   utility: kind=numeric-reduction; basis=consumer=D5/S0/Carrier/ValuesBinding.fixtureValue; premises=D5/S0/Carrier/Ring.goldenRing\n   digest: StrataLint fixture. -/\ndef goldenRing : Nat := 0\n","report":[{"path":"D5/S0/Carrier/Ring.lean","error":false,"declarations":[{"name":"goldenRing","kind":"def","included":true,"axioms":[]}],"refutation":null},{"path":"D5/S0/Carrier/ValuesBinding.lean","error":false,"declarations":[{"name":"fixtureValue","kind":"def","included":true,"axioms":["Classical.choice","Quot.sound","propext"]}],"refutation":null}]}}],"graph":[{"path":"D5/S0/Carrier/Ring.lean","module":"D5.S0.Carrier.Ring","imports":[]},{"path":"D5/S0/Carrier/ValuesBinding.lean","module":"D5.S0.Carrier.ValuesBinding","imports":["D5.S0.Carrier.Intermediate"]},{"path":"D5/S0/Carrier/Intermediate.lean","module":"D5.S0.Carrier.Intermediate","imports":null}]},
+    "response": [{"target":"D5/S0/Carrier/Ring.lean","finding":"UTILITY-INPUT-UNKNOWN module=D5/S0/Carrier/Ring.lean reason=consumer-path-input-missing:D5/S0/Carrier/Intermediate.lean"}]
+  },
+  {
+    "name": "missing-consumer-owner",
+    "observe": "kind=numeric-reduction basis=consumer target=D5/S0/Carrier/ValuesBinding.fixtureValue",
+    "request": {"modules":[{"target":"D5/S0/Carrier/Ring.lean","inputs":{"frozen":false,"previous":null,"tasks":[],"current":"/- GID: D5/S0/Carrier/Ring\n   generality: G\n   mirror-B: D5/B/S0/Carrier/Ring\n   mirror-E: none(waiver:pure-definition)\n   anchors: []\n   utility: kind=numeric-reduction; basis=consumer=D5/S0/Carrier/ValuesBinding.fixtureValue; premises=D5/S0/Carrier/Ring.goldenRing\n   digest: StrataLint fixture. -/\ndef goldenRing : Nat := 0\n","report":[{"path":"D5/S0/Carrier/ValuesBinding.lean","error":false,"declarations":[{"name":"fixtureValue","kind":"def","included":true,"axioms":["Classical.choice","Quot.sound","propext"]}],"refutation":null}]}}],"graph":[{"path":"D5/S0/Carrier/Ring.lean","module":"D5.S0.Carrier.Ring","imports":null},{"path":"D5/S0/Carrier/ValuesBinding.lean","module":"D5.S0.Carrier.ValuesBinding","imports":[]}]},
+    "response": [{"target":"D5/S0/Carrier/Ring.lean","finding":"UTILITY-INPUT-UNKNOWN module=D5/S0/Carrier/Ring.lean reason=current-lean-report-missing"}]
+  },
+  {
+    "name": "missing-instance",
+    "observe": "kind=certified-instance basis=refutes target=gid:D5/S0/Carrier/Ring.goldenRing",
+    "request": {"modules":[{"target":"D5/S0/Carrier/Ring.lean","inputs":{"frozen":false,"previous":null,"tasks":[],"current":"/- GID: D5/S0/Carrier/Ring\n   generality: G\n   mirror-B: D5/B/S0/Carrier/Ring\n   mirror-E: none(waiver:pure-definition)\n   anchors: []\n   utility: kind=certified-instance; basis=refutes=gid:D5/S0/Carrier/Ring.goldenRing; instance=D5/S0/Carrier/Ring.missing\n   digest: StrataLint fixture. -/\ndef goldenRing : Nat := 0\n","report":[{"path":"D5/S0/Carrier/Ring.lean","error":false,"declarations":[{"name":"goldenRing","kind":"def","included":true,"axioms":[]}],"refutation":null}]}}],"graph":[]},
+    "response": [{"target":"D5/S0/Carrier/Ring.lean","finding":"UTILITY-TARGET-DANGLING module=D5/S0/Carrier/Ring.lean target=D5/S0/Carrier/Ring.missing"}]
+  },
+  {
+    "name": "second-premise",
+    "observe": "kind=numeric-reduction basis=refutes target=gid:D5/S0/Carrier/Ring.goldenRing",
+    "request": {"modules":[{"target":"D5/S0/Carrier/Ring.lean","inputs":{"frozen":false,"previous":null,"tasks":[],"current":"/- GID: D5/S0/Carrier/Ring\n   generality: G\n   mirror-B: D5/B/S0/Carrier/Ring\n   mirror-E: none(waiver:pure-definition)\n   anchors: []\n   utility: kind=numeric-reduction; basis=refutes=gid:D5/S0/Carrier/Ring.goldenRing; premises=D5/S0/Carrier/Ring.goldenRing,D5/S0/Carrier/Ring.missing\n   digest: StrataLint fixture. -/\ndef goldenRing : Nat := 0\n","report":[{"path":"D5/S0/Carrier/Ring.lean","error":false,"declarations":[{"name":"goldenRing","kind":"def","included":true,"axioms":[]}],"refutation":null}]}}],"graph":[]},
+    "response": [{"target":"D5/S0/Carrier/Ring.lean","finding":"UTILITY-TARGET-DANGLING module=D5/S0/Carrier/Ring.lean target=D5/S0/Carrier/Ring.missing"}]
+  },
+  {
+    "name": "missing-result",
+    "observe": "kind=certified-instance basis=refutes target=gid:D5/S0/Carrier/Ring.goldenRing",
+    "request": {"modules":[{"target":"D5/S0/Carrier/Ring.lean","inputs":{"frozen":false,"previous":null,"tasks":[],"current":"/- GID: D5/S0/Carrier/Ring\n   generality: G\n   mirror-B: D5/B/S0/Carrier/Ring\n   mirror-E: none(waiver:pure-definition)\n   anchors: []\n   utility: kind=certified-instance; basis=refutes=gid:D5/S0/Carrier/Ring.goldenRing; result=D5/S0/Carrier/Ring.missing\n   digest: StrataLint fixture. -/\ndef goldenRing : Nat := 0\n","report":[{"path":"D5/S0/Carrier/Ring.lean","error":false,"declarations":[{"name":"goldenRing","kind":"def","included":true,"axioms":[]}],"refutation":null}]}}],"graph":[]},
+    "response": [{"target":"D5/S0/Carrier/Ring.lean","finding":"UTILITY-TARGET-DANGLING module=D5/S0/Carrier/Ring.lean target=D5/S0/Carrier/Ring.missing"}]
+  }
+]
