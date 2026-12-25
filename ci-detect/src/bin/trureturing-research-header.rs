@@ -4,6 +4,7 @@ use std::collections::{HashSet, VecDeque};
 use std::ffi::OsString;
 use std::fs;
 use std::io::{self, Write};
+use std::os::unix::ffi::OsStringExt;
 use std::path::{Path, PathBuf};
 use std::process::Command;
 use std::sync::LazyLock;
@@ -29,39 +30,60 @@ fn artifact_limit(owner: &Path) -> Option<String> {
     lines.next().is_none().then_some(first)
 }
 
-fn directory_limits(owner: &Path) -> io::Result<Vec<u64>> {
+fn byte_locale() -> bool {
+    let locale = ["LC_ALL", "LC_CTYPE", "LANG"]
+        .into_iter()
+        .filter_map(|key| std::env::var(key).ok())
+        .find(|v| !v.is_empty());
+    matches!(locale.as_deref(), None | Some("C" | "POSIX"))
+}
+
+fn directory_limits(owner: &Path) -> io::Result<Vec<String>> {
     let bytes = fs::read(owner)?;
+    // The directory declaration follows the installed POSIX space class.
+    let c_locale = byte_locale();
+    let whitespace = |c: char| match c {
+        ' ' | '\t' | '\r' | '\u{b}' | '\u{c}' => true,
+        '\u{85}' | '\u{a0}' | '\u{2007}' | '\u{202f}' => false,
+        _ => !c_locale && c.is_whitespace(),
+    };
     Ok(String::from_utf8_lossy(&bytes)
         .lines()
         .flat_map(|line| {
             line.split("DirectoryFileLimit")
                 .skip(1)
                 .filter_map(|suffix| {
-                    let digits = suffix.trim_start().strip_prefix('=')?.trim_start();
-                    digits[..digits.bytes().take_while(u8::is_ascii_digit).count()]
-                        .parse()
-                        .ok()
+                    let digits = suffix
+                        .trim_start_matches(whitespace)
+                        .strip_prefix('=')?
+                        .trim_start_matches(whitespace);
+                    let end = digits.bytes().take_while(u8::is_ascii_digit).count();
+                    (end > 0).then(|| digits[..end].to_owned())
                 })
         })
         .collect())
 }
 
 fn directory_limit(owner: &Path) -> Option<u64> {
-    directory_limits(owner).ok()?.first().copied()
+    // An invalid first value must never select a later assignment.
+    directory_limits(owner).ok()?.first()?.parse().ok()
 }
 
-fn git_path(dir: &Path, option: &str) -> Option<String> {
+fn git_path(dir: &Path, option: &str) -> Option<OsString> {
     let result = Command::new("git")
         .arg("-C")
         .arg(dir)
         .args(["rev-parse", option])
         .output()
         .ok()?;
-    result.status.success().then(|| {
-        String::from_utf8_lossy(&result.stdout)
-            .trim_end_matches('\n')
-            .to_owned()
-    })
+    if !result.status.success() {
+        return None;
+    }
+    let mut path = result.stdout;
+    while path.last() == Some(&b'\n') {
+        path.pop();
+    }
+    Some(OsString::from_vec(path))
 }
 
 fn occupies_capacity(path: &str) -> bool {
@@ -72,6 +94,17 @@ fn occupies_capacity(path: &str) -> bool {
         && !DOSSIER.is_match(path)
 }
 
+// The published listing commands suppress enumeration diagnostics and
+// count only the entries emitted before an error. Keep that behavior for
+// both the reservation count and the existing module's directory count.
+fn listed_entries(path: &Path) -> impl Iterator<Item = fs::DirEntry> {
+    fs::read_dir(path)
+        .ok()
+        .into_iter()
+        .flatten()
+        .filter_map(io::Result::ok)
+}
+
 fn directory<W: Write>(cwd: &Path, name: &Path, limit: u64, out: &mut W) -> io::Result<bool> {
     let path = cwd.join(name);
     let label = name.display();
@@ -80,11 +113,12 @@ fn directory<W: Write>(cwd: &Path, name: &Path, limit: u64, out: &mut W) -> io::
         return Ok(true);
     }
     let prefix = git_path(&path, "--show-prefix").unwrap_or_default();
+    let prefix = prefix.to_string_lossy();
     let mut count = 0;
     // The directory walk does not follow a command-line symlink. Its
     // original line-oriented listing also splits filenames containing LF.
     if !path.is_symlink() {
-        for entry in fs::read_dir(&path).into_iter().flatten().flatten() {
+        for entry in listed_entries(&path) {
             if !entry.file_type()?.is_file() {
                 continue;
             }
@@ -186,7 +220,7 @@ fn listing_lines(name: &Path) -> u64 {
 fn lean_entries(dir: &Path) -> u64 {
     let mut files = 0;
     let mut directories = Vec::new();
-    for entry in fs::read_dir(dir).into_iter().flatten().flatten() {
+    for entry in listed_entries(dir) {
         let name = entry.file_name();
         let bytes = name.as_encoded_bytes();
         if bytes.starts_with(b".") || !bytes.ends_with(b".lean") {
@@ -204,7 +238,7 @@ fn lean_entries(dir: &Path) -> u64 {
         if labelled {
             count += listing_lines(&subdir) + u64::from(count > 0);
         }
-        for entry in fs::read_dir(subdir).into_iter().flatten().flatten() {
+        for entry in listed_entries(&subdir) {
             let name = entry.file_name();
             if !name.as_encoded_bytes().starts_with(b".") {
                 count += listing_lines(Path::new(&name));
@@ -239,11 +273,7 @@ fn file(
     let first = lines.first().copied().unwrap_or("");
     if !first.starts_with("/- GID: ") {
         write!(out, "  ✗ {label}  <- 首行不是 '/- GID: …'，实为: ")?;
-        let locale = ["LC_ALL", "LC_CTYPE", "LANG"]
-            .into_iter()
-            .filter_map(|key| std::env::var(key).ok())
-            .find(|s| !s.is_empty());
-        if matches!(locale.as_deref(), Some("C" | "POSIX")) {
+        if byte_locale() {
             out.write_all(&first.as_bytes()[..first.len().min(60)])?;
         } else {
             write!(out, "{}", first.chars().take(60).collect::<String>())?;
@@ -368,7 +398,10 @@ fn selftest(owner: &Path, out: &mut impl Write) -> Result<i32> {
         .arg(base)
         .status()?;
     let limits = directory_limits(owner).unwrap_or_default();
-    let limit = if let [n] = limits.as_slice() { *n } else { 0 };
+    let limit = match limits.as_slice() {
+        [n] => n.parse::<u64>().unwrap_or_default(),
+        _ => 0,
+    };
     for folder in ["Blueprint/X/sub", "Library/Y", "D5/S3/Z/sub", "Problems"] {
         fs::create_dir_all(base.join(folder))?;
     }

@@ -1,5 +1,8 @@
 use std::env;
+use std::ffi::OsStr;
 use std::fs;
+use std::io::Write;
+use std::os::unix::ffi::OsStrExt;
 use std::os::unix::fs::symlink;
 use std::path::{Path, PathBuf};
 use std::process::{Command, exit};
@@ -11,10 +14,24 @@ const HEADER: &str = "/- GID: D5/Root/A\n   generality: G\n   mirror-B: none\n  
 const GOOD: &str = "header-check: 全部合规\n";
 const BAD: &str = "header-check: 有不合规项，**不要 deposit**\n";
 
+// APFS requires valid UTF-8 filenames. Linux also exercises native
+// non-UTF-8 bytes returned by Git for the checkout root.
+fn git_root(checkout: &Path) -> PathBuf {
+    let name: &[u8] = if cfg!(target_os = "linux") {
+        b"raw-\xff"
+    } else {
+        b"raw-checkout"
+    };
+    checkout.join(OsStr::from_bytes(name))
+}
+
 fn mock_git() {
     let mut args = env::args().skip(1).collect::<Vec<_>>();
     if args.starts_with(&["init".to_string(), "-q".to_string()]) {
         assert!(matches!(args.len(), 2 | 3));
+        if env::var_os("INIT_REJECT").is_some() {
+            exit(1);
+        }
         return;
     }
     if args.first().is_some_and(|arg| arg == "-C") {
@@ -33,7 +50,10 @@ fn mock_git() {
             fs::write(source, LIMITS.replace("96;", "0;")).unwrap();
         }
         assert!(cwd.starts_with(&checkout));
-        println!("{}", checkout.display());
+        let root = git_root(&checkout);
+        let mut stdout = std::io::stdout().lock();
+        stdout.write_all(root.as_os_str().as_bytes()).unwrap();
+        writeln!(stdout).unwrap();
     } else {
         assert_eq!(args[1], "--show-prefix");
         // The installed selftest uses a nested temporary checkout.
@@ -72,6 +92,7 @@ fn main() {
         fs::write(&owner, LIMITS).unwrap();
     }
     assert_eq!(fs::read_to_string(&owner).unwrap(), LIMITS);
+    symlink(root, git_root(root)).unwrap();
     symlink(env::current_exe().unwrap(), root.join("git")).unwrap();
     for dir in [
         "D5/Root",
@@ -89,6 +110,7 @@ fn main() {
         let mut cmd = Command::new(&binary);
         cmd.current_dir(root)
             .env("PATH", root)
+            .env("LC_ALL", "C")
             .env("TMPDIR", root.join("tmp"))
             .env("HEADER_ROOT", root)
             .env_remove("CHANGE_DURING_GIT")
@@ -179,6 +201,21 @@ fn main() {
         0,
         "  ✓ Blueprint/D5  1/96  余量 95\n  ✓ Problems  1/96  余量 95\n  · blank  <- 目录不存在(新建桶),余量 96\n",
     );
+    for declaration in [
+        "DirectoryFileLimit\u{3000}= 96;",
+        "DirectoryFileLimit=18446744073709551616;\nDirectoryFileLimit=96;",
+    ] {
+        fs::write(&owner, declaration).unwrap();
+        expect(
+            &["--dirs", "D5/Root"],
+            1,
+            &format!(
+                "  ✗ 无法从 {} 读出 DirectoryFileLimit —— fail closed\n",
+                owner.display()
+            ),
+        );
+    }
+    fs::write(&owner, LIMITS).unwrap();
     let dep = root.join("D5/Dep/B.lean");
     fs::write(
         root.join("D5/Dep/C.lean"),
@@ -230,19 +267,29 @@ fn main() {
         1,
         &reject("目录 D5/Root 有 97 个 .lean，超 SL-003 上限 96(>96 才违规)"),
     );
-    let test = Command::new(binary)
-        .current_dir(root)
-        .env("PATH", root)
-        .env("TMPDIR", root.join("tmp"))
-        .env("HEADER_ROOT", root)
-        .args(["header-check", "--selftest"])
-        .output()
-        .unwrap();
-    assert!(test.status.success(), "{test:?}");
-    assert!(test.stderr.is_empty());
-    assert!(
-        test.stdout
-            .ends_with("header-check --selftest: 全部通过\n".as_bytes())
-    );
-    assert_eq!(fs::read_dir(root.join("tmp")).unwrap().count(), 0);
+    // A failed init alone does not decide the historical selftest.
+    // Check all five observations with both initialization outcomes.
+    for reject in [false, true] {
+        let mut selftest = Command::new(&binary);
+        selftest.env_remove("INIT_REJECT");
+        if reject {
+            selftest.env("INIT_REJECT", "1");
+        }
+        let test = selftest
+            .current_dir(root)
+            .env("PATH", root)
+            .env("TMPDIR", root.join("tmp"))
+            .env("HEADER_ROOT", root)
+            .args(["header-check", "--selftest"])
+            .output()
+            .unwrap();
+        assert!(test.status.success(), "{test:?}");
+        assert!(test.stderr.is_empty());
+        assert!(
+            test.stdout
+                .ends_with("header-check --selftest: 全部通过\n".as_bytes())
+        );
+        assert_eq!(test.stdout.iter().filter(|&&b| b == b'\n').count(), 6);
+        assert_eq!(fs::read_dir(root.join("tmp")).unwrap().count(), 0);
+    }
 }

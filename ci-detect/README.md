@@ -79,3 +79,9 @@ Verus checks the six- or seven-line header decision and the inclusive
 and exclusive bounds. Git, filesystem enumeration, source decoding, the
 import closure and diagnostics are native operations. The historical
 project test entry has its own release and fixtures.
+
+The reservation and directory listing counts cover entries observed by
+the published listing operations. An unreadable directory can therefore
+yield a zero count. The detached selftest decides its result from the five
+observations even if Git initialization returns a nonzero status. Neither
+case establishes repository integrity.
