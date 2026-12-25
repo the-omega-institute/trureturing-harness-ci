@@ -10,6 +10,11 @@ use std::os::unix::process::ExitStatusExt;
 use std::process::{Command, ExitStatus};
 use std::rc::Rc;
 
+// Until exec closes inherited descriptors, a concurrent fork can hold a
+// pipe reader open or leave an executable busy with a writable descriptor.
+// Isolate only tests that fork or require the last pipe reader to close.
+static FORK_GUARD: std::sync::Mutex<()> = std::sync::Mutex::new(());
+
 type Trace = Rc<RefCell<Vec<&'static str>>>;
 
 struct Group {
@@ -300,6 +305,12 @@ fn status_precedes_exact_substring_check_and_signal_counts_as_nonzero() {
         ),
         (-9, "producer entere", None),
         (1, "Producer entered", None),
+        (127, "", None),
+        (
+            127,
+            "producer entered",
+            Some("'producer entered' unexpectedly found in 'producer entered'"),
+        ),
         (128, "", None),
     ] {
         let fake = Double {
@@ -688,6 +699,7 @@ fn missing_source_retains_exception_name_errno_and_file_before_summary() {
 fn real_pipe_without_a_reader_rejects_before_git() {
     let repo = checkout(false);
     let mut fake = Double::default();
+    let _guard = FORK_GUARD.lock().unwrap();
     let (reader, mut writer) = io::pipe().unwrap();
     drop(reader);
     assert_eq!(run(args(repo.path(), CASE), &mut fake, &mut writer), 120);
@@ -746,6 +758,7 @@ fn a_real_reader_closing_after_the_start_line_fails_the_final_report() {
             Ok(())
         }
     }
+    let _guard = FORK_GUARD.lock().unwrap();
     let (reader, writer) = io::pipe().unwrap();
     let mut out = ReaderLeaves(writer, Some(reader));
     let mut fake = Double::default();
@@ -887,4 +900,184 @@ fn git_signal_preserves_the_signal_name_and_number() {
     assert!(text.contains("died with <Signals.SIGABRT: 6>."));
     assert_eq!(fake.git.len(), 1);
     assert!(fake.trace.borrow().is_empty());
+}
+
+fn invalid_executable(path: &Path) {
+    use std::os::unix::fs::PermissionsExt;
+
+    fs::write(path, b"invalid\0").unwrap();
+    fs::set_permissions(path, fs::Permissions::from_mode(0o700)).unwrap();
+}
+
+#[test]
+fn exec_failure_is_not_a_child_status_and_path_order_preserves_errno() {
+    let _guard = FORK_GUARD.lock().unwrap();
+    let root = tempfile::tempdir().unwrap();
+    let bad = root.path().join("bad format");
+    let denied = root.path().join("denied");
+    let absent = root.path().join("missing");
+    let file = bad.join("bash");
+    fs::create_dir(&bad).unwrap();
+    fs::create_dir(&denied).unwrap();
+    invalid_executable(&file);
+    fs::write(denied.join("bash"), b"").unwrap();
+    for (paths, expected) in [
+        (vec![&bad], libc::ENOEXEC),
+        (vec![&absent, &bad, &denied], libc::ENOEXEC),
+        (vec![&denied, &bad, &absent], libc::EACCES),
+        (vec![&absent, &file], libc::ENOTDIR),
+        (vec![&file, &absent], libc::ENOENT),
+    ] {
+        let mut command = Command::new("bash");
+        command.env("PATH", env::join_paths(paths).unwrap());
+        match process::System.start(command) {
+            Ok(mut session) => {
+                session.cleanup().unwrap();
+                panic!("unexpected exec after a failed PATH search");
+            }
+            Err(error) => assert_eq!(error.raw_os_error(), Some(expected)),
+        }
+    }
+}
+
+#[test]
+fn git_setup_also_reports_format_errors_at_exec() {
+    let _guard = FORK_GUARD.lock().unwrap();
+    let dir = tempfile::tempdir().unwrap();
+    let git = dir.path().join("git");
+    invalid_executable(&git);
+    let mut command = Command::new("git");
+    command.env("PATH", dir.path());
+    let error = process::System.git(&mut command).unwrap_err();
+    assert_eq!(error.raw_os_error(), Some(libc::ENOEXEC));
+}
+
+// The test binary itself acts as the executable on the second PATH entry.
+#[test]
+fn a_later_rust_launcher_can_really_exit_127() {
+    use std::os::unix::fs::symlink;
+
+    const CHILD: &str = "BUILD_LOCK_TEST_CHILD";
+    if env::var_os(CHILD).is_some() {
+        assert_eq!(env::args_os().next().as_deref(), Some(OsStr::new("bash")));
+        assert_eq!(env::var("FULL_BUILD").unwrap(), "1");
+        assert!(env::var_os("PATH").unwrap().as_bytes().starts_with(b"bad:"));
+        writeln!(io::stdout(), "Rust launcher started").unwrap();
+        std::process::exit(127);
+    }
+    let _guard = FORK_GUARD.lock().unwrap();
+    let root = tempfile::tempdir().unwrap();
+    let bad = root.path().join("bad");
+    fs::create_dir(&bad).unwrap();
+    invalid_executable(&bad.join("bash"));
+    symlink(env::current_exe().unwrap(), root.path().join("bash")).unwrap();
+    let mut command = Command::new("bash");
+    command
+        .current_dir(root.path())
+        .env(CHILD, "1")
+        .env("PATH", "bad:")
+        .env("FULL_BUILD", "1")
+        .args([
+            "--exact",
+            "tests::a_later_rust_launcher_can_really_exit_127",
+        ]);
+    let mut session = process::System.start(command).unwrap();
+    let (status, output) = session.communicate().unwrap();
+    assert_eq!(status, 127);
+    assert!(output.contains("Rust launcher started"), "{output}");
+    assert_eq!(
+        policy::judge(status, output.as_bytes(), MARKER.as_bytes()),
+        policy::Assertion::Passed
+    );
+}
+
+#[test]
+fn required_named_pipes_fail_before_git_even_without_a_writer() {
+    use nix::sys::stat::Mode;
+    use nix::unistd::mkfifo;
+    use std::os::unix::fs::symlink;
+    use std::sync::mpsc;
+
+    for name in ["Makefile", WRAPPER, ADAPTER] {
+        for linked in [false, true] {
+            let repo = checkout(false);
+            let source = repo.path().join(name);
+            fs::remove_file(&source).unwrap();
+            let pipe = if linked {
+                let target = repo.path().join("pipe");
+                symlink(&target, &source).unwrap();
+                target
+            } else {
+                source
+            };
+            mkfifo(&pipe, Mode::S_IRUSR | Mode::S_IWUSR).unwrap();
+            let dir = repo.path().canonicalize().unwrap();
+            let expected = format!(
+                "shutil.SpecialFileError: `{}/{name}` is a named pipe\n",
+                dir.display()
+            );
+            let (tx, rx) = mpsc::channel();
+            let worker = std::thread::spawn(move || {
+                let mut fake = Double::default();
+                let mut err = Vec::new();
+                let status = run(args(&dir, CASE), &mut fake, &mut err);
+                tx.send((status, err, fake.git.len())).unwrap();
+            });
+            let (status, err, git) = rx
+                .recv_timeout(Duration::from_secs(5))
+                .expect("FIFO blocked");
+            worker.join().unwrap();
+            assert_eq!((status, git), (1, 0));
+            let text = String::from_utf8(err).unwrap();
+            assert!(text.contains(&expected), "{text}");
+        }
+    }
+}
+
+#[test]
+fn optional_profile_must_resolve_to_a_regular_file() {
+    use nix::sys::stat::Mode;
+    use nix::unistd::mkfifo;
+
+    let repo = checkout(true);
+    let profile = repo.path().join(PROFILE);
+    fs::remove_file(&profile).unwrap();
+    mkfifo(&profile, Mode::S_IRUSR).unwrap();
+    let mut fake = Double::default();
+    assert_eq!(run(args(repo.path(), CASE), &mut fake, &mut Vec::new()), 0);
+    assert_eq!(fake.git.len(), 5);
+    assert!(!fake.dir.exists());
+}
+
+#[test]
+fn distinct_undecodable_path_bytes_retain_their_surrogate_escapes() {
+    let root = tempfile::tempdir().unwrap();
+    for (byte, escape) in [(0xff, "\\udcff"), (0xfe, "\\udcfe")] {
+        let missing = root.path().join(OsStr::from_bytes(&[b'x', byte]));
+        let mut fake = Double::default();
+        let mut err = Vec::new();
+        assert_eq!(run(args(&missing, CASE), &mut fake, &mut err), 1);
+        let message = String::from_utf8(err).unwrap();
+        assert!(message.ends_with(&format!("/x{escape}'\n")), "{message}");
+        assert!(fake.git.is_empty());
+    }
+}
+
+#[test]
+fn a_readable_non_fifo_is_copied_before_git() {
+    use std::os::unix::fs::symlink;
+
+    let repo = checkout(false);
+    let source = repo.path().join("Makefile");
+    fs::remove_file(&source).unwrap();
+    symlink("/dev/null", &source).unwrap();
+    let mut fake = Double {
+        missing_git: true,
+        ..Double::default()
+    };
+    let mut err = Vec::new();
+    assert_eq!(run(args(repo.path(), CASE), &mut fake, &mut err), 1);
+    let text = String::from_utf8(err).unwrap();
+    assert!(text.contains("FileNotFoundError: [Errno 2]"), "{text}");
+    assert!(text.contains(": 'git'\n"), "{text}");
 }

@@ -24,12 +24,43 @@ struct Report {
 }
 
 fn quoted(text: &str) -> String {
-    let quote = if text.contains('\'') && !text.contains('"') {
+    quoted_os(OsStr::new(text))
+}
+
+fn quoted_os(text: &OsStr) -> String {
+    let quote = if text.as_bytes().contains(&b'\'') && !text.as_bytes().contains(&b'"') {
         '"'
     } else {
         '\''
     };
     let mut result = String::from(quote);
+    render_os(text, &mut result, Some(quote));
+    result.push(quote);
+    result
+}
+
+fn displayed_os(text: &OsStr) -> String {
+    let mut result = String::new();
+    render_os(text, &mut result, None);
+    result
+}
+
+// Unix path bytes survive surrogateescape decoding and stderr's
+// backslashreplace encoding. Escape undecodable bytes exactly once.
+fn render_os(value: &OsStr, result: &mut String, quote: Option<char>) {
+    for chunk in value.as_bytes().utf8_chunks() {
+        if let Some(quote) = quote {
+            append_quoted(result, chunk.valid(), quote);
+        } else {
+            result.push_str(chunk.valid());
+        }
+        for byte in chunk.invalid() {
+            result.push_str(&format!("\\udc{byte:02x}"));
+        }
+    }
+}
+
+fn append_quoted(result: &mut String, text: &str, quote: char) {
     for c in text.chars() {
         match c {
             '\n' => result.push_str("\\n"),
@@ -52,8 +83,6 @@ fn quoted(text: &str) -> String {
             c => result.push(c),
         }
     }
-    result.push(quote);
-    result
 }
 
 fn diagnostic(error: &io::Error) -> String {
@@ -223,7 +252,7 @@ fn try_run(
             _ => {
                 return usage(
                     out,
-                    &format!("unrecognized arguments: {}", arg.to_string_lossy()),
+                    &format!("unrecognized arguments: {}", displayed_os(&arg)),
                 );
             }
         }
@@ -255,7 +284,7 @@ fn try_run(
         writeln!(
             out,
             "{NAME}: unimplemented build-lock case: {}",
-            case.to_string_lossy()
+            displayed_os(&case)
         )?;
         return Ok(1);
     }

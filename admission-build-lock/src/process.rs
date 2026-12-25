@@ -1,7 +1,10 @@
 //! The launcher starts its own session. Its group can outlive its leader.
 use crate::policy::{self, Assertion};
 use crate::{MARKER, Report};
+use std::collections::BTreeMap;
+use std::ffi::{CString, OsStr, OsString};
 use std::io::{self, Read, Write};
+use std::os::unix::ffi::OsStringExt;
 use std::os::unix::process::{CommandExt, ExitStatusExt};
 use std::process::{Child, ChildStdin, Command, ExitStatus, Stdio};
 
@@ -42,6 +45,91 @@ pub trait Leader {
     fn kill_group(&self, signal: i32) -> Result<(), i32>;
 }
 
+// Keep the strings and their null-terminated pointer table alive together.
+// Construct both before fork. No allocation or environment lookup is safe in
+// the pre_exec hook.
+struct ExecList {
+    _strings: Vec<CString>,
+    pointers: Vec<*const libc::c_char>,
+}
+
+impl ExecList {
+    fn new(values: impl Iterator<Item = OsString>) -> io::Result<Self> {
+        let strings = values
+            .map(|s| CString::new(s.into_vec()))
+            .collect::<Result<Vec<_>, _>>()?;
+        let mut pointers: Vec<_> = strings.iter().map(|s| s.as_ptr()).collect();
+        pointers.push(std::ptr::null());
+        Ok(Self {
+            _strings: strings,
+            pointers,
+        })
+    }
+
+    fn as_ptr(&self) -> *const *const libc::c_char {
+        self.pointers.as_ptr()
+    }
+}
+
+// SAFETY: pointers refer only to immutable, separately allocated CString
+// buffers owned by this list. Moving the list never moves those buffers.
+unsafe impl Send for ExecList {}
+// SAFETY: neither the array nor its pointees can be mutated through shared access.
+unsafe impl Sync for ExecList {}
+
+// Both programs are bare names. Like subprocess, search the child's PATH
+// after chdir and never interpret an unrecognized executable via /bin/sh.
+fn direct_exec(command: &mut Command, new_session: bool) -> io::Result<()> {
+    let mut env: BTreeMap<_, _> = std::env::vars_os().collect();
+    for (key, value) in command.get_envs() {
+        if let Some(value) = value {
+            env.insert(key.to_owned(), value.to_owned());
+        } else {
+            env.remove(key);
+        }
+    }
+    let path = env
+        .get(OsStr::new("PATH"))
+        .map_or(OsStr::new("/bin:/usr/bin"), OsString::as_os_str);
+    let program = command.get_program();
+    let candidates = std::env::split_paths(path)
+        .map(|dir| CString::new(dir.join(program).into_os_string().into_vec()))
+        .collect::<Result<Vec<_>, _>>()?;
+    let args = ExecList::new(
+        std::iter::once(program)
+            .chain(command.get_args())
+            .map(OsStr::to_owned),
+    )?;
+    let vars = ExecList::new(env.into_iter().map(|(mut key, value)| {
+        key.push("=");
+        key.push(value);
+        key
+    }))?;
+
+    // SAFETY: after fork use only setsid, execve and raw errno handling.
+    // All C strings and both pointer tables are owned by the closure. A
+    // successful execve never returns. Returning Err makes spawn report the
+    // startup error to the parent before a Session can be created.
+    unsafe {
+        command.pre_exec(move || {
+            if new_session && libc::setsid() == -1 {
+                return Err(io::Error::last_os_error());
+            }
+            let mut saved = None;
+            let mut last = libc::ENOENT;
+            for candidate in &candidates {
+                libc::execve(candidate.as_ptr(), args.as_ptr(), vars.as_ptr());
+                last = io::Error::last_os_error()
+                    .raw_os_error()
+                    .unwrap_or(libc::EIO);
+                saved = policy::save_exec_error(saved, last, libc::ENOENT, libc::ENOTDIR);
+            }
+            Err(io::Error::from_raw_os_error(saved.unwrap_or(last)))
+        });
+    }
+    Ok(())
+}
+
 pub struct System;
 
 impl Commands for System {
@@ -50,6 +138,7 @@ impl Commands for System {
     type Output = io::PipeReader;
 
     fn git(&mut self, command: &mut Command) -> io::Result<ExitStatus> {
+        direct_exec(command, false)?;
         Ok(command.stdin(Stdio::inherit()).output()?.status)
     }
 
@@ -62,15 +151,7 @@ impl Commands for System {
             .stdin(Stdio::piped())
             .stdout(writer.try_clone()?)
             .stderr(writer);
-        // SAFETY: only the async-signal-safe setsid and errno access run after fork.
-        unsafe {
-            command.pre_exec(|| {
-                if libc::setsid() == -1 {
-                    return Err(io::Error::last_os_error());
-                }
-                Ok(())
-            });
-        }
+        direct_exec(&mut command, true)?;
         let mut child = command.spawn()?;
         let input = child.stdin.take().expect("piped stdin");
         Ok(Session::new(child, input, reader))
@@ -113,7 +194,7 @@ impl<L: Leader, I: Write, O: Read> Session<L, I, O> {
         }
     }
 
-    fn communicate(&mut self) -> io::Result<(i32, String)> {
+    pub(crate) fn communicate(&mut self) -> io::Result<(i32, String)> {
         let input = self.input.as_mut().expect("open stdin");
         // communicate ignores an early close by a child that has already failed.
         if let Err(error) = input.write_all(b"0\n").and_then(|_| input.flush())

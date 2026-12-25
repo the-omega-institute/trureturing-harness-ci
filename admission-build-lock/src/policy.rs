@@ -67,6 +67,22 @@ pub fn judge(status: i32, output: &[u8], marker: &[u8]) -> (result: Assertion)
     Assertion::Passed
 }
 
+// Retain the first error other than a missing path component. If no
+// such error occurs the caller reports the final attempted path's errno.
+pub fn save_exec_error(saved: Option<i32>, errno: i32, missing: i32, not_dir: i32)
+    -> (result: Option<i32>)
+    ensures
+        saved.is_some() ==> result == saved,
+        saved.is_none() ==> (result.is_none() == (errno == missing || errno == not_dir)),
+        saved.is_none() && result.is_some() ==> result == Some(errno),
+{
+    if saved.is_some() || errno == missing || errno == not_dir {
+        saved
+    } else {
+        Some(errno)
+    }
+}
+
 // A cached leader status never excuses a group error. Only ESRCH is benign.
 pub fn should_reap(kill_errno: Option<i32>, esrch: i32) -> (reap: bool)
     ensures reap == (kill_errno.is_none() || kill_errno == Some(esrch)),

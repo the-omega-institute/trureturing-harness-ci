@@ -6,7 +6,7 @@ use nix::unistd::{AccessFlags, access};
 use std::env;
 use std::fs;
 use std::io;
-use std::os::unix::fs::symlink;
+use std::os::unix::fs::{FileTypeExt, symlink};
 use std::os::unix::process::ExitStatusExt;
 use std::path::{Path, PathBuf};
 use std::process::Command;
@@ -19,7 +19,7 @@ fn path_error(error: io::Error, path: &Path) -> io::Error {
     io::Error::other(format!(
         "{}: {}",
         super::diagnostic(&error),
-        super::quoted(&path.to_string_lossy())
+        super::quoted_os(path.as_os_str())
     ))
 }
 
@@ -43,17 +43,33 @@ fn copy_input(source: &Path, dest: &Path) -> io::Result<()> {
     let metadata = source
         .metadata()
         .map_err(|error| path_error(error, source))?;
+    // copy2 follows links and rejects named pipes before opening the
+    // source. Opening a FIFO for reading can wait forever for a writer.
+    if metadata.file_type().is_fifo() {
+        return Err(io::Error::other(format!(
+            "shutil.SpecialFileError: `{}` is a named pipe",
+            super::displayed_os(source.as_os_str())
+        )));
+    }
     if metadata.is_dir() {
         return Err(path_error(
             io::Error::from_raw_os_error(libc::EISDIR),
             source,
         ));
     }
-    fs::copy(source, dest).map_err(|error| path_error(error, source))?;
+    // Python copyfile opens any non-FIFO source, including a readable device
+    // reached through a symlink. Rust fs::copy rejects such a source, so keep
+    // the open-and-copy boundary explicit after the FIFO check.
+    let mut input = fs::File::open(source).map_err(|error| path_error(error, source))?;
+    let mut output = fs::File::create(dest).map_err(|error| path_error(error, dest))?;
+    io::copy(&mut input, &mut output).map_err(|error| path_error(error, source))?;
+    output
+        .set_permissions(metadata.permissions())
+        .map_err(|error| path_error(error, dest))?;
     let times = fs::FileTimes::new()
         .set_accessed(metadata.accessed()?)
         .set_modified(metadata.modified()?);
-    fs::File::open(dest)?.set_times(times)
+    output.set_times(times)
 }
 
 fn copy_sources(repo: &Path, root: &Path) -> io::Result<()> {
@@ -88,7 +104,7 @@ fn scenario(
         if !status.success() {
             let argv = std::iter::once(cmd.get_program())
                 .chain(cmd.get_args())
-                .map(|arg| super::quoted(&arg.to_string_lossy()))
+                .map(super::quoted_os)
                 .collect::<Vec<_>>()
                 .join(", ");
             let reason = match status.signal() {
@@ -173,16 +189,7 @@ fn scenario(
         .args([WRAPPER, "--build", "D5.Probe"]);
     commands
         .start(cmd)
-        .map_err(|error| {
-            if matches!(
-                error.kind(),
-                io::ErrorKind::NotFound | io::ErrorKind::PermissionDenied
-            ) {
-                path_error(error, Path::new("bash"))
-            } else {
-                error
-            }
-        })?
+        .map_err(|error| path_error(error, Path::new("bash")))?
         .missing_identity(report);
     Ok(())
 }

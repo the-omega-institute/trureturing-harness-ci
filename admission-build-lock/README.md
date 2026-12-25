@@ -31,6 +31,17 @@ There is no Tools install, managed test runner, interpreter dependency for
 the Rust command, archive builder or fallback. Other launcher paths may
 have their own dependencies. Run only against trusted inputs.
 
+Required inputs follow symlinks. A named pipe fails before opening it or
+starting Git, even when there is no writer. The optional profile is copied
+only if it resolves to a regular file. Path diagnostics preserve undecodable
+bytes as surrogate escapes.
+
+Git and Bash start by direct execve in PATH order. A failed attempt can be
+followed by a working executable. If all attempts fail, report the first
+error other than ENOENT or ENOTDIR, or the last error if all were lookup
+misses. An executable format error never starts a fallback shell. Status
+127 from a successfully started launcher is an ordinary nonzero status.
+
 The command sends the original phase reply, drains combined output and
 waits for the leader. The first assertion requires nonzero status. The next
 excludes the literal producer marker anywhere in the output. Cleanup sends
@@ -59,7 +70,8 @@ Run the registered admission-build-lock-tests unit. Its Rust tests substitute
 Git, launcher I/O, waits and group signals at their boundaries. The pinned
 Verus check in the [workflow](../.github/workflows/admission-build-lock.yml)
 verifies the production byte search, assertion priority, group error policy,
-option precedence and final exit decision in [policy.rs](src/policy.rs). File operations,
+option precedence, exec error retention and final exit decision in
+[policy.rs](src/policy.rs). File operations, PATH construction, execve,
 Git, session creation, OS signals, stream transport, option name lookup,
 Unicode classification, UTF-8 decoding, reporting and clock readings are
 outside the proof.
