@@ -79,8 +79,9 @@ impl Read for Child {
 
 impl io::Write for Child {
     fn write(&mut self, bytes: &[u8]) -> io::Result<usize> {
-        let Write(i, expected) = self.next() else {
-            panic!("unexpected reply")
+        let next = self.next();
+        let Write(i, expected) = next else {
+            panic!("unexpected reply to child {} before {next:?}", self.0)
         };
         assert_eq!(i, self.0);
         assert_eq!(bytes, expected);
@@ -356,6 +357,9 @@ fn unrelated_git_checkout_enters_before_either_reply() {
 
 #[test]
 fn bypass_leaves_the_lock_free_before_every_package_phase() {
+    // A concurrent fork can keep the successful free probe's descriptor
+    // alive until exec, across the next acquisition in this same test.
+    let _guard = FORK_GUARD.lock().unwrap();
     check(
         BYPASS,
         &[Skip, Acquire, Line(0, ENTRY)],
