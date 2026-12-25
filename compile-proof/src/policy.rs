@@ -73,6 +73,34 @@ pub fn proof_name(argc: usize, command: &[u8], name: &[u8],
         && (same_bytes(name, capability) || same_bytes(name, banned))
 }
 
+// The caller truncates only once. A preceding inventory or arbitrary
+// prefix, including an unterminated line, remains intact.
+pub fn launcher_prefix(bytes: &[u8], inventory: &[u8]) -> (n: Option<usize>)
+    ensures
+        n.is_some() <==> (inventory.len() <= bytes.len()
+            && bytes@.skip(bytes.len() - inventory.len()) == inventory@),
+        n.is_some() ==> n.unwrap() + inventory.len() == bytes.len(),
+{
+    if inventory.len() > bytes.len() { return None; }
+    let start = bytes.len() - inventory.len();
+    let mut i = 0;
+    while i < inventory.len()
+        invariant
+            i <= inventory.len(),
+            start + inventory.len() == bytes.len(),
+            forall|j: int| 0 <= j < i ==> #[trigger] inventory@[j] == bytes@[start + j],
+        decreases inventory.len() - i,
+    {
+        if bytes[start + i] != inventory[i] {
+            assert(bytes@.skip(start as int)[i as int] != inventory@[i as int]);
+            return None;
+        }
+        i += 1;
+    }
+    assert(bytes@.skip(start as int) =~= inventory@);
+    Some(start)
+}
+
 pub enum SdkLocation { Host, Project, Search }
 
 pub fn sdk_location(host: bool, local: bool) -> (location: SdkLocation)

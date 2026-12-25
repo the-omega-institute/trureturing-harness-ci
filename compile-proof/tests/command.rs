@@ -24,7 +24,14 @@ fn main() {
     if env::current_exe().unwrap().file_name().unwrap() == "resolve-framework" {
         let root = env::var("BASE").unwrap();
         assert_eq!(Path::new(&env::args_os().nth(1).unwrap()), Path::new(&root));
-        if env::var("CASE").unwrap() == "no framework" {
+        let case = env::var("CASE").unwrap();
+        if env::args().nth(2).as_deref() == Some("--list-runtimes") {
+            if case != "no framework" {
+                print!("{}", inventory(&root));
+            }
+            process::exit(0);
+        }
+        if case == "no framework" {
             std::io::stdout().write_all(b"resolver stdout\xff").unwrap();
             std::io::stderr().write_all(b"resolver stderr\xfe").unwrap();
             process::exit(74);
@@ -38,6 +45,7 @@ fn main() {
     {
         mock_compiler();
     }
+    launcher_prefix_memory();
     let tmp = tempfile::tempdir().unwrap();
     let bin = tmp
         .path()
@@ -498,8 +506,39 @@ fn forwarded(cli: &Path, bin: &Path, host: &Path, scratch: &Path) {
     };
     unavailable(); // full project with a FIFO and no writer
     run("no trace", 2, b"", b"proxy\nINFRASTRUCTURE_FAILURE compile-proof: could not identify the launched dotnet installation\n", "");
+    let unidentified = b"proxy\nINFRASTRUCTURE_FAILURE compile-proof: could not identify the launched dotnet installation\n";
+    run("unobserved FIFO", 2, b"", unidentified, "");
+    run("truncated", 2, b"", unidentified, "");
     let fifo = host.join(SOURCE).with_extension("fifo");
     fs::rename(host.join(SOURCE), &fifo).unwrap();
+    run("unobserved source", 2, b"", unidentified, "");
+    #[cfg(target_os = "linux")]
+    {
+        fs::create_dir_all(bin.join("host/fxr")).unwrap();
+        run(
+            "clear environment",
+            2,
+            b"",
+            format!(
+                "proxy\nINFRASTRUCTURE_FAILURE compile-proof: Could not find file '{}'.\n",
+                host.canonicalize().unwrap().join(SOURCE).display()
+            )
+            .as_bytes(),
+            "",
+        );
+    }
+    let list = inventory(bin.to_str().unwrap());
+    run(
+        "repeated missing",
+        2,
+        list.as_bytes(),
+        format!(
+            "proxy\nINFRASTRUCTURE_FAILURE compile-proof: Could not find file '{}'.\n",
+            host.canonicalize().unwrap().join(SOURCE).display()
+        )
+        .as_bytes(),
+        "",
+    );
     unavailable(); // missing source
     run(
         "missing source",
@@ -529,6 +568,20 @@ fn forwarded(cli: &Path, bin: &Path, host: &Path, scratch: &Path) {
         b"",
         b"INFRASTRUCTURE_FAILURE compile-proof: expected ident at line 1 column 2\n",
         "restore\nbuild\n",
+    );
+    run(
+        "repeated",
+        2,
+        b"",
+        b"INFRASTRUCTURE_FAILURE compile-proof: expected value at line 1 column 1\n",
+        "restore\nbuild\n",
+    );
+    run(
+        "repeated restore",
+        2,
+        format!("{list}{RESTORE}").as_bytes(),
+        b"proxy\nINFRASTRUCTURE_FAILURE compile-proof restore failed\n",
+        "restore\n",
     );
     fs::rename(fifo, host.join(SOURCE)).unwrap();
 }
@@ -786,7 +839,42 @@ fn put(root: &Path, path: &str, text: &str) {
     fs::write(p, text).unwrap();
 }
 
+fn launcher_prefix_memory() {
+    let inventory = b"Microsoft.NETCore.App 10.0.3 [/sdk/shared/Microsoft.NETCore.App]\n";
+    assert_eq!(inventory.len(), 65);
+    assert_eq!(
+        trureturing_admission::launcher_prefix(inventory, inventory),
+        Some(0)
+    );
+    let prefixed = [b"test\n".as_slice(), inventory].concat();
+    assert_eq!(prefixed.len(), 70);
+    assert_eq!(
+        trureturing_admission::launcher_prefix(&prefixed, inventory),
+        Some(5)
+    );
+    let repeated = [inventory.as_slice(), inventory].concat();
+    assert_eq!(repeated.len(), 130);
+    assert_eq!(
+        trureturing_admission::launcher_prefix(&repeated, inventory),
+        Some(65)
+    );
+}
+
+fn inventory(root: &str) -> String {
+    format!("Microsoft.NETCore.App 10.0.3 [{root}/shared/Microsoft.NETCore.App]\n")
+}
+
 fn mock_compiler() -> ! {
+    #[cfg(target_os = "linux")]
+    if env::var_os("BASE").is_none() {
+        let exe = env::current_exe().unwrap();
+        let dir = exe.parent().unwrap();
+        assert!(dir.join("host/fxr").is_dir());
+        assert!(env::var_os("DOTNET_HOST_TRACEFILE").is_none());
+        assert_eq!(env::args().skip(1).collect::<Vec<_>>(), ["--list-runtimes"]);
+        print!("{}", inventory(dir.to_str().unwrap()));
+        process::exit(0);
+    }
     let bin = env::var("BASE").unwrap();
     assert_eq!(
         env::var("ProofEngineAssembly").unwrap(),
@@ -803,6 +891,20 @@ fn mock_compiler() -> ! {
         if env::current_exe().unwrap().parent().unwrap() != Path::new(&bin) {
             writeln!(log, "proxy").unwrap();
             eprintln!("proxy");
+            #[cfg(target_os = "linux")]
+            if case == "clear environment" {
+                writeln!(log, "{}", args[0]).unwrap();
+                panic!(
+                    "{}",
+                    Command::new(Path::new(&bin).join("dotnet"))
+                        .env_clear()
+                        .args(&args)
+                        .exec()
+                );
+            }
+            if case.starts_with("repeated") {
+                print!("{}", inventory(&bin));
+            }
             if case == "noisy" {
                 println!("test");
             }
@@ -828,13 +930,19 @@ fn mock_compiler() -> ! {
             std::io::stderr().write_all(b"launcher stderr\xfe").unwrap();
             process::exit(73)
         }
-        let mut trace = fs::OpenOptions::new()
-            .append(true)
-            .open(env::var_os("DOTNET_HOST_TRACEFILE").unwrap())
-            .unwrap();
-        writeln!(trace, "Host path: [{bin}/dotnet]\nDotnet path: [{bin}/]").unwrap();
-        if case != "no framework" {
-            println!("Microsoft.NETCore.App 10.0.3 [{bin}/shared/Microsoft.NETCore.App]");
+        let dir = env::var_os("DOTNET_HOST_TRACEFILE").unwrap();
+        let pid = if case.starts_with("unobserved") {
+            0
+        } else {
+            process::id()
+        };
+        fs::write(
+            Path::new(&dir).join(format!("dotnet.{pid}.log")),
+            format!("Host path: [{bin}/dotnet]\nDotnet path: [{bin}/]\n"),
+        )
+        .unwrap();
+        if case != "no framework" && case != "truncated" {
+            print!("{}", inventory(&bin));
         }
         if case == "redirect" {
             let root = env::current_dir().unwrap();
@@ -872,7 +980,7 @@ fn mock_compiler() -> ! {
         if case == "restore diagnostic" {
             eprint!("{error}");
         }
-        process::exit(i32::from(case == "restore"));
+        process::exit(i32::from(case == "restore" || case == "repeated restore"));
     }
     if args
         == [

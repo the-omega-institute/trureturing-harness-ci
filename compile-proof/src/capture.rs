@@ -3,10 +3,11 @@ use crate::Result;
 use std::sync::atomic::{AtomicUsize, Ordering};
 use std::{
     ffi::OsStr,
-    fs::File,
-    io::{self, Read, Seek},
+    fs::OpenOptions,
+    io::{self, Read},
     os::unix::{
         ffi::OsStrExt,
+        fs::OpenOptionsExt,
         io::AsRawFd,
         process::{CommandExt, ExitStatusExt},
     },
@@ -19,22 +20,31 @@ const LIMIT: usize = 16 * 1024 * 1024;
 const BUDGET: Duration = Duration::from_secs(300);
 const SIGNAL_INTERVAL: Duration = Duration::from_millis(100);
 
-// A forwarding executable can live outside the installation it invokes.
-// Capture only this launch's native host trace, separately from both streams.
-#[cfg(target_os = "linux")]
-fn trace_file() -> io::Result<File> {
-    use std::os::fd::FromRawFd;
-    // SAFETY: a successful call returns a new descriptor owned by this File.
-    let fd = unsafe { libc::memfd_create(c"dotnet-host".as_ptr(), libc::MFD_CLOEXEC) };
-    if fd < 0 {
-        return tempfile::tempfile();
-    }
-    Ok(unsafe { File::from_raw_fd(fd) })
+// The muxer names a directory trace by executable and PID. A forwarder
+// may itself run dotnet first. That other process's trace is not evidence
+// for the eventual exec, especially if the forwarder clears its environment.
+#[derive(Default)]
+struct Launcher {
+    pid: u32,
+    live: Option<PathBuf>,
+    #[cfg(target_os = "linux")]
+    first_exec: bool,
+    #[cfg(target_os = "linux")]
+    watching: bool,
 }
 
-#[cfg(not(target_os = "linux"))]
-fn trace_file() -> io::Result<File> {
-    tempfile::tempfile()
+fn traced_root(dir: &Path, pid: u32) -> Option<PathBuf> {
+    let file = OpenOptions::new()
+        .read(true)
+        .custom_flags(libc::O_NOFOLLOW | libc::O_NONBLOCK)
+        .open(dir.join(format!("dotnet.{pid}.log")))
+        .ok()?;
+    if !file.metadata().ok()?.is_file() {
+        return None;
+    }
+    let mut bytes = Vec::new();
+    file.take(LIMIT as u64).read_to_end(&mut bytes).ok()?;
+    observed_root(&bytes)
 }
 
 fn observed_root(trace: &[u8]) -> Option<PathBuf> {
@@ -60,26 +70,121 @@ fn observed_root(trace: &[u8]) -> Option<PathBuf> {
     None
 }
 
-// Only remove trailing inventory records from this muxer. A forwarding
-// command may have written arbitrary bytes before exec, even without LF.
-fn strip_inventory(bytes: &mut Vec<u8>, root: &Path) {
-    let shared = root.join("shared");
-    let marker = [b" [".as_slice(), shared.as_os_str().as_bytes(), b"/"].concat();
-    while let Some(line) = bytes.strip_suffix(b"]\n") {
-        let Some(open) = line.windows(marker.len()).rposition(|s| s == marker) else {
-            break;
+// An exec forwarder may clear the trace environment. Observe only our
+// unreaped direct child. Never take a library directory from its stdout.
+#[cfg(target_os = "linux")]
+fn executable(pid: u32) -> Option<PathBuf> {
+    std::fs::read_link(format!("/proc/{pid}/exe")).ok()
+}
+
+#[cfg(target_os = "macos")]
+fn executable(pid: u32) -> Option<PathBuf> {
+    let mut buf = [0u8; libc::PROC_PIDPATHINFO_MAXSIZE as usize];
+    // SAFETY: buf covers the full size passed to proc_pidpath.
+    let len = unsafe { libc::proc_pidpath(pid as i32, buf.as_mut_ptr().cast(), buf.len() as u32) };
+    if len <= 0 {
+        return None;
+    }
+    let path = std::ffi::CStr::from_bytes_until_nul(&buf).ok()?;
+    Some(PathBuf::from(OsStr::from_bytes(path.to_bytes())))
+}
+
+#[cfg(not(any(target_os = "linux", target_os = "macos")))]
+fn executable(_: u32) -> Option<PathBuf> {
+    None
+}
+
+fn live_muxer(pid: u32) -> Option<PathBuf> {
+    let path = executable(pid)?;
+    let root = path.parent()?;
+    (path.file_name()? == "dotnet" && root.is_absolute() && root.join("host/fxr").is_dir())
+        .then(|| root.to_owned())
+}
+
+#[cfg(target_os = "linux")]
+impl Launcher {
+    // Request exec notifications only for our own forwarding child. Ordinary
+    // installations and SDK stages do not use them. A sandbox or an existing
+    // debugger may decline the request. The private host trace still works.
+    fn watch(&mut self, cmd: &mut Command, cwd: &Path, trace_available: bool) {
+        if find_program(cwd)
+            .and_then(|p| p.canonicalize().ok())
+            .is_none_or(|p| {
+                p.parent()
+                    .is_none_or(|dir| trace_available && dir.join("host/fxr").is_dir())
+            })
+        {
+            return;
+        }
+        self.watching = true;
+        self.first_exec = true;
+        // SAFETY: this no-argument kernel request runs in the child before
+        // exec. It cannot attach to any other process.
+        unsafe {
+            cmd.pre_exec(|| {
+                libc::ptrace(libc::PTRACE_TRACEME, 0, 0usize, 0usize);
+                Ok(())
+            });
+        }
+    }
+
+    fn observe(&mut self) -> io::Result<()> {
+        // SAFETY: wait for stops only, on our direct child. Do not consume
+        // exit events: the pipe loop and group cleanup own the final wait.
+        let mut info: libc::siginfo_t = unsafe { std::mem::zeroed() };
+        let result = unsafe {
+            libc::waitid(
+                libc::P_PID,
+                self.pid,
+                &mut info,
+                libc::WSTOPPED | libc::WNOHANG,
+            )
         };
-        let path = Path::new(OsStr::from_bytes(&line[open + 2..]));
-        let Some(name) = path.file_name().filter(|_| path.parent() == Some(&shared)) else {
-            break;
-        };
-        let Some(version) = line[..open].iter().rposition(|&b| b == b' ') else {
-            break;
-        };
-        let Some(prefix) = line[..version].strip_suffix(name.as_bytes()) else {
-            break;
-        };
-        bytes.truncate(prefix.len());
+        if result < 0 {
+            let error = io::Error::last_os_error();
+            if matches!(error.raw_os_error(), Some(libc::ECHILD | libc::EINTR)) {
+                return Ok(());
+            }
+            return Err(error);
+        }
+        if info.si_code != libc::CLD_TRAPPED {
+            return Ok(());
+        }
+        // SAFETY: CLD_TRAPPED initializes the signal/exec event status.
+        let status = unsafe { info.si_status() };
+        let pid = self.pid as i32;
+        let first = self.first_exec && status == libc::SIGTRAP;
+        let exec = first || status == (libc::SIGTRAP | (libc::PTRACE_EVENT_EXEC << 8));
+        let mut request = libc::PTRACE_CONT;
+        if exec {
+            self.first_exec = false;
+            self.live = live_muxer(self.pid);
+            if self.live.is_some() {
+                request = libc::PTRACE_DETACH;
+            } else if first {
+                // SAFETY: only the stopped child's exec notifications change.
+                if unsafe {
+                    libc::ptrace(
+                        libc::PTRACE_SETOPTIONS,
+                        pid,
+                        0usize,
+                        libc::PTRACE_O_TRACEEXEC as usize,
+                    )
+                } < 0
+                {
+                    request = libc::PTRACE_DETACH;
+                }
+            }
+        }
+        let signal = if exec { 0 } else { status };
+        if request == libc::PTRACE_DETACH {
+            self.watching = false;
+        }
+        // SAFETY: resume the same stopped child, forwarding ordinary signals.
+        if unsafe { libc::ptrace(request, pid, 0usize, signal as usize) } < 0 {
+            return Err(io::Error::last_os_error());
+        }
+        Ok(())
     }
 }
 
@@ -89,50 +194,71 @@ pub struct Launch {
 }
 
 pub fn launch(cwd: &Path, engine: &Path, interrupted: &AtomicUsize) -> Result<Launch> {
-    let mut trace = trace_file()?;
-    let fd = trace.as_raw_fd();
+    // A full project need not provide writable temporary storage. The
+    // direct child's executable can still establish the target in that case.
+    let trace = tempfile::tempdir().ok();
     let mut command = Command::new("dotnet");
     command
         .current_dir(cwd)
         .env("ProofEngineAssembly", engine)
-        .env("DOTNET_HOST_TRACE", "1")
-        .env("DOTNET_HOST_TRACE_VERBOSITY", "3")
-        .env("DOTNET_HOST_TRACEFILE", format!("/dev/fd/{fd}"))
         .arg("--list-runtimes");
-    // SAFETY: fcntl is async-signal-safe. Only the forked launcher inherits
-    // the private file. No descriptor flags change in the proof driver.
-    unsafe {
-        command.pre_exec(move || {
-            if libc::fcntl(fd, libc::F_SETFD, 0) == -1 {
-                return Err(io::Error::last_os_error());
-            }
-            Ok(())
-        });
+    if let Some(dir) = &trace {
+        command
+            .env("DOTNET_HOST_TRACE", "1")
+            .env("DOTNET_HOST_TRACE_VERBOSITY", "3")
+            .env("DOTNET_HOST_TRACEFILE", dir.path());
     }
-    let mut output = capture(&mut command, None, interrupted)?;
+    let mut launcher = Launcher::default();
+    #[cfg(target_os = "linux")]
+    launcher.watch(&mut command, cwd, trace.is_some());
+    let mut output = capture_process(&mut command, None, interrupted, Some(&mut launcher))?;
     if !output.status.success() {
         return Ok(Launch { output, root: None });
     }
-    trace.rewind()?;
-    let mut bytes = Vec::new();
-    trace.take(LIMIT as u64).read_to_end(&mut bytes)?;
-    let root = observed_root(&bytes);
+    let root = trace
+        .as_ref()
+        .and_then(|d| traced_root(d.path(), launcher.pid))
+        .or(launcher.live);
     if let Some(dir) = &root {
-        strip_inventory(&mut output.stdout, dir);
         let installation = engine
             .parent()
             .and_then(Path::parent)
             .ok_or("missing admission installation")?;
-        let resolved = capture(
-            Command::new(installation.join("native/resolve-framework"))
+        let resolver = installation.join("native/resolve-framework");
+        let inventory = capture(
+            Command::new(&resolver)
                 .current_dir(cwd)
-                .arg(dir),
+                .args([dir.as_os_str(), OsStr::new("--list-runtimes")]),
+            None,
+            interrupted,
+        )?;
+        if !inventory.status.success() {
+            output.status = inventory.status;
+            output.stdout.extend(inventory.stdout);
+            output.stderr.extend(inventory.stderr);
+            return Ok(Launch { output, root });
+        }
+        // Strip one whole inventory, never individual matching lines. A
+        // forwarder's preceding bytes survive later infrastructure errors.
+        let prefix = crate::policy::launcher_prefix(&output.stdout, &inventory.stdout);
+        if let Some(n) = prefix {
+            output.stdout.truncate(n);
+        }
+        let resolved = capture(
+            Command::new(&resolver).current_dir(cwd).arg(dir),
             None,
             interrupted,
         )?;
         output.status = resolved.status;
         output.stdout.extend(resolved.stdout);
         output.stderr.extend(resolved.stderr);
+        if prefix.is_none() && output.status.success() {
+            return Ok(Launch { output, root: None });
+        }
+    } else {
+        // A successful opaque launcher has no attributable inventory. Do not
+        // leak a runtime list or infer its hidden installation.
+        output.stdout.clear();
     }
     Ok(Launch { output, root })
 }
@@ -345,6 +471,15 @@ fn capture(
     budget: Option<Duration>,
     interrupted: &AtomicUsize,
 ) -> Result<Output> {
+    capture_process(cmd, budget, interrupted, None)
+}
+
+fn capture_process(
+    cmd: &mut Command,
+    budget: Option<Duration>,
+    interrupted: &AtomicUsize,
+    mut launcher: Option<&mut Launcher>,
+) -> Result<Output> {
     if interrupted.load(Ordering::SeqCst) != 0 {
         return Err(io::Error::from(io::ErrorKind::Interrupted).into());
     }
@@ -360,6 +495,13 @@ fn capture(
                 _ => error.into(),
             }
         })?;
+    if let Some(slot) = launcher.as_deref_mut() {
+        slot.pid = child.id();
+        #[cfg(target_os = "linux")]
+        if !slot.watching {
+            launcher = None;
+        }
+    }
     let deadline = budget.map(|limit| Instant::now() + limit);
     let mut read = || -> Result<Output> {
         let mut stdout = child.stdout.take().unwrap();
@@ -390,8 +532,30 @@ fn capture(
             } else {
                 SIGNAL_INTERVAL
             };
+            if let Some(slot) = launcher.as_deref_mut() {
+                #[cfg(target_os = "linux")]
+                {
+                    slot.observe()?;
+                    if !slot.watching {
+                        launcher = None;
+                    }
+                }
+                #[cfg(not(target_os = "linux"))]
+                {
+                    slot.live = live_muxer(child.id());
+                    if slot.live.is_some() {
+                        launcher = None;
+                    }
+                }
+            }
             // Wait for both EOFs before reaping. This also bounds inherited pipe writers.
             if poll.iter().all(|p| p.fd < 0) {
+                // A forwarder can close both streams before exec. Its
+                // next notification may be a stop, not the final exit.
+                if launcher.is_some() && exited(child.id()) == Some(false) {
+                    std::thread::sleep(Duration::from_millis(1));
+                    continue;
+                }
                 if let Some(status) = child.try_wait()? {
                     let [out, err] = output;
                     return Ok(Output {
@@ -403,14 +567,13 @@ fn capture(
                 std::thread::sleep(left.min(Duration::from_millis(10)));
                 continue;
             }
-            // SAFETY: poll owns two initialized entries for the live pipes. A negative fd disables a closed stream.
-            let ready = unsafe {
-                libc::poll(
-                    poll.as_mut_ptr(),
-                    2,
-                    left.min(SIGNAL_INTERVAL).as_millis().max(1) as i32,
-                )
+            let wait = if launcher.is_some() {
+                1
+            } else {
+                left.min(SIGNAL_INTERVAL).as_millis().max(1) as i32
             };
+            // SAFETY: poll owns two initialized entries for the live pipes. A negative fd disables a closed stream.
+            let ready = unsafe { libc::poll(poll.as_mut_ptr(), 2, wait) };
             if ready < 0 {
                 let err = io::Error::last_os_error();
                 if err.kind() == io::ErrorKind::Interrupted {

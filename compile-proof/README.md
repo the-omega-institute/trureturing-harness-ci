@@ -47,13 +47,28 @@ fixture. Never synthesize an API or a compiler result.
 After project selection and projection, invoke the actual `dotnet`
 muxer with `--list-runtimes` in the selected directory. Forward a failed
 launcher's status and both byte streams. Runtime enumeration alone succeeds
-even on an installation with no shared framework. The native host trace goes to a private descriptor for this invocation.
-Read the paired host and installation paths from the .NET 10 muxer, even
-through an exec forwarder. Do not open a full project's source if the
-forwarder suppresses that evidence. [The native resolver](src/bin/resolve-framework.rs)
-uses SDK nethost and that installation's hostfxr to initialize the target
-framework configuration without running an application. It forwards the
-host's errors. Its application path identifies the native driver.
+even on an installation with no shared framework. Identify the target from
+the native .NET 10 host trace for the direct child's PID. A separate
+enumeration started by a forwarder has its own PID. The trace uses a
+private temporary directory when available.
+
+On Linux an exec forwarder can also clear the trace environment. For a
+launcher without an adjacent host/fxr, or if temporary storage is unavailable,
+request exec notifications in that child only. Read its executable path at
+exec stops and detach at the muxer. Restore and build run outside this
+observation. If a debugger or sandbox precludes notifications, the native
+trace can still identify the target. On macOS a live child path is a
+best-effort fallback. Without either witness, stop before reading full-project
+source and suppress the unattributed runtime list. Never use stdout to
+select a library.
+
+[The native resolver](src/bin/resolve-framework.rs) uses SDK nethost and
+that installation's hostfxr in separate child processes. Obtain one reference
+inventory via the native muxer entry point. Remove exactly one matching
+suffix from the launcher's stdout. An unmatched inventory cannot yield a
+proof. Initialize the target framework configuration without running an
+application. Forward the host's errors with the native driver's application
+path.
 
 For each subsequent SDK command, look for dotnet beside the observed host,
 then in the working directory, then on PATH, as in
@@ -96,7 +111,7 @@ and infrastructure or usage errors return 2. Restore the entire previous
 profile to roll back. There is no fallback to another installation.
 
 [Production Verus functions](src/policy.rs) check argument and byte
-equality, project selection, the branches given launcher success and SDK
+equality, project selection, a single exact inventory suffix, the branches given launcher success and SDK
 location predicates, byte order marks, stage status, row equality and the
 final conjunction. Execution order, target identification, trace parsing
 and FFI remain outside the proofs. Trust the

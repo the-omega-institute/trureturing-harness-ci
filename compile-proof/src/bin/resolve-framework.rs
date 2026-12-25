@@ -28,6 +28,13 @@ struct Initialize {
 }
 
 type Find = unsafe extern "C" fn(*mut c_char, *mut usize, *const Locate) -> i32;
+type HostMain = unsafe extern "C" fn(
+    i32,
+    *const *const c_char,
+    *const c_char,
+    *const c_char,
+    *const c_char,
+) -> i32;
 type Init = unsafe extern "C" fn(*const c_char, *const Initialize, *mut *mut c_void) -> i32;
 type Close = unsafe extern "C" fn(*mut c_void) -> i32;
 
@@ -56,7 +63,8 @@ fn symbol(handle: *mut c_void, name: &CStr) -> Result<*mut c_void> {
 
 fn resolve() -> Result<i32> {
     let root = env::args_os().nth(1).ok_or("missing dotnet root")?;
-    let root = path(&Path::new(&root).join(""))?;
+    let dir = Path::new(&root);
+    let root = path(&dir.join(""))?;
     let exe = env::current_exe()?;
     let native = exe.parent().ok_or("missing native tools")?;
     let installation = native.parent().ok_or("missing installation")?;
@@ -85,6 +93,25 @@ fn resolve() -> Result<i32> {
         return Ok(status);
     }
     let fxr = library(CStr::from_bytes_until_nul(&buffer)?)?;
+    if env::args_os().nth(2).as_deref() == Some(std::ffi::OsStr::new("--list-runtimes")) {
+        // Ask this installation's hostfxr for one complete inventory. It
+        // chooses the versions and ordering. No SDK or application runs.
+        let muxer = path(&dir.join("dotnet"))?;
+        let app = path(&dir.join("dotnet.dll"))?;
+        let argv = [muxer.as_ptr(), c"--list-runtimes".as_ptr(), ptr::null()];
+        // SAFETY: this is the Unix hostfxr_main_startupinfo ABI. All paths
+        // and argv are NUL-terminated and remain live for the call.
+        unsafe {
+            let main: HostMain = transmute(symbol(fxr, c"hostfxr_main_startupinfo")?);
+            return Ok(main(
+                2,
+                argv.as_ptr(),
+                muxer.as_ptr(),
+                root.as_ptr(),
+                app.as_ptr(),
+            ));
+        }
+    }
     let parameters = Initialize {
         size: size_of::<Initialize>(),
         host_path: host.as_ptr(),
