@@ -1,4 +1,6 @@
 //! The installed command gets only the mock index reader on PATH.
+mod packaged;
+
 use serde_json::json;
 use sha2::{Digest, Sha256};
 use std::{
@@ -32,6 +34,9 @@ fn main() {
                 "-z"
             ]
         );
+        if env::var_os("SELFTEST_TRACKED").is_some() {
+            return packaged::index();
+        }
         if Path::new("unmerged").exists() {
             print!("100644 oid 1\ttools/A.cs\0");
         } else {
@@ -39,6 +44,12 @@ fn main() {
             exit(41);
         }
         return;
+    }
+    let mut args = env::args_os().skip(1);
+    if args.any(|arg| arg == "--archive") {
+        let archive = args.next().expect("expected --archive PATH");
+        assert!(args.next().is_none(), "expected a single archive");
+        return packaged::check(Path::new(&archive));
     }
     let temp = tempfile::tempdir().unwrap();
     let root = temp.path().canonicalize().unwrap();
@@ -48,6 +59,7 @@ fn main() {
     let reject = |args: &[&str], error: &str| {
         let out = Command::new(&driver)
             .current_dir(&root)
+            .env_clear()
             .env("PATH", &root)
             .args(args)
             .output()

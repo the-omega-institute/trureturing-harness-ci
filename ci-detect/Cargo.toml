@@ -26,3 +26,8 @@ harness = false
 name = "formalization_capacity"
 path = "tests/formalization_capacity.rs"
 harness = false
+
+[[test]]
+name = "research_header_check"
+path = "tests/research_header_check.rs"
+harness = false

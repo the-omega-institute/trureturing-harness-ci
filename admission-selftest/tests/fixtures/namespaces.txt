@@ -1,0 +1,54 @@
+StrataLint.Cli StrataLint.Cli AssemblyInfo.cs Usings.cs
+StrataLint.Configuration StrataLint.Configuration AssemblyInfo.cs
+StrataLint.Engine StrataLint.Engine AssemblyInfo.cs
+StrataLint.Engineering StrataLint.Engineering AssemblyInfo.cs
+StrataLint.FileMap StrataLint.FileMap AssemblyInfo.cs
+StrataLint.Lean StrataLint.EngineeringScope Properties/AssemblyInfo.cs
+StrataLint.Runtime StrataLint.Runtime AssemblyInfo.cs
+StrataLint.Scribe StrataLint.Scribe AssemblyInfo.cs
+StrataLint.TestEvidence StrataLint.TestEvidence AssemblyInfo.cs
+TestSupport/StrataLint.AdmissionTestSupport StrataLint.TestSupport AssemblyInfo.cs
+TestSupport/StrataLint.CliTestSupport StrataLint.TestSupport Usings.cs AssemblyInfo.cs
+TestSupport/StrataLint.ConfigurationTestSupport StrataLint.TestSupport AssemblyInfo.cs
+TestSupport/StrataLint.DeclaredTemplateTestSupport StrataLint.TestSupport Usings.cs AssemblyInfo.cs
+TestSupport/StrataLint.LeanTestSupport StrataLint.TestSupport AssemblyInfo.cs
+TestSupport/StrataLint.ProcessTestSupport StrataLint.TestSupport AssemblyInfo.cs
+TestSupport/StrataLint.RegistrationTestSupport StrataLint.TestSupport AssemblyInfo.cs
+TestSupport/StrataLint.RuleTestSupport StrataLint.TestSupport Usings.cs AssemblyInfo.cs
+TestSupport/StrataLint.ScriptProcessTestSupport StrataLint.TestSupport AssemblyInfo.cs
+TestSupport/StrataLint.TestSupport StrataLint.TestSupport AssemblyInfo.cs
+Trureturing.Truth Trureturing.Truth
+tests/BannedApiCompileFailProof StrataLint.BannedApiCompileFailProof
+tests/CompileFailProof StrataLint.CompileFailProof
+tests/StrataLint.ArchitectureTests StrataLint.ArchitectureTests Usings.cs
+tests/StrataLint.Cache.Native.Tests StrataLint.Cache.Native.Tests AssemblyInfo.cs
+tests/StrataLint.Cache.Release.Tests StrataLint.Cache.Release.Tests AssemblyInfo.cs
+tests/StrataLint.Cache.Tests StrataLint.Cache.Tests AssemblyInfo.cs
+tests/StrataLint.CliIntegration.Tests StrataLint.CliIntegration.Tests Usings.cs
+tests/StrataLint.Configuration.Tests StrataLint.Configuration.Tests
+tests/StrataLint.DeclaredTemplate.Tests StrataLint.DeclaredTemplate.Tests AssemblyInfo.cs Usings.cs
+tests/StrataLint.Engine.Tests StrataLint.Engine.Tests Usings.cs
+tests/StrataLint.Engineering.Tests StrataLint.Engineering.Tests
+tests/StrataLint.FileMap.Tests StrataLint.FileMap.Tests Usings.cs
+tests/StrataLint.HeaderScript.Tests StrataLint.HeaderScript.Tests AssemblyInfo.cs
+tests/StrataLint.InstructionContract.Tests StrataLint.InstructionContract.Tests AssemblyInfo.cs Usings.cs
+tests/StrataLint.Lean.Tests StrataLint.Lean.Tests Usings.cs
+tests/StrataLint.LeanCacheScript.Tests StrataLint.LeanCacheScript.Tests AssemblyInfo.cs Usings.cs
+tests/StrataLint.LeanReportScript.Tests StrataLint.LeanReportScript.Tests AssemblyInfo.cs Usings.cs
+tests/StrataLint.PlaybookScript.Tests StrataLint.PlaybookScript.Tests AssemblyInfo.cs Usings.cs
+tests/StrataLint.PrScript.Tests StrataLint.PrScript.Tests AssemblyInfo.cs Usings.cs
+tests/StrataLint.ReportSupervisor.Tests StrataLint.ReportSupervisor.Tests AssemblyInfo.cs Usings.cs
+tests/StrataLint.RepositoryConfiguration.Tests StrataLint.RepositoryConfiguration.Tests
+tests/StrataLint.RepositoryContract.Tests StrataLint.RepositoryContract.Tests AssemblyInfo.cs Usings.cs
+tests/StrataLint.RepositoryFileMap.Tests StrataLint.RepositoryFileMap.Tests Usings.cs
+tests/StrataLint.RepositoryTopology.Tests StrataLint.RepositoryTopology.Tests AssemblyInfo.cs Usings.cs
+tests/StrataLint.ResourceObservation.Tests StrataLint.ResourceObservation.Tests AssemblyInfo.cs Usings.cs
+tests/StrataLint.Rules.Tests StrataLint.Rules.Tests AssemblyInfo.cs Usings.cs
+tests/StrataLint.Runtime.Tests StrataLint.Runtime.Tests Usings.cs
+tests/StrataLint.Scribe.Tests StrataLint.Scribe.Tests Usings.cs
+tests/StrataLint.ScriptTests StrataLint.Tests Usings.cs
+tests/StrataLint.TestEvidence.Tests StrataLint.TestEvidence.Tests
+tests/StrataLint.Tests StrataLint.Tests AssemblyInfo.cs Usings.cs
+tests/StrataLint.WorkflowScript.Tests StrataLint.WorkflowScript.Tests AssemblyInfo.cs Usings.cs
+tests/StrataLint.WorktreeContract.Tests StrataLint.WorktreeContract.Tests AssemblyInfo.cs Usings.cs
+tests/Trureturing.Truth.Tests Trureturing.Truth.Tests
