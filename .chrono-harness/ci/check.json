@@ -32,7 +32,8 @@
       "architecture-inputs/target/",
       "admission-selftest/target/",
       "admission-check-fast/target/",
-      "architecture-project/target/"
+      "architecture-project/target/",
+      "admission-build-lock/target/"
     ],
     "required_inputs": [
       ".chrono-harness/ci/check.json",
@@ -133,6 +134,12 @@
           "test:architecture-project-tests"
         ],
         "report_path": ".chrono-harness/state/architecture-project-tests/check.json"
+      },
+      "admission-build-lock-tests": {
+        "tests": [
+          "test:admission-build-lock-tests"
+        ],
+        "report_path": ".chrono-harness/state/admission-build-lock-tests/check.json"
       }
     },
     "shared_operations": {}

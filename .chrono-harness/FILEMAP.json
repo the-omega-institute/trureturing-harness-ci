@@ -3236,6 +3236,130 @@
           "to": "test:architecture-project-tests"
         }
       ]
+    },
+    {
+      "path": ".github/workflows/admission-build-lock.yml",
+      "owner": "host",
+      "surface": "product",
+      "cost": "unmeasured",
+      "edges": []
+    },
+    {
+      "path": "admission-build-lock/.gitignore",
+      "owner": "host",
+      "surface": "product",
+      "cost": "unmeasured",
+      "edges": []
+    },
+    {
+      "path": "admission-build-lock/Cargo.lock",
+      "owner": "admission-build-lock",
+      "surface": "product",
+      "cost": "unmeasured",
+      "edges": [
+        {
+          "kind": "test-execution",
+          "to": "test:admission-build-lock-tests"
+        }
+      ]
+    },
+    {
+      "path": "admission-build-lock/Cargo.toml",
+      "owner": "admission-build-lock",
+      "surface": "product",
+      "cost": "unmeasured",
+      "edges": [
+        {
+          "kind": "test-execution",
+          "to": "test:admission-build-lock-tests"
+        }
+      ]
+    },
+    {
+      "path": "admission-build-lock/LICENSE",
+      "owner": "host",
+      "surface": "documentation",
+      "cost": "unmeasured",
+      "edges": []
+    },
+    {
+      "path": "admission-build-lock/README.md",
+      "owner": "host",
+      "surface": "documentation",
+      "cost": "unmeasured",
+      "edges": []
+    },
+    {
+      "path": "admission-build-lock/rust-toolchain.toml",
+      "owner": "admission-build-lock",
+      "surface": "product",
+      "cost": "unmeasured",
+      "edges": [
+        {
+          "kind": "test-execution",
+          "to": "test:admission-build-lock-tests"
+        }
+      ]
+    },
+    {
+      "path": "admission-build-lock/src/fixture.rs",
+      "owner": "admission-build-lock",
+      "surface": "product",
+      "cost": "unmeasured",
+      "edges": [
+        {
+          "kind": "test-execution",
+          "to": "test:admission-build-lock-tests"
+        }
+      ]
+    },
+    {
+      "path": "admission-build-lock/src/main.rs",
+      "owner": "admission-build-lock",
+      "surface": "product",
+      "cost": "unmeasured",
+      "edges": [
+        {
+          "kind": "test-execution",
+          "to": "test:admission-build-lock-tests"
+        }
+      ]
+    },
+    {
+      "path": "admission-build-lock/src/policy.rs",
+      "owner": "admission-build-lock",
+      "surface": "product",
+      "cost": "unmeasured",
+      "edges": [
+        {
+          "kind": "test-execution",
+          "to": "test:admission-build-lock-tests"
+        }
+      ]
+    },
+    {
+      "path": "admission-build-lock/src/process.rs",
+      "owner": "admission-build-lock",
+      "surface": "product",
+      "cost": "unmeasured",
+      "edges": [
+        {
+          "kind": "test-execution",
+          "to": "test:admission-build-lock-tests"
+        }
+      ]
+    },
+    {
+      "path": "admission-build-lock/tests/build_lock.rs",
+      "owner": "admission-build-lock-tests",
+      "surface": "product",
+      "cost": "unmeasured",
+      "edges": [
+        {
+          "kind": "test-execution",
+          "to": "test:admission-build-lock-tests"
+        }
+      ]
     }
   ],
   "project_edges": [],
@@ -3344,6 +3468,13 @@
       ],
       "timeout_seconds": 600,
       "output_limit_bytes": 2097152
+    },
+    "test:admission-build-lock-tests": {
+      "operations": [
+        "test.admission-build-lock"
+      ],
+      "timeout_seconds": 600,
+      "output_limit_bytes": 2097152
     }
   },
   "cost_models": {
@@ -3414,6 +3545,10 @@
     },
     {
       "test": "architecture-project-tests",
+      "cost": "unmeasured"
+    },
+    {
+      "test": "admission-build-lock-tests",
       "cost": "unmeasured"
     }
   ]

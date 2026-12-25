@@ -1,0 +1,144 @@
+//! The synthetic repositories and launcher inputs of LeanBuildLockTests.
+use crate::Report;
+use crate::process::Commands;
+use std::env;
+use std::fs;
+use std::io;
+use std::os::unix::fs::symlink;
+use std::path::Path;
+use std::process::Command;
+
+pub const WRAPPER: &str = "tools/scripts/worktree/lean-cache-run.sh";
+pub const ADAPTER: &str = "tools/scripts/worktree/lean-git/git";
+pub const PROFILE: &str = ".config/mise/conf.d/reg-interface.toml";
+
+fn copy_input(source: &Path, dest: &Path) -> io::Result<()> {
+    fs::copy(source, dest)
+        .map_err(|error| io::Error::other(format!("{}: {error}", source.display())))?;
+    let metadata = source.metadata()?;
+    let times = fs::FileTimes::new()
+        .set_accessed(metadata.accessed()?)
+        .set_modified(metadata.modified()?);
+    fs::File::open(dest)?.set_times(times)
+}
+
+fn copy_sources(repo: &Path, root: &Path) -> io::Result<()> {
+    fs::create_dir(root)?;
+    for name in ["Makefile", WRAPPER, ADAPTER] {
+        let dest = root.join(name);
+        fs::create_dir_all(dest.parent().expect("source directory"))?;
+        copy_input(&repo.join(name), &dest)?;
+    }
+    fs::create_dir(root.join("Reg"))?;
+    fs::File::create(root.join("Reg/lakefile.toml"))?;
+    Ok(())
+}
+
+fn scenario(
+    repo: &Path,
+    dir: &Path,
+    commands: &mut impl Commands,
+    report: &mut Report,
+) -> io::Result<()> {
+    let root = dir.join("main checkout");
+    copy_sources(repo, &root)?;
+    let mut git = |args: &[&str], checkout: Option<&Path>| {
+        let mut cmd = Command::new("git");
+        cmd.current_dir(repo).arg("-C").arg(&root).args(args);
+        if let Some(path) = checkout {
+            cmd.arg(path).arg("HEAD");
+        }
+        let status = commands.git(&mut cmd)?;
+        if !status.success() {
+            return Err(io::Error::other(format!("{cmd:?}: {status}")));
+        }
+        Ok(())
+    };
+    git(&["init", "--quiet"], None)?;
+    git(&["add", "."], None)?;
+    git(
+        &[
+            "-c",
+            "user.name=Fixture",
+            "-c",
+            "user.email=fixture@example.invalid",
+            "commit",
+            "--quiet",
+            "--no-gpg-sign",
+            "-m",
+            "fixture",
+        ],
+        None,
+    )?;
+    for name in ["worktree one", "worktree two"] {
+        git(
+            &["worktree", "add", "--quiet", "--detach"],
+            Some(&dir.join(name)),
+        )?;
+    }
+
+    let bin = dir.join("bin");
+    fs::create_dir(&bin)?;
+    symlink(env::current_exe()?, bin.join("dotnet"))?;
+    let mut path = bin.into_os_string();
+    path.push(":");
+    path.push(env::var_os("PATH").ok_or_else(|| io::Error::other("PATH"))?);
+    let mut cmd = Command::new("bash");
+    cmd.env("FULL_BUILD", "1")
+        .env("PATH", path)
+        .env("STRATALINT_LEAN_PRODUCER_DLL", "")
+        .env("STRATALINT_LEAN_CACHE_DONOR_REPOSITORY", "");
+    if repo.join(PROFILE).is_file() {
+        let profile = dir.join("reg-interface");
+        fs::create_dir(&profile)?;
+        copy_input(&repo.join(PROFILE), &profile.join("reg-interface.toml"))?;
+        let mut trusted = env::var_os("MISE_TRUSTED_CONFIG_PATHS").unwrap_or_default();
+        if !trusted.is_empty() {
+            trusted.push(":");
+        }
+        trusted.push(&profile);
+        cmd.env("TRURETURING_REG_CONFIG_DIR", profile)
+            .env("MISE_TRUSTED_CONFIG_PATHS", trusted)
+            .env("MISE_QUIET", "1")
+            .env("MISE_LOG_LEVEL", "error");
+    }
+    for key in [
+        "MAKEFLAGS",
+        "MFLAGS",
+        "MAKELEVEL",
+        "GIT_DIR",
+        "GIT_WORK_TREE",
+        "GIT_COMMON_DIR",
+        "LEAN_SKIP_LOCK",
+    ] {
+        cmd.env_remove(key);
+    }
+
+    let other = dir.join("not a repository");
+    copy_sources(repo, &other)?;
+    cmd.current_dir(other)
+        .args([WRAPPER, "--build", "D5.Probe"]);
+    commands.start(cmd)?.missing_identity(report);
+    Ok(())
+}
+
+pub fn run(repo: &Path, commands: &mut impl Commands) -> Report {
+    let mut report = Report::default();
+    let dir = match tempfile::Builder::new()
+        .prefix("lean-build-lock-")
+        .tempdir()
+    {
+        Ok(dir) => dir,
+        Err(error) => {
+            report.errors.push(error);
+            return report;
+        }
+    };
+    if let Err(error) = scenario(repo, dir.path(), commands, &mut report) {
+        report.errors.push(error);
+    }
+    if let Err(error) = dir.close() {
+        report.errors.push(error);
+    }
+    report
+}

@@ -1,0 +1,179 @@
+mod fixture;
+mod policy;
+mod process;
+
+use std::env;
+use std::ffi::OsString;
+use std::io::{self, BufRead, Write};
+use std::path::{Path, PathBuf};
+use std::process::ExitCode;
+use std::time::{Duration, Instant};
+
+const CASE: &str = "test_missing_git_identity_fails_before_producer";
+const MARKER: &str = "producer entered";
+const NAME: &str = "trureturing-cache-publish-contracts";
+const DASH: &str = "----------------------------------------------------------------------";
+const RULE: &str = "======================================================================";
+
+#[derive(Default)]
+struct Report {
+    failure: Option<String>,
+    errors: Vec<io::Error>,
+}
+
+fn quoted(text: &str) -> String {
+    let quote = if text.contains('\'') && !text.contains('"') {
+        '"'
+    } else {
+        '\''
+    };
+    let mut result = String::from(quote);
+    for c in text.chars() {
+        match c {
+            '\n' => result.push_str("\\n"),
+            '\t' => result.push_str("\\t"),
+            '\r' => result.push_str("\\r"),
+            '\\' => result.push_str("\\\\"),
+            c if c == quote => result.extend(['\\', c]),
+            c if c.is_control() => result.push_str(&format!("\\x{:02x}", c as u32)),
+            c => result.push(c),
+        }
+    }
+    result.push(quote);
+    result
+}
+
+// The producer in the private fixture only synchronizes over stdin/stdout.
+fn producer(mut input: impl BufRead, mut output: impl Write) -> io::Result<u8> {
+    writeln!(output, "{MARKER}")?;
+    output.flush()?;
+    let mut line = String::new();
+    input.read_line(&mut line)?;
+    line.trim()
+        .parse::<i32>()
+        .map(|n| n as u8)
+        .map_err(io::Error::other)
+}
+
+impl Report {
+    fn finish(&self, out: &mut impl Write, label: &str, elapsed: Duration) -> u8 {
+        let mut counts = Vec::new();
+        if self.failure.is_some() {
+            let _ = writeln!(out, "FAIL");
+            counts.push("failures=1".to_owned());
+        }
+        for (i, _) in self.errors.iter().enumerate() {
+            if i > 0 || self.failure.is_some() {
+                let _ = write!(out, "  {label} ... ");
+            }
+            let _ = writeln!(out, "ERROR");
+        }
+        if !self.errors.is_empty() {
+            counts.push(format!("errors={}", self.errors.len()));
+        }
+        if counts.is_empty() {
+            let _ = writeln!(out, "ok");
+        }
+        let _ = writeln!(out);
+        for error in &self.errors {
+            let _ = writeln!(out, "{RULE}\nERROR: {label}\n{DASH}\n{error}\n");
+        }
+        if let Some(message) = &self.failure {
+            let _ = writeln!(
+                out,
+                "{RULE}\nFAIL: {label}\n{DASH}\nAssertionError: {message}\n"
+            );
+        }
+        let _ = writeln!(out, "{DASH}\nRan 1 test in {:.3}s\n", elapsed.as_secs_f64());
+        let code = policy::exit_code(self.failure.is_some(), self.errors.len());
+        if code == 0 {
+            let _ = writeln!(out, "OK");
+        } else {
+            let _ = writeln!(out, "FAILED ({})", counts.join(", "));
+        }
+        code
+    }
+}
+
+fn usage(out: &mut impl Write, message: &str) -> u8 {
+    let _ = writeln!(out, "usage: {NAME} [-h] --repository REPOSITORY
+                                           [--case CASE] [--fixture FIXTURE]
+                                           {{runner-diagnostics,build-lock,build-work,material,judge-producer,partition,pr,snapshot,release,prepare-release-report}}
+{NAME}: error: {message}");
+    2
+}
+
+fn run(
+    args: impl IntoIterator<Item = OsString>,
+    commands: &mut impl process::Commands,
+    out: &mut impl Write,
+) -> u8 {
+    let mut args = args.into_iter();
+    let mut repo = None;
+    let mut case = None;
+    let mut suite = false;
+    while let Some(arg) = args.next() {
+        if arg == "build-lock" && !suite {
+            suite = true;
+        } else if arg == "--repository" {
+            repo = args.next().map(PathBuf::from);
+        } else if arg == "--case" {
+            case = args.next();
+        } else if arg == "--fixture" {
+            return usage(
+                out,
+                "--fixture is required for prepare-release-report and applies only to that command",
+            );
+        } else {
+            return usage(
+                out,
+                &format!("unrecognized arguments: {}", arg.to_string_lossy()),
+            );
+        }
+    }
+    let Some(repo) = repo else {
+        return usage(out, "the following arguments are required: --repository");
+    };
+    if !suite || case.is_none() {
+        return usage(
+            out,
+            "this native slice requires build-lock and one named --case",
+        );
+    }
+    let case = case.unwrap();
+    if !case.as_encoded_bytes().starts_with(b"test_") {
+        return usage(
+            out,
+            "--case requires a named build-lock or runner-diagnostics test",
+        );
+    }
+    if case != CASE {
+        let _ = writeln!(
+            out,
+            "{NAME}: unimplemented build-lock case: {}",
+            case.to_string_lossy()
+        );
+        return 1;
+    }
+    let label = format!("{CASE} (lean_build_lock_contract.LeanBuildLockTests.{CASE})");
+    let start = Instant::now();
+    let _ = write!(out, "{label} ... ");
+    let _ = out.flush();
+    let report = fixture::run(&repo, commands);
+    report.finish(out, &label, start.elapsed())
+}
+
+fn main() -> ExitCode {
+    let mut args = env::args_os();
+    let name = args.next().unwrap_or_default();
+    if Path::new(&name).file_name().is_some_and(|n| n == "dotnet") {
+        return producer(io::stdin().lock(), io::stdout().lock())
+            .unwrap_or(1)
+            .into();
+    }
+    run(args, &mut process::System, &mut io::stderr().lock()).into()
+}
+
+#[cfg(test)]
+#[path = "../tests/build_lock.rs"]
+mod tests;

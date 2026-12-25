@@ -1,0 +1,87 @@
+#![allow(unexpected_cfgs)]
+#[cfg(not(verus_keep_ghost))]
+use verus_builtin_macros::verus;
+#[cfg(verus_keep_ghost)]
+use vstd::prelude::*;
+
+verus! {
+pub open spec fn at(output: Seq<u8>, marker: Seq<u8>, i: int) -> bool {
+    0 <= i && i + marker.len() <= output.len()
+        && forall|j: int| 0 <= j < marker.len() ==> #[trigger] output[i + j] == marker[j]
+}
+
+fn matches_at(output: &[u8], marker: &[u8], i: usize) -> (found: bool)
+    requires i + marker.len() <= output.len(),
+    ensures found == at(output@, marker@, i as int),
+{
+    let mut j = 0;
+    while j < marker.len()
+        invariant
+            i + marker.len() <= output.len(), j <= marker.len(),
+            forall|k: int| 0 <= k < j ==> #[trigger] output@[i + k] == marker@[k],
+        decreases marker.len() - j,
+    {
+        if output[i + j] != marker[j] {
+            assert(!at(output@, marker@, i as int));
+            return false;
+        }
+        j += 1;
+    }
+    true
+}
+
+#[derive(Debug, PartialEq, Eq)]
+pub enum Assertion {
+    Passed,
+    ZeroStatus,
+    Entered,
+}
+
+// The status assertion precedes the substring assertion, even if both fail.
+pub fn judge(status: i32, output: &[u8], marker: &[u8]) -> (result: Assertion)
+    ensures
+        (result == Assertion::ZeroStatus) == (status == 0),
+        (result == Assertion::Entered) == (status != 0 &&
+            exists|i: int| at(output@, marker@, i)),
+        (result == Assertion::Passed) == (status != 0 &&
+            forall|i: int| !at(output@, marker@, i)),
+{
+    if status == 0 {
+        return Assertion::ZeroStatus;
+    }
+    let mut i = 0;
+    while marker.len() <= output.len() - i
+        invariant
+            status != 0,
+            i <= output.len(),
+            forall|k: int| k < i ==> !at(output@, marker@, k),
+        decreases output.len() - i,
+    {
+        if matches_at(output, marker, i) {
+            assert(at(output@, marker@, i as int));
+            return Assertion::Entered;
+        }
+        assert(marker.len() > 0);
+        i += 1;
+    }
+    Assertion::Passed
+}
+
+// A cached leader status never excuses a group error. Only ESRCH is benign.
+pub fn should_reap(kill_errno: Option<i32>, esrch: i32) -> (reap: bool)
+    ensures reap == (kill_errno.is_none() || kill_errno == Some(esrch)),
+{
+    match kill_errno {
+        None => true,
+        Some(errno) => errno == esrch,
+    }
+}
+
+pub fn exit_code(failure: bool, errors: usize) -> (code: u8)
+    ensures
+        (code == 0) == (!failure && errors == 0),
+        (code == 1) == (failure || errors > 0),
+{
+    if failure || errors > 0 { 1 } else { 0 }
+}
+}
