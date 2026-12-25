@@ -1,0 +1,8 @@
+theory: "D5"
+plane: "B"
+domain: "Carrier"
+module: "AlgebraicModel"
+generality: "G"
+selector: ""
+artifact: "markdown"
+tag: ""

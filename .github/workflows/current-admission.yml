@@ -33,20 +33,6 @@ jobs:
           ref: ${{ steps.managed.outputs.source }}
           path: pinned-tools-source
           persist-credentials: false
-      - name: Check out the selftest governance source used by Tools #226
-        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
-        with:
-          repository: the-omega-institute/trureturing-tools
-          ref: 0a658f91eff9817229c49edb17493205a8c4a109
-          path: selftest-source-226
-          persist-credentials: false
-      - name: Check out the selftest governance source used by Tools #229
-        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
-        with:
-          repository: the-omega-institute/trureturing-tools
-          ref: ae0a5e284599a346f13c5322746dcb4fe832145b
-          path: selftest-source-229
-          persist-credentials: false
       - uses: actions/setup-dotnet@26b0ec14cb23fa6904739307f278c14f94c95bf1
         env:
           DOTNET_INSTALL_DIR: ${{ runner.temp }}/admission-dotnet
@@ -65,8 +51,28 @@ jobs:
         env:
           PROJECT: ${{ steps.managed.outputs.project }}
           REVISION: ${{ steps.managed.outputs.source }}
+          BUILD_TREE: ${{ steps.managed.outputs.build_tree }}
         run: |
           test "$(git rev-parse HEAD)" = "$REVISION"
+          git grep -l -F '"YamlDotNet"' -- Directory.Packages.props 'tools/**/packages.lock.json' > "$RUNNER_TEMP/yaml-inputs"
+          while IFS= read -r file; do
+            sed '
+              /^    <PackageVersion Include="YamlDotNet" /s/Version="16\.3\.0"/Version="18.1.2"/
+              s/^          "YamlDotNet": "\[16\.3\.0, )"/          "YamlDotNet": "[18.1.2, )"/
+              /^      "YamlDotNet": {$/,/^      }/ {
+                s/^        "requested": "\[16\.3\.0, )"/        "requested": "[18.1.2, )"/
+                s/^        "resolved": "16\.3\.0"/        "resolved": "18.1.2"/
+                s|^        "contentHash": "SgMOdxbz8X65z8hraIs6hOEdnkH6hESTAIUa7viEngHOYaH+6q5XJmwr1+yb9vJpNQ19hCQY69xbFsLtXpobQA=="|        "contentHash": "tICOyA2dfHxfaz1zYUQuos988sMUk/EMjmZ+BR97Y0I6vdjwSdAsIiZM5ev8abxYc+8Sbej1mYCYT2J3sjJ98w=="|
+              }
+            ' "$file" > "$RUNNER_TEMP/yaml-updated"
+            mv "$RUNNER_TEMP/yaml-updated" "$file"
+          done < "$RUNNER_TEMP/yaml-inputs"
+          (
+            export GIT_INDEX_FILE="$RUNNER_TEMP/admission-build.index"
+            git read-tree HEAD
+            git add -u
+            test "$(git write-tree)" = "$BUILD_TREE"
+          )
           dotnet publish "$PROJECT" -c Release --self-contained false -p:UseAppHost=false \
             -p:RestoreLockedMode=true "-p:PathMap=$PWD=/trureturing-tools" --output "$RUNNER_TEMP/admission-managed"
       - name: Build the three fast test assemblies from the pinned release source
@@ -100,10 +106,6 @@ jobs:
           mise install http:verus
           mise exec http:verus -- verus --crate-type=lib --no-cheating --no-external-by-default \
             ci-detect/src/policy.rs -o "$RUNNER_TEMP/current-admission-policy.rlib"
-          for decision in selftest_namespace/policy selftest_governance_policy/decision; do
-            mise exec http:verus -- verus --crate-type=lib --no-cheating --no-external-by-default \
-              "ci-detect/src/$decision.rs" -o "$RUNNER_TEMP/${decision%/*}.rlib"
-          done
       - name: Install the Scribe member inventory for this platform
         env:
           GH_TOKEN: ${{ github.token }}
@@ -131,7 +133,7 @@ jobs:
           driver="$RUNNER_TEMP/admission-target/release/trureturing-admission"
           archive="$RUNNER_TEMP/trureturing-admission-$PLATFORM.tar.gz"
           package=(python3 -I -B ci-detect/package_admission.py "$driver" "$RUNNER_TEMP/admission-managed" pinned-tools-source "$RUNTIME")
-          inputs=(--check-fast "$RUNNER_TEMP/fast-tests" --project-tests "$RUNNER_TEMP/project-tests" --selftest-source selftest-source-226 --selftest-source selftest-source-229)
+          inputs=(--check-fast "$RUNNER_TEMP/fast-tests" --project-tests "$RUNNER_TEMP/project-tests")
           "${package[@]}" "$archive" "${inputs[@]}"
           "${package[@]}" "$RUNNER_TEMP/repeat.tar.gz" "${inputs[@]}"
           cmp "$archive" "$RUNNER_TEMP/repeat.tar.gz"
@@ -199,26 +201,11 @@ jobs:
             cmp original.out installed.out
             cmp original.err installed.err
           done
-      - name: Compare the installed protected delta inputs with the ordinary historical archive
+      - name: Verify installed Admission dispatch and four historical protected deltas
+        working-directory: ci-detect
         env:
-          GH_TOKEN: ${{ github.token }}
-        run: |
-          gh release download v0.1.1-pr.133.333.ga7985b1df1fd -R the-omega-institute/trureturing-tools \
-            --pattern trureturing-tools.tar.gz --dir "$RUNNER_TEMP"
-          python3 -I -B ci-detect/tests/protected_delta_archive.py "$RUNNER_TEMP/installed/trureturing-admission" \
-            "$RUNNER_TEMP/trureturing-tools.tar.gz"
-          gh release download v0.1.1-pr.161.337.ge34a010050ed -R the-omega-institute/trureturing-tools \
-            --pattern trureturing-tools.tar.gz --dir "$RUNNER_TEMP/tools-161"
-          python3 -I -B ci-detect/tests/protected_delta_archive.py "$RUNNER_TEMP/installed/trureturing-admission" \
-            "$RUNNER_TEMP/tools-161/trureturing-tools.tar.gz" 72572ffdde1c1f92555d601bc591533015893ae2c35a798b6abce8cea8759250
-          gh release download v0.1.1-pr.136.338.g4443fdbcbcdf -R the-omega-institute/trureturing-tools \
-            --pattern trureturing-tools.tar.gz --dir "$RUNNER_TEMP/tools-136"
-          python3 -I -B ci-detect/tests/protected_delta_archive.py "$RUNNER_TEMP/installed/trureturing-admission" \
-            "$RUNNER_TEMP/tools-136/trureturing-tools.tar.gz" cee5ad9a3e5187f45687fc29a0d8305b6cf224834409c1202ca2b305270bde72
-          gh release download v0.1.1-pr.162.339.g474c7ba54255 -R the-omega-institute/trureturing-tools \
-            --pattern trureturing-tools.tar.gz --dir "$RUNNER_TEMP/tools-162"
-          python3 -I -B ci-detect/tests/protected_delta_archive.py "$RUNNER_TEMP/installed/trureturing-admission" \
-            "$RUNNER_TEMP/tools-162/trureturing-tools.tar.gz" 95440bcf8ca4ee5fb9fb17035ccd89cd8b065a20f256b17f10474f884032c822
+          CARGO_TARGET_DIR: ${{ runner.temp }}/admission-target
+        run: cargo test --locked --test installed_admission --test protected_delta -- --include-ignored --nocapture
       - name: Compare the installed fast structure checks with the original test assemblies
         run: |
           python3 -I -B ci-detect/tests/installed_check_fast.py "$RUNNER_TEMP/installed/trureturing-admission" \
@@ -231,23 +218,6 @@ jobs:
         run: |
           python3 -I -B ci-detect/tests/installed_compile_proof.py "$RUNNER_TEMP/installed/trureturing-admission" \
             "$RUNNER_TEMP/admission-managed/StrataLint.dll" pinned-tools-source
-      - name: Compare installed selftest on the historical hosts with Tools 226 and 229
-        env:
-          GH_TOKEN: ${{ github.token }}
-        run: |
-          for revision in a8ae5a8cdd44d337585b0df1b9cb5a1ac9107413 85857ce8e90e3141aac4f78b7af74303c9209a1c; do
-            host="$RUNNER_TEMP/selftest-$revision"
-            git init --quiet "$host"
-            git -C "$host" remote add origin https://github.com/the-omega-institute/trureturing.git
-            git -C "$host" sparse-checkout set --no-cone /Meta/ /global.json '/Directory.*' /.gitignore
-            git -C "$host" fetch --quiet --no-tags --depth=1 --filter=blob:none origin "$revision"
-            git -C "$host" checkout --quiet --detach "$revision"
-            archive_dir="$RUNNER_TEMP/archive-$revision"
-            gh release download "$(jq -r .version "$host/Meta/tools-release.json")" -R the-omega-institute/trureturing-tools \
-              --pattern trureturing-tools.tar.gz --dir "$archive_dir"
-            python3 -I -B ci-detect/tests/installed_selftest.py "$RUNNER_TEMP/installed/trureturing-admission" \
-              "$RUNNER_TEMP/admission-managed/StrataLint.dll" "$host" "$archive_dir/trureturing-tools.tar.gz"
-          done
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9
         with:
           name: trureturing-admission-${{ matrix.platform }}

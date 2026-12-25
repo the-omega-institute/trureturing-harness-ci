@@ -1,0 +1,14 @@
+{
+  "gid": "D5/S0/Carrier/RouteManifestProbe",
+  "path": "D5/S0/Carrier/RouteManifestProbe.lean",
+  "stratum": "S0",
+  "skeleton": [
+    "/- GID: D5/S0/Carrier/RouteManifestProbe",
+    "   generality: G",
+    "   mirror-B: D5/B/S0/Carrier/RouteManifestProbe",
+    "   mirror-E: none(waiver:evidence-not-specified-by-formal-manifest)",
+    "   anchors: []",
+    "   utility: EDIT-ME",
+    "   digest: EDIT-ME -/"
+  ]
+}

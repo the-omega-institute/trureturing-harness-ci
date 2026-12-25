@@ -61,6 +61,9 @@ fn main() {
         std::process::exit(code);
     }
     if let Some((command, options)) = arguments.split_first() {
+        if command == "route" {
+            std::process::exit(trureturing_ci_detect::route::run(options));
+        }
         let result = match command.to_str() {
             Some("project-test") => Some(trureturing_ci_detect::project_test::run(options)),
             Some("solution-project-tests") => {
@@ -92,28 +95,6 @@ fn main() {
                 2
             });
         std::process::exit(result);
-    }
-    if let [command, source] = arguments.as_slice()
-        && command == "selftest-source-inventory"
-    {
-        if let Err(error) = trureturing_ci_detect::selftest_governance::write_inventory(
-            std::path::Path::new(source),
-            io::stdout().lock(),
-        ) {
-            eprintln!("{error}");
-            std::process::exit(2);
-        }
-        return;
-    }
-    if arguments
-        .first()
-        .is_some_and(|command| command == "selftest")
-    {
-        if arguments.len() != 1 {
-            eprintln!("USAGE: StrataLint selftest");
-            std::process::exit(2);
-        }
-        std::process::exit(trureturing_ci_detect::selftest::run());
     }
     if arguments.len() == 1 && arguments[0] == "report-dependency-sources" {
         if let Err(error) = report_dependency_sources() {

@@ -4,10 +4,9 @@ pub mod historical_delta;
 pub mod policy;
 pub mod project_test;
 pub mod report_sources;
+pub mod route;
 pub mod rule_build_inputs;
-pub mod selftest;
-pub mod selftest_governance;
-pub mod selftest_governance_policy;
+#[path = "selftest_namespace/glob.rs"]
 pub mod selftest_namespace;
 pub mod topology_projects;
 

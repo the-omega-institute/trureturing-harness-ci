@@ -10,16 +10,7 @@ pub struct FileMapGlob {
 
 impl FileMapGlob {
     pub fn compile(pattern: &str) -> Result<Self, String> {
-        if pattern.is_empty()
-            || pattern != pattern.trim()
-            || pattern.contains(['\\', '?'])
-            || !pattern.bytes().all(|byte| (b' '..=b'~').contains(&byte))
-            || pattern
-                .split('/')
-                .any(|part| matches!(part, "" | "." | ".."))
-        {
-            return Err(format!("unsafe FILEMAP pattern: {pattern}"));
-        }
+        Self::validate(pattern)?;
 
         let wildcard = if let Some(index) = pattern.find('*') {
             let mut expression = String::from(r"\A");
@@ -53,6 +44,21 @@ impl FileMapGlob {
         })
     }
 
+    pub(crate) fn validate(pattern: &str) -> Result<(), String> {
+        if pattern.is_empty()
+            || pattern != pattern.trim()
+            || pattern.contains(['\\', '?'])
+            || !pattern.bytes().all(|byte| (b' '..=b'~').contains(&byte))
+            || pattern
+                .split('/')
+                .any(|part| matches!(part, "" | "." | ".."))
+        {
+            return Err(format!("unsafe FILEMAP pattern: {pattern}"));
+        }
+
+        Ok(())
+    }
+
     pub fn matches(&self, path: &str) -> bool {
         match &self.wildcard {
             None => path == self.pattern,
@@ -61,12 +67,35 @@ impl FileMapGlob {
                 .is_some_and(|suffix| regex.is_match(suffix)),
         }
     }
+}
 
-    pub(super) fn pattern(&self) -> &str {
-        &self.pattern
+#[test]
+fn filemap_globs_follow_the_managed_star_grammar() {
+    let glob = FileMapGlob::compile("tools/**/test+*.cs").unwrap();
+    for path in [
+        "tools/test+.cs",
+        "tools/a/b/test+One.cs",
+        "tools/test+a\nb.cs",
+    ] {
+        assert!(glob.matches(path), "{path}");
     }
-
-    pub(super) fn exact(&self) -> Option<&str> {
-        self.wildcard.is_none().then_some(&self.pattern)
+    for path in [
+        "tools/a\nb/test+.cs",
+        "Tools/test+.cs",
+        "tools/test+/A.cs",
+        "tools/test+.cs\n",
+    ] {
+        assert!(!glob.matches(path), "{path}");
+    }
+    assert!(
+        FileMapGlob::compile("literal.cs")
+            .unwrap()
+            .matches("literal.cs")
+    );
+    for path in ["a//b", "../file.cs", "a/?", "a/é", "a/.", "/file.cs", "a/"] {
+        assert_eq!(
+            FileMapGlob::compile(path).unwrap_err(),
+            format!("unsafe FILEMAP pattern: {path}")
+        );
     }
 }

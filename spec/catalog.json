@@ -69,6 +69,21 @@
       "evidence": [
         "https://github.com/the-omega-institute/trureturing-harness-ci/issues/127"
       ]
+    },
+    {
+      "id": "admission/semantic-manifest-route",
+      "title": "Route semantic manifests through installed Admission",
+      "behavior": "The researcher guide invokes trureturing-admission route MANIFEST|- with host FILEMAP and domain policy. It receives the original GID, path, stratum and skeleton or the routing refusal. Formal and Blueprint capacity uses the current Git index and worktree, with legacy archive authentication when a Tools pin is present.",
+      "acceptance": [
+        "Compare exit status and output bytes against Tools #155, #226 and #229 for file and stdin, invalid input, capacity on both sides and recovery.",
+        "Verify the production decision functions with Verus and qualify the packaged executable on Linux x64, Linux ARM64 and macOS ARM64. Record the Git source and asset SHA-256.",
+        "Exercise the fixed and ordinary downstream guide after adoption, with a single-component rollback and a clean checkout after aggregate retirement."
+      ],
+      "requires": [],
+      "evidence": [
+        "https://github.com/the-omega-institute/trureturing-harness-ci/issues/194",
+        "https://github.com/the-omega-institute/trureturing/issues/41829"
+      ]
     }
   ],
   "deliveries": []
