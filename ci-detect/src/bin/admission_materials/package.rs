@@ -143,17 +143,40 @@ fn inventory(command: &Path, managed: &Path, runtime: &str) -> Result<Files> {
     paths.sort();
     for path in paths {
         let name = path.to_str().ok_or("invalid published file name")?;
-        let rid = name
-            .strip_prefix("runtimes/")
-            .and_then(|p| p.split('/').next());
-        if decision::include_runtime(rid.map(str::as_bytes), runtime.as_bytes()) {
-            files.insert(format!("managed/{name}"), Input::File(managed.join(path)));
+        let mut parts = name.split('/');
+        let first = parts.next().ok_or("empty publish path")?;
+        match decision::select_member(
+            first.as_bytes(),
+            parts.next().map(str::as_bytes),
+            runtime.as_bytes(),
+        ) {
+            decision::Selection::Reject => {
+                return Err("expected a directory at managed/runtimes".into());
+            }
+            decision::Selection::Skip => continue,
+            decision::Selection::Include => {
+                files.insert(format!("managed/{name}"), Input::File(managed.join(path)));
+            }
         }
     }
     let names: Vec<_> = files.keys().map(|key| key.as_bytes()).collect();
     let absent = LEGACY.map(|name| !decision::contains(&names, name));
-    let present =
-        required.map(|name| decision::contains(&names, format!("managed/{name}").as_bytes()));
+    // The pinned Scribe deps file declares these two native libraries for each RID.
+    let suffix = if runtime == "osx-arm64" {
+        "dylib"
+    } else {
+        "so"
+    };
+    let native = ["libQuestPdfSkia", "libqpdf"]
+        .map(|lib| format!("runtimes/{runtime}/native/{lib}.{suffix}"));
+    let required: Vec<_> = required
+        .into_iter()
+        .chain(native.iter().map(String::as_str))
+        .collect();
+    let present: Vec<_> = required
+        .iter()
+        .map(|name| decision::contains(&names, format!("managed/{name}").as_bytes()))
+        .collect();
     match decision::inventory(&absent, &present) {
         decision::Inventory::Legacy => Err("unexpected legacy admission CLI".into()),
         decision::Inventory::Missing(i) => {

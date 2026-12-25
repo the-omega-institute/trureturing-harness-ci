@@ -7,15 +7,37 @@ verus! {
 
 // File names, the three platform labels and the managed publish layout are
 // supplied by the build. These decisions consume their actual byte slices.
-pub fn include_runtime(directory: Option<&[u8]>, selected: &[u8]) -> (include: bool)
-    ensures include == match directory {
-        None => true,
-        Some(name) => name@ == selected@,
-    },
+pub enum Selection {
+    Reject,
+    Include,
+    Skip,
+}
+
+// ASCII bytes of the literal directory name "runtimes".
+pub open spec fn runtime_root() -> Seq<u8> {
+    seq![114u8, 117, 110, 116, 105, 109, 101, 115]
+}
+
+pub fn select_member(first: &[u8], second: Option<&[u8]>, selected: &[u8]) -> (result: Selection)
+    ensures
+        (result is Reject) == (first@ == runtime_root() && second.is_none()),
+        (result is Include) == (first@ != runtime_root() ||
+            (second matches Some(name) && name@ == selected@)),
+        (result is Skip) == (first@ == runtime_root() &&
+            (second matches Some(name) && name@ != selected@)),
 {
-    match directory {
-        None => true,
-        Some(name) => super::report_bytes_equal(name, selected),
+    let runtimes = [114u8, 117, 110, 116, 105, 109, 101, 115];
+    assert(runtimes@ =~= runtime_root());
+    if !super::report_bytes_equal(first, &runtimes) {
+        return Selection::Include;
+    }
+    match second {
+        None => Selection::Reject,
+        Some(name) => if super::report_bytes_equal(name, selected) {
+            Selection::Include
+        } else {
+            Selection::Skip
+        },
     }
 }
 

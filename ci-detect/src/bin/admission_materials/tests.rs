@@ -96,12 +96,26 @@ fn runtime_filter_preserves_exact_names_and_error_order() {
         put(&root.join(format!("runtimes/{rid}/payload")), b"runtime");
     }
     for rid in ["linux-x64", "linux-arm64", "osx-arm64"] {
+        let suffix = if rid == "osx-arm64" { "dylib" } else { "so" };
+        for lib in ["libQuestPdfSkia", "libqpdf"] {
+            let name = format!("runtimes/{rid}/native/{lib}.{suffix}");
+            assert_eq!(
+                check(rid).err().unwrap().to_string(),
+                format!("missing published admission dependency: {name}")
+            );
+            put(&root.join(name), b"library");
+        }
         let files = check(rid).unwrap();
-        let names: Vec<_> = files
+        let paths: Vec<_> = files
             .keys()
             .filter(|n| n.starts_with("managed/runtimes/"))
             .collect();
-        assert_eq!(names, [&format!("managed/runtimes/{rid}/payload")]);
+        assert_eq!(paths.len(), 3);
+        assert!(
+            paths
+                .iter()
+                .all(|name| name.starts_with(&format!("managed/runtimes/{rid}/")))
+        );
     }
 }
 
@@ -177,4 +191,35 @@ fn deterministic_ordered_archive_replaces_output_only_after_success() {
         assert_eq!(body, b"payload");
     }
     assert!(entries.next().is_none());
+}
+
+#[test]
+fn reject_runtime_files_and_links_without_touching_previous_archive() {
+    let tmp = tempfile::tempdir().unwrap();
+    let root = tmp.path();
+    let path = root.join("runtimes");
+    let out = root.join("archive");
+    let check = || build(root, root, root, root, "linux-x64", &out);
+    put(&out, b"previous");
+    put(&path, b"file");
+    for link in [false, true] {
+        if link {
+            fs::remove_file(&path).unwrap();
+            std::os::unix::fs::symlink(&out, &path).unwrap();
+        }
+        assert_eq!(
+            check().unwrap_err().to_string(),
+            "expected a directory at managed/runtimes"
+        );
+        assert_eq!(fs::read(&out).unwrap(), b"previous");
+    }
+    fs::remove_file(&path).unwrap();
+    for name in required("linux-x64").unwrap() {
+        put(&root.join(name), b"input");
+    }
+    for lib in ["libQuestPdfSkia", "libqpdf"] {
+        put(&path.join(format!("linux-x64/native/{lib}.so")), b"library");
+    }
+    let files = inventory(root, root, "linux-x64").unwrap();
+    assert!(files.contains_key("managed/runtimes/linux-x64/native/libqpdf.so"));
 }
