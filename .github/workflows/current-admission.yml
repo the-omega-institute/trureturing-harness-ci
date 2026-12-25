@@ -329,73 +329,76 @@ jobs:
           cd "$RUNNER_TEMP/consumer"
           git init -q
           touch changed
-          for stage in original installed; do
-            if test "$stage" = original; then cmd=(dotnet "$RUNNER_TEMP/reference/managed/StrataLint.dll"); else cmd=("$RUNNER_TEMP/installed/trureturing-admission"); fi
-            for case in invalid empty source protected source-order delta delta-missing-base; do
-              case "$case" in
-                invalid) args=(check-current --protected-base HEAD --changed-paths-from changed) ;;
-                empty) args=(check-current --changed-paths-from changed) ;;
-                source) args=(check-source --current) ;;
-                protected) args=(check-source --current --protected-base HEAD) ;;
-                source-order) args=(check-source --protected-base HEAD --current) ;;
-                delta) args=(check-delta --protected-base HEAD --changed-paths-from changed) ;;
-                delta-missing-base) args=(check-delta --changed-paths-from changed) ;;
-              esac
-              rc=0
-              "${cmd[@]}" "${args[@]}" > "$RUNNER_TEMP/$stage-$case.out" 2> "$RUNNER_TEMP/$stage-$case.err" || rc=$?
-              test "$rc" -eq 2
-              grep '^INFRASTRUCTURE_FAILURE ' "$RUNNER_TEMP/$stage-$case.err" > "$RUNNER_TEMP/$stage-$case.failure"
-            done
-          done
-          for case in invalid empty source protected source-order delta delta-missing-base; do
-            cmp "$RUNNER_TEMP/original-$case.failure" "$RUNNER_TEMP/installed-$case.failure"
-            cmp "$RUNNER_TEMP/original-$case.out" "$RUNNER_TEMP/installed-$case.out"
-          done
-          # A valid empty manifest reaches Scribe. An option error must still
-          # win before the first CLR request, even with a missing assembly.
           cli="$RUNNER_TEMP/installed/trureturing-admission"
           managed="$RUNNER_TEMP/installed/managed"
+
+          # CI 535149eb pins Tools c15570bb. CI fe6d5dca and run 51432138535
+          # supply the Scribe withdrawal contract. Keep captures outside the checkout.
+          expected="$RUNNER_TEMP/expected"
+          actual="$RUNNER_TEMP/actual"
+          mkdir "$expected" "$actual"
+          printf '%s\n' 'INFRASTRUCTURE_FAILURE USAGE: check-current [--scope-base SHA] | check-delta --protected-base SHA. Supply --changed-paths-from FILE [--scoped-reports-from FILE]' > "$expected/usage"
+          printf '%s\n' 'INFRASTRUCTURE_FAILURE missing producer registration: Meta/ReportProducers/scribe-content.json' > "$expected/producer"
+          printf '%s\n' 'INFRASTRUCTURE_FAILURE current snapshot lacks Meta/domains.yaml' > "$expected/domains"
+          printf '%s\n' 'INFRASTRUCTURE_FAILURE delta requires an explicit 40-hex base commit SHA' > "$expected/base"
+          printf '%s\n' 'INFRASTRUCTURE_FAILURE USAGE: StrataLint check-source --current [--protected-base SHA]' > "$expected/source-usage"
+          printf 'INFRASTRUCTURE_FAILURE Missing Scribe installation file %s/StrataLint.Scribe.dll\n' "$(cd "$managed" && pwd -P)" > "$expected/missing"
+
+          check_admission() {
+            local status=$1 stdout=$2 rc=0
+            shift 2
+            "$@" > "$actual/out" 2> "$actual/err" || rc=$?
+            test "$rc" -eq "$status"
+            cmp "$stdout" "$actual/out"
+          }
+
+          # Only stage timing is variable. Compare the remaining stderr in order.
+          check_stage_failure() {
+            local failure=$1
+            shift
+            check_admission 2 /dev/null "$cli" "$@"
+            grep -avE '^[{].*"event"[[:space:]]*:[[:space:]]*"gate_stage_timing".*[}]$' "$actual/err" > "$actual/failure"
+            cmp "$failure" "$actual/failure"
+          }
+
+          check_admission 2 /dev/null "$cli" check-current --protected-base HEAD --changed-paths-from changed
+          cmp "$expected/usage" "$actual/err"
+          check_stage_failure "$expected/producer" check-current --changed-paths-from changed
+          cat "$actual/failure"
+          check_stage_failure "$expected/domains" check-source --current
+          check_stage_failure "$expected/base" check-source --current --protected-base HEAD
+          check_admission 2 /dev/null "$cli" check-source --protected-base HEAD --current
+          cmp "$expected/source-usage" "$actual/err"
+          check_stage_failure "$expected/base" check-delta --protected-base HEAD --changed-paths-from changed
+          check_admission 2 /dev/null "$cli" check-delta --changed-paths-from changed
+          cmp "$expected/usage" "$actual/err"
+
+          # Option errors precede CLR startup. A valid empty manifest needs Scribe.
           for file in StrataLint.dll StrataLint.deps.json StrataLint.runtimeconfig.json StrataLint.Scribe.Tests.dll; do
             test ! -e "$managed/$file"
           done
-          grep -Fx 'INFRASTRUCTURE_FAILURE missing producer registration: Meta/ReportProducers/scribe-content.json' "$RUNNER_TEMP/installed-empty.failure"
           mv "$managed/StrataLint.Scribe.dll" "$RUNNER_TEMP/saved.dll"
-          rc=0
-          "$cli" check-current --protected-base HEAD --changed-paths-from changed > invalid.out 2> invalid.err || rc=$?
-          test "$rc" -eq 2
-          cmp invalid.out "$RUNNER_TEMP/installed-invalid.out"
-          cmp invalid.err "$RUNNER_TEMP/installed-invalid.err"
-          rc=0
-          "$cli" check-current --changed-paths-from changed > missing.out 2> missing.err || rc=$?
-          test "$rc" -eq 2
-          test ! -s missing.out
-          grep -E '^INFRASTRUCTURE_FAILURE Missing Scribe installation file .*/managed/StrataLint[.]Scribe[.]dll$' missing.err
-          # The audit must use the index even without the Scribe application.
-          for state in empty blocked recovered; do
-            case "$state" in
-              empty) expected=0 ;;
-              blocked)
-                awk 'BEGIN {for(i=0;i<1001;i++) print "x"}' > audited.md
-                git add audited.md
-                : > audited.md
-                expected=1 ;;
-              recovered) git add audited.md; expected=0 ;;
-            esac
-            for stage in reference installed; do
-              rc=0
-              "$RUNNER_TEMP/$stage/trureturing-admission" capacity-audit > "$stage.out" 2> "$stage.err" || rc=$?
-              test "$rc" -eq "$expected"
-            done
-            cmp reference.out installed.out
-            cmp reference.err installed.err
-          done
+          check_admission 2 /dev/null "$cli" check-current --protected-base HEAD --changed-paths-from changed
+          cmp "$expected/usage" "$actual/err"
+          check_stage_failure "$expected/missing" check-current --changed-paths-from changed
+          cat "$actual/failure"
+
+          # Audit the index while Scribe is absent, including a shortened worktree file.
+          printf '%s\n' 'CAPACITY_AUDIT audited.md: artifact spans 1001 lines (hard limit 1000)' > "$expected/capacity"
+          check_admission 0 /dev/null "$cli" capacity-audit
+          cmp /dev/null "$actual/err"
+          awk 'BEGIN {for(i=0;i<1001;i++) print "x"}' > audited.md
+          git add audited.md
+          : > audited.md
+          check_admission 1 "$expected/capacity" "$cli" capacity-audit
+          cmp /dev/null "$actual/err"
+          git add audited.md
+          check_admission 0 /dev/null "$cli" capacity-audit
+          cmp /dev/null "$actual/err"
+
           mv "$RUNNER_TEMP/saved.dll" "$managed/StrataLint.Scribe.dll"
-          rc=0
-          "$cli" check-current --changed-paths-from changed > restored.out 2> restored.err || rc=$?
-          test "$rc" -eq 2
-          cmp restored.out "$RUNNER_TEMP/installed-empty.out"
-          grep '^INFRASTRUCTURE_FAILURE ' restored.err > restored.failure
-          cmp restored.failure "$RUNNER_TEMP/installed-empty.failure"
+          check_stage_failure "$expected/producer" check-current --changed-paths-from changed
+
           mkdir Golden
           cat > Golden/gate-authority-roots.toml <<'TOML'
           schema = "gate-authority-roots-v1"
@@ -403,27 +406,25 @@ jobs:
           root_id = "Makefile/gate"
           entrypoint = "Makefile"
           TOML
+          # GateAuthorityReader hashes the domain, NUL and canonical authority
+          # with a zero old-build digest and the SHA-256 of the literal "gate:\n".
+          printf '%s\n' 'GATE_AUTHORITY_CHECK roots=1 authority_sha256=7a755ff3b6005b4ced4b67f80860f6e386bba7ffd27b8dce78d9b0b4da9b0418' > "$expected/gate"
+          printf '%s\n' 'GATE_AUTHORITY_STALE root=Makefile/gate entrypoint=Makefile no longer mentions target=gate' > "$expected/changed"
+          printf '%s\n' 'GATE_AUTHORITY_STALE root=Makefile/gate entrypoint=Makefile is missing' > "$expected/stale"
+          printf '%s\n' 'GATE_AUTHORITY_INVALID catalog fields are not closed' > "$expected/invalid"
+          gate=(env PATH="$RUNNER_TEMP/no-runtime" "$cli" gate-authority --check)
           printf 'gate:\n' > Makefile
-          for state in valid changed stale invalid; do
-            case "$state" in
-              valid) expected=0 ;;
-              changed) printf 'other:\n' > Makefile; expected=1 ;;
-              stale) rm Makefile; expected=1 ;;
-              invalid) echo 'schema = "unknown"' > Golden/gate-authority-roots.toml; expected=2 ;;
-            esac
-            for implementation in original installed; do
-              if test "$implementation" = original; then
-                command=(dotnet "$RUNNER_TEMP/reference/managed/StrataLint.dll")
-              else
-                command=(env PATH="$RUNNER_TEMP/no-runtime" "$RUNNER_TEMP/installed/trureturing-admission")
-              fi
-              rc=0
-              "${command[@]}" gate-authority --check > "$implementation.out" 2> "$implementation.err" || rc=$?
-              test "$rc" -eq "$expected"
-            done
-            cmp original.out installed.out
-            cmp original.err installed.err
-          done
+          check_admission 0 "$expected/gate" "${gate[@]}"
+          cmp /dev/null "$actual/err"
+          printf 'other:\n' > Makefile
+          check_admission 1 /dev/null "${gate[@]}"
+          cmp "$expected/changed" "$actual/err"
+          rm Makefile
+          check_admission 1 /dev/null "${gate[@]}"
+          cmp "$expected/stale" "$actual/err"
+          echo 'schema = "unknown"' > Golden/gate-authority-roots.toml
+          check_admission 2 /dev/null "${gate[@]}"
+          cmp "$expected/invalid" "$actual/err"
       - name: Compare the registered successor memberships from the installed Scribe executable
         shell: bash
         run: |
