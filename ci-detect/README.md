@@ -71,8 +71,14 @@ This preflight checks the six-line or seven-line header shape, required keys,
 LF line count, worktree membership and the containing directory's visible
 `*.lean` entries. Both limits allow equality. For G modules it follows textual
 D5 imports in breadth-first order, reporting reachable I and E modules.
-Missing imports are skipped. Full admission checks GID identity and the
-compiled import graph separately.
+Missing imports are skipped. When invalid UTF-8 interrupts the first module
+token of a root import that could still name a D5 module, the check refuses
+the file without looking up a partial path. A decoded separator or other
+character outside the ASCII module alphabet, including U+FFFD, ends the
+token. Invalid bytes in a trailing comment or after a declaration cutoff
+do not invalidate that import. Earlier completed findings survive a later
+read failure. Imported files still require UTF-8 on the lines read. Full
+admission checks GID identity and the compiled import graph separately.
 
 Run `trureturing-admission header-check --dirs DIR...` before adding a file.
 This counts direct regular files after repository-relative exclusions and
@@ -89,8 +95,10 @@ expected results, including refusal of the full directory. Failure exits 1.
 
 Verus checks header error priority, LF counting, both capacity comparisons,
 the layer decision, selftest exit expectations and batch exit aggregation.
-Rust command tests exercise file access, parsing, graph traversal and
-rendering with Git mocked at the process boundary.
+It checks the ASCII module boundary and the decision to follow, skip or
+reject given the decoded prefix and the decoder error flag. Line splitting,
+UTF-8 decoding, file access, traversal and rendering are tested in Rust
+with Git mocked at the process boundary.
 
 ## Current Admission
 
