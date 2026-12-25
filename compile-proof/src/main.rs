@@ -203,13 +203,27 @@ fn run(name: &str, interrupted: &AtomicUsize) -> Result<i32> {
     let source = if capability {
         None
     } else {
-        Some(source_text(&cwd.join(BAN_SOURCE))?)
+        match source_text(&cwd.join(BAN_SOURCE)) {
+            Ok(text) => Some(text),
+            Err(error) if full => return Err(capture::lookup_error().map_or(error, Into::into)),
+            Err(error) => return Err(error),
+        }
     };
     let engine = installation.join("managed/StrataLint.Engine.dll");
     let mut transcript = String::new();
     let mut step =
         |args: &[&str], fixture_build: bool, stage: &str| -> Result<Option<CompilerObservation>> {
-            let (raw_exit, diagnostics) = capture::dotnet(cwd, &engine, args, interrupted)?;
+            // Capture is atomic per SDK invocation. Earlier stages have already
+            // completed even if the next pipe overflows, times out or fails to start.
+            let (raw_exit, diagnostics) = match capture::dotnet(cwd, &engine, args, interrupted) {
+                Ok(result) => result,
+                Err(error) => {
+                    if interrupted.load(Ordering::SeqCst) == 0 {
+                        std::io::stdout().lock().write_all(transcript.as_bytes())?;
+                    }
+                    return Err(error);
+                }
+            };
             transcript.push_str(&diagnostics);
             if !policy::completed(fixture_build, raw_exit) {
                 std::io::stdout().lock().write_all(transcript.as_bytes())?;

@@ -36,10 +36,23 @@ host file. Replace exactly one registered capability reference with the
 installed assembly and use the same locked direct analyzer as the banned
 fixture. Never synthesize an API or a compiler result.
 
+If the source of a complete local banned project cannot be read, report
+a failed dotnet path lookup first. This check starts no SDK process and
+cannot detect loader failures in an executable found on PATH.
+
 Run locked restore, then the Engine prerequisite for a full capability
 project, then the negative build with dependencies and restore disabled.
 Each SDK invocation has a 300-second deadline and 16 MiB per output stream.
-Append stdout before stderr for each step. Only the final build supplies
+Append stdout before stderr for each completed step. A launch failure,
+overflow or timeout retains those steps and omits the incomplete step.
+On timeout, sample the byte counts, observed EOFs and child exit state
+before cleanup. Event numbers reflect observation order. The native poll
+loop reports its own states and has no CLR tasks or cancellation token.
+On interruption, forward the signal to the SDK process group, stop any
+remaining group members and wait for the direct child before propagating
+the signal. Orphaned descendants need a system or parent reaper.
+
+Only the final build supplies
 diagnostics. The success record requires exit 1 from that compiler, only the
 expected errors and either CS7036 naming metaClear or RS0030 for precisely
 the nonempty set of marked rows. A match returns 0, a failed proof returns 1

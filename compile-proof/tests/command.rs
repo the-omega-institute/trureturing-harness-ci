@@ -14,6 +14,9 @@ const ENGINE: &str = "tools/StrataLint.Engine/StrataLint.Engine.csproj";
 const SOURCE: &str = "tools/tests/BannedApiCompileFailProof/BannedApiViolations.cs";
 const CAP_ERROR: &str = "MissingCapability.cs(13,27): error CS7036: missing 'metaClear'\n";
 const BAN_ERROR: &str = "BannedApiViolations.cs(2,4): error RS0030: banned\n";
+const OVERFLOW: &str =
+    "INFRASTRUCTURE_FAILURE compile-proof: process output exceeded 16777216 bytes\n";
+const LIMIT: usize = 16 * 1024 * 1024;
 const RESTORE: &str = "out\nerr\n";
 
 fn main() {
@@ -174,7 +177,25 @@ fn main() {
         "",
         "INFRASTRUCTURE_FAILURE compile-proof: ambiguous capability Engine project reference\n",
     );
+    for stream in ["stdout", "stderr"] {
+        run(BAN, &format!("over-{stream}"), 2, RESTORE, OVERFLOW);
+        run(
+            BAN,
+            &format!("exact-{stream}"),
+            1,
+            &format!("{RESTORE}{}", "x".repeat(LIMIT)),
+            "COMPILATION_PROOF_FAILED banned-api-proof\n",
+        );
+    }
     put(&host, ENGINE, "");
+    run(CAP, "over-engine", 2, RESTORE, OVERFLOW);
+    run(
+        CAP,
+        "over-stderr",
+        2,
+        &format!("{RESTORE}engine\n"),
+        OVERFLOW,
+    );
     run(
         CAP,
         "prerequisite",
@@ -191,6 +212,50 @@ fn main() {
     );
     put(&host, BAN_PROJECT, "");
     fs::remove_file(host.join(SOURCE)).unwrap();
+    for path in [Path::new(""), scratch.as_path()] {
+        let result = Command::new(&cli)
+            .args(["compile-proof", BAN])
+            .current_dir(&host)
+            .env_clear()
+            .env("PATH", path)
+            .output()
+            .unwrap();
+        assert_eq!(result.status.code(), Some(2));
+        assert_eq!(result.stdout, b"");
+        assert_eq!(
+            result.stderr,
+            b"INFRASTRUCTURE_FAILURE compile-proof: No such file or directory (os error 2)\n"
+        );
+    }
+    let denied = tmp.path().join("denied");
+    put(&denied, "dotnet", "");
+    for (dirs, diagnostic) in [
+        (
+            vec![&denied, &scratch],
+            "Permission denied (os error 13)".to_owned(),
+        ),
+        (
+            vec![&denied, &bin],
+            format!(
+                "Could not find file '{}'.",
+                host.canonicalize().unwrap().join(SOURCE).display()
+            ),
+        ),
+    ] {
+        let result = Command::new(&cli)
+            .args(["compile-proof", BAN])
+            .current_dir(&host)
+            .env_clear()
+            .env("PATH", env::join_paths(dirs).unwrap())
+            .output()
+            .unwrap();
+        assert_eq!(result.status.code(), Some(2));
+        assert!(result.stdout.is_empty());
+        assert_eq!(
+            String::from_utf8(result.stderr).unwrap(),
+            format!("INFRASTRUCTURE_FAILURE compile-proof: {diagnostic}\n")
+        );
+    }
     run(
         BAN,
         "missing source",
@@ -269,6 +334,9 @@ fn mock_compiler() -> ! {
         ]
     {
         assert!(cap && Path::new(ENGINE).is_file());
+        if case == "over-engine" {
+            std::io::stdout().write_all(&vec![b'x'; LIMIT + 1]).unwrap();
+        }
         println!("engine");
         process::exit(i32::from(case == "prerequisite"));
     }
@@ -284,6 +352,16 @@ fn mock_compiler() -> ! {
             "-nr:false"
         ]
     );
+    if case.starts_with("over-") || case.starts_with("exact-") {
+        let mut pipe: Box<dyn Write> = if case.ends_with("stdout") {
+            Box::new(std::io::stdout())
+        } else {
+            Box::new(std::io::stderr())
+        };
+        pipe.write_all(&vec![b'x'; LIMIT + usize::from(case.starts_with("over-"))])
+            .unwrap();
+        process::exit(0);
+    }
     match case.as_str() {
         "compiled" => process::exit(0),
         "failed" => process::exit(2),
