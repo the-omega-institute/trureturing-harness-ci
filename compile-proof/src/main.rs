@@ -168,15 +168,40 @@ struct Response {
     stdout: Vec<u8>,
     stderr: Vec<u8>,
     success: Vec<u8>,
+    // Only failures inside the launched command follow its stderr.
+    // Outer parsing, acceptance and delivery retain the caller's stderr.
+    error_route: Option<policy::OutputRoute>,
 }
 
-// CliApplication reports unwritable console output separately from a
-// failed compiler invocation. Its Unix EBADF mapping has no path argument.
-fn output_error(response: &mut Response) -> io::Result<()> {
-    writeln!(
-        response.stderr,
-        "INFRASTRUCTURE_FAILURE output: Access to the path is denied."
-    )
+impl Response {
+    fn diagnostic(&mut self, text: &str) {
+        let route = self.error_route.unwrap_or(policy::OutputRoute::Stderr);
+        if let Some(pipe) = capture::destination(route, &mut self.stdout, &mut self.stderr) {
+            pipe.extend_from_slice(text.as_bytes());
+        }
+    }
+
+    // CliApplication reports output failure only when it has bytes to
+    // deliver. Earlier launch, source or SDK errors keep their precedence.
+    fn output_failed(&mut self, route: policy::OutputRoute, bytes: &[u8]) -> bool {
+        if policy::output_denied(route, !bytes.is_empty()) {
+            self.diagnostic("INFRASTRUCTURE_FAILURE output: Access to the path is denied.\n");
+            return true;
+        }
+        #[cfg(target_os = "linux")]
+        if route == policy::OutputRoute::Full
+            && !bytes.is_empty()
+            && let Err(error) = capture::write_full(bytes)
+        {
+            let message = error.to_string();
+            let detail = message
+                .rsplit_once(" (os error ")
+                .map_or(message.as_str(), |(s, _)| s);
+            self.diagnostic(&format!("INFRASTRUCTURE_FAILURE output: {detail}\n"));
+            return true;
+        }
+        false
+    }
 }
 
 fn run(name: &str, interrupted: &AtomicUsize, response: &mut Response) -> Result<i32> {
@@ -221,6 +246,7 @@ fn run(name: &str, interrupted: &AtomicUsize, response: &mut Response) -> Result
     if forwarding.route == policy::OutputRoute::Unknown {
         return Err("could not verify the forwarded dotnet output and runtime settings".into());
     }
+    response.error_route = Some(forwarding.error_route);
     // A launcher cannot redirect subsequent reads or builds by swapping
     // the selected directory, even if its path is unchanged.
     let current = cwd.metadata()?;
@@ -235,25 +261,25 @@ fn run(name: &str, interrupted: &AtomicUsize, response: &mut Response) -> Result
     } else {
         None
     };
-    let mut has_transcript = false;
+    let mut first_byte = None;
     let mut step =
         |args: &[&str], fixture_build: bool, stage: &str| -> Result<Option<CompilerObservation>> {
             // Only completed invocations contribute to the transcript.
             let (raw_exit, diagnostics) =
                 capture::dotnet(cwd, &engine, &sdk_root, &forwarding, args, interrupted)?;
-            has_transcript |= !diagnostics.is_empty();
-            if forwarding.route == policy::OutputRoute::Visible {
-                response.stdout.extend_from_slice(diagnostics.as_bytes());
+            first_byte = first_byte.or_else(|| diagnostics.as_bytes().first().copied());
+            if let Some(pipe) =
+                capture::destination(forwarding.route, &mut response.stdout, &mut response.stderr)
+            {
+                pipe.extend_from_slice(diagnostics.as_bytes());
             }
             if !policy::completed(fixture_build, raw_exit) {
-                if policy::output_denied(forwarding.route, has_transcript) {
-                    output_error(response)?;
+                if response.output_failed(forwarding.route, first_byte.as_slice()) {
                     return Ok(None);
                 }
-                writeln!(
-                    response.stderr,
-                    "INFRASTRUCTURE_FAILURE compile-proof {stage} failed"
-                )?;
+                response.diagnostic(&format!(
+                    "INFRASTRUCTURE_FAILURE compile-proof {stage} failed\n"
+                ));
                 return Ok(None);
             }
             Ok(Some(CompilerObservation {
@@ -305,12 +331,12 @@ fn run(name: &str, interrupted: &AtomicUsize, response: &mut Response) -> Result
     else {
         return Ok(2);
     };
-    // A completed observation always has a JSON payload, even when both
-    // compiler streams are empty. Preserve bytes from the forwarder.
-    if policy::output_denied(forwarding.route, true) {
-        output_error(response)?;
+    // A completed observation always includes the raw exit status, even
+    // with empty compiler streams. Preserve bytes from the forwarder.
+    if response.output_failed(forwarding.route, obs.raw_exit.to_string().as_bytes()) {
         return Ok(2);
     }
+    response.error_route = None;
     response.stderr.clear();
     // The outer command parsed one JSON observation. Keep the parser's
     // diagnostics for malformed forwarder text. Even valid JSON from the
@@ -397,6 +423,13 @@ fn main() {
             &mut response,
         )
     })();
+    let outcome = match outcome {
+        Err(error) if response.error_route.is_some() => {
+            response.diagnostic(&format!("INFRASTRUCTURE_FAILURE compile-proof: {error}\n"));
+            Ok(2)
+        }
+        other => other,
+    };
     // No child or temporary project remains. Enable default termination before
     // checking the flag, so a signal cannot fall between that check and a
     // blocking write. Leave the caller's shared pipe descriptor flags intact.

@@ -47,14 +47,60 @@ const ROLL_FORWARD: [&str; 3] = [
 ];
 type RollForward = [Option<std::ffi::OsString>; ROLL_FORWARD.len()];
 
+// Linux assigns /dev/full character device 1:7. Never reopen an arbitrary
+// destination supplied by a forwarder or write into the observed pipes.
+#[cfg(target_os = "linux")]
+fn full_device(metadata: &std::fs::Metadata) -> bool {
+    use std::os::unix::fs::{FileTypeExt, MetadataExt};
+    metadata.file_type().is_char_device() && metadata.rdev() == libc::makedev(1, 7)
+}
+
+#[cfg(target_os = "linux")]
+pub fn write_full(bytes: &[u8]) -> io::Result<()> {
+    use std::io::Write;
+    let mut device = OpenOptions::new()
+        .write(true)
+        .custom_flags(libc::O_NOFOLLOW | libc::O_NONBLOCK)
+        .open("/dev/full")?;
+    if !full_device(&device.metadata()?) {
+        return Err(io::ErrorKind::InvalidInput.into());
+    }
+    device.write_all(bytes)
+}
+
+pub fn destination<'a>(
+    route: OutputRoute,
+    stdout: &'a mut Vec<u8>,
+    stderr: &'a mut Vec<u8>,
+) -> Option<&'a mut Vec<u8>> {
+    match route {
+        OutputRoute::Visible => Some(stdout),
+        OutputRoute::Stderr => Some(stderr),
+        _ => None,
+    }
+}
+
 #[derive(Default)]
 pub struct Forwarding {
     pub route: OutputRoute,
+    pub error_route: OutputRoute,
     settings: Option<RollForward>,
     observed_host: Option<PathBuf>,
 }
 
 impl Forwarding {
+    fn append(&self, output: &mut Output, result: Output) {
+        output.status = result.status;
+        for (route, bytes) in [
+            (self.route, result.stdout),
+            (self.error_route, result.stderr),
+        ] {
+            if let Some(pipe) = destination(route, &mut output.stdout, &mut output.stderr) {
+                pipe.extend(bytes);
+            }
+        }
+    }
+
     // Retain only the first value of each host policy key, as getenv does.
     fn setting(settings: &mut RollForward, entry: &[u8]) {
         if let Some(pos) = entry.iter().position(|&b| b == b'=') {
@@ -79,10 +125,10 @@ impl Forwarding {
 
     // A forwarder can print its own inventory and redirect the muxer's stdout.
     #[cfg(target_os = "linux")]
-    fn output_route(pid: u32, stdout: i32) -> io::Result<OutputRoute> {
+    fn output_route(pid: u32, descriptor: i32, pipes: [i32; 2]) -> io::Result<OutputRoute> {
         use std::os::unix::fs::MetadataExt;
         let dir = PathBuf::from(format!("/proc/{pid}/fd"));
-        let target = dir.join("1");
+        let target = dir.join(descriptor.to_string());
         // procfs exposes access mode on the link itself. The dynamic
         // loader can temporarily reuse a closed fd 1 for a read-only file.
         match std::fs::symlink_metadata(&target) {
@@ -95,13 +141,15 @@ impl Forwarding {
             Err(e) => return Err(e),
             Ok(_) => {}
         }
-        let pipe = std::fs::metadata(format!("/proc/self/fd/{stdout}"))?;
         let fd = std::fs::metadata(target)?;
-        Ok(if (fd.dev(), fd.ino()) == (pipe.dev(), pipe.ino()) {
-            OutputRoute::Visible
-        } else {
-            OutputRoute::Redirected
-        })
+        if full_device(&fd) {
+            return Ok(OutputRoute::Full);
+        }
+        let same = |pipe| -> io::Result<bool> {
+            let file = std::fs::metadata(format!("/proc/self/fd/{pipe}"))?;
+            Ok((fd.dev(), fd.ino()) == (file.dev(), file.ino()))
+        };
+        Ok(crate::policy::pipe_route(same(pipes[0])?, same(pipes[1])?))
     }
 
     fn configure(&self, cmd: &mut Command) {
@@ -117,10 +165,10 @@ impl Forwarding {
     }
 
     #[cfg(any(target_os = "linux", target_os = "macos"))]
-    fn sample(pid: u32, stdout: i32, host: PathBuf) -> Self {
-        let route = Self::output_route(pid, stdout).unwrap_or(OutputRoute::Unknown);
+    fn sample(pid: u32, pipes: [i32; 2], host: PathBuf) -> Self {
         Self {
-            route,
+            route: Self::output_route(pid, 1, pipes).unwrap_or(OutputRoute::Unknown),
+            error_route: Self::output_route(pid, 2, pipes).unwrap_or(OutputRoute::Unknown),
             settings: Self::roll_forward(pid).ok(),
             observed_host: Some(host),
         }
@@ -136,6 +184,7 @@ impl Forwarding {
         self.settings = None;
         if self.observed_host.is_none() && program == Some(&host) {
             self.route = OutputRoute::Visible;
+            self.error_route = OutputRoute::Stderr;
             return true;
         }
         self.route = OutputRoute::Unknown;
@@ -220,7 +269,7 @@ fn live_muxer(pid: u32) -> Option<PathBuf> {
 impl Launcher {
     // A debugger may own exec stops. Bracket each live observation by the
     // same executable and bind it again to the muxer's final root.
-    fn sample_live(&mut self, stdout: i32) {
+    fn sample_live(&mut self, pipes: [i32; 2]) {
         let Some(host) = executable(self.pid) else {
             return;
         };
@@ -239,7 +288,7 @@ impl Launcher {
             self.forwarding = Forwarding::default();
             return;
         }
-        let sample = Forwarding::sample(self.pid, stdout, host.clone());
+        let sample = Forwarding::sample(self.pid, pipes, host.clone());
         if executable(self.pid).as_ref() == Some(&host) {
             self.live = host
                 .parent()
@@ -267,7 +316,7 @@ impl Launcher {
         }
     }
 
-    fn observe(&mut self, stdout: i32) -> io::Result<()> {
+    fn observe(&mut self, pipes: [i32; 2]) -> io::Result<()> {
         // SAFETY: wait for stops only, on our direct child. Do not consume
         // exit events: the pipe loop and group cleanup own the final wait.
         let mut info: libc::siginfo_t = unsafe { std::mem::zeroed() };
@@ -288,7 +337,7 @@ impl Launcher {
         }
         if info.si_code != libc::CLD_TRAPPED {
             if self.first_exec {
-                self.sample_live(stdout);
+                self.sample_live(pipes);
             }
             return Ok(());
         }
@@ -302,11 +351,15 @@ impl Launcher {
             self.first_exec = false;
             self.live = live_muxer(self.pid);
             self.forwarding = Forwarding::default();
+            // execvp may skip an executable whose interpreter is absent.
+            // Only the first successful image can establish a direct launch.
+            // Every later exec must supply its own forwarding observations.
+            self.program = if first { executable(self.pid) } else { None };
             if !first
                 && let Some(path) = executable(self.pid)
                 && path.file_name().is_some_and(|name| name == "dotnet")
             {
-                self.forwarding = Forwarding::sample(self.pid, stdout, path);
+                self.forwarding = Forwarding::sample(self.pid, pipes, path);
             }
             if first {
                 // SAFETY: only the stopped child's exec notifications change.
@@ -382,8 +435,13 @@ pub fn launch(cwd: &Path, engine: &Path, interrupted: &AtomicUsize) -> Result<La
         .or(launcher.live);
     if let Some(dir) = &root {
         let settings_known = forwarding.bind(launcher.program.as_deref(), dir);
-        if !crate::policy::launch_observed(forwarding.route, settings_known) {
+        if !crate::policy::launch_observed(forwarding.route, settings_known)
+            || !crate::policy::launch_observed(forwarding.error_route, settings_known)
+        {
             output.stdout.clear();
+            if forwarding.route == OutputRoute::Stderr {
+                output.stderr.clear();
+            }
             forwarding.route = OutputRoute::Unknown;
             return Ok(Launch {
                 output,
@@ -404,11 +462,7 @@ pub fn launch(cwd: &Path, engine: &Path, interrupted: &AtomicUsize) -> Result<La
         };
         let inventory = capture(resolve().arg("--list-runtimes"), None, interrupted)?;
         if !inventory.status.success() {
-            output.status = inventory.status;
-            if forwarding.route == OutputRoute::Visible {
-                output.stdout.extend(inventory.stdout);
-            }
-            output.stderr.extend(inventory.stderr);
+            forwarding.append(&mut output, inventory);
             return Ok(Launch {
                 output,
                 root,
@@ -417,20 +471,15 @@ pub fn launch(cwd: &Path, engine: &Path, interrupted: &AtomicUsize) -> Result<La
         }
         // Strip one whole inventory, never individual matching lines. A
         // forwarder's preceding bytes survive later infrastructure errors.
-        let prefix = crate::policy::visible_prefix(
-            &output.stdout,
-            &inventory.stdout,
-            forwarding.route != OutputRoute::Visible,
-        );
-        if let Some(n) = prefix {
-            output.stdout.truncate(n);
+        let mut prefix = Some(output.stdout.len());
+        if let Some(pipe) = destination(forwarding.route, &mut output.stdout, &mut output.stderr) {
+            prefix = crate::policy::visible_prefix(pipe, &inventory.stdout, false);
+            if let Some(n) = prefix {
+                pipe.truncate(n);
+            }
         }
         let resolved = capture(&mut resolve(), None, interrupted)?;
-        output.status = resolved.status;
-        if forwarding.route == OutputRoute::Visible {
-            output.stdout.extend(resolved.stdout);
-        }
-        output.stderr.extend(resolved.stderr);
+        forwarding.append(&mut output, resolved);
         if prefix.is_none() && output.status.success() {
             return Ok(Launch {
                 output,
@@ -442,6 +491,9 @@ pub fn launch(cwd: &Path, engine: &Path, interrupted: &AtomicUsize) -> Result<La
         // A successful opaque launcher has no attributable inventory. Do not
         // leak a runtime list or infer its hidden installation.
         output.stdout.clear();
+        if forwarding.route == OutputRoute::Stderr {
+            output.stderr.clear();
+        }
     }
     Ok(Launch {
         output,
@@ -698,9 +750,9 @@ fn capture_process(
     let deadline = budget.map(|limit| Instant::now() + limit);
     let mut read = || -> Result<Output> {
         let mut stdout = child.stdout.take().unwrap();
-        #[cfg(any(target_os = "linux", target_os = "macos"))]
-        let stdout_fd = stdout.as_raw_fd();
         let mut stderr = child.stderr.take().unwrap();
+        #[cfg(any(target_os = "linux", target_os = "macos"))]
+        let descriptors = [stdout.as_raw_fd(), stderr.as_raw_fd()];
         let mut poll = [stdout.as_raw_fd(), stderr.as_raw_fd()].map(|fd| libc::pollfd {
             fd,
             events: libc::POLLIN,
@@ -730,13 +782,13 @@ fn capture_process(
             if let Some(slot) = launcher.as_deref_mut() {
                 #[cfg(target_os = "linux")]
                 {
-                    slot.observe(stdout_fd)?;
+                    slot.observe(descriptors)?;
                     if !slot.watching {
                         launcher = None;
                     }
                 }
                 #[cfg(target_os = "macos")]
-                slot.sample_live(stdout_fd);
+                slot.sample_live(descriptors);
             }
             // Wait for both EOFs before reaping. This also bounds inherited pipe writers.
             if poll.iter().all(|p| p.fd < 0) {
@@ -873,6 +925,7 @@ mod tests {
                 observed_host: Some(observed),
                 route,
                 settings,
+                ..Forwarding::default()
             };
             let known = forwarding.bind(Some(proxy), root);
             assert!(!crate::policy::launch_observed(forwarding.route, known));

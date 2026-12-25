@@ -28,12 +28,12 @@ fn main() {
         #[cfg(target_os = "linux")]
         check_roll_forward(&case);
         if env::args().nth(2).as_deref() == Some("--list-runtimes") {
-            if case != "no framework" {
+            if !case.starts_with("no framework") {
                 print!("{}", inventory(&root));
             }
             process::exit(0);
         }
-        if case == "no framework" {
+        if case.starts_with("no framework") {
             std::io::stdout().write_all(b"resolver stdout\xff").unwrap();
             std::io::stderr().write_all(b"resolver stderr\xfe").unwrap();
             process::exit(74);
@@ -501,10 +501,17 @@ fn forwarded(cli: &Path, bin: &Path, host: &Path, scratch: &Path) {
         assert_eq!(result.status.code(), Some(code), "{case}: {result:?}");
         assert_eq!(result.stdout, stdout, "{case}");
         assert_eq!(result.stderr, stderr, "{case}");
-        assert_eq!(
-            fs::read_to_string(&log).unwrap(),
-            format!("proxy\n--list-runtimes\n{steps}")
-        );
+        if case == "missing interpreter cwd" {
+            assert_eq!(
+                fs::read_to_string(&log).unwrap(),
+                format!("--list-runtimes\n{steps}")
+            );
+        } else {
+            assert_eq!(
+                fs::read_to_string(&log).unwrap(),
+                format!("proxy\n--list-runtimes\n{steps}")
+            );
+        }
         assert_eq!(scratch.read_dir().unwrap().count(), 0);
     };
     let unavailable = || {
@@ -517,6 +524,14 @@ fn forwarded(cli: &Path, bin: &Path, host: &Path, scratch: &Path) {
         )
     };
     unavailable(); // full project with a FIFO and no writer
+    #[cfg(target_os = "linux")]
+    run(
+        "no framework merged",
+        74,
+        b"resolver stdout\xffresolver stderr\xfe",
+        b"proxy\n",
+        "",
+    );
     let unknown = b"proxy\nINFRASTRUCTURE_FAILURE compile-proof: could not verify the forwarded dotnet output and runtime settings\n";
     run("unknown route", 2, b"", unknown, "");
     #[cfg(target_os = "linux")]
@@ -549,6 +564,29 @@ fn forwarded(cli: &Path, bin: &Path, host: &Path, scratch: &Path) {
         );
     }
     let list = inventory(bin.to_str().unwrap());
+    #[cfg(target_os = "linux")]
+    {
+        let missing = format!(
+            "INFRASTRUCTURE_FAILURE compile-proof: Could not find file '{}'.\n",
+            host.canonicalize().unwrap().join(SOURCE).display()
+        );
+        run("stderr to stdout", 2, missing.as_bytes(), b"proxy\n", "");
+        run(
+            "stdout to stderr",
+            2,
+            b"",
+            format!("proxy\n{missing}").as_bytes(),
+            "",
+        );
+        run("discard stderr", 2, b"", b"proxy\n", "");
+        run(
+            "full missing",
+            2,
+            b"",
+            format!("proxy\n{missing}").as_bytes(),
+            "",
+        );
+    }
     #[cfg(target_os = "linux")]
     run(
         "closed missing cwd",
@@ -649,6 +687,24 @@ fn forwarded(cli: &Path, bin: &Path, host: &Path, scratch: &Path) {
             "restore\nbuild\n",
         );
         fs::remove_file(host.join("dotnet")).unwrap();
+        // The executable bit alone cannot establish which image ran.
+        use std::os::unix::fs::PermissionsExt;
+        let bad = host.join("dotnet");
+        fs::write(&bad, "#!/missing/dotnet-interpreter\n").unwrap();
+        fs::set_permissions(&bad, fs::Permissions::from_mode(0o700)).unwrap();
+        run(
+            "missing interpreter cwd",
+            0,
+            format!(
+                "{RESTORE}{BAN_ERROR}{BAN_ERROR}EXPECTED_DIAGNOSTIC {{\"proof\":\"{BAN}\",\"diagnostic\":\"RS0030\",\"status\":\"matched\",\"raw_exit\":1}}\n"
+            ).as_bytes(),
+            b"",
+            "restore\nbuild\n",
+        );
+        fs::remove_file(bad).unwrap();
+        let full = b"proxy\nINFRASTRUCTURE_FAILURE output: No space left on device\n";
+        run("full restore", 2, b"", full, "restore\n");
+        run("full observation", 2, b"", full, "restore\nbuild\n");
         run(
             "masked",
             2,
@@ -937,8 +993,13 @@ fn put(root: &Path, path: &str, text: &str) {
 }
 
 fn launcher_prefix_memory() {
+    use trureturing_admission::pipe_route;
     use trureturing_admission::{OutputRoute::*, launch_observed};
-    for route in [Visible, Redirected, Unwritable, Unknown] {
+    assert!(pipe_route(true, false) == Visible);
+    assert!(pipe_route(false, true) == Stderr);
+    assert!(pipe_route(false, false) == Redirected);
+    assert!(pipe_route(true, true) == Unknown);
+    for route in [Visible, Stderr, Redirected, Unwritable, Full, Unknown] {
         assert!(!launch_observed(route, false));
         assert_eq!(launch_observed(route, true), route != Unknown);
         assert!(!trureturing_admission::output_denied(route, false));
@@ -998,6 +1059,8 @@ fn check_roll_forward(case: &str) {
 
 fn mock_compiler() -> ! {
     #[cfg(target_os = "linux")]
+    use std::os::fd::AsFd;
+    #[cfg(target_os = "linux")]
     if env::var_os("BASE").is_none() {
         let exe = env::current_exe().unwrap();
         let dir = exe.parent().unwrap();
@@ -1041,6 +1104,23 @@ fn mock_compiler() -> ! {
             if case == "clear environment" {
                 writeln!(log, "{}", args[0]).unwrap();
                 target.env_clear();
+            } else if case == "no framework merged" || case == "stderr to stdout" {
+                target.stderr(Stdio::from(
+                    std::io::stdout().as_fd().try_clone_to_owned().unwrap(),
+                ));
+            } else if case == "stdout to stderr" {
+                target.stdout(Stdio::from(
+                    std::io::stderr().as_fd().try_clone_to_owned().unwrap(),
+                ));
+            } else if case == "discard stderr" {
+                target.stderr(Stdio::null());
+            } else if case.starts_with("full ") {
+                target.stdout(
+                    fs::OpenOptions::new()
+                        .write(true)
+                        .open("/dev/full")
+                        .unwrap(),
+                );
             } else if case.starts_with("closed ") {
                 print!("{}", inventory(&bin));
                 std::io::stdout().flush().unwrap();
@@ -1105,7 +1185,14 @@ fn mock_compiler() -> ! {
             format!("Host path: [{bin}/dotnet]\nDotnet path: [{bin}/]\n"),
         )
         .unwrap();
-        if case != "no framework" && case != "truncated" {
+        if case.starts_with("full ") {
+            // The real muxer returns success even if its inventory write
+            // fails. Assert the device error before the CLI handles output.
+            let error = std::io::stdout()
+                .write_all(inventory(&bin).as_bytes())
+                .unwrap_err();
+            assert_eq!(error.raw_os_error(), Some(libc::ENOSPC));
+        } else if !case.starts_with("no framework") && case != "truncated" {
             print!("{}", inventory(&bin));
         }
         if case == "redirect" {
@@ -1148,7 +1235,11 @@ fn mock_compiler() -> ! {
         }
         process::exit(i32::from(matches!(
             case.as_str(),
-            "restore" | "repeated restore" | "masked restore" | "closed restore cwd"
+            "restore"
+                | "repeated restore"
+                | "masked restore"
+                | "closed restore cwd"
+                | "full restore"
         )));
     }
     if args

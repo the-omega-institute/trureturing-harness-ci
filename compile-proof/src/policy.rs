@@ -116,8 +116,10 @@ pub fn visible_prefix(bytes: &[u8], inventory: &[u8], redirected: bool) -> (n: O
 #[derive(Clone, Copy, Default, PartialEq, Eq)]
 pub enum OutputRoute {
     Visible,
+    Stderr,
     Redirected,
     Unwritable,
+    Full,
     #[default]
     Unknown,
 }
@@ -144,6 +146,22 @@ pub fn output_denied(route: OutputRoute, has_output: bool) -> (denied: bool)
     ensures denied == (route is Unwritable && has_output),
 {
     matches!(route, OutputRoute::Unwritable) && has_output
+}
+
+// The two target descriptors can independently select either captured pipe.
+pub fn pipe_route(stdout: bool, stderr: bool) -> (route: OutputRoute)
+    ensures
+        route is Visible <==> stdout && !stderr,
+        route is Stderr <==> stderr && !stdout,
+        route is Redirected <==> !stdout && !stderr,
+        route is Unknown <==> stdout && stderr,
+{
+    match (stdout, stderr) {
+        (true, false) => OutputRoute::Visible,
+        (false, true) => OutputRoute::Stderr,
+        (false, false) => OutputRoute::Redirected,
+        (true, true) => OutputRoute::Unknown,
+    }
 }
 
 pub enum SdkLocation { Host, Project, Search }

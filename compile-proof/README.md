@@ -53,7 +53,9 @@ enumeration started by a forwarder has its own PID. The trace uses a
 private temporary directory when available. The initial command search
 uses the selected working directory for every empty PATH component,
 including an entirely empty PATH. An unset PATH supplies no predicted
-identity. The command still performs its own launch.
+identity. The command still performs its own launch. A Linux exec stop
+identifies the first successful executable, superseding the PATH
+prediction if an earlier candidate had a missing interpreter.
 
 On Linux, request exec notifications only in the launcher child. Follow
 successive images even if the forwarder itself is next to host/fxr.
@@ -63,9 +65,12 @@ the executable path agrees before and after a sample, then bind the
 observation to the final installation. Never use stdout to select a
 library.
 
-A direct muxer inherits the driver's pipe and policy. For a forwarded
-muxer, distinguish visible, redirected, unwritable and unknown stdout. Compare the
-target descriptor with the captured pipe and retain only the three
+A direct muxer inherits the driver's pipes and policy. For a forwarded
+muxer compare each of fd 1 and fd 2 with both captured pipes. Remove
+inventory from the pipe that actually received it. Route framework,
+input and stage failures through the target's observed stderr. Outer
+observation parsing and proof verdicts retain the caller's stderr.
+Retain only the three
 [host roll-forward settings](https://github.com/dotnet/dotnet/blob/c2435c3e0f46de784341ac3ed62863ce77e117b4/src/runtime/src/native/corehost/runtime_config.cpp#L15-L37)
 from its initial environment. Linux uses procfs. macOS uses pipe peer
 information and KERN_PROCARGS2 when available. Apply observed values or
@@ -89,6 +94,9 @@ forwarder prefix, earlier source failures and the original SDK order.
 At observation delivery, use the original CLI output error for the
 [Unix write failure](https://github.com/dotnet/dotnet/blob/c2435c3e0f46de784341ac3ed62863ce77e117b4/src/runtime/src/libraries/Common/src/Interop/Unix/Interop.IOErrors.cs#L136-L142).
 An inaccessible descriptor table leaves the route unknown.
+For Linux's full device, verify the device number on both the observed
+descriptor and the local /dev/full handle. A nonempty delivery uses
+the actual device write error. Do not reopen a forwarder's arbitrary path.
 
 [The native resolver](src/bin/resolve-framework.rs) uses SDK nethost and
 that installation's hostfxr in separate child processes. Obtain one reference
@@ -140,7 +148,8 @@ profile to roll back. There is no fallback to another installation.
 
 [Production Verus functions](src/policy.rs) check argument and byte
 equality, project selection, admission given output route and settings
-availability, path entry inclusion given the search and emptiness,
+availability, pipe selection given identity comparisons, path entry
+inclusion given the search and emptiness,
 output denial given route and payload, prefix length given routing and inventory,
 the branches given launcher success and SDK location predicates, byte
 order marks, stage status, row equality and the final conjunction.
