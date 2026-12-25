@@ -320,6 +320,12 @@
       "owner": "architecture-project",
       "kind": "build-output",
       "tracked": false
+    },
+    {
+      "path": "admission-build-work/target/",
+      "owner": "admission-build-work",
+      "kind": "build-output",
+      "tracked": false
     }
   ]
 }

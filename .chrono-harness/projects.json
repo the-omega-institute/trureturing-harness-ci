@@ -42,7 +42,9 @@
     "admission-check-fast",
     "architecture-project",
     "admission-check-fast-tests",
-    "architecture-project-tests"
+    "architecture-project-tests",
+    "admission-build-work",
+    "admission-build-work-tests"
   ],
   "projects": [
     {
@@ -781,6 +783,43 @@
           "argv": [
             "-c",
             "cd architecture-project && exec cargo test --locked -j2"
+          ]
+        }
+      }
+    },
+    {
+      "id": "admission-build-work",
+      "kind": "production",
+      "language": "rust",
+      "root": "admission-build-work",
+      "test_project": "admission-build-work-tests",
+      "actions": {
+        "build": {
+          "operation": "build.admission-build-work",
+          "tool": "sh",
+          "argv": [
+            "-c",
+            "cd admission-build-work && exec cargo build --release --locked -j2"
+          ]
+        }
+      }
+    },
+    {
+      "id": "admission-build-work-tests",
+      "kind": "test",
+      "language": "rust",
+      "root": "admission-build-work/tests",
+      "tests_for": "admission-build-work",
+      "test_groups": {
+        "admission-build-work-tests": "execute"
+      },
+      "actions": {
+        "execute": {
+          "operation": "test.admission-build-work",
+          "tool": "sh",
+          "argv": [
+            "-c",
+            "cd admission-build-work && exec cargo test --locked -j2"
           ]
         }
       }
