@@ -150,6 +150,10 @@ fn response(status: i32, stdout: Vec<u8>, stderr: &[u8]) -> io::Result<Output> {
 }
 
 fn assemble(output: &Path, failure: Option<usize>) -> Result<()> {
+    assemble_with_report(output, failure, io::sink())
+}
+
+fn assemble_with_report(output: &Path, failure: Option<usize>, report: impl Write) -> Result<()> {
     let sources = Files::from([("a".into(), inventory("a")), ("b".into(), inventory("b"))]);
     let catalogs = BTreeMap::from([("a".into(), pin()), ("b".into(), pin())]);
     let mut calls = 0;
@@ -158,6 +162,7 @@ fn assemble(output: &Path, failure: Option<usize>) -> Result<()> {
         &catalogs,
         &[b"base".to_vec(), b"extra".to_vec()],
         output,
+        report,
         |cmd, input| {
             calls += 1;
             assert_eq!(cmd.get_program(), "git");
@@ -287,7 +292,7 @@ fn wrong_revision_and_output_failure_do_not_publish() {
     for source in ["a", "b"] {
         let files = Files::from([(source.to_owned(), inventory("b"))]);
         let pins = BTreeMap::from([("a".into(), pin())]);
-        let error = build(files, &pins, &[], &dest, |cmd, _| {
+        let error = build(files, &pins, &[], &dest, io::sink(), |cmd, _| {
             assert_eq!(cmd.get_args().next().unwrap(), "init");
             response(0, vec![], b"")
         })
@@ -299,4 +304,124 @@ fn wrong_revision_and_output_failure_do_not_publish() {
     assert!(assemble(&dest, None).is_err());
     assert_eq!(fs::read_dir(tmp.path()).unwrap().count(), 1);
     assert!(dest.is_dir());
+}
+
+#[test]
+fn selection_marks_only_the_first_exact_regular_member() {
+    use policy::{first_missing, select};
+    let names: &[&[u8]] = &[b"tools/X.cs", b"tools/X.csproj"];
+    let mut seen = [false, false];
+    for archive in [Archive::Selftest, Archive::Architecture] {
+        let unknown = select(archive, names, &mut seen, b"tools/X.cS", true, false);
+        let directory = select(archive, names, &mut seen, names[0], false, true);
+        match archive {
+            Archive::Selftest => {
+                assert_eq!(unknown, Selection::Ignore);
+                assert_eq!(directory, Selection::Reject);
+            }
+            Archive::Architecture => {
+                assert_eq!(unknown, Selection::Reject);
+                assert_eq!(directory, Selection::Ignore);
+            }
+        }
+        assert_eq!(
+            select(archive, names, &mut seen, names[0], false, false),
+            Selection::Reject
+        );
+        assert_eq!(seen, [false, false]);
+        assert_eq!(
+            select(archive, names, &mut seen, names[1], true, false),
+            Selection::Take(1)
+        );
+        assert_eq!(
+            select(archive, names, &mut seen, names[1], true, false),
+            Selection::Reject
+        );
+        assert_eq!(seen, [false, true]);
+        assert_eq!(first_missing(&seen), Some(0));
+        assert_eq!(
+            select(archive, names, &mut seen, names[0], true, false),
+            Selection::Take(0)
+        );
+        assert_eq!(first_missing(&seen), None);
+        seen.fill(false);
+    }
+    assert_eq!(
+        select(
+            Archive::Selftest,
+            names,
+            &mut seen[..1],
+            names[1],
+            true,
+            false
+        ),
+        Selection::Reject
+    );
+}
+
+#[test]
+fn nonregular_members_cannot_supply_an_inventory_or_catalog_input() {
+    let path = "selftest-sources/a/inventory.json";
+    let pins = BTreeMap::from([("a".into(), digest(b""))]);
+    let symlink = |path: &str| {
+        let mut archive = tar::Builder::new(Vec::new());
+        let mut header = tar::Header::new_ustar();
+        header.set_entry_type(tar::EntryType::Symlink);
+        header.set_size(0);
+        header.set_mode(0o644);
+        archive.append_link(&mut header, path, "target").unwrap();
+        archive.into_inner().unwrap()
+    };
+    let mut encoder = GzEncoder::new(Vec::new(), Compression::fast());
+    encoder.write_all(&symlink(path)).unwrap();
+    let bytes = encoder.finish().unwrap();
+    assert_eq!(
+        inventories(&bytes[..], &pins).unwrap_err().to_string(),
+        "expected a single regular inventory for a"
+    );
+    let data = serde_json::from_slice(&inventory("a")).unwrap();
+    let error = add_catalog("a", &data, &pin(), &symlink(CODE), &mut Files::new()).unwrap_err();
+    assert_eq!(
+        error.to_string(),
+        format!("unexpected architecture member a:{CODE}")
+    );
+}
+
+#[test]
+fn broken_status_stream_after_replacement_preserves_success_and_bytes() {
+    struct BrokenPipe<'a> {
+        output: &'a Path,
+        expected: &'a [u8],
+        attempted: bool,
+    }
+    impl Write for BrokenPipe<'_> {
+        fn write(&mut self, _: &[u8]) -> io::Result<usize> {
+            assert_eq!(fs::read(self.output).unwrap(), self.expected);
+            self.attempted = true;
+            Err(io::ErrorKind::BrokenPipe.into())
+        }
+
+        fn flush(&mut self) -> io::Result<()> {
+            Ok(())
+        }
+    }
+
+    let dir = tempfile::tempdir().unwrap();
+    let output = dir.path().join("package.tar.gz");
+    let mut report = Vec::new();
+    assemble_with_report(&output, None, &mut report).unwrap();
+    assert_eq!(report, b"2 catalogs, 8 mappings, 4 payloads\n");
+    let expected = fs::read(&output).unwrap();
+    fs::write(&output, b"previous").unwrap();
+    let mut writer = BrokenPipe {
+        output: &output,
+        expected: &expected,
+        attempted: false,
+    };
+    assert!(assemble_with_report(&output, Some(5), &mut writer).is_err());
+    assert!(!writer.attempted);
+    assert_eq!(fs::read(&output).unwrap(), b"previous");
+    assemble_with_report(&output, None, &mut writer).unwrap();
+    assert!(writer.attempted);
+    assert_eq!(fs::read(&output).unwrap(), expected);
 }

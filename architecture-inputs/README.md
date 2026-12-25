@@ -39,9 +39,11 @@ its release directory for the binaries. After compilation, packaging is
 offline. The builder reads only the four pinned inventory members of the
 input archive, without extracting or executing its command. It reads the
 two source packs relative to this directory and indexes authenticated
-bytes in a temporary bare repository. Exit 0 reports the catalog, mapping
-and payload counts. Usage errors exit 2. Input, Git and output errors exit
-1 on stderr. A failed rebuild leaves the previous archive in place.
+bytes in a temporary bare repository. Exit 0 means the archive was replaced.
+The builder then writes the catalog, mapping and payload counts to stdout.
+If that stream is closed, the committed package still succeeds. Usage errors
+exit 2. Input, Git and archive output errors exit 1 on stderr and leave
+the previous archive in place.
 Restore the pinned inputs or repair the output directory and rerun the
 same command.
 
@@ -82,7 +84,13 @@ The other two revisions use their own solution blobs. Repack only the
 sorted missing IDs with `git pack-objects --stdout --no-reuse-object --no-reuse-delta --threads=1`.
 Compression can differ across Git versions.
 
-Verus verifies the [production decisions](src/policy.rs) for byte
-equality, digest matching, catalog count and digest acceptance, and
-reuse or rejection of payloads at an existing key. Git, the pins,
-parsing, hashing, serialization and filesystem I/O remain trusted.
+Verus verifies the [production decisions](src/policy.rs) on parsed inputs.
+The expected catalog includes every source and project, the solution
+and the determinism policy. The selector matches exact path bytes and
+marks a regular member once.
+It ignores unrelated selftest entries and architecture directories.
+It rejects duplicate or nonregular matches and unexpected architecture
+files. The completeness check identifies the first unmarked name.
+Verus also checks revision agreement, digest selection and comparison,
+catalog counts and payload reuse. Git, pins, parsing, inventory path
+formatting, sorting, hashing, serialization and I/O remain trusted.

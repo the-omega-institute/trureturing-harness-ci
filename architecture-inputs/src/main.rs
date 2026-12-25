@@ -2,6 +2,7 @@
 mod policy;
 
 use flate2::{Compression, read::GzDecoder, write::GzEncoder};
+use policy::{Archive, Selection};
 use serde::Deserialize;
 use sha2::{Digest, Sha256};
 use std::{
@@ -64,28 +65,45 @@ fn authenticate(name: &str, pin: &str, bytes: &[u8]) -> Result<()> {
 
 // Only the four pinned files are consumed. Never unpack the supplied archive.
 fn inventories(input: impl Read, pins: &BTreeMap<String, String>) -> Result<Files> {
-    let wanted: BTreeMap<_, _> = pins
+    let wanted: Vec<_> = pins
         .iter()
-        .map(|(rev, pin)| (format!("selftest-sources/{rev}/inventory.json"), (rev, pin)))
+        .map(|(rev, pin)| (format!("selftest-sources/{rev}/inventory.json"), rev, pin))
         .collect();
+    let names: Vec<_> = wanted.iter().map(|(path, _, _)| path.as_bytes()).collect();
+    let mut seen = vec![false; names.len()];
     let mut files = Files::new();
     let mut archive = tar::Archive::new(GzDecoder::new(input));
     for item in archive.entries()? {
         let mut entry = item?;
-        let name = entry.path_bytes();
-        let Some((rev, pin)) = wanted.get(std::str::from_utf8(&name)?) else {
-            continue;
+        let path = entry.path_bytes();
+        let name = std::str::from_utf8(&path)?;
+        let kind = entry.header().entry_type();
+        let (_, rev, pin) = match policy::select(
+            Archive::Selftest,
+            &names,
+            &mut seen,
+            name.as_bytes(),
+            kind.is_file(),
+            kind.is_dir(),
+        ) {
+            Selection::Ignore => continue,
+            Selection::Reject => {
+                let rev = name
+                    .strip_prefix("selftest-sources/")
+                    .and_then(|s| s.strip_suffix("/inventory.json"))
+                    .unwrap_or(name);
+                return Err(format!("expected a single regular inventory for {rev}").into());
+            }
+            Selection::Take(index) => &wanted[index],
         };
-        if !entry.header().entry_type().is_file() || files.contains_key(*rev) {
-            return Err(format!("expected a single regular inventory for {rev}").into());
-        }
         let mut bytes = Vec::new();
         entry.read_to_end(&mut bytes)?;
         authenticate(rev, pin, &bytes)?;
         files.insert((*rev).clone(), bytes);
     }
     io::copy(&mut archive.into_inner(), &mut io::sink())?;
-    if let Some(rev) = pins.keys().find(|key| !files.contains_key(*key)) {
+    if let Some(index) = policy::first_missing(&seen) {
+        let rev = wanted[index].1;
         return Err(format!("missing inventory for {rev}").into());
     }
     Ok(files)
@@ -133,29 +151,47 @@ fn add_catalog(
     snapshot: &[u8],
     files: &mut Files,
 ) -> Result<usize> {
-    let mut paths = inventory.projects.clone();
-    paths.extend(inventory.sources.keys().cloned());
-    paths.extend([SOLUTION.to_owned(), DETERMINISM.to_owned()]);
+    let mut names = policy::architecture_names(
+        inventory.sources.keys().map(String::as_bytes).collect(),
+        &inventory
+            .projects
+            .iter()
+            .map(String::as_bytes)
+            .collect::<Vec<_>>(),
+        SOLUTION.as_bytes(),
+        DETERMINISM.as_bytes(),
+    );
+    // Keep the first missing path in the same order as the emitted catalog.
+    names.sort_unstable();
+    let mut seen = vec![false; names.len()];
     let mut rows = BTreeMap::new();
     for item in tar::Archive::new(snapshot).entries()? {
         let mut entry = item?;
-        if entry.header().entry_type().is_dir() {
-            continue;
-        }
-        let name = std::str::from_utf8(&entry.path_bytes())?.to_owned();
-        if !entry.header().entry_type().is_file() || !paths.remove(&name) {
-            return Err(format!("unexpected architecture member {rev}:{name}").into());
-        }
+        let path = entry.path_bytes();
+        let kind = entry.header().entry_type();
+        let name = match policy::select(
+            Archive::Architecture,
+            &names,
+            &mut seen,
+            &path,
+            kind.is_file(),
+            kind.is_dir(),
+        ) {
+            Selection::Ignore => continue,
+            Selection::Reject => {
+                let name = std::str::from_utf8(&path)?;
+                return Err(format!("unexpected architecture member {rev}:{name}").into());
+            }
+            Selection::Take(index) => std::str::from_utf8(names[index])?,
+        };
         let mut bytes = Vec::new();
         entry.read_to_end(&mut bytes)?;
         let hash = digest(&bytes);
-        if let Some(expected) = inventory
-            .sources
-            .get(&name)
-            .map(|s| &s.sha256)
-            .or_else(|| inventory.policy.get(&name))
-            && !policy::authenticated(expected.as_bytes(), hash.as_bytes())
-        {
+        if !policy::member_digest(
+            inventory.sources.get(name).map(|s| s.sha256.as_bytes()),
+            inventory.policy.get(name).map(String::as_bytes),
+            hash.as_bytes(),
+        ) {
             return Err(format!("inventory mismatch for {rev}:{name}").into());
         }
         let key = format!("architecture-sources/{hash}");
@@ -168,7 +204,8 @@ fn add_catalog(
         }
         rows.insert(name, hash);
     }
-    if let Some(missing) = paths.first() {
+    if let Some(index) = policy::first_missing(&seen) {
+        let missing = std::str::from_utf8(names[index])?;
         return Err(format!("missing architecture member {rev}:{missing}").into());
     }
     // The issued maps use ASCII keys, spaces after both separators and no final LF.
@@ -216,9 +253,13 @@ fn build(
     catalogs: &BTreeMap<String, Catalog>,
     packs: &[Vec<u8>],
     output: &Path,
+    mut report: impl Write,
     mut run: impl FnMut(&mut Command, &[u8]) -> io::Result<Output>,
 ) -> Result<()> {
-    if inventories.keys().ne(catalogs.keys()) {
+    if !policy::same_revisions(
+        &inventories.keys().map(String::as_bytes).collect::<Vec<_>>(),
+        &catalogs.keys().map(String::as_bytes).collect::<Vec<_>>(),
+    ) {
         return Err("inventory and catalog revisions differ".into());
     }
     let temp = tempfile::tempdir()?;
@@ -242,7 +283,7 @@ fn build(
     let mut mappings = 0;
     for (rev, bytes) in inventories {
         let inventory: Inventory = serde_json::from_slice(&bytes)?;
-        if inventory.source != rev {
+        if !policy::equal(inventory.source.as_bytes(), rev.as_bytes()) {
             return Err(format!("wrong inventory revision for {rev}").into());
         }
         // Only the tools subtree is complete. The empty bare repository has no
@@ -279,7 +320,9 @@ fn build(
         include_bytes!("../NOTICE").to_vec(),
     );
     write_package(&files, output)?;
-    println!(
+    // Replacement commits the result. A closed status stream cannot undo it.
+    let _ = writeln!(
+        report,
         "{} catalogs, {mappings} mappings, {payloads} payloads",
         catalogs.len()
     );
@@ -291,7 +334,7 @@ fn package(input: &Path, output: &Path) -> Result<()> {
         serde_json::from_str(include_str!("../../admission-selftest/sources.json"))?;
     let catalogs: BTreeMap<String, Catalog> =
         serde_json::from_str(include_str!("../catalogs.json"))?;
-    if pins.len() != 4 {
+    if !policy::four_pins(pins.len()) {
         return Err("expected four source pins".into());
     }
     if output.exists() {
@@ -309,7 +352,14 @@ fn package(input: &Path, output: &Path) -> Result<()> {
         authenticate(name, pin, &bytes)?;
         packs.push(bytes);
     }
-    build(inventories, &catalogs, &packs, output, execute)
+    build(
+        inventories,
+        &catalogs,
+        &packs,
+        output,
+        io::stdout().lock(),
+        execute,
+    )
 }
 
 fn main() -> ExitCode {
