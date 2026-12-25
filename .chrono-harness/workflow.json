@@ -30,7 +30,8 @@
       "research-deposit-tests",
       "research-amend-tests",
       "admission-selftest-tests",
-      "admission-check-fast-tests"
+      "admission-check-fast-tests",
+      "architecture-project-tests"
     ],
     "bind": [
       "base",

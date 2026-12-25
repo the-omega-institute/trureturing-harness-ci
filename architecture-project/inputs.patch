@@ -1,0 +1,2188 @@
+diff --git a/tools/StrataLint.Cli/Admission/AdmissionRepositoryInputs.cs b/tools/StrataLint.Cli/Admission/AdmissionRepositoryInputs.cs
+index 30257d0706012cf0245c2a658ca329e78a1d6cae..e6f3e4b9e2b0418f706d60a5f614eda7f6119f2e 100644
+--- a/tools/StrataLint.Cli/Admission/AdmissionRepositoryInputs.cs
++++ b/tools/StrataLint.Cli/Admission/AdmissionRepositoryInputs.cs
+@@ -13 +13 @@ internal static class AdmissionRepositoryInputs
+-    private static bool NeedsBody(string path) =>
++    internal static bool NeedsBody(string path) =>
+diff --git a/tools/StrataLint.Cli/Admission/CurrentRegInterface.cs b/tools/StrataLint.Cli/Admission/CurrentRegInterface.cs
+new file mode 100644
+index 0000000000000000000000000000000000000000..56bb74a1883ab2e458ce58e4d46d9274a4300b08
+--- /dev/null
++++ b/tools/StrataLint.Cli/Admission/CurrentRegInterface.cs
+@@ -0,0 +1,99 @@
++using System.Text;
++using System.Text.Json;
++using Tomlyn;
++using Tomlyn.Model;
++using StrataLint.Engine;
++using StrataLint.Runtime;
++
++namespace StrataLint.Cli;
++
++internal static class CurrentRegInterface
++{
++    private const string Profile = ".config/mise/conf.d/reg-interface.toml";
++    private const string SourceRoot = "tools/lean-inspector-interface/";
++
++    internal static RepositorySnapshot ReadProtected(RepositorySnapshot baseline) => Read(null, baseline);
++
++    internal static RepositorySnapshot Read(string? root, RepositorySnapshot current)
++    {
++        if (!current.TryGetFile(Profile, out var profile) || !current.TryGetFile("Reg/lakefile.toml", out var lakefile)
++            || current.TryGetFile(ToolsRelease.PinPath, out _)
++            || current.Files.Keys.Any(path => IsSource(path.Value))
++            || !current.PathInventory.IsDefault && current.PathInventory.Any(entry => IsSource(entry.Path) || entry.Path == ToolsRelease.PinPath))
++            return current;
++
++        ProcessOutput output;
++        if (current.TryGetFile("Reg/lake-manifest.json", out var manifest) && IsLocalInterface(manifest.Text)
++            && current.TryGetFile("lake-manifest.json", out var rootManifest)
++            && current.TryGetFile(ReleasedInspectorManifests.Profile, out var inspector))
++        {
++            var command = SnapshotExecutable(profile.Text);
++            var request = JsonSerializer.SerializeToUtf8Bytes(new {
++                reg_lakefile = lakefile.Text, reg_manifest = manifest.Text,
++                root_manifest = rootManifest.Text, inspector_profile = inspector.Text
++            });
++            output = BoundedProcessRunner.Run(command, ["--protected-ledger-sources"], AppContext.BaseDirectory,
++                BoundedProcessRunner.HangDetectionBudget, 16 * 1024 * 1024, request);
++        }
++        else
++        {
++            if (root is null) return current;
++            var config = Path.GetDirectoryName(Path.Combine(root, Profile))!;
++            output = BoundedProcessRunner.Run("/usr/bin/env",
++                ["MISE_OVERRIDE_CONFIG_FILENAMES=" + Path.GetFileName(Profile),
++                    "MISE_CEILING_PATHS=" + Path.GetDirectoryName(config), "mise", "-q", "-C", config,
++                    "exec", "http:trureturing-interface-inventory", "--", "trureturing-interface-inventory",
++                    "--ledger-sources", root],
++                root, BoundedProcessRunner.HangDetectionBudget, 16 * 1024 * 1024);
++        }
++        if (output.ExitCode != 0)
++            throw new InvalidDataException("Reg interface inventory failed: " + Encoding.UTF8.GetString(output.StandardError).TrimEnd());
++
++        using var json = JsonDocument.Parse(output.StandardOutput);
++        var files = new List<RawRepositoryEntry>();
++        foreach (var row in json.RootElement.EnumerateArray())
++        {
++            var path = row.GetProperty("path").GetString();
++            if (path is null || !IsSource(path))
++                throw new InvalidDataException("invalid Reg interface source path: " + path);
++            files.Add(new(path, [.. row.GetProperty("bytes").EnumerateArray().Select(value => value.GetByte())]));
++        }
++        if (files.Count == 0)
++            throw new InvalidDataException("Reg interface inventory returned no sources");
++        return SnapshotDecoder.Decode(RawRepositorySnapshot.Create(files)) switch
++        {
++            SnapshotDecodeOutcome.Decoded decoded =>
++                RepositorySnapshot.Create(current.Files.AddRange(decoded.Snapshot.Files), current.PathInventory),
++            SnapshotDecodeOutcome.InfrastructureFailure failure => throw new InvalidDataException(failure.Message),
++        };
++    }
++
++    private static bool IsLocalInterface(string text)
++    {
++        using var manifest = JsonDocument.Parse(text);
++        return manifest.RootElement.TryGetProperty("packages", out var packages)
++            && packages.ValueKind == JsonValueKind.Array && packages.EnumerateArray().Any(package =>
++                package.TryGetProperty("name", out var name) && name.GetString() == "leanInspectorInterface"
++                && package.TryGetProperty("type", out var kind) && kind.GetString() == "path");
++    }
++
++    private static string SnapshotExecutable(string text)
++    {
++        const string tool = "http:trureturing-interface-inventory";
++        var profile = TomlSerializer.Deserialize<TomlTable>(text);
++        if (profile is null || !profile.TryGetValue("tools", out var catalog) || catalog is not TomlTable tools
++            || !tools.TryGetValue(tool, out var entry) || entry is not TomlTable release
++            || !release.TryGetValue("version", out var value) || value is not string version
++            || !ReleasedInspectorManifests.ReleaseVersion().IsMatch(version))
++            throw new InvalidDataException("expected an exact Reg interface inventory version");
++        var output = BoundedProcessRunner.Run("mise", ["--no-config", "where", tool + "@" + version],
++            AppContext.BaseDirectory, BoundedProcessRunner.HangDetectionBudget, 64 * 1024);
++        var directory = Encoding.UTF8.GetString(output.StandardOutput).TrimEnd('\r', '\n');
++        if (output.ExitCode != 0 || !Path.IsPathFullyQualified(directory))
++            throw new InvalidDataException("cannot locate the installed Reg interface inventory: " + version);
++        return Path.Combine(directory, "tools", "lean-inspector", "trureturing-interface-inventory");
++    }
++
++    private static bool IsSource(string path) =>
++        path.StartsWith(SourceRoot, StringComparison.Ordinal) && path.EndsWith(".lean", StringComparison.Ordinal);
++}
+diff --git a/tools/StrataLint.Cli/Admission/GitRepositoryGateway.RetiredTools.cs b/tools/StrataLint.Cli/Admission/GitRepositoryGateway.RetiredTools.cs
+new file mode 100644
+index 0000000000000000000000000000000000000000..a4f14eaa83b30748cc40b38ff70d03d27a79c71c
+--- /dev/null
++++ b/tools/StrataLint.Cli/Admission/GitRepositoryGateway.RetiredTools.cs
+@@ -0,0 +1,196 @@
++using System.Collections.Immutable;
++using System.Text.Json;
++using System.Text.Json.Serialization;
++using StrataLint.Engine;
++using StrataLint.Runtime;
++
++namespace StrataLint.Cli;
++
++internal sealed partial class GitRepositoryGateway
++{
++    private ImmutableArray<string> ReadRetiredTools(string revision, RawRepositorySnapshot current)
++    {
++        var selector = Path.Combine(AppContext.BaseDirectory, "tools-release-members");
++        if (!File.Exists(selector) || !IsAbsent(Path.Combine(root, ToolsRelease.PinPath))
++            || current.Entries.Any(entry => ToolsRelease.IsTool(entry.Path) || entry.Path == ToolsRelease.PinPath))
++            return default;
++        var previous = ReadSelectedRevision(revision, ["tools", ToolsRelease.PinPath], includeInventory: false,
++            expandRelease: false);
++        var pin = previous.Entries.SingleOrDefault(entry => entry.Path == ToolsRelease.PinPath);
++        if (pin is null || previous.Entries.Any(entry => ToolsRelease.IsTool(entry.Path))) return default;
++        var digest = ToolsRelease.ReadDigest(pin.Bytes.AsMemory());
++        var archive = Path.Combine(root, "build", "tools-releases", digest + ".tar.gz");
++        if (!IsAbsent(archive)) return default;
++        var result = BoundedProcessRunner.Run(selector, [digest, "empty"], root, TimeSpan.FromSeconds(15), 4 * 1024 * 1024);
++        if (result.ExitCode == 1 && result.StandardOutput.Length == 0 && result.StandardError.Length == 0)
++            return default;
++        if (result.ExitCode != 0 || result.StandardError.Length != 0)
++            throw new InvalidDataException("tools release inventory failed: " + StrictUtf8.GetString(result.StandardError).Trim());
++        var output = StrictUtf8.GetString(result.StandardOutput);
++        var paths = output.EndsWith('\n') ? output[..^1].Split('\n') : [];
++        if (paths.Length == 0 || paths.Any(path => !ToolsRelease.IsTool(path) || !RepoPath.TryCreate(path, out _))
++            || paths.Distinct(StringComparer.Ordinal).Count() != paths.Length)
++            throw new InvalidDataException("tools release inventory emitted invalid paths");
++        return IsAbsent(archive) && IsAbsent(Path.Combine(root, ToolsRelease.PinPath)) ? [.. paths] : default;
++    }
++
++    public RawRepositorySnapshot ReadSourceBaseline(PreparedRepository prepared)
++    {
++        if (prepared.RetiredTools.IsDefault) return AdmissionRepositoryInputs.ReadBaseline(this, prepared.Revision);
++        var snapshot = ReadRevisionProjection(prepared.Revision, AdmissionRepositoryInputs.NeedsBody, null, expandRelease: false);
++        // The source prerequisite compares directory membership. Its original FILEMAP and includes are Git entries.
++        var entries = snapshot.Entries.Concat(prepared.RetiredTools.Select(path =>
++            new RawRepositoryEntry(path, [], ContentWasRead: false)));
++        return RawRepositorySnapshot.Create(entries.OrderBy(entry => entry.Path, StringComparer.Ordinal), snapshot.PathInventory);
++    }
++
++    private sealed record RetiredDeltaInputs(
++        [property: JsonPropertyName("paths")] string[] Paths,
++        [property: JsonPropertyName("projects")] Dictionary<string, string> Projects,
++        [property: JsonPropertyName("sources")] Dictionary<string, string> Sources);
++
++    private (ImmutableArray<string> Paths, ProtectedDeltaBaseline? Baseline) ReadRetiredDelta(
++        string revision, RawRepositorySnapshot current, IReadOnlyDictionary<string, RawChangeKind> changes)
++    {
++        if (!File.Exists(admissionExecutable)) return default;
++        const string manifest = AdmissionPlanePolicy.FileMapPath;
++        var includesDeclaration = changes.Count == 2 && changes.TryGetValue(manifest, out var change)
++            && change == RawChangeKind.Modified;
++        var previous = ReadSelectedRevision(revision, includesDeclaration ? ["tools", ToolsRelease.PinPath, manifest]
++            : ["tools", ToolsRelease.PinPath], includeInventory: includesDeclaration, expandRelease: false);
++        if (previous.Entries.SingleOrDefault(entry => entry.Path == ToolsRelease.PinPath) is not { } pin
++            || previous.Entries.Any(entry => ToolsRelease.IsTool(entry.Path))) return default;
++
++        var digest = ToolsRelease.ReadDigest(pin.Bytes.AsMemory());
++        var archive = $"build/tools-releases/{digest}.tar.gz";
++        if (!IsDeltaPathAbsent(archive)) return default;
++        var registrationRemoved = includesDeclaration && RemovedPinRegistration(previous, current);
++        var request = new Dictionary<string, object>
++        {
++            ["digest"] = digest,
++            ["change_count"] = changes.Count,
++            ["pin_deleted"] = changes[ToolsRelease.PinPath] == RawChangeKind.Deleted,
++            ["candidate_has_release_paths"] = HasActiveReleasePaths(current) || HasReleaseObstruction(),
++        };
++        if (registrationRemoved) request["registration_removed"] = true;
++        var result = processRunner.Run(admissionExecutable, ["protected-delta-inputs"], root,
++            BoundedProcessRunner.HangDetectionBudget, 4 * 1024 * 1024, JsonSerializer.SerializeToUtf8Bytes(request));
++        if (result.ExitCode != 0 || result.StandardError.Length != 0)
++        {
++            var message = StrictUtf8.GetString(result.StandardError).TrimEnd();
++            // Older released selectors reject this optional fact. Restore their original archive path.
++            if (registrationRemoved && result.ExitCode == 1 && result.StandardOutput.Length == 0
++                && message.StartsWith("unknown field `registration_removed`,", StringComparison.Ordinal)) return default;
++            throw new InvalidDataException("protected delta inputs: " + message);
++        }
++        var inputs = JsonSerializer.Deserialize<RetiredDeltaInputs>(result.StandardOutput);
++        if (inputs is null) return default;
++
++        var snapshot = ReadRevisionProjection(revision, AdmissionRepositoryInputs.NeedsBody, null, expandRelease: false);
++        var entries = snapshot.Entries.Concat(inputs.Paths.Select(path => inputs.Sources.TryGetValue(path, out var source)
++            ? RawRepositoryEntry.FromText(path, source)
++            : new RawRepositoryEntry(path, [], ContentWasRead: false)));
++        // Released members have no Git index identity. Keep the original Git inventory,
++        // including both FILEMAP policy and tracked topology endpoints.
++        var projected = RawRepositorySnapshot.Create(entries.OrderBy(entry => entry.Path, StringComparer.Ordinal),
++            snapshot.PathInventory);
++        if (SnapshotDecoder.Decode(projected) is SnapshotDecodeOutcome.Decoded decoded
++            && !RegImplementationBoundary.CanReadHistoricalClosure(decoded.Snapshot))
++            return default;
++        if (!IsDeltaPathAbsent(archive) || HasReleaseObstruction()) return default;
++        // Recheck the live index and unignored paths after selection. The original
++        // snapshot remains the input for the rest of admission.
++        var live = GitRepositorySnapshotReader.ReadCurrent(root, readContents: path => includesDeclaration && path == manifest,
++            pathspecs: includesDeclaration ? ["tools", ToolsRelease.PinPath, manifest] : ["tools", ToolsRelease.PinPath]);
++        if (HasActiveReleasePaths(live) || (includesDeclaration && !RemovedPinRegistration(previous, live))) return default;
++        return ([.. inputs.Paths], new(projected, inputs.Projects));
++    }
++
++    private static bool RemovedPinRegistration(RawRepositorySnapshot previous, RawRepositorySnapshot current)
++    {
++        const string path = AdmissionPlanePolicy.FileMapPath;
++        if (current.PathInventory.IsDefault || previous.PathInventory.IsDefault) return false;
++        var before = previous.PathInventory.FirstOrDefault(entry => entry.Path == path);
++        var after = current.PathInventory.FirstOrDefault(entry => entry.Path == path);
++        if (before?.EffectiveMode != "100644" || after?.IndexMode != before.EffectiveMode
++            || after.EffectiveMode != before.EffectiveMode) return false;
++        var original = previous.Entries.FirstOrDefault(entry => entry.Path == path && entry.ContentWasRead);
++        var candidate = current.Entries.FirstOrDefault(entry => entry.Path == path && entry.ContentWasRead);
++        return original is not null && candidate is not null
++            && FileMapDocuments.RemovesOnlyRegistration(original.Bytes.AsSpan(), candidate.Bytes.AsSpan(), ToolsRelease.PinPath);
++    }
++
++    private static bool HasActiveReleasePaths(RawRepositorySnapshot snapshot)
++    {
++        static bool IsReleasePath(string path) => path is ToolsRelease.PinPath or "tools" || ToolsRelease.IsTool(path);
++        return snapshot.PathInventory.IsDefault || snapshot.PathInventory.Any(entry => IsReleasePath(entry.Path))
++            || snapshot.Entries.Any(entry => IsReleasePath(entry.Path));
++    }
++
++    private bool HasReleaseObstruction()
++    {
++        if (!IsDeltaPathAbsent(ToolsRelease.PinPath)) return true;
++        var tools = Path.Combine(root, "tools");
++        if (IsAbsent(tools)) return false;
++        // The independently installed report runtime stages ignored files here.
++        // The legacy installer leaves its own stamp. Obstructions and links
++        // still disqualify the archive-free comparison, even under an ignore rule.
++        if (!IsAbsent(Path.Combine(tools, ".release-sha256"))) return true;
++        try
++        {
++            var pending = new Stack<string>();
++            pending.Push(tools);
++            while (pending.TryPop(out var directory))
++            {
++                if ((File.GetAttributes(directory) & (FileAttributes.Directory | FileAttributes.ReparsePoint))
++                    != FileAttributes.Directory)
++                    return true;
++                foreach (var entry in new DirectoryInfo(directory).EnumerateFileSystemInfos())
++                {
++                    if ((entry.Attributes & (FileAttributes.ReparsePoint | FileAttributes.Device)) != 0) return true;
++                    if (entry is DirectoryInfo) pending.Push(entry.FullName);
++                }
++            }
++            return false;
++        }
++        catch (Exception exception) when (exception is IOException or UnauthorizedAccessException)
++        {
++            return true;
++        }
++    }
++
++    private bool IsDeltaPathAbsent(string path)
++    {
++        if (!IsAbsent(Path.Combine(root, path))) return false;
++        FileMapSymlinkPolicy.RequirePlainAncestors(root, path, new HashSet<string>(StringComparer.Ordinal));
++        return true;
++    }
++
++    private static bool IsAbsent(string path)
++    {
++        // The leaf probe can report a missing path when an ancestor blocks traversal.
++        // Walk back to the first existing entry and let the comparator handle obstructions.
++        try
++        {
++            for (string? probe = path; probe is not null; probe = Path.GetDirectoryName(probe))
++            {
++                FileAttributes attributes;
++                try { attributes = File.GetAttributes(probe); }
++                catch (Exception exception) when (exception is FileNotFoundException or DirectoryNotFoundException)
++                {
++                    continue;
++                }
++
++                if (probe == path || (attributes & FileAttributes.Directory) == 0)
++                    return false;
++                return (attributes & FileAttributes.ReparsePoint) == 0
++                    || Directory.ResolveLinkTarget(probe, returnFinalTarget: true) is { Exists: true };
++            }
++        }
++        catch (Exception exception) when (exception is IOException or UnauthorizedAccessException)
++        {
++            return false;
++        }
++        return false;
++    }
++}
+diff --git a/tools/StrataLint.Cli/Admission/GitRepositoryGateway.cs b/tools/StrataLint.Cli/Admission/GitRepositoryGateway.cs
+index 116f337969c9c34eae2016578a47ca11fed5388f..85e17f6003cda216a4706b6e4723ee998f8d1fc5 100644
+--- a/tools/StrataLint.Cli/Admission/GitRepositoryGateway.cs
++++ b/tools/StrataLint.Cli/Admission/GitRepositoryGateway.cs
+@@ -62,0 +63 @@ internal sealed partial class GitRepositoryGateway : IRepositoryGateway
++    private readonly string admissionExecutable;
+@@ -81 +82,2 @@ internal sealed partial class GitRepositoryGateway : IRepositoryGateway
+-        TimeSpan gitTimeout)
++        TimeSpan gitTimeout,
++        string? admissionExecutable = null)
+@@ -90,0 +93,2 @@ internal sealed partial class GitRepositoryGateway : IRepositoryGateway
++        this.admissionExecutable = admissionExecutable
++            ?? Path.GetFullPath(Path.Combine(AppContext.BaseDirectory, "..", "trureturing-admission"));
+@@ -131 +135,9 @@ internal sealed partial class GitRepositoryGateway : IRepositoryGateway
+-    public PreparedRepository Prepare(string? protectedBase)
++    public PreparedRepository Prepare(string? protectedBase) => Prepare(protectedBase, null);
++
++    public PreparedRepository PrepareSourceOrScope(string revision, RawRepositorySnapshot current) =>
++        Prepare(revision, current);
++
++    public PreparedRepository PrepareDelta(string revision, RawRepositorySnapshot current) =>
++        Prepare(revision, current, delta: true);
++
++    private PreparedRepository Prepare(string? protectedBase, RawRepositorySnapshot? current, bool delta = false)
+@@ -139,3 +151,12 @@ internal sealed partial class GitRepositoryGateway : IRepositoryGateway
+-        return new PreparedRepository(
+-            revision,
+-            RawChangeSet.CreateWithKinds(ReadRawChanges(revision)));
++        ImmutableArray<string> retired = default;
++        ProtectedDeltaBaseline? deltaBaseline = null;
++        var changes = ReadRawChanges(revision, out var gitChanges, current is null ? null : changes =>
++        {
++            if (!delta) return retired = ReadRetiredTools(revision, current);
++            (retired, deltaBaseline) = ReadRetiredDelta(revision, current, changes);
++            return retired;
++        });
++        return new PreparedRepository(revision, RawChangeSet.CreateWithKinds(changes), retired, deltaBaseline)
++        {
++            GitChangesBeforeReleaseExpansion = gitChanges,
++        };
+@@ -161 +182 @@ internal sealed partial class GitRepositoryGateway : IRepositoryGateway
+-        RawChangeSet.CreateWithKinds(ReadRawChanges(revision)
++        RawChangeSet.CreateWithKinds(ReadRawChanges(revision, out _)
+@@ -164 +185,2 @@ internal sealed partial class GitRepositoryGateway : IRepositoryGateway
+-    private (string Path, RawChangeKind Kind)[] ReadRawChanges(string revision)
++    private (string Path, RawChangeKind Kind)[] ReadRawChanges(string revision, out RawChangeSet? gitChanges,
++        Func<IReadOnlyDictionary<string, RawChangeKind>, ImmutableArray<string>>? readRetiredTools = null)
+@@ -165,0 +188 @@ internal sealed partial class GitRepositoryGateway : IRepositoryGateway
++        gitChanges = null;
+@@ -177 +200 @@ internal sealed partial class GitRepositoryGateway : IRepositoryGateway
+-        if (changes.ContainsKey(ToolsRelease.PinPath))
++        if (changes.TryGetValue(ToolsRelease.PinPath, out var pinKind))
+@@ -178,0 +202,6 @@ internal sealed partial class GitRepositoryGateway : IRepositoryGateway
++            // Inspector can use verified installed sources for retired archive members.
++            // An actual Git source change must survive the substitution below.
++            if (pinKind == RawChangeKind.Deleted && readRetiredTools is not null)
++                gitChanges = RawChangeSet.CreateWithKinds(changes.Where(static item => item.Value != RawChangeKind.Copied)
++                    .Select(static item => (item.Key, item.Value)));
++            var retired = readRetiredTools?.Invoke(changes) ?? default;
+@@ -181 +210,3 @@ internal sealed partial class GitRepositoryGateway : IRepositoryGateway
+-            foreach (var (path, kind) in ToolsRelease.Changes(root, revision))
++            var releaseChanges = retired.IsDefault ? ToolsRelease.Changes(root, revision)
++                : retired.Select(path => (path, RawChangeKind.Deleted));
++            foreach (var (path, kind) in releaseChanges)
+@@ -259,0 +291,4 @@ internal sealed partial class GitRepositoryGateway : IRepositoryGateway
++        ReadRevisionProjection(revision, readContents, observeContentDigest, expandRelease: true);
++
++    private RawRepositorySnapshot ReadRevisionProjection(string revision, Func<string, bool> readContents,
++        Action<string, ReadOnlyMemory<byte>>? observeContentDigest, bool expandRelease) =>
+@@ -265 +300 @@ internal sealed partial class GitRepositoryGateway : IRepositoryGateway
+-            readContents, observeContentDigest, root);
++            readContents, observeContentDigest, expandRelease ? root : null);
+@@ -314 +349,2 @@ internal sealed partial class GitRepositoryGateway : IRepositoryGateway
+-    private RawRepositorySnapshot ReadSelectedRevision(string revision, IReadOnlyList<string> paths, bool includeInventory) =>
++    private RawRepositorySnapshot ReadSelectedRevision(string revision, IReadOnlyList<string> paths, bool includeInventory,
++        bool expandRelease = true) =>
+@@ -324 +360 @@ internal sealed partial class GitRepositoryGateway : IRepositoryGateway
+-            paths, root, includeInventory);
++            paths, expandRelease ? root : null, includeInventory);
+diff --git a/tools/StrataLint.Cli/Admission/InstalledReportDependencySources.cs b/tools/StrataLint.Cli/Admission/InstalledReportDependencySources.cs
+new file mode 100644
+index 0000000000000000000000000000000000000000..129f3ad137318c5af3a23e87093cf2fa51437746
+--- /dev/null
++++ b/tools/StrataLint.Cli/Admission/InstalledReportDependencySources.cs
+@@ -0,0 +1,66 @@
++using System.Text;
++using System.Text.Json;
++using StrataLint.Engine;
++using StrataLint.Runtime;
++
++namespace StrataLint.Cli;
++
++internal static class InstalledReportDependencySources
++{
++    private const string Binding = "Meta/ReportProducers/inspector-planning-sources.json";
++    private const string RuntimeProfile = ".config/mise/conf.d/compiled-judge-runtime.toml";
++    private static readonly JsonSerializerOptions Strict = new() { AllowDuplicateProperties = false };
++
++    internal static RepositorySnapshot Read(string root, RepositorySnapshot snapshot, RawChangeSet changes)
++    {
++        var executable = Environment.GetEnvironmentVariable("TRURETURING_SCRIBE_CONTENT");
++        if (string.IsNullOrEmpty(executable) || snapshot.TryGetFile(ToolsRelease.PinPath, out _)
++            || !snapshot.TryGetFile(Binding, out var binding))
++            return snapshot;
++
++        var files = new Dictionary<string, byte[]>();
++        foreach (var path in new[] { ReportProducerScope.InputManifest, Binding, RuntimeProfile })
++        {
++            if (snapshot.PathInventory.IsDefaultOrEmpty || !snapshot.PathInventory.Any(entry =>
++                    entry.Path == path && entry.IndexMode == "100644" && entry.State == "regular")
++                || !snapshot.TryGetFile(path, out var file) || !file.ContentWasRead)
++                throw new InvalidDataException("missing tracked report source registration: " + path);
++            files.Add(path, file.RawBytes.ToArray());
++        }
++
++        var inventory = snapshot.PathInventory.Where(entry => entry.IndexMode is not null && entry.Path.EndsWith(".lean", StringComparison.Ordinal))
++            .ToDictionary(entry => entry.Path, StringComparer.Ordinal);
++        var physical = snapshot.Files.Values.Where(file => file.Path.Value.EndsWith(".lean", StringComparison.Ordinal)).ToArray();
++        using var bindingJson = JsonDocument.Parse(binding.RawBytes.ToArray());
++        var request = JsonSerializer.SerializeToUtf8Bytes(new
++        {
++            files,
++            manifest_sha256 = bindingJson.RootElement.GetProperty("manifest_sha256").GetString(),
++            readable = physical.Where(file => file.ContentWasRead
++                && (!inventory.TryGetValue(file.Path.Value, out var entry) || entry.State == "regular")).Select(file => file.Path.Value),
++            observed = physical.Select(file => file.Path.Value).Concat(inventory.Keys),
++            changed = changes.Paths.Select(path => path.Value),
++        });
++        var selector = Path.GetFullPath(Path.Combine(AppContext.BaseDirectory, "..", "trureturing-admission"));
++        var result = BoundedProcessRunner.Run(selector, ["report-dependency-sources"],
++            root, BoundedProcessRunner.HangDetectionBudget, 64 * 1024 * 1024, request);
++        if (result.ExitCode != 0)
++            throw new InvalidDataException("report dependency source reader: " + Encoding.UTF8.GetString(result.StandardError).TrimEnd());
++        var sources = JsonSerializer.Deserialize<Dictionary<string, byte[]>>(result.StandardOutput, Strict)
++            ?? throw new InvalidDataException("missing installed report dependency sources");
++        var missing = new List<RawRepositoryEntry>();
++        foreach (var (path, bytes) in sources)
++        {
++            if (bytes is null || snapshot.TryGetFile(path, out _) || inventory.ContainsKey(path) || changes.ContainsPath(path))
++                throw new InvalidDataException("invalid supplement to report snapshot: " + path);
++            missing.Add(new(path, [.. bytes]));
++        }
++        if (missing.Count == 0) return snapshot;
++        return SnapshotDecoder.Decode(RawRepositorySnapshot.Create(missing)) switch
++        {
++            SnapshotDecodeOutcome.Decoded decoded =>
++                RepositorySnapshot.Create(snapshot.Files.AddRange(decoded.Snapshot.Files), snapshot.PathInventory),
++            SnapshotDecodeOutcome.InfrastructureFailure failure => throw new InvalidDataException(failure.Message),
++        };
++    }
++}
+diff --git a/tools/StrataLint.Cli/Admission/InstalledScribeProjection.cs b/tools/StrataLint.Cli/Admission/InstalledScribeProjection.cs
+new file mode 100644
+index 0000000000000000000000000000000000000000..37edfd0d8c6359a7615255ae848755895e8d63b2
+--- /dev/null
++++ b/tools/StrataLint.Cli/Admission/InstalledScribeProjection.cs
+@@ -0,0 +1,41 @@
++using System.Text;
++using System.Text.Json;
++using StrataLint.Engine;
++using StrataLint.Runtime;
++
++namespace StrataLint.Cli;
++
++internal static class InstalledScribeProjection
++{
++    internal static bool Read(string executable, string root, RepositorySnapshot snapshot, RawChangeSet changes) =>
++        Read(snapshot, changes, (arguments, input) => BoundedProcessRunner.Run(executable, arguments,
++            root, BoundedProcessRunner.HangDetectionBudget, 1024 * 1024, input));
++
++    internal static bool Read(RepositorySnapshot snapshot, RawChangeSet changes,
++        Func<string[], byte[], ProcessOutput> run)
++    {
++        var files = snapshot.Files.Values.ToDictionary(file => file.Path.Value, file =>
++        {
++            var path = file.Path.Value;
++            if (path != ReportProducerScope.InputManifest && path != ReportProducerScope.EngineeringManifest
++                && !path.StartsWith("Meta/ReportProducers/", StringComparison.Ordinal))
++                return null;
++            if (!file.ContentWasRead)
++                throw new InvalidDataException("Missing projection snapshot contents: " + path);
++            return file.RawBytes.ToArray();
++        }, StringComparer.Ordinal);
++        var input = JsonSerializer.SerializeToUtf8Bytes(new { files, changes = changes.Paths.Select(path => path.Value) });
++        var result = run(["lean-inputs", "--projection-affected", "--snapshot-from", "-"], input);
++        if (result.ExitCode != 0)
++        {
++            var message = Encoding.UTF8.GetString(result.StandardError).TrimEnd();
++            throw new InvalidDataException(message.Length != 0 ? message : $"Scribe projection exited {result.ExitCode}.");
++        }
++        return Encoding.UTF8.GetString(result.StandardOutput).TrimEnd('\r', '\n') switch
++        {
++            "true" => true,
++            "false" => false,
++            _ => throw new InvalidDataException("Invalid Scribe projection response."),
++        };
++    }
++}
+diff --git a/tools/StrataLint.Cli/Admission/ProductionCliEnvironment.Checks.cs b/tools/StrataLint.Cli/Admission/ProductionCliEnvironment.Checks.cs
+index c6992b6eea5c8f7102a3a591269880753b4d03d6..8dbdc272eb14e2c974af2d48834a946f30fba8d4 100644
+--- a/tools/StrataLint.Cli/Admission/ProductionCliEnvironment.Checks.cs
++++ b/tools/StrataLint.Cli/Admission/ProductionCliEnvironment.Checks.cs
+@@ -26 +26 @@ internal sealed partial class ProductionCliEnvironment
+-            var prepared = delta ? timing.Measure("repository-prepare", () => repository.Prepare(options.ProtectedBase)) : null;
++            var prepared = delta ? timing.Measure("repository-prepare", () => repository.PrepareDelta(options.ProtectedBase!, raw)) : null;
+@@ -28 +28 @@ internal sealed partial class ProductionCliEnvironment
+-                () => AdmissionRepositoryInputs.ReadBaseline(repository, prepared.Revision));
++                () => prepared.DeltaBaseline?.Snapshot ?? AdmissionRepositoryInputs.ReadBaseline(repository, prepared.Revision));
+@@ -38 +38 @@ internal sealed partial class ProductionCliEnvironment
+-                : timing.Measure("scope-base", () => repository.Prepare(options.ScopeBase));
++                : timing.Measure("scope-base", () => repository.PrepareSourceOrScope(options.ScopeBase, raw));
+@@ -39,0 +40,3 @@ internal sealed partial class ProductionCliEnvironment
++            var projection = Environment.GetEnvironmentVariable(delta
++                ? "TRURETURING_DELTA_SCRIBE_PROJECTION"
++                : "TRURETURING_SCRIBE_PROJECTION");
+@@ -41 +44,2 @@ internal sealed partial class ProductionCliEnvironment
+-                repositoryRoot, current, changes));
++                repositoryRoot, current, changes, string.IsNullOrEmpty(projection) ? null
++                    : () => InstalledScribeProjection.Read(projection, repositoryRoot, current, changes)));
+@@ -43 +47,2 @@ internal sealed partial class ProductionCliEnvironment
+-                ScopedAdmissionReports.Read(repositoryRoot, current, plan.Targets, options.ScopedReports));
++                ScopedAdmissionReports.Read(repositoryRoot, current, plan.Targets, options.ScopedReports,
++                    scopeBase?.GitChangesBeforeReleaseExpansion ?? changes));
+@@ -59 +64,2 @@ internal sealed partial class ProductionCliEnvironment
+-                var topology = timing.Measure("test-topology", () => RepositoryRules.EvaluateSnapshots(baseline, current), static outcome => !outcome.IsAccepted);
++                var topology = timing.Measure("test-topology", () => RepositoryRules.EvaluateSnapshots(
++                    baseline, current, prepared.DeltaBaseline?.Projects), static outcome => !outcome.IsAccepted);
+@@ -70 +76,3 @@ internal sealed partial class ProductionCliEnvironment
+-                        ruleInputChanges: PullRequestLeanChecks.SemanticChanges(prepared.Changes)),
++                        ruleInputChanges: PullRequestLeanChecks.SemanticChanges(prepared.Changes),
++                        readCurrentRegInterface: () => CurrentRegInterface.Read(repositoryRoot, current),
++                        readProtectedRegInterface: () => CurrentRegInterface.ReadProtected(baseline)),
+@@ -76 +84 @@ internal sealed partial class ProductionCliEnvironment
+-                    scribeEmissionVerifier?.VerifyScoped(current, report, changes, plan.Paths));
++                    scribeEmissionVerifier?.VerifyScoped(current, report, changes, plan.Paths, plan.ProjectionAffected));
+diff --git a/tools/StrataLint.Cli/Admission/ProductionCliEnvironment.Source.cs b/tools/StrataLint.Cli/Admission/ProductionCliEnvironment.Source.cs
+index 5d5f01bb13e3914b1b143f5e28d49b5702f9b13c..00fe0ec4b546d1874abfb69821106433c25a5797 100644
+--- a/tools/StrataLint.Cli/Admission/ProductionCliEnvironment.Source.cs
++++ b/tools/StrataLint.Cli/Admission/ProductionCliEnvironment.Source.cs
+@@ -18,2 +18,2 @@ internal sealed partial class ProductionCliEnvironment
+-            var prepared = arguments.Count == 3 ? repository.Prepare(arguments[2]) : null;
+-            var baselineRaw = prepared is null ? null : AdmissionRepositoryInputs.ReadBaseline(repository, prepared.Revision);
++            var prepared = arguments.Count == 3 ? repository.PrepareSourceOrScope(arguments[2], raw) : null;
++            var baselineRaw = prepared is null ? null : repository.ReadSourceBaseline(prepared);
+diff --git a/tools/StrataLint.Cli/Admission/ProductionCliEnvironment.cs b/tools/StrataLint.Cli/Admission/ProductionCliEnvironment.cs
+index 9906c0f3d47c237b8bb5f5983be0d1dbcc1c735b..a8b404e95320d43ca15f8f28a35503e37e69b2f3 100644
+--- a/tools/StrataLint.Cli/Admission/ProductionCliEnvironment.cs
++++ b/tools/StrataLint.Cli/Admission/ProductionCliEnvironment.cs
+@@ -8 +8,8 @@ namespace StrataLint.Cli;
+-internal sealed record PreparedRepository(string Revision, RawChangeSet Changes);
++internal sealed record PreparedRepository(string Revision, RawChangeSet Changes,
++    ImmutableArray<string> RetiredTools = default, ProtectedDeltaBaseline? DeltaBaseline = null)
++{
++    internal RawChangeSet? GitChangesBeforeReleaseExpansion { get; init; }
++}
++
++internal sealed record ProtectedDeltaBaseline(RawRepositorySnapshot Snapshot,
++    IReadOnlyDictionary<string, string> Projects);
+@@ -23,0 +31,7 @@ internal interface IRepositoryGateway
++    PreparedRepository PrepareDelta(string revision, RawRepositorySnapshot current) => Prepare(revision);
++
++    PreparedRepository PrepareSourceOrScope(string revision, RawRepositorySnapshot current) => Prepare(revision);
++
++    RawRepositorySnapshot ReadSourceBaseline(PreparedRepository prepared) =>
++        AdmissionRepositoryInputs.ReadBaseline(this, prepared.Revision);
++
+@@ -258 +272,2 @@ internal sealed partial class ProductionCliEnvironment : ICliEnvironment
+-            if (arguments.Count != 0)
++            var observe = arguments is ["--observations"];
++            if (arguments.Count != 0 && !observe)
+@@ -265,0 +281,21 @@ internal sealed partial class ProductionCliEnvironment : ICliEnvironment
++            if (observe)
++            {
++                var policy = fileMap.Policy;
++                var observed = route as RouteOutcome.Routed;
++                var facts = new
++                {
++                    canonical_filemap = System.Text.Encoding.UTF8.GetString(policy.CanonicalFileMapBytes.AsSpan()),
++                    canonical_domains = System.Text.Encoding.UTF8.GetString(policy.CanonicalDomainsBytes.AsSpan()),
++                    gid = observed?.Result.Gid.Value,
++                    path = observed?.Result.Path.Value,
++                    data = policy.Manifest.Entries.Where(static entry => entry.Kind == FileMapKind.Data)
++                        .Select(static entry => new { pattern = entry.Pattern, exclude = entry.Exclude }),
++                    rules = RuleCatalog.Default.Descriptors.Select(static rule => new
++                    {
++                        id = rule.Id.Value,
++                        deferred = rule.Lifecycle is RuleLifecycle.Deferred,
++                        case_id = rule.DeferredCase?.Value,
++                    }),
++                };
++                return new CommandResult(true, JsonSerializer.Serialize(facts) + "\n", string.Empty);
++            }
+diff --git a/tools/StrataLint.Cli/Admission/ScopedAdmissionReports.cs b/tools/StrataLint.Cli/Admission/ScopedAdmissionReports.cs
+index 19b0a2aa2ed3fef7ea4e3ff4996442cf2ee8877b..eb21c5af1e41f19afceef82d58bf9e5fb1763dac 100644
+--- a/tools/StrataLint.Cli/Admission/ScopedAdmissionReports.cs
++++ b/tools/StrataLint.Cli/Admission/ScopedAdmissionReports.cs
+@@ -15 +15,4 @@ internal static class ScopedAdmissionReports
+-        var changed = RawChangeSet.Create(PullRequestLeanChecks.ExpandReleasePaths(root, [.. ReadManifest(manifest)], prepared?.Revision));
++        var supplied = ReadManifest(manifest).ToImmutableArray();
++        var changed = prepared is { RetiredTools.IsDefault: false } && supplied.Contains(ToolsRelease.PinPath)
++            ? RawChangeSet.Create(supplied.Where(path => !ToolsRelease.IsTool(path)).Concat(prepared.RetiredTools))
++            : RawChangeSet.Create(PullRequestLeanChecks.ExpandReleasePaths(root, supplied, prepared?.Revision));
+@@ -29 +32 @@ internal static class ScopedAdmissionReports
+-        ImmutableArray<string> expectedTargets, string? manifest)
++        ImmutableArray<string> expectedTargets, string? manifest, RawChangeSet? sourceChanges = null)
+@@ -39,0 +43,4 @@ internal static class ScopedAdmissionReports
++        var reportSnapshot = paths.Length > 0 && sourceChanges is not null
++            ? InstalledReportDependencySources.Read(repositoryRoot, snapshot, sourceChanges) : snapshot;
++        var reportWorkspace = snapshot.TryGetFile(ToolsRelease.PinPath, out _) ? null
++            : Environment.GetEnvironmentVariable("TRURETURING_ADMISSION_REPORT_WORKSPACE");
+@@ -50 +57 @@ internal static class ScopedAdmissionReports
+-            var scope = LeanReportScope.Create(snapshot, roots.Select(root => RepoPath.CreateKnown(root.Replace('.', '/') + ".lean")));
++            var scope = LeanReportScope.Create(reportSnapshot, roots.Select(root => RepoPath.CreateKnown(root.Replace('.', '/') + ".lean")));
+@@ -53 +60 @@ internal static class ScopedAdmissionReports
+-            bundle.ValidateForEmission();
++            bundle.ValidateForEmission(reportWorkspace);
+diff --git a/tools/StrataLint.Cli/Commands/Ledger/DagLedgerAlignWriter.cs b/tools/StrataLint.Cli/Commands/Ledger/DagLedgerAlignWriter.cs
+index 320378322874302dc8cd49daeb320cfa8988352a..84ef7fdc77af19ff7aba883c791f695131489347 100644
+--- a/tools/StrataLint.Cli/Commands/Ledger/DagLedgerAlignWriter.cs
++++ b/tools/StrataLint.Cli/Commands/Ledger/DagLedgerAlignWriter.cs
+@@ -63,3 +63,2 @@ internal static class DagLedgerAlignWriter
+-                if (existing is null || options.RefreshAnnotations
+-                    || existing.StatementId != record.StatementId
+-                        && (previousPairs.ContainsKey(path) || HasSharedMeasuredDeclaration(existing, record)))
++                if (current is null || options.RefreshAnnotations
++                    || previousPairs.ContainsKey(path) && existing!.StatementId != record.StatementId)
+@@ -91,3 +90 @@ internal static class DagLedgerAlignWriter
+-            var mathlibOnly = measure is not null ? measure(root, measurementReports, planned)
+-                : FrozenDependencyMeasurement.Attach(root, measurementReports, planned, options.RefreshAnnotations
+-                    ? Environment.GetEnvironmentVariable("STRATALINT_FROZEN_REFRESH_MEASURER") : null);
++            var mathlibOnly = (measure ?? FrozenDependencyMeasurement.Attach)(root, measurementReports, planned);
+@@ -141,8 +137,0 @@ internal static class DagLedgerAlignWriter
+-    private static bool HasSharedMeasuredDeclaration(FrozenStateRecord existing, FrozenStateRecord candidate)
+-    {
+-        var measuredIdentities = existing.Declarations
+-            .Where(static declaration => declaration.Axioms is not null || declaration.Libraries is not null)
+-            .Select(static declaration => declaration.Identity).ToHashSet();
+-        return candidate.Declarations.Any(declaration => measuredIdentities.Contains(declaration.Identity));
+-    }
+-
+diff --git a/tools/StrataLint.Cli/Commands/Ledger/FrozenDependencyMeasurement.cs b/tools/StrataLint.Cli/Commands/Ledger/FrozenDependencyMeasurement.cs
+index 35c7ba2bcf0de8cf756602cbcf7dd6479890a008..2eb03eb24a1ab719f98247c9e8a0c1b9e54d399f 100644
+--- a/tools/StrataLint.Cli/Commands/Ledger/FrozenDependencyMeasurement.cs
++++ b/tools/StrataLint.Cli/Commands/Ledger/FrozenDependencyMeasurement.cs
+@@ -16 +16 @@ internal static class FrozenDependencyMeasurement
+-        IDictionary<RepoPath, FrozenStateRecord> records, string? refreshMeasurer)
++        IDictionary<RepoPath, FrozenStateRecord> records)
+@@ -31,2 +31,2 @@ internal static class FrozenDependencyMeasurement
+-                var result = BoundedProcessRunner.Run(refreshMeasurer ?? "/bin/bash",
+-                    [refreshMeasurer is null ? "tools/scripts/agent/frozen-dependencies.sh" : "measure-dependencies", request, output],
++                var result = BoundedProcessRunner.Run("/bin/bash",
++                    ["tools/scripts/agent/frozen-dependencies.sh", request, output],
+diff --git a/tools/StrataLint.Cli/Runtime/PrecomputedLeanReportSource.cs b/tools/StrataLint.Cli/Runtime/PrecomputedLeanReportSource.cs
+index 778605cb9ba86b2be493a157fb22e45fe293b734..203551bae56f0d5a906d74ecd1206a2d54f14686 100644
+--- a/tools/StrataLint.Cli/Runtime/PrecomputedLeanReportSource.cs
++++ b/tools/StrataLint.Cli/Runtime/PrecomputedLeanReportSource.cs
+@@ -49 +49 @@ internal sealed class PrecomputedLeanReportSource(string repositoryRoot) : ILean
+-        internal void ValidateForEmission()
++        internal void ValidateForEmission(string? reportWorkspace = null)
+@@ -56,4 +56,6 @@ internal sealed class PrecomputedLeanReportSource(string repositoryRoot) : ILean
+-            var verification = BoundedProcessRunner.Run("/bin/bash",
+-                [Path.Combine(repositoryRoot, "tools/scripts/report/lean-report-input.sh"), "verify-scoped",
+-                    "--repository", repositoryRoot, "--report", ReportPath, "--targets", targets],
+-                repositoryRoot, BoundedProcessRunner.HangDetectionBudget, 64 * 1024 * 1024);
++            string[] arguments = string.IsNullOrEmpty(reportWorkspace)
++                ? [Path.Combine(repositoryRoot, "tools/scripts/report/lean-report-input.sh"), "verify-scoped",
++                    "--repository", repositoryRoot, "--report", ReportPath, "--targets", targets]
++                : ["--host-root", repositoryRoot, "verify-scoped", ReportPath, targets];
++            var verification = BoundedProcessRunner.Run(string.IsNullOrEmpty(reportWorkspace) ? "/bin/bash" : reportWorkspace,
++                arguments, repositoryRoot, BoundedProcessRunner.HangDetectionBudget, 64 * 1024 * 1024);
+diff --git a/tools/StrataLint.Cli/Runtime/ScribeEmissionVerifier.cs b/tools/StrataLint.Cli/Runtime/ScribeEmissionVerifier.cs
+index 5008c1846ffe7c0d253ad5dbc4ead33978ac2aa0..d2a2740c530338948a955dbc5d36f4819d3d5a1e 100644
+--- a/tools/StrataLint.Cli/Runtime/ScribeEmissionVerifier.cs
++++ b/tools/StrataLint.Cli/Runtime/ScribeEmissionVerifier.cs
+@@ -16 +16 @@ internal sealed class MaterializedRepositorySnapshot : IDisposable
+-        Create(snapshot, static _ => true);
++        Create(snapshot, static _ => true, []);
+@@ -18,2 +18,3 @@ internal sealed class MaterializedRepositorySnapshot : IDisposable
+-    internal static MaterializedRepositorySnapshot CreateScribeInputs(RepositorySnapshot snapshot) =>
+-        Create(snapshot, static path => !ScribeUnreadPrefixes.Any(prefix => path.StartsWith(prefix, StringComparison.Ordinal)));
++    internal static MaterializedRepositorySnapshot CreateScribeInputs(RepositorySnapshot snapshot, RawChangeSet? sdkChanges = null) =>
++        Create(snapshot, static path => !ScribeUnreadPrefixes.Any(prefix => path.StartsWith(prefix, StringComparison.Ordinal)),
++            sdkChanges is null ? [] : RegisteredCheckMaterials.ReadScribeSdkRules(snapshot, sdkChanges, AppContext.BaseDirectory));
+@@ -21 +22,2 @@ internal sealed class MaterializedRepositorySnapshot : IDisposable
+-    private static MaterializedRepositorySnapshot Create(RepositorySnapshot snapshot, Func<string, bool> include)
++    private static MaterializedRepositorySnapshot Create(RepositorySnapshot snapshot, Func<string, bool> include,
++        IEnumerable<RepositoryFile> sdkRules)
+@@ -30,3 +32,3 @@ internal sealed class MaterializedRepositorySnapshot : IDisposable
+-            foreach (var (path, file) in snapshot.Files
+-                .Where(item => include(item.Key.Value))
+-                .OrderBy(static item => item.Key.Value, StringComparer.Ordinal))
++            foreach (var file in snapshot.Files.Values.Concat(sdkRules)
++                .Where(file => include(file.Path.Value))
++                .OrderBy(static file => file.Path.Value, StringComparer.Ordinal))
+@@ -36 +38 @@ internal sealed class MaterializedRepositorySnapshot : IDisposable
+-                    path.Value.Replace('/', Path.DirectorySeparatorChar));
++                    file.Path.Value.Replace('/', Path.DirectorySeparatorChar));
+@@ -63 +65 @@ internal interface IScribeEmissionVerifier
+-        RawChangeSet changes, IReadOnlyList<string> selectedPaths) => Verify(snapshot, report, changes);
++        RawChangeSet changes, IReadOnlyList<string> selectedPaths, bool projectionAffected) => Verify(snapshot, report, changes);
+@@ -110,2 +112,2 @@ internal sealed class ProductionScribeEmissionVerifier : IScribeEmissionVerifier
+-        RawChangeSet changes, IReadOnlyList<string> selectedPaths) =>
+-        VerifyChanges(snapshot, report, changes, selectedPaths, null, null);
++        RawChangeSet changes, IReadOnlyList<string> selectedPaths, bool projectionAffected) =>
++        VerifyChanges(snapshot, report, changes, selectedPaths, null, null, projectionAffected);
+@@ -115 +117 @@ internal sealed class ProductionScribeEmissionVerifier : IScribeEmissionVerifier
+-        FrozenStateCatalog? frozenState, FrozenStatementIndex? frozenStatements)
++        FrozenStateCatalog? frozenState, FrozenStatementIndex? frozenStatements, bool? projectionAffected = null)
+@@ -121 +123 @@ internal sealed class ProductionScribeEmissionVerifier : IScribeEmissionVerifier
+-        var reconcile = StatementProjectionReconciliation.IsAffectedBy(snapshot, changes);
++        var reconcile = projectionAffected ?? StatementProjectionReconciliation.IsAffectedBy(snapshot, changes);
+@@ -136 +138,2 @@ internal sealed class ProductionScribeEmissionVerifier : IScribeEmissionVerifier
+-        using var materialized = MaterializedRepositorySnapshot.CreateScribeInputs(snapshot);
++        using var materialized = MaterializedRepositorySnapshot.CreateScribeInputs(snapshot,
++            definitions is null && !selection.Paths.IsEmpty ? changes : null);
+diff --git a/tools/StrataLint.Cli/StrataLint.Cli.csproj b/tools/StrataLint.Cli/StrataLint.Cli.csproj
+index 1b7d7316d71dfbdad73e72f5d0fcc45f3b289a27..2697bf7fcba15bfe5dd915c9e5227d1a4ed731ff 100644
+--- a/tools/StrataLint.Cli/StrataLint.Cli.csproj
++++ b/tools/StrataLint.Cli/StrataLint.Cli.csproj
+@@ -15,0 +16,14 @@
++  <ItemGroup>
++    <None Update="packages.lock.json" TargetPath="CheckMaterials/tools/StrataLint.Cli/packages.lock.json"
++          CopyToOutputDirectory="PreserveNewest" CopyToPublishDirectory="PreserveNewest" />
++    <None Include="../StrataLint.Engine/packages.lock.json" TargetPath="CheckMaterials/tools/StrataLint.Engine/packages.lock.json"
++          CopyToOutputDirectory="PreserveNewest" CopyToPublishDirectory="PreserveNewest" />
++    <None Include="../StrataLint.Lean/packages.lock.json" TargetPath="CheckMaterials/tools/StrataLint.Lean/packages.lock.json"
++          CopyToOutputDirectory="PreserveNewest" CopyToPublishDirectory="PreserveNewest" />
++    <None Include="../StrataLint.Scribe/packages.lock.json" TargetPath="CheckMaterials/tools/StrataLint.Scribe/packages.lock.json"
++          CopyToOutputDirectory="PreserveNewest" CopyToPublishDirectory="PreserveNewest" />
++    <None Include="../Trureturing.Truth/packages.lock.json" TargetPath="CheckMaterials/tools/Trureturing.Truth/packages.lock.json"
++          CopyToOutputDirectory="PreserveNewest" CopyToPublishDirectory="PreserveNewest" />
++    <None Include="../TOWER.yaml" TargetPath="CheckMaterials/tools/TOWER.yaml"
++          CopyToOutputDirectory="PreserveNewest" CopyToPublishDirectory="PreserveNewest" />
++  </ItemGroup>
+diff --git a/tools/StrataLint.Engine/Admission/ReleasedInspectorManifests.cs b/tools/StrataLint.Engine/Admission/ReleasedInspectorManifests.cs
+new file mode 100644
+index 0000000000000000000000000000000000000000..7f14edb16a45ef9606d1965fe4023cfc4dfcb5bb
+--- /dev/null
++++ b/tools/StrataLint.Engine/Admission/ReleasedInspectorManifests.cs
+@@ -0,0 +1,70 @@
++using System.ComponentModel;
++using System.Security.Cryptography;
++using System.Text;
++using System.Text.RegularExpressions;
++using StrataLint.Runtime;
++using Tomlyn;
++using Tomlyn.Model;
++
++namespace StrataLint.Engine;
++
++internal static partial class ReleasedInspectorManifests
++{
++    internal const string Profile = "Meta/inspector-manifests/mise.toml";
++    private const string Tool = "http:trureturing-compiled-judge-runtime";
++
++    internal static IReadOnlyDictionary<string, string>? Read(string profile, out string? error)
++    {
++        error = null;
++        try
++        {
++            var pin = TomlSerializer.Deserialize<TomlTable>(profile);
++            if (pin is null || !pin.TryGetValue("tools", out var tools) || tools is not TomlTable catalog
++                || !catalog.TryGetValue(Tool, out var entry) || entry is not TomlTable release
++                || !release.TryGetValue("version", out var value) || value is not string version
++                || !ReleaseVersion().IsMatch(version)
++                || !pin.TryGetValue("vars", out var vars) || vars is not TomlTable inputs
++                || !inputs.TryGetValue("inspector_inputs_sha256", out var digest) || digest is not string expected
++                || !FrozenHashSyntax.IsSha256(expected))
++                throw new FormatException("expected the released tool version and inspector_inputs_sha256");
++
++            var where = BoundedProcessRunner.Run("mise", ["--no-config", "where", Tool + "@" + version],
++                AppContext.BaseDirectory, BoundedProcessRunner.HangDetectionBudget, 64 * 1024);
++            if (where.ExitCode != 0)
++                throw new IOException(Encoding.UTF8.GetString(where.StandardError).Trim());
++            var directory = Encoding.UTF8.GetString(where.StandardOutput).TrimEnd('\r', '\n');
++            if (!Path.IsPathFullyQualified(directory))
++                throw new IOException("mise returned an invalid installation directory");
++
++            return ReadInstalled(directory, expected);
++        }
++        catch (Exception ex) when (ex is FormatException or TomlException or IOException or Win32Exception
++            or UnauthorizedAccessException or InvalidOperationException or TimeoutException or ArgumentException)
++        {
++            error = "REG-MANIFEST-INVALID: cannot read the released inspector inputs: " + ex.Message;
++            return null;
++        }
++    }
++
++    private static Dictionary<string, string> ReadInstalled(string directory, string expected)
++    {
++        var manifests = new Dictionary<string, string>(StringComparer.Ordinal);
++        var records = new StringBuilder();
++        var paths = RegManifestAgreement.InspectorWorkspaces.SelectMany(workspace => new[]
++            { workspace + "/lake-manifest.json", RegManifestAgreement.InspectorLakefile(workspace) });
++        foreach (var path in paths.Order(StringComparer.Ordinal))
++        {
++            var content = File.ReadAllBytes(Path.Combine(directory, path));
++            records.Append(path).Append('\0').Append(Convert.ToHexStringLower(SHA256.HashData(content))).Append('\n');
++            if (path.EndsWith("/lake-manifest.json", StringComparison.Ordinal))
++                manifests.Add(path, new UTF8Encoding(false, true).GetString(content));
++        }
++        if ("sha256:" + Convert.ToHexStringLower(SHA256.HashData(Encoding.UTF8.GetBytes(records.ToString()))) != expected)
++            throw new FormatException("installed inspector inputs differ from inspector_inputs_sha256");
++        return manifests;
++    }
++
++    [GeneratedRegex(@"\A[0-9]+\.[0-9]+\.[0-9]+(?:-[0-9A-Za-z]+(?:[.-][0-9A-Za-z]+)*)?\z",
++        RegexOptions.CultureInvariant)]
++    internal static partial Regex ReleaseVersion();
++}
+diff --git a/tools/StrataLint.Engine/RepositoryIo/EngineeringProjectRegistry.cs b/tools/StrataLint.Engine/RepositoryIo/EngineeringProjectRegistry.cs
+index 61cccd93fef3bd2d757cd9937e7386ab4a6eb1ad..40fa279ed92609a33ffbe65bd106ba5a67207b84 100644
+--- a/tools/StrataLint.Engine/RepositoryIo/EngineeringProjectRegistry.cs
++++ b/tools/StrataLint.Engine/RepositoryIo/EngineeringProjectRegistry.cs
+@@ -11 +11,6 @@ internal sealed class EngineeringProjectRegistry
+-    private EngineeringProjectRegistry(IReadOnlyList<EngineeringProjectRegistration> projects) => Projects = projects;
++    private EngineeringProjectRegistry(IReadOnlyList<EngineeringProjectRegistration> projects,
++        IReadOnlyList<EngineeringExternalOwnedTest> externalOwnedTests)
++    {
++        Projects = projects;
++        ExternalOwnedTests = externalOwnedTests;
++    }
+@@ -13,0 +19 @@ internal sealed class EngineeringProjectRegistry
++    internal IReadOnlyList<EngineeringExternalOwnedTest> ExternalOwnedTests { get; }
+@@ -15 +21 @@ internal sealed class EngineeringProjectRegistry
+-    internal static EngineeringProjectRegistry Read(RepositorySnapshot snapshot)
++    internal static EngineeringProjectRegistry Read(RepositorySnapshot snapshot, IEnumerable<string>? releasedProjects = null)
+@@ -19 +25 @@ internal sealed class EngineeringProjectRegistry
+-        return Read(manifest.Text, snapshot.Files.Keys.Select(path => path.Value));
++        return Read(manifest.Text, snapshot.Files.Keys.Select(path => path.Value).Concat(releasedProjects ?? []));
+@@ -32 +38,2 @@ internal sealed class EngineeringProjectRegistry
+-        var registry = new EngineeringProjectRegistry(Bind(registration.Projects, paths, requireAll: true));
++        var registry = new EngineeringProjectRegistry(
++            Bind(registration.Projects, paths, requireAll: true), registration.ExternalOwnedTests);
+@@ -39 +46,2 @@ internal sealed class EngineeringProjectRegistry
+-    internal static IReadOnlyList<EngineeringProjectDeclaration> ReadBase(RepositorySnapshot baseline, RepositorySnapshot candidate)
++    internal static (IReadOnlyList<EngineeringProjectDeclaration> Projects, IReadOnlyList<EngineeringExternalOwnedTest> ExternalOwnedTests)
++        ReadBase(RepositorySnapshot baseline, RepositorySnapshot candidate, IEnumerable<string>? releasedProjects = null)
+@@ -40,0 +49 @@ internal sealed class EngineeringProjectRegistry
++        var paths = baseline.Files.Keys.Select(path => path.Value).Concat(releasedProjects ?? []);
+@@ -43,2 +52,2 @@ internal sealed class EngineeringProjectRegistry
+-            return Bind(EngineeringProjectSchema.ParseBase(historical.Text),
+-                baseline.Files.Keys.Select(path => path.Value), requireAll: true);
++            var declarations = EngineeringProjectSchema.ParseBase(historical.Text);
++            return (Bind(declarations.Projects, paths, requireAll: true), declarations.ExternalOwnedTests);
+@@ -49,2 +58 @@ internal sealed class EngineeringProjectRegistry
+-        return Bind(registration.Projects.Concat(registration.HistoricalProjects).ToArray(),
+-            baseline.Files.Keys.Select(path => path.Value), requireAll: false);
++        return (Bind(registration.Projects.Concat(registration.HistoricalProjects).ToArray(), paths, requireAll: false), []);
+diff --git a/tools/StrataLint.Engine/RepositoryIo/FileMapDocuments.cs b/tools/StrataLint.Engine/RepositoryIo/FileMapDocuments.cs
+index dccffe0bc9960144ecb887616419673beac13639..a0cc9053976721753a88d672f13e761471dc35b8 100644
+--- a/tools/StrataLint.Engine/RepositoryIo/FileMapDocuments.cs
++++ b/tools/StrataLint.Engine/RepositoryIo/FileMapDocuments.cs
+@@ -85,0 +86,35 @@ internal static class FileMapDocuments
++    internal static bool RemovesOnlyRegistration(ReadOnlySpan<byte> previous, ReadOnlySpan<byte> current, string path)
++    {
++        try
++        {
++            var text = StrictUtf8.GetString(previous);
++            var syntax = SyntaxParser.ParseStrict(text, validate: true);
++            var files = syntax.KeyValues.FirstOrDefault(pair => pair.Key?.ToString().Trim() == "files")?.Value
++                as Tomlyn.Syntax.ArraySyntax;
++            var table = TomlSerializer.Deserialize<TomlTable>(text);
++            if (files is null || table?["files"] is not TomlArray rows || rows.Count != files.Items.ChildrenCount)
++                return false;
++            var match = -1;
++            for (var index = 0; index < rows.Count; index++)
++            {
++                if (rows[index] is not TomlTable row || !row.TryGetValue("pattern", out var pattern)
++                    || pattern is not string literal || literal != path) continue;
++                if (match >= 0) return false;
++                match = index;
++            }
++            if (match < 0 || files.Items.GetChild(match) is not { } item) return false;
++            var start = item.Span.Offset;
++            while (start > 0 && text[start - 1] is ' ' or '\t') start--;
++            var end = item.Span.Offset + item.Span.Length;
++            while (end < text.Length && text[end] is ' ' or '\t') end++;
++            // Remove the actual array member on its own line. Comments, include directives,
++            // surrounding formatting, and every other registration retain their exact bytes.
++            return (start == 0 || text[start - 1] == '\n') && end < text.Length && text[end] == '\n'
++                && text.Remove(start, end - start + 1) == StrictUtf8.GetString(current);
++        }
++        catch (Exception error) when (error is TomlException or DecoderFallbackException)
++        {
++            return false;
++        }
++    }
++
+diff --git a/tools/StrataLint.Engine/RepositoryIo/ProtectedSourceRuleBuildInputs.cs b/tools/StrataLint.Engine/RepositoryIo/ProtectedSourceRuleBuildInputs.cs
+new file mode 100644
+index 0000000000000000000000000000000000000000..db209cfcb8da5c4d52172e9c2622f69d6526eb6d
+--- /dev/null
++++ b/tools/StrataLint.Engine/RepositoryIo/ProtectedSourceRuleBuildInputs.cs
+@@ -0,0 +1,74 @@
++using System.Text;
++using System.Text.Json;
++using StrataLint.Engineering;
++using StrataLint.Runtime;
++
++namespace StrataLint.Engine;
++
++internal static class ProtectedSourceRuleBuildInputs
++{
++    private const string BindingPath = "Meta/ReportProducers/source-rule-build-inputs.json";
++    private const string AdmissionProfile = "Meta/current-admission/mise.toml";
++
++    internal static IReadOnlySet<string> Read(RepositorySnapshot snapshot) => Read(snapshot, RunSelector);
++
++    internal static IReadOnlySet<string> Read(RepositorySnapshot snapshot, Func<byte[], ProcessOutput> select)
++    {
++        if (snapshot.TryGetFile(ToolsRelease.PinPath, out _) || snapshot.PathInventory.IsDefaultOrEmpty)
++            return EngineeringProjectRegistry.ReadRuleBuildInputs(snapshot);
++
++        var bindingEntry = snapshot.PathInventory.SingleOrDefault(entry => entry.Path == BindingPath);
++        if (bindingEntry is null)
++            return EngineeringProjectRegistry.ReadRuleBuildInputs(snapshot);
++        if (bindingEntry.State != "regular" || !snapshot.TryGetFile(BindingPath, out var binding)
++            || !binding.ContentWasRead)
++            throw new InvalidDataException($"invalid protected rule build input binding: {BindingPath}");
++        if (!snapshot.TryGetFile(EngineeringProjectSchema.ManifestPath, out var manifest) || !manifest.ContentWasRead)
++            throw new InvalidDataException($"missing engineering project registration: {EngineeringProjectSchema.ManifestPath}");
++
++        var inputs = EngineeringProjectRegistry.ValidateManifest(manifest.Text).RuleBuildInputs;
++        var inventory = snapshot.PathInventory.ToDictionary(entry => entry.Path, StringComparer.Ordinal);
++        if (!inventory.TryGetValue(AdmissionProfile, out var profile)
++            || profile.IndexMode != "100644" || profile.State != "regular"
++            || !snapshot.TryGetFile(AdmissionProfile, out var profileFile) || !profileFile.ContentWasRead)
++            throw new InvalidDataException($"registered admission profile is absent or not a tracked regular file: {AdmissionProfile}");
++
++        var request = JsonSerializer.SerializeToUtf8Bytes(new
++        {
++            inputs,
++            paths = snapshot.Files.Values.Where(file => file.ContentWasRead
++                && (!inventory.TryGetValue(file.Path.Value, out var entry) || entry.State == "regular"))
++                .Select(file => file.Path.Value),
++            retirement = new
++            {
++                binding = binding.Text,
++                inventoried = inventory.Keys.Concat(snapshot.Files.Keys.Select(path => path.Value)),
++            },
++        });
++
++        var result = select(request);
++        if (result.ExitCode != 0)
++        {
++            var error = Encoding.UTF8.GetString(result.StandardError).TrimEnd('\r', '\n');
++            if (result.ExitCode == 1 && error.Length > 0)
++                throw new InvalidDataException(error);
++            throw new InvalidOperationException($"rule build input selector failed ({result.ExitCode}): {error}");
++        }
++
++        var selected = JsonSerializer.Deserialize<string[]>(result.StandardOutput)
++            ?? throw new InvalidDataException("rule build input selector returned a null selection");
++        var set = selected.ToHashSet(StringComparer.Ordinal);
++        if (set.Count != selected.Length || !set.SetEquals(inputs
++                .Append(EngineeringProjectSchema.ManifestPath).Append(BindingPath).Append(AdmissionProfile)))
++            throw new InvalidDataException("rule build input selector returned an invalid selection");
++        return set;
++    }
++
++    private static ProcessOutput RunSelector(byte[] request)
++    {
++        // The installed admission archive owns both the driver and the managed rules.
++        var selector = Path.GetFullPath(Path.Combine(AppContext.BaseDirectory, "..", "trureturing-admission"));
++        return BoundedProcessRunner.Run(selector, ["rule-build-inputs"], AppContext.BaseDirectory,
++            BoundedProcessRunner.HangDetectionBudget, 64 * 1024 * 1024, request);
++    }
++}
+diff --git a/tools/StrataLint.Engine/RepositoryIo/RegisteredCheckMaterials.cs b/tools/StrataLint.Engine/RepositoryIo/RegisteredCheckMaterials.cs
+index ff7b392373d15cd4a5e00fae0bda36d8da4d3a5c..6cdf05b645e0005e1c78882d75997567d2123a1c 100644
+--- a/tools/StrataLint.Engine/RepositoryIo/RegisteredCheckMaterials.cs
++++ b/tools/StrataLint.Engine/RepositoryIo/RegisteredCheckMaterials.cs
+@@ -0,0 +1,3 @@
++using System.Collections.Immutable;
++using System.Security.Cryptography;
++using System.Text;
+@@ -10,0 +14,17 @@ internal static class RegisteredCheckMaterials
++    private const string AnalyzerManifestPath = "Meta/ReportProducers/managed-analyzer-inputs.json";
++    private const string PublishedMaterialsDirectory = "CheckMaterials";
++    private static readonly ImmutableHashSet<string> PublishedMaterialPaths = ImmutableHashSet.Create(
++        StringComparer.Ordinal,
++        "tools/StrataLint.Cli/packages.lock.json",
++        "tools/StrataLint.Engine/packages.lock.json",
++        "tools/StrataLint.Lean/packages.lock.json",
++        "tools/StrataLint.Scribe/packages.lock.json",
++        "tools/Trureturing.Truth/packages.lock.json",
++        "tools/TOWER.yaml");
++    private static readonly ImmutableDictionary<string, string> AnalyzerMembers =
++        ImmutableDictionary.CreateRange(StringComparer.Ordinal, new Dictionary<string, string>
++        {
++            ["tools/Architecture/BannedSymbols.txt"] = "BannedSymbols.txt",
++            ["tools/Architecture/BannedSymbols.Determinism.txt"] = "BannedSymbols.Determinism.txt",
++            ["tools/Architecture/BannedSymbols.Guid.txt"] = "BannedSymbols.Guid.txt",
++        });
+@@ -24 +44,4 @@ internal static class RegisteredCheckMaterials
+-    internal static string[] Read(RepositorySnapshot snapshot, string id)
++    internal static RepositoryFile[] Read(RepositorySnapshot snapshot, string id) =>
++        Read(snapshot, id, AppContext.BaseDirectory);
++
++    internal static RepositoryFile[] Read(RepositorySnapshot snapshot, string id, string applicationDirectory)
+@@ -31,9 +54,7 @@ internal static class RegisteredCheckMaterials
+-            var manifest = JsonSerializer.Deserialize<Manifest>(file.Text, Options);
+-            if (manifest is null || manifest.Schema != "ci-check-input-registration-v2"
+-                || manifest.Checks is null || manifest.Checks.Any(check => check is null || string.IsNullOrWhiteSpace(check.Id))
+-                || manifest.Checks.Select(check => check.Id).Distinct(StringComparer.Ordinal).Count() != manifest.Checks.Length)
+-                throw new InvalidDataException($"invalid check material registration: {path}: {id}");
+-            var check = manifest.Checks.SingleOrDefault(check => check.Id == id)
+-                ?? throw new InvalidDataException($"missing check material registration: {path}: {id}");
+-            EngineeringProjectRegistry.ValidateMaterials(check.Materials, check.MaterialExcludes, id);
+-            return EngineeringProjectRegistry.ExpandInputs(snapshot.Files.Keys.Select(path => path.Value),
++            var check = ReadDeclaration(file, id);
++            Dictionary<string, string>? publishedHashes = null;
++            if (path == ManifestPath && id is ("SL-003" or "SL-015") && !HasToolsReleasePin(snapshot))
++                publishedHashes = ReadPublishedMaterialHashes(file.Text);
++            var published = ReadPublishedMembers(snapshot, check, publishedHashes, applicationDirectory);
++            var materials = EngineeringProjectRegistry.ExpandInputs(
++                snapshot.Files.Keys.Select(path => path.Value).Concat(published.Keys),
+@@ -40,0 +62,2 @@ internal static class RegisteredCheckMaterials
++            return materials.Select(material => snapshot.TryGetFile(material, out var tracked)
++                ? tracked : published[material]).ToArray();
+@@ -46,0 +70,206 @@ internal static class RegisteredCheckMaterials
++
++    internal static RepositoryFile? TryReadPublishedTower(RepositorySnapshot snapshot, string applicationDirectory)
++    {
++        const string tower = RepositoryRules.TowerManifestPath;
++        if (snapshot.TryGetFile(tower, out _) || IsIndexed(snapshot, tower) || HasToolsReleasePin(snapshot)
++            || !snapshot.TryGetFile(ManifestPath, out var registration))
++            return null;
++
++        try
++        {
++            var check = ReadDeclaration(registration, "SL-015");
++            if (!check.Materials.Contains(tower, StringComparer.Ordinal)
++                || ReadPublishedMaterialHashes(registration.Text) is not { } hashes
++                || !hashes.TryGetValue(tower, out var hash))
++                return null;
++            return ReadPublishedCheckMember(applicationDirectory, tower, hash);
++        }
++        catch (Exception exception) when (exception is JsonException or FormatException or InvalidDataException)
++        {
++            // SL-015 reports registration and authentication failures for its required literal.
++            return null;
++        }
++    }
++
++    private static MaterialDeclaration ReadDeclaration(RepositoryFile file, string id)
++    {
++        var manifest = JsonSerializer.Deserialize<Manifest>(file.Text, Options);
++        if (manifest is null || manifest.Schema != "ci-check-input-registration-v2"
++            || manifest.Checks is null || manifest.Checks.Any(check => check is null || string.IsNullOrWhiteSpace(check.Id))
++            || manifest.Checks.Select(check => check.Id).Distinct(StringComparer.Ordinal).Count() != manifest.Checks.Length)
++            throw new InvalidDataException($"invalid check material registration: {file.Path.Value}: {id}");
++        var check = manifest.Checks.SingleOrDefault(check => check.Id == id)
++            ?? throw new InvalidDataException($"missing check material registration: {file.Path.Value}: {id}");
++        EngineeringProjectRegistry.ValidateMaterials(check.Materials, check.MaterialExcludes, id);
++        return check;
++    }
++
++    private static Dictionary<string, RepositoryFile> ReadPublishedMembers(RepositorySnapshot snapshot,
++        MaterialDeclaration check, Dictionary<string, string>? publishedHashes, string applicationDirectory)
++    {
++        var published = new Dictionary<string, RepositoryFile>(StringComparer.Ordinal);
++        var analyzerDeclaration = FindAnalyzerDeclaration(snapshot, check.Materials);
++        if (analyzerDeclaration is null && publishedHashes is not { Count: > 0 }) return published;
++
++        Dictionary<string, string>? analyzerHashes = null;
++        // Resolve required literals in declaration order, just as ExpandInputs does.
++        foreach (var material in check.Materials.Where(pattern => !pattern.Contains('*')))
++        {
++            if (snapshot.TryGetFile(material, out _)) continue;
++            if (analyzerDeclaration is not null && AnalyzerMembers.TryGetValue(material, out var member))
++            {
++                analyzerHashes ??= ReadAnalyzerDeclaration(analyzerDeclaration);
++                published.Add(material, ReadPublishedMember(applicationDirectory, material, $"Scripting/{member}",
++                    analyzerHashes[material], "published analyzer material"));
++            }
++            else if (publishedHashes is not null && publishedHashes.TryGetValue(material, out var hash)
++                && !IsIndexed(snapshot, material))
++            {
++                published.Add(material, ReadPublishedCheckMember(applicationDirectory, material, hash));
++            }
++            else
++            {
++                throw new InvalidDataException($"registered input is absent: {check.Id}: {material}");
++            }
++        }
++        return published;
++    }
++
++    private static RepositoryFile ReadPublishedCheckMember(string applicationDirectory, string material, string hash) =>
++        ReadPublishedMember(applicationDirectory, material, $"{PublishedMaterialsDirectory}/{material}", hash, "published material");
++
++    private static bool HasToolsReleasePin(RepositorySnapshot snapshot) =>
++        snapshot.TryGetFile(ToolsRelease.PinPath, out _) || IsIndexed(snapshot, ToolsRelease.PinPath);
++
++    private static bool IsIndexed(RepositorySnapshot snapshot, string path) =>
++        !snapshot.PathInventory.IsDefaultOrEmpty
++        && snapshot.PathInventory.Any(entry => entry.IndexMode is not null && entry.Path == path);
++
++    internal static IEnumerable<RepositoryFile> ReadScribeSdkRules(RepositorySnapshot snapshot,
++        RawChangeSet changes, string applicationDirectory)
++    {
++        if (snapshot.TryGetFile(ToolsRelease.PinPath, out _) || IsIndexed(snapshot, ToolsRelease.PinPath)
++            || !snapshot.TryGetFile(AnalyzerManifestPath, out var declaration))
++            yield break;
++
++        Dictionary<string, string>? hashes = null;
++        foreach (var (path, member) in AnalyzerMembers)
++        {
++            if (snapshot.TryGetFile(path, out _) || IsIndexed(snapshot, path) || changes.ContainsPath(path))
++                continue;
++            hashes ??= ReadAnalyzerDeclaration(declaration);
++            yield return ReadPublishedMember(applicationDirectory, path, $"Scripting/{member}",
++                hashes[path], "published analyzer material");
++        }
++    }
++
++    private static RepositoryFile? FindAnalyzerDeclaration(RepositorySnapshot snapshot, string[] materials)
++    {
++        if (!materials.Any(AnalyzerMembers.ContainsKey)
++            || snapshot.TryGetFile(ToolsRelease.PinPath, out _)
++            || AnalyzerMembers.Keys.Any(path => snapshot.TryGetFile(path, out _))
++            || (!snapshot.PathInventory.IsDefaultOrEmpty
++                && snapshot.PathInventory.Any(entry => AnalyzerMembers.ContainsKey(entry.Path)))
++            || !snapshot.TryGetFile(AnalyzerManifestPath, out var declaration))
++            return null;
++        return declaration;
++    }
++
++    private static Dictionary<string, string>? ReadPublishedMaterialHashes(string registration)
++    {
++        using var document = JsonDocument.Parse(registration);
++        var root = document.RootElement;
++        if (!root.TryGetProperty("published_materials", out var declaration)) return null;
++        if (root.EnumerateObject().Count(property => property.NameEquals("published_materials")) != 1)
++            throw new InvalidDataException("duplicate published_materials declaration");
++        if (declaration.ValueKind != JsonValueKind.Object)
++            throw new InvalidDataException("published_materials must be an object");
++
++        var hashes = new Dictionary<string, string>(StringComparer.Ordinal);
++        try
++        {
++            foreach (var property in declaration.EnumerateObject())
++            {
++                var path = property.Name;
++                if (!PublishedMaterialPaths.Contains(path))
++                    throw new InvalidDataException($"unknown published_materials path: {path}");
++                if (ReadSha256(property.Value) is not { } hash || !hashes.TryAdd(path, hash))
++                    throw new InvalidDataException($"invalid or duplicate published_materials digest: {path}");
++            }
++        }
++        catch (InvalidOperationException exception)
++        {
++            throw new InvalidDataException($"invalid published_materials string: {exception.Message}", exception);
++        }
++        return hashes;
++    }
++
++    private static string? ReadSha256(JsonElement value) =>
++        value.ValueKind == JsonValueKind.String && value.GetString() is { Length: 64 } hash
++        && hash.All(char.IsAsciiHexDigitLower) ? hash : null;
++
++    private static Dictionary<string, string> ReadAnalyzerDeclaration(RepositoryFile declaration)
++    {
++        try
++        {
++            using var document = JsonDocument.Parse(declaration.Text);
++            var root = document.RootElement;
++            if (root.ValueKind != JsonValueKind.Object
++                || !root.EnumerateObject().Select(property => property.Name).Order(StringComparer.Ordinal)
++                    .SequenceEqual(["files", "schema"])
++                || root.GetProperty("schema").ValueKind != JsonValueKind.String
++                || root.GetProperty("schema").GetString() != "managed-analyzer-inputs-v1"
++                || root.GetProperty("files").ValueKind != JsonValueKind.Object)
++                throw new InvalidDataException("expected managed-analyzer-inputs-v1 with files");
++
++            var hashes = new Dictionary<string, string>(StringComparer.Ordinal);
++            foreach (var property in root.GetProperty("files").EnumerateObject())
++            {
++                if (!AnalyzerMembers.ContainsKey(property.Name)
++                    || ReadSha256(property.Value) is not { } hash
++                    || !hashes.TryAdd(property.Name, hash))
++                    throw new InvalidDataException($"invalid or duplicate analyzer digest: {property.Name}");
++            }
++            if (hashes.Count != AnalyzerMembers.Count)
++                throw new InvalidDataException("expected all three analyzer digests");
++            return hashes;
++        }
++        catch (Exception exception) when (exception is JsonException or InvalidDataException)
++        {
++            throw new InvalidDataException($"invalid analyzer declaration: {AnalyzerManifestPath}: {exception.Message}", exception);
++        }
++    }
++
++    private static RepositoryFile ReadPublishedMember(string applicationDirectory, string material, string relativePath,
++        string hash, string description)
++    {
++        try
++        {
++            if (!Path.IsPathFullyQualified(applicationDirectory))
++                throw new InvalidDataException("application directory must be absolute");
++            var parts = relativePath.Split('/');
++            var directory = applicationDirectory;
++            foreach (var part in parts.SkipLast(1))
++            {
++                directory = Path.Combine(directory, part);
++                var info = new DirectoryInfo(directory);
++                if (!info.Exists || info.Attributes.HasFlag(FileAttributes.ReparsePoint))
++                    throw new InvalidDataException("missing, empty or non-regular published member");
++            }
++            var file = new FileInfo(Path.Combine(directory, parts[^1]));
++            // Published inputs are nonempty. Reject zero-length entries before
++            // opening them, since Unix special files may have ordinary file attributes.
++            if (!file.Exists || (file.Attributes & (FileAttributes.Directory | FileAttributes.ReparsePoint | FileAttributes.Device)) != 0
++                || file.Length == 0)
++                throw new InvalidDataException("missing, empty or non-regular published member");
++            var bytes = File.ReadAllBytes(file.FullName).ToImmutableArray();
++            if (Convert.ToHexStringLower(SHA256.HashData(bytes.AsSpan())) != hash)
++                throw new InvalidDataException("published member SHA-256 mismatch");
++            _ = new UTF8Encoding(false, true).GetCharCount(bytes.AsSpan());
++            return new RepositoryFile(RepoPath.CreateKnown(material), bytes, isOpaque: false, gitBlobOid: null);
++        }
++        catch (Exception exception) when (exception is IOException or UnauthorizedAccessException or DecoderFallbackException or InvalidDataException)
++        {
++            throw new InvalidDataException($"invalid {description}: {material}: {exception.Message}", exception);
++        }
++    }
+diff --git a/tools/StrataLint.Engine/RepositoryIo/ReleasedTopologyProjects.cs b/tools/StrataLint.Engine/RepositoryIo/ReleasedTopologyProjects.cs
+new file mode 100644
+index 0000000000000000000000000000000000000000..4244d30193ac79ffbf864946eccc210cfc693633
+--- /dev/null
++++ b/tools/StrataLint.Engine/RepositoryIo/ReleasedTopologyProjects.cs
+@@ -0,0 +1,37 @@
++using System.Text;
++using System.Text.Json;
++using StrataLint.Runtime;
++
++namespace StrataLint.Engine;
++
++internal static class ReleasedTopologyProjects
++{
++    private const string Binding = "Meta/ReportProducers/engineering-project-inventory.json";
++
++    internal static IReadOnlyDictionary<string, string> Read(RepositorySnapshot snapshot, RepositorySnapshot other)
++    {
++        if (string.IsNullOrEmpty(Environment.GetEnvironmentVariable("TRURETURING_ENGINEERING_PROJECT_FILES"))
++            || snapshot.TryGetFile(ToolsRelease.PinPath, out _) || !snapshot.TryGetFile(Binding, out var binding))
++            return new Dictionary<string, string>();
++        var entry = snapshot.PathInventory.FirstOrDefault(item => item.Path == Binding);
++        if (entry is not { State: "regular", IndexMode: "100644" } || !binding.ContentWasRead
++            || snapshot.PathInventory.Any(item => item.Path == ToolsRelease.PinPath))
++            throw new InvalidDataException($"invalid tracked engineering project binding: {Binding}");
++        var observed = snapshot.Files.Keys.Select(path => path.Value).Concat(snapshot.PathInventory.Select(item => item.Path))
++            .Where(path => path.EndsWith(".csproj", StringComparison.Ordinal)).ToHashSet(StringComparer.Ordinal);
++        // Only Git-owned paths in the opposite snapshot protect an actual addition or deletion.
++        var tracked = other.PathInventory.Where(item => item.IndexMode is not null && item.Path.EndsWith(".csproj", StringComparison.Ordinal))
++            .Select(item => item.Path).ToHashSet(StringComparer.Ordinal);
++        var request = JsonSerializer.SerializeToUtf8Bytes(new { binding = binding.Text, observed, other_tracked = tracked });
++        var selector = Path.GetFullPath(Path.Combine(AppContext.BaseDirectory, "..", "trureturing-admission"));
++        var result = BoundedProcessRunner.Run(selector, ["topology-projects"], AppContext.BaseDirectory,
++            BoundedProcessRunner.HangDetectionBudget, 4 * 1024 * 1024, request);
++        if (result.ExitCode != 0)
++            throw new InvalidDataException("topology project inventory: " + Encoding.UTF8.GetString(result.StandardError).TrimEnd());
++        var projects = JsonSerializer.Deserialize<Dictionary<string, string>>(result.StandardOutput)
++            ?? throw new InvalidDataException("missing topology project identities");
++        if (projects.Keys.Any(path => observed.Contains(path) || tracked.Contains(path)))
++            throw new InvalidDataException("published project overlaps a tracked topology endpoint");
++        return projects;
++    }
++}
+diff --git a/tools/StrataLint.Engine/RepositoryIo/ReportProducerScope.cs b/tools/StrataLint.Engine/RepositoryIo/ReportProducerScope.cs
+index 64f9809fb57fd217b462271ede6f5af0c8fe8686..9066ff731439e54640e0f4708847f44061b5588e 100644
+--- a/tools/StrataLint.Engine/RepositoryIo/ReportProducerScope.cs
++++ b/tools/StrataLint.Engine/RepositoryIo/ReportProducerScope.cs
+@@ -11,0 +12 @@ internal sealed record ReportProducerScope(string Schema, string Registration, s
++    internal const string EngineeringManifest = EngineeringProjectSchema.ManifestPath;
+@@ -61 +62 @@ internal sealed record ReportProducerScope(string Schema, string Registration, s
+-            var inputs = new HashSet<string>(StringComparer.Ordinal) { path, InputManifest, EngineeringProjectSchema.ManifestPath };
++            var inputs = new HashSet<string>(StringComparer.Ordinal) { path, InputManifest, EngineeringManifest };
+diff --git a/tools/StrataLint.Engine/RepositoryIo/TestProjectTopologyPolicy.cs b/tools/StrataLint.Engine/RepositoryIo/TestProjectTopologyPolicy.cs
+index 67ea7a3f22cd04b0882a65a91465f0735f5485b2..e6210390cef5c060534d4ae5528b17124da0ee5d 100644
+--- a/tools/StrataLint.Engine/RepositoryIo/TestProjectTopologyPolicy.cs
++++ b/tools/StrataLint.Engine/RepositoryIo/TestProjectTopologyPolicy.cs
+@@ -2,0 +3 @@ using System.Collections.Immutable;
++using System.Security.Cryptography;
+@@ -12 +13,4 @@ internal sealed record TestProjectTopologySnapshot(
+-    IReadOnlyList<TestProjectTopologyProject> Projects);
++    IReadOnlyList<TestProjectTopologyProject> Projects)
++{
++    internal IReadOnlyList<EngineeringExternalOwnedTest> ExternalOwnedTests { get; init; } = [];
++}
+@@ -67 +71,5 @@ internal static partial class RepositoryRules
+-    internal static TestProjectTopologySnapshot ReadTrackedProjects(string repositoryRoot)
++    internal static TestProjectTopologySnapshot ReadTrackedProjects(string repositoryRoot) =>
++        ReadTrackedProjects(repositoryRoot, null);
++
++    internal static TestProjectTopologySnapshot ReadTrackedProjects(
++        string repositoryRoot, IReadOnlyDictionary<string, string>? registeredSources)
+@@ -69,2 +77,10 @@ internal static partial class RepositoryRules
+-        var files = GitIndexRepositoryFiles.Enumerate(repositoryRoot)
+-            .Where(file => file.RelativePath == EngineeringProjectSchema.ManifestPath
++        IEnumerable<(string RelativePath, string FullPath)> paths = GitIndexRepositoryFiles.Enumerate(repositoryRoot);
++        if (registeredSources is not null)
++        {
++            var present = paths.Select(file => file.RelativePath).ToHashSet(StringComparer.Ordinal);
++            paths = paths.Concat(registeredSources
++                .Where(file => !present.Contains(file.Key))
++                .Select(file => (file.Key, file.Value)));
++        }
++
++        var files = paths.Where(file => file.RelativePath == EngineeringProjectSchema.ManifestPath
+@@ -77 +93,4 @@ internal static partial class RepositoryRules
+-            new TestProjectTopologyProject(project.Path, byPath[project.Path].Content, project)).ToArray());
++            new TestProjectTopologyProject(project.Path, byPath[project.Path].Content, project)).ToArray())
++        {
++            ExternalOwnedTests = registry.ExternalOwnedTests,
++        };
+@@ -80,6 +99,9 @@ internal static partial class RepositoryRules
+-    internal static TestProjectTopologySnapshot ReadSnapshotProjects(RepositorySnapshot snapshot) =>
+-        ReadRegisteredProjects(snapshot, EngineeringProjectRegistry.Read(snapshot).Projects);
+-
+-    private static TestProjectTopologySnapshot ReadRegisteredProjects(RepositorySnapshot snapshot, IReadOnlyList<EngineeringProjectDeclaration> projects) =>
+-        new(projects.Select(project => new TestProjectTopologyProject(project.Path,
+-            snapshot.Files[RepoPath.CreateKnown(project.Path)].Text, project)).ToArray());
++    internal static TestProjectTopologySnapshot ReadSnapshotProjects(RepositorySnapshot snapshot)
++    {
++        var registry = EngineeringProjectRegistry.Read(snapshot);
++        return new(registry.Projects.Select(project => new TestProjectTopologyProject(project.Path,
++            snapshot.Files[RepoPath.CreateKnown(project.Path)].Text, project)).ToArray())
++        {
++            ExternalOwnedTests = registry.ExternalOwnedTests,
++        };
++    }
+@@ -87 +109,2 @@ internal static partial class RepositoryRules
+-    private static TestProjectTopologySnapshot ReadComparableBaseProjects(RepositorySnapshot baseline, RepositorySnapshot candidate)
++    private static TestProjectTopologyProject[] ReadProjectIdentities(RepositorySnapshot snapshot,
++        IEnumerable<EngineeringProjectDeclaration> declarations, IReadOnlyDictionary<string, string> published)
+@@ -89,7 +112,12 @@ internal static partial class RepositoryRules
+-        var candidatePaths = EngineeringProjectRegistry.Read(candidate).Projects
+-            .Select(static project => project.Path)
+-            .ToHashSet(StringComparer.Ordinal);
+-        var declarations = EngineeringProjectRegistry.ReadBase(baseline, candidate)
+-            .Where(project => candidatePaths.Contains(project.Path))
+-            .ToArray();
+-        return ReadRegisteredProjects(baseline, declarations);
++        // The debt graph reads registered edges. Across snapshots it compares the identity of the project text.
++        return declarations.Select(project =>
++        {
++            if (!published.TryGetValue(project.Path, out var digest))
++            {
++                var file = snapshot.Files[RepoPath.CreateKnown(project.Path)];
++                if (!file.ContentWasRead || file.RawBytes.IsDefault)
++                    throw new InvalidDataException($"registered project contents are unavailable: {project.Path}");
++                digest = Convert.ToHexStringLower(SHA256.HashData(file.RawBytes.AsSpan()));
++            }
++            return new TestProjectTopologyProject(project.Path, digest, project);
++        }).ToArray();
+@@ -98,2 +126,24 @@ internal static partial class RepositoryRules
+-    internal static TestProjectTopologyResult EvaluateSnapshots(RepositorySnapshot protectedBase, RepositorySnapshot candidate) =>
+-        Evaluate(ReadComparableBaseProjects(protectedBase, candidate), ReadSnapshotProjects(candidate));
++    internal static TestProjectTopologyResult EvaluateSnapshots(RepositorySnapshot protectedBase,
++        RepositorySnapshot candidate, IReadOnlyDictionary<string, string>? retiredProjects = null)
++    {
++        var currentFiles = ReleasedTopologyProjects.Read(candidate, protectedBase);
++        var baseFiles = retiredProjects ?? ReleasedTopologyProjects.Read(protectedBase, candidate);
++        var currentRegistry = EngineeringProjectRegistry.Read(candidate, currentFiles.Keys);
++        var currentPaths = currentRegistry.Projects.Select(project => project.Path).ToHashSet(StringComparer.Ordinal);
++        var currentProductPaths = currentRegistry.Projects.Where(project => project.Role == "production")
++            .Select(project => project.Path).ToHashSet(StringComparer.Ordinal);
++        var baseDeclarations = EngineeringProjectRegistry.ReadBase(protectedBase, candidate, baseFiles.Keys);
++        // Keep a baseline test for each surviving owner so losing its test creates debt.
++        var comparable = baseDeclarations.Projects.Where(project => currentPaths.Contains(project.Path)
++            || project.Role == "owned-test" && currentProductPaths.Contains(project.Owner!.Path));
++        var baseProjects = new TestProjectTopologySnapshot(ReadProjectIdentities(protectedBase, comparable, baseFiles))
++        {
++            ExternalOwnedTests = baseDeclarations.ExternalOwnedTests
++                .Where(test => currentProductPaths.Contains(test.Owner.Path)).ToArray(),
++        };
++        var currentProjects = new TestProjectTopologySnapshot(ReadProjectIdentities(candidate, currentRegistry.Projects, currentFiles))
++        {
++            ExternalOwnedTests = currentRegistry.ExternalOwnedTests,
++        };
++        return Evaluate(baseProjects, currentProjects);
++    }
+@@ -203,0 +254,3 @@ internal static partial class RepositoryRules
++            var matchingExternalTests = snapshot.ExternalOwnedTests.Where(test =>
++                group.Any(production => EngineeringTestIdentity.MatchesOwner(production.Registration, test.Assembly, test.Owner)))
++                .ToArray();
+@@ -205 +258 @@ internal static partial class RepositoryRules
+-            if (matchingOwnedTests.Length != 1)
++            if (matchingOwnedTests.Length + matchingExternalTests.Length != 1)
+@@ -214 +267,2 @@ internal static partial class RepositoryRules
+-                        .Concat(matchingOwnedTests.Select(static project => project.Path)));
++                        .Concat(matchingOwnedTests.Select(static project => project.Path))
++                        .Concat(matchingExternalTests.Select(static test => test.Path)));
+@@ -295 +349,2 @@ internal static partial class RepositoryRules
+-            ownedTestProjects);
++            ownedTestProjects.Select(project => (project.Path, project.AssemblyName))
++                .Concat(snapshot.ExternalOwnedTests.Select(test => (test.Path, test.Assembly))).ToArray());
+@@ -347 +402 @@ internal static partial class RepositoryRules
+-        return candidateGraph.OwnedTestProjects.Any(candidate =>
++        return candidateGraph.OwnedTests.Any(candidate =>
+@@ -349 +404 @@ internal static partial class RepositoryRules
+-            && !baseGraph.OwnedTestProjects.Any(existing =>
++            && !baseGraph.OwnedTests.Any(existing =>
+@@ -400 +455 @@ internal static partial class RepositoryRules
+-        IReadOnlyList<ProjectVertex> OwnedTestProjects);
++        IReadOnlyList<(string Path, string AssemblyName)> OwnedTests);
+diff --git a/tools/StrataLint.Engine/Rules/CurrentCapacity.cs b/tools/StrataLint.Engine/Rules/CurrentCapacity.cs
+index e46a397aef222488a0a8e62ff1fde322663588fa..58a670b7dc56ff06c9176bec3d3fe4577521c6a5 100644
+--- a/tools/StrataLint.Engine/Rules/CurrentCapacity.cs
++++ b/tools/StrataLint.Engine/Rules/CurrentCapacity.cs
+@@ -10 +10,4 @@ internal static partial class RepositoryRules
+-    internal static ImmutableArray<RuleFinding> CurrentCapacity(RepositorySnapshot current)
++    internal static ImmutableArray<RuleFinding> CurrentCapacity(RepositorySnapshot current) =>
++        CurrentCapacity(current, AppContext.BaseDirectory);
++
++    internal static ImmutableArray<RuleFinding> CurrentCapacity(RepositorySnapshot current, string applicationDirectory)
+@@ -13,2 +16,2 @@ internal static partial class RepositoryRules
+-        string[] materials;
+-        try { materials = RegisteredCheckMaterials.Read(current, "SL-003"); }
++        RepositoryFile[] materials;
++        try { materials = RegisteredCheckMaterials.Read(current, "SL-003", applicationDirectory); }
+@@ -19 +22 @@ internal static partial class RepositoryRules
+-        foreach (var material in materials.Where(static path => !IsArtifactLineCapacityExcluded(path)))
++        foreach (var material in materials.Where(static file => !IsArtifactLineCapacityExcluded(file.Path.Value)))
+@@ -21,2 +24,2 @@ internal static partial class RepositoryRules
+-            var path = RepoPath.CreateKnown(material);
+-            var count = CountArtifactLines(current.Files[path].Text);
++            var path = material.Path;
++            var count = CountArtifactLines(material.Text);
+diff --git a/tools/StrataLint.Engine/Rules/RegImplementationBoundary.cs b/tools/StrataLint.Engine/Rules/RegImplementationBoundary.cs
+index 80267695abb63061efd21416317b2ac2896808d0..88c4923a9e7bddeeecddbd949f2c7fe2ac9199f7 100644
+--- a/tools/StrataLint.Engine/Rules/RegImplementationBoundary.cs
++++ b/tools/StrataLint.Engine/Rules/RegImplementationBoundary.cs
+@@ -12,0 +13,10 @@ internal static class RegImplementationBoundary
++    private sealed class UnavailableSource : Exception;
++
++    internal static bool CanReadHistoricalClosure(RepositorySnapshot baseline)
++    {
++        try { _ = Collect(baseline, requireHistoricalToolBodies: true); }
++        catch (UnavailableSource) { return false; }
++        // The rule owns these diagnostics and will emit them in its normal execution.
++        catch (Exception error) when (error is TomlException or FormatException or LeanSourceExtractionException) { }
++        return true;
++    }
+@@ -19,2 +29,2 @@ internal static class RegImplementationBoundary
+-            var baseline = Collect(context.Baseline);
+-            var candidate = Collect(context.Current);
++            var baseline = CollectImports(context.Baseline, false, context.ReadProtectedRegInterface);
++            var candidate = CollectImports(context.Current, false, context.ReadCurrentRegInterface);
+@@ -43 +53,5 @@ internal static class RegImplementationBoundary
+-    private static HashSet<Edge> Collect(RepositorySnapshot snapshot)
++    private static HashSet<Edge> Collect(RepositorySnapshot snapshot, bool requireHistoricalToolBodies = false) =>
++        CollectImports(snapshot, requireHistoricalToolBodies, null);
++
++    private static HashSet<Edge> CollectImports(RepositorySnapshot snapshot, bool requireHistoricalToolBodies,
++        Func<RepositorySnapshot>? readInterface)
+@@ -98,0 +113,2 @@ internal static class RegImplementationBoundary
++            if (requireHistoricalToolBodies && !source.ContentWasRead && ToolsRelease.IsTool(path))
++                throw new UnavailableSource();
+@@ -100,0 +117,10 @@ internal static class RegImplementationBoundary
++                if (readInterface is not null && import.StartsWith("LeanInformationAuditInterface.", StringComparison.Ordinal)
++                    && !pathsByModule.ContainsKey(import))
++                {
++                    snapshot = readInterface();
++                    readInterface = null;
++                    foreach (var item in snapshot.Files.Keys.Where(path =>
++                        path.Value.StartsWith("tools/lean-inspector-interface/", StringComparison.Ordinal)
++                        && path.Value.EndsWith(".lean", StringComparison.Ordinal)))
++                        pathsByModule.TryAdd(LeanImportClosure.ModuleName(item), item.Value);
++                }
+diff --git a/tools/StrataLint.Engine/Rules/RepositoryRules.Content.cs b/tools/StrataLint.Engine/Rules/RepositoryRules.Content.cs
+index d8b3b1555d53eb3f1d4642617a68c4c88adaadb5..fa375ab0951aac4ef72ecd380ce32c18e1527b2d 100644
+--- a/tools/StrataLint.Engine/Rules/RepositoryRules.Content.cs
++++ b/tools/StrataLint.Engine/Rules/RepositoryRules.Content.cs
+@@ -12 +12,4 @@ internal static partial class RepositoryRules
+-    internal static ImmutableArray<RuleFinding> FormulaValidation(CurrentRuleContext context)
++    internal static ImmutableArray<RuleFinding> FormulaValidation(CurrentRuleContext context) =>
++        ValidateRegisteredFormulas(context, AppContext.BaseDirectory);
++
++    internal static ImmutableArray<RuleFinding> ValidateRegisteredFormulas(CurrentRuleContext context, string applicationDirectory)
+@@ -15,2 +18,2 @@ internal static partial class RepositoryRules
+-        string[] materials;
+-        try { materials = RegisteredCheckMaterials.Read(context.Current, "SL-015"); }
++        RepositoryFile[] materials;
++        try { materials = RegisteredCheckMaterials.Read(context.Current, "SL-015", applicationDirectory); }
+@@ -23 +26 @@ internal static partial class RepositoryRules
+-            var path = RepoPath.CreateKnown(material);
++            var path = material.Path;
+@@ -31 +34 @@ internal static partial class RepositoryRules
+-            ValidateFormulas(path.Value, context.Current.Files[path].Text, findings);
++            ValidateFormulas(path.Value, material.Text, findings);
+diff --git a/tools/StrataLint.Engine/Rules/RepositoryRules.Ledger.cs b/tools/StrataLint.Engine/Rules/RepositoryRules.Ledger.cs
+index 28d41a4ae26a426378bf7fd0da2e0b23bf5e5c5d..77b0383b6d5c312cd6f6535c75ee686a5e0c1537 100644
+--- a/tools/StrataLint.Engine/Rules/RepositoryRules.Ledger.cs
++++ b/tools/StrataLint.Engine/Rules/RepositoryRules.Ledger.cs
+@@ -19 +19,4 @@ internal static partial class RepositoryRules
+-    private static ImmutableArray<RuleFinding> Ledger(CurrentRuleContext context)
++    private static ImmutableArray<RuleFinding> Ledger(CurrentRuleContext context) =>
++        ValidateLedger(context, AppContext.BaseDirectory);
++
++    internal static ImmutableArray<RuleFinding> ValidateLedger(CurrentRuleContext context, string applicationDirectory)
+@@ -23 +26,4 @@ internal static partial class RepositoryRules
+-        foreach (var (path, file) in context.Current.Files)
++        IEnumerable<RepositoryFile> files = context.Current.Files.Values;
++        if (RegisteredCheckMaterials.TryReadPublishedTower(context.Current, applicationDirectory) is { } tower)
++            files = files.Append(tower);
++        foreach (var file in files)
+@@ -24,0 +31 @@ internal static partial class RepositoryRules
++            var path = file.Path;
+diff --git a/tools/StrataLint.Engine/Rules/RepositoryRules.RegManifest.cs b/tools/StrataLint.Engine/Rules/RepositoryRules.RegManifest.cs
+index c62fad87e14efbf187ca9875d6bb729c57aaa3bc..50124955c3aa7b306f60ad37d18ce0c18e750579 100644
+--- a/tools/StrataLint.Engine/Rules/RepositoryRules.RegManifest.cs
++++ b/tools/StrataLint.Engine/Rules/RepositoryRules.RegManifest.cs
+@@ -16,0 +17,11 @@ internal static partial class RepositoryRules
++        IReadOnlyDictionary<string, string>? released = null;
++        if (!context.Current.TryGetFile(ToolsRelease.PinPath, out _)
++            && context.Current.TryGetFile(ReleasedInspectorManifests.Profile, out var profile)
++            && RegManifestAgreement.InspectorWorkspaces.Any(workspace =>
++                !context.Current.TryGetFile(workspace + "/lake-manifest.json", out _)
++                && !context.Current.TryGetFile(RegManifestAgreement.InspectorLakefile(workspace), out _)))
++        {
++            released = ReleasedInspectorManifests.Read(profile.Text, out var releaseError);
++            if (releaseError is not null) findings.Add(new(ReleasedInspectorManifests.Profile, releaseError));
++        }
++
+@@ -21,2 +32,9 @@ internal static partial class RepositoryRules
+-            var hostError = RegManifestAgreement.ValidateHost(root?.Text, host?.Text,
+-                context.Current.TryGetFile(RegManifestAgreement.InspectorLakefile(workspace), out _), workspace);
++            var hasLakefile = context.Current.TryGetFile(RegManifestAgreement.InspectorLakefile(workspace), out _);
++            var manifest = host?.Text;
++            // A partially tracked inspector must be checked as the caller supplied it.
++            if (host is null && !hasLakefile && released is not null)
++            {
++                manifest = released[path];
++                hasLakefile = true;
++            }
++            var hostError = RegManifestAgreement.ValidateHost(root?.Text, manifest, hasLakefile, workspace);
+diff --git a/tools/StrataLint.Engine/Rules/RuleCatalog.Source.cs b/tools/StrataLint.Engine/Rules/RuleCatalog.Source.cs
+index 79df9361b0a9821223e7c9aac7bf3828549c4721..fed4bf278373cf3c70cab9921a4a17124ba60cd7 100644
+--- a/tools/StrataLint.Engine/Rules/RuleCatalog.Source.cs
++++ b/tools/StrataLint.Engine/Rules/RuleCatalog.Source.cs
+@@ -21 +21 @@ public sealed partial class RuleCatalog
+-                EngineeringProjectRegistry.ReadRuleBuildInputs(current));
++                ProtectedSourceRuleBuildInputs.Read(current));
+diff --git a/tools/StrataLint.Engine/Rules/RuleEngine.cs b/tools/StrataLint.Engine/Rules/RuleEngine.cs
+index a23415f163a461b097fb0b629d2d72f9fc043ecc..09a3093a87bae9d4259209bec5684e7afaf72f05 100644
+--- a/tools/StrataLint.Engine/Rules/RuleEngine.cs
++++ b/tools/StrataLint.Engine/Rules/RuleEngine.cs
+@@ -281 +281 @@ public sealed class DeltaRuleContext
+-        RegisteredRuleBuildInputs = EngineeringProjectRegistry.ReadRuleBuildInputs(current);
++        RegisteredRuleBuildInputs = ProtectedSourceRuleBuildInputs.Read(current);
+@@ -291,0 +292,4 @@ public sealed class DeltaRuleContext
++    internal Func<RepositorySnapshot>? ReadProtectedRegInterface { get; private init; }
++
++    internal Func<RepositorySnapshot>? ReadCurrentRegInterface { get; private init; }
++
+@@ -346 +350,3 @@ public sealed class DeltaRuleContext
+-        RawChangeSet? ruleInputChanges = null) =>
++        RawChangeSet? ruleInputChanges = null,
++        Func<RepositorySnapshot>? readCurrentRegInterface = null,
++        Func<RepositorySnapshot>? readProtectedRegInterface = null) =>
+@@ -356 +362 @@ public sealed class DeltaRuleContext
+-            ruleInputChanges);
++            ruleInputChanges) { ReadCurrentRegInterface = readCurrentRegInterface, ReadProtectedRegInterface = readProtectedRegInterface };
+diff --git a/tools/StrataLint.Engine/Snapshot/ToolsRelease.cs b/tools/StrataLint.Engine/Snapshot/ToolsRelease.cs
+index bfad8951eb3aacf69f56a20a7d4fa76a15d7050d..bd4fc07afb1312924886a30ade9e0f8eb83cfe22 100644
+--- a/tools/StrataLint.Engine/Snapshot/ToolsRelease.cs
++++ b/tools/StrataLint.Engine/Snapshot/ToolsRelease.cs
+@@ -19,2 +19,2 @@ internal sealed class ToolsRelease
+-    // One invocation may compare a base and a candidate repeatedly. Keep only the
+-    // most recent pair, addressed by the SHA-256 of their complete compressed bytes.
++    // One invocation may compare a base and a candidate repeatedly. Cache the most
++    // recent pair of parsed releases, keyed by the SHA-256 of their compressed bytes.
+@@ -30 +30,3 @@ internal sealed class ToolsRelease
+-    private static ToolsRelease Read(string root, ReadOnlyMemory<byte> pin)
++    internal static bool IsTool(string path) => path.StartsWith("tools/", StringComparison.Ordinal);
++
++    internal static string ReadDigest(ReadOnlyMemory<byte> pin)
+@@ -35,0 +38,12 @@ internal sealed class ToolsRelease
++        return digest;
++    }
++
++    private static ToolsRelease Read(string root, ReadOnlyMemory<byte> pin)
++    {
++        var digest = ReadDigest(pin);
++        var path = Path.Combine(root, "build", "tools-releases", digest + ".tar.gz");
++        // Authenticate the archive in this checkout on every read, including cache hits.
++        using var archive = File.OpenRead(path);
++        if (Convert.ToHexStringLower(SHA256.HashData(archive)) != digest)
++            throw new InvalidDataException($"tools release digest mismatch: {path}");
++
+@@ -39,4 +52,0 @@ internal sealed class ToolsRelease
+-            var path = Path.Combine(root, "build", "tools-releases", digest + ".tar.gz");
+-            using var archive = File.OpenRead(path);
+-            if (Convert.ToHexStringLower(SHA256.HashData(archive)) != digest)
+-                throw new InvalidDataException($"tools release digest mismatch: {path}");
+diff --git a/tools/StrataLint.Engineering/EngineeringProjectDeclaration.cs b/tools/StrataLint.Engineering/EngineeringProjectDeclaration.cs
+index 6c36097ff4ccef3e707a6e7703c3c0f8496df447..33663cf0c6495a8cb11aabfbf95b1211b258c6b7 100644
+--- a/tools/StrataLint.Engineering/EngineeringProjectDeclaration.cs
++++ b/tools/StrataLint.Engineering/EngineeringProjectDeclaration.cs
+@@ -4,0 +5,6 @@ internal sealed record EngineeringProjectOwner(string Path, string Assembly);
++internal sealed record EngineeringExternalOwnedTest(
++    string Path,
++    string Assembly,
++    string TestPartition,
++    EngineeringProjectOwner Owner);
++
+@@ -38 +44,4 @@ internal sealed record EngineeringProjectManifest(
+-    string[] RuleBuildInputs);
++    string[] RuleBuildInputs)
++{
++    public EngineeringExternalOwnedTest[] ExternalOwnedTests { get; init; } = [];
++}
+diff --git a/tools/StrataLint.Engineering/EngineeringProjectSchema.cs b/tools/StrataLint.Engineering/EngineeringProjectSchema.cs
+index f59088a83876681cbf47abc8f17c5bbdb7402cc6..7f0b8e31f636608c46407ca07149b41ef777c37b 100644
+--- a/tools/StrataLint.Engineering/EngineeringProjectSchema.cs
++++ b/tools/StrataLint.Engineering/EngineeringProjectSchema.cs
+@@ -26,0 +27 @@ internal static class EngineeringProjectSchema
++            ValidateExternalOwnedTests(manifest.Projects, manifest.ExternalOwnedTests);
+@@ -35 +36,4 @@ internal static class EngineeringProjectSchema
+-    private sealed record BaseDeclarations(int Version, EngineeringProjectDeclaration[] Projects);
++    internal sealed record BaseDeclarations(int Version, EngineeringProjectDeclaration[] Projects)
++    {
++        public EngineeringExternalOwnedTest[] ExternalOwnedTests { get; init; } = [];
++    }
+@@ -43 +47 @@ internal static class EngineeringProjectSchema
+-    internal static EngineeringProjectDeclaration[] ParseBase(string text)
++    internal static BaseDeclarations ParseBase(string text)
+@@ -51 +55,2 @@ internal static class EngineeringProjectSchema
+-            return manifest.Projects;
++            ValidateExternalOwnedTests(manifest.Projects, manifest.ExternalOwnedTests);
++            return manifest;
+@@ -83,2 +88 @@ internal static class EngineeringProjectSchema
+-            if (project.IsTest ? string.IsNullOrWhiteSpace(project.TestPartition)
+-                || project.TestPartition != project.TestPartition.Trim() : project.TestPartition is not null)
++            if (project.IsTest ? !IsTestPartition(project.TestPartition) : project.TestPartition is not null)
+@@ -91,0 +96,25 @@ internal static class EngineeringProjectSchema
++    private static void ValidateExternalOwnedTests(IReadOnlyList<EngineeringProjectDeclaration> projects,
++        EngineeringExternalOwnedTest[] externalTests)
++    {
++        if (externalTests is null) throw new InvalidDataException("invalid external_owned_tests registration");
++        if (externalTests.Length == 0) return;
++
++        var byPath = projects.ToDictionary(project => project.Path, StringComparer.Ordinal);
++        var paths = byPath.Keys.ToHashSet(StringComparer.Ordinal);
++        var assemblies = projects.Select(project => project.Assembly).ToHashSet(StringComparer.OrdinalIgnoreCase);
++        var partitions = projects.Where(project => project.IsTest).Select(project => project.TestPartition)
++            .ToHashSet(StringComparer.Ordinal);
++        foreach (var test in externalTests)
++        {
++            if (test is null || !IsProjectPath(test.Path) || !IsAssembly(test.Assembly) || !IsTestPartition(test.TestPartition)
++                || !paths.Add(test.Path) || !assemblies.Add(test.Assembly) || !partitions.Add(test.TestPartition))
++                throw new InvalidDataException($"invalid or duplicate external owned test identity: {test?.Path}");
++            if (test.Owner is null || !IsProjectPath(test.Owner.Path) || !IsAssembly(test.Owner.Assembly)
++                || !byPath.TryGetValue(test.Owner.Path, out var product) || product.Role != "production"
++                || !EngineeringTestIdentity.MatchesOwner(product, test.Assembly, test.Owner))
++                throw new InvalidDataException($"invalid production owner for external owned test: {test.Path}");
++        }
++    }
++
++    private static bool IsTestPartition(string? value) => !string.IsNullOrWhiteSpace(value) && value == value.Trim();
++
+diff --git a/tools/StrataLint.Engineering/EngineeringTestIdentity.cs b/tools/StrataLint.Engineering/EngineeringTestIdentity.cs
+index b9810bc011091a5f9b3b065905dbaf49c3d7fc70..402585ebf622d6a6f9a8574804c1c78eaf2a754e 100644
+--- a/tools/StrataLint.Engineering/EngineeringTestIdentity.cs
++++ b/tools/StrataLint.Engineering/EngineeringTestIdentity.cs
+@@ -5,2 +5 @@ internal static class EngineeringTestIdentity
+-    internal static string[] RequiredAssemblies(IReadOnlyList<EngineeringProjectRegistration> projects,
+-        string target, bool filtered)
++    internal static string[] RequiredAssemblies(EngineeringProjectManifest manifest, string target, bool filtered)
+@@ -7,0 +7 @@ internal static class EngineeringTestIdentity
++        var projects = manifest.Projects;
+@@ -16 +16,8 @@ internal static class EngineeringTestIdentity
+-            var owners = OwnerAssemblies(projects);
++            foreach (var product in projects.Where(project => project.Role == "production"))
++            {
++                if (!projects.Any(test => test.Role == "owned-test" && MatchesOwner(product, test.Assembly, test.Owner!))
++                    && !manifest.ExternalOwnedTests.Any(test => MatchesOwner(product, test.Assembly, test.Owner)))
++                    throw new InvalidDataException($"missing owned test registration: {product.Path}: {product.OwnedTestAssembly}");
++            }
++
++            var owners = OwnerAssemblies(projects, manifest.ExternalOwnedTests);
+@@ -19,0 +27,3 @@ internal static class EngineeringTestIdentity
++        var external = manifest.ExternalOwnedTests.SingleOrDefault(test => test.Path == target);
++        if (external is not null) return [external.Assembly];
++
+@@ -26 +36,7 @@ internal static class EngineeringTestIdentity
+-    internal static string[] OwnerAssemblies(IEnumerable<EngineeringProjectDeclaration> projects) =>
++    internal static bool MatchesOwner(EngineeringProjectDeclaration product, string testAssembly, EngineeringProjectOwner owner) =>
++        owner.Path == product.Path
++        && StringComparer.OrdinalIgnoreCase.Equals(owner.Assembly, product.Assembly)
++        && StringComparer.OrdinalIgnoreCase.Equals(testAssembly, product.OwnedTestAssembly);
++
++    internal static string[] OwnerAssemblies(IEnumerable<EngineeringProjectDeclaration> projects,
++        IEnumerable<EngineeringExternalOwnedTest>? externalTests = null) =>
+@@ -27,0 +44 @@ internal static class EngineeringTestIdentity
++            .Concat((externalTests ?? []).Select(test => test.Assembly))
+diff --git a/tools/StrataLint.Scribe/Emission/PullRequestLeanChecks.cs b/tools/StrataLint.Scribe/Emission/PullRequestLeanChecks.cs
+index 5fa284ccbb0a08520c35f948de41884a2fb98507..cc72be6abd91a5c19f13a91f95e78487f4837ff8 100644
+--- a/tools/StrataLint.Scribe/Emission/PullRequestLeanChecks.cs
++++ b/tools/StrataLint.Scribe/Emission/PullRequestLeanChecks.cs
+@@ -8 +8,4 @@ internal sealed record PullRequestLeanPlan(ImmutableArray<string> Targets, Immut
+-    ImmutableArray<string> Paths, ImmutableDictionary<string, string[]> Definitions);
++    ImmutableArray<string> Paths, ImmutableDictionary<string, string[]> Definitions)
++{
++    internal bool ProjectionAffected { get; init; }
++}
+@@ -72 +75,2 @@ internal static class PullRequestLeanChecks
+-    internal static PullRequestLeanPlan CreatePlan(string root, RepositorySnapshot snapshot, RawChangeSet changes)
++    internal static PullRequestLeanPlan CreatePlan(string root, RepositorySnapshot snapshot, RawChangeSet changes,
++        Func<bool>? installedProjection = null)
+@@ -109 +113,2 @@ internal static class PullRequestLeanChecks
+-            : ScribeLeanInputs.ByDefinition(root, selected);
++            : ScribeLeanInputs.ByDefinition(root, selected,
++                RegisteredCheckMaterials.ReadScribeSdkRules(snapshot, changes, AppContext.BaseDirectory));
+@@ -111 +116,2 @@ internal static class PullRequestLeanChecks
+-        if (StatementProjectionReconciliation.IsAffectedBy(snapshot, changes))
++        var projectionAffected = installedProjection?.Invoke() ?? StatementProjectionReconciliation.IsAffectedBy(snapshot, changes);
++        if (projectionAffected)
+@@ -116 +122 @@ internal static class PullRequestLeanChecks
+-            selected.Paths, definitions);
++            selected.Paths, definitions) { ProjectionAffected = projectionAffected };
+diff --git a/tools/StrataLint.Scribe/Emission/ScribeLeanInputs.cs b/tools/StrataLint.Scribe/Emission/ScribeLeanInputs.cs
+index e67bcbef2f57aad7a91a30632f33cafa13fe9711..fef68107dee308643be2a05a04a93edfa5cf3c9a 100644
+--- a/tools/StrataLint.Scribe/Emission/ScribeLeanInputs.cs
++++ b/tools/StrataLint.Scribe/Emission/ScribeLeanInputs.cs
+@@ -1,0 +2 @@ using System.Collections.Immutable;
++using StrataLint.Engine;
+@@ -11 +12,2 @@ internal static class ScribeLeanInputs
+-    internal static ImmutableDictionary<string, string[]> ByDefinition(string root, ScribeDefinitionSelection selection)
++    internal static ImmutableDictionary<string, string[]> ByDefinition(string root, ScribeDefinitionSelection selection,
++        IEnumerable<RepositoryFile>? publishedRules = null)
+@@ -16 +18 @@ internal static class ScribeLeanInputs
+-        var admission = ScribeSdkAdmission.Check(root, selection.Paths);
++        var admission = ScribeSdkAdmission.Check(root, selection.Paths, null, publishedRules);
+diff --git a/tools/StrataLint.Scribe/Scripting/ScribeSdkAdmission.cs b/tools/StrataLint.Scribe/Scripting/ScribeSdkAdmission.cs
+index bf231d25e094b8cb73ed57c2b3ddf75dafea2f83..f8812858433ab5d61401deab56f48065c588978f 100644
+--- a/tools/StrataLint.Scribe/Scripting/ScribeSdkAdmission.cs
++++ b/tools/StrataLint.Scribe/Scripting/ScribeSdkAdmission.cs
+@@ -4,0 +5 @@ using System.Text.Json;
++using StrataLint.Engine;
+@@ -32 +33,4 @@ public static class ScribeSdkAdmission
+-        string? dotnetPath = null)
++        string? dotnetPath = null) => Check(repositoryRoot, executionPaths, dotnetPath, null);
++
++    internal static ScribeSdkAdmissionResult Check(string repositoryRoot, IEnumerable<string> executionPaths,
++        string? dotnetPath, IEnumerable<RepositoryFile>? publishedRules)
+@@ -41 +45 @@ public static class ScribeSdkAdmission
+-            using var batch = ScribeSdkBatch.Create(repositoryRoot, paths);
++            using var batch = ScribeSdkBatch.Create(repositoryRoot, paths, publishedRules);
+diff --git a/tools/StrataLint.Scribe/Scripting/ScribeSdkBatch.cs b/tools/StrataLint.Scribe/Scripting/ScribeSdkBatch.cs
+index e7910e5f20f71a9cf3dd269149e35d7ee2573db2..502db00da0d4badd21dccd98e4a28fd0d6ab9938 100644
+--- a/tools/StrataLint.Scribe/Scripting/ScribeSdkBatch.cs
++++ b/tools/StrataLint.Scribe/Scripting/ScribeSdkBatch.cs
+@@ -4,0 +5 @@ using System.Xml.Linq;
++using StrataLint.Engine;
+@@ -21 +22,2 @@ internal sealed class ScribeSdkBatch : IDisposable
+-    internal static ScribeSdkBatch Create(string repositoryRoot, ImmutableArray<string> paths)
++    internal static ScribeSdkBatch Create(string repositoryRoot, ImmutableArray<string> paths,
++        IEnumerable<RepositoryFile>? publishedRules = null)
+@@ -26,0 +29 @@ internal sealed class ScribeSdkBatch : IDisposable
++        var published = (publishedRules ?? []).ToDictionary(file => file.Path.Value, StringComparer.Ordinal);
+@@ -28 +31 @@ internal sealed class ScribeSdkBatch : IDisposable
+-            if (!File.Exists(Path.Combine(root, path)))
++            if (!published.ContainsKey(path) && !File.Exists(Path.Combine(root, path)))
+@@ -42 +45,2 @@ internal sealed class ScribeSdkBatch : IDisposable
+-        var analyzers = analyzerMetadata.Split(';', StringSplitOptions.RemoveEmptyEntries);
++        var analyzers = analyzerMetadata.Split(';', StringSplitOptions.RemoveEmptyEntries)
++            .Select(relative => Path.Combine(AppContext.BaseDirectory, relative)).ToArray();
+@@ -50,0 +55,11 @@ internal sealed class ScribeSdkBatch : IDisposable
++            var rulePaths = new List<string>();
++            foreach (var path in configurationPaths.Where(path => path.StartsWith("tools/Architecture/", StringComparison.Ordinal)))
++            {
++                var rulePath = Path.Combine(root, path);
++                if (published.TryGetValue(path, out var verified))
++                {
++                    rulePath = Path.Combine(directory, Path.GetFileName(path));
++                    File.WriteAllBytes(rulePath, verified.RawBytes.AsSpan());
++                }
++                rulePaths.Add(rulePath);
++            }
+@@ -76,2 +91,2 @@ internal sealed class ScribeSdkBatch : IDisposable
+-                    new XElement("ItemGroup", configurationPaths.Where(path => path.StartsWith("tools/Architecture/", StringComparison.Ordinal))
+-                        .Select(path => new XElement("AdditionalFiles", new XAttribute("Include", Path.Combine(root, path))))));
++                    new XElement("ItemGroup", rulePaths.Select(path =>
++                        new XElement("AdditionalFiles", new XAttribute("Include", path)))));
+diff --git a/tools/StrataLint.Scribe/StrataLint.Scribe.csproj b/tools/StrataLint.Scribe/StrataLint.Scribe.csproj
+index 0c8032c84b8567c7d37d58982f921db150c9fcc8..3b399244d2e2bc4550eb9a5a102cb7f4fe6634dc 100644
+--- a/tools/StrataLint.Scribe/StrataLint.Scribe.csproj
++++ b/tools/StrataLint.Scribe/StrataLint.Scribe.csproj
+@@ -23,0 +24,8 @@
++  <Target Name="CollectScribeSdkAnalyzers" BeforeTargets="AssignTargetPaths" DependsOnTargets="ResolvePackageAssets">
++    <ItemGroup>
++      <ScribeSdkAnalyzer Include="@(ResolvedAnalyzers)">
++        <Link>Scripting/Analyzers/%(ResolvedAnalyzers.NuGetPackageId)/%(ResolvedAnalyzers.Filename)%(ResolvedAnalyzers.Extension)</Link>
++      </ScribeSdkAnalyzer>
++      <None Include="@(ScribeSdkAnalyzer)" CopyToOutputDirectory="PreserveNewest" CopyToPublishDirectory="PreserveNewest" />
++    </ItemGroup>
++  </Target>
+@@ -25 +33 @@
+-          DependsOnTargets="AddImplicitDefineConstants;ResolvePackageAssets">
++          DependsOnTargets="AddImplicitDefineConstants;CollectScribeSdkAnalyzers">
+@@ -30 +38 @@
+-      <AssemblyMetadata Include="ScribeSdkPackageAnalyzers" Value="@(ResolvedAnalyzers->'%(FullPath)')" />
++      <AssemblyMetadata Include="ScribeSdkPackageAnalyzers" Value="@(ScribeSdkAnalyzer->'%(Link)')" />
+diff --git a/tools/StrataLint.TestEvidence/CompileProofCommand.cs b/tools/StrataLint.TestEvidence/CompileProofCommand.cs
+index 35fc4240c1bc8df1b4389ad84e5f21fb9a460c34..bae3586efe24af74e64bb77012d5f5aa888de40e 100644
+--- a/tools/StrataLint.TestEvidence/CompileProofCommand.cs
++++ b/tools/StrataLint.TestEvidence/CompileProofCommand.cs
+@@ -16 +16,2 @@ internal static class CompileProofCommand
+-            if (arguments.Count != 1 || arguments[0] is not ("capability-proof" or "banned-api-proof"))
++            var observe = arguments is [_, "--compiler-observations" or "--installed-compiler-observations"];
++            if ((!observe && arguments.Count != 1) || arguments[0] is not ("capability-proof" or "banned-api-proof"))
+@@ -25 +26 @@ internal static class CompileProofCommand
+-            if (proof == "capability-proof")
++            if (proof == "capability-proof" && arguments is not [_, "--installed-compiler-observations"])
+@@ -34,0 +36,10 @@ internal static class CompileProofCommand
++            if (observe)
++            {
++                return new(0, JsonSerializer.Serialize(new
++                {
++                    raw_exit = build.ExitCode,
++                    transcript = output.ToString(),
++                    diagnostics = text,
++                    source,
++                }), "");
++            }
+diff --git a/tools/StrataLint.TestEvidence/TestEvidenceCommands.cs b/tools/StrataLint.TestEvidence/TestEvidenceCommands.cs
+index b369c02f3bc2a075a916827f9c547d3c072a81b0..c4cd4a60013d34d45bdcce67028ff32156519830 100644
+--- a/tools/StrataLint.TestEvidence/TestEvidenceCommands.cs
++++ b/tools/StrataLint.TestEvidence/TestEvidenceCommands.cs
+@@ -52,2 +52,2 @@ internal static class TestEvidenceCommands
+-        var projects = EngineeringProjectSchema.Parse(File.ReadAllText(Path.Combine(root, EngineeringProjectSchema.ManifestPath))).Projects;
+-        return EngineeringTestIdentity.RequiredAssemblies(projects, relative, filtered.Value);
++        var manifest = EngineeringProjectSchema.Parse(File.ReadAllText(Path.Combine(root, EngineeringProjectSchema.ManifestPath)));
++        return EngineeringTestIdentity.RequiredAssemblies(manifest, relative, filtered.Value);
+diff --git a/tools/TestSupport/StrataLint.AdmissionTestSupport/TransactionFixture.cs b/tools/TestSupport/StrataLint.AdmissionTestSupport/TransactionFixture.cs
+index 6d3afba8c592eee5167c21d66dabe5451bdae545..e37683972029650cc8ba7df03c19ebcc0e05e859 100644
+--- a/tools/TestSupport/StrataLint.AdmissionTestSupport/TransactionFixture.cs
++++ b/tools/TestSupport/StrataLint.AdmissionTestSupport/TransactionFixture.cs
+@@ -37,0 +38 @@ internal sealed partial class TransactionFixture : IDisposable
++    private readonly string? depositCommand = Environment.GetEnvironmentVariable("TRURETURING_PLAYBOOK_TEST_DEPOSIT");
+@@ -49,10 +50,10 @@ internal sealed partial class TransactionFixture : IDisposable
+-        CopyScript();
+-        var consumer = TestRepositoryLayout.FindRoot();
+-        File.Copy(Path.Combine(consumer, "Makefile"), Path.Combine(Root, "Makefile"));
+-        var profile = Path.Combine("Meta", "lean-deposit", "mise.toml");
+-        if (File.Exists(Path.Combine(consumer, profile)))
+-        {
+-            var destination = Path.Combine(Root, profile);
+-            Directory.CreateDirectory(Path.GetDirectoryName(destination)!);
+-            File.Copy(Path.Combine(consumer, profile), destination);
+-        }
++        var consumer = Environment.GetEnvironmentVariable("TRURETURING_PLAYBOOK_TEST_CHECKOUT")
++            ?? TestRepositoryLayout.FindRoot();
++        if (depositCommand is null)
++            CopyConsumerFile(consumer, ScriptPath);
++        CopyConsumerFile(consumer, "Makefile");
++        var depositProfile = "Meta/lean-deposit/mise.toml";
++        if (File.Exists(Path.Combine(consumer, depositProfile)))
++            CopyConsumerFile(consumer, depositProfile);
++        if (depositCommand is not null)
++            CopyConsumerFile(consumer, ".config/mise/conf.d/reg-interface.toml");
+@@ -219 +220 @@ internal sealed partial class TransactionFixture
+-    private void CopyScript()
++    private void CopyConsumerFile(string consumer, string path)
+@@ -221,2 +222 @@ internal sealed partial class TransactionFixture
+-        var root = TestRepositoryLayout.FindRoot();
+-        var target = Path.Combine(Root, ScriptPath);
++        var target = Path.Combine(Root, path);
+@@ -224 +224 @@ internal sealed partial class TransactionFixture
+-        File.Copy(Path.Combine(root, ScriptPath), target);
++        File.Copy(Path.Combine(consumer, path), target);
+@@ -449 +449,3 @@ internal sealed partial class TransactionFixture
+-                    : new[] { "/bin/bash", Path.Combine(Root, ScriptPath), command }
++                    : (depositCommand is null
++                        ? new[] { "/bin/bash", Path.Combine(Root, ScriptPath), command }
++                        : new[] { depositCommand, command })
+diff --git a/tools/TestSupport/StrataLint.ProcessTestSupport/AssemblyInfo.cs b/tools/TestSupport/StrataLint.ProcessTestSupport/AssemblyInfo.cs
+index d29a868badbbae1d9bf8754155da9ce80d6a43a7..03de63f615810a647ac1326f64c2ae6c6e067655 100644
+--- a/tools/TestSupport/StrataLint.ProcessTestSupport/AssemblyInfo.cs
++++ b/tools/TestSupport/StrataLint.ProcessTestSupport/AssemblyInfo.cs
+@@ -17,0 +18 @@ using System.Runtime.CompilerServices;
++[assembly: InternalsVisibleTo("StrataLint.RepositoryContract.Tests")]
+diff --git a/tools/TestSupport/StrataLint.ProcessTestSupport/TestProcessRunner.cs b/tools/TestSupport/StrataLint.ProcessTestSupport/TestProcessRunner.cs
+index f85e442cd1ee218061a44da667b4a5d75f8de2a0..6197097bffd758666c22035c322e49f714090465 100644
+--- a/tools/TestSupport/StrataLint.ProcessTestSupport/TestProcessRunner.cs
++++ b/tools/TestSupport/StrataLint.ProcessTestSupport/TestProcessRunner.cs
+@@ -31,0 +32,8 @@ internal static class TestProcessRunner
++    internal static (int ExitCode, string Output, string Error) CaptureText(
++        string command, IEnumerable<string> arguments, string root, TimeSpan timeout, int maximumOutputBytes)
++    {
++        var result = BoundedProcessRunner.Run(command, arguments, root, timeout, maximumOutputBytes);
++        return (result.ExitCode, System.Text.Encoding.UTF8.GetString(result.StandardOutput),
++            System.Text.Encoding.UTF8.GetString(result.StandardError));
++    }
++
+diff --git a/tools/TestSupport/StrataLint.RegistrationTestSupport/ScribeSdkFixtureInputs.cs b/tools/TestSupport/StrataLint.RegistrationTestSupport/ScribeSdkFixtureInputs.cs
+index 766f37a1148f850ae2fa10818e8151b366eb5301..c5ac3c3bd0304a19f66d05fe3cc96a074edd0e97 100644
+--- a/tools/TestSupport/StrataLint.RegistrationTestSupport/ScribeSdkFixtureInputs.cs
++++ b/tools/TestSupport/StrataLint.RegistrationTestSupport/ScribeSdkFixtureInputs.cs
+@@ -6 +6 @@ public static class ScribeSdkFixtureInputs
+-    public static IReadOnlyDictionary<string, string> Read() => new[]
++    public static IReadOnlyDictionary<string, string> Read()
+@@ -8,4 +8,11 @@ public static class ScribeSdkFixtureInputs
+-        "global.json", ".editorconfig", "Directory.Build.props", "Directory.Packages.props",
+-        "tools/Architecture/BannedSymbols.txt", "tools/Architecture/BannedSymbols.Determinism.txt",
+-        "tools/Architecture/BannedSymbols.Guid.txt",
+-    }.ToDictionary(path => path, path => TestRepositoryLayout.ReadAllText(RepositoryRelativePath.Create(path)), StringComparer.Ordinal);
++        var checkout = Environment.GetEnvironmentVariable("TRURETURING_CLI_TEST_CHECKOUT")
++            ?? TestRepositoryLayout.FindRoot();
++        var analyzerDirectory = Environment.GetEnvironmentVariable("TRURETURING_CLI_TEST_ANALYZERS")
++            ?? Path.Combine(checkout, "tools", "Architecture");
++        var files = new Dictionary<string, string>(StringComparer.Ordinal);
++        foreach (var name in new[] { "global.json", ".editorconfig", "Directory.Build.props", "Directory.Packages.props" })
++            files.Add(name, File.ReadAllText(Path.Combine(checkout, name)));
++        foreach (var name in new[] { "BannedSymbols.txt", "BannedSymbols.Determinism.txt", "BannedSymbols.Guid.txt" })
++            files.Add("tools/Architecture/" + name, File.ReadAllText(Path.Combine(analyzerDirectory, name)));
++        return files;
++    }
+diff --git a/tools/TestSupport/StrataLint.TestSupport/TestRepositoryLayout.cs b/tools/TestSupport/StrataLint.TestSupport/TestRepositoryLayout.cs
+index 829b8dd5d9a493a2c1a76b3d4a196c10b0c6f5a5..822765fe3c1cc33cdd87b1d60794b7f62821db10 100644
+--- a/tools/TestSupport/StrataLint.TestSupport/TestRepositoryLayout.cs
++++ b/tools/TestSupport/StrataLint.TestSupport/TestRepositoryLayout.cs
+@@ -28,0 +29,15 @@ public static class TestRepositoryLayout
++    public static string FindFileMapRoot() =>
++        Environment.GetEnvironmentVariable("TRURETURING_FILEMAP_TEST_CHECKOUT") ?? FindRoot();
++
++    public static string FindWorkflowScriptRoot()
++    {
++        var checkout = Environment.GetEnvironmentVariable("TRURETURING_WORKFLOW_SCRIPT_TEST_CHECKOUT");
++        if (checkout is null)
++            return FindRoot();
++
++        if (!Path.IsPathFullyQualified(checkout) || !Directory.Exists(checkout))
++            throw new DirectoryNotFoundException($"Expected an absolute workflow test checkout at '{checkout}'.");
++
++        return checkout;
++    }
++
+@@ -30,0 +46,8 @@ public static class TestRepositoryLayout
++        var checkout = Environment.GetEnvironmentVariable("TRURETURING_TEST_CHECKOUT");
++        if (checkout is not null)
++        {
++            if (!Path.IsPathFullyQualified(checkout) || !Directory.Exists(checkout))
++                throw new DirectoryNotFoundException($"Expected an absolute test checkout at '{checkout}'.");
++            return checkout;
++        }
++
+diff --git a/tools/TestSupport/StrataLint.TestSupport/TestScratchRoot.cs b/tools/TestSupport/StrataLint.TestSupport/TestScratchRoot.cs
+index 0df5977a382c310bcec34205a386d26a29b0e8be..dc74a869720695ee3d15e333cf9f0531821b507d 100644
+--- a/tools/TestSupport/StrataLint.TestSupport/TestScratchRoot.cs
++++ b/tools/TestSupport/StrataLint.TestSupport/TestScratchRoot.cs
+@@ -0,0 +1 @@
++using System.Diagnostics;
+@@ -337,3 +338,5 @@ internal static class ScriptHarnessScratch
+-        File.WriteAllText(
+-            path,
+-            "#!/usr/bin/env bash\nset -euo pipefail\n" + body + "\n",
++        var destination = Path.GetFullPath(path);
++        var directory = Path.GetDirectoryName(destination)!;
++        using var scratch = new TemporaryDirectory();
++        var input = Path.Combine(scratch.Path, "script");
++        File.WriteAllText(input, "#!/usr/bin/env bash\nset -euo pipefail\n" + body + "\n",
+@@ -341,3 +344,25 @@ internal static class ScriptHarnessScratch
+-        File.SetUnixFileMode(
+-            path,
+-            UnixFileMode.UserRead | UnixFileMode.UserWrite | UnixFileMode.UserExecute);
++
++        // A concurrent fork of the testhost can inherit writable descriptors until exec.
++        // Only the installer opens the executable for writing. Publish it after the installer exits.
++        var staged = Path.Combine(directory, Path.GetRandomFileName());
++        try
++        {
++            var start = new ProcessStartInfo("/usr/bin/install")
++            {
++                UseShellExecute = false,
++                RedirectStandardError = true,
++                ArgumentList = { "-m", "700", input, staged }
++            };
++            using var installer = Process.Start(start)
++                ?? throw new IOException($"Could not start the installer for '{destination}'.");
++            var error = installer.StandardError.ReadToEnd();
++            installer.WaitForExit();
++            if (installer.ExitCode != 0)
++                throw new IOException($"Could not install '{destination}' (exit {installer.ExitCode}): {error}");
++
++            File.Move(staged, destination, overwrite: true);
++        }
++        finally
++        {
++            File.Delete(staged);
++        }
+diff --git a/tools/tests/StrataLint.ArchitectureTests/CanonicalSources/RepositoryEnumeration/GitIndexRepositoryFiles.cs b/tools/tests/StrataLint.ArchitectureTests/CanonicalSources/RepositoryEnumeration/GitIndexRepositoryFiles.cs
+index c3feb5959a03ba328143a0294f0faeaec154e1dc..ef78db66d5a17c76d14d15ce9abc6afb09ea4fcf 100644
+--- a/tools/tests/StrataLint.ArchitectureTests/CanonicalSources/RepositoryEnumeration/GitIndexRepositoryFiles.cs
++++ b/tools/tests/StrataLint.ArchitectureTests/CanonicalSources/RepositoryEnumeration/GitIndexRepositoryFiles.cs
+@@ -6,7 +6,15 @@ internal static class GitIndexRepositoryFiles
+-        string repositoryRoot) => StrataLint.Engine.GitRepositorySnapshotReader
+-        .ReadCurrentProjection(repositoryRoot, static _ => false).PathInventory
+-        .Where(static entry => entry.EffectiveMode is not null)
+-        .Select(entry => (RelativePath: entry.Path,
+-            FullPath: Path.Combine(repositoryRoot, entry.Path.Replace('/', Path.DirectorySeparatorChar))))
+-        .Where(static file => File.Exists(file.FullPath))
+-        .ToArray();
++        string repositoryRoot)
++    {
++        var files = StrataLint.Engine.GitRepositorySnapshotReader
++            .ReadCurrentProjection(repositoryRoot, static _ => false).PathInventory
++            .Where(static entry => entry.EffectiveMode is not null)
++            .Select(entry => (RelativePath: entry.Path,
++                FullPath: Path.Combine(repositoryRoot, entry.Path.Replace('/', Path.DirectorySeparatorChar))))
++            .Where(static file => File.Exists(file.FullPath));
++
++        if (repositoryRoot == Environment.GetEnvironmentVariable("TRURETURING_ARCHITECTURE_TEST_CHECKOUT"))
++            files = files.Concat(RepositoryLayout.RegisteredSources.Select(file =>
++                (RelativePath: file.Key, FullPath: file.Value))).DistinctBy(file => file.RelativePath, StringComparer.Ordinal);
++
++        return files.ToArray();
++    }
+diff --git a/tools/tests/StrataLint.ArchitectureTests/Dependencies/DependencyDirectionTests.cs b/tools/tests/StrataLint.ArchitectureTests/Dependencies/DependencyDirectionTests.cs
+index 7058645a810fbabb465a44df4690d71cd3fb2cbc..461e68402c40e8b933da423ddf69da6a4dca854a 100644
+--- a/tools/tests/StrataLint.ArchitectureTests/Dependencies/DependencyDirectionTests.cs
++++ b/tools/tests/StrataLint.ArchitectureTests/Dependencies/DependencyDirectionTests.cs
+@@ -32 +32 @@ public sealed class DependencyDirectionTests
+-        var root = TestRepositoryLayout.FindRoot();
++        var root = RepositoryLayout.FindRoot();
+@@ -40 +40 @@ public sealed class DependencyDirectionTests
+-            var xml = XDocument.Load(Path.Combine(root, project.Path));
++            var xml = XDocument.Load(RepositoryLayout.FilePath(project.Path));
+@@ -70 +70 @@ public sealed class DependencyDirectionTests
+-            Path.Combine(RepositoryLayout.FindRoot(), "tools/StrataLint.TestEvidence/StrataLint.TestEvidence.csproj"))));
++            RepositoryLayout.FilePath("tools/StrataLint.TestEvidence/StrataLint.TestEvidence.csproj"))));
+@@ -113,6 +113 @@ public sealed class DependencyDirectionTests
+-            ProjectReferences(XDocument.Load(Path.Combine(
+-                RepositoryLayout.FindRoot(),
+-                "tools",
+-                "tests",
+-                "StrataLint.Tests",
+-                "StrataLint.Tests.csproj"))));
++            ProjectReferences(XDocument.Load(RepositoryLayout.FilePath("tools/tests/StrataLint.Tests/StrataLint.Tests.csproj"))));
+@@ -133,6 +128 @@ public sealed class DependencyDirectionTests
+-            ProjectReferences(XDocument.Load(Path.Combine(
+-                RepositoryLayout.FindRoot(),
+-                "tools",
+-                "tests",
+-                "StrataLint.Scribe.Tests",
+-                "StrataLint.Scribe.Tests.csproj"))));
++            ProjectReferences(XDocument.Load(RepositoryLayout.FilePath("tools/tests/StrataLint.Scribe.Tests/StrataLint.Scribe.Tests.csproj"))));
+@@ -158,6 +148 @@ public sealed class DependencyDirectionTests
+-            ProjectReferences(XDocument.Load(Path.Combine(
+-                RepositoryLayout.FindRoot(),
+-                "tools",
+-                "tests",
+-                "StrataLint.ArchitectureTests",
+-                "StrataLint.ArchitectureTests.csproj"))));
++            ProjectReferences(XDocument.Load(RepositoryLayout.FilePath("tools/tests/StrataLint.ArchitectureTests/StrataLint.ArchitectureTests.csproj"))));
+diff --git a/tools/tests/StrataLint.ArchitectureTests/Dependencies/TestProjectTopologyPolicyTests.cs b/tools/tests/StrataLint.ArchitectureTests/Dependencies/TestProjectTopologyPolicyTests.cs
+index 90f4439a7aa4e6cdee371a9ab62ceed3a7ea2b0f..02eb1ddeda7380b32d3f974dd6058c39e476c5be 100644
+--- a/tools/tests/StrataLint.ArchitectureTests/Dependencies/TestProjectTopologyPolicyTests.cs
++++ b/tools/tests/StrataLint.ArchitectureTests/Dependencies/TestProjectTopologyPolicyTests.cs
+@@ -13 +13 @@ public sealed class TestProjectTopologyPolicyTests
+-        var candidate = TestProjectTopologyPolicy.ReadTrackedProjects(root);
++        var candidate = TestProjectTopologyPolicy.ReadTrackedProjects(root, RepositoryLayout.RegisteredSources);
+@@ -34,4 +34 @@ public sealed class TestProjectTopologyPolicyTests
+-        var solutionLines = File.ReadAllLines(Path.Combine(
+-            RepositoryLayout.FindRoot(),
+-            "tools",
+-            "StrataLint.sln"));
++        var solutionLines = File.ReadAllLines(RepositoryLayout.FilePath("tools/StrataLint.sln"));
+diff --git a/tools/tests/StrataLint.ArchitectureTests/Determinism/BannedApiCoverageTests.cs b/tools/tests/StrataLint.ArchitectureTests/Determinism/BannedApiCoverageTests.cs
+index 008bcae9d27f1861b3f76ba1b34c206707ce838e..c19eb48c7b606f9de58f617713d6388fb2f9c536 100644
+--- a/tools/tests/StrataLint.ArchitectureTests/Determinism/BannedApiCoverageTests.cs
++++ b/tools/tests/StrataLint.ArchitectureTests/Determinism/BannedApiCoverageTests.cs
+@@ -10,4 +10 @@ public sealed class BannedApiCoverageTests
+-        var path = Path.Combine(
+-            RepositoryLayout.FindRoot(),
+-            "tools", "tests", "BannedApiCompileFailProof",
+-            "BannedApiViolations.cs");
++        var path = RepositoryLayout.FilePath("tools/tests/BannedApiCompileFailProof/BannedApiViolations.cs");
+@@ -22,3 +19 @@ public sealed class BannedApiCoverageTests
+-        var path = Path.Combine(
+-            RepositoryLayout.FindRoot(),
+-            "tools", "Architecture", "BannedSymbols.Determinism.txt");
++        var path = RepositoryLayout.FilePath("tools/Architecture/BannedSymbols.Determinism.txt");
+@@ -46,2 +41 @@ public sealed class BannedApiCoverageTests
+-        var source = TestRepositoryLayout.ReadAllText(RepositoryRelativePath.Create(
+-            "tools/tests/BannedApiCompileFailProof/BannedApiViolations.cs"));
++        var source = File.ReadAllText(RepositoryLayout.FilePath("tools/tests/BannedApiCompileFailProof/BannedApiViolations.cs"));
+diff --git a/tools/tests/StrataLint.ArchitectureTests/RepositoryIo/EngineeringProjectRegistrationTests.cs b/tools/tests/StrataLint.ArchitectureTests/RepositoryIo/EngineeringProjectRegistrationTests.cs
+index 9e4af2eb4c015f5260adaecd439e78502e137b32..e45b922f2e31f533f59404a7447e21e3dec1e3b7 100644
+--- a/tools/tests/StrataLint.ArchitectureTests/RepositoryIo/EngineeringProjectRegistrationTests.cs
++++ b/tools/tests/StrataLint.ArchitectureTests/RepositoryIo/EngineeringProjectRegistrationTests.cs
+@@ -11 +11 @@ public sealed class EngineeringProjectRegistrationTests
+-        var topology = RepositoryRules.ReadTrackedProjects(RepositoryLayout.FindRoot());
++        var topology = RepositoryRules.ReadTrackedProjects(RepositoryLayout.FindRoot(), RepositoryLayout.RegisteredSources);
+diff --git a/tools/tests/StrataLint.ArchitectureTests/RepositoryIo/RemoteStateIndependencePolicyTests.cs b/tools/tests/StrataLint.ArchitectureTests/RepositoryIo/RemoteStateIndependencePolicyTests.cs
+index 109a0e27ed5312962bb182a56db273856d4dee7d..c218c245522bdff0b5eab25bff0b28deaae049fe 100644
+--- a/tools/tests/StrataLint.ArchitectureTests/RepositoryIo/RemoteStateIndependencePolicyTests.cs
++++ b/tools/tests/StrataLint.ArchitectureTests/RepositoryIo/RemoteStateIndependencePolicyTests.cs
+@@ -12 +11,0 @@ public sealed class RemoteStateEarlyFeedbackPolicyTests
+-    private static readonly string RepositoryRoot = RepositoryLayout.FindRoot();
+@@ -17 +16 @@ public sealed class RemoteStateEarlyFeedbackPolicyTests
+-                Path.Combine(RepositoryRoot, "tools/tests/StrataLint.Tests/Commands/WorktreeCommandTests.cs")),
++                RepositoryLayout.FilePath("tools/tests/StrataLint.Tests/Commands/WorktreeCommandTests.cs")),
+diff --git a/tools/tests/StrataLint.ArchitectureTests/RepositoryIo/RepositoryIoAccessPolicy.cs b/tools/tests/StrataLint.ArchitectureTests/RepositoryIo/RepositoryIoAccessPolicy.cs
+index 330fc35a63391a247d4f46f8303f438337f8a1d0..c6a00d5e62be56cd6a72e0620da912628aa03db1 100644
+--- a/tools/tests/StrataLint.ArchitectureTests/RepositoryIo/RepositoryIoAccessPolicy.cs
++++ b/tools/tests/StrataLint.ArchitectureTests/RepositoryIo/RepositoryIoAccessPolicy.cs
+@@ -11,6 +11 @@ public sealed class RepositoryIoAccessPolicyTests
+-        var source = File.ReadAllText(Path.Combine(
+-            RepositoryLayout.FindRoot(),
+-            "tools",
+-            "TestSupport",
+-            "StrataLint.TestSupport",
+-            "TemporaryFileSystem.cs"));
++        var source = File.ReadAllText(RepositoryLayout.FilePath("tools/TestSupport/StrataLint.TestSupport/TemporaryFileSystem.cs"));
+diff --git a/tools/tests/StrataLint.ArchitectureTests/RepositoryLayout.cs b/tools/tests/StrataLint.ArchitectureTests/RepositoryLayout.cs
+index 75028fcef76985e9543ec5f94f9ef7ca4605feb7..c0dd5f5898134d7c7e9ee5b7fce11567e45b63c8 100644
+--- a/tools/tests/StrataLint.ArchitectureTests/RepositoryLayout.cs
++++ b/tools/tests/StrataLint.ArchitectureTests/RepositoryLayout.cs
+@@ -0,0 +1,2 @@
++using System.Text.Json;
++
+@@ -4,0 +7,18 @@ internal static class RepositoryLayout
++    private static readonly Lazy<IReadOnlyDictionary<string, string>> SourceFiles = new(() =>
++    {
++        var manifest = Environment.GetEnvironmentVariable("TRURETURING_ARCHITECTURE_TEST_SOURCES");
++        if (manifest is null)
++            return new Dictionary<string, string>(StringComparer.Ordinal);
++
++        using var stream = File.OpenRead(manifest);
++        return JsonSerializer.Deserialize<Dictionary<string, string>>(stream)
++            ?? throw new InvalidDataException("Missing architecture source map.");
++    });
++
++    internal static IReadOnlyDictionary<string, string> RegisteredSources => SourceFiles.Value;
++
++    internal static string FilePath(string relativePath) =>
++        RegisteredSources.TryGetValue(relativePath, out var issued)
++            ? issued
++            : Path.Combine(FindRoot(), relativePath);
++
+@@ -7,12 +27,8 @@ internal static class RepositoryLayout
+-        for (var current = new DirectoryInfo(AppContext.BaseDirectory);
+-             current is not null;
+-            current = current.Parent)
+-        {
+-            if (File.Exists(Path.Combine(current.FullName, "global.json"))
+-                && Directory.Exists(Path.Combine(current.FullName, "tools")))
+-            {
+-                return current.FullName;
+-            }
+-        }
+-
+-        throw new DirectoryNotFoundException("Could not locate the repository root.");
++        var checkout = Environment.GetEnvironmentVariable("TRURETURING_ARCHITECTURE_TEST_CHECKOUT");
++        if (checkout is null)
++            return TestRepositoryLayout.FindRoot();
++
++        if (!Path.IsPathFullyQualified(checkout) || !Directory.Exists(checkout))
++            throw new DirectoryNotFoundException($"Expected an absolute architecture test checkout at '{checkout}'.");
++
++        return checkout;
+diff --git a/tools/tests/StrataLint.ArchitectureTests/WorktreeCopyPolicyTests.cs b/tools/tests/StrataLint.ArchitectureTests/WorktreeCopyPolicyTests.cs
+index 8a0cbdc5b782515d8d68d2597104eecc2d7b200d..a77d0f08994c07add15b43bd9f3cb155108a7892 100644
+--- a/tools/tests/StrataLint.ArchitectureTests/WorktreeCopyPolicyTests.cs
++++ b/tools/tests/StrataLint.ArchitectureTests/WorktreeCopyPolicyTests.cs
+@@ -11 +11 @@ public sealed class WorktreeCopyPolicyTests
+-        var root = TestRepositoryLayout.FindRoot();
++        var root = RepositoryLayout.FindRoot();

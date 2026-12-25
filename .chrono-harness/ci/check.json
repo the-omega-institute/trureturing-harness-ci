@@ -30,7 +30,8 @@
       "research-deposit/target/",
       "research-amend/target/",
       "admission-selftest/target/",
-      "admission-check-fast/target/"
+      "admission-check-fast/target/",
+      "architecture-project/target/"
     ],
     "required_inputs": [
       ".chrono-harness/ci/check.json",
@@ -119,6 +120,12 @@
           "test:admission-check-fast-tests"
         ],
         "report_path": ".chrono-harness/state/admission-check-fast-tests/check.json"
+      },
+      "architecture-project-tests": {
+        "tests": [
+          "test:architecture-project-tests"
+        ],
+        "report_path": ".chrono-harness/state/architecture-project-tests/check.json"
       }
     },
     "shared_operations": {}

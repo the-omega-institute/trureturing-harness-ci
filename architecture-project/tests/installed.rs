@@ -1,0 +1,260 @@
+//! Exercise the installed command with native process doubles for Git and the SDK.
+use serde_json::json;
+use sha2::{Digest, Sha256};
+use std::{
+    env, fs,
+    io::Write,
+    os::unix::fs::symlink,
+    path::{Path, PathBuf},
+    process::{Command, exit},
+};
+use trureturing_architecture_project::policy::{ARCHITECTURE_DLL, ARCHITECTURE_PROJECT};
+
+fn put(path: impl AsRef<Path>, data: impl AsRef<[u8]>) {
+    fs::create_dir_all(path.as_ref().parent().unwrap()).unwrap();
+    fs::write(path, data).unwrap();
+}
+
+fn sha(data: &[u8]) -> String {
+    Sha256::digest(data)
+        .iter()
+        .map(|b| format!("{b:02x}"))
+        .collect()
+}
+
+fn git(args: &[String]) {
+    let host = env::current_dir().unwrap();
+    assert_eq!(args[0], "-C");
+    assert_eq!(Path::new(&args[1]), host);
+    let paths = match args[2..].join(" ").as_str() {
+        "ls-files --cached -z -- tools" => b"tools/tracked\0".as_slice(),
+        "diff --cached --no-renames --diff-filter=D --name-only -z -- tools" => b"tools/deleted\0",
+        "ls-files --others --exclude-standard -z -- tools" => b"tools/local\0",
+        other => panic!("unexpected Git request {other}"),
+    };
+    if env::var_os("FAIL_GIT").is_some() {
+        eprintln!("index unavailable");
+        exit(22);
+    }
+    std::io::stdout().write_all(paths).unwrap();
+}
+
+fn sdk(args: &[String]) {
+    let host = env::current_dir().unwrap();
+    let install = host.join("release");
+    for name in ["CI_DOTNET_PREPARED", "CI_DOTNET_EVIDENCE_PREPARED"] {
+        assert!(env::var_os(name).is_none());
+    }
+    if args[0] == "vstest" {
+        assert_eq!(
+            PathBuf::from(env::var_os("TRURETURING_ARCHITECTURE_TEST_CHECKOUT").unwrap()),
+            host
+        );
+        let map = env::var_os("TRURETURING_ARCHITECTURE_TEST_SOURCES");
+        if env::var_os("NO_SELECTOR").is_some() {
+            assert!(map.is_none());
+        } else {
+            let file = PathBuf::from(map.unwrap());
+            let actual: serde_json::Value =
+                serde_json::from_slice(&fs::read(&file).unwrap()).unwrap();
+            let solution = if env::var_os("HISTORICAL").is_some() {
+                host.join("tools/StrataLint.sln")
+            } else {
+                install.join("architecture-sources").join("a".repeat(64))
+            };
+            assert_eq!(
+                actual,
+                json!({"tools/local":host.join("tools/local"),"tools/StrataLint.sln":solution})
+            );
+            put(host.join("map-path"), file.as_os_str().as_encoded_bytes());
+        }
+        let mut i = 2;
+        let target = if env::var_os("PREPARED").is_some() {
+            host.join("ready")
+        } else {
+            install.join("project-tests/assemblies")
+        };
+        assert_eq!(Path::new(&args[1]), target.join(ARCHITECTURE_DLL));
+        if let Ok(filter) = env::var("EXPECT_FILTER") {
+            assert_eq!(args[i], format!("--TestCaseFilter:{filter}"));
+            i += 1;
+        }
+        assert_eq!(args[i], "--logger:console;verbosity=normal");
+        assert_eq!(args[i + 1], "--logger:trx;LogFileName=canonical.trx");
+        let out = Path::new(args[i + 2].strip_prefix("--ResultsDirectory:").unwrap());
+        assert!(out.is_dir());
+        assert_eq!(args.len(), i + 3);
+        put(out.join("canonical.trx"), b"generated");
+        println!("test output");
+        eprintln!("test diagnostic");
+        if env::var_os("FAIL_SUITE").is_some() {
+            exit(17);
+        }
+    } else {
+        assert_eq!(
+            Path::new(&args[0]),
+            install.join("managed/StrataLint.TestEvidence.dll")
+        );
+        assert_eq!(args.len(), 6);
+        assert_eq!(&args[1..3], ["verify-trx", "--results-directory"]);
+        assert_eq!(
+            &args[4..],
+            ["--required-assembly", "StrataLint.ArchitectureTests"]
+        );
+        assert_eq!(
+            fs::read(Path::new(&args[3]).join("canonical.trx")).unwrap(),
+            b"generated"
+        );
+        println!("evidence output");
+        if env::var_os("FAIL_VERIFIER").is_some() {
+            exit(23);
+        }
+    }
+}
+
+fn main() {
+    let args: Vec<_> = env::args().collect();
+    match Path::new(&args[0]).file_name().unwrap().to_str().unwrap() {
+        "dotnet" => return sdk(&args[1..]),
+        "git" => return git(&args[1..]),
+        _ => {}
+    }
+    let temp = tempfile::tempdir().unwrap();
+    let host = temp.path().canonicalize().unwrap();
+    let install = host.join("release");
+    let binary = install.join("trureturing-admission");
+    fs::create_dir(&install).unwrap();
+    fs::create_dir(host.join("scratch")).unwrap();
+    fs::copy(env!("CARGO_BIN_EXE_trureturing-admission"), &binary).unwrap();
+    for name in ["dotnet", "git"] {
+        symlink(env::current_exe().unwrap(), host.join(name)).unwrap();
+    }
+    let verifier = install.join("managed/StrataLint.TestEvidence.dll");
+    put(&verifier, []);
+    put(verifier.with_extension("runtimeconfig.json"), []);
+    for dir in [install.join("project-tests/assemblies"), host.join("ready")] {
+        let assembly = dir.join(ARCHITECTURE_DLL);
+        for ext in ["dll", "deps.json", "runtimeconfig.json"] {
+            put(assembly.with_extension(ext), []);
+        }
+    }
+    let version = "e".repeat(40);
+    let directory = install.join("selftest-sources").join(&version);
+    let inventory = json!({
+        "source":version,
+        "policy":(0..10).map(|n|(n.to_string(),json!(""))).collect::<serde_json::Map<_,_>>(),
+        "projects":[], "sources":{}
+    })
+    .to_string();
+    let pointer = host.join("Meta/admission-selftest/source.json");
+    let inventory_path = directory.join("inventory.json");
+    put(&inventory_path, &inventory);
+    let catalog = directory.join("architecture.json");
+    let identities = [
+        "tools/tracked",
+        "tools/deleted",
+        "tools/local",
+        "tools/StrataLint.sln",
+    ];
+    let registered = identities
+        .iter()
+        .map(|s| (s.to_string(), json!("a".repeat(64))))
+        .collect::<serde_json::Map<_, _>>();
+    put(&catalog, json!(registered).to_string());
+    let run = |args: &[&str], vars: &[(&str, &str)], expected: i32| {
+        let result = Command::new(&binary)
+            .current_dir(&host)
+            .env_clear()
+            .env("PATH", &host)
+            .env("TMPDIR", host.join("scratch"))
+            .env("TRURETURING_ARCHITECTURE_TEST_CHECKOUT", "wrong")
+            .env("TRURETURING_ARCHITECTURE_TEST_SOURCES", "wrong")
+            .env("CI_DOTNET_PREPARED", "1")
+            .env("CI_DOTNET_EVIDENCE_PREPARED", "1")
+            .envs(vars.iter().copied())
+            .arg("project-test")
+            .args(args)
+            .output()
+            .unwrap();
+        assert_eq!(result.status.code(), Some(expected), "{args:?} {result:?}");
+        if expected == 2 {
+            assert!(result.stdout.is_empty());
+            assert!(
+                result
+                    .stderr
+                    .starts_with(b"INFRASTRUCTURE_FAILURE project-test: "),
+                "{result:?}"
+            );
+        } else {
+            let expected = if expected == 17 {
+                "test output\n"
+            } else {
+                "test output\nevidence output\n"
+            };
+            assert_eq!(result.stdout, expected.as_bytes());
+            assert_eq!(result.stderr, b"test diagnostic\n");
+        }
+        if let Ok(name) = fs::read_to_string(host.join("map-path")) {
+            assert!(!Path::new(&name).exists());
+        }
+        assert_eq!(fs::read_dir(host.join("scratch")).unwrap().count(), 0);
+        String::from_utf8(result.stderr).unwrap()
+    };
+    let project = [ARCHITECTURE_PROJECT];
+    for args in [
+        &[][..],
+        &["../wrong"],
+        &[ARCHITECTURE_PROJECT, "--filter", "  "],
+        &[ARCHITECTURE_PROJECT, "filter", "value"],
+        &["--built-assembly", "wrong.dll"],
+    ] {
+        run(args, &[], 2);
+    }
+    run(&project, &[("NO_SELECTOR", "1")], 0);
+    put(
+        &pointer,
+        json!({"source":version,"inventory_sha256":sha(inventory.as_bytes())}).to_string(),
+    );
+    run(&project, &[], 0);
+    let retained = ("TEST_RESULTS_DIRECTORY", "results");
+    run(&project, &[retained, ("FAIL_SUITE", "yes")], 17);
+    run(&project, &[retained, ("FAIL_VERIFIER", "yes")], 23);
+    assert_eq!(fs::read_dir(host.join("results")).unwrap().count(), 2);
+    let filter = "Name=one | Name=two";
+    run(
+        &[
+            "--built-assembly",
+            "ready/StrataLint.ArchitectureTests.dll",
+            "--filter",
+            filter,
+        ],
+        &[("PREPARED", "1"), ("EXPECT_FILTER", filter)],
+        0,
+    );
+    assert!(run(&project, &[("FAIL_GIT", "yes")], 2).contains("index unavailable"));
+    put(&inventory_path, "damaged");
+    assert!(run(&project, &[], 2).contains("installed selftest inventory differs"));
+    put(&inventory_path, &inventory);
+    put(
+        &catalog,
+        json!({"tools/../file":"a".repeat(64)}).to_string(),
+    );
+    assert!(run(&project, &[], 2).contains("invalid architecture source entry"));
+    put(&catalog, json!(registered).to_string());
+    fs::remove_file(pointer).unwrap();
+    let archive = sha(b"archive");
+    put(
+        host.join("Meta/tools-release.json"),
+        json!({"version":format!("v1.2.3-dev.g{version}"),"sha256":archive}).to_string(),
+    );
+    put(host.join("tools/Makefile"), []);
+    let cache = host
+        .join("build/tools-releases")
+        .join(format!("{archive}.tar.gz"));
+    put(&cache, b"wrong");
+    assert!(run(&project, &[], 2).contains("archive digest mismatch"));
+    put(cache, b"archive");
+    run(&project, &[("HISTORICAL", "1")], 0);
+    fs::remove_file(&verifier).unwrap();
+    assert!(run(&project, &[], 2).contains("missing installed project-test file"));
+}
