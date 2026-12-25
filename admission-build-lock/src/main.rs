@@ -3,8 +3,9 @@ mod policy;
 mod process;
 
 use std::env;
-use std::ffi::OsString;
+use std::ffi::{OsStr, OsString};
 use std::io::{self, BufRead, Write};
+use std::os::unix::ffi::OsStrExt;
 use std::path::{Path, PathBuf};
 use std::process::ExitCode;
 use std::time::{Duration, Instant};
@@ -43,6 +44,27 @@ fn quoted(text: &str) -> String {
     result
 }
 
+fn diagnostic(error: &io::Error) -> String {
+    let Some(errno) = error.raw_os_error() else {
+        return error.to_string();
+    };
+    let kind = match errno {
+        libc::EPERM | libc::EACCES => "PermissionError",
+        libc::ENOENT => "FileNotFoundError",
+        libc::ENOTDIR => "NotADirectoryError",
+        libc::EISDIR => "IsADirectoryError",
+        libc::ECHILD => "ChildProcessError",
+        libc::EPIPE => "BrokenPipeError",
+        libc::ESRCH => "ProcessLookupError",
+        _ => "OSError",
+    };
+    let message = error.to_string();
+    let description = message
+        .strip_suffix(&format!(" (os error {errno})"))
+        .unwrap_or(&message);
+    format!("{kind}: [Errno {errno}] {description}")
+}
+
 // The producer in the private fixture only synchronizes over stdin/stdout.
 fn producer(mut input: impl BufRead, mut output: impl Write) -> io::Result<u8> {
     writeln!(output, "{MARKER}")?;
@@ -64,7 +86,7 @@ impl Report {
         }
         for (i, _) in self.errors.iter().enumerate() {
             if i > 0 || self.failure.is_some() {
-                let _ = write!(out, "  {label} ... ");
+                let _ = write!(out, "{label} ... ");
             }
             let _ = writeln!(out, "ERROR");
         }
@@ -76,6 +98,7 @@ impl Report {
         }
         let _ = writeln!(out);
         for error in &self.errors {
+            let error = diagnostic(error);
             let _ = writeln!(out, "{RULE}\nERROR: {label}\n{DASH}\n{error}\n");
         }
         if let Some(message) = &self.failure {
@@ -115,6 +138,10 @@ fn run(
     while let Some(arg) = args.next() {
         if arg == "build-lock" && !suite {
             suite = true;
+        } else if let Some(value) = arg.as_bytes().strip_prefix(b"--repository=") {
+            repo = Some(PathBuf::from(OsStr::from_bytes(value)));
+        } else if let Some(value) = arg.as_bytes().strip_prefix(b"--case=") {
+            case = Some(OsStr::from_bytes(value).to_owned());
         } else if arg == "--repository" {
             repo = args.next().map(PathBuf::from);
         } else if arg == "--case" {

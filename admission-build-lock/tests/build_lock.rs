@@ -537,3 +537,25 @@ fn cleanup_wait_failure_precedes_explicit_stream_closure() {
     );
     assert_eq!(*fake.trace.borrow(), ["killpg", "wait"]);
 }
+
+#[test]
+fn missing_source_retains_exception_name_errno_and_file_before_summary() {
+    let repo = tempfile::tempdir().unwrap();
+    let mut err = Vec::new();
+    let mut fake = Double::default();
+    let input = [
+        "build-lock".into(),
+        format!("--repository={}", repo.path().display()).into(),
+        format!("--case={CASE}").into(),
+    ];
+    assert_eq!(run(input, &mut fake, &mut err), 1);
+    let message = String::from_utf8(err).unwrap();
+    assert!(message.contains("FileNotFoundError: [Errno 2]"));
+    assert!(message.contains(&format!(": '{}/Makefile'\n\n", repo.path().display())));
+    assert!(message.ends_with("FAILED (errors=1)\n"));
+    assert!(fake.git.is_empty());
+    assert!(
+        diagnostic(&io::Error::from_raw_os_error(libc::EPERM))
+            .starts_with("PermissionError: [Errno 1]")
+    );
+}

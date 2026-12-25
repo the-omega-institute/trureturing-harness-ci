@@ -13,9 +13,14 @@ pub const ADAPTER: &str = "tools/scripts/worktree/lean-git/git";
 pub const PROFILE: &str = ".config/mise/conf.d/reg-interface.toml";
 
 fn copy_input(source: &Path, dest: &Path) -> io::Result<()> {
-    fs::copy(source, dest)
-        .map_err(|error| io::Error::other(format!("{}: {error}", source.display())))?;
-    let metadata = source.metadata()?;
+    let metadata = source.metadata().map_err(|error| {
+        io::Error::other(format!(
+            "{}: {}",
+            super::diagnostic(&error),
+            super::quoted(&source.to_string_lossy())
+        ))
+    })?;
+    fs::copy(source, dest)?;
     let times = fs::FileTimes::new()
         .set_accessed(metadata.accessed()?)
         .set_modified(metadata.modified()?);
