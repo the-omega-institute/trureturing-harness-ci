@@ -117,6 +117,24 @@ fn bare_diff(root: &Path, cwd: &Path, args: &[&str]) -> Result<Vec<u8>> {
     );
     Ok(gateway_result(args, false, result)?.data)
 }
+// A full author scan must not mistake a subdirectory's relative index for
+// the complete surface. Git paths can contain whitespace and non-UTF-8 bytes.
+pub(super) fn require_worktree_root(root: &Path) -> Result<()> {
+    use std::{ffi::OsStr, os::unix::ffi::OsStrExt};
+    let path = bytes(root, &["rev-parse", "--show-toplevel"])?;
+    let top = path
+        .strip_suffix(b"\n")
+        .ok_or("invalid Git worktree root")?;
+    let top = Path::new(OsStr::from_bytes(top));
+    if !top.is_absolute()
+        || top.canonicalize().map_err(|e| e.to_string())?
+            != root.canonicalize().map_err(|e| e.to_string())?
+    {
+        return Err("expected the root of the Git worktree".into());
+    }
+    Ok(())
+}
+
 fn text(root: &Path, args: &[&str]) -> Result<String> {
     Ok(process::strict(&bytes(root, args)?)?.trim().to_owned())
 }

@@ -1594,6 +1594,18 @@
       ]
     },
     {
+      "path": "ci-detect/src/bin/trureturing-judge-surface-engine.rs",
+      "owner": "ci-detect",
+      "surface": "product",
+      "cost": "unmeasured",
+      "edges": [
+        {
+          "kind": "test-execution",
+          "to": "test:ci-detect-tests"
+        }
+      ]
+    },
+    {
       "path": "ci-detect/src/bin/trureturing-postb-ready.rs",
       "owner": "ci-detect",
       "surface": "product",
@@ -1799,6 +1811,18 @@
     },
     {
       "path": "ci-detect/tests/formalization_capacity.rs",
+      "owner": "ci-detect-tests",
+      "surface": "product",
+      "cost": "unmeasured",
+      "edges": [
+        {
+          "kind": "test-execution",
+          "to": "test:ci-detect-tests"
+        }
+      ]
+    },
+    {
+      "path": "ci-detect/tests/judge_surface.rs",
       "owner": "ci-detect-tests",
       "surface": "product",
       "cost": "unmeasured",
@@ -6089,6 +6113,18 @@
     },
     {
       "path": "ci-detect/src/source_entry/scoped/closure/context/judge/arguments/tables.rs",
+      "owner": "ci-detect",
+      "surface": "product",
+      "cost": "unmeasured",
+      "edges": [
+        {
+          "kind": "test-execution",
+          "to": "test:ci-detect-tests"
+        }
+      ]
+    },
+    {
+      "path": "ci-detect/src/source_entry/scoped/closure/context/judge/author.rs",
       "owner": "ci-detect",
       "surface": "product",
       "cost": "unmeasured",

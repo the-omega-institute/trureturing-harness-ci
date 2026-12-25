@@ -14,7 +14,7 @@ mod context;
 mod formula;
 mod ledger;
 mod structured;
-pub use context::{DeltaRule, DeltaRuleContext};
+pub use context::{DeltaRule, DeltaRuleContext, scan_candidate_surface};
 
 /// A successful scope still needs the current or delta rule pass.
 pub struct CheckedScope {

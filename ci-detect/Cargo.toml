@@ -39,6 +39,11 @@ path = "tests/formalization_capacity.rs"
 harness = false
 
 [[test]]
+name = "judge_surface"
+path = "tests/judge_surface.rs"
+harness = false
+
+[[test]]
 name = "research_header_check"
 path = "tests/research_header_check.rs"
 harness = false
