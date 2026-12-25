@@ -8,7 +8,7 @@ mod xml;
 use policy::{Counts, Identity, Verdict};
 use roxmltree::Node;
 use std::{
-    collections::{HashMap, HashSet},
+    collections::HashMap,
     fs,
     io::{self, Write},
     path::{Component, Path, PathBuf},
@@ -110,21 +110,45 @@ fn ordinal_upper(c: char) -> char {
     }
 }
 
+// Interning supplies equality alone. The policy decides uniqueness,
+// matching, selection and counting over the resulting exact keys.
+fn intern<K: std::hash::Hash + Eq>(index: &mut HashMap<K, usize>, key: K) -> usize {
+    let next = index.len();
+    *index.entry(key).or_insert(next)
+}
+
+fn fold(value: &str) -> String {
+    value.chars().map(ordinal_upper).collect()
+}
+
 #[derive(Default)]
 struct Evidence {
-    executed: i32,
-    methods: HashSet<(String, String)>,
+    executions: Vec<i32>,
+    methods: HashMap<(String, String), usize>,
+    owners: HashMap<String, usize>,
+    observed: Vec<(usize, usize)>,
     unresolved: Vec<String>,
 }
 
 impl Evidence {
     fn read(&mut self, path: &Path) -> Result<()> {
         let raw = fs::read(path).map_err(|e| path_error(e, path, false))?;
-        let text = xml::decode(&raw)?;
+        let decoded = xml::decode(&raw)?;
+        let prepared = defaults::prepare(&decoded)?;
+        let text = xml::prepare(&prepared)?;
         let original = xml::parse(&text)?;
-        let augmented = defaults::apply(&text, &original)?;
+        let augmented = defaults::apply(&prepared, &original)?;
+        let projected;
         let doc = match &augmented {
             std::borrow::Cow::Borrowed(_) => original,
+            std::borrow::Cow::Owned(xml) => {
+                projected = xml::prepare(xml)?;
+                xml::parse(&projected)?
+            }
+        };
+        let separated = xml::separate_cdata(doc.input_text())?;
+        let doc = match &separated {
+            std::borrow::Cow::Borrowed(_) => doc,
             std::borrow::Cow::Owned(xml) => xml::parse(xml)?,
         };
         let file = path.display();
@@ -139,23 +163,21 @@ impl Evidence {
         let executed = attribute(counters, "executed")
             .and_then(number)
             .ok_or_else(|| format!("TRX has no executed count: {file}"))?;
-        self.executed = self.executed.wrapping_add(executed);
-
-        // Preserve document order even when the index is randomized.
-        let mut results = HashMap::new();
-        let mut ordered = Vec::new();
-        for node in doc.descendants().filter(named("UnitTestResult")) {
-            let id = attribute(node, "testId").ok_or("TRX result has no test identity")?;
-            let outcome =
-                policy::outcome(attribute(node, "outcome").unwrap_or_default().as_bytes());
-            if results.insert(id, outcome).is_some() {
-                return Err(format!(
-                    "An item with the same key has already been added. Key: {id}"
-                ));
-            }
-            ordered.push((node, outcome));
-        }
-        let rows: Vec<_> = ordered.iter().map(|&(_, v)| v).collect();
+        let mut symbols = HashMap::new();
+        let ordered: Vec<_> = doc.descendants().filter(named("UnitTestResult")).collect();
+        let ids: Vec<_> = ordered
+            .iter()
+            .map(|&node| attribute(node, "testId").map(|s| intern(&mut symbols, s)))
+            .collect();
+        let results =
+            policy::index_results(&ids).map_err(|i| match attribute(ordered[i], "testId") {
+                Some(id) => format!("An item with the same key has already been added. Key: {id}"),
+                None => "TRX result has no test identity".to_owned(),
+            })?;
+        let rows: Vec<_> = ordered
+            .iter()
+            .map(|&node| policy::outcome(attribute(node, "outcome").unwrap_or_default().as_bytes()))
+            .collect();
         match policy::validate_rows(&rows, executed) {
             Counts::UnknownOutcome => {
                 return Err(format!(
@@ -176,31 +198,34 @@ impl Evidence {
                 "TRX {name} counter disagrees with successful results: {file}"
             ));
         }
-        let definitions = doc.descendants().filter(named("UnitTest"));
-        let defined: HashSet<_> = definitions
-            .clone()
-            .filter_map(|n| attribute(n, "id"))
+        let definitions: Vec<_> = doc.descendants().filter(named("UnitTest")).collect();
+        let defined: Vec<_> = definitions
+            .iter()
+            .map(|&n| attribute(n, "id").map(|s| intern(&mut symbols, s)))
             .collect();
-        if results.keys().any(|id| !defined.contains(id)) {
+        if !policy::all_defined(&ids, &defined) {
             return Err("TRX result has no matching definition".into());
         }
-        for (node, outcome) in ordered {
-            let Some(message) = optional(node.descendants().filter(named("Message")))? else {
-                continue;
-            };
-            let text = xml::message(message);
-            if policy::unresolved(
-                outcome,
-                policy::has_prefix(text.as_bytes(), b"infrastructure-hang-guard expired"),
-            ) {
-                self.unresolved.push(format!(
-                    "{}: {text}",
-                    attribute(node, "testName").unwrap_or_default()
-                ));
-            }
+        let mut messages = Vec::new();
+        let mut guards = Vec::new();
+        for (&node, &outcome) in ordered.iter().zip(&rows) {
+            let message = optional(node.descendants().filter(named("Message")))?
+                .map(xml::message)
+                .unwrap_or_default();
+            let guarded =
+                policy::has_prefix(message.as_bytes(), b"infrastructure-hang-guard expired");
+            guards.push((outcome, guarded));
+            messages.push(message);
         }
-        for test in definitions {
-            let result = attribute(test, "id").and_then(|id| results.get(id).copied());
+        for i in policy::pending_rows(&guards) {
+            self.unresolved.push(format!(
+                "{}: {}",
+                attribute(ordered[i], "testName").unwrap_or_default(),
+                messages[i]
+            ));
+        }
+        for (test, key) in definitions.into_iter().zip(defined) {
+            let result = policy::find_result(&results, key).map(|&i| rows[i]);
             if !policy::needs_method(result) {
                 continue;
             }
@@ -217,22 +242,20 @@ impl Evidence {
             let base = storage.unwrap().rsplit('/').next().unwrap();
             let assembly = base.rsplit_once('.').map_or(base, |(stem, _)| stem);
             let short = class.unwrap().rsplit('.').next().unwrap();
-            self.methods
-                .insert((assembly.to_owned(), format!("{short}.{}", name.unwrap())));
+            let owner = intern(&mut self.owners, fold(assembly));
+            let key = intern(
+                &mut self.methods,
+                (assembly.to_owned(), format!("{short}.{}", name.unwrap())),
+            );
+            self.observed.push((key, owner));
         }
+        self.executions.push(executed);
         Ok(())
     }
 
-    fn count(&self, expected: &str) -> usize {
-        self.methods
-            .iter()
-            .filter(|(assembly, _)| {
-                assembly
-                    .chars()
-                    .map(ordinal_upper)
-                    .eq(expected.chars().map(ordinal_upper))
-            })
-            .count()
+    fn count(&mut self, expected: &str) -> usize {
+        let owner = intern(&mut self.owners, fold(expected));
+        policy::method_count(&self.observed, owner)
     }
 }
 
@@ -242,7 +265,8 @@ pub fn verify(directory: &Path, required: &[&str], output: &mut dyn Write) -> Re
     for path in files(directory)? {
         evidence.read(&path)?;
     }
-    match policy::finish(evidence.unresolved.len(), evidence.executed) {
+    let (executed, verdict) = policy::aggregate(&evidence.executions, evidence.unresolved.len());
+    match verdict {
         Verdict::Unresolved => {
             return Err(format!(
                 "INFRASTRUCTURE_UNRESOLVED count={} tests={}",
@@ -270,8 +294,7 @@ pub fn verify(directory: &Path, required: &[&str], output: &mut dyn Write) -> Re
     if required.is_empty() {
         writeln!(
             output,
-            "TEST_EVIDENCE_ACCEPTED evidence=trx executed={}",
-            evidence.executed
+            "TEST_EVIDENCE_ACCEPTED evidence=trx executed={executed}"
         )
         .map_err(|e| e.to_string())?;
     }
@@ -326,5 +349,17 @@ fn exit_code(result: Result<()>, error: &mut dyn Write) -> u8 {
             let _ = writeln!(error, "TEST_EVIDENCE_FAILED {message}");
             2
         }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::policy::{Verdict, aggregate};
+    #[test]
+    fn int32_sum_and_deferred_priority_follow_unchecked_execution_counts() {
+        let counts = [i32::MAX, 1, i32::MAX, 1];
+        assert_eq!(aggregate(&counts[..2], 0), (i32::MIN, Verdict::Accept));
+        assert_eq!(aggregate(&counts, 0), (0, Verdict::Empty));
+        assert_eq!(aggregate(&counts, 2), (0, Verdict::Unresolved));
     }
 }

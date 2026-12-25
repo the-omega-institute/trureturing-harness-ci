@@ -3328,6 +3328,26 @@
       ]
     },
     {
+      "path": "trx-evidence/src/defaults/dtd.rs",
+      "owner": "trx-evidence",
+      "surface": "product",
+      "cost": "unmeasured",
+      "edges": [
+        {
+          "kind": "test-execution",
+          "to": "test:trx-evidence-tests"
+        },
+        {
+          "kind": "test-execution",
+          "to": "test:admission-check-fast-tests"
+        },
+        {
+          "kind": "test-execution",
+          "to": "test:architecture-project-tests"
+        }
+      ]
+    },
+    {
       "path": "trx-evidence/src/lib.rs",
       "owner": "trx-evidence",
       "surface": "product",
@@ -3421,6 +3441,26 @@
     },
     {
       "path": "trx-evidence/src/xml/encoding.rs",
+      "owner": "trx-evidence",
+      "surface": "product",
+      "cost": "unmeasured",
+      "edges": [
+        {
+          "kind": "test-execution",
+          "to": "test:trx-evidence-tests"
+        },
+        {
+          "kind": "test-execution",
+          "to": "test:admission-check-fast-tests"
+        },
+        {
+          "kind": "test-execution",
+          "to": "test:architecture-project-tests"
+        }
+      ]
+    },
+    {
+      "path": "trx-evidence/src/xml/names.rs",
       "owner": "trx-evidence",
       "surface": "product",
       "cost": "unmeasured",

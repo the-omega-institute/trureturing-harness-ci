@@ -21,6 +21,14 @@ fn offset(text: &str, pos: TextPos) -> usize {
             .sum::<usize>()
 }
 
+pub(super) fn closing_lookahead(text: &str, pos: TextPos) -> usize {
+    text[offset(text, pos)..]
+        .strip_prefix("</")
+        .unwrap_or("")
+        .encode_utf16()
+        .count()
+}
+
 fn open_elements(text: &str) -> Vec<(&str, usize)> {
     let mut reader = Reader::from_str(text);
     let mut stack = Vec::new();
@@ -48,7 +56,15 @@ fn eof(text: &str) -> String {
     if let Some((_, tail)) = text.rsplit_once('<')
         && !tail.contains('>')
     {
-        if tail.ends_with(['\'', '"']) {
+        let mut quote = None;
+        for ch in tail.chars() {
+            if Some(ch) == quote {
+                quote = None;
+            } else if quote.is_none() && matches!(ch, '\'' | '"') {
+                quote = Some(ch);
+            }
+        }
+        if quote.is_some() {
             return at("There is an unclosed literal string.", text);
         }
         if tail.ends_with(char::is_whitespace) && stack.is_empty() {

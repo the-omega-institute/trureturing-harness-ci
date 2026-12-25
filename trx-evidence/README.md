@@ -29,23 +29,38 @@ requested assembly in order up to the first missing one. Failures use
 stderr and exit 2. The command neither starts another verifier nor modifies
 test results.
 
+These rules preserve historical limits. An empty identity attribute is
+present. Multiple definitions for one successful result can contribute
+different methods or assemblies. The count alone cannot certify an
+independent result for each method. The total uses the original unchecked
+signed 32-bit sum and tests it for equality with zero.
+
 ## Proof and input boundaries
 
 The operators and command execute the functions in [policy.rs](src/policy.rs).
-Verus checks the byte comparisons, summary and result classification, count
-fold, ordered optional counters, guarded skips, method selection, missing
-identity precedence, aggregate verdict, first missing assembly and bounded
-default-attribute insertion. The proofs take the decoded observations as
-inputs. File enumeration, byte decoding, XML, numeric conversion, casing,
-identity collection, string construction, diagnostic positions and I/O are
-outside these proofs. The test runners also have their own status proofs.
+Verus checks the byte comparisons, whitespace retention, summary and outcome
+classification, first missing or duplicate result ID, position lookup and
+local definition coverage. It checks the success count, optional counters
+in order, ordered guard selection, method selection and identity precedence.
+It also checks distinct method counts per requested assembly, the signed
+count fold, deferred verdict, first missing assembly and the insertion
+budget for default attributes.
+
+The inputs to these proofs include decoded values and interned keys.
+The reader interns result IDs by exact string equality within a file. It
+interns method pairs and folded assembly names separately across files.
+File enumeration, XML decoding and projection, integer parsing, string
+interning, character casing, method key construction, calls between stages,
+diagnostic formatting and I/O remain outside the proofs.
 
 Element selection uses local names. Only unqualified attributes supply TRX
-fields. The reader handles UTF-8, UTF-16, UTF-32, ASCII and Latin-1. It
-does not fetch external entities. Internal attribute defaults support ASCII
-qualified names and a bounded expansion. Explicit attributes take precedence.
-Unsupported declarations can be rejected. Compatibility testing covers
-specific inputs and diagnostics, without a general XML equivalence claim.
+fields. The reader handles UTF-8, UTF-16, UTF-32, ASCII and Latin-1.
+It keeps CDATA and ordinary whitespace separate and respects inherited
+`xml:space`. Internal attribute declarations match the lexical qualified
+name before local-name projection. Explicit attributes take precedence.
+The reader bounds expansion, supports a subset of internal declarations
+and does not fetch external entities. Compatibility tests cover specific
+documents and failure streams. They do not establish XML equivalence.
 
 The test assembly projects still require their original SDK and CLI
 dependencies. The independent verifier has no such dependencies.

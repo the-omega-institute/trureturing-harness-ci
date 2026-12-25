@@ -1,247 +1,133 @@
-//! Internal ATTLIST defaults for already parsed XML. Only original element
-//! start tags are editable. The parser retains ownership of entity handling.
-//! Match ASCII QNames and the first declaration in the internal subset.
-//! Never fetch a subset, expand a user entity in a default or add a namespace
-//! declaration. This is not a validating DTD processor. Explicit attributes
-//! retain the values from the first parse, even for tokenized types.
+//! DTD support for TRX. Prepare the internal subset before roxmltree sees
+//! entity replacement text. Then apply declarations to original start tags.
+//! No external resolution, filesystem access, or validating DTD semantics.
+mod dtd;
+
 use crate::policy::{Action, decide};
 use std::borrow::Cow;
 use std::collections::{BTreeMap, BTreeSet};
 
-// Bound the additional XML bytes independently of the size of the input.
 const MAX_ADDED: usize = 10_000_000;
 const INVALID: &str = "Invalid or unsupported internal XML attribute declaration.";
 const SPACE: [char; 4] = [' ', '\r', '\n', '\t'];
 
-type Rules<'a> = BTreeMap<&'a str, Vec<(&'a str, Cow<'a, str>)>>;
-
-fn space(s: &str) -> Result<&str, String> {
-    let rest = s.trim_start_matches(SPACE);
-    if s.len() == rest.len() {
-        Err(INVALID.into())
-    } else {
-        Ok(rest)
+/// A literal space is collapsed after XML whitespace normalization. Whitespace
+/// from a character reference in an explicit attribute remains a character.
+fn normalize(value: &str) -> String {
+    let mut out = String::new();
+    for word in value.split(' ').filter(|s| !s.is_empty()) {
+        if !out.is_empty() {
+            out.push(' ');
+        }
+        out.push_str(word);
     }
+    out
 }
 
-// Both the prolog and the internal subset allow these at declaration boundaries.
-fn misc(mut s: &str) -> Result<&str, String> {
+fn escape(value: &str) -> String {
+    let mut out = String::from("\"");
+    for ch in value.chars() {
+        match ch {
+            '&' => out.push_str("&amp;"),
+            '<' => out.push_str("&lt;"),
+            '"' => out.push_str("&quot;"),
+            '\t' => out.push_str("&#9;"),
+            '\r' => out.push_str("&#13;"),
+            '\n' => out.push_str("&#10;"),
+            _ => out.push(ch),
+        }
+    }
+    out.push('"');
+    out
+}
+
+/// Decode only the first stage of internal declarations. Named references
+/// and body markup are interpreted by the ordinary XML parser.
+pub(crate) fn prepare(text: &str) -> Result<Cow<'_, str>, String> {
+    if !text.contains("<!DOCTYPE") {
+        return Ok(Cow::Borrowed(text));
+    }
+    let subset = dtd::parse(text, true)?;
+    let mut namespace = subset.default_namespace;
+    let mut prepared = Cow::Borrowed(text);
+    if !subset.edits.is_empty() {
+        let mut out = String::new();
+        let mut cursor = 0;
+        let mut budget = MAX_ADDED;
+        for (range, replacement) in subset.edits {
+            budget = budget
+                .checked_sub(replacement.len().saturating_sub(range.len()))
+                .ok_or(INVALID)?;
+            out.push_str(text.get(cursor..range.start).ok_or(INVALID)?);
+            out.push_str(&replacement);
+            cursor = range.end;
+        }
+        out.push_str(&text[cursor..]);
+        namespace = dtd::parse(&out, false)?.default_namespace;
+        prepared = Cow::Owned(out);
+    }
+    // Default namespace declarations are not exposed in node.attributes().
+    // Apply all defaults together so namespace declarations and ordinary
+    // attributes share a single policy budget. The next pass is idempotent.
+    if namespace {
+        let mapped = crate::xml::prepare(&prepared)?;
+        let doc = crate::xml::parse(&mapped)?;
+        if let Cow::Owned(patched) = augment(&prepared, &doc, true)? {
+            return Ok(Cow::Owned(patched));
+        }
+    }
+    Ok(prepared)
+}
+
+// Test lexical presence on this tag only, not an inherited binding. The
+// input was parsed already, so every attribute has a quoted value.
+fn has_default_namespace(mut tag: &str) -> Result<bool, String> {
     loop {
-        s = s.trim_start_matches(SPACE);
-        let end = if s.starts_with("<!--") {
-            "-->"
-        } else if s.starts_with("<?") {
-            "?>"
-        } else {
-            return Ok(s);
-        };
-        s = s.split_once(end).ok_or(INVALID)?.1;
-    }
-}
-
-fn literal(s: &str) -> Result<(&str, &str), String> {
-    let quote = s
-        .chars()
-        .next()
-        .filter(|c| matches!(c, '\'' | '"'))
-        .ok_or(INVALID)?;
-    let end = 2 + s[1..].find(quote).ok_or(INVALID)?;
-    Ok(s.split_at(end))
-}
-
-// Skip quoted system/public identifiers and entity bodies as opaque text.
-fn boundary(mut s: &str, header: bool) -> Result<&str, String> {
-    loop {
-        let i = s
-            .find(|c| matches!(c, '\'' | '"' | '>') || (header && c == '['))
-            .ok_or(INVALID)?;
-        s = &s[i..];
-        match s.as_bytes()[0] {
-            b'>' | b'[' => return Ok(s),
-            _ => s = literal(s)?.1,
+        tag = tag.trim_start_matches(SPACE);
+        if tag.starts_with(['>', '/']) {
+            return Ok(false);
         }
-    }
-}
-
-fn token(s: &str) -> Result<(&str, &str), String> {
-    let end = s.find(SPACE).ok_or(INVALID)?;
-    Ok((&s[..end], space(&s[end..])?))
-}
-
-// Only emit ASCII QNames. DTD matching is lexical, even for namespaced tags.
-fn qname(s: &str) -> bool {
-    let part = |p: &str| {
-        p.starts_with(|c: char| c.is_ascii_alphabetic() || c == '_')
-            && p.bytes()
-                .all(|b| b.is_ascii_alphanumeric() || matches!(b, b'_' | b'.' | b'-'))
-    };
-    match s.split_once(':') {
-        Some((prefix, local)) => part(prefix) && part(local),
-        None => part(s),
-    }
-}
-
-fn attribute_type(s: &str) -> Result<(bool, &str), String> {
-    let list = if let Some(t) = s.strip_prefix("NOTATION") {
-        space(t)?
-    } else {
-        s
-    };
-    if let Some(t) = list.strip_prefix('(') {
-        let (choices, rest) = t.split_once(')').ok_or(INVALID)?;
-        for item in choices.split('|') {
-            let name = item.trim_matches(SPACE);
-            if name.is_empty()
-                || !name
-                    .bytes()
-                    .all(|b| b.is_ascii_alphanumeric() || matches!(b, b'_' | b'-' | b'.' | b':'))
-            {
-                return Err(INVALID.into());
-            }
+        let (key, rest) = tag.split_once('=').ok_or(INVALID)?;
+        if key.trim_end_matches(SPACE) == "xmlns" {
+            return Ok(true);
         }
-        return Ok((false, space(rest)?));
-    }
-    let (kind, rest) = token(s)?;
-    match kind {
-        "CDATA" => Ok((true, rest)),
-        "ID" | "IDREF" | "IDREFS" | "ENTITY" | "ENTITIES" | "NMTOKEN" | "NMTOKENS" => {
-            Ok((false, rest))
-        }
-        _ => Err(INVALID.into()),
-    }
-}
-
-// Retain the original delimiter and XML escapes. The normal XML parser
-// decodes references once. Do not introduce user-defined entity expansions.
-fn value(quoted: &str, cdata: bool) -> Result<Cow<'_, str>, String> {
-    let content = &quoted[1..quoted.len() - 1];
-    if content.contains('<')
-        || content
+        let value = rest.trim_start_matches(SPACE);
+        let quote = value
             .chars()
-            .any(|c| (c < ' ' && !SPACE.contains(&c)) || matches!(c, '\u{fffe}' | '\u{ffff}'))
-    {
-        return Err(INVALID.into());
-    }
-    for reference in content.split('&').skip(1) {
-        let (name, _) = reference.split_once(';').ok_or(INVALID)?;
-        if matches!(name, "lt" | "gt" | "amp" | "quot" | "apos") {
-            continue;
-        }
-        let (digits, base) = match name.strip_prefix("#x") {
-            Some(hex) => (hex, 16),
-            None => (name.strip_prefix('#').ok_or(INVALID)?, 10),
-        };
-        if digits.starts_with('+') {
-            return Err(INVALID.into());
-        }
-        let ch = u32::from_str_radix(digits, base)
-            .ok()
-            .and_then(char::from_u32)
+            .next()
+            .filter(|c| matches!(c, '\'' | '"'))
             .ok_or(INVALID)?;
-        if (ch < ' ' && !SPACE.contains(&ch))
-            || matches!(ch, '\u{fffe}' | '\u{ffff}')
-            || (!cdata && SPACE.contains(&ch))
-        {
-            return Err(INVALID.into());
-        }
-    }
-    if cdata || !content.contains(SPACE) {
-        return Ok(Cow::Borrowed(quoted));
-    }
-    let quote = &quoted[..1];
-    let words = content
-        .split(SPACE)
-        .filter(|s| !s.is_empty())
-        .collect::<Vec<_>>()
-        .join(" ");
-    Ok(Cow::Owned(format!("{quote}{words}{quote}")))
-}
-
-fn rules(prolog: &str) -> Result<Rules<'_>, String> {
-    let mut rules = Rules::new();
-    let mut seen = BTreeSet::new();
-    let Some(header) =
-        misc(prolog.strip_prefix('\u{feff}').unwrap_or(prolog))?.strip_prefix("<!DOCTYPE")
-    else {
-        return Ok(rules);
-    };
-    let Some(mut s) = boundary(header, true)?.strip_prefix('[') else {
-        return Ok(rules);
-    };
-    loop {
-        s = misc(s)?;
-        if s.starts_with(']') {
-            return Ok(rules);
-        }
-        if s.starts_with("<!ENTITY") || s.starts_with("<!ELEMENT") || s.starts_with("<!NOTATION") {
-            s = &boundary(s, false)?[1..];
-            continue;
-        }
-        s = space(s.strip_prefix("<!ATTLIST").ok_or(INVALID)?)?;
-        let end = s.find(|c| SPACE.contains(&c) || c == '>').ok_or(INVALID)?;
-        let (element, rest) = s.split_at(end);
-        if !qname(element) {
-            return Err(INVALID.into());
-        }
-        s = rest;
-        loop {
-            if let Some(rest) = s.trim_start_matches(SPACE).strip_prefix('>') {
-                s = rest;
-                break;
-            }
-            let (name, rest) = token(space(s)?)?;
-            if !qname(name) {
-                return Err(INVALID.into());
-            }
-            let (cdata, rest) = attribute_type(rest)?;
-            // The first declaration binds, even when it has no default.
-            let first = seen.insert((element, name));
-            if let Some(rest) = rest
-                .strip_prefix("#IMPLIED")
-                .or_else(|| rest.strip_prefix("#REQUIRED"))
-            {
-                s = rest;
-                continue;
-            }
-            let rest = if let Some(t) = rest.strip_prefix("#FIXED") {
-                space(t)?
-            } else {
-                rest
-            };
-            let (quoted, tail) = literal(rest)?;
-            s = tail;
-            if first {
-                if name == "xmlns" || name.starts_with("xmlns:") {
-                    return Err(INVALID.into());
-                }
-                rules
-                    .entry(element)
-                    .or_default()
-                    .push((name, value(quoted, cdata)?));
-            }
-        }
+        tag = value[1..].split_once(quote).ok_or(INVALID)?.1;
     }
 }
 
-/// Return the original input unless at least one missing attribute is added.
-/// The document must be the first parse of this exact text, with positions.
 pub(crate) fn apply<'a>(
     text: &'a str,
-    doc: &roxmltree::Document<'a>,
+    doc: &roxmltree::Document<'_>,
+) -> Result<Cow<'a, str>, String> {
+    augment(text, doc, false)
+}
+
+fn augment<'a>(
+    text: &'a str,
+    doc: &roxmltree::Document<'_>,
+    allow_namespace: bool,
 ) -> Result<Cow<'a, str>, String> {
     let root = doc.root_element().range().start;
     let prolog = text.get(..root).ok_or(INVALID)?;
     if !prolog.contains("<!ATTLIST") {
         return Ok(Cow::Borrowed(text));
     }
-    if !std::ptr::eq(text, doc.input_text()) && text != doc.input_text() {
+    // DTD declarations match the original QName. The parser projects two
+    // reserved prefixes to local names without moving any attribute offsets.
+    // Reject an unrelated document even if its byte length happens to match.
+    if !std::ptr::eq(text, doc.input_text()) && crate::xml::prepare(text)? != doc.input_text() {
         return Err(INVALID.into());
     }
-    let rules = rules(prolog)?;
+    let rules = dtd::parse(prolog, false)?.rules;
     if rules.is_empty() {
         return Ok(Cow::Borrowed(text));
     }
-
     let mut out = String::new();
     let mut cursor = 0;
     let mut budget = MAX_ADDED;
@@ -258,27 +144,60 @@ pub(crate) fn apply<'a>(
             continue;
         };
         let insert = start + 1 + end;
-        // range_qname() truncates long names in roxmltree 0.21.
-        let mut present = BTreeSet::new();
+        let mut present = BTreeMap::new();
         for attr in node.attributes() {
             let raw = text.get(attr.range()).ok_or(INVALID)?;
             let (key, _) = raw.split_once('=').ok_or(INVALID)?;
-            present.insert(key.trim_end_matches(SPACE));
+            present.insert(key.trim_end_matches(SPACE), attr);
         }
         let mut inserted = BTreeSet::new();
-        for (name, quoted) in defaults {
-            let explicit = present.contains(name);
+        let mut changes = Vec::new();
+        for rule in defaults {
+            let name = rule.name;
+            let namespace = name == "xmlns";
+            let attr = present.get(name);
+            if let Some(attr) = attr
+                && rule.tokenized
+            {
+                let value = normalize(attr.value());
+                if value != attr.value() {
+                    if start < root {
+                        return Err(INVALID.into());
+                    }
+                    let range = attr.range();
+                    let raw = text.get(range.clone()).ok_or(INVALID)?;
+                    let from = range.start + raw.find(['\'', '"']).ok_or(INVALID)?;
+                    let quoted = escape(&value);
+                    budget = budget
+                        .checked_sub(quoted.len().saturating_sub(range.end - from))
+                        .ok_or(INVALID)?;
+                    changes.push((from, range.end, quoted));
+                }
+            }
+            let Some(quoted) = &rule.default else {
+                continue;
+            };
+            let explicit = attr.is_some() || namespace && has_default_namespace(&tag[end..])?;
             let bytes = name.len() + quoted.len() + 2;
             match decide(explicit, root, start, cursor, insert, bytes, budget) {
                 Action::Keep => continue,
                 Action::Reject => return Err(INVALID.into()),
                 Action::Insert(rest) => budget = rest,
             }
+            if namespace && !allow_namespace {
+                return Err(INVALID.into());
+            }
             if let Some((prefix, local)) = name.split_once(':') {
                 let uri = if prefix == "xml" {
                     "http://www.w3.org/XML/1998/namespace"
                 } else {
-                    node.lookup_namespace_uri(Some(prefix)).ok_or(INVALID)?
+                    node.lookup_namespace_uri(Some(prefix)).ok_or_else(|| {
+                        dtd::at(
+                            text,
+                            rule.offset,
+                            format!("'{prefix}' is an undeclared prefix."),
+                        )
+                    })?
                 };
                 if node.has_attribute((uri, local)) || !inserted.insert((uri, local)) {
                     return Err(INVALID.into());
@@ -290,6 +209,12 @@ pub(crate) fn apply<'a>(
             out.push_str(name);
             out.push('=');
             out.push_str(quoted);
+        }
+        changes.sort_unstable_by_key(|a| a.0);
+        for (from, to, quoted) in changes {
+            out.push_str(text.get(cursor..from).ok_or(INVALID)?);
+            out.push_str(&quoted);
+            cursor = to;
         }
     }
     if cursor == 0 {
@@ -447,5 +372,142 @@ mod tests {
             last.attribute(("http://www.w3.org/XML/1998/namespace", "space")),
             Some("preserve")
         );
+    }
+}
+
+#[cfg(test)]
+mod subset_tests {
+    use super::*;
+
+    fn prepared(xml: &str) -> Result<String, String> {
+        let input = prepare(xml)?;
+        let doc = crate::xml::parse(&input)?;
+        let patched = apply(&input, &doc)?;
+        crate::xml::parse(&patched)?;
+        Ok(patched.into_owned())
+    }
+
+    #[test]
+    fn declared_tokens_normalize_explicit_values_in_tag_order() {
+        let xml = r#"<!DOCTYPE C [
+            <!ATTLIST C id ID #REQUIRED a (Passed|Failed) "Failed" t CDATA #IMPLIED b NMTOKENS #IMPLIED>
+            <!ATTLIST C extra CDATA "1">
+        ]><C b="   x   y " t=" t  " a='  Passed ' id= ' i '/>"#;
+        let out = prepared(xml).unwrap();
+        let doc = crate::xml::parse(&out).unwrap();
+        let n = doc.root_element();
+        for (key, value) in [
+            ("id", "i"),
+            ("t", " t  "),
+            ("a", "Passed"),
+            ("b", "x y"),
+            ("extra", "1"),
+        ] {
+            assert_eq!(n.attribute(key), Some(value));
+        }
+        assert_eq!(prepared(&out).unwrap(), out);
+    }
+
+    #[test]
+    fn numeric_markup_and_predefined_escape_are_distinct() {
+        for (replacement, children) in [
+            ("<C/>", 1),
+            ("&#60;C/>", 1),
+            ("&lt;C/>", 0),
+            ("&#x26;lt;C/>", 0),
+        ] {
+            let xml = format!(r#"<!DOCTYPE R [<!ENTITY child "{replacement}">]><R>&child;</R>"#);
+            let out = prepared(&xml).unwrap();
+            let doc = crate::xml::parse(&out).unwrap();
+            assert_eq!(
+                doc.descendants().filter(|n| n.has_tag_name("C")).count(),
+                children
+            );
+        }
+    }
+
+    #[test]
+    fn alias_in_body_and_default_decodes_exactly_twice() {
+        let xml = r#"<!DOCTYPE C [<!ENTITY x "P&#97;ssed"><!ENTITY y "&#38;x;">
+            <!ATTLIST C a CDATA "&y;" b CDATA "&#38;x;">]><C c="&y;"/>"#;
+        let out = prepared(xml).unwrap();
+        let doc = crate::xml::parse(&out).unwrap();
+        let n = doc.root_element();
+        assert_eq!(n.attribute("a"), Some("Passed"));
+        assert_eq!(n.attribute("b"), Some("&x;"));
+        assert_eq!(n.attribute("c"), Some("Passed"));
+    }
+
+    #[test]
+    fn parameter_replacement_must_be_a_complete_declaration() {
+        let xml = r#"<!DOCTYPE R [<!ENTITY % p "<!ATTLIST 数据 a CDATA &#39;2&#39;>">%p;]><R><数据/></R>"#;
+        let out = prepared(xml).unwrap();
+        let doc = crate::xml::parse(&out).unwrap();
+        assert_eq!(
+            doc.root_element()
+                .first_element_child()
+                .unwrap()
+                .attribute("a"),
+            Some("2")
+        );
+        assert!(prepare(&xml.replace("&#39;>", "&#39;")).is_err());
+        assert!(prepare(r#"<!DOCTYPE R [<!ENTITY % p SYSTEM 'urn:ignored'>%p;]><R/>"#).is_err());
+    }
+
+    #[test]
+    fn namespace_defaults_respect_a_local_explicit_binding() {
+        let xml = r#"<!DOCTYPE R [<!ATTLIST C xmlns CDATA 'urn:c' a CDATA '1'>]>
+        <R xmlns='urn:parent'><C/><C xmlns='urn:explicit'/></R>"#;
+        let out = prepared(xml).unwrap();
+        let doc = crate::xml::parse(&out).unwrap();
+        let nodes: Vec<_> = doc.descendants().filter(|n| n.has_tag_name("C")).collect();
+        assert_eq!(nodes[0].tag_name().namespace(), Some("urn:c"));
+        assert_eq!(nodes[1].tag_name().namespace(), Some("urn:explicit"));
+        assert!(nodes.iter().all(|n| n.attribute("a") == Some("1")));
+    }
+
+    #[test]
+    fn malformed_unused_declarations_fail_at_the_original_utf16_position() {
+        assert_eq!(
+            prepare("<!DOCTYPE R [\r\n<!--😀--><!ENTITY e '&#xD800;'>]><R/>").unwrap_err(),
+            "'�', hexadecimal value 0xD800, is an invalid character. Line 2, position 25."
+        );
+        for (decl, msg) in [
+            ("<!ELEMENT R (C,)>", "Name cannot begin with the ')'"),
+            ("<!ELEMENT R (C,D|E)>", "Invalid content model."),
+            (
+                "<!ATTLIST R a NOTATION (1|2) '1'>",
+                "Name cannot begin with the '1'",
+            ),
+            (
+                "<!ATTLIST R a CDATA #IMPLIED a CDATA '&#0;'>",
+                "'.', hexadecimal value 0x00",
+            ),
+            ("<!NOTATION n OTHER>", "Expecting a system identifier"),
+            ("<!ENTITY e '&foo'>", "''' is an unexpected token."),
+            ("<?XML version='1.0'?>", "'XML' is an invalid name"),
+        ] {
+            let err = prepare(&format!("<!DOCTYPE R [{decl}]><R/>")).unwrap_err();
+            assert!(err.starts_with(msg), "{err}");
+        }
+    }
+
+    #[test]
+    fn cyclic_undeclared_and_external_defaults_never_resolve() {
+        for decl in [
+            r#"<!ENTITY a "&a;">"#,
+            r#"<!ENTITY a SYSTEM "urn:unavailable">"#,
+            "",
+        ] {
+            assert!(
+                prepared(&format!(
+                    "<!DOCTYPE R [{decl}<!ATTLIST R a CDATA '&a;'>]><R/>"
+                ))
+                .is_err()
+            );
+        }
+        let xml = r#"<!DOCTYPE R [<!ELEMENT R ((A|B)+,C?)><!ELEMENT A (#PCDATA|C)*>
+             <!NOTATION t PUBLIC "test"><!ENTITY unreferenced "&unknown;">]><R/>"#;
+        assert_eq!(prepared(xml).unwrap(), xml);
     }
 }

@@ -36,16 +36,27 @@ impl Encoding {
             return Ok(Self::Utf8);
         }
         match name.to_ascii_lowercase().as_str() {
-            "utf-16" | "unicode" if matches!(self, Self::Utf16Le | Self::Utf16Be) => Ok(self),
-            "utf-16" | "unicode" => {
-                Err("There is no Unicode byte order mark. Cannot switch to Unicode.".into())
-            }
-            "utf-16le" => Ok(Self::Utf16Le),
-            "utf-16be" => Ok(Self::Utf16Be),
+            // The generic UCS names preserve the detected byte order. The
+            // explicit aliases select a decoder for the remaining bytes.
+            "utf-16" | "ucs-2" | "iso-10646-ucs-2" => match self {
+                Self::Utf16Le | Self::Utf16Be => Ok(self),
+                _ => Err("There is no Unicode byte order mark. Cannot switch to Unicode.".into()),
+            },
+            "ucs-4" => Ok(self),
+            "utf-16le" | "unicode" => Ok(Self::Utf16Le),
+            "utf-16be" | "unicodefffe" => Ok(Self::Utf16Be),
             "utf-32" | "utf-32le" => Ok(Self::Utf32Le),
             "utf-32be" => Ok(Self::Utf32Be),
-            "iso-8859-1" | "latin1" => Ok(Self::Latin1),
-            "us-ascii" | "ascii" => Ok(Self::Ascii),
+            "unicode-1-1-utf-8"
+            | "unicode-2-0-utf-8"
+            | "x-unicode-1-1-utf-8"
+            | "x-unicode-2-0-utf-8" => Ok(Self::Utf8),
+            "iso-8859-1" | "iso8859-1" | "iso_8859-1" | "iso_8859-1:1987" | "iso-ir-100"
+            | "latin1" | "l1" | "cp819" | "ibm819" | "csisolatin1" => Ok(Self::Latin1),
+            "us-ascii" | "ascii" | "us" | "ansi_x3.4-1968" | "ansi_x3.4-1986" | "cp367"
+            | "ibm367" | "csascii" | "iso-ir-6" | "iso646-us" | "iso_646.irv:1991" => {
+                Ok(Self::Ascii)
+            }
             _ => Err(at(
                 format!("System does not support '{name}' encoding."),
                 before,
@@ -89,7 +100,13 @@ impl Encoding {
 
     fn append(self, bytes: &[u8], text: &mut String, switched: bool) -> Result<()> {
         match self {
-            Self::Utf8 => text.push_str(utf8(bytes, text)?),
+            Self::Utf8 => match utf8(bytes) {
+                Ok(valid) => text.push_str(valid),
+                Err(valid) => {
+                    text.push_str(valid);
+                    return Err(invalid(text));
+                }
+            },
             Self::Latin1 => text.extend(bytes.iter().copied().map(char::from)),
             Self::Ascii => text.extend(
                 bytes
@@ -115,14 +132,17 @@ impl Encoding {
                             if word < 0xdc00
                                 && let Some(next) = chars.next()
                             {
+                                // Account for the malformed unit in the diagnostic only.
                                 text.push(char::REPLACEMENT_CHARACTER);
-                                return Err(bad_character(
+                                let message = bad_character(
                                     next.map_or_else(
                                         |e| u32::from(e.unpaired_surrogate()),
                                         u32::from,
                                     ),
                                     text,
-                                ));
+                                );
+                                text.pop();
+                                return Err(message);
                             }
                             return Err(bad_character(u32::from(word), text));
                         }
@@ -167,17 +187,15 @@ fn bad_character(code: u32, before: &str) -> String {
 
 // The streaming reader buffers an incomplete final unit without flushing
 // it at EOF. Malformed sequences with a known offending byte still fail.
-fn utf8<'a>(data: &'a [u8], prefix: &str) -> Result<&'a str> {
+fn utf8(data: &[u8]) -> std::result::Result<&str, &str> {
     match std::str::from_utf8(data) {
         Ok(s) => Ok(s),
         Err(e) => {
             let valid = std::str::from_utf8(&data[..e.valid_up_to()]).expect("valid UTF-8 prefix");
             if e.error_len().is_none() {
                 Ok(valid)
-            } else if prefix.is_empty() {
-                Err(invalid(valid))
             } else {
-                Err(invalid(&format!("{prefix}{valid}")))
+                Err(valid)
             }
         }
     }
@@ -258,11 +276,8 @@ fn declaration(head: &str, initial: Encoding) -> Result<Encoding> {
             return Err(at("Unexpected end of file has occurred.", head));
         };
         match previous {
-            Field::Version
-                if !value
-                    .strip_prefix("1.")
-                    .is_some_and(|v| !v.is_empty() && v.bytes().all(|b| b == b'0')) =>
-            {
+            // The XML reader checks the 1.0 prefix of the version string.
+            Field::Version if !value.starts_with("1.0") => {
                 return Err(at(
                     format!("Version number '{value}' is invalid."),
                     before(start),
@@ -278,13 +293,48 @@ fn declaration(head: &str, initial: Encoding) -> Result<Encoding> {
 
 /// Decode one XML document, borrowing the original buffer for UTF-8.
 pub(super) fn decode(bytes: &[u8]) -> crate::Result<std::borrow::Cow<'_, str>> {
+    read(bytes).map_err(|err| err.message)
+}
+
+/// For an encoding failure, return only complete characters before the
+/// offending unit. This prefix can expose an earlier XML error, but is
+/// never a substitute for a successfully decoded document.
+pub(super) fn valid_prefix(bytes: &[u8]) -> Option<String> {
+    read(bytes).err()?.prefix.map(Cow::into_owned)
+}
+
+struct Failure<'a> {
+    message: String,
+    prefix: Option<Cow<'a, str>>,
+}
+
+// Declaration errors have no body to inspect for earlier markup errors.
+impl From<String> for Failure<'_> {
+    fn from(message: String) -> Self {
+        Self {
+            message,
+            prefix: None,
+        }
+    }
+}
+
+fn read(bytes: &[u8]) -> std::result::Result<Cow<'_, str>, Failure<'_>> {
     let (initial, data) = Encoding::detect(bytes);
     let n = initial.header_len(data);
+    let header = &data[..n];
     let head = if initial == Encoding::Utf8 {
-        Cow::Borrowed(utf8(&data[..n], "")?)
+        if header.is_ascii() {
+            Cow::Borrowed(std::str::from_utf8(header).expect("ASCII declaration"))
+        } else if bytes.starts_with(b"\xef\xbb\xbf") {
+            Cow::Borrowed(utf8(header).map_err(invalid)?)
+        } else {
+            // Without a BOM each initial byte is one character until the
+            // declaration selects the decoder. Preserve these bytes in errors.
+            Cow::Owned(header.iter().copied().map(char::from).collect())
+        }
     } else {
         let mut wide = String::with_capacity(data.len() / initial.width());
-        initial.append(&data[..n], &mut wide, false)?;
+        initial.append(header, &mut wide, false)?;
         Cow::Owned(wide)
     };
     let body = if n == 0 {
@@ -293,14 +343,27 @@ pub(super) fn decode(bytes: &[u8]) -> crate::Result<std::borrow::Cow<'_, str>> {
         declaration(&head, initial)?
     };
     let start = head.len();
-    let text = if body == Encoding::Utf8 && initial == body {
-        Cow::Borrowed(utf8(data, "")?)
+    let text = if body == Encoding::Utf8 && initial == body && header.is_ascii() {
+        Cow::Borrowed(utf8(data).map_err(|before| Failure {
+            message: invalid(before),
+            prefix: Some(Cow::Borrowed(before)),
+        })?)
     } else {
-        let mut head = head.into_owned();
-        head.reserve((data.len() - n) / body.width());
-        body.append(&data[n..], &mut head, body != initial)?;
-        Cow::Owned(head)
+        let mut text = head.into_owned();
+        text.reserve((data.len() - n) / body.width());
+        if let Err(message) = body.append(&data[n..], &mut text, body != initial) {
+            return Err(Failure {
+                message,
+                prefix: Some(Cow::Owned(text)),
+            });
+        }
+        Cow::Owned(text)
     };
+    check_start(&text, start)?;
+    Ok(text)
+}
+
+fn check_start(text: &str, start: usize) -> Result<()> {
     // A second BOM is content. A change of width or byte order can
     // expose a NUL either before the first '<' or in the first name.
     let content = text[start..].trim_start_matches(SPACE);
@@ -317,7 +380,7 @@ pub(super) fn decode(bytes: &[u8]) -> crate::Result<std::borrow::Cow<'_, str>> {
             &text[..offset + 1],
         ));
     }
-    Ok(text)
+    Ok(())
 }
 
 #[cfg(test)]
@@ -458,5 +521,156 @@ mod tests {
             decode(&[0xfe, 0xff, 0xd8, 0, 0, b'x']).unwrap_err(),
             "'x', hexadecimal value 0x78, is an invalid character. Line 1, position 2."
         );
+    }
+}
+
+#[cfg(test)]
+mod compatibility {
+    use super::*;
+
+    #[test]
+    fn single_byte_aliases_select_their_own_character_mapping() {
+        for (names, expected) in [
+            (
+                &[
+                    "iso8859-1",
+                    "ISO_8859-1:1987",
+                    "L1",
+                    "cp819",
+                    "csISOLatin1",
+                    "IBM819",
+                    "iso_8859-1",
+                ][..],
+                "é",
+            ),
+            (&["ANSI_X3.4-1968", "csASCII", "iso-ir-6", "us"][..], "?"),
+        ] {
+            for name in names {
+                let head = format!("<?xml version='1.0' encoding='{name}'?>");
+                let data = [head.as_bytes(), b"<r>\xe9</r>"].concat();
+                assert_eq!(decode(&data).unwrap(), format!("{head}<r>{expected}</r>"));
+            }
+        }
+        for name in ["latin-1", "utf_8", "UCS-4BE", "utf8"] {
+            let xml = format!("<?xml version='1.0' encoding='{name}'?><r/>");
+            assert_eq!(
+                decode(xml.as_bytes()).unwrap_err(),
+                format!("System does not support '{name}' encoding. Line 1, position 31.")
+            );
+        }
+    }
+
+    #[test]
+    fn declaration_positions_count_lines_and_utf16_units_before_failure() {
+        let doc = "<?xml version='1.0'\r\n  encoding='latin-1'?><r/>";
+        assert_eq!(
+            decode(doc.as_bytes()).unwrap_err(),
+            "System does not support 'latin-1' encoding. Line 2, position 13."
+        );
+        let switched = "<?xml version='1.0' encoding='utf-8'?>";
+        let mut input: Vec<_> = switched.encode_utf16().flat_map(u16::to_be_bytes).collect();
+        input.extend_from_slice("<r>𐐨".as_bytes());
+        input.push(0xff);
+        assert_eq!(
+            decode(&input).unwrap_err(),
+            "Invalid character in the given encoding. Line 1, position 44."
+        );
+    }
+
+    #[test]
+    fn declaration_uses_the_initial_decoder_for_an_unknown_name() {
+        let xml = "<?xml version=\"1.0\" encoding=\"你好\"?><a/>";
+        assert_eq!(
+            decode(xml.as_bytes()).unwrap_err(),
+            "System does not support 'ä½\u{a0}å¥½' encoding. Line 1, position 31."
+        );
+        assert_eq!(
+            decode(format!("\u{feff}{xml}").as_bytes()).unwrap_err(),
+            "System does not support '你好' encoding. Line 1, position 31."
+        );
+    }
+
+    #[test]
+    fn generic_ucs_names_preserve_detected_order_and_explicit_names_switch() {
+        for name in ["ucs-2", "ISO-10646-UCS-2"] {
+            let xml = format!("<?xml version='1.0' encoding='{name}'?><r/>");
+            assert_eq!(
+                decode(xml.as_bytes()).unwrap_err(),
+                "There is no Unicode byte order mark. Cannot switch to Unicode."
+            );
+            let be: Vec<_> = xml.encode_utf16().flat_map(u16::to_be_bytes).collect();
+            assert_eq!(decode(&be).unwrap(), xml);
+        }
+        let xml = "<?xml version='1.0' encoding='UCS-4'?><r/>";
+        let bytes: Vec<_> = xml
+            .chars()
+            .map(u32::from)
+            .flat_map(u32::to_be_bytes)
+            .collect();
+        assert_eq!(decode(&bytes).unwrap(), xml);
+        let decl = "<?xml version='1.0' encoding='unicodeFFFE'?>";
+        let mut bytes = decl.as_bytes().to_vec();
+        bytes.extend("<r/>".encode_utf16().flat_map(u16::to_be_bytes));
+        assert_eq!(decode(&bytes).unwrap(), format!("{decl}<r/>"));
+    }
+}
+
+#[cfg(test)]
+mod prefix_tests {
+    use super::*;
+
+    #[test]
+    fn excludes_the_failing_byte_sequence_and_everything_after_it() {
+        let valid = "<r a='1' a='2'>𐐨</r>";
+        for suffix in [&b"\xff"[..], b"\xe2\x82x", b"\xed\xa0\x80</r>"] {
+            let bytes = [b"\xef\xbb\xbf", valid.as_bytes(), suffix].concat();
+            assert!(decode(&bytes).is_err());
+            assert_eq!(valid_prefix(&bytes).as_deref(), Some(valid));
+        }
+        assert_eq!(valid_prefix(b"\xff<r/>").as_deref(), Some(""));
+        assert_eq!(
+            valid_prefix(b"<TestRun></Bad>\xff").as_deref(),
+            Some("<TestRun></Bad>")
+        );
+        assert_eq!(
+            valid_prefix(b"<r>&oops;</r>\xff").as_deref(),
+            Some("<r>&oops;</r>")
+        );
+        assert_eq!(
+            valid_prefix(b"<TestRun a=\"x\xff'/>").as_deref(),
+            Some("<TestRun a=\"x")
+        );
+    }
+
+    #[test]
+    fn preserves_the_declaration_and_only_well_formed_wide_units() {
+        let head = "<?xml version='1.0' encoding='UTF-16BE'?>";
+        let mut bytes = head.as_bytes().to_vec();
+        bytes.extend("<x>𐐨".encode_utf16().flat_map(u16::to_be_bytes));
+        bytes.extend([0xd8, 0, 0, b'!', 0, b'z']);
+        assert_eq!(valid_prefix(&bytes), Some(format!("{head}<x>𐐨")));
+        let mut wide: Vec<_> = "<x>é"
+            .chars()
+            .map(u32::from)
+            .flat_map(u32::to_le_bytes)
+            .collect();
+        wide.extend(0xd800_u32.to_le_bytes());
+        assert_eq!(valid_prefix(&wide).as_deref(), Some("<x>é"));
+        let head = "<?xml version='1.0' encoding='utf-8'?>";
+        let mut switched: Vec<_> = head.encode_utf16().flat_map(u16::to_le_bytes).collect();
+        switched.extend(b"<r/>\xff");
+        assert_eq!(valid_prefix(&switched), Some(format!("{head}<r/>")));
+    }
+
+    #[test]
+    fn does_not_offer_fallback_for_declarations_or_incomplete_final_units() {
+        assert_eq!(valid_prefix(b"<?xml encoding='unknown'?>\xff"), None);
+        assert_eq!(
+            valid_prefix(b"<?xml version='1.0' encoding='utf8'?>\xff"),
+            None
+        );
+        assert_eq!(valid_prefix(b"<r/>"), None);
+        assert_eq!(valid_prefix(b"<r/>\xe2\x82"), None);
+        assert_eq!(decode(b"<TestRun a=\"x\xe2\x82").unwrap(), "<TestRun a=\"x");
     }
 }

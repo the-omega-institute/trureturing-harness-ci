@@ -85,7 +85,7 @@ fn nonrecursive_case_sensitive_matching_and_retry() {
     let dir = root.path();
     fs::create_dir(dir.join("a.trx")).unwrap();
     fs::write(dir.join("a.trx/deeper.trx"), valid()).unwrap();
-    fs::write(dir.join("A.TRX"), valid()).unwrap();
+    fs::write(dir.join("ignored.TRX"), valid()).unwrap();
     assert_eq!(
         invoke(dir, &[]).2,
         "TEST_EVIDENCE_FAILED dotnet test produced no TRX evidence\n"
@@ -285,4 +285,122 @@ fn write_failures_do_not_panic_or_report_success() {
     fs::write(root.path().join("result.trx"), valid()).unwrap();
     assert!(verify(root.path(), &[], &mut Closed).is_err());
     assert_eq!(run(&["verify-trx".into()], &mut Closed, &mut Closed), 2);
+}
+
+#[test]
+fn message_whitespace_preserves_cdata_and_inherited_space() {
+    let text = "infrastructure-hang-guard expired";
+    let pending = format!("INFRASTRUCTURE_UNRESOLVED count=1 tests=skip: {text}");
+    let xml = doc(&format!("{ROW}{DEF}{SKIP}"));
+    let render = |value: &str| xml.replace("infrastructure-hang-guard expired &amp; retry", value);
+    for prefix in [" ", "\r\n  ", "&#x20;", "<b> </b>"] {
+        check(&render(&format!("{prefix}<![CDATA[{text}]]>  ")), &pending);
+    }
+    check(
+        &render(" <![CDATA[infrastructure-hang-guard]]> expired"),
+        &pending,
+    );
+    check(
+        &render("<![CDATA[infrastructure-hang-guard]]> <![CDATA[expired]]>"),
+        "",
+    );
+    for prefix in ["\u{a0}", "<![CDATA[ ]]>", "<b xml:space=' preserve '> </b>"] {
+        check(&render(&format!("{prefix}<![CDATA[{text}]]>")), "");
+    }
+    let indented = render(&format!(" <![CDATA[{text}]]>"))
+        .replace("<TestRun>", "<TestRun xml:space='preserve'>");
+    check(&indented, "");
+    check(
+        &indented.replace("<Message>", "<Message xml:space='default'>"),
+        &pending,
+    );
+    check(&render(&format!(" {text}")), "");
+}
+
+#[test]
+fn every_matching_definition_contributes_its_distinct_pair() {
+    let root = tempfile::tempdir().unwrap();
+    let b = DEF.replace("A.dll", "B.dll");
+    let other = DEF.replace("N.C", "N.D");
+    let body = format!("{ROW}{DEF}{other}{b}{DEF}");
+    fs::write(root.path().join("one.trx"), doc(&body)).unwrap();
+    assert_eq!(invoke(root.path(), &[]), (0, OK.into(), String::new()));
+    assert_eq!(
+        invoke(root.path(), &["B", "A"]),
+        (
+            0,
+            format!(
+                "{}{}",
+                ASSEMBLY.replace("=A ", "=B "),
+                ASSEMBLY.replace("=1", "=2")
+            ),
+            String::new()
+        )
+    );
+    check(
+        &valid()
+            .replace("='1'", "=''")
+            .replace("executed=''", "executed='1'")
+            .replace("name='M'", "name=''"),
+        "",
+    );
+}
+
+#[test]
+fn decoder_retains_first_complete_error_and_checks_closing_name_lookahead() {
+    let root = tempfile::tempdir().unwrap();
+    let path = root.path().join("error.trx");
+    for (prefix, expected) in [
+        (
+            "<TestRun a=\"1\" a=\"2\"/>",
+            "'a' is a duplicate attribute name. Line 1, position 16.",
+        ),
+        (
+            "<TestRun>&oops;</TestRun>",
+            "Reference to undeclared entity 'oops'. Line 1, position 11.",
+        ),
+        (
+            "<TestRun></Bad>",
+            "Invalid character in the given encoding. Line 1, position 16.",
+        ),
+        (
+            "<TestRun></Bad>    ",
+            "The 'TestRun' start tag on line 1 position 2 does not match the end tag of 'Bad'. Line 1, position 12.",
+        ),
+    ] {
+        fs::write(&path, [prefix.as_bytes(), b"\xff"].concat()).unwrap();
+        assert_eq!(
+            invoke(root.path(), &[]),
+            (
+                2,
+                String::new(),
+                format!("TEST_EVIDENCE_FAILED {expected}\n")
+            )
+        );
+    }
+    fs::write(&path, b"<TestRun a=\"x\xe2\x82").unwrap();
+    assert_eq!(
+        invoke(root.path(), &[]).2,
+        "TEST_EVIDENCE_FAILED There is an unclosed literal string. Line 1, position 14.\n"
+    );
+}
+
+#[test]
+fn qualified_element_defaults_match_the_lexical_name() {
+    for element in ["Counters", "xml:Counters", "xmlns:Counters"] {
+        for decl in ["Counters", "xml:Counters", "xmlns:Counters"] {
+            let xml = format!(
+                "<!DOCTYPE TestRun [<!ATTLIST {decl} executed CDATA '1'>]>{}",
+                valid().replace(COUNTERS, &format!("<{element}/>"))
+            );
+            check(
+                &xml,
+                if decl == element {
+                    ""
+                } else {
+                    "TRX has no executed count: {file}"
+                },
+            );
+        }
+    }
 }
