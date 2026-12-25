@@ -8,6 +8,7 @@ mod projects;
 mod scans;
 mod workflow;
 
+use policy::Encoding;
 use std::path::Path;
 
 /// One candidate, with its repository identity and actual selected file.
@@ -67,37 +68,55 @@ fn fail(message: impl Into<String>) -> Check {
 }
 
 fn read(path: &Path) -> Result<String, (FailureKind, String)> {
-    read_text(path, false)
+    read_text(path, false).map(|(_, text)| text)
 }
 
-fn read_text(path: &Path, xml: bool) -> Result<String, (FailureKind, String)> {
+fn read_text(path: &Path, xml: bool) -> Result<(Encoding, String), (FailureKind, String)> {
     let raw = std::fs::read(path).map_err(|e| {
         (
             FailureKind::InvalidOperation,
             format!("{}: {e}", path.display()),
         )
     })?;
-    decode(&raw, xml).ok_or_else(|| {
+    let (encoding, body) = detect(&raw, xml);
+    let text = decode(body, encoding, xml).ok_or_else(|| {
         (
             FailureKind::UnsupportedSyntax,
             format!("{}: invalid XML character encoding", path.display()),
         )
-    })
+    })?;
+    Ok((encoding, text))
+}
+
+// Only XML readers infer a byte order from the opening markup without a BOM.
+fn detect(raw: &[u8], xml: bool) -> (Encoding, &[u8]) {
+    use Encoding::*;
+    match raw {
+        [255, 254, 0, 0, tail @ ..] => (Utf32Le, tail),
+        [0, 0, 254, 255, tail @ ..] => (Utf32Be, tail),
+        [255, 254, tail @ ..] => (Utf16Le, tail),
+        [254, 255, tail @ ..] => (Utf16Be, tail),
+        [239, 187, 191, tail @ ..] => (Utf8, tail),
+        [b'<', 0, 0, 0, ..] if xml => (Utf32Le, raw),
+        [0, 0, 0, b'<', ..] if xml => (Utf32Be, raw),
+        [b'<', 0, b'?', 0, ..] if xml => (Utf16Le, raw),
+        [0, b'<', 0, b'?', ..] if xml => (Utf16Be, raw),
+        _ => (Utf8, raw),
+    }
 }
 
 // Plain text readers replace malformed sequences. Project XML must not
 // silently recover by replacing a malformed sequence inside an ignored node.
-fn decode(raw: &[u8], strict: bool) -> Option<String> {
+fn decode(raw: &[u8], encoding: Encoding, strict: bool) -> Option<String> {
     let replacement = (!strict).then_some(char::REPLACEMENT_CHARACTER);
-    let le32 = raw.starts_with(&[255, 254, 0, 0]);
-    if le32 || raw.starts_with(&[0, 0, 254, 255]) {
-        return raw[4..]
+    if matches!(encoding, Encoding::Utf32Le | Encoding::Utf32Be) {
+        return raw
             .chunks(4)
             .map(|chunk| {
                 let Ok(bytes) = chunk.try_into() else {
                     return replacement;
                 };
-                let value = if le32 {
+                let value = if encoding == Encoding::Utf32Le {
                     u32::from_le_bytes(bytes)
                 } else {
                     u32::from_be_bytes(bytes)
@@ -106,16 +125,15 @@ fn decode(raw: &[u8], strict: bool) -> Option<String> {
             })
             .collect();
     }
-    let le = raw.starts_with(&[255, 254]);
-    if le || raw.starts_with(&[254, 255]) {
+    if matches!(encoding, Encoding::Utf16Le | Encoding::Utf16Be) {
         if strict && raw.len() % 2 == 1 {
             return None;
         }
-        let words = raw[2..].chunks(2).map(|chunk| {
+        let words = raw.chunks(2).map(|chunk| {
             let Ok(bytes) = chunk.try_into() else {
                 return 0xfffd;
             };
-            if le {
+            if encoding == Encoding::Utf16Le {
                 u16::from_le_bytes(bytes)
             } else {
                 u16::from_be_bytes(bytes)
@@ -125,11 +143,10 @@ fn decode(raw: &[u8], strict: bool) -> Option<String> {
             .map(|c| c.ok().or(replacement))
             .collect();
     }
-    let utf8 = raw.strip_prefix(b"\xef\xbb\xbf").unwrap_or(raw);
     if strict {
-        std::str::from_utf8(utf8).ok().map(str::to_owned)
+        std::str::from_utf8(raw).ok().map(str::to_owned)
     } else {
-        Some(String::from_utf8_lossy(utf8).into_owned())
+        Some(String::from_utf8_lossy(raw).into_owned())
     }
 }
 

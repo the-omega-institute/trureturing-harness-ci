@@ -381,3 +381,177 @@ fn solution_requires_one_exact_line_and_supports_boms() -> io::Result<()> {
     }
     Ok(())
 }
+
+#[test]
+fn xml_declaration_errors_precede_references_and_recover() -> io::Result<()> {
+    let tmp = tempfile::NamedTempFile::new()?;
+    let p = tmp.path();
+    let check = || METHODS[12].execute(empty(p));
+    let valid = project(&["Scribe"], &["Registration", ""]);
+    for declaration in [
+        r#"<?xml version="1.0" encoding="UTF-16"?>"#,
+        r#"<?xml version="2.0"?>"#,
+        r#"<?xml version="1.1"?>"#,
+        r#"<?xml version="1.0" encoding="made-up"?>"#,
+        r#"<?xml version="1.0" standalone="true"?>"#,
+        "<?xml\tversion = '2.0'?>",
+        "<?xml version='1.0'encoding='UTF-8'?>",
+    ] {
+        for body in [valid.as_str(), "<ProjectReference Include='Bogus'/>"] {
+            fs::write(p, format!("{declaration}\n{body}"))?;
+            failure(&check(), FailureKind::UnsupportedSyntax);
+        }
+    }
+    for declaration in [
+        r#"<?xml version="1.0" encoding="UTF-8"?>"#,
+        "<?xml\tversion = '1.0' encoding = 'uTf-8' standalone = 'yes'?>",
+        "<?xml version='1.00' standalone='no'?>",
+        "<?xml-stylesheet href='test.xsl'?>",
+    ] {
+        fs::write(p, format!("{declaration}\n{valid}"))?;
+        assert_eq!(check().outcome, Outcome::Passed, "{declaration}");
+    }
+    fs::write(
+        p,
+        "<?xml version='1.0'?><ProjectReference Include='Bogus'/>",
+    )?;
+    assert!(assertion(&check()).contains("Actual:   [\"Bogus\"]"));
+    Ok(())
+}
+
+#[test]
+fn xml_encoding_matches_physical_byte_order() -> io::Result<()> {
+    let tmp = tempfile::NamedTempFile::new()?;
+    let p = tmp.path();
+    let check = || METHODS[12].execute(empty(p));
+    let valid = project(&["Scribe"], &["Registration", ""]);
+    for (label, ok_le, ok_be) in [
+        ("UTF-8", false, false),
+        ("UTF-16", true, true),
+        ("UTF-16LE", true, false),
+        ("UTF-16BE", false, true),
+    ] {
+        let text = format!("\u{feff}<?xml version='1.0' encoding='{label}'?>{valid}");
+        for (bytes, ok) in [
+            (
+                text.encode_utf16()
+                    .flat_map(u16::to_le_bytes)
+                    .collect::<Vec<_>>(),
+                ok_le,
+            ),
+            (
+                text.encode_utf16().flat_map(u16::to_be_bytes).collect(),
+                ok_be,
+            ),
+        ] {
+            fs::write(p, bytes)?;
+            if ok {
+                assert_eq!(check().outcome, Outcome::Passed, "{label}");
+            } else {
+                failure(&check(), FailureKind::UnsupportedSyntax);
+            }
+        }
+    }
+    Ok(())
+}
+
+#[test]
+fn workflow_reference_can_reuse_the_previous_closing_quote() -> io::Result<()> {
+    let tmp = tempfile::NamedTempFile::new()?;
+    let p = tmp.path();
+    let tests = [file(EXEMPT, p)];
+    let i = Inputs {
+        tests: &tests,
+        ..empty(p)
+    };
+    for text in [
+        r#"// ".github".github", "workflows""#,
+        "文 \".github\".github\"\u{2003},\t\"workflows\"",
+    ] {
+        fs::write(p, text)?;
+        for method in [&METHODS[6], &METHODS[8]] {
+            assert_eq!(method.execute(i).outcome, Outcome::Passed);
+        }
+    }
+    fs::write(p, "// \".github\".github\",\r\"workflows\"")?;
+    assert!(assertion(&METHODS[6].execute(i)).contains("豁免是僵尸"));
+    Ok(())
+}
+
+#[test]
+fn duplicate_bridge_reports_all_matching_indices_and_exact_spacing() -> io::Result<()> {
+    let tmp = tempfile::NamedTempFile::new()?;
+    let p = tmp.path();
+    fs::write(p, "x")?;
+    let files = [file(BRIDGE, p), file(BRIDGE, p)];
+    let row = METHODS[2].execute(Inputs {
+        files: &files,
+        ..empty(p)
+    });
+    assert_eq!(
+        assertion(&row),
+        concat!(
+            "Assert.Single() Failure: The collection contained 2 matching items\n",
+            "Expected:      (predicate expression)\n",
+            "Collection:    [Tuple (\"tools/TestSupport/StrataLint.TestSupport/TestScrat\"···, \"x\"), ",
+            "Tuple (\"tools/TestSupport/StrataLint.TestSupport/TestScrat\"···, \"x\")]\n",
+            "Match indices: 0, 1"
+        )
+    );
+    Ok(())
+}
+
+#[test]
+fn d5_missing_tail_aligns_the_shorter_collection_in_both_directions() {
+    let files =
+        ["D5/0", "D5/1", "D5/2", "D5/3", "D5/4", "D5/5"].map(|s| file(s, Path::new("unused")));
+    let check = |all, declared| {
+        METHODS[3].execute(Inputs {
+            files: all,
+            d5: declared,
+            ..empty(Path::new("unused"))
+        })
+    };
+    assert_eq!(
+        assertion(&check(&files, &files[..5])),
+        concat!(
+            "Assert.Equal() Failure: Collections differ\n",
+            "                                                ↓ (pos 5)\n",
+            "Expected: [···, \"D5/1\", \"D5/2\", \"D5/3\", \"D5/4\", \"D5/5\"]\n",
+            "Actual:   [···, \"D5/1\", \"D5/2\", \"D5/3\", \"D5/4\"]"
+        )
+    );
+    assert_eq!(
+        assertion(&check(&files[..5], &files)),
+        concat!(
+            "Assert.Equal() Failure: Collections differ\n",
+            "Expected: [···, \"D5/1\", \"D5/2\", \"D5/3\", \"D5/4\"]\n",
+            "Actual:   [···, \"D5/1\", \"D5/2\", \"D5/3\", \"D5/4\", \"D5/5\"]\n",
+            "                                                ↑ (pos 5)"
+        )
+    );
+}
+
+#[test]
+fn substring_preview_preserves_quotes_and_escapes_backslashes() -> io::Result<()> {
+    let tmp = tempfile::NamedTempFile::new()?;
+    let p = tmp.path();
+    fs::write(
+        p,
+        "\"xx\" \\z TimeProvider.System.GetUtcNow()\nretryPause.Wait(25)",
+    )?;
+    let files = [file(BRIDGE, p)];
+    let row = METHODS[2].execute(Inputs {
+        files: &files,
+        ..empty(p)
+    });
+    assert_eq!(
+        assertion(&row),
+        concat!(
+            "Assert.Contains() Failure: Sub-string not found\n",
+            "String:    \"\"xx\" \\\\z TimeProvider.System.GetUtcNow()\\nr\"···\n",
+            "Not found: \"internal static class TestEnvironmentBrid\"···"
+        )
+    );
+    Ok(())
+}

@@ -124,16 +124,21 @@ pub fn bridge(files: &[File<'_>]) -> Check {
                     diagnostic::quoted(t)
                 )
             }));
-            let reason = if other == policy::Cardinality::Empty {
-                "The collection did not contain any matching items".to_owned()
-            } else {
-                format!(
-                    "The collection contained {} matching items",
-                    locations.iter().filter(|&&b| b).count()
-                )
-            };
+            if other == policy::Cardinality::Empty {
+                return fail(format!(
+                    "Assert.Single() Failure: The collection did not contain any matching items\nExpected:   (predicate expression)\nCollection: {collection}"
+                ));
+            }
+            let indices: Vec<_> = locations
+                .iter()
+                .enumerate()
+                .filter(|(_, found)| **found)
+                .map(|(index, _)| index.to_string())
+                .collect();
             return fail(format!(
-                "Assert.Single() Failure: {reason}\nExpected:   (predicate expression)\nCollection: {collection}"
+                "Assert.Single() Failure: The collection contained {} matching items\nExpected:      (predicate expression)\nCollection:    {collection}\nMatch indices: {}",
+                indices.len(),
+                indices.join(", ")
             ));
         }
     };

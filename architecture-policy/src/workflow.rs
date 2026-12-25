@@ -19,10 +19,11 @@ const PATH: &str = ".github/workflows";
 
 fn reference(line: &str) -> bool {
     const FIRST: &str = r#"".github""#;
-    let components = line.match_indices(FIRST).any(|(pos, _)| {
-        line[pos + FIRST.len()..]
-            .trim_start()
-            .strip_prefix(',')
+    // The closing quote of an unsuccessful candidate can start the next one.
+    let components = line.match_indices('"').any(|(pos, _)| {
+        line[pos..]
+            .strip_prefix(FIRST)
+            .and_then(|tail| tail.trim_start().strip_prefix(','))
             .is_some_and(|rest| rest.trim_start().starts_with(r#""workflows""#))
     });
     policy::workflow_reference(line.contains(PATH), components)

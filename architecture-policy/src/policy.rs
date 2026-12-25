@@ -4,6 +4,8 @@
 use verus_builtin_macros::verus;
 #[cfg(verus_keep_ghost)]
 use vstd::prelude::*;
+#[cfg(verus_keep_ghost)]
+use vstd::string::StringSliceAdditionalSpecFns;
 
 verus! {
 
@@ -278,5 +280,52 @@ pub fn clean(count: usize) -> (pass: bool)
     ensures pass == (count == 0),
 {
     count == 0
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Encoding { Utf8, Utf16Le, Utf16Be, Utf32Le, Utf32Be }
+
+/// The reader has identified the actual byte order and normalized the label.
+#[derive(Clone, Copy, Debug)]
+pub enum Declaration { Detected, Utf16, Exact(Encoding), Ascii, Unsupported }
+
+pub fn xml_declaration(version: &[u8], standalone: Option<&[u8]>,
+    label: Declaration, detected: Encoding, ascii: bool) -> (ok: bool)
+    ensures ok == (
+        version.len() >= "1.0".spec_bytes().len()
+        && (forall|j: int| 0 <= j < "1.0".spec_bytes().len() ==>
+            #[trigger] version@[j] == "1.0".spec_bytes()[j])
+        && match standalone {
+            None => true,
+            Some(v) => v@ == "yes".spec_bytes() || v@ == "no".spec_bytes(),
+        }
+        && match label {
+            Declaration::Detected => true,
+            Declaration::Utf16 => detected == Encoding::Utf16Le || detected == Encoding::Utf16Be,
+            Declaration::Exact(e) => e == detected,
+            Declaration::Ascii => detected == Encoding::Utf8 && ascii,
+            Declaration::Unsupported => false,
+        }
+    ),
+{
+    if !matches_at(version, "1.0".as_bytes(), 0) { return false; }
+    let valid_standalone = match standalone {
+        None => true,
+        Some(value) => equal(value, "yes".as_bytes()) || equal(value, "no".as_bytes()),
+    };
+    if !valid_standalone { return false; }
+    match label {
+        Declaration::Detected => true,
+        Declaration::Utf16 => matches!(detected, Encoding::Utf16Le | Encoding::Utf16Be),
+        Declaration::Exact(e) => match e {
+            Encoding::Utf8 => matches!(detected, Encoding::Utf8),
+            Encoding::Utf16Le => matches!(detected, Encoding::Utf16Le),
+            Encoding::Utf16Be => matches!(detected, Encoding::Utf16Be),
+            Encoding::Utf32Le => matches!(detected, Encoding::Utf32Le),
+            Encoding::Utf32Be => matches!(detected, Encoding::Utf32Be),
+        },
+        Declaration::Ascii => ascii && matches!(detected, Encoding::Utf8),
+        Declaration::Unsupported => false,
+    }
 }
 }

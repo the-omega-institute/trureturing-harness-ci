@@ -34,8 +34,79 @@ pub const SCRIBE: &[&str] = &[
     "../../TestSupport/StrataLint.TestSupport/StrataLint.TestSupport.csproj",
 ];
 
+fn xml_space(c: char) -> bool {
+    matches!(c, ' ' | '\n' | '\r' | '\t')
+}
+
+// Only consume a complete declaration pseudo-attribute. A failed match must
+// leave the cursor in place for an optional attribute or the final check.
+fn attribute<'a>(input: &mut &'a str, name: &str) -> Option<&'a str> {
+    let rest = input
+        .strip_prefix(xml_space)?
+        .trim_start_matches(xml_space)
+        .strip_prefix(name)?
+        .trim_start_matches(xml_space)
+        .strip_prefix('=')?
+        .trim_start_matches(xml_space);
+    let quote = rest.chars().next().filter(|c| matches!(c, '\'' | '"'))?;
+    let (value, tail) = rest[1..].split_once(quote)?;
+    *input = tail;
+    Some(value)
+}
+
+// roxmltree checks the document structure but discards declaration values.
+// Keep the byte order seen by the reader until those values have been checked.
+fn declaration_valid(text: &str, detected: policy::Encoding) -> bool {
+    use policy::{Declaration, Encoding::*};
+    let Some(after) = text.strip_prefix("<?xml") else {
+        return true;
+    };
+    if !after.starts_with(xml_space) {
+        // xml-stylesheet and other longer processing instruction targets.
+        return !after.starts_with('?');
+    }
+    let Some((mut fields, _)) = after.split_once("?>") else {
+        return false;
+    };
+    let Some(version) = attribute(&mut fields, "version") else {
+        return false;
+    };
+    let label = attribute(&mut fields, "encoding").map(str::to_ascii_lowercase);
+    let standalone = attribute(&mut fields, "standalone");
+    if !fields.trim_matches(xml_space).is_empty() {
+        return false;
+    }
+    let encoding = match label.as_deref() {
+        None | Some("ucs-4") => Declaration::Detected,
+        Some("utf-8") => Declaration::Exact(Utf8),
+        Some("utf-16" | "ucs-2" | "iso-10646-ucs-2") => Declaration::Utf16,
+        Some("utf-16le") => Declaration::Exact(Utf16Le),
+        Some("utf-16be") => Declaration::Exact(Utf16Be),
+        Some("utf-32" | "utf-32le") => Declaration::Exact(Utf32Le),
+        Some("utf-32be") => Declaration::Exact(Utf32Be),
+        Some("us-ascii" | "ascii") => Declaration::Ascii,
+        Some(_) => Declaration::Unsupported,
+    };
+    policy::xml_declaration(
+        version.as_bytes(),
+        standalone.map(str::as_bytes),
+        encoding,
+        detected,
+        text.is_ascii(),
+    )
+}
+
 pub fn references(path: &Path, expected: &[&str]) -> Check {
-    let text = crate::read_text(path, true)?;
+    let (encoding, text) = crate::read_text(path, true)?;
+    if !declaration_valid(&text, encoding) {
+        return Err((
+            FailureKind::UnsupportedSyntax,
+            format!(
+                "{}: invalid or incompatible XML declaration",
+                path.display()
+            ),
+        ));
+    }
     let doc = roxmltree::Document::parse(&text).map_err(|e| {
         (
             FailureKind::UnsupportedSyntax,

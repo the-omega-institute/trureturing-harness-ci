@@ -4,10 +4,10 @@ use crate::{Check, fail, policy};
 pub const EMPTY: &str = "Assert.NotEmpty() Failure: Collection was empty";
 
 pub fn quoted(value: &str) -> String {
-    escaped_preview(value, 50)
+    escaped_preview(value, 50, true)
 }
 
-fn escaped_preview(value: &str, limit: usize) -> String {
+fn escaped_preview(value: &str, limit: usize, escape_quotes: bool) -> String {
     let mut escaped = String::new();
     for c in value.chars().take(limit + 1) {
         match c {
@@ -16,7 +16,11 @@ fn escaped_preview(value: &str, limit: usize) -> String {
             '\t' => escaped.push_str("\\t"),
             '\0' => escaped.push_str("\\0"),
             '\\' => escaped.push_str("\\\\"),
-            '"' => escaped.push_str("\\\""),
+            '\x07' => escaped.push_str("\\a"),
+            '\x08' => escaped.push_str("\\b"),
+            '\x0c' => escaped.push_str("\\f"),
+            '\x0b' => escaped.push_str("\\v"),
+            '"' if escape_quotes => escaped.push_str("\\\""),
             _ => escaped.push(c),
         }
     }
@@ -48,8 +52,14 @@ pub fn missing(values: &[&str], path: &str) -> String {
     )
 }
 
-fn window(values: &[&str], pos: usize, arrow: char) -> (String, Option<String>) {
-    let start = pos.saturating_sub(2).min(values.len().saturating_sub(5));
+fn window(values: &[&str], other_len: usize, pos: usize, arrow: char) -> (String, Option<String>) {
+    // Align the shorter side with the other window when its tail is missing.
+    let span = if pos == values.len() {
+        other_len
+    } else {
+        values.len()
+    };
+    let start = pos.saturating_sub(2).min(span.saturating_sub(5));
     let mut text = String::from("[");
     if start > 0 {
         text.push_str("···, ");
@@ -79,8 +89,8 @@ pub fn ordered(expected: &[&str], actual: &[&str]) -> Check {
     let Some(pos) = policy::difference(&bytes(expected), &bytes(actual)) else {
         return Ok(());
     };
-    let (left, down) = window(expected, pos, '↓');
-    let (right, up) = window(actual, pos, '↑');
+    let (left, down) = window(expected, actual.len(), pos, '↓');
+    let (right, up) = window(actual, expected.len(), pos, '↑');
     let mut lines = vec!["Assert.Equal() Failure: Collections differ".to_owned()];
     lines.extend(down);
     lines.push(format!("Expected: {left}"));
@@ -94,7 +104,7 @@ pub fn ordered(expected: &[&str], actual: &[&str]) -> Check {
 pub fn preview(value: &str, limit: usize) -> String {
     let units: Vec<_> = value.encode_utf16().take(limit + 1).collect();
     let prefix = String::from_utf16_lossy(&units[..limit.min(units.len())]);
-    let mut out = escaped_preview(&prefix, 2 * limit);
+    let mut out = escaped_preview(&prefix, 2 * limit, false);
     if units.len() > limit {
         out.push_str("···");
     }
