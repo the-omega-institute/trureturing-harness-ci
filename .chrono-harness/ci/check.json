@@ -37,7 +37,8 @@
       "admission-selftest/target/",
       "check-fast-policy/target/",
       "admission-check-fast/target/",
-      "architecture-project/target/"
+      "architecture-project/target/",
+      "admission-partition/target/"
     ],
     "required_inputs": [
       ".chrono-harness/ci/check.json",
@@ -168,6 +169,12 @@
           "test:architecture-project-tests"
         ],
         "report_path": ".chrono-harness/state/architecture-project-tests/check.json"
+      },
+      "admission-partition-tests": {
+        "tests": [
+          "test:admission-partition-tests"
+        ],
+        "report_path": ".chrono-harness/state/admission-partition-tests/check.json"
       }
     },
     "shared_operations": {}

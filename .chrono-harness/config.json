@@ -320,6 +320,12 @@
       "owner": "architecture-project",
       "kind": "build-output",
       "tracked": false
+    },
+    {
+      "path": "admission-partition/target/",
+      "owner": "admission-partition",
+      "kind": "build-output",
+      "tracked": false
     }
   ]
 }
