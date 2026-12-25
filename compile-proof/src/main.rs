@@ -39,6 +39,20 @@ static BANNED: LazyLock<Regex> =
     LazyLock::new(|| Regex::new(r"BannedApiViolations\.cs\((\d+),\d+\): error RS0030:").unwrap());
 
 impl CompilerObservation {
+    // A failed outer command forwards the observation itself. Encode
+    // only the compiler results and source obtained by this invocation.
+    fn write_observation(&self, pipe: &mut Vec<u8>, start: usize) -> Result<()> {
+        let transcript = pipe.split_off(start);
+        write!(pipe, "{{\"raw_exit\":{},\"transcript\":", self.raw_exit)?;
+        serde_json::to_writer(&mut *pipe, std::str::from_utf8(&transcript)?)?;
+        pipe.extend_from_slice(b",\"diagnostics\":");
+        serde_json::to_writer(&mut *pipe, &self.diagnostics)?;
+        pipe.extend_from_slice(b",\"source\":");
+        serde_json::to_writer(&mut *pipe, &self.source)?;
+        pipe.push(b'}');
+        Ok(())
+    }
+
     fn matches(&self, capability: bool) -> Result<bool> {
         let mut errors = self
             .diagnostics
@@ -165,6 +179,7 @@ const BAN_SOURCE: &str = "tools/tests/BannedApiCompileFailProof/BannedApiViolati
 
 #[derive(Default)]
 struct Response {
+    outer: Option<capture::OuterFailure>,
     stdout: Vec<u8>,
     stderr: Vec<u8>,
     success: Vec<u8>,
@@ -232,12 +247,14 @@ fn run(name: &str, interrupted: &AtomicUsize, response: &mut Response) -> Result
     let capture::Launch {
         output: launch,
         root: sdk_root,
-        forwarding,
+        mut forwarding,
     } = capture::launch(cwd, &engine, interrupted)?;
     // Preserve the forwarding command's bytes on infrastructure failures.
     response.stdout = launch.stdout;
+    response.outer = forwarding.outer.take();
     let prefix = response.stdout.len();
     response.stderr = launch.stderr;
+    let stderr_prefix = response.stderr.len();
     let action = policy::after_launch(launch.status.success(), capability);
     if let policy::InputAction::ForwardFailure = action {
         return Ok(launch.status.code().unwrap_or(2));
@@ -336,6 +353,17 @@ fn run(name: &str, interrupted: &AtomicUsize, response: &mut Response) -> Result
     if response.output_failed(forwarding.route, obs.raw_exit.to_string().as_bytes()) {
         return Ok(2);
     }
+    obs.source = source;
+    if let Some(outer) = &response.outer {
+        match forwarding.route {
+            policy::OutputRoute::Visible => obs.write_observation(&mut response.stdout, prefix)?,
+            policy::OutputRoute::Stderr => {
+                obs.write_observation(&mut response.stderr, stderr_prefix)?
+            }
+            _ => {}
+        }
+        return Ok(outer.code);
+    }
     response.error_route = None;
     response.stderr.clear();
     // The outer command parsed one JSON observation. Keep the parser's
@@ -351,7 +379,6 @@ fn run(name: &str, interrupted: &AtomicUsize, response: &mut Response) -> Result
         return Err("unexpected stdout from dotnet launcher".into());
     }
     response.stdout.drain(..prefix);
-    obs.source = source;
     if !obs.matches(capability)? {
         writeln!(response.stderr, "COMPILATION_PROOF_FAILED {name}")?;
         return Ok(1);
@@ -429,6 +456,13 @@ fn main() {
             Ok(2)
         }
         other => other,
+    };
+    let outcome = if let Some(outer) = response.outer {
+        response.stdout.extend(outer.stdout);
+        response.stderr.extend(outer.stderr);
+        Ok(outer.code)
+    } else {
+        outcome
     };
     // No child or temporary project remains. Enable default termination before
     // checking the flag, so a signal cannot fall between that check and a

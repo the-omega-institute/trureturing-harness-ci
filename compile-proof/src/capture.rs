@@ -84,6 +84,12 @@ pub fn destination<'a>(
     }
 }
 
+pub struct OuterFailure {
+    pub code: i32,
+    pub stdout: Vec<u8>,
+    pub stderr: Vec<u8>,
+}
+
 #[derive(Default)]
 pub struct Forwarding {
     pub route: OutputRoute,
@@ -91,6 +97,7 @@ pub struct Forwarding {
     settings: Option<RollForward>,
     observed_host: Option<PathBuf>,
     probe_span: Option<std::ops::Range<usize>>,
+    pub outer: Option<OuterFailure>,
 }
 
 impl Forwarding {
@@ -182,6 +189,7 @@ impl Forwarding {
             settings: Self::roll_forward(pid).ok(),
             observed_host: Some(host),
             probe_span: None,
+            outer: None,
         }
     }
 
@@ -441,6 +449,7 @@ struct LaunchChild {
     done: bool,
     succeeded: bool,
     start: Option<usize>,
+    end: Option<[usize; 2]>,
     cwd: Option<PathBuf>,
     forwarding: Forwarding,
 }
@@ -450,21 +459,20 @@ impl LaunchChild {
     // At exec the muxer has not written yet. At the exit stop its
     // waiting parent has not resumed. Count both drained and queued
     // bytes on the same pipe, without consuming the queued bytes.
-    fn position(&self, pipes: [i32; 2], output: &[Pipe; 2]) -> Option<usize> {
-        let index = match self.forwarding.route {
-            OutputRoute::Visible => 0,
-            OutputRoute::Stderr => 1,
-            _ => return None,
-        };
-        let mut pending: libc::c_int = 0;
-        // SAFETY: the pipe is live and FIONREAD writes one integer.
-        if unsafe { libc::ioctl(pipes[index], libc::FIONREAD, &mut pending) } < 0 {
-            return None;
+    fn positions(pipes: [i32; 2], output: &[Pipe; 2]) -> Option<[usize; 2]> {
+        let mut result = [0; 2];
+        for (index, value) in result.iter_mut().enumerate() {
+            let mut pending: libc::c_int = 0;
+            // SAFETY: the pipe is live and FIONREAD writes one integer.
+            if unsafe { libc::ioctl(pipes[index], libc::FIONREAD, &mut pending) } < 0 {
+                return None;
+            }
+            *value = output[index]
+                .bytes
+                .len()
+                .checked_add(pending.try_into().ok()?)?;
         }
-        output[index]
-            .bytes
-            .len()
-            .checked_add(pending.try_into().ok()?)
+        Some(result)
     }
 
     // Only PIDs delivered by a fork or vfork event on our own launcher
@@ -526,13 +534,16 @@ impl LaunchChild {
                 self.cwd = std::fs::read_link(format!("/proc/{pid}/cwd")).ok();
                 self.forwarding = Forwarding::sample(pid, pipes, path);
             }
-            self.start = self.position(pipes, output);
+            let index = usize::from(self.forwarding.route == OutputRoute::Stderr);
+            self.start = Self::positions(pipes, output).map(|offsets| offsets[index]);
         } else if status >> 16 == libc::PTRACE_EVENT_EXIT {
             signal = 0;
+            self.end = Self::positions(pipes, output);
+            let index = usize::from(self.forwarding.route == OutputRoute::Stderr);
             self.forwarding.probe_span = self
                 .start
-                .zip(self.position(pipes, output))
-                .map(|(start, end)| start..end);
+                .zip(self.end)
+                .map(|(start, end)| start..end[index]);
         }
         // SAFETY: resume the same child, preserving application signals.
         if unsafe { libc::ptrace(libc::PTRACE_CONT, self.pid, 0usize, signal) } < 0 {
@@ -544,7 +555,12 @@ impl LaunchChild {
 
 #[cfg(target_os = "linux")]
 impl Launcher {
-    fn waiting_root(&mut self, cwd: &Path, trace_dir: Option<&Path>) -> Option<PathBuf> {
+    fn waiting_root(
+        &mut self,
+        cwd: &Path,
+        trace_dir: Option<&Path>,
+        output: &mut Output,
+    ) -> Option<PathBuf> {
         let single = self.forks.len() == 1;
         let child = self.forks.last_mut()?;
         let sample = &mut child.forwarding;
@@ -568,6 +584,17 @@ impl Launcher {
             sample.settings.is_some(),
         ) {
             return None;
+        }
+        if !output.status.success() {
+            let [out, err] = child.end?;
+            if out > output.stdout.len() || err > output.stderr.len() {
+                return None;
+            }
+            sample.outer = Some(OuterFailure {
+                code: output.status.code().unwrap_or(2),
+                stdout: output.stdout.split_off(out),
+                stderr: output.stderr.split_off(err),
+            });
         }
         self.forwarding = std::mem::take(sample);
         Some(root)
@@ -722,43 +749,36 @@ pub fn launch(cwd: &Path, engine: &Path, interrupted: &AtomicUsize) -> Result<La
     launcher.watch(&mut command);
     let mut output = capture_process(&mut command, None, interrupted, Some(&mut launcher))?;
     let trace_dir = trace.as_ref().map(|d| d.path());
-    if !output.status.success() {
-        // A shell can fail after its muxer succeeded. Preserve its status
-        // and diagnostics. Never start a resolver after launcher failure.
-        #[cfg(target_os = "linux")]
-        if launcher.waiting
-            && launcher.waiting_root(cwd, trace_dir).is_some()
-            && let Some(span) = launcher.forwarding.probe_span.clone()
-            && let Some(pipe) = destination(
-                launcher.forwarding.route,
-                &mut output.stdout,
-                &mut output.stderr,
-            )
-            && let Some(bytes) = pipe.get(span.clone())
-            && let Some((1, rows)) = trace_dir.and_then(probe_inventories)
-            && matches!(inventory_spans(bytes, &rows, 1).as_slice(),
-                [found] if *found == (0..bytes.len()))
-        {
-            pipe.drain(span);
-        }
+    #[cfg(target_os = "linux")]
+    let waiting = launcher.waiting;
+    #[cfg(not(target_os = "linux"))]
+    let waiting = false;
+    #[cfg(target_os = "linux")]
+    let child = if waiting {
+        launcher.program = None;
+        launcher.forwarding = Forwarding::default();
+        launcher.waiting_root(cwd, trace_dir, &mut output)
+    } else {
+        None
+    };
+    #[cfg(not(target_os = "linux"))]
+    let child: Option<PathBuf> = None;
+    if crate::policy::stop_at_launcher(output.status.success(), child.is_some()) {
         return Ok(Launch {
             output,
             root: None,
             forwarding: launcher.forwarding,
         });
     }
-    let direct =
-        trace_dir.and_then(|d| host_trace(&d.join(format!("dotnet.{}.log", launcher.pid))));
-    #[cfg(target_os = "linux")]
-    let root = if launcher.waiting {
-        launcher.program = None;
-        launcher.forwarding = Forwarding::default();
-        launcher.waiting_root(cwd, trace_dir)
+    let root = if waiting {
+        child
     } else {
-        direct.as_deref().and_then(observed_root).or(launcher.live)
+        trace_dir
+            .and_then(|d| host_trace(&d.join(format!("dotnet.{}.log", launcher.pid))))
+            .as_deref()
+            .and_then(observed_root)
+            .or(launcher.live)
     };
-    #[cfg(not(target_os = "linux"))]
-    let root = direct.as_deref().and_then(observed_root).or(launcher.live);
     let mut forwarding = launcher.forwarding;
     if let Some(dir) = &root {
         let settings_known = forwarding.bind(launcher.program.as_deref(), dir);

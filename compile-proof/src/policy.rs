@@ -142,6 +142,14 @@ pub fn waiting_muxer(single: bool, identified: bool, succeeded: bool,
         && launch_observed(out, settings) && launch_observed(err, settings)
 }
 
+// Only an identified, successful muxer can turn a failed waiting
+// launcher into an outer failure after the compiler work.
+pub fn stop_at_launcher(launcher_ok: bool, waiting_muxer_confirmed: bool) -> (stop: bool)
+    ensures stop == (!launcher_ok && !waiting_muxer_confirmed),
+{
+    !launcher_ok && !waiting_muxer_confirmed
+}
+
 // A failed identity check cannot authorize a launch. Its private traces
 // can account for an inventory only on one compatible captured pipe.
 pub fn inventory_pipe(route: OutputRoute, probes: usize, out: usize, err: usize) -> (pipe: OutputRoute)

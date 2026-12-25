@@ -96,9 +96,19 @@ only. Compare the complete set of discovered framework names, versions
 and paths with whole inventories on the two pipes. When all probes agree
 and their count matches copies on just one compatible pipe, remove the
 last copy there. Keep surrounding diagnostic bytes, including non-UTF-8
-text. Preserve failed launcher bytes. If a shell fails after its one
-observed muxer succeeds, exclude only a complete trace-confirmed
-inventory occupying the muxer's entire output interval.
+text. A failed launch without a confirmed successful muxer passes through
+unchanged.
+
+When the waiting launcher fails after its one confirmed muxer succeeds,
+retain its status and the bytes following the child's exit on both
+pipes. Check the same target inventory and framework even if the launcher
+cleared the trace environment. Complete the inner proof up to its real
+failure or final compiler result. As in the
+[outer command](https://github.com/the-omega-institute/trureturing-harness-ci/blob/cd07cdc4f24aac872d58dbd34a0d99ba8933b07b/ci-detect/src/compile_proof.rs#L164-L178),
+forward a completed observation with `raw_exit`, `transcript`,
+`diagnostics` and `source` on the observed output route, then deliver
+the launcher's trailing bytes. Do not issue a proof verdict on that
+path. JSON escaping can differ between serializers.
 
 Missing, partial or conflicting evidence leaves the streams intact.
 They can then include an installation path. Trace data establishes a byte
@@ -176,7 +186,8 @@ profile to roll back. There is no fallback to another installation.
 
 [Production Verus functions](src/policy.rs) check argument and byte
 equality, project selection, admission given output route and settings
-availability, waiting-child selection given identity, count, exit and
+availability, early failure given the launch and waiting-child outcomes,
+waiting-child selection given identity, count, exit and
 stream observations, pipe selection given identity comparisons, path entry
 inclusion given the search and emptiness,
 output denial given route and payload, prefix length given routing and inventory,

@@ -571,14 +571,6 @@ fn forwarded(cli: &Path, bin: &Path, host: &Path, scratch: &Path) {
     #[cfg(target_os = "linux")]
     run("waiting static", 2, b"", unidentified, "");
     #[cfg(target_os = "linux")]
-    run(
-        "waiting failure tail",
-        37,
-        b"before\xffafter\0\xfe",
-        b"proxy\n",
-        "",
-    );
-    #[cfg(target_os = "linux")]
     run("exec static", 2, b"", unknown, "");
     run("truncated", 2, b"", unidentified, "");
     let fifo = host.join(SOURCE).with_extension("fifo");
@@ -615,6 +607,15 @@ fn forwarded(cli: &Path, bin: &Path, host: &Path, scratch: &Path) {
             "",
         );
         run("waiting merged", 2, missing.as_bytes(), b"proxy\n", "");
+        for case in ["waiting failure tail", "waiting untraced failure tail"] {
+            run(
+                case,
+                37,
+                b"before\xffafter\0\xfe",
+                format!("proxy\n{missing}").as_bytes(),
+                "",
+            );
+        }
         let surrounding = [b"before\xffafter\0\xfe".as_slice(), list.as_bytes()].concat();
         run(
             "waiting identical tail",
@@ -714,6 +715,36 @@ fn forwarded(cli: &Path, bin: &Path, host: &Path, scratch: &Path) {
     run("unknown route", 2, b"", unknown, "");
     #[cfg(target_os = "linux")]
     {
+        // A late shell failure forwards the real inner observation,
+        // including the complete transcript, without a success record.
+        let json = format!(
+            "{{\"raw_exit\":1,\"transcript\":{:?},\"diagnostics\":{:?},\"source\":{:?}}}",
+            format!("{RESTORE}{BAN_ERROR}{BAN_ERROR}"),
+            format!("{BAN_ERROR}{BAN_ERROR}"),
+            "blank\ncall // banned-api-proof\n"
+        );
+        let expected = [b"before\xff".as_slice(), json.as_bytes(), b"after\0\xfe"].concat();
+        run(
+            "waiting failure tail",
+            37,
+            &expected,
+            b"proxy\n",
+            "restore\nbuild\n",
+        );
+        run(
+            "waiting untraced failure tail",
+            37,
+            &expected,
+            b"proxy\n",
+            "restore\nbuild\n",
+        );
+        run(
+            "waiting redirected failure tail",
+            37,
+            b"before\xffafter\0\xfe",
+            format!("proxy\n{json}").as_bytes(),
+            "restore\nbuild\n",
+        );
         run("waiting", 0, format!(
             "{RESTORE}{BAN_ERROR}{BAN_ERROR}EXPECTED_DIAGNOSTIC {{\"proof\":\"{BAN}\",\"diagnostic\":\"RS0030\",\"status\":\"matched\",\"raw_exit\":1}}\n"
         ).as_bytes(), b"", "restore\nbuild\n");
@@ -1259,7 +1290,10 @@ fn mock_compiler() -> ! {
                 ));
             } else if matches!(
                 case.as_str(),
-                "stdout to stderr" | "waiting stdout to stderr" | "waiting merged tail"
+                "stdout to stderr"
+                    | "waiting stdout to stderr"
+                    | "waiting merged tail"
+                    | "waiting redirected failure tail"
             ) {
                 target.stdout(Stdio::from(
                     std::io::stderr().as_fd().try_clone_to_owned().unwrap(),
@@ -1318,7 +1352,7 @@ fn mock_compiler() -> ! {
                         pipe.write_all(inventory(&bin).as_bytes()).unwrap();
                     }
                     pipe.flush().unwrap();
-                    if case == "waiting failure tail" && status.success() {
+                    if case.ends_with(" failure tail") && status.success() {
                         process::exit(37);
                     }
                     process::exit(status.code().unwrap());
@@ -1357,11 +1391,13 @@ fn mock_compiler() -> ! {
         } else {
             process::id()
         };
-        fs::write(
-            Path::new(&dir).join(format!("dotnet.{pid}.log")),
-            inventory_trace(&bin),
-        )
-        .unwrap();
+        if case != "waiting untraced failure tail" {
+            fs::write(
+                Path::new(&dir).join(format!("dotnet.{pid}.log")),
+                inventory_trace(&bin),
+            )
+            .unwrap();
+        }
         if case.starts_with("full ") {
             // The real muxer returns success even if its inventory write
             // fails. Assert the device error before the CLI handles output.
