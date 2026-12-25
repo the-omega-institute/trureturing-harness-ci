@@ -30,6 +30,7 @@
       "operator-transfer/target/",
       "research-deposit/target/",
       "research-amend/target/",
+      "trx-writer/target/",
       "architecture-inputs/target/",
       "check-fast-capacity/target/",
       "admission-selftest/target/",
@@ -118,6 +119,12 @@
           "test:research-amend-tests"
         ],
         "report_path": ".chrono-harness/state/research-amend-tests/check.json"
+      },
+      "trx-writer-tests": {
+        "tests": [
+          "test:trx-writer-tests"
+        ],
+        "report_path": ".chrono-harness/state/trx-writer-tests/check.json"
       },
       "architecture-inputs-tests": {
         "tests": [

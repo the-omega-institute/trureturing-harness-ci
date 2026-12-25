@@ -30,6 +30,7 @@
       "operator-transfer-tests",
       "research-deposit-tests",
       "research-amend-tests",
+      "trx-writer-tests",
       "architecture-inputs-tests",
       "check-fast-capacity-tests",
       "admission-selftest-tests",
