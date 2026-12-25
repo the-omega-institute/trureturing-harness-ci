@@ -401,6 +401,36 @@ fn publication_honors_the_callers_file_creation_mask() {
 }
 
 #[test]
+fn decoder_fallback_preserves_the_exception_as_a_failed_test() {
+    let message = concat!(
+        "System.Text.DecoderFallbackException : Unable to translate bytes [E2][82] ",
+        "at index 3 from specified code page to Unicode."
+    );
+    let dir = tempdir().unwrap();
+    let mut run = Run::start(1).unwrap();
+    run.execute(|| {
+        example(
+            A,
+            THEORY,
+            Outcome::Failed {
+                kind: FailureKind::DecoderFallback,
+                message: message.into(),
+            },
+        )
+    })
+    .unwrap();
+    let summary = run.finish(dir.path()).unwrap();
+    assert_eq!((summary.failed, summary.error), (1, 0));
+    let xml = fs::read_to_string(dir.path().join("canonical.trx")).unwrap();
+    let doc = Document::parse(&xml).unwrap();
+    assert_eq!(
+        nodes(&doc, "UnitTestResult")[0].attribute("outcome"),
+        Some("Failed")
+    );
+    assert_eq!(nodes(&doc, "Message")[0].text(), Some(message));
+}
+
+#[test]
 fn diagnostic_text_escapes_surrogate_pairs_without_changing_theory_identity() {
     let dir = tempdir().unwrap();
     let mut run = Run::start(2).unwrap();

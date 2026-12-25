@@ -232,7 +232,7 @@ pub fn summarize(rows: &[State]) -> (s: Summary)
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub enum FailureKind { Assertion, InvalidOperation, ArgumentOutOfRange, UnsupportedSyntax }
+pub enum FailureKind { Assertion, InvalidOperation, ArgumentOutOfRange, UnsupportedSyntax, DecoderFallback }
 
 #[derive(Debug)]
 pub enum Outcome {
