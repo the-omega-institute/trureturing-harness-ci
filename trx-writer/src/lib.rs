@@ -206,7 +206,14 @@ impl<'a> Run<'a> {
             .map(|r| r.case.outcome.state())
             .collect::<Vec<_>>();
         let summary = policy::summarize(&states);
-        let mut file = tempfile::NamedTempFile::new_in(directory)?;
+        let mut builder = tempfile::Builder::new();
+        #[cfg(unix)]
+        {
+            use std::os::unix::fs::PermissionsExt;
+            // Request ordinary report permissions at creation so umask still applies.
+            builder.permissions(std::fs::Permissions::from_mode(0o666));
+        }
+        let mut file = builder.tempfile_in(directory)?;
         {
             let mut out = BufWriter::new(&mut file);
             xml::write(&mut out, &self, run_id, settings_id, finished, &summary)?;

@@ -387,3 +387,21 @@ fn never_clobbers_existing_evidence_or_leaks_partial_files() {
     assert!(write().unwrap().is_success());
     assert_eq!(dir.path().read_dir().unwrap().count(), 1);
 }
+
+#[cfg(unix)]
+#[test]
+fn publication_honors_the_callers_file_creation_mask() {
+    use std::os::unix::fs::PermissionsExt;
+
+    let dir = tempdir().unwrap();
+    let ordinary = dir.path().join("ordinary");
+    fs::write(&ordinary, b"").unwrap();
+    let mut run = Run::start(1).unwrap();
+    run.execute(|| check(A, -1)).unwrap();
+    assert!(!run.finish(dir.path()).unwrap().is_success());
+    let report = dir.path().join("canonical.trx");
+    assert_eq!(
+        report.metadata().unwrap().permissions().mode() & 0o777,
+        ordinary.metadata().unwrap().permissions().mode() & 0o777,
+    );
+}

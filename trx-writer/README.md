@@ -26,7 +26,8 @@ report input, assembly loader or reader dependency.
    A panic, invalid observation, extra or missing row prevents publication.
    Call `run.finish(&directory)` once. It flushes and syncs a temporary
    file in that directory and persists it as `canonical.trx` without replacing
-   existing evidence. On I/O error propagate the error to the caller.
+   existing evidence. On Unix the report uses ordinary file creation
+   permissions subject to the caller's umask. Propagate I/O errors to the caller.
 5. A successful write returns counts even for failing tests. Only accept a run
    if `summary.is_success()` and the runner's independent evidence checks
    succeed. Retain a failing report for diagnostics. Recovery uses a new
