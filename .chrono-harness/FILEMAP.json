@@ -592,6 +592,18 @@
       ]
     },
     {
+      "path": "inflight-modules/tests/command/mock.rs",
+      "owner": "inflight-modules-tests",
+      "surface": "product",
+      "cost": "unmeasured",
+      "edges": [
+        {
+          "kind": "test-execution",
+          "to": "test:inflight-modules-tests"
+        }
+      ]
+    },
+    {
       "path": "inflight-modules/tests/modules.rs",
       "owner": "inflight-modules-tests",
       "surface": "product",

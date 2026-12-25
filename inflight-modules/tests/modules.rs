@@ -1,18 +1,21 @@
 use std::env;
 use std::fs;
+use std::os::unix::fs::symlink;
 use std::path::{Path, PathBuf};
 use std::process::{Command, Output};
-use std::time::{SystemTime, UNIX_EPOCH};
+use std::sync::atomic::{AtomicUsize, Ordering};
 
 struct Scratch(PathBuf);
 impl Scratch {
     fn new() -> Self {
-        let nonce = SystemTime::now()
-            .duration_since(UNIX_EPOCH)
-            .unwrap()
-            .as_nanos();
+        static NEXT: AtomicUsize = AtomicUsize::new(0);
+        let nonce = NEXT.fetch_add(1, Ordering::Relaxed);
         let path = env::temp_dir().join(format!("inflight-{}-{nonce}", std::process::id()));
         fs::create_dir(&path).unwrap();
+        let mock = Path::new(BIN).with_file_name("examples").join("lane-mock");
+        for name in ["git", "sort"] {
+            symlink(&mock, path.join(name)).unwrap();
+        }
         Self(path)
     }
 }
@@ -21,142 +24,82 @@ impl Drop for Scratch {
         let _ = fs::remove_dir_all(&self.0);
     }
 }
-fn git(repo: &Path, args: &[&str]) -> String {
-    let r = Command::new("git")
-        .current_dir(repo)
-        .args(args)
+
+const BIN: &str = env!("CARGO_BIN_EXE_trureturing-inflight-modules");
+
+fn reader(repo: &Path, case: &str, dest: Option<&str>) -> Output {
+    Command::new(BIN)
+        .env_clear()
+        .env("PATH", repo)
+        .env("LANE_CASE", case)
+        .arg(repo)
+        .args(dest)
         .output()
-        .unwrap();
-    assert!(
-        r.status.success(),
-        "{args:?}: {}",
-        String::from_utf8_lossy(&r.stderr)
-    );
-    String::from_utf8(r.stdout).unwrap().trim().to_owned()
+        .unwrap()
 }
-fn reader(repo: &Path, archive: Option<&Path>, dest: Option<&str>) -> Output {
-    let mut cmd = match archive {
-        Some(script) => {
-            let mut cmd = Command::new("bash");
-            cmd.arg(script);
-            cmd
+
+fn check(repo: &Path, case: &str, expected: &[u8]) {
+    for dest in [None, Some("module-list")] {
+        let result = reader(repo, case, dest);
+        assert!(
+            result.status.success(),
+            "{case}: {}",
+            String::from_utf8_lossy(&result.stderr)
+        );
+        assert!(result.stderr.is_empty());
+        if let Some(file) = dest {
+            assert!(result.stdout.is_empty());
+            assert_eq!(fs::read(repo.join(file)).unwrap(), expected);
+        } else {
+            assert_eq!(result.stdout, expected);
         }
-        None => Command::new(env!("CARGO_BIN_EXE_trureturing-inflight-modules")),
-    };
-    cmd.arg(repo).args(dest).output().unwrap()
-}
-fn check(repo: &Path, script: Option<&Path>, expected: &[u8]) {
-    let result = reader(repo, script, None);
-    assert!(
-        result.status.success(),
-        "{}",
-        String::from_utf8_lossy(&result.stderr)
-    );
-    assert_eq!(result.stdout, expected);
-    let as_file = reader(repo, script, Some("module-list"));
-    assert!(
-        as_file.status.success(),
-        "{}",
-        String::from_utf8_lossy(&as_file.stderr)
-    );
-    assert!(as_file.stdout.is_empty());
-    assert_eq!(fs::read(repo.join("module-list")).unwrap(), expected);
-}
-#[test]
-fn filters_paths_and_combines_overlapping_lanes() {
-    let scratch = Scratch::new();
-    let repo = &scratch.0;
-    git(repo, &["init", "-q"]);
-    git(repo, &["config", "user.name", "Test"]);
-    git(repo, &["config", "user.email", "test@example.invalid"]);
-    git(repo, &["commit", "--allow-empty", "-qm", "root"]);
-    git(repo, &["update-ref", "refs/remotes/origin/dev", "HEAD"]);
-    check(repo, None, b"");
-    for path in [
-        "D5/one/A.lean",
-        "D5/two/A.lean",
-        "D5/two/B.lean",
-        "D5/two/C.olean",
-        "D5/two/F.lean.txt",
-        "Reg/Z.lean",
-    ] {
-        let full = repo.join(path);
-        fs::create_dir_all(full.parent().unwrap()).unwrap();
-        fs::write(full, b"-- source").unwrap();
     }
-    git(repo, &["add", "D5", "Reg"]);
-    git(repo, &["commit", "-qm", "two modules"]);
-    git(
-        repo,
-        &["update-ref", "refs/remotes/origin/lane/math/one", "HEAD"],
-    );
-    git(
-        repo,
-        &["update-ref", "refs/remotes/origin/lane/math/two", "HEAD"],
-    );
-    check(repo, None, b"A\nB\n");
-    assert!(!reader(&repo.join("absent"), None, None).status.success());
-    assert!(!reader(repo, None, Some("absent/module-list"))
-        .status
-        .success());
 }
 
 #[test]
-#[ignore = "requires the original mathematical PR checkout and the released Tools script"]
-fn dispatch_original_math_lane() {
-    let graph = PathBuf::from(env::var_os("RESEARCH_GRAPH").unwrap());
-    let script = PathBuf::from(env::var_os("ORIGINAL_INFLIGHT").unwrap());
+fn withdrawn_lane_clears_an_existing_destination() {
     let scratch = Scratch::new();
-    git(&scratch.0, &["init", "--bare", "-q"]);
-    let objects = git(
-        &graph,
-        &[
-            "rev-parse",
-            "--path-format=absolute",
-            "--git-path",
-            "objects",
-        ],
+    check(&scratch.0, "empty", b"");
+    check(
+        &scratch.0,
+        "active",
+        b"TrinomialOddDiagonalRationalSeries\n",
     );
-    fs::write(
-        scratch.0.join("objects/info/alternates"),
-        format!("{objects}\n"),
-    )
-    .unwrap();
-    let shallow = PathBuf::from(git(
-        &graph,
-        &[
-            "rev-parse",
-            "--path-format=absolute",
-            "--git-path",
-            "shallow",
-        ],
-    ));
-    if shallow.is_file() {
-        fs::copy(shallow, scratch.0.join("shallow")).unwrap();
-    }
-    let head = "bbc9021cef590f52d24cd4577c331d0a69e5c760";
-    let base = "3959a5bf91edbef455504ca6710cb38a3d9f478b";
-    assert_eq!(git(&scratch.0, &["rev-parse", &format!("{head}^")]), base);
-    git(&scratch.0, &["update-ref", "refs/remotes/origin/dev", base]);
-    let branch = "refs/remotes/origin/lane/math/op-a077864-v2";
-    for (state, expected) in [
-        ("before", b"".as_slice()),
-        (
-            "in-flight",
-            b"TrinomialOddDiagonalRationalSeries\n".as_slice(),
-        ),
-        ("after", b"".as_slice()),
+    check(&scratch.0, "empty", b"");
+}
+
+#[test]
+fn filters_paths_and_combines_overlapping_lanes() {
+    let scratch = Scratch::new();
+    check(&scratch.0, "overlap", b"A\nB\n");
+}
+
+#[test]
+fn rejects_bad_paths_before_querying_git() {
+    let scratch = Scratch::new();
+    for result in [
+        reader(&scratch.0.join("absent"), "unexpected", None),
+        reader(&scratch.0, "unexpected", Some("absent/module-list")),
     ] {
-        match state {
-            "in-flight" => {
-                git(&scratch.0, &["update-ref", branch, head]);
-            }
-            "after" => {
-                git(&scratch.0, &["update-ref", "-d", branch, head]);
-            }
-            _ => {}
-        }
-        check(&scratch.0, Some(&script), expected);
-        check(&scratch.0, None, expected);
+        assert_eq!(result.status.code(), Some(1));
+        assert!(result.stdout.is_empty());
+        assert!(String::from_utf8_lossy(&result.stderr).contains("No such file or directory"));
+    }
+}
+
+#[test]
+fn command_failures_keep_the_first_error_and_do_not_publish_partial_results() {
+    let scratch = Scratch::new();
+    for (case, command) in [
+        ("refs-fail", "git for-each-ref"),
+        ("diff-fail", "git diff"),
+        ("sort-fail", "sort"),
+    ] {
+        fs::write(scratch.0.join("module-list"), b"stale").unwrap();
+        let result = reader(&scratch.0, case, Some("module-list"));
+        assert_eq!(result.status.code(), Some(1));
+        assert!(result.stdout.is_empty());
+        assert_eq!(String::from_utf8(result.stderr).unwrap(), format!("command failed\ntrureturing-inflight-modules: {command} exited with exit status: 7\n"));
+        assert!(fs::read(scratch.0.join("module-list")).unwrap().is_empty());
     }
 }

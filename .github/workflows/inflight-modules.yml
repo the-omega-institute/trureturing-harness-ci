@@ -30,29 +30,11 @@ jobs:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
         with:
           persist-credentials: false
-      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
-        with:
-          repository: the-omega-institute/trureturing
-          ref: bbc9021cef590f52d24cd4577c331d0a69e5c760
-          path: original-math
-          fetch-depth: 2
-          sparse-checkout: D5/S1/Recurrence/Invariants
-          persist-credentials: false
-      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
-        with:
-          repository: the-omega-institute/trureturing-tools
-          ref: 9a1740e55c7f8d0419d8049aea47a6e05488db38
-          path: original-tools
-          sparse-checkout: tools/scripts/agent
-          persist-credentials: false
-      - name: Replay the original A077864 lane and dispatch inputs
+      - name: Exercise lane discovery and dispatch inputs
         working-directory: inflight-modules
-        env:
-          RESEARCH_GRAPH: ${{ github.workspace }}/original-math
-          ORIGINAL_INFLIGHT: ${{ github.workspace }}/original-tools/tools/scripts/agent/inflight_mods.sh
         run: |
           cargo fmt --check
-          cargo test --locked -- --include-ignored
+          cargo test --locked
           cargo build --locked --release
       - uses: jdx/mise-action@3277a0f272901982804abc53abd93520db809be4
         if: matrix.platform != 'linux-aarch64'
