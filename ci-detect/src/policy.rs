@@ -312,6 +312,120 @@ pub fn filemap_registry_roles(loaded: bool, loader: bool, checker: bool) -> (rol
     RegistryRoles { consumer: loaded && (loader || checker), data_verifier: loaded && loader }
 }
 
+pub fn filemap_headroom_data(disposition: &str, unlinked: bool, verifies: bool) -> (eligible: bool)
+    ensures eligible == (disposition.spec_bytes() == "committed-source".spec_bytes() && unlinked && verifies),
+{
+    same_bytes(disposition.as_bytes(), "committed-source".as_bytes()) && unlinked && verifies
+}
+
+pub fn filemap_headroom_declared(declaration: bool, profile: bool) -> (read: bool)
+    ensures read == (declaration && profile),
+{
+    declaration && profile
+}
+
+pub fn filemap_headroom_pinned(version: Option<&str>) -> (pinned: bool)
+    ensures pinned == (version.is_some() && version.unwrap()@.len() > 0),
+{
+    match version {
+        Some(value) => !value.is_empty(),
+        None => false,
+    }
+}
+
+pub fn filemap_headroom_census(path: &str) -> (selected: Option<&'static str>)
+    ensures
+        selected.is_some() == (path.spec_bytes() == "Meta/headroom-input.rows.json".spec_bytes()
+            || path.spec_bytes() == "Meta/headroom-input.json.gz".spec_bytes()),
+        selected.is_some() ==> selected.unwrap().spec_bytes() == path.spec_bytes(),
+{
+    if same_bytes(path.as_bytes(), "Meta/headroom-input.rows.json".as_bytes()) {
+        Some("Meta/headroom-input.rows.json")
+    } else if same_bytes(path.as_bytes(), "Meta/headroom-input.json.gz".as_bytes()) {
+        Some("Meta/headroom-input.json.gz")
+    } else {
+        None
+    }
+}
+
+// Both commands must exit normally with code zero before consuming the next input.
+pub fn filemap_headroom_success(code: Option<i32>) -> (proceed: bool)
+    ensures proceed == (code == Some(0i32)),
+{
+    matches!(code, Some(0))
+}
+
+// A directory heading must occupy a whole line. A bare CR at EOF is data.
+pub open spec fn headroom_line(bytes: Seq<u8>, start: int, heading: Seq<u8>) -> bool {
+    let end = start + heading.len();
+    &&& 0 <= start < bytes.len()
+    &&& start == 0 || bytes[start - 1] == 10
+    &&& end <= bytes.len()
+    &&& forall|j: int| 0 <= j < heading.len() ==> #[trigger] bytes[start + j] == heading[j]
+    &&& end == bytes.len() || bytes[end] == 10
+        || (end + 1 < bytes.len() && bytes[end] == 13 && bytes[end + 1] == 10)
+}
+
+fn headroom_line_at(bytes: &[u8], start: usize, heading: &[u8]) -> (found: bool)
+    requires start < bytes.len(),
+    ensures found == headroom_line(bytes@, start as int, heading@),
+{
+    if (start > 0 && bytes[start - 1] != 10) || heading.len() > bytes.len() - start {
+        return false;
+    }
+    let end = start + heading.len();
+    let mut j = 0;
+    while j < heading.len()
+        invariant
+            j <= heading.len(), start + heading.len() <= bytes.len(),
+            forall|k: int| 0 <= k < j ==> #[trigger] bytes@[start + k] == heading@[k],
+        decreases heading.len() - j,
+    {
+        if bytes[start + j] != heading[j] { return false; }
+        j += 1;
+    }
+    end == bytes.len() || bytes[end] == 10
+        || (end + 1 < bytes.len() && bytes[end] == 13 && bytes[end + 1] == 10)
+}
+
+pub fn filemap_headroom_report(report: &str) -> (valid: bool)
+    ensures valid == ({
+        let bytes = report.spec_bytes();
+        let prefix = "rev=HEAD  行数硬线=".spec_bytes();
+        let heading = "--- 目录(按余量升序) ---".spec_bytes();
+        &&& prefix.len() <= bytes.len()
+        &&& forall|j: int| 0 <= j < prefix.len() ==> #[trigger] bytes[j] == prefix[j]
+        &&& exists|i: int| #[trigger] headroom_line(bytes, i, heading)
+    }),
+{
+    byte_prefix(report.as_bytes(), "rev=HEAD  行数硬线=".as_bytes())
+        && headroom_has_line(report.as_bytes(), "--- 目录(按余量升序) ---".as_bytes())
+}
+
+fn headroom_has_line(bytes: &[u8], heading: &[u8]) -> (found: bool)
+    ensures found == (exists|i: int| #[trigger] headroom_line(bytes@, i, heading@)),
+{
+    let mut i = 0;
+    while i < bytes.len()
+        invariant i <= bytes.len(),
+            forall|k: int| 0 <= k < i ==> !#[trigger] headroom_line(bytes@, k, heading@),
+        decreases bytes.len() - i,
+    {
+        if headroom_line_at(bytes, i, heading) { return true; }
+        i += 1;
+    }
+    false
+}
+
+// Keep a rejected path for diagnostics only. It cannot authorize either registry role.
+pub fn filemap_verified_headroom(counts: Option<&'static str>, verified: bool) -> (selected: Option<&'static str>)
+    ensures
+        selected.is_some() == (verified && counts.is_some()),
+        selected.is_some() ==> selected.unwrap().spec_bytes() == counts.unwrap().spec_bytes(),
+{
+    if verified { counts } else { None }
+}
+
 pub fn filemap_headroom_roles(verified_census: &str, path: &str, name: &str) -> (roles: RegistryRoles)
     ensures roles.consumer == (
                 (verified_census.spec_bytes() == "Meta/headroom-input.rows.json".spec_bytes()
@@ -321,8 +435,7 @@ pub fn filemap_headroom_roles(verified_census: &str, path: &str, name: &str) -> 
                     || path.spec_bytes() == verified_census.spec_bytes())),
             roles.data_verifier == roles.consumer,
 {
-    let known = same_bytes(verified_census.as_bytes(), "Meta/headroom-input.rows.json".as_bytes())
-        || same_bytes(verified_census.as_bytes(), "Meta/headroom-input.json.gz".as_bytes());
+    let known = filemap_headroom_census(verified_census).is_some();
     let accepted = known && same_bytes(name.as_bytes(), "trureturing-tool-headroom".as_bytes())
         && (same_bytes(path.as_bytes(), "Meta/headroom-input.json".as_bytes())
             || same_bytes(path.as_bytes(), verified_census.as_bytes()));
