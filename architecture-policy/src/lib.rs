@@ -10,6 +10,10 @@ mod projects;
 mod scans;
 mod workflow;
 
+/// Shared ordered assertion and checked XML access for the architecture runner.
+pub use diagnostic::ordered;
+pub use projects::{document, expanded_element};
+
 use policy::Encoding;
 use std::path::Path;
 
@@ -69,7 +73,8 @@ fn fail(message: impl Into<String>) -> Check {
     Err((FailureKind::Assertion, message.into()))
 }
 
-fn read(path: &Path) -> Result<String, (FailureKind, String)> {
+/// Decode a selected text file using the architecture reader.
+pub fn read(path: &Path) -> Result<String, (FailureKind, String)> {
     read_text(path, false).map(|(_, text)| text)
 }
 
