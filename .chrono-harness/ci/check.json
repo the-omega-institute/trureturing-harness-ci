@@ -29,6 +29,7 @@
       "operator-transfer/target/",
       "research-deposit/target/",
       "research-amend/target/",
+      "architecture-policy/target/",
       "architecture-inputs/target/",
       "admission-selftest/target/",
       "admission-check-fast/target/",
@@ -109,6 +110,12 @@
           "test:research-amend-tests"
         ],
         "report_path": ".chrono-harness/state/research-amend-tests/check.json"
+      },
+      "architecture-policy-tests": {
+        "tests": [
+          "test:architecture-policy-tests"
+        ],
+        "report_path": ".chrono-harness/state/architecture-policy-tests/check.json"
       },
       "architecture-inputs-tests": {
         "tests": [

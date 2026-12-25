@@ -1,0 +1,71 @@
+# Architecture file policy
+
+The Rust library `architecture_policy` evaluates thirteen file-based methods of
+`StrataLint.ArchitectureTests`. It has no command, process launcher, source
+archive, managed dependency, result writer or host configuration.
+
+## Calling contract
+
+Resolve and authenticate the selected files before invoking the library.
+Pass absolute physical paths and slash-separated repository names. Preserve
+the order, multiplicity and scope of each independent enumeration. In
+particular, deriving `d5` by filtering `files` defeats the completeness check.
+Do not convert enumeration or selection errors into empty lists.
+
+| Inputs field | Provider |
+| --- | --- |
+| `files` | Complete candidate enumeration |
+| `tests` | Declared `tools/tests` enumeration |
+| `d5` | Declared `D5` enumeration |
+| `solution` | Selected `tools/StrataLint.sln` |
+| `functional`, `architecture`, `scribe` | Selected `tools/tests/<name>/<name>.csproj` for `StrataLint.Tests`, `StrataLint.ArchitectureTests`, `StrataLint.Scribe.Tests` respectively |
+
+Iterate `METHODS` and call `method.execute(inputs)` inside each timed execution.
+`evaluate(inputs)` executes the same array in order when individual timing
+is unnecessary. Each observation carries the assembly, fully qualified
+class, method, display name, test ID and first outcome. An error in one
+method leaves the next one runnable. `Assertion` carries the assertion
+diagnostic, `InvalidOperation` reports a read failure and `UnsupportedSyntax`
+reports a decoding or XML error. Infrastructure diagnostics are native.
+`ArgumentOutOfRange` is reserved for compatibility with the other policy
+library. The caller owns timing, evidence, filtering and aggregate status.
+
+## Scope and trust
+
+The ordered methods implement hang-guard routing, the two budget scans,
+the two D5 enumeration checks, the four workflow checks, solution membership
+and the three direct test project reference checks. Hang routing is a text
+scan with a triple-quote parity rule. Workflow detection uses the original
+same-line, same-semicolon-segment predicate. Neither is a language parser.
+
+Verus checks the production functions in `src/policy.rs`. They cover scan
+eligibility, non-overlapping byte counts, argument boundaries, occurrence
+parity, membership and cardinality decisions, first failed predicates and
+the first difference of ordered byte lists. The proof starts from caller
+observations. It trusts enumeration, path and token predicates, the file
+system, Unicode decoding, XML parsing, ordinal ordering and rendering.
+Inputs use UTF-8 or BOM-marked UTF-16/32. Project XML is parsed with
+`roxmltree` without DTD expansion. The intended inputs are the selected
+project files, not arbitrary legacy XML encodings. The library does not
+verify the compiler, a Git index or the other architecture methods.
+
+## Source and license
+
+The assertion contracts and original messages come from
+[Tools at 372fa6de](https://github.com/the-omega-institute/trureturing-tools/tree/372fa6de8bc85967fceddb2be5e3226894c80fa1/tools/tests/StrataLint.ArchitectureTests)
+under [Apache-2.0](LICENSE). See [NOTICE](NOTICE). The corresponding files
+are `Determinism/HangGuardRouting{,Tests}.cs`, `Runtime/BoundedProcessRunnerBudgetTests.cs`,
+`Runtime/ColdBuildBudgetReviewLineTests.cs`, `RepositoryIo/WorkflowTestProhibitionTests.cs`,
+`Dependencies/TestProjectTopologyPolicyTests.cs` and `Dependencies/DependencyDirectionTests.cs`.
+Test identities are from the
+[fixed Admission distribution](https://github.com/the-omega-institute/trureturing-harness-ci/releases/tag/current-admission-v0.1.0-alpha.92.pr.459).
+No old results are used at runtime.
+
+## Verification
+
+The [registered projects](../.chrono-harness/projects.json) build the
+library and run its dedicated Rust tests with the locked dependencies.
+The [file policy workflow](../.github/workflows/architecture-policy.yml)
+checks formatting, tests and the release build on Linux x64, Linux arm64
+and macOS arm64. It verifies the production decision module with the
+repository's pinned Verus on Linux x64 and macOS arm64.

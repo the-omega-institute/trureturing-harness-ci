@@ -1,0 +1,383 @@
+//! All external selection and enumeration boundaries are supplied in memory.
+//! File contents below are inert scan tokens, XML and solution records.
+use architecture_policy::{FailureKind, File, Inputs, METHODS, Observation, Outcome, evaluate};
+use std::{fs, io, path::Path};
+
+const BRIDGE: &str = "tools/TestSupport/StrataLint.TestSupport/TestScratchRoot.cs";
+const TOKENS: &str = "internal static class TestEnvironmentBridge\rinternal static DateTime UtcNow()\ninternal static void PauseBeforeCleanupRetry()\nTimeProvider.System.GetUtcNow()\r\nretryPause.Wait(25)";
+const D5: &str = "D5/X_Frontier/Hearts.lean";
+const ANCHOR: &str =
+    "tools/tests/StrataLint.ArchitectureTests/RepositoryIo/WorkflowTestProhibitionTests.cs";
+const EXEMPT: &str = "tools/tests/StrataLint.Tests/Admission/ReviewRegressionTests.Helpers.cs";
+const SYNTHETIC: &str = "tools/tests/StrataLint.Tests/Rules/JudgeSurfaceRevisionRuleTests.cs";
+const REAL: &str = "TestRepositoryLayout.FindRoot() .github/workflows";
+const SLN: &str = r#"Project(x) = "Trureturing.Truth.Tests", "tests\Trureturing.Truth.Tests\Trureturing.Truth.Tests.csproj", y"#;
+
+fn file<'a>(relative_path: &'a str, full_path: &'a Path) -> File<'a> {
+    File {
+        relative_path,
+        full_path,
+    }
+}
+
+fn empty(path: &Path) -> Inputs<'_> {
+    Inputs {
+        files: &[],
+        tests: &[],
+        d5: &[],
+        solution: path,
+        functional: path,
+        architecture: path,
+        scribe: path,
+    }
+}
+
+fn failure(row: &Observation, expected: FailureKind) -> &str {
+    let Outcome::Failed { kind, message } = &row.outcome else {
+        panic!("{} passed", row.display_name)
+    };
+    assert_eq!(*kind, expected);
+    message
+}
+
+fn assertion(row: &Observation) -> &str {
+    failure(row, FailureKind::Assertion)
+}
+
+fn project(owners: &[&str], support: &[&str]) -> String {
+    let mut xml = String::from(
+        r#"<Project xmlns:p="urn:test"><ItemGroup><p:ProjectReference p:Include="ignored"/><Other Include="ignored"/>"#,
+    );
+    let paths = owners
+        .iter()
+        .map(|s| format!("../../StrataLint.{s}/StrataLint.{s}.csproj"))
+        .chain(support.iter().map(|s| {
+            format!("../../TestSupport/StrataLint.{s}TestSupport/StrataLint.{s}TestSupport.csproj")
+        }));
+    for path in paths.rev() {
+        xml.push_str(&format!("<p:ProjectReference Include=\"{path}\"/>"));
+    }
+    xml.push_str("</ItemGroup></Project>");
+    xml
+}
+
+#[test]
+fn complete_inputs_execute_all_methods_in_order() -> io::Result<()> {
+    let tmp = tempfile::tempdir()?;
+    let path = |s: &str| tmp.path().join(s);
+    let (f, a, s, sl, bridge, anchor, exempt) = (
+        path("f"),
+        path("a"),
+        path("s"),
+        path("solution"),
+        path("bridge"),
+        path("anchor"),
+        path("exempt"),
+    );
+    fs::write(
+        &f,
+        project(
+            &["Cli"],
+            &[
+                "Admission",
+                "Cli",
+                "Configuration",
+                "DeclaredTemplate",
+                "Lean",
+                "Process",
+                "Registration",
+                "Rule",
+                "",
+            ],
+        ),
+    )?;
+    fs::write(
+        &a,
+        project(
+            &[
+                "Cli",
+                "Configuration",
+                "Engine",
+                "FileMap",
+                "Scribe",
+                "TestEvidence",
+            ],
+            &["Admission", "Configuration", "Process", "Registration", ""],
+        ),
+    )?;
+    fs::write(&s, project(&["Scribe"], &["Registration", ""]))?;
+    fs::write(&sl, format!("\u{feff} {SLN}\r{SLN}"))?;
+    fs::write(&bridge, TOKENS)?;
+    fs::write(&anchor, "")?;
+    fs::write(&exempt, "\".github\"\u{2003},\t\"workflows\"")?;
+    let protected = file(D5, &sl);
+    let tests = [file(ANCHOR, &anchor), file(EXEMPT, &exempt)];
+    let files = [protected, tests[0], tests[1], file(BRIDGE, &bridge)];
+    let inputs = Inputs {
+        files: &files,
+        d5: &[protected],
+        tests: &tests,
+        solution: &sl,
+        functional: &f,
+        architecture: &a,
+        scribe: &s,
+    };
+    let rows = evaluate(inputs);
+    let mut ids = std::collections::HashSet::new();
+    for (method, row) in METHODS.iter().zip(&rows) {
+        assert_eq!(row.outcome, Outcome::Passed, "{}", row.display_name);
+        assert_eq!(row, &method.execute(inputs));
+        assert_eq!(row.assembly, "StrataLint.ArchitectureTests");
+        assert_eq!(
+            row.display_name,
+            format!("{}.{}", row.class_name, row.method_name)
+        );
+        assert!(ids.insert(row.test_id));
+    }
+    assert_eq!(ids.len(), 13);
+    assert_eq!(rows[0].test_id, "fa387231-1f11-8429-8a9c-67c42731fa3f");
+    assert_eq!(rows[12].test_id, "6e3f9a08-0e02-29b8-ce0b-0121a293febd");
+    // A previously successful run cannot conceal a new read or parsing error.
+    fs::remove_file(&f)?;
+    fs::write(&a, "<broken>")?;
+    let rerun = evaluate(inputs);
+    assert!(failure(&rerun[10], FailureKind::InvalidOperation).contains(&*f.display().to_string()));
+    assert!(
+        failure(&rerun[11], FailureKind::UnsupportedSyntax).contains(&*a.display().to_string())
+    );
+    assert_eq!(rerun[12], rows[12]);
+    Ok(())
+}
+
+#[test]
+fn calls_are_balanced_raw_sensitive_and_sorted_by_utf16() -> io::Result<()> {
+    let tmp = tempfile::NamedTempFile::new()?;
+    let p = tmp.path();
+    fs::write(
+        p,
+        concat!(
+            "\"\"\"BoundedProcessRunner.Run(HangGuard)\"\"\"\r\n",
+            "BoundedProcessRunner.Run(ok) HangGuard\r",
+            "BoundedProcessRunner.Run(nested(),HangDetectionBudget)\n",
+            "BoundedProcessRunner.Run(HangGuard) BoundedProcessRunner.Run(HangGuard"
+        ),
+    )?;
+    let files = [
+        file("tools/tests/\u{e000}.cs", p),
+        file("tools/tests/😀.cs", p),
+        file("tools/tests/TestProcessRunner.cs", p),
+        file("tools/tests/x.CS", p),
+        file("tools/src/a.cs", p),
+    ];
+    let row = METHODS[0].execute(Inputs {
+        files: &files,
+        ..empty(p)
+    });
+    assert!(assertion(&row).contains("相反:tools/tests/😀.cs:2, tools/tests/😀.cs:3, tools/tests/😀.cs:3, tools/tests/\u{e000}.cs:2, tools/tests/\u{e000}.cs:3, tools/tests/\u{e000}.cs:3。"));
+    Ok(())
+}
+
+#[test]
+fn physical_build_segments_exclude_only_the_budget_scan() -> io::Result<()> {
+    let tmp = tempfile::tempdir()?;
+    let obj = tmp.path().join("obj");
+    fs::create_dir(&obj)?;
+    let p = obj.join("blob");
+    let q = tmp.path().join("other");
+    fs::write(&p, format!("{TOKENS}\nTimeSpan.FromSeconds(30)"))?;
+    fs::write(&q, "TimeSpan.FromSeconds(30)TimeSpan.FromSeconds(30)")?;
+    let files = [
+        file(BRIDGE, &p),
+        file("tools/bin/x.cs", &q),
+        file("else/y.cs", &q),
+    ];
+    let i = Inputs {
+        files: &files,
+        ..empty(&p)
+    };
+    assert_eq!(
+        assertion(&METHODS[1].execute(i)),
+        "Assert.Empty() Failure: Collection was not empty\nCollection: [\"tools/bin/x.cs: 2\"]"
+    );
+    assert_eq!(METHODS[2].execute(i).outcome, Outcome::Passed);
+    let duplicate = [files[0], files[0]];
+    assert!(
+        assertion(&METHODS[2].execute(Inputs {
+            files: &duplicate,
+            ..i
+        }))
+        .contains("2 matching items")
+    );
+    Ok(())
+}
+
+#[test]
+fn bridge_preserves_locations_multiplicity_and_first_failure() -> io::Result<()> {
+    let tmp = tempfile::tempdir()?;
+    let p = tmp.path().join("bridge");
+    let q = tmp.path().join("other");
+    let files = [file(BRIDGE, &p), file("tools/tests/other.cs", &q)];
+    let i = Inputs {
+        files: &files,
+        ..empty(&p)
+    };
+    fs::write(&p, "retryPause.Wait(25)")?;
+    fs::write(&q, "TimeProvider.System.GetUtcNow()")?;
+    assert!(assertion(&METHODS[2].execute(i)).contains("Actual:   [\"tools/tests/other.cs\"]"));
+    fs::write(&p, TOKENS)?;
+    assert!(assertion(&METHODS[2].execute(i)).contains("↑ (pos 1)"));
+    fs::write(&q, "")?;
+    fs::write(&p, "TimeProvider.System.GetUtcNow()\nretryPause.Wait(25)")?;
+    assert_eq!(
+        assertion(&METHODS[2].execute(i)),
+        "Assert.Contains() Failure: Sub-string not found\nString:    \"TimeProvider.System.GetUtcNow()\\nretryPaus\"···\nNot found: \"internal static class TestEnvironmentBrid\"···"
+    );
+    fs::write(&p, TOKENS)?;
+    assert_eq!(METHODS[2].execute(i).outcome, Outcome::Passed);
+    Ok(())
+}
+
+#[test]
+fn declared_d5_is_an_independent_ordered_projection() {
+    let p = Path::new("never-read");
+    let a = file(D5, p);
+    let b = file("D5/notes", p);
+    let files = [a, b, file("D50/z", p)];
+    for declared in [&[b, a][..], &[a][..], &[a, b, b][..]] {
+        let i = Inputs {
+            files: &files,
+            d5: declared,
+            ..empty(p)
+        };
+        assert!(assertion(&METHODS[3].execute(i)).starts_with("Assert.Equal()"));
+        assert_eq!(METHODS[4].execute(i).outcome, Outcome::Passed);
+    }
+    assert!(assertion(&METHODS[3].execute(empty(p))).starts_with("Assert.NotEmpty()"));
+    for d5 in [&[][..], &[b][..]] {
+        assert!(
+            assertion(&METHODS[4].execute(Inputs { d5, ..empty(p) }))
+                .starts_with("Assert.NotEmpty()")
+        );
+    }
+    let d5 = [file("D5/else.lean", p)];
+    assert!(
+        assertion(&METHODS[4].execute(Inputs {
+            d5: &d5,
+            ..empty(p)
+        }))
+        .contains("Tuple (\"D5/else.lean\", \"never-read\")")
+    );
+}
+
+#[test]
+fn workflow_broad_and_real_scans_have_distinct_ordered_surfaces() -> io::Result<()> {
+    let tmp = tempfile::NamedTempFile::new()?;
+    let p = tmp.path();
+    let tests = [file(SYNTHETIC, p), file(EXEMPT, p), file(ANCHOR, p)];
+    let i = Inputs {
+        tests: &tests,
+        ..empty(p)
+    };
+    fs::write(
+        p,
+        "RepositoryLayout.FindRoot(); .github/workflows\rRepositoryLayout.FindRoot()\r.github/workflows\n.github/workflows RepositoryLayout.FindRoot()",
+    )?;
+    for method in &METHODS[5..9] {
+        assert_eq!(method.execute(i).outcome, Outcome::Passed);
+    }
+    fs::write(p, format!("x\r{REAL} {REAL}\r\n{REAL}"))?;
+    assert!(assertion(&METHODS[7].execute(i)).contains("Item found in set"));
+    let real = METHODS[8].execute(i);
+    assert!(assertion(&real).ends_with(&format!(
+        "  {SYNTHETIC}:2\n  {SYNTHETIC}:3\n  {EXEMPT}:2\n  {EXEMPT}:3\n  {ANCHOR}:2\n  {ANCHOR}:3"
+    )));
+    fs::write(p, "\".github\",\n\"workflows\"")?;
+    assert!(assertion(&METHODS[6].execute(i)).contains("豁免是僵尸"));
+    let absent = Inputs {
+        tests: &tests[..1],
+        ..i
+    };
+    assert!(assertion(&METHODS[6].execute(absent)).contains("Not found:"));
+    assert!(assertion(&METHODS[5].execute(absent)).contains("Item not found"));
+    assert!(assertion(&METHODS[5].execute(empty(p))).starts_with("Assert.NotEmpty()"));
+    Ok(())
+}
+
+#[test]
+fn unreadable_sources_fail_only_methods_that_open_them_and_recover() -> io::Result<()> {
+    let tmp = tempfile::tempdir()?;
+    let p = tmp.path().join("selected");
+    let tests = [file(ANCHOR, &p)];
+    let i = Inputs {
+        files: &tests,
+        tests: &tests,
+        ..empty(&p)
+    };
+    let rows = evaluate(i);
+    for n in [0, 1, 2, 6, 7, 8, 9, 10, 11, 12] {
+        failure(&rows[n], FailureKind::InvalidOperation);
+    }
+    assert_eq!(rows[5].outcome, Outcome::Passed);
+    fs::write(&p, "")?;
+    for n in [0, 1, 5, 7, 8] {
+        assert_eq!(METHODS[n].execute(i).outcome, Outcome::Passed);
+    }
+    assert!(assertion(&METHODS[2].execute(i)).contains("did not contain any matching items"));
+    Ok(())
+}
+
+#[test]
+fn xml_retains_duplicates_and_rejects_bad_input_before_recovery() -> io::Result<()> {
+    let tmp = tempfile::NamedTempFile::new()?;
+    let p = tmp.path();
+    let check = || METHODS[12].execute(empty(p));
+    fs::write(p, "<ProjectReference Include='Bogus'/>")?;
+    assert!(assertion(&check()).ends_with("Actual:   [\"Bogus\"]\n           ↑ (pos 0)"));
+    fs::write(p, project(&["Scribe", "Scribe"], &["Registration", ""]))?;
+    assert!(assertion(&check()).contains("↓ (pos 1)"));
+    let mut corrupt = project(&["Scribe"], &["Registration", ""]).into_bytes();
+    corrupt.extend_from_slice(b"<!--\xff-->");
+    fs::write(p, corrupt)?;
+    failure(&check(), FailureKind::UnsupportedSyntax);
+    fs::write(p, "<Project>")?;
+    failure(&check(), FailureKind::UnsupportedSyntax);
+    fs::write(p, project(&["Scribe"], &["Registration", ""]))?;
+    assert_eq!(check().outcome, Outcome::Passed);
+    Ok(())
+}
+
+#[test]
+fn solution_requires_one_exact_line_and_supports_boms() -> io::Result<()> {
+    let tmp = tempfile::NamedTempFile::new()?;
+    let p = tmp.path();
+    let check = || METHODS[9].execute(empty(p));
+    fs::write(p, format!(" {SLN}\n{}", SLN.replace('\\', "/")))?;
+    assert_eq!(
+        assertion(&check()),
+        "Assert.Single() Failure: The collection was empty"
+    );
+    fs::write(p, format!("{SLN}\r{SLN}"))?;
+    assert!(assertion(&check()).contains("contained 2 items"));
+    for bytes in [
+        format!("\u{feff}{SLN}")
+            .encode_utf16()
+            .flat_map(u16::to_le_bytes)
+            .collect::<Vec<_>>(),
+        format!("\u{feff}{SLN}")
+            .encode_utf16()
+            .flat_map(u16::to_be_bytes)
+            .collect(),
+        format!("\u{feff}{SLN}")
+            .chars()
+            .flat_map(|c| (c as u32).to_le_bytes())
+            .collect(),
+        format!("\u{feff}{SLN}")
+            .chars()
+            .flat_map(|c| (c as u32).to_be_bytes())
+            .collect(),
+    ] {
+        fs::write(p, bytes)?;
+        assert_eq!(check().outcome, Outcome::Passed);
+    }
+    Ok(())
+}

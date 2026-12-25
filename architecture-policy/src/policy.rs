@@ -1,0 +1,282 @@
+//! Production decisions over ordered observations. Parsing and I/O are outside the proof.
+#![allow(unexpected_cfgs)]
+#[cfg(not(verus_keep_ghost))]
+use verus_builtin_macros::verus;
+#[cfg(verus_keep_ghost)]
+use vstd::prelude::*;
+
+verus! {
+
+pub fn equal(a: &[u8], b: &[u8]) -> (ok: bool)
+    ensures ok == (a@ == b@),
+{
+    if a.len() != b.len() { return false; }
+    let mut i = 0;
+    while i < a.len()
+        invariant
+            i <= a.len(), a.len() == b.len(),
+            forall|j: int| 0 <= j < i ==> #[trigger] a@[j] == b@[j],
+        decreases a.len() - i,
+    {
+        if a[i] != b[i] { return false; }
+        i += 1;
+    }
+    assert(a@ =~= b@);
+    true
+}
+
+/// Compare ordered paths without dropping duplicates, including a missing tail.
+pub fn difference(expected: &[&[u8]], actual: &[&[u8]]) -> (mismatch: Option<usize>)
+    ensures
+        mismatch.is_none() == (expected@ == actual@),
+        match mismatch {
+            None => true,
+            Some(i) => {
+                &&& i <= expected.len() && i <= actual.len()
+                &&& forall|j: int| 0 <= j < i ==> #[trigger] expected@[j] == actual@[j]
+                &&& (i == expected.len() || i == actual.len()
+                    || expected@[i as int] != actual@[i as int])
+            },
+        },
+{
+    let mut i = 0;
+    while i < expected.len() && i < actual.len()
+        invariant
+            i <= expected.len(), i <= actual.len(),
+            forall|j: int| 0 <= j < i ==> #[trigger] expected@[j] == actual@[j],
+        decreases expected.len() - i,
+    {
+        if !equal(expected[i], actual[i]) { return Some(i); }
+        assert(expected@[i as int] == actual@[i as int]);
+        i += 1;
+    }
+    if expected.len() != actual.len() { return Some(i); }
+    assert(expected@ =~= actual@);
+    None
+}
+
+/// First violated assertion, in source order, including empty surfaces.
+pub fn first_failure(checks: &[bool]) -> (failure: Option<usize>)
+    ensures
+        failure.is_none() == (forall|j: int| 0 <= j < checks.len() ==> #[trigger] checks@[j]),
+        match failure {
+            None => true,
+            Some(i) => i < checks.len() && !checks@[i as int]
+                && forall|j: int| 0 <= j < i ==> #[trigger] checks@[j],
+        },
+{
+    let mut i = 0;
+    while i < checks.len()
+        invariant
+            i <= checks.len(),
+            forall|j: int| 0 <= j < i ==> #[trigger] checks@[j],
+        decreases checks.len() - i,
+    {
+        if !checks[i] { return Some(i); }
+        i += 1;
+    }
+    None
+}
+
+#[derive(Debug, Clone, Copy)]
+pub enum Scan { Hang, Budget, Bridge, Workflow }
+
+pub fn selected(scan: Scan, cs: bool, tools: bool, tests: bool, support: bool,
+    runner: bool, build_output: bool) -> (take: bool)
+    ensures take == (cs && match scan {
+        Scan::Hang => tests && !runner,
+        Scan::Budget => tools && !build_output,
+        Scan::Bridge => tests || support,
+        Scan::Workflow => true,
+    }),
+{
+    if !cs { return false; }
+    match scan {
+        Scan::Hang => tests && !runner,
+        Scan::Budget => tools && !build_output,
+        Scan::Bridge => tests || support,
+        Scan::Workflow => true,
+    }
+}
+
+pub fn unrouted(triples: usize, guard: bool, detection: bool) -> (hit: bool)
+    ensures hit == (triples % 2 == 0 && (guard || detection)),
+{
+    if triples % 2 == 1 { return false; }
+    guard || detection
+}
+
+pub fn real_workflow(root: bool, path_before_semicolon: bool) -> (hit: bool)
+    ensures hit == (root && path_before_semicolon),
+{
+    root && path_before_semicolon
+}
+
+pub fn workflow_reference(path: bool, components: bool) -> (hit: bool)
+    ensures hit == (path || components),
+{
+    path || components
+}
+
+pub fn solution_line(project: bool, truth: bool) -> (hit: bool)
+    ensures hit == (project && truth),
+{
+    project && truth
+}
+
+/// Saturate at two matches. The exact count is used only for diagnostics.
+#[derive(Debug, PartialEq, Eq)]
+pub enum Cardinality { Empty, One(usize), Multiple }
+
+pub open spec fn unique(matches: &[bool], i: int) -> bool {
+    &&& 0 <= i < matches.len()
+    &&& matches@[i]
+    &&& forall|j: int| 0 <= j < matches.len() && #[trigger] matches@[j] ==> i == j
+}
+
+pub fn single(matches: &[bool]) -> (result: Cardinality)
+    ensures
+        (result == Cardinality::Empty) == (
+            forall|j: int| 0 <= j < matches.len() ==> !(#[trigger] matches@[j])),
+        forall|i: usize| (result == Cardinality::One(i)) == #[trigger] unique(matches, i as int),
+{
+    let mut found: Option<usize> = None;
+    let mut i = 0;
+    while i < matches.len()
+        invariant
+            i <= matches.len(),
+            match found {
+                None => forall|j: int| 0 <= j < i ==> !(#[trigger] matches@[j]),
+                Some(k) => k < i && matches@[k as int]
+                    && forall|j: int| 0 <= j < i && #[trigger] matches@[j] ==> j == k,
+            },
+        decreases matches.len() - i,
+    {
+        if matches[i] {
+            if let Some(_prior) = found {
+                assert forall|j: usize| !#[trigger] unique(matches, j as int) by {
+                    if unique(matches, j as int) {
+                        assert(j == i);
+                        assert(j == _prior);
+                    }
+                }
+                return Cardinality::Multiple;
+            }
+            found = Some(i);
+        }
+        i += 1;
+    }
+    match found {
+        Some(k) => {
+            assert(unique(matches, k as int));
+            Cardinality::One(k)
+        },
+        None => Cardinality::Empty,
+    }
+}
+
+pub open spec fn at(text: &[u8], needle: &[u8], start: int) -> bool {
+    &&& 0 <= start && start + needle.len() <= text.len()
+    &&& forall|j: int| 0 <= j < needle.len() ==> text@[start + j] == #[trigger] needle@[j]
+}
+
+fn matches_at(text: &[u8], needle: &[u8], start: usize) -> (ok: bool)
+    ensures ok == at(text, needle, start as int),
+{
+    if start > text.len() || needle.len() > text.len() - start { return false; }
+    let mut j = 0;
+    while j < needle.len()
+        invariant
+            j <= needle.len(), start + needle.len() <= text.len(),
+            forall|k: int| 0 <= k < j ==> text@[start + k] == #[trigger] needle@[k],
+        decreases needle.len() - j,
+    {
+        if text[start + j] != needle[j] { return false; }
+        j += 1;
+    }
+    true
+}
+
+pub open spec fn occurrences(text: &[u8], needle: &[u8], pos: nat) -> nat
+    decreases text.len() - pos,
+{
+    if pos >= text.len() || needle.len() == 0 { 0 }
+    else if at(text, needle, pos as int) {
+        1 + occurrences(text, needle, pos + needle.len() as nat)
+    } else {
+        occurrences(text, needle, pos + 1)
+    }
+}
+
+/// Count non-overlapping occurrences exactly, including adjacent matches.
+pub fn count(text: &[u8], needle: &[u8]) -> (total: usize)
+    ensures total == occurrences(text, needle, 0),
+{
+    if needle.is_empty() { return 0; }
+    let mut pos = 0;
+    let mut n = 0;
+    while pos < text.len()
+        invariant
+            n <= pos <= text.len(), needle.len() > 0,
+            n + occurrences(text, needle, pos as nat) == occurrences(text, needle, 0),
+        decreases text.len() - pos,
+    {
+        reveal_with_fuel(occurrences, 2);
+        if matches_at(text, needle, pos) {
+            n += 1;
+            pos += needle.len();
+        } else {
+            pos += 1;
+        }
+    }
+    n
+}
+
+pub open spec fn closing(text: &[u8], pos: nat, depth: nat) -> nat
+    decreases text.len() - pos,
+{
+    if pos >= text.len() || (text@[pos as int] == 41 && depth == 0) { pos }
+    else if text@[pos as int] == 40 { closing(text, pos + 1, depth + 1) }
+    else if text@[pos as int] == 41 { closing(text, pos + 1, (depth - 1) as nat) }
+    else { closing(text, pos + 1, depth) }
+}
+
+/// A call ends at the first unmatched closing parenthesis or end of file.
+pub fn argument_end(text: &[u8]) -> (end: usize)
+    ensures end == closing(text, 0, 0),
+        end <= text.len(), end < text.len() ==> text@[end as int] == 41,
+{
+    let mut pos = 0;
+    let mut depth = 0usize;
+    while pos < text.len()
+        invariant
+            depth <= pos <= text.len(),
+            closing(text, pos as nat, depth as nat) == closing(text, 0, 0),
+        decreases text.len() - pos,
+    {
+        reveal_with_fuel(closing, 2);
+        if text[pos] == 40 {
+            depth += 1;
+        } else if text[pos] == 41 {
+            if depth == 0 { return pos; }
+            depth -= 1;
+        }
+        pos += 1;
+    }
+    pos
+}
+
+/// A qualified element is eligible. A qualified Include is not an unqualified attribute.
+pub fn reference<'a>(element: bool, local: &[u8], target: &[u8], include: Option<&'a str>)
+    -> (value: Option<&'a str>)
+    ensures value == (if element && local@ == target@ { include } else { None }),
+{
+    if element && equal(local, target) { include } else { None }
+}
+
+pub fn clean(count: usize) -> (pass: bool)
+    ensures pass == (count == 0),
+{
+    count == 0
+}
+}

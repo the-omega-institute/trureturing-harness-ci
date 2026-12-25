@@ -1,0 +1,8 @@
+Architecture file policy
+Copyright 2026 The Omega Institute
+
+The native Rust implementation adapts the assertion contracts, names, expected
+paths and diagnostic text of StrataLint.ArchitectureTests from
+https://github.com/the-omega-institute/trureturing-tools
+at 372fa6de8bc85967fceddb2be5e3226894c80fa1 under the Apache License,
+Version 2.0. See LICENSE and README.md in this directory.
