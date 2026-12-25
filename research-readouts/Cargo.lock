@@ -279,6 +279,10 @@ source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "f8dcc9c7d52a811697d2151c701e0d08956f92b0e24136cf4cf27b57a6a0d9bf"
 
 [[package]]
+name = "readouts-gh-fixture"
+version = "0.0.0"
+
+[[package]]
 name = "regex"
 version = "1.13.2"
 source = "registry+https://github.com/rust-lang/crates.io-index"
@@ -424,6 +428,7 @@ dependencies = [
  "num-bigint",
  "num-rational",
  "num-traits",
+ "readouts-gh-fixture",
  "regex",
  "serde",
  "serde_json",

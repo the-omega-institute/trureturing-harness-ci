@@ -18,3 +18,4 @@ verus_builtin_macros = "=0.0.0-2026-11-22-0344"
 
 [dev-dependencies]
 tempfile = "3"
+readouts-gh-fixture = { path = "tests/support" }
