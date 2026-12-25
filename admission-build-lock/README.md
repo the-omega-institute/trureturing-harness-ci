@@ -44,6 +44,8 @@ empty and exits 0 for success or 1 for failure or error. Usage errors exit 2.
 A failed diagnostic write or flush exits 120. An initial report failure
 prevents fixture setup. Early closure of the child's input is independent.
 Missing option values fail before a later occurrence can replace them.
+Option recognition uses raw names, including unambiguous prefixes. Repository
+lookup precedes the test banner. Unix access checks and signal names use nix.
 The assertion text uses Unicode 16 categories for the pinned runtime's
 nonprinting characters.
 Native error details identify the failing operation without synthesizing
@@ -56,10 +58,11 @@ again. Neither step changes a host pin.
 Run the registered admission-build-lock-tests unit. Its Rust tests substitute
 Git, launcher I/O, waits and group signals at their boundaries. The pinned
 Verus check in the [workflow](../.github/workflows/admission-build-lock.yml)
-verifies the production byte search, assertion priority, group error policy
-and final exit decision in [policy.rs](src/policy.rs). File operations, Git,
-session creation, OS signals, stream transport, UTF-8 decoding, reporting and
-clock readings are outside the proof.
+verifies the production byte search, assertion priority, group error policy,
+option precedence and final exit decision in [policy.rs](src/policy.rs). File operations,
+Git, session creation, OS signals, stream transport, option name lookup,
+Unicode classification, UTF-8 decoding, reporting and clock readings are
+outside the proof.
 
 Adapted in Rust from The Omega Institute's [build-lock fixture](https://github.com/the-omega-institute/trureturing-tools/blob/1a828a8826f45e23ba9029fc40c44534d0a124da/cache-publish-contracts/lib/lean_build_lock_contract.py)
 and [case selection](https://github.com/the-omega-institute/trureturing-tools/blob/1a828a8826f45e23ba9029fc40c44534d0a124da/cache-publish-contracts/bin/trureturing-cache-publish-contracts)

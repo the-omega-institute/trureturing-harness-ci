@@ -81,6 +81,7 @@ struct Double {
     read_error: bool,
     wait_error: bool,
     setup_error: bool,
+    git_signal: Option<i32>,
     missing_git: bool,
     spawn_error: bool,
     git: Vec<Vec<OsString>>,
@@ -98,6 +99,7 @@ impl Default for Double {
             read_error: false,
             wait_error: false,
             setup_error: false,
+            git_signal: None,
             missing_git: false,
             spawn_error: false,
             git: Vec::new(),
@@ -145,6 +147,9 @@ impl Commands for Double {
         check_sources(main);
         self.git
             .push(args[2..].iter().map(OsString::from).collect());
+        if let Some(signal) = self.git_signal {
+            return Ok(ExitStatus::from_raw(signal));
+        }
         Ok(ExitStatus::from_raw(if self.setup_error {
             37 << 8
         } else {
@@ -667,7 +672,10 @@ fn missing_source_retains_exception_name_errno_and_file_before_summary() {
     assert_eq!(run(input, &mut fake, &mut err), 1);
     let message = String::from_utf8(err).unwrap();
     assert!(message.contains("FileNotFoundError: [Errno 2]"));
-    assert!(message.contains(&format!(": '{}/Makefile'\n\n", repo.path().display())));
+    assert!(message.contains(&format!(
+        ": '{}/Makefile'\n\n",
+        repo.path().canonicalize().unwrap().display()
+    )));
     assert!(message.ends_with("FAILED (errors=1)\n"));
     assert!(fake.git.is_empty());
     assert!(
@@ -758,4 +766,125 @@ fn a_supplied_value_can_still_be_replaced() {
         assert_eq!(run(argv, &mut fake, &mut io::sink()), 0);
         assert_eq!(fake.git.len(), 5);
     }
+}
+
+#[test]
+fn option_prefixes_take_priority_over_spaces_and_unrelated_bytes() {
+    let repo = checkout(false);
+    for option in ["--case", "--repository"] {
+        for token in [
+            &b"-h=two words"[..],
+            b"-h two",
+            b"-h\xff x",
+            b"--=x y",
+            b"-=x y",
+            b"--case=\xff A",
+            b"--c=two\xff words",
+            b"--he=\xff A",
+            b"--r=x y",
+        ] {
+            let mut fake = Double::default();
+            let mut err = Vec::new();
+            let argv = [
+                "build-lock".into(),
+                option.into(),
+                OsStr::from_bytes(token).to_owned(),
+            ]
+            .into_iter()
+            .chain(args(repo.path(), CASE).into_iter().skip(1));
+            assert_eq!(run(argv, &mut fake, &mut err), 2, "{token:?}");
+            assert!(err.ends_with(
+                format!(": error: argument {option}: expected one argument\n").as_bytes()
+            ));
+            assert!(fake.git.is_empty());
+        }
+        for token in [
+            &b"-two words"[..],
+            b"-9\xff",
+            b"-\xd9\xa2\xff",
+            b"-\xff y",
+            b"--c\xff=two words",
+            b"--case two",
+            b"--other=x y",
+        ] {
+            let mut fake = Double::default();
+            let argv = [
+                "build-lock".into(),
+                option.into(),
+                OsStr::from_bytes(token).to_owned(),
+            ]
+            .into_iter()
+            .chain(args(repo.path(), CASE).into_iter().skip(1));
+            assert_eq!(run(argv, &mut fake, &mut io::sink()), 0, "{token:?}");
+            assert_eq!(fake.git.len(), 5);
+        }
+    }
+}
+
+#[test]
+fn unambiguous_long_option_prefixes_select_the_named_case() {
+    let repo = checkout(false);
+    for (path, name) in [
+        ("--repo", "--case"),
+        ("--repository", "--c"),
+        ("--r", "--ca"),
+    ] {
+        let mut fake = Double::default();
+        let mut argv = args(repo.path(), CASE);
+        argv[1] = path.into();
+        argv[3] = name.into();
+        assert_eq!(run(argv, &mut fake, &mut io::sink()), 0);
+    }
+}
+
+#[test]
+fn invalid_repository_is_reported_before_the_case_and_never_starts_git() {
+    let root = tempfile::tempdir().unwrap();
+    let file = root.path().join("file");
+    fs::write(&file, b"").unwrap();
+    for (repo, kind) in [
+        (file, "NotADirectoryError"),
+        (root.path().join("absent"), "FileNotFoundError"),
+    ] {
+        let mut fake = Double::default();
+        let mut err = Vec::new();
+        assert_eq!(run(args(&repo, CASE), &mut fake, &mut err), 1);
+        let message = String::from_utf8(err).unwrap();
+        assert!(message.starts_with(kind), "{message}");
+        assert!(message.ends_with(&format!(": '{}'\n", repo.display())));
+        assert!(!message.contains(CASE));
+        assert!(fake.git.is_empty());
+    }
+}
+
+#[test]
+fn a_directory_input_retains_the_path_and_os_error() {
+    let root = tempfile::tempdir().unwrap();
+    fs::create_dir(root.path().join("Makefile")).unwrap();
+    let mut fake = Double::default();
+    let mut err = Vec::new();
+    assert_eq!(run(args(root.path(), CASE), &mut fake, &mut err), 1);
+    let text = String::from_utf8(err).unwrap();
+    assert!(text.contains("IsADirectoryError: [Errno 21]"));
+    assert!(text.contains(&format!(
+        ": '{}/Makefile'\n",
+        root.path().canonicalize().unwrap().display()
+    )));
+    assert!(fake.git.is_empty());
+}
+
+#[test]
+fn git_signal_preserves_the_signal_name_and_number() {
+    let repo = checkout(false);
+    let mut fake = Double {
+        git_signal: Some(libc::SIGABRT),
+        ..Double::default()
+    };
+    let mut err = Vec::new();
+    assert_eq!(run(args(repo.path(), CASE), &mut fake, &mut err), 1);
+    let text = String::from_utf8(err).unwrap();
+    assert!(text.contains("subprocess.CalledProcessError: Command '['git'"));
+    assert!(text.contains("died with <Signals.SIGABRT: 6>."));
+    assert_eq!(fake.git.len(), 1);
+    assert!(fake.trace.borrow().is_empty());
 }

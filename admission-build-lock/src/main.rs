@@ -89,31 +89,35 @@ fn producer(mut input: impl BufRead, mut output: impl Write) -> io::Result<u8> {
         .map_err(io::Error::other)
 }
 
-// A bare dash, negative number prefix or embedded space can be a value.
-// A following option must never satisfy an earlier option's arity.
+const OPTIONS: [&str; 4] = ["--repository", "--case", "--fixture", "--help"];
+
+// The option name ends at the first '=' even when its payload is not UTF-8.
+fn split_option(bytes: &[u8]) -> (&[u8], Option<&OsStr>) {
+    match bytes.iter().position(|&b| b == b'=') {
+        None => (bytes, None),
+        Some(i) => (&bytes[..i], Some(OsStr::from_bytes(&bytes[i + 1..]))),
+    }
+}
+
+fn matching_option(prefix: &[u8]) -> Option<&'static str> {
+    OPTIONS
+        .into_iter()
+        .find(|name| name.as_bytes().starts_with(prefix))
+}
+
 fn is_value(arg: &OsStr) -> bool {
     let bytes = arg.as_bytes();
-    let Some(rest) = bytes.strip_prefix(b"-") else {
-        return true;
-    };
-    // Recognized assignments remain options even if the value has spaces.
-    if let Some((name, _)) = arg.to_str().and_then(|s| s.split_once('='))
-        && name.starts_with("--")
-        && name.len() > 2
-        && ["--repository", "--case", "--fixture", "--help"]
-            .iter()
-            .any(|s| s.starts_with(name))
-    {
-        return false;
-    }
-    if rest.is_empty() || bytes.contains(&b' ') {
-        return true;
-    }
-    let digits = rest.strip_prefix(b".").unwrap_or(rest);
-    str::from_utf8(digits)
-        .ok()
-        .and_then(|s| s.chars().next())
-        .is_some_and(|c| get_general_category(c) == GeneralCategory::DecimalNumber)
+    let known_name = matching_option(split_option(bytes).0).is_some();
+    // Only the first digit matters. Invalid bytes later in the argument do
+    // not change recognition of a negative-number prefix.
+    let digits = bytes
+        .strip_prefix(b"-.")
+        .or_else(|| bytes.strip_prefix(b"-"));
+    let decimal = digits
+        .and_then(|value| value.utf8_chunks().next())
+        .and_then(|chunk| chunk.valid().chars().next())
+        .is_some_and(|c| get_general_category(c) == GeneralCategory::DecimalNumber);
+    policy::option_value(bytes, known_name, decimal)
 }
 
 impl Report {
@@ -189,32 +193,39 @@ fn try_run(
     while let Some(arg) = args.next() {
         if arg == "build-lock" && !suite {
             suite = true;
-        } else if let Some(value) = arg.as_bytes().strip_prefix(b"--repository=") {
-            repo = Some(PathBuf::from(OsStr::from_bytes(value)));
-        } else if let Some(value) = arg.as_bytes().strip_prefix(b"--case=") {
-            case = Some(OsStr::from_bytes(value).to_owned());
-        } else if arg == "--repository" || arg == "--case" || arg == "--fixture" {
-            let Some(value) = args.next().filter(|value| is_value(value)) else {
+            continue;
+        }
+        let (prefix, inline) = split_option(arg.as_bytes());
+        let name =
+            matching_option(prefix).filter(|_| prefix.starts_with(b"--") && prefix.len() > 2);
+        match name {
+            Some(name @ ("--repository" | "--case" | "--fixture")) => {
+                let value = match inline {
+                    Some(value) => value.to_owned(),
+                    None => {
+                        let Some(value) = args.next().filter(|value| is_value(value)) else {
+                            return usage(out, &format!("argument {name}: expected one argument"));
+                        };
+                        value
+                    }
+                };
+                match name {
+                    "--repository" => repo = Some(PathBuf::from(value)),
+                    "--case" => case = Some(value),
+                    _ => {
+                        return usage(
+                            out,
+                            "--fixture is required for prepare-release-report and applies only to that command",
+                        );
+                    }
+                }
+            }
+            _ => {
                 return usage(
                     out,
-                    &format!("argument {}: expected one argument", arg.to_string_lossy()),
-                );
-            };
-            if arg == "--repository" {
-                repo = Some(PathBuf::from(value));
-            } else if arg == "--case" {
-                case = Some(value);
-            } else {
-                return usage(
-                    out,
-                    "--fixture is required for prepare-release-report and applies only to that command",
+                    &format!("unrecognized arguments: {}", arg.to_string_lossy()),
                 );
             }
-        } else {
-            return usage(
-                out,
-                &format!("unrecognized arguments: {}", arg.to_string_lossy()),
-            );
         }
     }
     let Some(repo) = repo else {
@@ -233,6 +244,13 @@ fn try_run(
             "--case requires a named build-lock or runner-diagnostics test",
         );
     }
+    let repo = match fixture::repository(&repo) {
+        Ok(path) => path,
+        Err(error) => {
+            writeln!(out, "{error}")?;
+            return Ok(1);
+        }
+    };
     if case != CASE {
         writeln!(
             out,

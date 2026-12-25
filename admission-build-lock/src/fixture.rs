@@ -1,12 +1,14 @@
 //! The synthetic repositories and launcher inputs of LeanBuildLockTests.
 use crate::Report;
 use crate::process::Commands;
+use nix::sys::signal::Signal;
+use nix::unistd::{AccessFlags, access};
 use std::env;
 use std::fs;
 use std::io;
 use std::os::unix::fs::symlink;
 use std::os::unix::process::ExitStatusExt;
-use std::path::Path;
+use std::path::{Path, PathBuf};
 use std::process::Command;
 
 pub const WRAPPER: &str = "tools/scripts/worktree/lean-cache-run.sh";
@@ -21,11 +23,33 @@ fn path_error(error: io::Error, path: &Path) -> io::Error {
     ))
 }
 
+// Match the runner's chdir before unittest starts, without changing the
+// process-wide working directory of a concurrent Rust test.
+pub fn repository(path: &Path) -> io::Result<PathBuf> {
+    let dir = if path.as_os_str().is_empty() {
+        Path::new(".")
+    } else {
+        path
+    };
+    let metadata = dir.metadata().map_err(|error| path_error(error, dir))?;
+    if !metadata.is_dir() {
+        return Err(path_error(io::Error::from_raw_os_error(libc::ENOTDIR), dir));
+    }
+    access(dir, AccessFlags::X_OK).map_err(|errno| path_error(errno.into(), dir))?;
+    dir.canonicalize().map_err(|error| path_error(error, dir))
+}
+
 fn copy_input(source: &Path, dest: &Path) -> io::Result<()> {
     let metadata = source
         .metadata()
         .map_err(|error| path_error(error, source))?;
-    fs::copy(source, dest)?;
+    if metadata.is_dir() {
+        return Err(path_error(
+            io::Error::from_raw_os_error(libc::EISDIR),
+            source,
+        ));
+    }
+    fs::copy(source, dest).map_err(|error| path_error(error, source))?;
     let times = fs::FileTimes::new()
         .set_accessed(metadata.accessed()?)
         .set_modified(metadata.modified()?);
@@ -68,7 +92,10 @@ fn scenario(
                 .collect::<Vec<_>>()
                 .join(", ");
             let reason = match status.signal() {
-                Some(signal) => format!("died with signal {signal}"),
+                Some(signal) => match Signal::try_from(signal) {
+                    Ok(name) => format!("died with <Signals.{name}: {signal}>"),
+                    Err(_) => format!("died with unknown signal {signal}"),
+                },
                 None => format!(
                     "returned non-zero exit status {}",
                     status.code().expect("exit code")

@@ -93,4 +93,42 @@ pub fn reported_exit(outcome: Option<u8>) -> (code: u8)
 {
     outcome.unwrap_or(120)
 }
+
+pub const DASH: u8 = 45;
+pub const HELP: u8 = 104;
+pub const SPACE: u8 = 32;
+
+// A recognized option or attached -h argument wins over the embedded-space
+// and negative-number exceptions. Name lookup and Unicode digits are inputs.
+pub fn option_value(arg: &[u8], known_name: bool, decimal: bool) -> (accepted: bool)
+    ensures
+        accepted == (arg.len() <= 1 || arg@[0] != DASH ||
+            (!known_name && arg@[1] != HELP &&
+                (decimal || exists|i: int| 0 <= i < arg.len() && arg@[i] == SPACE))),
+{
+    if arg.len() <= 1 || arg[0] != DASH {
+        return true;
+    }
+    if known_name || arg[1] == HELP {
+        return false;
+    }
+    if decimal {
+        return true;
+    }
+    let mut i = 0;
+    while i < arg.len()
+        invariant
+            i <= arg.len(), 1 < arg.len(), arg@[0] == DASH, arg@[1] != HELP,
+            !known_name, !decimal,
+            forall|k: int| 0 <= k < i ==> #[trigger] arg@[k] != SPACE,
+        decreases arg.len() - i,
+    {
+        if arg[i] == SPACE {
+            assert(arg@[i as int] == SPACE);
+            return true;
+        }
+        i += 1;
+    }
+    false
+}
 }
