@@ -1575,6 +1575,10 @@ mod tests {
         // A worktree diff can refresh the index before Scribe is requested.
         // Model that write separately from the mock's command transcript.
         assert!(!bin.join("dotnet").try_exists().unwrap());
+        let missing = format!(
+            "cannot start current admission: {}",
+            std::io::Error::from_raw_os_error(libc::ENOENT)
+        );
         fs::write(root.join("changed"), []).unwrap();
         let index = root.join("mock-index");
         for (command, flag) in [
@@ -1598,7 +1602,7 @@ mod tests {
                     if command == "check-delta" {
                         steps.push(output(&["ls-tree", "-r", "-l", "-z", BASE], ""));
                     }
-                    ("Cannot find executable dotnet on PATH", "refreshed")
+                    (missing.as_str(), "refreshed")
                 } else {
                     (
                         "delta requires an explicit 40-hex base commit SHA",
