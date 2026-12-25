@@ -1,0 +1,26 @@
+[package]
+name = "trureturing-architecture-project"
+version = "0.1.0-alpha.1"
+edition = "2024"
+license = "Apache-2.0"
+publish = false
+
+[dependencies]
+regex = "1"
+serde = { version = "1", features = ["derive"] }
+serde_json = { version = "1", features = ["raw_value", "preserve_order"] }
+sha2 = "0.11"
+tempfile = "3"
+verus_builtin_macros = "=0.0.0-2026-11-22-0344"
+
+flate2 = "1"
+tar = "0.4"
+
+[[bin]]
+name = "trureturing-admission"
+path = "src/main.rs"
+
+[[test]]
+name = "installed"
+path = "tests/installed.rs"
+harness = false
