@@ -27,10 +27,14 @@ fn mock_broker(brief: &str, out: &str) {
     };
     append(&scratch.join("requests"), out);
     match env::var("TEST_MODE").unwrap().as_str() {
-        "hold" => {
+        "hold" | "stall" => {
             let mut wire = UnixStream::from(io::stdin().as_fd().try_clone_to_owned().unwrap());
             wire.set_read_timeout(Some(TIMEOUT)).unwrap();
-            wire.write_all(b"H").unwrap();
+            if env::var("TEST_MODE").unwrap() == "stall" {
+                wire.write_all(&process::id().to_be_bytes()).unwrap();
+            } else {
+                wire.write_all(b"H").unwrap();
+            }
             let mut release = [0];
             wire.read_exact(&mut release).unwrap();
             assert_eq!(release, *b"G");
@@ -221,10 +225,25 @@ impl Consumer {
         }
     }
 
-    fn finish(&mut self, timeout: Duration) -> io::Result<Output> {
-        let Some(status) = self.child.wait_timeout(timeout)? else {
+    fn terminate(&mut self) -> io::Result<()> {
+        use rustix::process::{Pid, Signal, kill_process};
+
+        if self.child.try_wait()?.is_some() {
+            return Ok(());
+        }
+        // The queue starts its broker in a separate process group. Let the
+        // queue forward TERM, reap the broker and release both locks first.
+        let _ = kill_process(Pid::from_child(&self.child), Signal::TERM);
+        if self.child.wait_timeout(Duration::from_secs(3))?.is_none() {
             self.child.kill()?;
             self.child.wait()?;
+        }
+        Ok(())
+    }
+
+    fn finish(&mut self, timeout: Duration) -> io::Result<Output> {
+        let Some(status) = self.child.wait_timeout(timeout)? else {
+            self.terminate()?;
             return Err(io::ErrorKind::TimedOut.into());
         };
         let mut output = Output {
@@ -241,10 +260,7 @@ impl Consumer {
 }
 impl Drop for Consumer {
     fn drop(&mut self) {
-        if !matches!(self.child.try_wait(), Ok(Some(_))) {
-            let _ = self.child.kill();
-            let _ = self.child.wait();
-        }
+        let _ = self.terminate();
     }
 }
 
@@ -333,6 +349,34 @@ fn silent_child_times_out_and_is_reaped() {
     assert!(child.child.try_wait().unwrap().is_some());
 }
 
+fn stalled_broker_is_reaped_on_timeout_and_drop() {
+    use rustix::process::{Pid, test_kill_process};
+
+    for timeout in [true, false] {
+        let f = Fixture::new();
+        put(&f.queue, ENTRY);
+        let (mut owner, mut wire) = connect(f.command("stall"));
+        let mut bytes = [0; 4];
+        wire.read_exact(&mut bytes).unwrap();
+        let broker = Pid::from_raw(i32::from_be_bytes(bytes)).unwrap();
+        if timeout {
+            assert_eq!(
+                owner.finish(Duration::from_millis(50)).unwrap_err().kind(),
+                io::ErrorKind::TimedOut
+            );
+            assert_eq!(owner.child.try_wait().unwrap().unwrap().code(), Some(143));
+        }
+        drop(owner);
+        // Keep the socket open until the queue has reaped its own broker.
+        assert_eq!(test_kill_process(broker), Err(rustix::io::Errno::SRCH));
+        assert_eq!(wire.read(&mut [0]).unwrap(), 0);
+        assert_eq!(fs::read_to_string(&f.queue).unwrap(), ENTRY);
+        assert!(!f.scratch.join("gptpro-queue.lock").exists());
+        assert!(!f.scratch.join("state/gptpro.lock").exists());
+        assert!(f.run("ok").status.success());
+    }
+}
+
 fn main() {
     let exe = env::args_os().next().unwrap();
     let name = Path::new(&exe).file_name().unwrap().to_str().unwrap();
@@ -345,6 +389,7 @@ fn main() {
     }
     owner_failure_before_handshake();
     silent_child_times_out_and_is_reaped();
+    stalled_broker_is_reaped_on_timeout_and_drop();
     acknowledge_only_the_successful_record_and_keep_appended_rows();
     a_replaced_head_after_delivery_is_preserved();
     both_queue_and_broker_contention_preserve_the_head();
