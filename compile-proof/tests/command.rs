@@ -61,6 +61,7 @@ fn main() {
         &format!("<Project>{reference}</Project>"),
     );
     put(&fixtures, SOURCE, "blank\ncall // banned-api-proof\n");
+    blocked_delivery(&cli, &bin, &host, &scratch);
     let run = |proof: &str, case: &str, code, out: &str, err: &str| {
         let result = Command::new(&cli)
             .args(["compile-proof", proof])
@@ -257,6 +258,10 @@ fn main() {
         assert_eq!(output.stdout, out);
         assert_eq!(output.stderr, err);
     }
+    // Without the project file this same FIFO is an override copied before launch.
+    fs::remove_file(host.join(BAN_PROJECT)).unwrap();
+    projected_fifo(&cli, &host, &scratch);
+    put(&host, BAN_PROJECT, "");
     fs::remove_file(host.join(SOURCE)).unwrap();
     for path in [Path::new(""), scratch.as_path()] {
         let result = Command::new(&cli)
@@ -349,6 +354,123 @@ fn main() {
         "",
         "INFRASTRUCTURE_FAILURE compile-proof: process output exceeded 16777216 bytes\n",
     );
+}
+
+fn blocked_delivery(cli: &Path, bin: &Path, host: &Path, scratch: &Path) {
+    use std::os::{fd::AsRawFd, unix::process::ExitStatusExt};
+    let mut child = Command::new(cli)
+        .args(["compile-proof", BAN])
+        .current_dir(host)
+        .env_clear()
+        .env("PATH", bin)
+        .env("TMPDIR", scratch)
+        .env("BASE", bin)
+        .env("PROOF", BAN)
+        .env("CASE", "blocked stdout")
+        .stdout(Stdio::piped())
+        .stderr(Stdio::piped())
+        .spawn()
+        .unwrap();
+    // Wait for transcript bytes without consuming any pipe capacity.
+    let mut ready = libc::pollfd {
+        fd: child.stdout.as_ref().unwrap().as_raw_fd(),
+        events: libc::POLLIN,
+        revents: 0,
+    };
+    // SAFETY: ready describes one live descriptor owned by the direct child handle.
+    if unsafe { libc::poll(&mut ready, 1, 10_000) } != 1 || ready.revents & libc::POLLIN == 0 {
+        let _ = child.kill();
+        panic!(
+            "missing transcript: {:?}",
+            child.wait_with_output().unwrap()
+        );
+    }
+    // SAFETY: the child has not been reaped.
+    assert_eq!(unsafe { libc::kill(child.id() as i32, libc::SIGTERM) }, 0);
+    let deadline = Instant::now() + Duration::from_secs(2);
+    while child.try_wait().unwrap().is_none() {
+        if Instant::now() >= deadline {
+            child.kill().unwrap();
+            child.wait().unwrap();
+            panic!("transcript delivery ignored SIGTERM");
+        }
+        std::thread::sleep(Duration::from_millis(10));
+    }
+    let output = child.wait_with_output().unwrap();
+    assert_eq!(output.status.signal(), Some(libc::SIGTERM));
+    assert!(output.stdout.starts_with(RESTORE.as_bytes()));
+    assert!(!String::from_utf8_lossy(&output.stdout).contains("EXPECTED_DIAGNOSTIC"));
+    assert!(output.stderr.is_empty());
+    assert_eq!(scratch.read_dir().unwrap().count(), 0);
+}
+
+fn projected_fifo(cli: &Path, host: &Path, scratch: &Path) {
+    use std::os::unix::{fs::OpenOptionsExt, process::ExitStatusExt};
+
+    for signal in [Some(libc::SIGTERM), None] {
+        let mut child = Command::new(cli)
+            .args(["compile-proof", BAN])
+            .current_dir(host)
+            .env_clear()
+            .env("PATH", "")
+            .env("TMPDIR", scratch)
+            .stdout(Stdio::piped())
+            .stderr(Stdio::piped())
+            .spawn()
+            .unwrap();
+        let deadline = Instant::now() + Duration::from_secs(5);
+        let mut acted = false;
+        while child.try_wait().unwrap().is_none() {
+            if Instant::now() >= deadline {
+                child.kill().unwrap();
+                child.wait().unwrap();
+                panic!("projected FIFO did not settle after {signal:?}");
+            }
+            if !acted {
+                if let Some(sig) = signal {
+                    // The previous input is copied before opening SOURCE.
+                    if scratch.read_dir().unwrap().any(|entry| {
+                        entry
+                            .unwrap()
+                            .path()
+                            .join("tools/Architecture/BannedSymbols.Determinism.txt")
+                            .is_file()
+                    }) {
+                        std::thread::sleep(Duration::from_millis(50));
+                        // SAFETY: this direct child has not been reaped.
+                        assert_eq!(unsafe { libc::kill(child.id() as i32, sig) }, 0);
+                        acted = true;
+                    }
+                } else {
+                    match fs::OpenOptions::new()
+                        .write(true)
+                        .custom_flags(libc::O_NONBLOCK)
+                        .open(host.join(SOURCE))
+                    {
+                        Ok(_) => acted = true,
+                        Err(e) if e.raw_os_error() == Some(libc::ENXIO) => (),
+                        Err(e) => panic!("{e}"),
+                    }
+                }
+            }
+            std::thread::sleep(Duration::from_millis(10));
+        }
+        let output = child.wait_with_output().unwrap();
+        assert!(acted, "projection stopped before FIFO: {output:?}");
+        assert!(output.stdout.is_empty());
+        if let Some(sig) = signal {
+            assert_eq!(output.status.signal(), Some(sig));
+            assert!(output.stderr.is_empty());
+        } else {
+            assert_eq!(output.status.code(), Some(2));
+            let expected = fs::copy(host, scratch.join("unused")).unwrap_err();
+            assert_eq!(
+                output.stderr,
+                format!("INFRASTRUCTURE_FAILURE compile-proof: {expected}\n").as_bytes()
+            );
+        }
+        assert_eq!(scratch.read_dir().unwrap().count(), 0);
+    }
 }
 
 fn put(root: &Path, path: &str, text: &str) {
@@ -463,6 +585,11 @@ fn mock_compiler() -> ! {
         pipe.write_all(&vec![b'x'; LIMIT + usize::from(case.starts_with("over-"))])
             .unwrap();
         process::exit(0);
+    }
+    if case == "blocked stdout" {
+        std::io::stdout()
+            .write_all(&vec![b'\n'; 2 * 1024 * 1024])
+            .unwrap();
     }
     match case.as_str() {
         "compiled" => process::exit(0),

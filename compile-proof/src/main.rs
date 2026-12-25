@@ -1,10 +1,12 @@
 mod capture;
 use std::{
-    io::Write,
+    io::{self, Write},
     sync::{
         Arc,
-        atomic::{AtomicUsize, Ordering},
+        atomic::{AtomicBool, AtomicUsize, Ordering},
+        mpsc,
     },
+    time::Duration,
 };
 use trureturing_admission as policy;
 
@@ -12,7 +14,12 @@ type Result<T> = std::result::Result<T, Box<dyn std::error::Error>>;
 
 use policy::{compilation_proof_matches, proof_rows_match};
 use regex::Regex;
-use std::{collections::BTreeSet, env, fs, path::Path, sync::LazyLock};
+use std::{
+    collections::BTreeSet,
+    env, fs,
+    path::{Path, PathBuf},
+    sync::LazyLock,
+};
 
 struct CompilerObservation {
     raw_exit: i32,
@@ -66,7 +73,13 @@ impl CompilerObservation {
     }
 }
 
-fn fixture(root: &Path, installation: &Path, destination: &Path, capability: bool) -> Result<()> {
+fn fixture(
+    root: &Path,
+    installation: &Path,
+    destination: &Path,
+    capability: bool,
+    interrupted: &AtomicUsize,
+) -> Result<()> {
     let published = installation.join("compile-proof");
     let project = if capability { CAP_PROJECT } else { BAN_PROJECT };
     let fixture_source = if capability {
@@ -90,6 +103,18 @@ fn fixture(root: &Path, installation: &Path, destination: &Path, capability: boo
             "tools/Architecture/BannedSymbols.Guid.txt",
         ]);
     }
+    // fs::copy can block opening a FIFO before it rejects the file type.
+    // Submit one copy at a time. Only the caller creates directories, so
+    // a blocked copy cannot recreate the project after cancellation.
+    let (submit, jobs) = mpsc::channel::<(PathBuf, PathBuf)>();
+    let (report, results) = mpsc::channel();
+    let worker = std::thread::Builder::new().spawn(move || {
+        for (source, target) in jobs {
+            if report.send(fs::copy(source, target)).is_err() {
+                break;
+            }
+        }
+    })?;
     for logical in files {
         let local = root.join(logical);
         let source = if local.try_exists()? {
@@ -99,8 +124,25 @@ fn fixture(root: &Path, installation: &Path, destination: &Path, capability: boo
         };
         let target = destination.join(logical);
         fs::create_dir_all(target.parent().unwrap())?;
-        fs::copy(source, &target)?;
+        submit.send((source, target))?;
+        loop {
+            if interrupted.load(Ordering::SeqCst) != 0 {
+                // The CLI exits by signal after dropping its scratch directory.
+                // Joining a worker blocked in open would prevent termination.
+                return Err(io::Error::from(io::ErrorKind::Interrupted).into());
+            }
+            match results.recv_timeout(Duration::from_millis(25)) {
+                Ok(result) => {
+                    result?;
+                    break;
+                }
+                Err(mpsc::RecvTimeoutError::Timeout) => continue,
+                Err(error) => return Err(error.into()),
+            }
+        }
     }
+    drop(submit);
+    worker.join().map_err(|_| "fixture copy panicked")?;
     if capability {
         // The Engine's released DLL supplies its compile-time public API. Both
         // original fixtures use the same direct analyzer and its locked NuGet hash.
@@ -134,7 +176,14 @@ fn fixture(root: &Path, installation: &Path, destination: &Path, capability: boo
 const ENGINE: &str = "tools/StrataLint.Engine/StrataLint.Engine.csproj";
 const BAN_SOURCE: &str = "tools/tests/BannedApiCompileFailProof/BannedApiViolations.cs";
 
-fn run(name: &str, interrupted: &AtomicUsize) -> Result<i32> {
+#[derive(Default)]
+struct Response {
+    stdout: Vec<u8>,
+    stderr: Vec<u8>,
+    success: Vec<u8>,
+}
+
+fn run(name: &str, interrupted: &AtomicUsize, response: &mut Response) -> Result<i32> {
     let capability = name == "capability-proof";
     let project = if capability { CAP_PROJECT } else { BAN_PROJECT };
     let host = env::current_dir()?;
@@ -153,7 +202,7 @@ fn run(name: &str, interrupted: &AtomicUsize) -> Result<i32> {
         host.as_path()
     } else {
         scratch = tempfile::tempdir()?;
-        fixture(&host, installation, scratch.path(), capability)?;
+        fixture(&host, installation, scratch.path(), capability, interrupted)?;
         scratch.path()
     };
     let engine = installation.join("managed/StrataLint.Engine.dll");
@@ -164,8 +213,8 @@ fn run(name: &str, interrupted: &AtomicUsize) -> Result<i32> {
         interrupted,
     )?;
     if !inputs.status.success() {
-        std::io::stdout().lock().write_all(&inputs.stdout)?;
-        std::io::stderr().lock().write_all(&inputs.stderr)?;
+        response.stdout = inputs.stdout;
+        response.stderr = inputs.stderr;
         return Ok(inputs.status.code().unwrap_or(2));
     }
     let observed = String::from_utf8(inputs.stdout)?;
@@ -180,24 +229,16 @@ fn run(name: &str, interrupted: &AtomicUsize) -> Result<i32> {
     }
     let cwd = root;
     let source = (!capability).then(|| text.to_owned());
-    let mut transcript = String::new();
     let mut step =
         |args: &[&str], fixture_build: bool, stage: &str| -> Result<Option<CompilerObservation>> {
-            // Capture is atomic per SDK invocation. Earlier stages have already
-            // completed even if the next pipe overflows, times out or fails to start.
-            let (raw_exit, diagnostics) = match capture::dotnet(cwd, &engine, args, interrupted) {
-                Ok(result) => result,
-                Err(error) => {
-                    if interrupted.load(Ordering::SeqCst) == 0 {
-                        std::io::stdout().lock().write_all(transcript.as_bytes())?;
-                    }
-                    return Err(error);
-                }
-            };
-            transcript.push_str(&diagnostics);
+            // Only completed invocations contribute to the transcript.
+            let (raw_exit, diagnostics) = capture::dotnet(cwd, &engine, args, interrupted)?;
+            response.stdout.extend_from_slice(diagnostics.as_bytes());
             if !policy::completed(fixture_build, raw_exit) {
-                std::io::stdout().lock().write_all(transcript.as_bytes())?;
-                eprintln!("INFRASTRUCTURE_FAILURE compile-proof {stage} failed");
+                writeln!(
+                    response.stderr,
+                    "INFRASTRUCTURE_FAILURE compile-proof {stage} failed"
+                )?;
                 return Ok(None);
             }
             Ok(Some(CompilerObservation {
@@ -250,17 +291,25 @@ fn run(name: &str, interrupted: &AtomicUsize) -> Result<i32> {
         return Ok(2);
     };
     obs.source = source;
-    std::io::stdout().lock().write_all(transcript.as_bytes())?;
     if !obs.matches(capability)? {
-        eprintln!("COMPILATION_PROOF_FAILED {name}");
+        writeln!(response.stderr, "COMPILATION_PROOF_FAILED {name}")?;
         return Ok(1);
     }
     let diagnostic = if capability { "CS7036" } else { "RS0030" };
-    println!(
+    writeln!(
+        response.success,
         r#"EXPECTED_DIAGNOSTIC {{"proof":"{name}","diagnostic":"{diagnostic}","status":"matched","raw_exit":{}}}"#,
         obs.raw_exit
-    );
+    )?;
     Ok(0)
+}
+
+fn propagate_signal(signal: &AtomicUsize) {
+    let sig = signal.load(Ordering::SeqCst) as i32;
+    if sig != 0 {
+        let _ = signal_hook::low_level::emulate_default_handler(sig);
+        std::process::exit(128 + sig);
+    }
 }
 
 fn main() {
@@ -276,18 +325,28 @@ fn main() {
         std::process::exit(2);
     }
     let signal = Arc::new(AtomicUsize::new(0));
+    let delivering = Arc::new(AtomicBool::new(false));
+    let mut response = Response::default();
     let outcome = (|| -> Result<i32> {
         for sig in [libc::SIGINT, libc::SIGTERM, libc::SIGHUP] {
             signal_hook::flag::register_usize(sig, Arc::clone(&signal), sig as usize)?;
+            signal_hook::flag::register_conditional_default(sig, Arc::clone(&delivering))?;
         }
-        run(name.unwrap(), &signal)
+        run(name.unwrap(), &signal, &mut response)
     })();
-    let sig = signal.load(Ordering::SeqCst) as i32;
-    if sig != 0 {
-        let _ = signal_hook::low_level::emulate_default_handler(sig);
-        std::process::exit(128 + sig);
-    }
-    let result = outcome.unwrap_or_else(|error| {
+    // No child or temporary project remains. Enable default termination before
+    // checking the flag, so a signal cannot fall between that check and a
+    // blocking write. Leave the caller's shared pipe descriptor flags intact.
+    delivering.store(true, Ordering::SeqCst);
+    propagate_signal(&signal);
+    let result = (|| -> Result<i32> {
+        io::stdout().lock().write_all(&response.stdout)?;
+        io::stderr().lock().write_all(&response.stderr)?;
+        propagate_signal(&signal);
+        io::stdout().lock().write_all(&response.success)?;
+        outcome
+    })()
+    .unwrap_or_else(|error| {
         eprintln!("INFRASTRUCTURE_FAILURE compile-proof: {error}");
         2
     });
