@@ -108,7 +108,7 @@
       "id": "contributor-restore-tests",
       "kind": "test",
       "language": "rust",
-      "root": "contributor-restore/src",
+      "root": "contributor-restore/tests",
       "tests_for": "contributor-restore",
       "test_groups": {
         "contributor-restore-tests": "execute"

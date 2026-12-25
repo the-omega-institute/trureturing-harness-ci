@@ -186,15 +186,31 @@ fn present() -> Result<()> {
     for line in io::stdin().lock().lines() {
         let mut row: Value = serde_json::from_str(&line?)?;
         if row["event"] == "worktree_init" {
+            let donor =
+                policy::present_donor(row["status"].as_str().unwrap_or_default().as_bytes());
             let fields = row.as_object_mut().ok_or("invalid allocation receipt")?;
-            let mut facts = fields.remove("validation").ok_or("missing validation")?;
-            let info = facts.as_object_mut().ok_or("invalid validation")?;
-            let warning = info.remove("warning").ok_or("missing warning")?;
-            eprint!("{}", warning.as_str().ok_or("invalid warning")?);
-            let prep = fields.remove("preparation").ok_or("missing preparation")?;
-            fields.append(info);
-            fields.extend(prep.as_object().ok_or("invalid preparation")?.clone());
-            fields.insert("halfbuilt_recovered".into(), json!(false));
+            let validation = fields.remove("validation");
+            let preparation = fields.remove("preparation").ok_or("missing preparation")?;
+            if donor {
+                let mut facts = validation.ok_or("missing validation")?;
+                let info = facts.as_object_mut().ok_or("invalid validation")?;
+                let warning = info.remove("warning").ok_or("missing warning")?;
+                eprint!("{}", warning.as_str().ok_or("invalid warning")?);
+                fields.append(info);
+                fields.extend(
+                    preparation
+                        .as_object()
+                        .ok_or("invalid preparation")?
+                        .clone(),
+                );
+                fields.insert("halfbuilt_recovered".into(), json!(false));
+            } else {
+                let restored = preparation
+                    .get("dotnet_restore")
+                    .and_then(Value::as_str)
+                    .ok_or("missing claimed restore result")?;
+                fields.insert("dotnet_restore".into(), json!(restored));
+            }
         }
         println!("{}", serde_json::to_string(&row)?);
     }
