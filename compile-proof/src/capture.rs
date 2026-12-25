@@ -8,7 +8,7 @@ use std::{
         process::{CommandExt, ExitStatusExt},
     },
     path::Path,
-    process::{Command, Stdio},
+    process::{Command, Output, Stdio},
     time::{Duration, Instant},
 };
 
@@ -16,47 +16,24 @@ const LIMIT: usize = 16 * 1024 * 1024;
 const BUDGET: Duration = Duration::from_secs(300);
 const SIGNAL_INTERVAL: Duration = Duration::from_millis(100);
 
-// The installed observer needed dotnet before it could read a full project's
-// source. Resolve a competing lookup failure only on that error path. Never
-// launch a restore on invalid source, nor use this observation to grant access.
-pub fn lookup_error() -> Option<io::Error> {
-    use std::ffi::{CString, OsString};
-    use std::os::unix::ffi::{OsStrExt, OsStringExt};
-    let path = std::env::var_os("PATH").or_else(|| {
-        // SAFETY: confstr returns the required length including the terminator.
-        let size = unsafe { libc::confstr(libc::_CS_PATH, std::ptr::null_mut(), 0) };
-        if size == 0 {
-            return None;
-        }
-        let mut buf = vec![0u8; size];
-        // SAFETY: buf is writable for the requested size.
-        if unsafe { libc::confstr(libc::_CS_PATH, buf.as_mut_ptr().cast(), size) } != size {
-            return None;
-        }
-        buf.pop();
-        Some(OsString::from_vec(buf))
-    })?;
-    let mut denied = None;
-    let mut last = None;
-    for dir in std::env::split_paths(&path) {
-        let file = dir.join("dotnet");
-        let name = CString::new(file.as_os_str().as_bytes()).ok()?;
-        // SAFETY: name is a live NUL-terminated pathname.
-        if unsafe { libc::access(name.as_ptr(), libc::X_OK) } == 0 {
-            if !file.is_dir() {
-                return None;
-            }
-            denied = Some(io::Error::from_raw_os_error(libc::EACCES));
-            continue;
-        }
-        let error = io::Error::last_os_error();
-        match error.kind() {
-            io::ErrorKind::PermissionDenied => denied = Some(error),
-            io::ErrorKind::NotFound | io::ErrorKind::NotADirectory => last = Some(error),
-            _ => return Some(error),
-        }
-    }
-    denied.or(last)
+fn command(cwd: &Path, engine: &Path) -> Command {
+    let mut cmd = Command::new("dotnet");
+    cmd.current_dir(cwd).env("ProofEngineAssembly", engine);
+    cmd
+}
+
+// Launch the actual CLR input reader before the first SDK command. Its outer
+// status and byte streams are independent of the compiler transcript limits.
+pub fn inputs(
+    cwd: &Path,
+    engine: &Path,
+    source: Option<&str>,
+    interrupted: &AtomicUsize,
+) -> Result<Output> {
+    let mut cmd = command(cwd, engine);
+    cmd.arg(engine.with_file_name("CompilerInputs.dll"))
+        .args(source);
+    capture(&mut cmd, None, interrupted)
 }
 
 pub fn dotnet(
@@ -65,11 +42,16 @@ pub fn dotnet(
     args: &[&str],
     interrupted: &AtomicUsize,
 ) -> Result<(i32, String)> {
-    let mut cmd = Command::new("dotnet");
-    cmd.args(args)
-        .current_dir(cwd)
-        .env("ProofEngineAssembly", engine);
-    capture(&mut cmd, BUDGET, interrupted)
+    let result = capture(command(cwd, engine).args(args), Some(BUDGET), interrupted)?;
+    let mut text = String::from_utf8_lossy(&result.stdout).into_owned();
+    text.push_str(&String::from_utf8_lossy(&result.stderr));
+    let status = result.status;
+    Ok((
+        status
+            .code()
+            .unwrap_or_else(|| 128 + status.signal().unwrap_or(0)),
+        text,
+    ))
 }
 
 // Probe without reaping. Until cleanup the group leader must retain its PID,
@@ -97,13 +79,16 @@ fn exited(pid: u32) -> Option<bool> {
 // deadline, so retain the last count seen before cancellation separately.
 struct Events<'a> {
     sequence: usize,
-    deadline: Instant,
+    deadline: Option<Instant>,
     interrupted: &'a AtomicUsize,
 }
 
 impl Events<'_> {
     fn cancelled(&self) -> bool {
-        self.interrupted.load(Ordering::SeqCst) != 0 || Instant::now() >= self.deadline
+        self.interrupted.load(Ordering::SeqCst) != 0
+            || self
+                .deadline
+                .is_some_and(|deadline| Instant::now() >= deadline)
     }
     fn mark(&mut self) -> Mark {
         self.sequence += 1;
@@ -211,9 +196,9 @@ fn timeout(budget: Duration, pid: u32, output: &[Pipe; 2], events: &mut Events<'
 
 fn capture(
     cmd: &mut Command,
-    budget: Duration,
+    budget: Option<Duration>,
     interrupted: &AtomicUsize,
-) -> Result<(i32, String)> {
+) -> Result<Output> {
     if interrupted.load(Ordering::SeqCst) != 0 {
         return Err(io::Error::from(io::ErrorKind::Interrupted).into());
     }
@@ -222,9 +207,20 @@ fn capture(
         .stdin(Stdio::null())
         .stdout(Stdio::piped())
         .stderr(Stdio::piped())
-        .spawn()?;
-    let deadline = Instant::now() + budget;
-    let mut read = || -> Result<(i32, String)> {
+        .spawn()
+        .map_err(|error| -> Box<dyn std::error::Error> {
+            match (budget, cmd.get_current_dir()) {
+                (Some(_), Some(dir)) => format!(
+                    "{} (working directory '{}'): {error}",
+                    cmd.get_program().to_string_lossy(),
+                    dir.display()
+                )
+                .into(),
+                _ => error.into(),
+            }
+        })?;
+    let deadline = budget.map(|limit| Instant::now() + limit);
+    let mut read = || -> Result<Output> {
         let mut stdout = child.stdout.take().unwrap();
         let mut stderr = child.stderr.take().unwrap();
         let mut poll = [stdout.as_raw_fd(), stderr.as_raw_fd()].map(|fd| libc::pollfd {
@@ -244,21 +240,24 @@ fn capture(
             if interrupted.load(Ordering::SeqCst) != 0 {
                 return Err(io::Error::from(io::ErrorKind::Interrupted).into());
             }
-            let left = deadline.saturating_duration_since(Instant::now());
-            if left.is_zero() {
-                return Err(timeout(budget, child.id(), &output, &mut events).into());
-            }
+            let left = if let Some((end, limit)) = deadline.zip(budget) {
+                let remaining = end.saturating_duration_since(Instant::now());
+                if remaining.is_zero() {
+                    return Err(timeout(limit, child.id(), &output, &mut events).into());
+                }
+                remaining
+            } else {
+                SIGNAL_INTERVAL
+            };
             // Wait for both EOFs before reaping. This also bounds inherited pipe writers.
             if poll.iter().all(|p| p.fd < 0) {
                 if let Some(status) = child.try_wait()? {
-                    let mut text = String::from_utf8_lossy(&output[0].bytes).into_owned();
-                    text.push_str(&String::from_utf8_lossy(&output[1].bytes));
-                    return Ok((
-                        status
-                            .code()
-                            .unwrap_or_else(|| 128 + status.signal().unwrap_or(0)),
-                        text,
-                    ));
+                    let [out, err] = output;
+                    return Ok(Output {
+                        status,
+                        stdout: out.bytes,
+                        stderr: err.bytes,
+                    });
                 }
                 std::thread::sleep(left.min(Duration::from_millis(10)));
                 continue;
@@ -293,7 +292,7 @@ fn capture(
                     output[i].eof = Some((first, events.mark()));
                     continue;
                 }
-                if n > LIMIT - output[i].bytes.len() {
+                if budget.is_some() && n > LIMIT - output[i].bytes.len() {
                     return Err(format!("process output exceeded {LIMIT} bytes").into());
                 }
                 output[i].record(&buf[..n], &mut events);
@@ -345,7 +344,7 @@ mod tests {
     fn times_out_even_with_both_pipes_open() {
         let err = capture(
             &mut silent(),
-            Duration::from_millis(100),
+            Some(Duration::from_millis(100)),
             &AtomicUsize::new(0),
         )
         .unwrap_err();
@@ -364,7 +363,7 @@ mod tests {
         let signal = AtomicUsize::new(0);
         let mut events = Events {
             sequence: 0,
-            deadline: Instant::now() + BUDGET,
+            deadline: Some(Instant::now() + BUDGET),
             interrupted: &signal,
         };
         let mut out = Pipe::new(&mut events);
@@ -392,7 +391,8 @@ mod tests {
                 std::thread::sleep(Duration::from_millis(100));
                 interrupted.store(libc::SIGTERM as usize, Ordering::SeqCst);
             });
-            let error = capture(&mut silent(), Duration::from_secs(4), &interrupted).unwrap_err();
+            let error =
+                capture(&mut silent(), Some(Duration::from_secs(4)), &interrupted).unwrap_err();
             assert_eq!(
                 error.downcast_ref::<io::Error>().unwrap().kind(),
                 io::ErrorKind::Interrupted

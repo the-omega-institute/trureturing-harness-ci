@@ -3,7 +3,8 @@ use std::{
     env, fs,
     io::{Read, Write},
     path::Path,
-    process::{self, Command},
+    process::{self, Command, Stdio},
+    time::{Duration, Instant},
 };
 
 const CAP: &str = "capability-proof";
@@ -212,6 +213,51 @@ fn main() {
     );
     put(&host, BAN_PROJECT, "");
     fs::remove_file(host.join(SOURCE)).unwrap();
+    // A check after reading the file would wait for a writer forever.
+    let fifo = std::ffi::CString::new(host.join(SOURCE).as_os_str().as_encoded_bytes()).unwrap();
+    // SAFETY: fifo is a live, NUL-terminated pathname in this test's private tree.
+    assert_eq!(unsafe { libc::mkfifo(fifo.as_ptr(), 0o600) }, 0);
+    for (path, code, out, err) in [
+        (
+            Path::new(""),
+            2,
+            &b""[..],
+            &b"INFRASTRUCTURE_FAILURE compile-proof: No such file or directory (os error 2)\n"[..],
+        ),
+        (
+            bin.as_path(),
+            73,
+            b"launcher stdout\xff",
+            b"launcher stderr\xfe",
+        ),
+    ] {
+        let mut child = Command::new(&cli)
+            .args(["compile-proof", BAN])
+            .current_dir(&host)
+            .env_clear()
+            .env("PATH", path)
+            .env("BASE", &bin)
+            .env("PROOF", BAN)
+            .env("CASE", "launcher failure")
+            .stdout(Stdio::piped())
+            .stderr(Stdio::piped())
+            .spawn()
+            .unwrap();
+        let deadline = Instant::now() + Duration::from_secs(5);
+        while child.try_wait().unwrap().is_none() {
+            if Instant::now() >= deadline {
+                child.kill().unwrap();
+                child.wait().unwrap();
+                panic!("source open blocked before SDK launch");
+            }
+            std::thread::sleep(Duration::from_millis(10));
+        }
+        let output = child.wait_with_output().unwrap();
+        assert_eq!(output.status.code(), Some(code));
+        assert_eq!(output.stdout, out);
+        assert_eq!(output.stderr, err);
+    }
+    fs::remove_file(host.join(SOURCE)).unwrap();
     for path in [Path::new(""), scratch.as_path()] {
         let result = Command::new(&cli)
             .args(["compile-proof", BAN])
@@ -247,6 +293,9 @@ fn main() {
             .current_dir(&host)
             .env_clear()
             .env("PATH", env::join_paths(dirs).unwrap())
+            .env("BASE", &bin)
+            .env("PROOF", BAN)
+            .env("CASE", "missing source")
             .output()
             .unwrap();
         assert_eq!(result.status.code(), Some(2));
@@ -267,6 +316,25 @@ fn main() {
         ),
     );
     put(&host, SOURCE, "blank\ncall // banned-api-proof\n");
+    run(
+        BAN,
+        "redirect",
+        2,
+        "",
+        "INFRASTRUCTURE_FAILURE compile-proof: compiler working directory mismatch\n",
+    );
+    run(
+        BAN,
+        "withdraw SDK",
+        2,
+        RESTORE,
+        &format!(
+            "INFRASTRUCTURE_FAILURE compile-proof: dotnet (working directory '{}'): {}\n",
+            host.canonicalize().unwrap().display(),
+            std::io::Error::from_raw_os_error(libc::ENOENT)
+        ),
+    );
+    fs::rename(bin.join("withdrawn"), bin.join("dotnet")).unwrap();
     run(
         BAN,
         "restore",
@@ -300,6 +368,33 @@ fn mock_compiler() -> ! {
     let cap = env::var("PROOF").unwrap() == CAP;
     let project = if cap { CAP_PROJECT } else { BAN_PROJECT };
     let args: Vec<_> = env::args().skip(1).collect();
+    if args[0].ends_with("/managed/CompilerInputs.dll") {
+        if case == "launcher failure" {
+            std::io::stdout().write_all(b"launcher stdout\xff").unwrap();
+            std::io::stderr().write_all(b"launcher stderr\xfe").unwrap();
+            process::exit(73)
+        }
+        let root = if case == "redirect" {
+            Path::new(&bin).to_owned()
+        } else {
+            env::current_dir().unwrap()
+        };
+        let text = if cap {
+            assert_eq!(args.len(), 1);
+            String::new()
+        } else {
+            assert_eq!(&args[1..], &[SOURCE]);
+            fs::read_to_string(SOURCE).unwrap_or_else(|_| {
+                eprintln!(
+                    "INFRASTRUCTURE_FAILURE compile-proof: Could not find file '{}'.",
+                    root.join(SOURCE).display()
+                );
+                process::exit(2)
+            })
+        };
+        print!("{}\0{text}", root.display());
+        process::exit(0)
+    }
     let error = if cap { CAP_ERROR } else { BAN_ERROR };
     if args == ["restore", project, "--locked-mode", "-nr:false"] {
         if cap && !Path::new(ENGINE).is_file() {
@@ -315,6 +410,13 @@ fn mock_compiler() -> ! {
             std::io::stderr()
                 .write_all(&vec![b'x'; 16 * 1024 * 1024 + 1])
                 .unwrap();
+        }
+        if case == "withdraw SDK" {
+            fs::rename(
+                Path::new(&bin).join("dotnet"),
+                Path::new(&bin).join("withdrawn"),
+            )
+            .unwrap();
         }
         println!("out");
         eprintln!("err");

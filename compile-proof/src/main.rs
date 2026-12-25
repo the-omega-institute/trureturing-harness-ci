@@ -134,50 +134,6 @@ fn fixture(root: &Path, installation: &Path, destination: &Path, capability: boo
 const ENGINE: &str = "tools/StrataLint.Engine/StrataLint.Engine.csproj";
 const BAN_SOURCE: &str = "tools/tests/BannedApiCompileFailProof/BannedApiViolations.cs";
 
-// Match File.ReadAllText's BOM detection before mapping markers to compiler rows.
-fn source_text(path: &Path) -> Result<String> {
-    let bytes = match fs::read(path) {
-        Ok(bytes) => bytes,
-        Err(err) if err.kind() == std::io::ErrorKind::NotFound => {
-            return Err(format!("Could not find file '{}'.", path.display()).into());
-        }
-        Err(err)
-            if err.kind() == std::io::ErrorKind::PermissionDenied
-                || err.kind() == std::io::ErrorKind::IsADirectory =>
-        {
-            return Err(format!("Access to the path '{}' is denied.", path.display()).into());
-        }
-        Err(err) => return Err(err.into()),
-    };
-    Ok(match bytes.as_slice() {
-        [255, 254, 0, 0, rest @ ..] | [0, 0, 254, 255, rest @ ..] => {
-            let decode = if bytes[0] == 255 {
-                u32::from_le_bytes
-            } else {
-                u32::from_be_bytes
-            };
-            rest.as_chunks::<4>()
-                .0
-                .iter()
-                .map(|b| char::from_u32(decode(*b)).unwrap_or(char::REPLACEMENT_CHARACTER))
-                .collect()
-        }
-        [255, 254, rest @ ..] | [254, 255, rest @ ..] => {
-            let decode = if bytes[0] == 255 {
-                u16::from_le_bytes
-            } else {
-                u16::from_be_bytes
-            };
-            char::decode_utf16(rest.as_chunks::<2>().0.iter().copied().map(decode))
-                .map(|c| c.unwrap_or(char::REPLACEMENT_CHARACTER))
-                .collect()
-        }
-        data => {
-            String::from_utf8_lossy(data.strip_prefix(b"\xef\xbb\xbf").unwrap_or(data)).into_owned()
-        }
-    })
-}
-
 fn run(name: &str, interrupted: &AtomicUsize) -> Result<i32> {
     let capability = name == "capability-proof";
     let project = if capability { CAP_PROJECT } else { BAN_PROJECT };
@@ -200,16 +156,30 @@ fn run(name: &str, interrupted: &AtomicUsize) -> Result<i32> {
         fixture(&host, installation, scratch.path(), capability)?;
         scratch.path()
     };
-    let source = if capability {
-        None
-    } else {
-        match source_text(&cwd.join(BAN_SOURCE)) {
-            Ok(text) => Some(text),
-            Err(error) if full => return Err(capture::lookup_error().map_or(error, Into::into)),
-            Err(error) => return Err(error),
-        }
-    };
     let engine = installation.join("managed/StrataLint.Engine.dll");
+    let inputs = capture::inputs(
+        cwd,
+        &engine,
+        (!capability).then_some(BAN_SOURCE),
+        interrupted,
+    )?;
+    if !inputs.status.success() {
+        std::io::stdout().lock().write_all(&inputs.stdout)?;
+        std::io::stderr().lock().write_all(&inputs.stderr)?;
+        return Ok(inputs.status.code().unwrap_or(2));
+    }
+    let observed = String::from_utf8(inputs.stdout)?;
+    let (root, text) = observed
+        .split_once('\0')
+        .ok_or("missing compiler working directory")?;
+    // The reader may report the physical path of a linked temporary directory.
+    // It must never redirect SDK commands to another project.
+    let root = Path::new(root);
+    if !root.is_absolute() || root != cwd.canonicalize()? {
+        return Err("compiler working directory mismatch".into());
+    }
+    let cwd = root;
+    let source = (!capability).then(|| text.to_owned());
     let mut transcript = String::new();
     let mut step =
         |args: &[&str], fixture_build: bool, stage: &str| -> Result<Option<CompilerObservation>> {

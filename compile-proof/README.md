@@ -23,8 +23,10 @@ must match the restore archive byte for byte. The negative fixtures are
 outside that solution. The SDK rebuilds the real Engine with locked restore,
 NuGet auditing and YamlDotNet 18.1.2. Only its assembly is installed as the
 capability fixture's compile-time reference. The archive also contains the
-native command, twelve fixture files and license. Assemble it twice and
-compare the compressed bytes before upload.
+native command, twelve fixture files, license and the [CLR input reader](inputs/Program.cs)
+with its runtime configuration and dependency manifest. The SDK builds
+this reader under the same pinned settings with a separate empty package
+lock. Assemble the archive twice and compare compressed bytes before upload.
 
 ## Execution and evidence
 
@@ -36,9 +38,14 @@ host file. Replace exactly one registered capability reference with the
 installed assembly and use the same locked direct analyzer as the banned
 fixture. Never synthesize an API or a compiler result.
 
-If the source of a complete local banned project cannot be read, report
-a failed dotnet path lookup first. This check starts no SDK process and
-cannot detect loader failures in an executable found on PATH.
+After project selection and any fixture projection, launch
+`dotnet managed/CompilerInputs.dll` in the selected directory. The CLR
+reports its working directory and, for the banned project, reads the
+source with `File.ReadAllText`. A NUL separates the UTF-8 directory from
+the source. Rust checks the directory against the selected physical path
+before using it. The reader makes no proof decision. If the launcher or
+reader fails, return its status and both byte streams before attempting
+restore. No separate SDK probe runs.
 
 Run locked restore, then the Engine prerequisite for a full capability
 project, then the negative build with dependencies and restore disabled.
@@ -52,8 +59,7 @@ On interruption, forward the signal to the SDK process group, stop any
 remaining group members and wait for the direct child before propagating
 the signal. Orphaned descendants need a system or parent reaper.
 
-Only the final build supplies
-diagnostics. The success record requires exit 1 from that compiler, only the
+Only the final build supplies diagnostics. The success record requires exit 1 from that compiler, only the
 expected errors and either CS7036 naming metaClear or RS0030 for precisely
 the nonempty set of marked rows. A match returns 0, a failed proof returns 1
 and infrastructure or usage errors return 2. Restore the entire previous

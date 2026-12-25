@@ -112,24 +112,43 @@ fn main() -> Result<()> {
             return Err(format!("locked project mismatch for {file}").into());
         }
     }
-    let project = "tools/StrataLint.Engine/StrataLint.Engine.csproj";
-    run(Command::new("dotnet").current_dir(&src).args([
-        "restore",
-        project,
-        "--locked-mode",
-        "-nr:false",
-    ]))?;
-    run(Command::new("dotnet")
-        .current_dir(&src)
-        .args([
-            "build",
+    let inputs = src.join("CompilerInputs");
+    fs::create_dir(&inputs)?;
+    for (file, content) in [
+        (
+            "CompilerInputs.csproj",
+            include_str!("../../inputs/CompilerInputs.csproj"),
+        ),
+        ("Program.cs", include_str!("../../inputs/Program.cs")),
+        (
+            "packages.lock.json",
+            include_str!("../../inputs/packages.lock.json"),
+        ),
+    ] {
+        fs::write(inputs.join(file), content)?;
+    }
+    for project in [
+        "tools/StrataLint.Engine/StrataLint.Engine.csproj",
+        "CompilerInputs/CompilerInputs.csproj",
+    ] {
+        run(Command::new("dotnet").current_dir(&src).args([
+            "restore",
             project,
-            "--no-restore",
-            "--configuration",
-            "Release",
+            "--locked-mode",
             "-nr:false",
-        ])
-        .arg(format!("-p:PathMap={}=/trureturing-tools", src.display())))?;
+        ]))?;
+        run(Command::new("dotnet")
+            .current_dir(&src)
+            .args([
+                "build",
+                project,
+                "--no-restore",
+                "--configuration",
+                "Release",
+                "-nr:false",
+            ])
+            .arg(format!("-p:PathMap={}=/trureturing-tools", src.display())))?;
+    }
     let out = Path::new(out);
     let archive = tempfile::NamedTempFile::new_in(out.parent().unwrap())?;
     let mut builder = tar::Builder::new(GzEncoder::new(archive.as_file(), Compression::default()));
@@ -151,6 +170,14 @@ fn main() -> Result<()> {
         &src.join("tools/StrataLint.Engine/bin/Release/net10.0/StrataLint.Engine.dll"),
         0o644,
     )?;
+    for extension in ["dll", "runtimeconfig.json", "deps.json"] {
+        let name = format!("CompilerInputs.{extension}");
+        add(
+            &format!("managed/{name}"),
+            &inputs.join("bin/Release/net10.0").join(name),
+            0o644,
+        )?;
+    }
     add("LICENSE", &src.join("LICENSE"), 0o644)?;
     for file in FIXTURES {
         add(&format!("compile-proof/{file}"), &src.join(file), 0o644)?;

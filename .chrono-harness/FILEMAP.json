@@ -55,6 +55,42 @@
       "edges": []
     },
     {
+      "path": "compile-proof/inputs/CompilerInputs.csproj",
+      "owner": "compile-proof",
+      "surface": "product",
+      "cost": "unmeasured",
+      "edges": [
+        {
+          "kind": "test-execution",
+          "to": "test:compile-proof-tests"
+        }
+      ]
+    },
+    {
+      "path": "compile-proof/inputs/Program.cs",
+      "owner": "compile-proof",
+      "surface": "product",
+      "cost": "unmeasured",
+      "edges": [
+        {
+          "kind": "test-execution",
+          "to": "test:compile-proof-tests"
+        }
+      ]
+    },
+    {
+      "path": "compile-proof/inputs/packages.lock.json",
+      "owner": "compile-proof",
+      "surface": "product",
+      "cost": "unmeasured",
+      "edges": [
+        {
+          "kind": "test-execution",
+          "to": "test:compile-proof-tests"
+        }
+      ]
+    },
+    {
       "path": "compile-proof/rust-toolchain.toml",
       "owner": "compile-proof",
       "surface": "product",
