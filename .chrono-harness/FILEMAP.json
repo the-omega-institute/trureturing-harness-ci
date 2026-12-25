@@ -3064,6 +3064,142 @@
       ]
     },
     {
+      "path": ".github/workflows/architecture-type-census.yml",
+      "owner": "host",
+      "surface": "product",
+      "cost": "unmeasured",
+      "edges": []
+    },
+    {
+      "path": "architecture-type-census/.gitignore",
+      "owner": "host",
+      "surface": "product",
+      "cost": "unmeasured",
+      "edges": []
+    },
+    {
+      "path": "architecture-type-census/Cargo.lock",
+      "owner": "architecture-type-census",
+      "surface": "product",
+      "cost": "unmeasured",
+      "edges": [
+        {
+          "kind": "test-execution",
+          "to": "test:architecture-type-census-tests"
+        }
+      ]
+    },
+    {
+      "path": "architecture-type-census/Cargo.toml",
+      "owner": "architecture-type-census",
+      "surface": "product",
+      "cost": "unmeasured",
+      "edges": [
+        {
+          "kind": "test-execution",
+          "to": "test:architecture-type-census-tests"
+        }
+      ]
+    },
+    {
+      "path": "architecture-type-census/LICENSE",
+      "owner": "host",
+      "surface": "documentation",
+      "cost": "unmeasured",
+      "edges": []
+    },
+    {
+      "path": "architecture-type-census/NOTICE",
+      "owner": "architecture-type-census",
+      "surface": "product",
+      "cost": "unmeasured",
+      "edges": [
+        {
+          "kind": "test-execution",
+          "to": "test:architecture-type-census-tests"
+        }
+      ]
+    },
+    {
+      "path": "architecture-type-census/README.md",
+      "owner": "host",
+      "surface": "documentation",
+      "cost": "unmeasured",
+      "edges": []
+    },
+    {
+      "path": "architecture-type-census/rust-toolchain.toml",
+      "owner": "architecture-type-census",
+      "surface": "product",
+      "cost": "unmeasured",
+      "edges": [
+        {
+          "kind": "test-execution",
+          "to": "test:architecture-type-census-tests"
+        }
+      ]
+    },
+    {
+      "path": "architecture-type-census/src/census.rs",
+      "owner": "architecture-type-census",
+      "surface": "product",
+      "cost": "unmeasured",
+      "edges": [
+        {
+          "kind": "test-execution",
+          "to": "test:architecture-type-census-tests"
+        }
+      ]
+    },
+    {
+      "path": "architecture-type-census/src/lib.rs",
+      "owner": "architecture-type-census",
+      "surface": "product",
+      "cost": "unmeasured",
+      "edges": [
+        {
+          "kind": "test-execution",
+          "to": "test:architecture-type-census-tests"
+        }
+      ]
+    },
+    {
+      "path": "architecture-type-census/src/source.rs",
+      "owner": "architecture-type-census",
+      "surface": "product",
+      "cost": "unmeasured",
+      "edges": [
+        {
+          "kind": "test-execution",
+          "to": "test:architecture-type-census-tests"
+        }
+      ]
+    },
+    {
+      "path": "architecture-type-census/src/policy.rs",
+      "owner": "architecture-type-census",
+      "surface": "product",
+      "cost": "unmeasured",
+      "edges": [
+        {
+          "kind": "test-execution",
+          "to": "test:architecture-type-census-tests"
+        }
+      ]
+    },
+    {
+      "path": "architecture-type-census/tests/production.rs",
+      "owner": "architecture-type-census-tests",
+      "surface": "product",
+      "cost": "unmeasured",
+      "edges": [
+        {
+          "kind": "test-execution",
+          "to": "test:architecture-type-census-tests"
+        }
+      ]
+    },
+    {
       "path": ".github/workflows/admission-selftest.yml",
       "owner": "host",
       "surface": "product",
@@ -7719,6 +7855,13 @@
       "timeout_seconds": 600,
       "output_limit_bytes": 2097152
     },
+    "test:architecture-type-census-tests": {
+      "operations": [
+        "test.architecture-type-census"
+      ],
+      "timeout_seconds": 600,
+      "output_limit_bytes": 2097152
+    },
     "test:check-fast-capacity-tests": {
       "operations": [
         "test.check-fast-capacity"
@@ -7823,6 +7966,10 @@
     },
     {
       "test": "architecture-inputs-tests",
+      "cost": "unmeasured"
+    },
+    {
+      "test": "architecture-type-census-tests",
       "cost": "unmeasured"
     },
     {

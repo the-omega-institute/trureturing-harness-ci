@@ -33,6 +33,7 @@
       "trx-writer/target/",
       "architecture-policy/target/",
       "architecture-inputs/target/",
+      "architecture-type-census/target/",
       "check-fast-capacity/target/",
       "admission-selftest/target/",
       "check-fast-policy/target/",
@@ -138,6 +139,12 @@
           "test:architecture-inputs-tests"
         ],
         "report_path": ".chrono-harness/state/architecture-inputs-tests/check.json"
+      },
+      "architecture-type-census-tests": {
+        "tests": [
+          "test:architecture-type-census-tests"
+        ],
+        "report_path": ".chrono-harness/state/architecture-type-census-tests/check.json"
       },
       "check-fast-capacity-tests": {
         "tests": [
