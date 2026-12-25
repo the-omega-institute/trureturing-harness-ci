@@ -134,12 +134,26 @@ impl Double {
     }
 }
 
+fn captured(raw: i32) -> std::process::Output {
+    std::process::Output {
+        status: ExitStatus::from_raw(raw),
+        stdout: Vec::new(),
+        stderr: Vec::new(),
+    }
+}
+
+fn render(report: Report, out: &mut impl Write) -> io::Result<u8> {
+    let mut summary = Summary::default();
+    summary.record(out, CASE, report)?;
+    summary.finish(out, Duration::ZERO)
+}
+
 impl Commands for Double {
     type Leader = Group;
     type Input = Input;
     type Output = Output;
 
-    fn git(&mut self, command: &mut Command) -> io::Result<ExitStatus> {
+    fn capture(&mut self, command: &mut Command) -> io::Result<std::process::Output> {
         assert_eq!(command.get_program(), "git");
         if self.missing_git {
             return Err(io::Error::from_raw_os_error(libc::ENOENT));
@@ -153,13 +167,9 @@ impl Commands for Double {
         self.git
             .push(args[2..].iter().map(OsString::from).collect());
         if let Some(signal) = self.git_signal {
-            return Ok(ExitStatus::from_raw(signal));
+            return Ok(captured(signal));
         }
-        Ok(ExitStatus::from_raw(if self.setup_error {
-            37 << 8
-        } else {
-            0
-        }))
+        Ok(captured(if self.setup_error { 37 << 8 } else { 0 }))
     }
 
     fn start(&mut self, command: Command) -> io::Result<Session<Group, Input, Output>> {
@@ -322,9 +332,7 @@ fn status_precedes_exact_substring_check_and_signal_counts_as_nonzero() {
         assert_eq!(report.failure.as_deref(), failure);
         assert!(report.errors.is_empty());
         assert_eq!(
-            report
-                .finish(&mut io::sink(), CASE, Duration::ZERO)
-                .unwrap(),
+            render(report, &mut io::sink()).unwrap(),
             u8::from(failure.is_some())
         );
     }
@@ -382,7 +390,7 @@ fn exited_leader_denial_is_still_an_error_without_a_group_probe() {
         ]
     );
     let mut err = Vec::new();
-    assert_eq!(report.finish(&mut err, CASE, Duration::ZERO).unwrap(), 1);
+    assert_eq!(render(report, &mut err).unwrap(), 1);
     assert!(err.ends_with(b"FAILED (errors=1)\n"));
 }
 
@@ -395,7 +403,7 @@ fn cleanup_does_not_mask_the_first_assertion() {
     }
     .result();
     let mut err = Vec::new();
-    assert_eq!(report.finish(&mut err, CASE, Duration::ZERO).unwrap(), 1);
+    assert_eq!(render(report, &mut err).unwrap(), 1);
     let err = String::from_utf8(err).unwrap();
     assert!(err.contains("AssertionError: 0 == 0"));
     assert!(err.ends_with("FAILED (failures=1, errors=1)\n"));
@@ -733,7 +741,7 @@ fn decoding_and_nonprinting_characters_retain_the_original_failure_text() {
         };
         let mut err = Vec::new();
         let report = fake.result();
-        assert_eq!(report.finish(&mut err, CASE, Duration::ZERO).unwrap(), 1);
+        assert_eq!(render(report, &mut err).unwrap(), 1);
         assert!(
             String::from_utf8(err)
                 .unwrap()
@@ -745,19 +753,20 @@ fn decoding_and_nonprinting_characters_retain_the_original_failure_text() {
     assert_eq!(quoted("a\u{301} 'b'"), "\"a\u{301} 'b'\"");
 }
 
+struct ReaderLeaves(io::PipeWriter, Option<io::PipeReader>);
+impl Write for ReaderLeaves {
+    fn write(&mut self, buf: &[u8]) -> io::Result<usize> {
+        self.0.write(buf)
+    }
+    fn flush(&mut self) -> io::Result<()> {
+        self.0.flush()?;
+        self.1.take();
+        Ok(())
+    }
+}
+
 #[test]
 fn a_real_reader_closing_after_the_start_line_fails_the_final_report() {
-    struct ReaderLeaves(io::PipeWriter, Option<io::PipeReader>);
-    impl Write for ReaderLeaves {
-        fn write(&mut self, buf: &[u8]) -> io::Result<usize> {
-            self.0.write(buf)
-        }
-        fn flush(&mut self) -> io::Result<()> {
-            self.0.flush()?;
-            self.1.take();
-            Ok(())
-        }
-    }
     let _guard = FORK_GUARD.lock().unwrap();
     let (reader, writer) = io::pipe().unwrap();
     let mut out = ReaderLeaves(writer, Some(reader));
@@ -948,7 +957,7 @@ fn git_setup_also_reports_format_errors_at_exec() {
     invalid_executable(&git);
     let mut command = Command::new("git");
     command.env("PATH", dir.path());
-    let error = process::System.git(&mut command).unwrap_err();
+    let error = process::System.capture(&mut command).unwrap_err();
     assert_eq!(error.raw_os_error(), Some(libc::ENOEXEC));
 }
 
@@ -1126,3 +1135,6 @@ mod skip_lock_tests;
 
 #[path = "named.rs"]
 mod named_tests;
+
+#[path = "suite.rs"]
+mod suite;

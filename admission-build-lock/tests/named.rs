@@ -134,9 +134,9 @@ impl Commands for CommandsMock {
     type Leader = Child;
     type Input = Child;
     type Output = Child;
-    fn git(&mut self, cmd: &mut Command) -> io::Result<ExitStatus> {
+    fn capture(&mut self, cmd: &mut Command) -> io::Result<std::process::Output> {
         if self.git.git.len() < 5 {
-            return self.git.git(cmd);
+            return self.git.capture(cmd);
         }
         assert_eq!(cmd.get_program(), "git");
         let root = self.git.dir.join("other repository");
@@ -147,7 +147,7 @@ impl Commands for CommandsMock {
         check_sources(&root);
         assert!(!self.separate && self.starts == 0);
         self.separate = true;
-        Ok(ExitStatus::from_raw(0))
+        Ok(captured(0))
     }
     fn start(&mut self, cmd: Command) -> io::Result<Session<Child, Child, Child>> {
         assert_eq!(self.git.git.len(), 5);
@@ -561,16 +561,27 @@ fn bypass_leaves_the_lock_free_before_every_package_phase() {
 }
 
 #[test]
-fn unnamed_suite_and_offline_reader_do_not_start_a_build() {
+fn reader_and_suite_fail_each_selected_setup_once_without_starting_builds() {
     let repo = checkout(true);
     let argv = args(
         repo.path(),
         "test_linked_reader_materializes_pinned_sources_with_offline_origin",
     );
-    for (n, code) in [(5, 1), (3, 2)] {
-        let mut mock = CommandsMock::default();
-        assert_eq!(run(argv[..n].to_vec(), &mut mock, &mut io::sink()), code);
-        assert!(mock.git.git.is_empty());
+    for (n, count) in [(5, 1), (3, 9)] {
+        let mut mock = Double {
+            setup_error: true,
+            ..Double::default()
+        };
+        let mut out = Vec::new();
+        assert_eq!(run(argv[..n].to_vec(), &mut mock, &mut out), 1);
+        assert_eq!(mock.git.len(), count);
+        assert!(mock.trace.borrow().is_empty());
+        let text = String::from_utf8(out).unwrap();
+        assert_eq!(
+            text.matches("subprocess.CalledProcessError:").count(),
+            count
+        );
+        assert!(text.ends_with(&format!("FAILED (errors={count})\n")));
     }
 }
 

@@ -184,12 +184,35 @@ pub fn should_reap(kill_errno: Option<i32>, esrch: i32) -> (reap: bool)
     }
 }
 
-pub fn exit_code(failure: bool, errors: usize) -> (code: u8)
+#[derive(PartialEq, Eq)]
+pub enum ReaderCheck {
+    WrongSource,
+    CopiedProducts,
+    Passed,
+}
+
+// The product assertion is reachable only after the pinned source matches.
+pub fn reader_check(source_matches: bool, has_products: bool) -> (result: ReaderCheck)
     ensures
-        (code == 0) == (!failure && errors == 0),
-        (code == 1) == (failure || errors > 0),
+        (result == ReaderCheck::WrongSource) == !source_matches,
+        (result == ReaderCheck::CopiedProducts) == (source_matches && has_products),
+        (result == ReaderCheck::Passed) == (source_matches && !has_products),
 {
-    if failure || errors > 0 { 1 } else { 0 }
+    if !source_matches {
+        ReaderCheck::WrongSource
+    } else if has_products {
+        ReaderCheck::CopiedProducts
+    } else {
+        ReaderCheck::Passed
+    }
+}
+
+pub fn exit_code(failures: usize, errors: usize) -> (code: u8)
+    ensures
+        (code == 0) == (failures == 0 && errors == 0),
+        (code == 1) == (failures > 0 || errors > 0),
+{
+    if failures > 0 || errors > 0 { 1 } else { 0 }
 }
 
 // A diagnostic stream failure overrides every ordinary runner outcome.

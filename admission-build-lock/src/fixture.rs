@@ -84,6 +84,54 @@ fn copy_sources(repo: &Path, root: &Path) -> io::Result<()> {
     Ok(())
 }
 
+pub fn git_command(repo: &Path, cwd: &Path, args: &[&str]) -> Command {
+    let mut cmd = Command::new("git");
+    cmd.current_dir(repo).arg("-C").arg(cwd).args(args);
+    cmd
+}
+
+pub fn checked(commands: &mut impl Commands, cmd: &mut Command) -> io::Result<()> {
+    let output = commands
+        .capture(cmd)
+        .map_err(|e| path_error(e, Path::new(cmd.get_program())))?;
+    check_status(cmd, output.status)
+}
+
+pub fn check_status(cmd: &Command, status: std::process::ExitStatus) -> io::Result<()> {
+    if !status.success() {
+        let argv = std::iter::once(cmd.get_program())
+            .chain(cmd.get_args())
+            .map(super::quoted_os)
+            .collect::<Vec<_>>()
+            .join(", ");
+        let reason = match status.signal() {
+            Some(signal) => match Signal::try_from(signal) {
+                Ok(name) => format!("died with <Signals.{name}: {signal}>"),
+                Err(_) => format!("died with unknown signal {signal}"),
+            },
+            None => format!(
+                "returned non-zero exit status {}",
+                status.code().expect("exit code")
+            ),
+        };
+        return Err(io::Error::other(format!(
+            "subprocess.CalledProcessError: Command '[{argv}]' {reason}."
+        )));
+    }
+
+    Ok(())
+}
+
+pub fn copy_environment(template: &Command, cmd: &mut Command) {
+    for (key, value) in template.get_envs() {
+        if let Some(value) = value {
+            cmd.env(key, value);
+        } else {
+            cmd.env_remove(key);
+        }
+    }
+}
+
 fn scenario(
     repo: &Path,
     dir: &Path,
@@ -94,35 +142,11 @@ fn scenario(
     let root = dir.join("main checkout");
     copy_sources(repo, &root)?;
     let mut git = |cwd: &Path, args: &[&str], checkout: Option<&Path>| {
-        let mut cmd = Command::new("git");
-        cmd.current_dir(repo).arg("-C").arg(cwd).args(args);
+        let mut cmd = git_command(repo, cwd, args);
         if let Some(path) = checkout {
             cmd.arg(path).arg("HEAD");
         }
-        let status = commands
-            .git(&mut cmd)
-            .map_err(|e| path_error(e, Path::new(cmd.get_program())))?;
-        if !status.success() {
-            let argv = std::iter::once(cmd.get_program())
-                .chain(cmd.get_args())
-                .map(super::quoted_os)
-                .collect::<Vec<_>>()
-                .join(", ");
-            let reason = match status.signal() {
-                Some(signal) => match Signal::try_from(signal) {
-                    Ok(name) => format!("died with <Signals.{name}: {signal}>"),
-                    Err(_) => format!("died with unknown signal {signal}"),
-                },
-                None => format!(
-                    "returned non-zero exit status {}",
-                    status.code().expect("exit code")
-                ),
-            };
-            return Err(io::Error::other(format!(
-                "subprocess.CalledProcessError: Command '[{argv}]' {reason}."
-            )));
-        }
-        Ok(())
+        checked(commands, &mut cmd)
     };
     git(&root, &["init", "--quiet"], None)?;
     git(&root, &["add", "."], None)?;
@@ -195,6 +219,9 @@ fn scenario(
         let other = dir.join("other repository");
         copy_sources(repo, &other)?;
         git(&other, &["init", "--quiet"], None)?;
+    }
+    if matches!(selected, Case::Reader) {
+        return crate::reader::run(repo, dir, &cmd, commands, report);
     }
     if !matches!(selected, Case::MissingIdentity) {
         builds::run(dir, &cmd, commands, report, selected);

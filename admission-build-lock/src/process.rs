@@ -6,7 +6,13 @@ use std::ffi::{CString, OsStr, OsString};
 use std::io::{self, Read, Write};
 use std::os::unix::ffi::OsStringExt;
 use std::os::unix::process::{CommandExt, ExitStatusExt};
-use std::process::{Child, ChildStdin, Command, ExitStatus, Stdio};
+use std::path::{Path, PathBuf};
+use std::process::{Child, ChildStdin, Command, Output, Stdio};
+
+pub fn decode_text(bytes: &[u8]) -> io::Result<String> {
+    let text = std::str::from_utf8(bytes).map_err(|error| decode_error(bytes, error))?;
+    Ok(text.replace("\r\n", "\n").replace('\r', "\n"))
+}
 
 fn decode_error(bytes: &[u8], utf8: std::str::Utf8Error) -> io::Error {
     let start = utf8.valid_up_to();
@@ -32,7 +38,11 @@ pub trait Commands {
     type Input: Write;
     type Output: Read;
 
-    fn git(&mut self, command: &mut Command) -> io::Result<ExitStatus>;
+    fn capture(&mut self, command: &mut Command) -> io::Result<Output>;
+    fn reader_git(&self, repo: &Path) -> io::Result<PathBuf> {
+        let path = std::env::var_os("PATH").ok_or_else(|| io::Error::other("KeyError: 'PATH'"))?;
+        crate::reader::find_git(repo, &path)
+    }
     fn start(
         &mut self,
         command: Command,
@@ -76,8 +86,8 @@ unsafe impl Send for ExecList {}
 // SAFETY: neither the array nor its pointees can be mutated through shared access.
 unsafe impl Sync for ExecList {}
 
-// The programs are bare names. Like subprocess, search the child's PATH
-// after chdir and never interpret an unrecognized executable via /bin/sh.
+// Search the child's PATH after chdir for bare names. An explicit adapter
+// path gets one attempt. Never interpret bad executables via /bin/sh.
 fn direct_exec(command: &mut Command, new_session: bool) -> io::Result<()> {
     let mut env: BTreeMap<_, _> = std::env::vars_os().collect();
     for (key, value) in command.get_envs() {
@@ -91,9 +101,13 @@ fn direct_exec(command: &mut Command, new_session: bool) -> io::Result<()> {
         .get(OsStr::new("PATH"))
         .map_or(OsStr::new("/bin:/usr/bin"), OsString::as_os_str);
     let program = command.get_program();
-    let candidates = std::env::split_paths(path)
-        .map(|dir| CString::new(dir.join(program).into_os_string().into_vec()))
-        .collect::<Result<Vec<_>, _>>()?;
+    let candidates = if Path::new(program).is_absolute() {
+        vec![CString::new(program.to_owned().into_vec())?]
+    } else {
+        std::env::split_paths(path)
+            .map(|dir| CString::new(dir.join(program).into_os_string().into_vec()))
+            .collect::<Result<Vec<_>, _>>()?
+    };
     let args = ExecList::new(
         std::iter::once(program)
             .chain(command.get_args())
@@ -136,9 +150,9 @@ impl Commands for System {
     type Input = ChildStdin;
     type Output = io::PipeReader;
 
-    fn git(&mut self, command: &mut Command) -> io::Result<ExitStatus> {
+    fn capture(&mut self, command: &mut Command) -> io::Result<Output> {
         direct_exec(command, false)?;
-        Ok(command.stdin(Stdio::inherit()).output()?.status)
+        command.stdin(Stdio::inherit()).output()
     }
 
     fn start(
@@ -328,9 +342,7 @@ impl<L: Leader, I: Write, O: Read> Session<L, I, O> {
             .read_to_end(&mut bytes)?;
         self.output.take();
         let status = self.leader.wait()?;
-        let text =
-            String::from_utf8(bytes).map_err(|e| decode_error(e.as_bytes(), e.utf8_error()))?;
-        Ok((status, text.replace("\r\n", "\n").replace('\r', "\n")))
+        Ok((status, decode_text(&bytes)?))
     }
 
     pub fn cleanup(&mut self) -> io::Result<()> {

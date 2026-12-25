@@ -2,6 +2,7 @@ mod builds;
 mod fixture;
 mod policy;
 mod process;
+mod reader;
 
 use std::env;
 use std::ffi::{OsStr, OsString};
@@ -17,6 +18,7 @@ const MARKER: &str = "producer entered";
 
 #[derive(Clone, Copy)]
 enum Case {
+    Reader,
     Phases,
     Failed,
     Terminated,
@@ -27,32 +29,38 @@ enum Case {
     SkipPhases,
 }
 
-const NAMED: [(&str, Case); 8] = [
-    (
-        "test_main_and_linked_worktrees_wait_across_all_build_phases",
-        Case::Phases,
-    ),
-    (
-        "test_failed_build_preserves_status_and_releases_waiter",
-        Case::Failed,
-    ),
-    ("test_terminated_build_releases_waiter", Case::Terminated),
+// The class loader discovers methods alphabetically. The managed caller's
+// eight individual selections have a different order.
+const NAMED: [(&str, Case); 9] = [
     (
         "test_cancelled_waiter_leaves_holder_and_next_waiter_intact",
         Case::Cancelled,
     ),
     (
-        "test_unrelated_repositories_build_independently",
-        Case::Unrelated,
+        "test_failed_build_preserves_status_and_releases_waiter",
+        Case::Failed,
+    ),
+    (
+        "test_linked_reader_materializes_pinned_sources_with_offline_origin",
+        Case::Reader,
+    ),
+    (
+        "test_main_and_linked_worktrees_wait_across_all_build_phases",
+        Case::Phases,
     ),
     (CASE, Case::MissingIdentity),
+    (
+        "test_skip_lock_does_not_block_other_builds_during_any_package_phase",
+        Case::SkipPhases,
+    ),
     (
         "test_skip_lock_runs_while_another_build_holds_lock_without_releasing_it",
         Case::SkipLock,
     ),
+    ("test_terminated_build_releases_waiter", Case::Terminated),
     (
-        "test_skip_lock_does_not_block_other_builds_during_any_package_phase",
-        Case::SkipPhases,
+        "test_unrelated_repositories_build_independently",
+        Case::Unrelated,
     ),
 ];
 
@@ -133,6 +141,7 @@ fn diagnostic(error: &io::Error) -> String {
         return error.to_string();
     };
     let kind = match errno {
+        libc::EEXIST => "FileExistsError",
         libc::EPERM | libc::EACCES => "PermissionError",
         libc::ENOENT => "FileNotFoundError",
         libc::ENOTDIR => "NotADirectoryError",
@@ -193,41 +202,70 @@ fn is_value(arg: &OsStr) -> bool {
     policy::option_value(bytes, known_name, decimal)
 }
 
-impl Report {
-    fn finish(&self, out: &mut impl Write, label: &str, elapsed: Duration) -> io::Result<u8> {
-        let mut counts = Vec::new();
-        if self.failure.is_some() {
+// Print each status at completion, then group the details by category
+// after the last case. A single test may have several cleanup errors.
+#[derive(Default)]
+struct Summary {
+    ran: usize,
+    errors: Vec<(String, io::Error)>,
+    failures: Vec<(String, String)>,
+}
+
+impl Summary {
+    fn record(&mut self, out: &mut impl Write, label: &str, report: Report) -> io::Result<()> {
+        self.ran += 1;
+        let mut printed = false;
+        if let Some(message) = report.failure {
             writeln!(out, "FAIL")?;
-            counts.push("failures=1".to_owned());
+            self.failures.push((label.to_owned(), message));
+            printed = true;
         }
-        for (i, _) in self.errors.iter().enumerate() {
-            if i > 0 || self.failure.is_some() {
+        for error in report.errors {
+            if printed {
                 write!(out, "{label} ... ")?;
             }
             writeln!(out, "ERROR")?;
+            self.errors.push((label.to_owned(), error));
+            printed = true;
         }
-        if !self.errors.is_empty() {
-            counts.push(format!("errors={}", self.errors.len()));
-        }
-        if counts.is_empty() {
+        if !printed {
             writeln!(out, "ok")?;
         }
+        out.flush()
+    }
+
+    fn finish(self, out: &mut impl Write, elapsed: Duration) -> io::Result<u8> {
         writeln!(out)?;
-        for error in &self.errors {
+        for (label, error) in &self.errors {
             let error = diagnostic(error);
             writeln!(out, "{RULE}\nERROR: {label}\n{DASH}\n{error}\n")?;
         }
-        if let Some(message) = &self.failure {
+        for (label, message) in &self.failures {
             writeln!(
                 out,
                 "{RULE}\nFAIL: {label}\n{DASH}\nAssertionError: {message}\n"
             )?;
         }
-        writeln!(out, "{DASH}\nRan 1 test in {:.3}s\n", elapsed.as_secs_f64())?;
-        let code = policy::exit_code(self.failure.is_some(), self.errors.len());
+        let plural = if self.ran == 1 { "" } else { "s" };
+        writeln!(
+            out,
+            "{DASH}\nRan {} test{plural} in {:.3}s\n",
+            self.ran,
+            elapsed.as_secs_f64()
+        )?;
+        let failed = self.failures.len();
+        let errors = self.errors.len();
+        let code = policy::exit_code(failed, errors);
         if code == 0 {
             writeln!(out, "OK")?;
         } else {
+            let mut counts = Vec::new();
+            if failed > 0 {
+                counts.push(format!("failures={failed}"));
+            }
+            if errors > 0 {
+                counts.push(format!("errors={errors}"));
+            }
             writeln!(out, "FAILED ({})", counts.join(", "))?;
         }
         Ok(code)
@@ -304,14 +342,11 @@ fn try_run(
     let Some(repo) = repo else {
         return usage(out, "the following arguments are required: --repository");
     };
-    if !suite || case.is_none() {
-        return usage(
-            out,
-            "this native slice requires build-lock and one named --case",
-        );
+    if !suite {
+        return usage(out, "the following arguments are required: suite");
     }
-    let case = case.unwrap();
-    if !case.as_encoded_bytes().starts_with(b"test_") {
+    let case = case.as_deref().filter(|s| !s.is_empty());
+    if case.is_some_and(|s| !s.as_bytes().starts_with(b"test_")) {
         return usage(
             out,
             "--case requires a named build-lock or runner-diagnostics test",
@@ -324,20 +359,36 @@ fn try_run(
             return Ok(1);
         }
     };
-    let Some((name, selected)) = NAMED.into_iter().find(|(name, _)| case == *name) else {
-        writeln!(
-            out,
-            "{NAME}: unimplemented build-lock case: {}",
-            displayed_os(&case)
-        )?;
-        return Ok(1);
-    };
-    let label = format!("{name} (lean_build_lock_contract.LeanBuildLockTests.{name})");
     let start = Instant::now();
-    write!(out, "{label} ... ")?;
-    out.flush()?;
-    let report = fixture::run(&repo, commands, selected);
-    report.finish(out, &label, start.elapsed())
+    let mut summary = Summary::default();
+    let cases = if let Some(case) = case {
+        let Some(entry) = NAMED.iter().find(|(name, _)| case == *name) else {
+            // The loader reports a missing method as one failed lookup.
+            let name = displayed_os(case);
+            let part = name.split('.').next().expect("method name");
+            let label = format!("{part} (unittest.loader._FailedTest.{part})");
+            write!(out, "{label} ... ")?;
+            out.flush()?;
+            let mut report = Report::default();
+            report.errors.push(io::Error::other(format!(
+                "AttributeError: type object 'LeanBuildLockTests' has no attribute '{}'",
+                part
+            )));
+            summary.record(out, &label, report)?;
+            return summary.finish(out, start.elapsed());
+        };
+        std::slice::from_ref(entry)
+    } else {
+        &NAMED[..]
+    };
+    for &(name, selected) in cases {
+        let label = format!("{name} (lean_build_lock_contract.LeanBuildLockTests.{name})");
+        write!(out, "{label} ... ")?;
+        out.flush()?;
+        let report = fixture::run(&repo, commands, selected);
+        summary.record(out, &label, report)?;
+    }
+    summary.finish(out, start.elapsed())
 }
 
 fn main() -> ExitCode {

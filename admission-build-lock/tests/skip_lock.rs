@@ -90,8 +90,8 @@ impl Commands for Builds {
     type Input = Reply;
     type Output = Cursor<&'static [u8]>;
 
-    fn git(&mut self, command: &mut Command) -> io::Result<ExitStatus> {
-        self.setup.git(command)
+    fn capture(&mut self, command: &mut Command) -> io::Result<std::process::Output> {
+        self.setup.capture(command)
     }
 
     fn start(&mut self, cmd: Command) -> io::Result<Session<Make, Reply, Self::Output>> {

@@ -1,10 +1,9 @@
 # Admission build-lock contract
 
-This Unix executable runs each of the eight named cases for the
-[LeanCacheScript caller](https://github.com/the-omega-institute/trureturing-tools/blob/0fec2a109572746575deca258deb22cbe4aa9116/tools/tests/StrataLint.LeanCacheScript.Tests/LeanBuildLockScriptTests.cs).
-Keep the installed Admission selector on its pinned release. The offline
-reader and whole-suite discovery remain outside this slice. An unsupported
-selection fails without dispatching another runner.
+This Unix executable runs the nine methods of LeanBuildLockTests. The
+[LeanCacheScript caller](https://github.com/the-omega-institute/trureturing-tools/blob/0fec2a109572746575deca258deb22cbe4aa9116/tools/tests/StrataLint.LeanCacheScript.Tests/LeanBuildLockScriptTests.cs)
+selects eight build cases individually. The class also contains a linked
+reader case. Keep the installed Admission selector on its pinned release.
 
 ## Run from an isolated installation
 
@@ -24,12 +23,46 @@ target/release/trureturing-cache-publish-contracts build-lock \
 target/release/trureturing-cache-publish-contracts build-lock \
   --repository "$TRURETURING_LEAN_CACHE_SCRIPT_INPUTS" \
   --case test_skip_lock_runs_while_another_build_holds_lock_without_releasing_it
+target/release/trureturing-cache-publish-contracts build-lock \
+  --repository "$TRURETURING_LEAN_CACHE_SCRIPT_INPUTS" \
+  --case test_linked_reader_materializes_pinned_sources_with_offline_origin
+target/release/trureturing-cache-publish-contracts build-lock \
+  --repository "$TRURETURING_LEAN_CACHE_SCRIPT_INPUTS"
 ~~~
 
 The Rust fixture creates a main checkout, two linked worktrees and a native
 producer. Run only against trusted inputs. The fixture does not invoke the
-managed suite or the Python runner. The supplied Makefile and launcher are
-the subjects of the tests and retain their own dependencies.
+managed suite or the Python runner. The supplied Makefile, launcher and
+reader adapter are the subjects of the tests. They retain their own
+dependencies, including Python in the original launcher and adapter.
+
+## Discovery and reporting
+
+Omit --case or pass an empty name to run all nine tests in method-name
+order. This runs cancellation, failed build, offline reader, all phases,
+missing identity, bypass across phases, bypass during contention,
+termination and unrelated repositories. Each test gets a fresh fixture.
+Stop its assertions at the first failure, run its cleanups and continue
+with the next test. A missing test method reports one loader error without
+starting a fixture. An invalid name without the test_ prefix is a usage error.
+
+The command reports each status immediately. After the last test it lists
+errors before assertion failures and emits one summary. A test can contribute
+both a failure and multiple cleanup errors. Any such result makes the entire
+run fail. A diagnostic stream error stops further dispatch.
+
+## Offline reader
+
+The [reader fixture](src/reader.rs) initializes separate Git repositories
+under .lake/packages/dep in the main checkout and first linked tree. It
+commits Dep.lean with value 1, records HEAD, changes the working copy to
+value 2 and creates .lake/build/Dep.olean in the donor. The reader has an
+unreachable origin. Resolve Git in the original repository and pass that
+path as STRATALINT_LEAN_READER_GIT, with GIT_ALLOW_PROTOCOL=file, to the
+linked tree's adapter. Run fetch, detached checkout and remote prune from
+the reader package. A command error stops this sequence. Read Dep.lean as
+strict UTF-8 with universal newlines. Check the exact committed text before
+testing that the reader package contains no .lake path.
 
 ## Named protocols
 
@@ -104,7 +137,7 @@ ESRCH proceeds to wait and close any remaining pipes. Every other signal
 error remains visible. A denied kill with a live child can leave processes
 behind. The caller retains its external hang guard.
 
-The selected case emits the test name and result on stderr, leaves stdout
+The runner emits test names and results on stderr, leaves stdout
 empty and exits 0 for success or 1 for failure or error. Usage errors exit 2.
 A failed diagnostic write or flush exits 120. An initial report failure
 prevents fixture setup.
@@ -121,12 +154,13 @@ again. Neither step changes a host pin.
 ## Verification and origin
 
 Run the registered admission-build-lock-tests unit. Its Rust tests substitute
-Git, Make, launcher I/O, waits and group signals at their boundaries. The pinned
+Git, the reader adapter, Make, launcher I/O, waits and group signals at their boundaries. The pinned
 Verus check in the [workflow](../.github/workflows/admission-build-lock.yml)
 verifies the production byte search, assertion priority, group error policy,
 option precedence, exec error retention, deferral at the first UTF-8
 error given the decoder facts and EOF, exact line comparisons, phase
-counts, leader status checks, lock probe decisions and final exit decisions in
+counts, leader status checks, lock probe decisions, reader assertion priority
+and the aggregate exit decision in
 [policy.rs](src/policy.rs). File operations, flock, PATH construction, execve,
 Git, session creation, OS signals, stream transport, option name lookup,
 Unicode classification, UTF-8 decoding, reporting and clock readings are

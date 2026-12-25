@@ -31,9 +31,9 @@ fn expect(line: &str, message: &str) -> Check {
     Err(Problem::Failure(line_difference(&expected, line)))
 }
 
-// Both expected messages are single ASCII lines. Keep the short repr in
-// the header separate from the full line difference in the assertion.
-fn line_difference(expected: &str, line: &str) -> String {
+// Each expected value is one ASCII line. The reader may also see added
+// lines before or after the pinned source.
+pub(crate) fn line_difference(expected: &str, line: &str) -> String {
     let left = quoted(expected);
     let mut right = quoted(line);
     let len = right.chars().count();
@@ -63,17 +63,39 @@ fn line_difference(expected: &str, line: &str) -> String {
     } else {
         format!("{line}\n")
     };
+    let lines = actual.split_inclusive([
+        '\n', '\x0b', '\x0c', '\x1c', '\x1d', '\x1e', '\u{85}', '\u{2028}', '\u{2029}',
+    ]);
+    // Prefer an exact line. The original differ otherwise searches a
+    // ten-line window on either side of the expected line.
+    let equal = lines.clone().position(|part| part == expected);
+    let mut matched = false;
+    let mut diff = String::from("\n");
+    for (i, part) in lines.enumerate() {
+        if equal == Some(i) {
+            diff.push_str(&format!("  {expected}"));
+            matched = true;
+        } else if equal.is_none()
+            && !matched
+            && i <= 10
+            && let Some((minus, plus)) = line_marks(expected, part)
+        {
+            diff.push_str(&format!("- {expected}{minus}+ {part}{plus}"));
+            matched = true;
+        } else {
+            diff.push_str("+ ");
+            diff.push_str(part);
+        }
+    }
     // With a missing terminator the comparison appends a newline to both
     // strings, leaving an extra blank line on the expected side.
-    let mut diff = if actual == expected {
-        format!("\n  {expected}")
-    } else if let Some((minus, plus)) = line_marks(expected, &actual) {
-        format!("\n- {expected}{minus}+ {actual}{plus}")
-    } else if terminated {
-        format!("\n- {expected}+ {actual}")
-    } else {
-        format!("\n+ {actual}- {expected}")
-    };
+    if !matched {
+        let shorter = !terminated && actual.lines().count() == 1;
+        diff.insert_str(
+            if shorter { diff.len() } else { 1 },
+            &format!("- {expected}"),
+        );
+    }
     if !terminated {
         diff.push_str("- \n");
     }
@@ -261,13 +283,7 @@ struct Builds<'a, C: Commands> {
 
 impl<C: Commands> Builds<'_, C> {
     fn start(&mut self, checkout: &str, mut cmd: Command, message: &str) -> Result<usize, Problem> {
-        for (key, value) in self.template.get_envs() {
-            if let Some(value) = value {
-                cmd.env(key, value);
-            } else {
-                cmd.env_remove(key);
-            }
-        }
+        crate::fixture::copy_environment(self.template, &mut cmd);
         cmd.current_dir(self.dir.join(checkout));
         let program = cmd.get_program().to_owned();
         let child = self
@@ -368,7 +384,7 @@ impl<C: Commands> Builds<'_, C> {
                 self.finish(normal)?;
                 return self.phases(bypass, All, false);
             }
-            Case::MissingIdentity => unreachable!("noninteractive case"),
+            Case::MissingIdentity | Case::Reader => unreachable!("noninteractive case"),
         }
         probe(self.lock, false)
     }
