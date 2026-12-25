@@ -62,10 +62,25 @@ best-effort fallback. Without either witness, stop before reading full-project
 source and suppress the unattributed runtime list. Never use stdout to
 select a library.
 
+At a Linux exec stop for a forwarded muxer, compare its stdout descriptor
+with the captured pipe and read its initial environment through procfs.
+Retain only the three [host roll-forward settings](https://github.com/dotnet/dotnet/blob/c2435c3e0f46de784341ac3ed62863ce77e117b4/src/runtime/src/native/corehost/runtime_config.cpp#L15-L37).
+Apply their observed values or absence to both resolver calls and the SDK
+commands. No other child environment variables are copied back. When the
+muxer's stdout is redirected, preserve the forwarder's entire prefix and
+exclude the hidden target output from the transcript. Restore and build
+still run in order. A hidden compiler observation cannot establish success.
+
+Where the stop or procfs observation is unavailable, equivalence requires
+the forwarder to preserve the affected pipe or roll-forward settings.
+These checks concern the driver's captured streams. They do not reproduce
+the contents of a separate file selected by a forwarder or arbitrary
+changes to the target environment.
+
 [The native resolver](src/bin/resolve-framework.rs) uses SDK nethost and
 that installation's hostfxr in separate child processes. Obtain one reference
-inventory via the native muxer entry point. Remove exactly one matching
-suffix from the launcher's stdout. An unmatched inventory cannot yield a
+inventory via the native muxer entry point. For a visible muxer, remove
+exactly one matching suffix from stdout. An unmatched inventory cannot yield a
 proof. Initialize the target framework configuration without running an
 application. Forward the host's errors with the native driver's application
 path.
@@ -111,10 +126,11 @@ and infrastructure or usage errors return 2. Restore the entire previous
 profile to roll back. There is no fallback to another installation.
 
 [Production Verus functions](src/policy.rs) check argument and byte
-equality, project selection, a single exact inventory suffix, the branches given launcher success and SDK
-location predicates, byte order marks, stage status, row equality and the
-final conjunction. Execution order, target identification, trace parsing
-and FFI remain outside the proofs. Trust the
+equality, project selection, prefix length given stdout routing and inventory,
+the branches given launcher success and SDK location predicates, byte
+order marks, stage status, row equality and the final conjunction.
+Execution order, target identification, trace parsing, descriptor and
+environment observation and FFI remain outside the proofs. Trust the
 pinned inputs, SHA-256, archive and filesystem operations, process handling,
 text and XML decoding, regular expressions, sorting, SDK host, compiler and
 analyzer. Rust tests use a command double for the SDK. Real compiler

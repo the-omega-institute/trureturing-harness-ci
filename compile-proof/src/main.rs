@@ -198,6 +198,7 @@ fn run(name: &str, interrupted: &AtomicUsize, response: &mut Response) -> Result
     let capture::Launch {
         output: launch,
         root: sdk_root,
+        forwarding,
     } = capture::launch(cwd, &engine, interrupted)?;
     // Preserve the forwarding command's bytes on infrastructure failures.
     response.stdout = launch.stdout;
@@ -226,8 +227,10 @@ fn run(name: &str, interrupted: &AtomicUsize, response: &mut Response) -> Result
         |args: &[&str], fixture_build: bool, stage: &str| -> Result<Option<CompilerObservation>> {
             // Only completed invocations contribute to the transcript.
             let (raw_exit, diagnostics) =
-                capture::dotnet(cwd, &engine, &sdk_root, args, interrupted)?;
-            response.stdout.extend_from_slice(diagnostics.as_bytes());
+                capture::dotnet(cwd, &engine, &sdk_root, &forwarding, args, interrupted)?;
+            if !forwarding.redirected {
+                response.stdout.extend_from_slice(diagnostics.as_bytes());
+            }
             if !policy::completed(fixture_build, raw_exit) {
                 writeln!(
                     response.stderr,
@@ -288,9 +291,10 @@ fn run(name: &str, interrupted: &AtomicUsize, response: &mut Response) -> Result
     // The outer command parsed one JSON observation. Keep the parser's
     // diagnostics for malformed forwarder text. Even valid JSON from the
     // launcher must never supply or replace compiler observations.
-    if response.stdout[..prefix]
-        .iter()
-        .any(|b| !matches!(b, b' ' | b'\n' | b'\r' | b'\t'))
+    if forwarding.redirected
+        || response.stdout[..prefix]
+            .iter()
+            .any(|b| !matches!(b, b' ' | b'\n' | b'\r' | b'\t'))
     {
         let bytes = std::mem::take(&mut response.stdout);
         serde_json::from_slice::<serde_json::Value>(&bytes[..prefix])?;

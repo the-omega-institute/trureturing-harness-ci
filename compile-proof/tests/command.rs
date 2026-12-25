@@ -25,6 +25,8 @@ fn main() {
         let root = env::var("BASE").unwrap();
         assert_eq!(Path::new(&env::args_os().nth(1).unwrap()), Path::new(&root));
         let case = env::var("CASE").unwrap();
+        #[cfg(target_os = "linux")]
+        check_roll_forward(&case);
         if env::args().nth(2).as_deref() == Some("--list-runtimes") {
             if case != "no framework" {
                 print!("{}", inventory(&root));
@@ -469,6 +471,9 @@ fn forwarded(cli: &Path, bin: &Path, host: &Path, scratch: &Path) {
             .env("PATH", &proxy)
             .env("BASE", bin)
             .env("LOG", &log)
+            .env("DOTNET_ROLL_FORWARD", "Disable")
+            .env("DOTNET_ROLL_FORWARD_ON_NO_CANDIDATE_FX", "1")
+            .env("DOTNET_ROLL_FORWARD_TO_PRERELEASE", "0")
             .env("TMPDIR", scratch)
             .env("PROOF", BAN)
             .env("CASE", case)
@@ -528,6 +533,18 @@ fn forwarded(cli: &Path, bin: &Path, host: &Path, scratch: &Path) {
         );
     }
     let list = inventory(bin.to_str().unwrap());
+    #[cfg(target_os = "linux")]
+    run(
+        "masked missing",
+        2,
+        list.as_bytes(),
+        format!(
+            "proxy\nINFRASTRUCTURE_FAILURE compile-proof: Could not find file '{}'.\n",
+            host.canonicalize().unwrap().join(SOURCE).display()
+        )
+        .as_bytes(),
+        "",
+    );
     run(
         "repeated missing",
         2,
@@ -583,6 +600,39 @@ fn forwarded(cli: &Path, bin: &Path, host: &Path, scratch: &Path) {
         b"proxy\nINFRASTRUCTURE_FAILURE compile-proof restore failed\n",
         "restore\n",
     );
+    #[cfg(target_os = "linux")]
+    {
+        run(
+            "masked",
+            2,
+            b"",
+            b"INFRASTRUCTURE_FAILURE compile-proof: expected value at line 1 column 1\n",
+            "restore\nbuild\n",
+        );
+        run(
+            "quiet",
+            2,
+            b"",
+            b"INFRASTRUCTURE_FAILURE compile-proof: EOF while parsing a value at line 1 column 0\n",
+            "restore\nbuild\n",
+        );
+        run(
+            "masked restore",
+            2,
+            list.as_bytes(),
+            b"proxy\nINFRASTRUCTURE_FAILURE compile-proof restore failed\n",
+            "restore\n",
+        );
+        run(
+            "override",
+            0,
+            format!(
+                "{RESTORE}{BAN_ERROR}{BAN_ERROR}EXPECTED_DIAGNOSTIC {{\"proof\":\"{BAN}\",\"diagnostic\":\"RS0030\",\"status\":\"matched\",\"raw_exit\":1}}\n"
+            ).as_bytes(),
+            b"",
+            "restore\nbuild\n",
+        );
+    }
     fs::rename(fifo, host.join(SOURCE)).unwrap();
 }
 
@@ -853,6 +903,14 @@ fn launcher_prefix_memory() {
         Some(5)
     );
     let repeated = [inventory.as_slice(), inventory].concat();
+    assert_eq!(
+        trureturing_admission::visible_prefix(inventory, inventory, true),
+        Some(65)
+    );
+    assert_eq!(
+        trureturing_admission::visible_prefix(inventory, inventory, false),
+        Some(0)
+    );
     assert_eq!(repeated.len(), 130);
     assert_eq!(
         trureturing_admission::launcher_prefix(&repeated, inventory),
@@ -862,6 +920,23 @@ fn launcher_prefix_memory() {
 
 fn inventory(root: &str) -> String {
     format!("Microsoft.NETCore.App 10.0.3 [{root}/shared/Microsoft.NETCore.App]\n")
+}
+
+#[cfg(target_os = "linux")]
+fn check_roll_forward(case: &str) {
+    let expected = match case {
+        "clear environment" => [None, None, None],
+        "override" => [Some("LatestPatch"), None, Some("1")],
+        _ => return,
+    };
+    let keys = [
+        "DOTNET_ROLL_FORWARD",
+        "DOTNET_ROLL_FORWARD_ON_NO_CANDIDATE_FX",
+        "DOTNET_ROLL_FORWARD_TO_PRERELEASE",
+    ];
+    for (key, value) in keys.into_iter().zip(expected) {
+        assert_eq!(env::var(key).ok().as_deref(), value, "{case}: {key}");
+    }
 }
 
 fn mock_compiler() -> ! {
@@ -891,16 +966,23 @@ fn mock_compiler() -> ! {
         if env::current_exe().unwrap().parent().unwrap() != Path::new(&bin) {
             writeln!(log, "proxy").unwrap();
             eprintln!("proxy");
+            let mut target = Command::new(Path::new(&bin).join("dotnet"));
+            target.args(&args);
             #[cfg(target_os = "linux")]
             if case == "clear environment" {
                 writeln!(log, "{}", args[0]).unwrap();
-                panic!(
-                    "{}",
-                    Command::new(Path::new(&bin).join("dotnet"))
-                        .env_clear()
-                        .args(&args)
-                        .exec()
-                );
+                target.env_clear();
+            } else if case.starts_with("masked") || case == "quiet" {
+                if case != "quiet" {
+                    print!("{}", inventory(&bin));
+                    std::io::stdout().flush().unwrap();
+                }
+                target.stdout(Stdio::null());
+            } else if case == "override" {
+                target
+                    .env("DOTNET_ROLL_FORWARD", "LatestPatch")
+                    .env_remove("DOTNET_ROLL_FORWARD_ON_NO_CANDIDATE_FX")
+                    .env("DOTNET_ROLL_FORWARD_TO_PRERELEASE", "1");
             }
             if case.starts_with("repeated") {
                 print!("{}", inventory(&bin));
@@ -912,12 +994,7 @@ fn mock_compiler() -> ! {
                 std::io::stdout().write_all(b"outer\xff").unwrap();
                 std::io::stdout().flush().unwrap();
             }
-            panic!(
-                "{}",
-                Command::new(Path::new(&bin).join("dotnet"))
-                    .args(&args)
-                    .exec()
-            );
+            panic!("{}", target.exec());
         }
         writeln!(log, "{}", args[0]).unwrap();
     }
@@ -951,6 +1028,8 @@ fn mock_compiler() -> ! {
         }
         process::exit(0)
     }
+    #[cfg(target_os = "linux")]
+    check_roll_forward(&case);
     let error = if cap { CAP_ERROR } else { BAN_ERROR };
     if args == ["restore", project, "--locked-mode", "-nr:false"] {
         if cap && !Path::new(ENGINE).is_file() {
@@ -980,7 +1059,10 @@ fn mock_compiler() -> ! {
         if case == "restore diagnostic" {
             eprint!("{error}");
         }
-        process::exit(i32::from(case == "restore" || case == "repeated restore"));
+        process::exit(i32::from(matches!(
+            case.as_str(),
+            "restore" | "repeated restore" | "masked restore"
+        )));
     }
     if args
         == [

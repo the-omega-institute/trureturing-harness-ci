@@ -101,6 +101,18 @@ pub fn launcher_prefix(bytes: &[u8], inventory: &[u8]) -> (n: Option<usize>)
     Some(start)
 }
 
+// All visible stdout belongs to the forwarder when the muxer's stdout
+// goes elsewhere. In particular, an identical list is still a prefix.
+pub fn visible_prefix(bytes: &[u8], inventory: &[u8], redirected: bool) -> (n: Option<usize>)
+    ensures
+        redirected ==> n == Some(bytes.len()),
+        !redirected ==> (n.is_some() <==> (inventory.len() <= bytes.len()
+            && bytes@.skip(bytes.len() - inventory.len()) == inventory@)),
+        !redirected && n.is_some() ==> n.unwrap() + inventory.len() == bytes.len(),
+{
+    if redirected { Some(bytes.len()) } else { launcher_prefix(bytes, inventory) }
+}
+
 pub enum SdkLocation { Host, Project, Search }
 
 pub fn sdk_location(host: bool, local: bool) -> (location: SdkLocation)

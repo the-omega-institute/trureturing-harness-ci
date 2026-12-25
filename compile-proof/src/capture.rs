@@ -27,10 +27,73 @@ const SIGNAL_INTERVAL: Duration = Duration::from_millis(100);
 struct Launcher {
     pid: u32,
     live: Option<PathBuf>,
+    forwarding: Forwarding,
     #[cfg(target_os = "linux")]
     first_exec: bool,
     #[cfg(target_os = "linux")]
     watching: bool,
+}
+
+// The native host uses these three settings when resolving runtimeconfig.
+// Keep absent keys distinct from an unobserved environment.
+const ROLL_FORWARD: [&str; 3] = [
+    "DOTNET_ROLL_FORWARD",
+    "DOTNET_ROLL_FORWARD_ON_NO_CANDIDATE_FX",
+    "DOTNET_ROLL_FORWARD_TO_PRERELEASE",
+];
+type RollForward = [Option<std::ffi::OsString>; ROLL_FORWARD.len()];
+
+#[derive(Default)]
+pub struct Forwarding {
+    pub redirected: bool,
+    settings: Option<RollForward>,
+}
+
+impl Forwarding {
+    // Inspect only the stopped muxer we launched, before it can run.
+    #[cfg(target_os = "linux")]
+    fn roll_forward(pid: u32) -> io::Result<RollForward> {
+        use std::io::{BufRead, BufReader};
+        let file = std::fs::File::open(format!("/proc/{pid}/environ"))?;
+        let mut settings = RollForward::default();
+        // Never log or propagate the environment. Only retain the first
+        // value of each host policy key, as getenv does.
+        for entry in BufReader::new(file).split(0) {
+            let entry = entry?;
+            if let Some(pos) = entry.iter().position(|&b| b == b'=') {
+                for (key, value) in ROLL_FORWARD.iter().zip(&mut settings) {
+                    if value.is_none() && key.as_bytes() == &entry[..pos] {
+                        *value = Some(OsStr::from_bytes(&entry[pos + 1..]).to_owned());
+                    }
+                }
+            }
+        }
+        Ok(settings)
+    }
+
+    // A forwarder can print its own inventory and redirect the muxer's stdout.
+    #[cfg(target_os = "linux")]
+    fn redirected(pid: u32, stdout: i32) -> io::Result<bool> {
+        use std::os::unix::fs::MetadataExt;
+        let pipe = std::fs::metadata(format!("/proc/self/fd/{stdout}"))?;
+        match std::fs::metadata(format!("/proc/{pid}/fd/1")) {
+            Ok(fd) => Ok((fd.dev(), fd.ino()) != (pipe.dev(), pipe.ino())),
+            Err(e) if e.kind() == io::ErrorKind::NotFound => Ok(true),
+            Err(e) => Err(e),
+        }
+    }
+
+    fn configure(&self, cmd: &mut Command) {
+        if let Some(settings) = &self.settings {
+            for (key, value) in ROLL_FORWARD.iter().zip(settings) {
+                if let Some(value) = value {
+                    cmd.env(key, value);
+                } else {
+                    cmd.env_remove(key);
+                }
+            }
+        }
+    }
 }
 
 fn traced_root(dir: &Path, pid: u32) -> Option<PathBuf> {
@@ -128,7 +191,7 @@ impl Launcher {
         }
     }
 
-    fn observe(&mut self) -> io::Result<()> {
+    fn observe(&mut self, stdout: i32) -> io::Result<()> {
         // SAFETY: wait for stops only, on our direct child. Do not consume
         // exit events: the pipe loop and group cleanup own the final wait.
         let mut info: libc::siginfo_t = unsafe { std::mem::zeroed() };
@@ -160,6 +223,14 @@ impl Launcher {
             self.first_exec = false;
             self.live = live_muxer(self.pid);
             if self.live.is_some() {
+                // Direct launches already have the caller's settings and pipe.
+                // Where procfs restricts either observation, fall back to the
+                // ordinary transparent-forwarder contract for that dimension.
+                if !first {
+                    self.forwarding.redirected =
+                        Forwarding::redirected(self.pid, stdout).unwrap_or(false);
+                    self.forwarding.settings = Forwarding::roll_forward(self.pid).ok();
+                }
                 request = libc::PTRACE_DETACH;
             } else if first {
                 // SAFETY: only the stopped child's exec notifications change.
@@ -191,6 +262,7 @@ impl Launcher {
 pub struct Launch {
     pub output: Output,
     pub root: Option<PathBuf>,
+    pub forwarding: Forwarding,
 }
 
 pub fn launch(cwd: &Path, engine: &Path, interrupted: &AtomicUsize) -> Result<Launch> {
@@ -212,8 +284,13 @@ pub fn launch(cwd: &Path, engine: &Path, interrupted: &AtomicUsize) -> Result<La
     #[cfg(target_os = "linux")]
     launcher.watch(&mut command, cwd, trace.is_some());
     let mut output = capture_process(&mut command, None, interrupted, Some(&mut launcher))?;
+    let forwarding = launcher.forwarding;
     if !output.status.success() {
-        return Ok(Launch { output, root: None });
+        return Ok(Launch {
+            output,
+            root: None,
+            forwarding,
+        });
     }
     let root = trace
         .as_ref()
@@ -225,42 +302,55 @@ pub fn launch(cwd: &Path, engine: &Path, interrupted: &AtomicUsize) -> Result<La
             .and_then(Path::parent)
             .ok_or("missing admission installation")?;
         let resolver = installation.join("native/resolve-framework");
-        let inventory = capture(
-            Command::new(&resolver)
-                .current_dir(cwd)
-                .args([dir.as_os_str(), OsStr::new("--list-runtimes")]),
-            None,
-            interrupted,
-        )?;
+        let resolve = || {
+            let mut cmd = Command::new(&resolver);
+            cmd.current_dir(cwd).arg(dir);
+            forwarding.configure(&mut cmd);
+            cmd
+        };
+        let inventory = capture(resolve().arg("--list-runtimes"), None, interrupted)?;
         if !inventory.status.success() {
             output.status = inventory.status;
-            output.stdout.extend(inventory.stdout);
+            if !forwarding.redirected {
+                output.stdout.extend(inventory.stdout);
+            }
             output.stderr.extend(inventory.stderr);
-            return Ok(Launch { output, root });
+            return Ok(Launch {
+                output,
+                root,
+                forwarding,
+            });
         }
         // Strip one whole inventory, never individual matching lines. A
         // forwarder's preceding bytes survive later infrastructure errors.
-        let prefix = crate::policy::launcher_prefix(&output.stdout, &inventory.stdout);
+        let prefix =
+            crate::policy::visible_prefix(&output.stdout, &inventory.stdout, forwarding.redirected);
         if let Some(n) = prefix {
             output.stdout.truncate(n);
         }
-        let resolved = capture(
-            Command::new(&resolver).current_dir(cwd).arg(dir),
-            None,
-            interrupted,
-        )?;
+        let resolved = capture(&mut resolve(), None, interrupted)?;
         output.status = resolved.status;
-        output.stdout.extend(resolved.stdout);
+        if !forwarding.redirected {
+            output.stdout.extend(resolved.stdout);
+        }
         output.stderr.extend(resolved.stderr);
         if prefix.is_none() && output.status.success() {
-            return Ok(Launch { output, root: None });
+            return Ok(Launch {
+                output,
+                root: None,
+                forwarding,
+            });
         }
     } else {
         // A successful opaque launcher has no attributable inventory. Do not
         // leak a runtime list or infer its hidden installation.
         output.stdout.clear();
     }
-    Ok(Launch { output, root })
+    Ok(Launch {
+        output,
+        root,
+        forwarding,
+    })
 }
 
 fn find_program(cwd: &Path) -> Option<PathBuf> {
@@ -292,6 +382,7 @@ pub fn dotnet(
     cwd: &Path,
     engine: &Path,
     root: &Path,
+    forwarding: &Forwarding,
     args: &[&str],
     interrupted: &AtomicUsize,
 ) -> Result<(i32, String)> {
@@ -310,6 +401,7 @@ pub fn dotnet(
         })?,
     };
     let mut cmd = Command::new(program);
+    forwarding.configure(&mut cmd);
     cmd.arg0("dotnet")
         .current_dir(cwd)
         .env("ProofEngineAssembly", engine)
@@ -505,6 +597,8 @@ fn capture_process(
     let deadline = budget.map(|limit| Instant::now() + limit);
     let mut read = || -> Result<Output> {
         let mut stdout = child.stdout.take().unwrap();
+        #[cfg(target_os = "linux")]
+        let stdout_fd = stdout.as_raw_fd();
         let mut stderr = child.stderr.take().unwrap();
         let mut poll = [stdout.as_raw_fd(), stderr.as_raw_fd()].map(|fd| libc::pollfd {
             fd,
@@ -535,7 +629,7 @@ fn capture_process(
             if let Some(slot) = launcher.as_deref_mut() {
                 #[cfg(target_os = "linux")]
                 {
-                    slot.observe()?;
+                    slot.observe(stdout_fd)?;
                     if !slot.watching {
                         launcher = None;
                     }
