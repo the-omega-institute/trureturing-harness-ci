@@ -2574,6 +2574,207 @@
       "edges": []
     },
     {
+      "path": "check-fast-capacity/.gitignore",
+      "owner": "host",
+      "surface": "product",
+      "cost": "unmeasured",
+      "edges": []
+    },
+    {
+      "path": "check-fast-capacity/Cargo.lock",
+      "owner": "check-fast-capacity",
+      "surface": "product",
+      "cost": "unmeasured",
+      "edges": [
+        {
+          "kind": "test-execution",
+          "to": "test:check-fast-capacity-tests"
+        }
+      ]
+    },
+    {
+      "path": "check-fast-capacity/Cargo.toml",
+      "owner": "check-fast-capacity",
+      "surface": "product",
+      "cost": "unmeasured",
+      "edges": [
+        {
+          "kind": "test-execution",
+          "to": "test:check-fast-capacity-tests"
+        }
+      ]
+    },
+    {
+      "path": "check-fast-capacity/LICENSE",
+      "owner": "host",
+      "surface": "documentation",
+      "cost": "unmeasured",
+      "edges": []
+    },
+    {
+      "path": "check-fast-capacity/README.md",
+      "owner": "host",
+      "surface": "documentation",
+      "cost": "unmeasured",
+      "edges": []
+    },
+    {
+      "path": "check-fast-capacity/rust-toolchain.toml",
+      "owner": "check-fast-capacity",
+      "surface": "product",
+      "cost": "unmeasured",
+      "edges": [
+        {
+          "kind": "test-execution",
+          "to": "test:check-fast-capacity-tests"
+        }
+      ]
+    },
+    {
+      "path": "check-fast-capacity/src/audit.rs",
+      "owner": "check-fast-capacity",
+      "surface": "product",
+      "cost": "unmeasured",
+      "edges": [
+        {
+          "kind": "test-execution",
+          "to": "test:check-fast-capacity-tests"
+        }
+      ]
+    },
+    {
+      "path": "check-fast-capacity/src/cases.rs",
+      "owner": "check-fast-capacity",
+      "surface": "product",
+      "cost": "unmeasured",
+      "edges": [
+        {
+          "kind": "test-execution",
+          "to": "test:check-fast-capacity-tests"
+        }
+      ]
+    },
+    {
+      "path": "check-fast-capacity/src/diagnostics.rs",
+      "owner": "check-fast-capacity",
+      "surface": "product",
+      "cost": "unmeasured",
+      "edges": [
+        {
+          "kind": "test-execution",
+          "to": "test:check-fast-capacity-tests"
+        }
+      ]
+    },
+    {
+      "path": "check-fast-capacity/src/fixtures.rs",
+      "owner": "check-fast-capacity",
+      "surface": "product",
+      "cost": "unmeasured",
+      "edges": [
+        {
+          "kind": "test-execution",
+          "to": "test:check-fast-capacity-tests"
+        }
+      ]
+    },
+    {
+      "path": "check-fast-capacity/src/index.rs",
+      "owner": "check-fast-capacity",
+      "surface": "product",
+      "cost": "unmeasured",
+      "edges": [
+        {
+          "kind": "test-execution",
+          "to": "test:check-fast-capacity-tests"
+        }
+      ]
+    },
+    {
+      "path": "check-fast-capacity/src/lib.rs",
+      "owner": "check-fast-capacity",
+      "surface": "product",
+      "cost": "unmeasured",
+      "edges": [
+        {
+          "kind": "test-execution",
+          "to": "test:check-fast-capacity-tests"
+        }
+      ]
+    },
+    {
+      "path": "check-fast-capacity/src/policy.rs",
+      "owner": "check-fast-capacity",
+      "surface": "product",
+      "cost": "unmeasured",
+      "edges": [
+        {
+          "kind": "test-execution",
+          "to": "test:check-fast-capacity-tests"
+        }
+      ]
+    },
+    {
+      "path": "check-fast-capacity/src/process/observations.rs",
+      "owner": "check-fast-capacity",
+      "surface": "product",
+      "cost": "unmeasured",
+      "edges": [
+        {
+          "kind": "test-execution",
+          "to": "test:check-fast-capacity-tests"
+        }
+      ]
+    },
+    {
+      "path": "check-fast-capacity/src/process/tree.rs",
+      "owner": "check-fast-capacity",
+      "surface": "product",
+      "cost": "unmeasured",
+      "edges": [
+        {
+          "kind": "test-execution",
+          "to": "test:check-fast-capacity-tests"
+        }
+      ]
+    },
+    {
+      "path": "check-fast-capacity/src/process.rs",
+      "owner": "check-fast-capacity",
+      "surface": "product",
+      "cost": "unmeasured",
+      "edges": [
+        {
+          "kind": "test-execution",
+          "to": "test:check-fast-capacity-tests"
+        }
+      ]
+    },
+    {
+      "path": "check-fast-capacity/tests/data/identities.tsv",
+      "owner": "check-fast-capacity-tests",
+      "surface": "product",
+      "cost": "unmeasured",
+      "edges": [
+        {
+          "kind": "test-execution",
+          "to": "test:check-fast-capacity-tests"
+        }
+      ]
+    },
+    {
+      "path": "check-fast-capacity/tests/unit/observations.rs",
+      "owner": "check-fast-capacity-tests",
+      "surface": "product",
+      "cost": "unmeasured",
+      "edges": [
+        {
+          "kind": "test-execution",
+          "to": "test:check-fast-capacity-tests"
+        }
+      ]
+    },
+    {
       "path": "admission-selftest/.gitignore",
       "owner": "host",
       "surface": "product",
@@ -3587,6 +3788,13 @@
       "timeout_seconds": 600,
       "output_limit_bytes": 2097152
     },
+    "test:check-fast-capacity-tests": {
+      "operations": [
+        "test.check-fast-capacity"
+      ],
+      "timeout_seconds": 600,
+      "output_limit_bytes": 2097152
+    },
     "test:admission-selftest-tests": {
       "operations": [
         "test.admission-selftest"
@@ -3676,6 +3884,10 @@
     },
     {
       "test": "architecture-inputs-tests",
+      "cost": "unmeasured"
+    },
+    {
+      "test": "check-fast-capacity-tests",
       "cost": "unmeasured"
     },
     {

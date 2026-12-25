@@ -29,6 +29,8 @@
     "research-amend-tests",
     "architecture-inputs",
     "architecture-inputs-tests",
+    "check-fast-capacity",
+    "check-fast-capacity-tests",
     "admission-selftest",
     "admission-selftest-tests",
     "check-fast-policy",
@@ -516,6 +518,43 @@
           "argv": [
             "-c",
             "cd architecture-inputs && exec cargo test --locked -j2"
+          ]
+        }
+      }
+    },
+    {
+      "id": "check-fast-capacity",
+      "kind": "production",
+      "language": "rust",
+      "root": "check-fast-capacity",
+      "test_project": "check-fast-capacity-tests",
+      "actions": {
+        "build": {
+          "operation": "build.check-fast-capacity",
+          "tool": "sh",
+          "argv": [
+            "-c",
+            "cd check-fast-capacity && exec cargo build --release --locked -j2"
+          ]
+        }
+      }
+    },
+    {
+      "id": "check-fast-capacity-tests",
+      "kind": "test",
+      "language": "rust",
+      "root": "check-fast-capacity/tests",
+      "tests_for": "check-fast-capacity",
+      "test_groups": {
+        "check-fast-capacity-tests": "execute"
+      },
+      "actions": {
+        "execute": {
+          "operation": "test.check-fast-capacity",
+          "tool": "sh",
+          "argv": [
+            "-c",
+            "cd check-fast-capacity && cargo test --locked -j2 && mkdir -p target && exec verus --crate-type=lib --no-cheating --no-external-by-default src/policy.rs -o target/libcheck_fast_capacity_proof.rlib"
           ]
         }
       }

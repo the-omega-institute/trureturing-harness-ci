@@ -31,6 +31,7 @@
       "research-deposit/target/",
       "research-amend/target/",
       "architecture-inputs/target/",
+      "check-fast-capacity/target/",
       "admission-selftest/target/",
       "check-fast-policy/target/",
       "admission-check-fast/target/",
@@ -123,6 +124,12 @@
           "test:architecture-inputs-tests"
         ],
         "report_path": ".chrono-harness/state/architecture-inputs-tests/check.json"
+      },
+      "check-fast-capacity-tests": {
+        "tests": [
+          "test:check-fast-capacity-tests"
+        ],
+        "report_path": ".chrono-harness/state/check-fast-capacity-tests/check.json"
       },
       "admission-selftest-tests": {
         "tests": [

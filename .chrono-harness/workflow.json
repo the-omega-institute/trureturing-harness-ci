@@ -31,6 +31,7 @@
       "research-deposit-tests",
       "research-amend-tests",
       "architecture-inputs-tests",
+      "check-fast-capacity-tests",
       "admission-selftest-tests",
       "check-fast-policy-tests",
       "admission-check-fast-tests",
