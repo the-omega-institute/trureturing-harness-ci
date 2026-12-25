@@ -268,6 +268,12 @@
       "tracked": false
     },
     {
+      "path": "trx-writer/target/",
+      "owner": "trx-writer",
+      "kind": "build-output",
+      "tracked": false
+    },
+    {
       "path": "architecture-policy/target/",
       "owner": "architecture-policy",
       "kind": "build-output",
@@ -286,8 +292,20 @@
       "tracked": false
     },
     {
+      "path": "check-fast-capacity/target/",
+      "owner": "check-fast-capacity",
+      "kind": "build-output",
+      "tracked": false
+    },
+    {
       "path": "admission-selftest/target/",
       "owner": "admission-selftest",
+      "kind": "build-output",
+      "tracked": false
+    },
+    {
+      "path": "check-fast-policy/target/",
+      "owner": "check-fast-policy",
       "kind": "build-output",
       "tracked": false
     },

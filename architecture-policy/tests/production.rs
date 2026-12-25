@@ -779,7 +779,7 @@ fn unmarked_xml_repositions_after_the_initial_byte_decoder() -> io::Result<()> {
     let p = tmp.path();
     let good = project(&["Scribe"], &["Registration", ""]);
     let check = || METHODS[12].execute(empty(p));
-    for (suffix, extra) in [("中", 3), ("\u{a0}", 2), ("🙂", 4)] {
+    for (suffix, extra) in [("中", 3), ("一", 3), ("\u{a0}", 2), ("🙂", 4)] {
         let declaration = format!("<?xml version='1.0{suffix}'?>");
         for n in 0..=extra + 1 {
             fs::write(p, format!("{declaration}{}{good}", " ".repeat(n)))?;
@@ -802,6 +802,84 @@ fn unmarked_xml_repositions_after_the_initial_byte_decoder() -> io::Result<()> {
                 assert_eq!(check().outcome, Outcome::Passed);
             }
         }
+    }
+    Ok(())
+}
+
+#[test]
+fn unmarked_declaration_probe_precedes_unicode_instruction_names() -> io::Result<()> {
+    let tmp = tempfile::NamedTempFile::new()?;
+    let p = tmp.path();
+    for (method, good) in METHODS[10..].iter().zip(reference_projects()) {
+        let check = || method.execute(empty(p));
+        let bad = good.replacen("Include=\"../../", "Include=\"Bogus/", 1);
+        for (body, broken) in [(&good, false), (&bad, true)] {
+            for (prefix, valid) in [
+                ("<?xmlא?>", false),
+                ("\u{feff}<?xmlא?>", true),
+                (" <?xmlא?>", true),
+                ("<?xml一?>", true),
+                ("\u{feff}<?xml一?>", true),
+                ("<?a、?>", false),
+                ("\u{feff}<?a、?>", false),
+                ("<?、a?>", false),
+                ("<?a\u{300}?>", true),
+                ("<?\u{300}a?>", false),
+                ("<?a\u{b7}?>", true),
+                ("<?a🙂?>", false),
+                ("<?一 data?>", true),
+                ("<?xml-stylesheet?>", true),
+            ] {
+                fs::write(p, format!("{prefix}{body}"))?;
+                let row = check();
+                if !valid {
+                    failure(&row, FailureKind::UnsupportedSyntax);
+                } else if broken {
+                    assert!(assertion(&row).contains("Bogus"), "{prefix}");
+                } else {
+                    assert_eq!(row.outcome, Outcome::Passed, "{prefix}");
+                }
+            }
+        }
+        fs::write(p, good)?;
+        assert_eq!(check().outcome, Outcome::Passed);
+    }
+    Ok(())
+}
+
+#[test]
+fn project_load_rejects_prefixed_resets_and_invalid_space_before_references() -> io::Result<()> {
+    let tmp = tempfile::NamedTempFile::new()?;
+    let p = tmp.path();
+    for (method, good) in METHODS[10..].iter().zip(reference_projects()) {
+        let check = || method.execute(empty(p));
+        let bad = good.replacen("Include=\"../../", "Include=\"Bogus/", 1);
+        for body in [&good, &bad] {
+            for child in [
+                r#"<ItemGroup xmlns:q=""/>"#,
+                r#"<ItemGroup xmlns:q=""><Compile q:Include="Blueprint"/></ItemGroup>"#,
+                r#"<ItemGroup xmlns:q=""><q:Compile Include="Blueprint"/></ItemGroup>"#,
+                r#"<ItemGroup xml:space="bad"/>"#,
+                r#"<ItemGroup xml:space="&#xA0;preserve"/>"#,
+                "<、/>",
+                "<x a、='1'/>",
+                "<x xmlns:q、='urn:p'/>",
+            ] {
+                fs::write(p, format!("<root>{body}{child}</root>"))?;
+                failure(&check(), FailureKind::UnsupportedSyntax);
+            }
+        }
+        fs::write(
+            p,
+            format!(
+                r#"<root xmlns="" xml:space=" default "><!-- xmlns:q="" -->{good}<x xmlns:q="urn:p" q:space="bad"/><x xml:space="&#x9;preserve&#xA;"/></root>"#
+            ),
+        )?;
+        assert_eq!(check().outcome, Outcome::Passed);
+        fs::write(p, &bad)?;
+        assert!(assertion(&check()).contains("Bogus"));
+        fs::write(p, good)?;
+        assert_eq!(check().outcome, Outcome::Passed);
     }
     Ok(())
 }

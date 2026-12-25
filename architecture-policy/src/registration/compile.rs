@@ -1,29 +1,11 @@
 //! XML semantics specific to RegisteredProgramCompileInputsExcludeBlueprintDefinitions.
-use super::{Check, FailureKind, fail, forbidden, policy};
+use super::{Check, fail, forbidden, policy};
 use roxmltree::{Document, Node};
-use std::path::Path;
 
 const XML: &str = "http://www.w3.org/XML/1998/namespace";
 const SPACE: [char; 4] = [' ', '\t', '\r', '\n'];
 
-pub(super) fn check(path: &Path, doc: &Document<'_>) -> Check {
-    // XDocument.Load completes for this project before Assert.DoesNotContain.
-    // Do not validate the next project until this assertion has passed.
-    for n in doc.descendants().filter(Node::is_element) {
-        if let Some(a) = n.attribute_node((XML, "space"))
-            && !policy::valid_xml_space(a.value().trim_matches(SPACE).as_bytes())
-        {
-            let pos = doc.text_pos_at(a.range().start);
-            return Err((
-                FailureKind::UnsupportedSyntax,
-                format!(
-                    "{}:{pos}: invalid xml:space value '{}'",
-                    path.display(),
-                    a.value()
-                ),
-            ));
-        }
-    }
+pub(super) fn check(doc: &Document<'_>) -> Check {
     let mut nodes = Vec::new();
     let mut first = None;
     for n in doc.descendants().filter(Node::is_element) {

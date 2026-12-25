@@ -65,13 +65,13 @@ set, so only pattern validation and exact-input presence affect these facts.
 Invalid registration and XML return `UnsupportedSyntax`. Unreadable selected
 files return `InvalidOperation`. Parser diagnostics are native.
 
-A Compile element with no namespace includes an explicit empty default
-namespace. Include must be an unqualified attribute. An invalid xml:space
-value anywhere in a project fails the document load before checking that
-project's Compile items. Projects remain independent, in original path order.
+Compile checks use the same document reader as the reference checks.
+An unqualified Compile element includes one in a reset default namespace.
+Include must be an unqualified attribute. Each document loads completely
+before inspecting its elements. Projects remain in original path order.
 
-Verus covers the prefix and substring tests, empty namespace and normalized
-xml:space decisions, eligible Compile name, proof ordering, cardinality,
+Verus covers the prefix and substring tests, empty namespace decision,
+eligible Compile name, proof ordering, cardinality,
 ownership and edge debt decisions, normalized debt incidence and existence
 of an unaffected pair. Identity keys use one scalar per input scalar. The
 verified casing decision takes the Rust uppercase fallback and implements
@@ -95,8 +95,10 @@ eligibility, non-overlapping byte counts, argument boundaries, occurrence
 parity, membership and cardinality decisions, first failed predicates,
 the first difference of ordered byte lists, XML declaration compatibility,
 the declaration code-unit check, stream restart byte count, residual BOM
-check and processing instruction decisions given the
-target, raw suffix, offset and declaration status. The proof trusts
+check, initial declaration probe, name-unit membership in supplied ranges,
+prefix binding and normalized `xml:space` checks, and processing instruction
+decisions given the target, raw suffix, offset and declaration status.
+Character range data and extraction are trusted. The proof also trusts
 enumeration, path and token recognition, the file system, encoding
 detection, decoding, declaration parsing, label normalization, XML parsing,
 ordinal ordering and message rendering.
@@ -115,7 +117,18 @@ at their re-encoded length. A second leading BOM is invalid. The
 case-insensitive target `xml` is reserved for the lowercase declaration at
 offset zero. Every processing instruction requires an unqualified target
 followed by XML whitespace or an immediate `?>`. Longer names such as
-`xml-stylesheet` are allowed. Comments and CDATA are not instructions. The reader supports Unicode
+`xml-stylesheet` are allowed. Comments and CDATA are not instructions.
+The [initial declaration check](https://github.com/dotnet/runtime/blob/dc5fd7a8dce8309e4add8fd4bd5d8718f221b15a/src/libraries/System.Private.Xml/src/System/Xml/Core/XmlTextReaderImpl.cs#L3584-L3604)
+examines the byte following `<?xml` before an unmarked UTF-8 stream is
+decoded. A BOM bypasses this byte probe. The decoded PI targets and
+qualified names use the XML 1.0 fourth edition NCName sets from
+[XmlCharType](https://github.com/dotnet/runtime/blob/dc5fd7a8dce8309e4add8fd4bd5d8718f221b15a/src/libraries/System.Private.Xml/src/System/Xml/XmlCharType.cs#L36-L75)
+under the MIT terms in NOTICE. The document reader checks every project
+before inspecting its members. Only the default namespace can be reset
+to an empty URI. After removing XML whitespace, `xml:space` must be
+`default` or `preserve`.
+
+The reader supports Unicode
 project files and ASCII-only inputs with an ASCII label. Unknown encodings
 fail as `UnsupportedSyntax`. The document parser is `roxmltree` without DTD
 expansion. The library does not verify the compiler, Git index or other

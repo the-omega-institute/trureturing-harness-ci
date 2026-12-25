@@ -266,7 +266,7 @@ fn compile_inputs(i: Inputs<'_>) -> Check {
             .iter()
             .find(|f| f.relative_path == p.path)
             .map_or(fallback.as_path(), |f| f.full_path);
-        projects::document(path, |doc| compile::check(path, doc))?;
+        projects::document(path, compile::check)?;
     }
     Ok(())
 }
