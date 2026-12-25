@@ -1,6 +1,6 @@
 //! The synthetic repositories and launcher inputs of LeanBuildLockTests.
 use crate::process::Commands;
-use crate::{Case, Report, skip_lock};
+use crate::{Case, Report, builds};
 use nix::sys::signal::Signal;
 use nix::unistd::{AccessFlags, access};
 use std::env;
@@ -93,9 +93,9 @@ fn scenario(
 ) -> io::Result<()> {
     let root = dir.join("main checkout");
     copy_sources(repo, &root)?;
-    let mut git = |args: &[&str], checkout: Option<&Path>| {
+    let mut git = |cwd: &Path, args: &[&str], checkout: Option<&Path>| {
         let mut cmd = Command::new("git");
-        cmd.current_dir(repo).arg("-C").arg(&root).args(args);
+        cmd.current_dir(repo).arg("-C").arg(cwd).args(args);
         if let Some(path) = checkout {
             cmd.arg(path).arg("HEAD");
         }
@@ -124,9 +124,10 @@ fn scenario(
         }
         Ok(())
     };
-    git(&["init", "--quiet"], None)?;
-    git(&["add", "."], None)?;
+    git(&root, &["init", "--quiet"], None)?;
+    git(&root, &["add", "."], None)?;
     git(
+        &root,
         &[
             "-c",
             "user.name=Fixture",
@@ -142,6 +143,7 @@ fn scenario(
     )?;
     for name in ["worktree one", "worktree two"] {
         git(
+            &root,
             &["worktree", "add", "--quiet", "--detach"],
             Some(&dir.join(name)),
         )?;
@@ -153,9 +155,10 @@ fn scenario(
     let mut path = bin.into_os_string();
     path.push(":");
     path.push(env::var_os("PATH").ok_or_else(|| io::Error::other("KeyError: 'PATH'"))?);
-    let program = match selected {
-        Case::MissingIdentity => "bash",
-        Case::SkipLock => "make",
+    let program = if matches!(selected, Case::MissingIdentity) {
+        "bash"
+    } else {
+        "make"
     };
     let mut cmd = Command::new(program);
     cmd.env("FULL_BUILD", "1")
@@ -188,8 +191,13 @@ fn scenario(
         cmd.env_remove(key);
     }
 
-    if let Case::SkipLock = selected {
-        skip_lock::run(dir, &cmd, commands, report);
+    if let Case::Unrelated = selected {
+        let other = dir.join("other repository");
+        copy_sources(repo, &other)?;
+        git(&other, &["init", "--quiet"], None)?;
+    }
+    if !matches!(selected, Case::MissingIdentity) {
+        builds::run(dir, &cmd, commands, report, selected);
         return Ok(());
     }
 

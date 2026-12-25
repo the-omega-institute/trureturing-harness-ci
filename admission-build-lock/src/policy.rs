@@ -104,6 +104,50 @@ pub fn probe(expect_held: bool, errno: Option<i32>, again: i32, already: i32, in
     }
 }
 
+#[derive(Clone, Copy)]
+pub enum Completion {
+    Success,
+    FailedBuild,
+    Terminated,
+}
+
+// A signal request must succeed before testing its observed leader status.
+// Only that branch accepts an arbitrary nonzero status.
+pub fn accepts_status(expected: Completion, status: i32) -> (accepted: bool)
+    ensures accepted == (
+        (expected == Completion::Success && status == 0)
+        || (expected == Completion::FailedBuild && status == 23)
+        || (expected == Completion::Terminated && status != 0)),
+{
+    match expected {
+        Completion::Success => status == 0,
+        Completion::FailedBuild => status == 23,
+        Completion::Terminated => status != 0,
+    }
+}
+
+#[derive(Clone, Copy)]
+pub enum Targets {
+    All,
+    RootAndReg,
+    Root,
+}
+
+// Each phase needs its own lock observation, reply and (except after the
+// last one) the next producer acknowledgement.
+pub fn phases(targets: Targets) -> (count: usize)
+    ensures
+        (count == 4) == (targets == Targets::All),
+        (count == 2) == (targets == Targets::RootAndReg),
+        (count == 1) == (targets == Targets::Root),
+{
+    match targets {
+        Targets::All => 4,
+        Targets::RootAndReg => 2,
+        Targets::Root => 1,
+    }
+}
+
 // Retain the first error other than a missing path component. If no
 // such error occurs the caller reports the final attempted path's errno.
 pub fn save_exec_error(saved: Option<i32>, errno: i32, missing: i32, not_dir: i32)

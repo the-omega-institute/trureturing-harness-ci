@@ -1123,3 +1123,6 @@ fn missing_path_is_reported_after_git_setup_before_launch() {
 
 #[path = "skip_lock.rs"]
 mod skip_lock_tests;
+
+#[path = "named.rs"]
+mod named_tests;

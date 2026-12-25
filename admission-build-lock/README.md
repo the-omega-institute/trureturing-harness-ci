@@ -1,10 +1,10 @@
 # Admission build-lock contract
 
-This Unix executable runs either of two named cases for the
+This Unix executable runs each of the eight named cases for the
 [LeanCacheScript caller](https://github.com/the-omega-institute/trureturing-tools/blob/0fec2a109572746575deca258deb22cbe4aa9116/tools/tests/StrataLint.LeanCacheScript.Tests/LeanBuildLockScriptTests.cs).
-Keep the installed Admission selector on its pinned release. The other six
-named cases, the offline reader and whole-suite discovery are outside this
-slice. An unsupported selection fails without dispatching another runner.
+Keep the installed Admission selector on its pinned release. The offline
+reader and whole-suite discovery remain outside this slice. An unsupported
+selection fails without dispatching another runner.
 
 ## Run from an isolated installation
 
@@ -31,13 +31,36 @@ producer. Run only against trusted inputs. The fixture does not invoke the
 managed suite or the Python runner. The supplied Makefile and launcher are
 the subjects of the tests and retain their own dependencies.
 
+## Named protocols
+
+The [case names](src/main.rs) use the original caller's spelling. Each
+invocation creates new checkouts. The [interactive cases](src/builds.rs)
+observe combined stdout and stderr, register cleanup immediately after
+each launch and keep the caller's order of operations.
+
+| Case | Required observations |
+| --- | --- |
+| All phases | The main checkout, first linked tree and second linked tree run four, two and one phases respectively. Check contention before every reply and acquire the lock after the last exit. |
+| Failed build | Start Bash directly with no targets. Reply 23, require exit 23 and an empty output tail, then admit the waiter. |
+| Terminated build | Send SIGTERM to the holder's group, require a nonzero leader status and complete the waiter. |
+| Cancelled waiter | Terminate only the first waiter's group. Require a nonzero status and continued contention before starting the next waiter. |
+| Independent repositories | Initialize a separate repository and require both producers to enter before replying to either. |
+| Missing identity | Fail before producer entry outside a Git repository. |
+| Bypass during contention | Finish the bypass while the holder still excludes a queued build. |
+| Bypass across package phases | The bypass must leave the lock available at entry and before each of four replies. A normal concurrent build must take the lock. |
+
+Termination errors, including ESRCH, fail the test. Only cleanup permits
+ESRCH. A contention probe observes a busy lock without identifying its
+owner. The protocol checks the sequence of messages and lock observations
+and cannot independently establish how long a waiter blocked.
+
 The missing-identity case runs Bash outside any repository. Its Git lookup
 fails before lock acquisition. The runner sends the phase reply, drains
 combined output and waits for the leader. The first assertion requires a
 nonzero status. The next excludes the literal producer marker anywhere in
 the output. Early closure of this child's stdin is benign.
 
-The skip-lock case runs Make with D5.Probe in three independent sessions.
+The bypass during contention runs Make with D5.Probe in three independent sessions.
 The main checkout enters first. The first linked tree enters with
 LEAN_SKIP_LOCK=1. The second linked tree must report waiting with
 LEAN_SKIP_LOCK=0. Each phase reply writes and flushes a zero line. A
@@ -95,8 +118,8 @@ Run the registered admission-build-lock-tests unit. Its Rust tests substitute
 Git, Make, launcher I/O, waits and group signals at their boundaries. The pinned
 Verus check in the [workflow](../.github/workflows/admission-build-lock.yml)
 verifies the production byte search, assertion priority, group error policy,
-option precedence, exec error retention, exact line comparisons, lock
-probe decisions and final exit decisions in
+option precedence, exec error retention, exact line comparisons, phase
+counts, leader status checks, lock probe decisions and final exit decisions in
 [policy.rs](src/policy.rs). File operations, flock, PATH construction, execve,
 Git, session creation, OS signals, stream transport, option name lookup,
 Unicode classification, UTF-8 decoding, reporting and clock readings are

@@ -1,7 +1,7 @@
+mod builds;
 mod fixture;
 mod policy;
 mod process;
-mod skip_lock;
 
 use std::env;
 use std::ffi::{OsStr, OsString};
@@ -14,13 +14,47 @@ use unicode_general_category::{GeneralCategory, get_general_category};
 
 const CASE: &str = "test_missing_git_identity_fails_before_producer";
 const MARKER: &str = "producer entered";
-const SKIP_CASE: &str = "test_skip_lock_runs_while_another_build_holds_lock_without_releasing_it";
 
 #[derive(Clone, Copy)]
 enum Case {
+    Phases,
+    Failed,
+    Terminated,
+    Cancelled,
+    Unrelated,
     MissingIdentity,
     SkipLock,
+    SkipPhases,
 }
+
+const NAMED: [(&str, Case); 8] = [
+    (
+        "test_main_and_linked_worktrees_wait_across_all_build_phases",
+        Case::Phases,
+    ),
+    (
+        "test_failed_build_preserves_status_and_releases_waiter",
+        Case::Failed,
+    ),
+    ("test_terminated_build_releases_waiter", Case::Terminated),
+    (
+        "test_cancelled_waiter_leaves_holder_and_next_waiter_intact",
+        Case::Cancelled,
+    ),
+    (
+        "test_unrelated_repositories_build_independently",
+        Case::Unrelated,
+    ),
+    (CASE, Case::MissingIdentity),
+    (
+        "test_skip_lock_runs_while_another_build_holds_lock_without_releasing_it",
+        Case::SkipLock,
+    ),
+    (
+        "test_skip_lock_does_not_block_other_builds_during_any_package_phase",
+        Case::SkipPhases,
+    ),
+];
 
 const NAME: &str = "trureturing-cache-publish-contracts";
 const DASH: &str = "----------------------------------------------------------------------";
@@ -290,11 +324,7 @@ fn try_run(
             return Ok(1);
         }
     };
-    let (selected, name) = if case == CASE {
-        (Case::MissingIdentity, CASE)
-    } else if case == SKIP_CASE {
-        (Case::SkipLock, SKIP_CASE)
-    } else {
+    let Some((name, selected)) = NAMED.into_iter().find(|(name, _)| case == *name) else {
         writeln!(
             out,
             "{NAME}: unimplemented build-lock case: {}",

@@ -250,11 +250,39 @@ impl<L: Leader, I: Write, O: Read> Session<L, I, O> {
         input.flush()
     }
 
-    // Unlike communicate, finish_phase keeps stdin open and propagates EPIPE.
-    pub fn finish_phase(&mut self) -> io::Result<i32> {
-        self.pending_reply = b"0\n";
-        self.flush_reply()?;
+    // Unlike communicate, a phase keeps stdin open and propagates EPIPE.
+    pub fn reply(&mut self, code: &'static [u8]) -> io::Result<()> {
+        self.pending_reply = code;
+        self.flush_reply()
+    }
+
+    pub fn wait(&mut self) -> io::Result<i32> {
         self.leader.wait()
+    }
+
+    pub fn finish_phase(&mut self) -> io::Result<i32> {
+        self.reply(b"0\n")?;
+        self.wait()
+    }
+
+    pub fn terminate(&mut self) -> io::Result<i32> {
+        // The ESRCH exception applies only to the final SIGKILL cleanup.
+        self.leader
+            .kill_group(libc::SIGTERM)
+            .map_err(io::Error::from_raw_os_error)?;
+        self.wait()
+    }
+
+    pub fn remaining(&mut self) -> io::Result<String> {
+        // readline may have already consumed bytes past its newline.
+        let mut tail = std::mem::take(&mut self.partial);
+        self.output
+            .as_mut()
+            .expect("open stdout")
+            .read_to_end(&mut tail)?;
+        let text = std::str::from_utf8(&tail).map_err(|e| decode_error(&tail, e))?;
+        self.text.push_str(text);
+        Ok(self.text.replace("\r\n", "\n").replace('\r', "\n"))
     }
 
     fn close_reply(&mut self) -> io::Result<()> {
