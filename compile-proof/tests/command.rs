@@ -547,7 +547,7 @@ fn forwarded(cli: &Path, bin: &Path, host: &Path, scratch: &Path) {
                 deadline,
                 match case {
                     "unjoined stalled" => -libc::SIGKILL,
-                    "unjoined failed" | "unjoined late failed" => 73,
+                    "unjoined failed" | "unjoined nested failed" | "unjoined late failed" => 73,
                     _ => 0,
                 },
             );
@@ -616,17 +616,19 @@ fn forwarded(cli: &Path, bin: &Path, host: &Path, scratch: &Path) {
             b"proxy\nresolver stderr\xfe",
             "",
         );
-        run(
-            "unjoined failed",
-            2,
-            b"out\0\xff",
-            &[
-                b"proxy\nerr\xfe".as_slice(),
-                &unidentified[b"proxy\n".len()..],
-            ]
-            .concat(),
-            "",
-        );
+        for case in ["unjoined failed", "unjoined nested failed"] {
+            run(
+                case,
+                2,
+                b"out\0\xff",
+                &[
+                    b"proxy\nerr\xfe".as_slice(),
+                    &unidentified[b"proxy\n".len()..],
+                ]
+                .concat(),
+                "",
+            );
+        }
     }
     for (case, message) in [
         ("opaque child", unidentified.as_slice()),
@@ -1366,6 +1368,10 @@ fn mock_compiler() -> ! {
         let mut next = Command::new(Path::new(&bin).join("dotnet"));
         next.arg("--list-runtimes")
             .arg(env::var_os("REQUEST").unwrap());
+        if case == "unjoined nested failed" {
+            let status = next.env("CASE", "unjoined failed").status().unwrap();
+            process::exit(status.code().unwrap());
+        }
         if case == "unjoined pending exec" {
             std::thread::sleep(Duration::from_millis(125));
         }
@@ -1513,6 +1519,10 @@ fn mock_compiler() -> ! {
             }
             #[cfg(target_os = "linux")]
             if case.contains("unjoined") {
+                if case == "unjoined nested failed" {
+                    target = Command::new(Path::new(&bin).join("dotnet"));
+                    target.arg("dispatch").env("REQUEST", &args[1]);
+                }
                 if matches!(case.as_str(), "unjoined late failed" | "unjoined stalled") {
                     target.stdout(Stdio::null()).stderr(Stdio::null());
                 }

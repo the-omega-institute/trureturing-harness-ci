@@ -773,7 +773,7 @@ impl Launcher {
         Some(root)
     }
 
-    // Multiple recipients cannot select a compiler. Retire each confirmed
+    // Rejection is final before this call. Retire each confirmed
     // private inventory only on that recipient's pipe and within its own
     // observed interval. Keep untagged helper writes, even identical lists.
     fn reject_children(
@@ -784,6 +784,13 @@ impl Launcher {
         resolver: &Path,
         interrupted: &AtomicUsize,
     ) {
+        // A dispatcher can wait for the sole recipient, which may print
+        // its inventory before failing. Require that recipient's own trace.
+        let requests = self
+            .forks
+            .iter()
+            .filter(|c| c.forwarding.observed_host.is_some())
+            .count();
         // A trace-free duplicate can still identify one installation,
         // but never one invocation. Only ask that installation for a
         // reference list. Do not initialize a framework or select an SDK.
@@ -796,7 +803,7 @@ impl Launcher {
             let mut groups = std::collections::BTreeMap::new();
             for child in &self.forks {
                 let sample = &child.forwarding;
-                if !child.succeeded || sample.route != route {
+                if sample.route != route {
                     continue;
                 }
                 let (Some(host), Some(span)) = (&sample.observed_host, &sample.probe_span) else {
@@ -804,6 +811,15 @@ impl Launcher {
                 };
                 let trace =
                     dir.and_then(|d| host_trace(&d.join(format!("dotnet.{}.log", child.pid))));
+                if !child.succeeded
+                    && (!output.status.success()
+                        || requests != 1
+                        || !child.done
+                        || child.uncertain
+                        || trace.is_none())
+                {
+                    continue;
+                }
                 let rows = if let Some(trace) = trace {
                     if observed_root(&trace).as_deref() != host.parent() {
                         continue;
