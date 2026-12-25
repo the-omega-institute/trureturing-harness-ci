@@ -1,0 +1,7 @@
+Architecture copy policy
+Copyright 2026 The Omega Institute
+
+The Rust implementation adapts the worktree copy assertions, paths, fixture
+strings and process contract from The Omega Institute's trureturing-tools
+at 372fa6de8bc85967fceddb2be5e3226894c80fa1 under the Apache License,
+Version 2.0. See LICENSE and README.md for sources and boundaries.

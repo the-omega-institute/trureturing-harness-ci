@@ -29,6 +29,8 @@
     "research-amend-tests",
     "trx-writer",
     "trx-writer-tests",
+    "architecture-copy-policy",
+    "architecture-copy-policy-tests",
     "architecture-policy",
     "architecture-policy-tests",
     "architecture-inputs",
@@ -522,6 +524,43 @@
           "argv": [
             "-c",
             "cd trx-writer && cargo test --locked -j2 && mkdir -p target && exec verus --crate-type=lib --no-cheating --no-external-by-default src/policy.rs -o target/libtrx_writer_proof.rlib"
+          ]
+        }
+      }
+    },
+    {
+      "id": "architecture-copy-policy",
+      "kind": "production",
+      "language": "rust",
+      "root": "architecture-copy-policy",
+      "test_project": "architecture-copy-policy-tests",
+      "actions": {
+        "build": {
+          "operation": "build.architecture-copy-policy",
+          "tool": "sh",
+          "argv": [
+            "-c",
+            "cd architecture-copy-policy && exec cargo build --release --locked -j2"
+          ]
+        }
+      }
+    },
+    {
+      "id": "architecture-copy-policy-tests",
+      "kind": "test",
+      "language": "rust",
+      "root": "architecture-copy-policy/tests",
+      "tests_for": "architecture-copy-policy",
+      "test_groups": {
+        "architecture-copy-policy-tests": "execute"
+      },
+      "actions": {
+        "execute": {
+          "operation": "test.architecture-copy-policy",
+          "tool": "sh",
+          "argv": [
+            "-c",
+            "cd architecture-copy-policy && exec cargo test --locked -j2"
           ]
         }
       }
