@@ -17,7 +17,6 @@ const BIN: &str = env!("CARGO_BIN_EXE_trureturing-tool-headroom");
 const RULE: &str = "tools/StrataLint.Engine/Rules/RepositoryRules.Structure.cs";
 const DESCRIPTOR: &str = "Meta/headroom-input.json";
 const PROJECTION: &str = "Meta/headroom-input.json.gz";
-const INSTALLER: &str = ".github/scripts/install-tools.py";
 const SOURCE_A: &str = "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa";
 const SOURCE_B: &str = "bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb";
 const RULE_BYTES: &[u8] =
@@ -34,9 +33,7 @@ impl Repo {
         assert!(mock.is_file(), "build the survey-mock example first");
         fs::create_dir(repo.path().join("bin")).unwrap();
         fs::create_dir(repo.path().join("snapshots")).unwrap();
-        for name in ["git", "python3"] {
-            symlink(&mock, repo.path().join("bin").join(name)).unwrap();
-        }
+        symlink(&mock, repo.path().join("bin/git")).unwrap();
         repo
     }
 
@@ -126,15 +123,6 @@ impl Repo {
 
     fn run(&self, args: &[&str]) -> Output {
         self.command().args(args).output().unwrap()
-    }
-
-    fn pin(&self, digest: &str) {
-        let pin = json!({"version": "v0.1.0", "sha256": digest});
-        self.put("Meta/tools-release.json", pin.to_string());
-    }
-
-    fn cache(&self, digest: &str, bytes: &[u8]) -> PathBuf {
-        self.put(&format!("build/tools-releases/{digest}.tar.gz"), bytes)
     }
 
     fn declare(&self, source: &str, body: &Value) -> (String, Vec<u8>) {
@@ -259,6 +247,35 @@ fn tracked_tree_reports_strict_margin_signed_headroom_ties_and_lf_bytes() {
 }
 
 #[test]
+fn default_margin_includes_49_but_not_50() {
+    let repo = Repo::new();
+    repo.declare(SOURCE_A, &body(SOURCE_A, [52, 2], 3));
+    let head = repo.commit(&["Meta"]);
+    repo.put("snapshots/origin/dev", head);
+    let default = received(repo.run(&["HEAD"]));
+    assert_eq!(default, received(repo.run(&["HEAD", "50"])));
+    assert!(default.contains("余量  49     3 行  src/Example.cs"));
+    assert!(!default.contains("RepositoryRules.Structure.cs"));
+    assert_eq!(
+        received(repo.run(&[])),
+        default.replacen("HEAD", "origin/dev", 1)
+    );
+}
+
+#[test]
+fn unknown_revision_is_rejected_before_margin_and_head_recovers() {
+    let repo = Repo::new();
+    repo.put(RULE, RULE_BYTES);
+    repo.commit(&["tools"]);
+    let before = received(repo.run(&["HEAD"]));
+    let missing = "refs/heads/unknown-test-revision";
+    let reason = format!("cannot resolve Git revision {missing}");
+    rejected(repo.run(&[missing]), 2, &reason);
+    rejected(repo.run(&[missing, "abc"]), 2, &reason);
+    assert_eq!(received(repo.run(&["HEAD"])), before);
+}
+
+#[test]
 fn tracked_survey_and_export_select_a_while_head_stays_at_b() {
     let repo = Repo::new();
     repo.put("LICENSE", b"fixture");
@@ -299,43 +316,43 @@ fn tracked_survey_and_export_select_a_while_head_stays_at_b() {
 }
 
 #[test]
-fn historical_digest_is_checked_for_the_consumed_archive_and_cold_cache() {
+fn declaration_errors_precede_tracked_sources_and_recovery_is_deterministic() {
     let repo = Repo::new();
-    let bytes = archive(4);
-    let sha = digest(&bytes);
-    repo.pin(&sha);
-    repo.put(RULE, b"bad tracked rule, pin takes precedence");
-    let pinned = repo.commit(&["Meta", "tools"]);
-    let installer = format!("{}\n{sha}", repo.tree(&pinned));
-
-    let cache = repo.cache(&sha, b"untrusted cache contents");
-    rejected(repo.run(&["HEAD"]), 2, "tools release digest mismatch");
-    fs::remove_file(&cache).unwrap();
-    repo.put("provided.tar.gz", &bytes);
-    repo.put(INSTALLER, &installer);
-    let cold = received(repo.run(&["HEAD", "2"]));
-    assert!(cache.is_file());
-    assert!(cold.contains("余量  -1     4 行  src/Example.cs"));
-    assert!(cold.contains("余量   1    1 个  src"));
-    assert!(!cold.contains("ignored.cs"));
-    fs::remove_file(repo.path().join(INSTALLER)).unwrap();
-    assert_eq!(received(repo.run(&["HEAD", "2"])), cold);
-
-    // The installer may return success while writing bytes with a different digest.
-    fs::remove_file(&cache).unwrap();
-    repo.put(INSTALLER, &installer);
-    repo.put("provided.tar.gz", b"wrong");
-    rejected(repo.run(&["HEAD"]), 2, "tools release digest mismatch");
-
-    fs::remove_file(&cache).unwrap();
-    repo.put(RULE, b"different tree with the same pin");
+    repo.put(RULE, RULE_BYTES);
+    repo.put("tools/src/Example.cs", b"tracked");
+    // A stale aggregate declaration must not select an installer or a cache.
+    repo.put("Meta/tools-release.json", b"stale");
+    let valid = body(SOURCE_A, [3, 2], 4);
+    repo.declare(SOURCE_A, &valid);
     repo.commit(&["Meta", "tools"]);
-    repo.put("provided.tar.gz", &bytes);
-    assert_eq!(
-        received(repo.run(&[&pinned, "2"])),
-        cold.replacen("HEAD", &pinned, 1)
-    );
-    assert_eq!(received(repo.run(&["HEAD", "2"])), cold);
+    let first = received(repo.run(&["HEAD", "0"]));
+    assert!(first.contains("余量  -1     4 行  src/Example.cs"));
+    assert!(!received(repo.run(&["HEAD", "-1"])).contains("src/Example.cs"));
+
+    for (field, value, message) in [
+        ("schema", json!(2), "survey input identity mismatch"),
+        ("source", json!(SOURCE_B), "survey input identity mismatch"),
+        ("limits", json!([0, 2]), "invalid capacity limits"),
+        ("limits", json!([3, 0]), "invalid capacity limits"),
+        (
+            "limit_source_sha256",
+            json!("bad"),
+            "invalid capacity limits",
+        ),
+    ] {
+        let mut broken = valid.clone();
+        broken[field] = value;
+        if field == "source" {
+            broken["limits"] = json!([0, 0]);
+        }
+        repo.declare(SOURCE_A, &broken);
+        repo.commit(&["Meta", "tools"]);
+        rejected(repo.run(&["HEAD", "abc"]), 2, message);
+    }
+    repo.declare(SOURCE_A, &valid);
+    repo.commit(&["Meta", "tools"]);
+    assert_eq!(received(repo.run(&["HEAD", "0"])), first);
+    assert!(!repo.path().join("build").exists());
 }
 
 #[test]
@@ -368,20 +385,30 @@ fn declared_data_selects_revision_and_rolls_back_without_tools_or_cache() {
 }
 
 #[test]
-fn malformed_declaration_fails_closed_before_a_valid_historical_pin() {
+fn corrupt_gzip_is_rejected_after_digest_validation_even_with_tracked_sources() {
     let repo = Repo::new();
-    let bytes = archive(4);
-    let sha = digest(&bytes);
-    repo.pin(&sha);
-    repo.cache(&sha, &bytes);
+    repo.put(RULE, RULE_BYTES);
+    let (descriptor, mut bytes) = repo.declare(SOURCE_A, &body(SOURCE_A, [3, 2], 4));
+    // Change only the CRC32 in the gzip trailer, leaving the JSON intact.
+    let crc = bytes.len() - 8;
+    bytes[crc] ^= 1;
+    repo.put(PROJECTION, &bytes);
+    repo.commit(&["Meta", "tools"]);
+    rejected(repo.run(&["HEAD"]), 2, "survey input digest mismatch");
+
+    let mut binding: Value = serde_json::from_str(&descriptor).unwrap();
+    binding["sha256"] = json!(digest(&bytes));
+    repo.put(DESCRIPTOR, binding.to_string());
+    repo.commit(&["Meta", "tools"]);
+    rejected(repo.run(&["HEAD"]), 2, "corrupt gzip stream");
+}
+
+#[test]
+fn malformed_declaration_fails_closed_without_a_package() {
+    let repo = Repo::new();
     repo.put(DESCRIPTOR, b"{");
     repo.commit(&["Meta"]);
     rejected(repo.run(&["HEAD"]), 2, "HEADROOM_LIMITS_UNREADABLE");
-
-    repo.declare(SOURCE_A, &body(SOURCE_A, [3, 2], 4));
-    repo.put(PROJECTION, b"replacement");
-    repo.commit(&["Meta"]);
-    rejected(repo.run(&["HEAD"]), 2, "survey input digest mismatch");
 
     repo.declare(SOURCE_A, &body(SOURCE_B, [3, 2], 4));
     repo.commit(&["Meta"]);
@@ -406,7 +433,11 @@ fn malformed_declaration_fails_closed_before_a_valid_historical_pin() {
 
     fs::remove_file(repo.path().join(DESCRIPTOR)).unwrap();
     repo.commit(&["Meta"]);
-    assert!(received(repo.run(&["HEAD"])).contains("src/Example.cs"));
+    rejected(
+        repo.run(&["HEAD"]),
+        2,
+        "selected source has no capacity rule",
+    );
 }
 
 #[test]
@@ -465,20 +496,7 @@ fn exports_bind_canonical_git_or_recorded_installed_bytes_and_are_replayable() {
     let descriptor: Value =
         serde_json::from_slice(&fs::read(host.path().join(DESCRIPTOR)).unwrap()).unwrap();
     assert_eq!(descriptor["archive_sha256"], digest(&bytes));
-    // Same review source, different installed bytes. The ordinary pin must win.
-    let newer = archive(9);
-    let newer_digest = digest(&newer);
-    host.cache(&newer_digest, &newer);
-    host.put(
-        "Meta/tools-release.json",
-        json!({"source_sha": source, "sha256": newer_digest}).to_string(),
-    );
-    host.commit(&["Meta"]);
-    assert!(received(host.run(&["HEAD", "0"])).contains("余量  -6     9 行  src/Example.cs"));
-    host.put("Meta/tools-release.json", pin.to_string());
-    host.commit(&["Meta"]);
-    // Matching authenticated projection works without the aggregate in the cache.
-    assert!(received(host.run(&["HEAD", "0"])).contains("余量  -2     5 行  src/Example.cs"));
+    assert!(!host.path().join("build").exists());
 
     producer.put("release.tar.gz", b"substituted bytes");
     rejected(
@@ -520,6 +538,3 @@ fn invalid_arguments_and_source_less_revisions_exit_with_empty_stdout() {
     let margin = format!("-{margin}");
     assert_eq!(received(repo.run(&["HEAD", &margin])).lines().count(), 3);
 }
-
-#[path = "command/replay.rs"]
-mod replay;

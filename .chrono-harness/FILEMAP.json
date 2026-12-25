@@ -668,42 +668,6 @@
       ]
     },
     {
-      "path": "tool-headroom/tests/command/outputs.json",
-      "owner": "tool-headroom-tests",
-      "surface": "product",
-      "cost": "unmeasured",
-      "edges": [
-        {
-          "kind": "test-execution",
-          "to": "test:tool-headroom-tests"
-        }
-      ]
-    },
-    {
-      "path": "tool-headroom/tests/command/replay.rs",
-      "owner": "tool-headroom-tests",
-      "surface": "product",
-      "cost": "unmeasured",
-      "edges": [
-        {
-          "kind": "test-execution",
-          "to": "test:tool-headroom-tests"
-        }
-      ]
-    },
-    {
-      "path": "tool-headroom/tests/command/survey.json",
-      "owner": "tool-headroom-tests",
-      "surface": "product",
-      "cost": "unmeasured",
-      "edges": [
-        {
-          "kind": "test-execution",
-          "to": "test:tool-headroom-tests"
-        }
-      ]
-    },
-    {
       "path": ".github/workflows/tool-headroom.yml",
       "owner": "host",
       "surface": "product",
@@ -885,6 +849,104 @@
         {
           "kind": "test-execution",
           "to": "test:solution-filemap-tests"
+        }
+      ]
+    },
+    {
+      "path": ".github/workflows/restore-inputs.yml",
+      "owner": "host",
+      "surface": "product",
+      "cost": "unmeasured",
+      "edges": []
+    },
+    {
+      "path": "restore-inputs/.gitignore",
+      "owner": "host",
+      "surface": "product",
+      "cost": "unmeasured",
+      "edges": []
+    },
+    {
+      "path": "restore-inputs/Cargo.lock",
+      "owner": "restore-inputs",
+      "surface": "product",
+      "cost": "unmeasured",
+      "edges": [
+        {
+          "kind": "test-execution",
+          "to": "test:restore-inputs-tests"
+        }
+      ]
+    },
+    {
+      "path": "restore-inputs/Cargo.toml",
+      "owner": "restore-inputs",
+      "surface": "product",
+      "cost": "unmeasured",
+      "edges": [
+        {
+          "kind": "test-execution",
+          "to": "test:restore-inputs-tests"
+        }
+      ]
+    },
+    {
+      "path": "restore-inputs/rust-toolchain.toml",
+      "owner": "restore-inputs",
+      "surface": "product",
+      "cost": "unmeasured",
+      "edges": [
+        {
+          "kind": "test-execution",
+          "to": "test:restore-inputs-tests"
+        }
+      ]
+    },
+    {
+      "path": "restore-inputs/src/main.rs",
+      "owner": "restore-inputs",
+      "surface": "product",
+      "cost": "unmeasured",
+      "edges": [
+        {
+          "kind": "test-execution",
+          "to": "test:restore-inputs-tests"
+        }
+      ]
+    },
+    {
+      "path": "restore-inputs/src/archive.rs",
+      "owner": "restore-inputs",
+      "surface": "product",
+      "cost": "unmeasured",
+      "edges": [
+        {
+          "kind": "test-execution",
+          "to": "test:restore-inputs-tests"
+        }
+      ]
+    },
+    {
+      "path": "restore-inputs/src/policy.rs",
+      "owner": "restore-inputs",
+      "surface": "product",
+      "cost": "unmeasured",
+      "edges": [
+        {
+          "kind": "test-execution",
+          "to": "test:restore-inputs-tests"
+        }
+      ]
+    },
+    {
+      "path": "restore-inputs/tests/package.rs",
+      "owner": "restore-inputs-tests",
+      "surface": "product",
+      "cost": "unmeasured",
+      "edges": [
+        {
+          "kind": "test-execution",
+          "to": "test:restore-inputs-tests"
         }
       ]
     },
@@ -3385,6 +3447,13 @@
       "timeout_seconds": 600,
       "output_limit_bytes": 2097152
     },
+    "test:restore-inputs-tests": {
+      "operations": [
+        "test.restore-inputs"
+      ],
+      "timeout_seconds": 600,
+      "output_limit_bytes": 2097152
+    },
     "test:solution-filemap-tests": {
       "operations": [
         "test.solution-filemap"
@@ -3483,6 +3552,10 @@
     },
     {
       "test": "tool-host-cleanup-tests",
+      "cost": "unmeasured"
+    },
+    {
+      "test": "restore-inputs-tests",
       "cost": "unmeasured"
     },
     {

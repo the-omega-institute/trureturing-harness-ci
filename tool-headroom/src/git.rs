@@ -8,7 +8,7 @@ use std::{
 use crate::Result;
 
 pub struct Worktree {
-    pub root: PathBuf,
+    root: PathBuf,
 }
 
 pub struct Entry {
