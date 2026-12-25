@@ -39,6 +39,12 @@ source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "4e7648175b45a9a48536d676f68d918270699102aa8dab5496df06904c914600"
 
 [[package]]
+name = "cildec"
+version = "0.1.0"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "aa8ed235a4fd6644c38c94bf4827ebe5f6f6cc55eddd20db77cf0063d92070c2"
+
+[[package]]
 name = "const-oid"
 version = "0.10.3"
 source = "registry+https://github.com/rust-lang/crates.io-index"
@@ -267,6 +273,15 @@ source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "d902046e6a28a1e4c3cab97258a0ce11e994903f01c2d97a9447a0b3df85f4f6"
 
 [[package]]
+name = "roxmltree"
+version = "0.21.2"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "9da7f59328b09405b181fee1018925fad50f157afb43c0c0f5c522c256dd5907"
+dependencies = [
+ "memchr",
+]
+
+[[package]]
 name = "rustix"
 version = "1.1.6"
 source = "registry+https://github.com/rust-lang/crates.io-index"
@@ -399,6 +414,18 @@ dependencies = [
 ]
 
 [[package]]
+name = "trureturing-architecture-policy"
+version = "0.1.0-alpha.1"
+dependencies = [
+ "cildec",
+ "roxmltree",
+ "serde",
+ "serde_json",
+ "verus_builtin_macros",
+ "xmlparser",
+]
+
+[[package]]
 name = "trureturing-architecture-project"
 version = "0.1.0-alpha.1"
 dependencies = [
@@ -409,6 +436,7 @@ dependencies = [
  "sha2",
  "tar",
  "tempfile",
+ "trureturing-architecture-policy",
  "verus_builtin_macros",
 ]
 
@@ -484,6 +512,12 @@ dependencies = [
  "libc",
  "rustix",
 ]
+
+[[package]]
+name = "xmlparser"
+version = "0.13.6"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "66fee0b777b0f5ac1c69bb06d361268faafa61cd4682ae064a171c16c433e9e4"
 
 [[package]]
 name = "zlib-rs"

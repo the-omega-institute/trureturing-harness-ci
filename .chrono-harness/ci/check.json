@@ -31,7 +31,9 @@
       "research-deposit/target/",
       "research-amend/target/",
       "trx-writer/target/",
+      "architecture-copy-policy/target/",
       "architecture-policy/target/",
+      "architecture-source-graph/target/",
       "architecture-cold-build/target/",
       "architecture-inputs/target/",
       "check-fast-capacity/target/",
@@ -128,11 +130,23 @@
         ],
         "report_path": ".chrono-harness/state/trx-writer-tests/check.json"
       },
+      "architecture-copy-policy-tests": {
+        "tests": [
+          "test:architecture-copy-policy-tests"
+        ],
+        "report_path": ".chrono-harness/state/architecture-copy-policy-tests/check.json"
+      },
       "architecture-policy-tests": {
         "tests": [
           "test:architecture-policy-tests"
         ],
         "report_path": ".chrono-harness/state/architecture-policy-tests/check.json"
+      },
+      "architecture-source-graph-tests": {
+        "tests": [
+          "test:architecture-source-graph-tests"
+        ],
+        "report_path": ".chrono-harness/state/architecture-source-graph-tests/check.json"
       },
       "architecture-cold-build-tests": {
         "tests": [

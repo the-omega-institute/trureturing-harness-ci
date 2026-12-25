@@ -2610,6 +2610,130 @@
       }
     },
     {
+      "path": ".github/workflows/architecture-copy-policy.yml",
+      "owner": "host",
+      "surface": "product",
+      "cost": "unmeasured",
+      "edges": []
+    },
+    {
+      "path": "architecture-copy-policy/.gitignore",
+      "owner": "host",
+      "surface": "product",
+      "cost": "unmeasured",
+      "edges": []
+    },
+    {
+      "path": "architecture-copy-policy/Cargo.lock",
+      "owner": "architecture-copy-policy",
+      "surface": "product",
+      "cost": "unmeasured",
+      "edges": [
+        {
+          "kind": "test-execution",
+          "to": "test:architecture-copy-policy-tests"
+        }
+      ]
+    },
+    {
+      "path": "architecture-copy-policy/Cargo.toml",
+      "owner": "architecture-copy-policy",
+      "surface": "product",
+      "cost": "unmeasured",
+      "edges": [
+        {
+          "kind": "test-execution",
+          "to": "test:architecture-copy-policy-tests"
+        }
+      ]
+    },
+    {
+      "path": "architecture-copy-policy/LICENSE",
+      "owner": "host",
+      "surface": "documentation",
+      "cost": "unmeasured",
+      "edges": []
+    },
+    {
+      "path": "architecture-copy-policy/NOTICE",
+      "owner": "architecture-copy-policy",
+      "surface": "product",
+      "cost": "unmeasured",
+      "edges": [
+        {
+          "kind": "test-execution",
+          "to": "test:architecture-copy-policy-tests"
+        }
+      ]
+    },
+    {
+      "path": "architecture-copy-policy/README.md",
+      "owner": "host",
+      "surface": "documentation",
+      "cost": "unmeasured",
+      "edges": []
+    },
+    {
+      "path": "architecture-copy-policy/rust-toolchain.toml",
+      "owner": "architecture-copy-policy",
+      "surface": "product",
+      "cost": "unmeasured",
+      "edges": [
+        {
+          "kind": "test-execution",
+          "to": "test:architecture-copy-policy-tests"
+        }
+      ]
+    },
+    {
+      "path": "architecture-copy-policy/src/lib.rs",
+      "owner": "architecture-copy-policy",
+      "surface": "product",
+      "cost": "unmeasured",
+      "edges": [
+        {
+          "kind": "test-execution",
+          "to": "test:architecture-copy-policy-tests"
+        }
+      ]
+    },
+    {
+      "path": "architecture-copy-policy/src/policy.rs",
+      "owner": "architecture-copy-policy",
+      "surface": "product",
+      "cost": "unmeasured",
+      "edges": [
+        {
+          "kind": "test-execution",
+          "to": "test:architecture-copy-policy-tests"
+        }
+      ]
+    },
+    {
+      "path": "architecture-copy-policy/src/git.rs",
+      "owner": "architecture-copy-policy",
+      "surface": "product",
+      "cost": "unmeasured",
+      "edges": [
+        {
+          "kind": "test-execution",
+          "to": "test:architecture-copy-policy-tests"
+        }
+      ]
+    },
+    {
+      "path": "architecture-copy-policy/tests/unit/copy.rs",
+      "owner": "architecture-copy-policy-tests",
+      "surface": "product",
+      "cost": "unmeasured",
+      "edges": [
+        {
+          "kind": "test-execution",
+          "to": "test:architecture-copy-policy-tests"
+        }
+      ]
+    },
+    {
       "path": ".github/workflows/architecture-cold-build.yml",
       "owner": "host",
       "surface": "product",
@@ -2768,6 +2892,10 @@
         {
           "kind": "test-execution",
           "to": "test:architecture-policy-tests"
+        },
+        {
+          "kind": "test-execution",
+          "to": "test:architecture-project-tests"
         }
       ]
     },
@@ -2784,6 +2912,10 @@
         {
           "kind": "test-execution",
           "to": "test:architecture-policy-tests"
+        },
+        {
+          "kind": "test-execution",
+          "to": "test:architecture-project-tests"
         }
       ]
     },
@@ -2803,6 +2935,10 @@
         {
           "kind": "test-execution",
           "to": "test:architecture-policy-tests"
+        },
+        {
+          "kind": "test-execution",
+          "to": "test:architecture-project-tests"
         }
       ]
     },
@@ -2822,6 +2958,10 @@
         {
           "kind": "test-execution",
           "to": "test:architecture-policy-tests"
+        },
+        {
+          "kind": "test-execution",
+          "to": "test:architecture-project-tests"
         }
       ]
     },
@@ -2838,6 +2978,10 @@
         {
           "kind": "test-execution",
           "to": "test:architecture-policy-tests"
+        },
+        {
+          "kind": "test-execution",
+          "to": "test:architecture-project-tests"
         }
       ]
     },
@@ -2854,6 +2998,10 @@
         {
           "kind": "test-execution",
           "to": "test:architecture-policy-tests"
+        },
+        {
+          "kind": "test-execution",
+          "to": "test:architecture-project-tests"
         }
       ]
     },
@@ -2870,6 +3018,10 @@
         {
           "kind": "test-execution",
           "to": "test:architecture-policy-tests"
+        },
+        {
+          "kind": "test-execution",
+          "to": "test:architecture-project-tests"
         }
       ]
     },
@@ -2886,6 +3038,10 @@
         {
           "kind": "test-execution",
           "to": "test:architecture-policy-tests"
+        },
+        {
+          "kind": "test-execution",
+          "to": "test:architecture-project-tests"
         }
       ]
     },
@@ -2902,6 +3058,10 @@
         {
           "kind": "test-execution",
           "to": "test:architecture-policy-tests"
+        },
+        {
+          "kind": "test-execution",
+          "to": "test:architecture-project-tests"
         }
       ]
     },
@@ -2918,6 +3078,10 @@
         {
           "kind": "test-execution",
           "to": "test:architecture-policy-tests"
+        },
+        {
+          "kind": "test-execution",
+          "to": "test:architecture-project-tests"
         }
       ]
     },
@@ -2934,6 +3098,10 @@
         {
           "kind": "test-execution",
           "to": "test:architecture-policy-tests"
+        },
+        {
+          "kind": "test-execution",
+          "to": "test:architecture-project-tests"
         }
       ]
     },
@@ -2950,6 +3118,10 @@
         {
           "kind": "test-execution",
           "to": "test:architecture-policy-tests"
+        },
+        {
+          "kind": "test-execution",
+          "to": "test:architecture-project-tests"
         }
       ]
     },
@@ -2966,6 +3138,10 @@
         {
           "kind": "test-execution",
           "to": "test:architecture-policy-tests"
+        },
+        {
+          "kind": "test-execution",
+          "to": "test:architecture-project-tests"
         }
       ]
     },
@@ -2982,6 +3158,10 @@
         {
           "kind": "test-execution",
           "to": "test:architecture-policy-tests"
+        },
+        {
+          "kind": "test-execution",
+          "to": "test:architecture-project-tests"
         }
       ]
     },
@@ -2998,6 +3178,10 @@
         {
           "kind": "test-execution",
           "to": "test:architecture-policy-tests"
+        },
+        {
+          "kind": "test-execution",
+          "to": "test:architecture-project-tests"
         }
       ]
     },
@@ -3034,6 +3218,202 @@
         {
           "kind": "test-execution",
           "to": "test:architecture-policy-tests"
+        }
+      ]
+    },
+    {
+      "path": ".github/workflows/architecture-source-graph.yml",
+      "owner": "host",
+      "surface": "product",
+      "cost": "unmeasured",
+      "edges": []
+    },
+    {
+      "path": "architecture-source-graph/.gitignore",
+      "owner": "host",
+      "surface": "product",
+      "cost": "unmeasured",
+      "edges": []
+    },
+    {
+      "path": "architecture-source-graph/Cargo.lock",
+      "owner": "architecture-source-graph",
+      "surface": "product",
+      "cost": "unmeasured",
+      "edges": [
+        {
+          "kind": "test-execution",
+          "to": "test:architecture-source-graph-tests"
+        }
+      ]
+    },
+    {
+      "path": "architecture-source-graph/Cargo.toml",
+      "owner": "architecture-source-graph",
+      "surface": "product",
+      "cost": "unmeasured",
+      "edges": [
+        {
+          "kind": "test-execution",
+          "to": "test:architecture-source-graph-tests"
+        }
+      ]
+    },
+    {
+      "path": "architecture-source-graph/LICENSE",
+      "owner": "host",
+      "surface": "documentation",
+      "cost": "unmeasured",
+      "edges": []
+    },
+    {
+      "path": "architecture-source-graph/NOTICE",
+      "owner": "architecture-source-graph",
+      "surface": "product",
+      "cost": "unmeasured",
+      "edges": [
+        {
+          "kind": "test-execution",
+          "to": "test:architecture-source-graph-tests"
+        }
+      ]
+    },
+    {
+      "path": "architecture-source-graph/README.md",
+      "owner": "host",
+      "surface": "documentation",
+      "cost": "unmeasured",
+      "edges": []
+    },
+    {
+      "path": "architecture-source-graph/rust-toolchain.toml",
+      "owner": "architecture-source-graph",
+      "surface": "product",
+      "cost": "unmeasured",
+      "edges": [
+        {
+          "kind": "test-execution",
+          "to": "test:architecture-source-graph-tests"
+        }
+      ]
+    },
+    {
+      "path": "architecture-source-graph/src/diagnostic.rs",
+      "owner": "architecture-source-graph",
+      "surface": "product",
+      "cost": "unmeasured",
+      "edges": [
+        {
+          "kind": "test-execution",
+          "to": "test:architecture-source-graph-tests"
+        }
+      ]
+    },
+    {
+      "path": "architecture-source-graph/src/lib.rs",
+      "owner": "architecture-source-graph",
+      "surface": "product",
+      "cost": "unmeasured",
+      "edges": [
+        {
+          "kind": "test-execution",
+          "to": "test:architecture-source-graph-tests"
+        }
+      ]
+    },
+    {
+      "path": "architecture-source-graph/src/policy.rs",
+      "owner": "architecture-source-graph",
+      "surface": "product",
+      "cost": "unmeasured",
+      "edges": [
+        {
+          "kind": "test-execution",
+          "to": "test:architecture-source-graph-tests"
+        }
+      ]
+    },
+    {
+      "path": "architecture-source-graph/src/graph.rs",
+      "owner": "architecture-source-graph",
+      "surface": "product",
+      "cost": "unmeasured",
+      "edges": [
+        {
+          "kind": "test-execution",
+          "to": "test:architecture-source-graph-tests"
+        }
+      ]
+    },
+    {
+      "path": "architecture-source-graph/src/syntax.rs",
+      "owner": "architecture-source-graph",
+      "surface": "product",
+      "cost": "unmeasured",
+      "edges": [
+        {
+          "kind": "test-execution",
+          "to": "test:architecture-source-graph-tests"
+        }
+      ]
+    },
+    {
+      "path": "architecture-source-graph/fixtures/InvocationConsumer.cs.txt",
+      "owner": "architecture-source-graph",
+      "surface": "product",
+      "cost": "unmeasured",
+      "edges": [
+        {
+          "kind": "test-execution",
+          "to": "test:architecture-source-graph-tests"
+        }
+      ]
+    },
+    {
+      "path": "architecture-source-graph/fixtures/LexicalOnlyConsumer.cs.txt",
+      "owner": "architecture-source-graph",
+      "surface": "product",
+      "cost": "unmeasured",
+      "edges": [
+        {
+          "kind": "test-execution",
+          "to": "test:architecture-source-graph-tests"
+        }
+      ]
+    },
+    {
+      "path": "architecture-source-graph/fixtures/MethodGroupConsumer.cs.txt",
+      "owner": "architecture-source-graph",
+      "surface": "product",
+      "cost": "unmeasured",
+      "edges": [
+        {
+          "kind": "test-execution",
+          "to": "test:architecture-source-graph-tests"
+        }
+      ]
+    },
+    {
+      "path": "architecture-source-graph/fixtures/TargetType.cs.txt",
+      "owner": "architecture-source-graph",
+      "surface": "product",
+      "cost": "unmeasured",
+      "edges": [
+        {
+          "kind": "test-execution",
+          "to": "test:architecture-source-graph-tests"
+        }
+      ]
+    },
+    {
+      "path": "architecture-source-graph/tests/graph.rs",
+      "owner": "architecture-source-graph-tests",
+      "surface": "product",
+      "cost": "unmeasured",
+      "edges": [
+        {
+          "kind": "test-execution",
+          "to": "test:architecture-source-graph-tests"
         }
       ]
     },
@@ -4508,6 +4888,18 @@
       ]
     },
     {
+      "path": "architecture-project/src/execution.rs",
+      "owner": "architecture-project",
+      "surface": "product",
+      "cost": "unmeasured",
+      "edges": [
+        {
+          "kind": "test-execution",
+          "to": "test:architecture-project-tests"
+        }
+      ]
+    },
+    {
       "path": "architecture-project/src/lib.rs",
       "owner": "architecture-project",
       "surface": "product",
@@ -4546,6 +4938,18 @@
     {
       "path": "architecture-project/src/sources.rs",
       "owner": "architecture-project",
+      "surface": "product",
+      "cost": "unmeasured",
+      "edges": [
+        {
+          "kind": "test-execution",
+          "to": "test:architecture-project-tests"
+        }
+      ]
+    },
+    {
+      "path": "architecture-project/tests/execution.rs",
+      "owner": "architecture-project-tests",
       "surface": "product",
       "cost": "unmeasured",
       "edges": [
@@ -8821,9 +9225,23 @@
       "timeout_seconds": 600,
       "output_limit_bytes": 2097152
     },
+    "test:architecture-copy-policy-tests": {
+      "operations": [
+        "test.architecture-copy-policy"
+      ],
+      "timeout_seconds": 600,
+      "output_limit_bytes": 2097152
+    },
     "test:architecture-policy-tests": {
       "operations": [
         "test.architecture-policy"
+      ],
+      "timeout_seconds": 600,
+      "output_limit_bytes": 2097152
+    },
+    "test:architecture-source-graph-tests": {
+      "operations": [
+        "test.architecture-source-graph"
       ],
       "timeout_seconds": 600,
       "output_limit_bytes": 2097152
@@ -8941,7 +9359,15 @@
       "cost": "unmeasured"
     },
     {
+      "test": "architecture-copy-policy-tests",
+      "cost": "unmeasured"
+    },
+    {
       "test": "architecture-policy-tests",
+      "cost": "unmeasured"
+    },
+    {
+      "test": "architecture-source-graph-tests",
       "cost": "unmeasured"
     },
     {

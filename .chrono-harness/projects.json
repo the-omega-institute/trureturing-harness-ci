@@ -29,8 +29,12 @@
     "research-amend-tests",
     "trx-writer",
     "trx-writer-tests",
+    "architecture-copy-policy",
+    "architecture-copy-policy-tests",
     "architecture-policy",
     "architecture-policy-tests",
+    "architecture-source-graph",
+    "architecture-source-graph-tests",
     "architecture-cold-build",
     "architecture-cold-build-tests",
     "architecture-inputs",
@@ -529,6 +533,43 @@
       }
     },
     {
+      "id": "architecture-copy-policy",
+      "kind": "production",
+      "language": "rust",
+      "root": "architecture-copy-policy",
+      "test_project": "architecture-copy-policy-tests",
+      "actions": {
+        "build": {
+          "operation": "build.architecture-copy-policy",
+          "tool": "sh",
+          "argv": [
+            "-c",
+            "cd architecture-copy-policy && exec cargo build --release --locked -j2"
+          ]
+        }
+      }
+    },
+    {
+      "id": "architecture-copy-policy-tests",
+      "kind": "test",
+      "language": "rust",
+      "root": "architecture-copy-policy/tests",
+      "tests_for": "architecture-copy-policy",
+      "test_groups": {
+        "architecture-copy-policy-tests": "execute"
+      },
+      "actions": {
+        "execute": {
+          "operation": "test.architecture-copy-policy",
+          "tool": "sh",
+          "argv": [
+            "-c",
+            "cd architecture-copy-policy && exec cargo test --locked -j2"
+          ]
+        }
+      }
+    },
+    {
       "id": "architecture-policy",
       "kind": "production",
       "language": "rust",
@@ -578,6 +619,43 @@
           "argv": [
             "-c",
             "cd architecture-policy && exec cargo test --locked -j2"
+          ]
+        }
+      }
+    },
+    {
+      "id": "architecture-source-graph",
+      "kind": "production",
+      "language": "rust",
+      "root": "architecture-source-graph",
+      "test_project": "architecture-source-graph-tests",
+      "actions": {
+        "build": {
+          "operation": "build.architecture-source-graph",
+          "tool": "sh",
+          "argv": [
+            "-c",
+            "cd architecture-source-graph && exec cargo build --release --locked -j2"
+          ]
+        }
+      }
+    },
+    {
+      "id": "architecture-source-graph-tests",
+      "kind": "test",
+      "language": "rust",
+      "root": "architecture-source-graph/tests",
+      "tests_for": "architecture-source-graph",
+      "test_groups": {
+        "architecture-source-graph-tests": "execute"
+      },
+      "actions": {
+        "execute": {
+          "operation": "test.architecture-source-graph",
+          "tool": "sh",
+          "argv": [
+            "-c",
+            "cd architecture-source-graph && exec cargo test --locked -j2"
           ]
         }
       }
