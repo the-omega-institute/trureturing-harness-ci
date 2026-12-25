@@ -7805,6 +7805,13 @@
       ],
       "timeout_seconds": 600,
       "output_limit_bytes": 2097152
+    },
+    "test:admission-judge-producer-tests": {
+      "operations": [
+        "test.admission-judge-producer"
+      ],
+      "timeout_seconds": 600,
+      "output_limit_bytes": 2097152
     }
   },
   "cost_models": {
@@ -7895,6 +7902,10 @@
     },
     {
       "test": "architecture-project-tests",
+      "cost": "unmeasured"
+    },
+    {
+      "test": "admission-judge-producer-tests",
       "cost": "unmeasured"
     }
   ]
