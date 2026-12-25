@@ -710,3 +710,54 @@ fn invalid_namespaces_in_the_same_document_precede_forbidden_compile() {
     fs::write(p, "<Project><xml:part/></Project>").unwrap();
     passes(&f.run());
 }
+
+#[test]
+fn implicit_xmlns_elements_do_not_hide_or_create_compile_violations() {
+    let f = Fixture::new(&sample());
+    let p = &f.paths[1].1;
+    for child in [
+        "<xmlns:part/>",
+        r#"<xmlns:Compile Include="Blueprint"/>"#,
+        r#"<_xmlns_Compile Include="Blueprint"/>"#,
+        r#"<xmlns:part xmlns="urn:default"><xmlns:Compile Include="Blueprint"/></xmlns:part>"#,
+    ] {
+        fs::write(p, format!("<Project>{child}</Project>")).unwrap();
+        passes(&f.run());
+    }
+    let forbidden = r#"<Compile Include="Blueprint/X.cs"/>"#;
+    for sibling in [
+        "",
+        "<xmlns:part/>",
+        r#"<xmlns:Compile Include="Blueprint"/>"#,
+    ] {
+        fs::write(p, format!("<Project>{forbidden}{sibling}</Project>")).unwrap();
+        let rows = f.run();
+        let message = failure(&rows[0], FailureKind::Assertion);
+        assert!(message.contains("Blueprint/X.cs"));
+        assert!(!message.contains("xmlns:"));
+        passes(&rows[1..]);
+    }
+    fs::write(
+        p,
+        format!(r#"<Project>{forbidden}<x xmlns:xmlns="urn:x"/></Project>"#),
+    )
+    .unwrap();
+    failure(&f.run()[0], FailureKind::UnsupportedSyntax);
+    fs::write(p, "<Project/>").unwrap();
+    passes(&f.run());
+}
+
+#[test]
+fn unprintable_compile_subtree_keeps_the_assertion_without_exposing_its_contents() {
+    let f = Fixture::new(&sample());
+    let p = &f.paths[1].1;
+    fs::write(p, r#"<Project><Compile Include="Blueprint/X.cs"><Link>before</Link><xmlns:part>private-fixture-text</xmlns:part></Compile></Project>"#).unwrap();
+    let rows = f.run();
+    let message = failure(&rows[0], FailureKind::Assertion);
+    assert!(message.contains("TargetInvocationException"));
+    assert!(!message.contains("private-fixture-text"));
+    assert!(!message.contains("<Link>before"));
+    passes(&rows[1..]);
+    fs::write(p, "<Project/>").unwrap();
+    passes(&f.run());
+}

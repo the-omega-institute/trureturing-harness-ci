@@ -68,13 +68,17 @@ files return `InvalidOperation`. Parser diagnostics are native.
 Compile checks use the same document reader as the reference checks.
 An unqualified Compile element includes one in a reset default namespace.
 A qualified attribute such as `q:xmlns` leaves that namespace unchanged.
-The implicit `xml:Compile` belongs to the XML namespace and is excluded.
+The implicitly qualified `xml:Compile` and `xmlns:Compile` are excluded.
 Include must be an unqualified attribute. Each document loads completely
 before inspecting its elements. Projects remain in original path order.
 The Compile failure renderer uses the source order of declarations and
 the [detached element namespace rules](https://github.com/dotnet/runtime/blob/dc5fd7a8dce8309e4add8fd4bd5d8718f221b15a/src/libraries/System.Private.Xml.Linq/src/System/Xml/Linq/XLinq.cs#L306-L347).
 It recovers adjacent CDATA and text boundaries from the source while
-taking decoded values from the parsed document.
+taking decoded values from the parsed document. A descendant in the
+`xmlns` namespace loads successfully but prevents serialization of that
+Compile item. The [xUnit formatter](https://github.com/xunit/assert.xunit/blob/3603bc6083cfd3cba20071b840bf04c4380eec33/Sdk/ArgumentFormatter.cs#L255-L275)
+reports a reflection failure in place of the whole item. This keeps the
+assertion failure and withholds the unprintable subtree's contents.
 
 Verus covers the prefix and substring tests, empty namespace decision,
 eligible Compile name, proof ordering, cardinality,
@@ -102,7 +106,8 @@ parity, membership and cardinality decisions, first failed predicates,
 the first difference of ordered byte lists, XML declaration compatibility,
 the declaration code-unit check, stream restart byte count, residual BOM
 check, initial declaration probe, name-unit membership in supplied ranges,
-namespace declaration uniqueness given prior membership, reserved prefixes,
+namespace declaration uniqueness given prior membership, implicit element
+prefixes, reserved declaration prefixes,
 qualified attribute classification, prefix binding and normalized `xml:space` checks, and processing instruction
 decisions given the target, raw suffix, offset and declaration status.
 Character range data and extraction are trusted. The proof also trusts
@@ -144,8 +149,10 @@ architecture methods.
 Namespace declarations are unique within each start tag, including the
 default namespace and the reserved `xml` binding. The prefix `xmlns` cannot
 be declared. An ordinary qualified attribute such as `q:xmlns` requires a
-bound prefix and leaves the default namespace unchanged. Elements in the
-implicit `xml` namespace retain their local name and namespace URI.
+bound prefix and leaves the default namespace unchanged. The [XDocument namespace manager](https://github.com/dotnet/runtime/blob/dc5fd7a8dce8309e4add8fd4bd5d8718f221b15a/src/libraries/System.Private.Xml/src/System/Xml/XmlNamespacemanager.cs#L56-L71)
+predefines both `xml` and `xmlns`. Elements with either prefix retain their
+local name and namespace URI. In particular, `xmlns:ProjectReference` is
+selected by local name. The attribute `xmlns:xmlns` remains invalid.
 
 The [tree parser](https://github.com/RazrFalcon/roxmltree/blob/b04f75f6a0d17c6248de3eb1b1013bf1bbac44ae/src/parse.rs#L779-L836)
 classifies attributes by local name and only supplies the implicit `xml`

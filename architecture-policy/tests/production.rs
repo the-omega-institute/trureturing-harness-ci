@@ -944,3 +944,45 @@ fn implicit_xml_prefix_and_ordinary_qualified_xmlns_preserve_local_names() -> io
     }
     Ok(())
 }
+
+#[test]
+fn implicit_xmlns_elements_participate_by_local_name_without_allowing_rebinding() -> io::Result<()>
+{
+    let tmp = tempfile::NamedTempFile::new()?;
+    let p = tmp.path();
+    for (method, good) in METHODS[10..].iter().zip(reference_projects()) {
+        let check = || method.execute(empty(p));
+        for child in [
+            "<xmlns:part/>",
+            r#"<xmlns:part xmlns="urn:default"><xmlns:xmlns/></xmlns:part>"#,
+            r#"<_xmlns_ProjectReference Include="ignored"/>"#,
+            r#"<q:_xmlns_ProjectReference xmlns:q="urn:q" Include="ignored"/>"#,
+        ] {
+            fs::write(p, format!("<root>{good}{child}</root>"))?;
+            assert_eq!(check().outcome, Outcome::Passed, "{child}");
+        }
+        fs::write(
+            p,
+            good.replace("p:ProjectReference", "xmlns:ProjectReference"),
+        )?;
+        assert_eq!(check().outcome, Outcome::Passed);
+        for prefix in ["", "xmlns:"] {
+            let added = format!(r#"<{prefix}ProjectReference Include="extra"/>"#);
+            fs::write(p, format!("<root>{good}{added}</root>"))?;
+            assert!(assertion(&check()).contains("extra"));
+        }
+        for invalid in [
+            r#"<x xmlns:xmlns="urn:x"/>"#,
+            "<xmlns:1invalid/>",
+            "<xmlns:part></_xmlns_part>",
+            "<xmlns:part></xml:part>",
+            "<XMLNS:part/>",
+        ] {
+            fs::write(p, format!("<root>{good}{invalid}</root>"))?;
+            failure(&check(), FailureKind::UnsupportedSyntax);
+        }
+        fs::write(p, good)?;
+        assert_eq!(check().outcome, Outcome::Passed);
+    }
+    Ok(())
+}

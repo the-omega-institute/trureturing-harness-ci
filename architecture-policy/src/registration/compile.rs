@@ -266,6 +266,11 @@ fn compile_text(root: Node<'_, '_>) -> String {
             out.push_str(raw);
             continue;
         }
+        // XDocument accepts xmlns-prefixed elements, but XElement.ToString
+        // cannot serialize them. xUnit replaces the whole item on failure.
+        if projects::expanded_element(n).1 == Some(roxmltree::NS_XMLNS_URI) {
+            return r#"TargetInvocationException was thrown formatting an object of type "System.Xml.Linq.XElement""#.to_owned();
+        }
         let saved = scope.len();
         let name = start(n, &mut out, &mut scope);
         if raw.ends_with("/>") {

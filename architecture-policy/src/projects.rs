@@ -140,7 +140,7 @@ pub(super) fn fields(raw: &str) -> impl Iterator<Item = (&str, usize)> {
 }
 
 // roxmltree 0.21.2 treats p:xmlns as a default namespace declaration
-// and resolves the implicit xml prefix only on attributes. Escape just
+// and rejects elements with implicit xml or xmlns prefixes. Escape just
 // names in markup, including possible collisions, before namespace lookup.
 // Keep prefixes on attributes so the parser checks bindings and duplicate
 // expanded names even when the declaration follows the attribute.
@@ -149,6 +149,7 @@ fn parser_input<'a>(
     text: &'a str,
     start: usize,
 ) -> Result<Cow<'a, str>, (FailureKind, String)> {
+    use policy::ElementPrefix;
     use xmlparser::{ElementEnd, Token, Tokenizer};
     let mut out = String::new();
     let mut copied = 0;
@@ -164,17 +165,24 @@ fn parser_input<'a>(
             | Token::ElementEnd {
                 end: ElementEnd::Close(prefix, local),
                 ..
-            } => match prefix.as_str() {
-                "xml" => {
+            } => match policy::element_prefix(prefix.as_bytes()) {
+                kind @ (ElementPrefix::Xml | ElementPrefix::Xmlns) => {
                     if !ncname(local.as_str()) {
                         return Err((
                             FailureKind::UnsupportedSyntax,
                             format!("{}: invalid XML element name", path.display()),
                         ));
                     }
-                    (prefix.start(), local.start(), "_xml_")
+                    let marker = if matches!(kind, ElementPrefix::Xml) {
+                        "_xml_"
+                    } else {
+                        "_xmlns_"
+                    };
+                    (prefix.start(), local.start(), marker)
                 }
-                "" if local.starts_with('_') => (local.start(), local.start(), "_"),
+                ElementPrefix::Ordinary if prefix.is_empty() && local.starts_with('_') => {
+                    (local.start(), local.start(), "_")
+                }
                 _ => continue,
             },
             Token::Attribute { prefix, local, .. }
@@ -206,6 +214,9 @@ pub(super) fn expanded_element<'a>(node: roxmltree::Node<'a, '_>) -> (&'a str, O
     {
         if let Some(local) = name.strip_prefix("_xml_") {
             return (local, Some(roxmltree::NS_XML_URI));
+        }
+        if let Some(local) = name.strip_prefix("_xmlns_") {
+            return (local, Some(roxmltree::NS_XMLNS_URI));
         }
         return (&name[1..], tag.namespace());
     }
