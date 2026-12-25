@@ -4,8 +4,6 @@ use verus_builtin_macros::verus;
 #[cfg(verus_keep_ghost)]
 use vstd::prelude::*;
 
-#[path = "header_policy.rs"]
-pub mod header;
 #[path = "address_policy.rs"]
 pub mod address;
 #[path = "anchor_policy.rs"]
@@ -30,6 +28,8 @@ pub(crate) mod formula;
 pub mod frozen;
 #[path = "generality_policy.rs"]
 pub mod generality;
+#[path = "header_policy.rs"]
+pub mod header;
 #[path = "hearts_delta_policy.rs"]
 pub mod hearts_delta;
 #[path = "judge_inputs_policy.rs"]
