@@ -695,7 +695,10 @@ pub(super) fn inspect(
     }) && lean_report::reg_inspector_selected(candidate.registry, worktree)?;
     let (counts, headroom) = super::headroom::observe(&candidate)?;
     let registry_inputs = super::actors::RegistryInputs {
-        headroom: counts.filter(|_| matches!(headroom, admission::Observation::Verified)),
+        headroom: policy::filemap_verified_headroom(
+            counts,
+            matches!(headroom, admission::Observation::Verified),
+        ),
         reg_inspector,
         readers: super::admission_readers::selected(&candidate, worktree)?,
         gate_authority: matches!(gate_authority, admission::Observation::Verified),
@@ -1222,6 +1225,105 @@ mod tests {
         assert_eq!(findings.len(), 1);
         assert_eq!(findings[0].code, "FILEMAP-LEAN-GENERATED-IMPORT");
         assert_eq!(findings[0].path, path);
+    }
+
+    #[test]
+    fn headroom_uses_only_the_declared_registered_census_and_a_tracked_profile() {
+        use super::super::{admission::Observation, headroom};
+        use std::{
+            os::unix::process::ExitStatusExt,
+            process::{ExitStatus, Output},
+        };
+
+        const DECL: &str = headroom::DECLARATION;
+        const PROFILE: &str = "Meta/tool-source-headroom/mise.toml";
+        const ROWS: &str = "Meta/headroom-input.rows.json";
+        const GZIP: &str = "Meta/headroom-input.json.gz";
+        const PIN: &str = r#"tools."http:trureturing-tool-headroom".version = "1""#;
+        let census = |path| {
+            let mut entry = data(path);
+            entry.verifiers = vec![headroom::READER.into()];
+            entry
+        };
+        let mut program = data(PROFILE);
+        program.kind = Kind::Program;
+        let mut registry = Registry {
+            entries: vec![program, census(DECL), census(ROWS), census(GZIP)],
+            residence_violations: 0,
+            evidence: Vec::new(),
+            documents: vec![],
+        };
+        let rows = [row(DECL), row(PROFILE), row(ROWS), row(GZIP)];
+        let observe =
+            |registry: &Registry, rows: &[WorktreeRow], inputs: &[&str], expected: Option<&str>| {
+                let mut reads = [DECL, PROFILE].into_iter().zip(inputs);
+                let result = headroom::observe_with(
+                    &Candidate::new(registry, rows, &Scope::WHOLE_TREE),
+                    |path| {
+                        let (next, text) = reads.next().expect("unexpected FILEMAP read");
+                        assert_eq!(path, next);
+                        Ok((*text).to_owned())
+                    },
+                    |cmd| {
+                        let path = expected.expect("unexpected Git call");
+                        assert_eq!(cmd.get_args().nth(6).unwrap(), path);
+                        Ok(ExitStatus::from_raw(0))
+                    },
+                    |_| {
+                        assert!(expected.is_some());
+                        Ok(Output {
+                            status: ExitStatus::from_raw(0),
+                            stdout: "rev=HEAD  行数硬线=1000\n--- 目录(按余量升序) ---\n"
+                                .as_bytes()
+                                .to_vec(),
+                            stderr: Vec::new(),
+                        })
+                    },
+                );
+                assert!(reads.next().is_none());
+                result
+            };
+        let absent = |registry: &Registry, rows: &[WorktreeRow], inputs: &[&str]| {
+            assert!(matches!(
+                observe(registry, rows, inputs, None),
+                Ok((None, Observation::Absent))
+            ));
+        };
+        absent(&registry, &rows[1..], &[]);
+        absent(&registry, &rows[..1], &[]);
+        let mut untracked = row(PROFILE);
+        untracked.index_mode = None;
+        absent(&registry, &[row(DECL), untracked], &[]);
+
+        assert!(matches!(observe(&registry, &rows, &["{"], None),
+            Ok((None, Observation::Rejected(reason))) if reason.starts_with(DECL)));
+        for invalid in ["{}", r#"{"path":1}"#, r#"{"path":"Meta/unrelated.json"}"#] {
+            assert!(matches!(observe(&registry, &rows, &[invalid], None),
+                Ok((None, Observation::Rejected(reason))) if reason == "capacity declaration must select a registered census"));
+        }
+        let gzip = format!(r#"{{"path":"{GZIP}"}}"#);
+        absent(&registry, &rows[..3], &[&gzip]);
+        assert!(
+            matches!(observe(&registry, &rows, &[&gzip, "["], None), Err(e) if e.starts_with(PROFILE))
+        );
+        for unpinned in [
+            "",
+            r#"tools."http:trureturing-tool-headroom".version = """#,
+            r#"tools."http:trureturing-tool-headroom".version = 1"#,
+        ] {
+            absent(&registry, &rows, &[&gzip, unpinned]);
+        }
+        for path in [GZIP, ROWS, GZIP] {
+            let declaration = format!(r#"{{"path":"{path}"}}"#);
+            assert!(
+                matches!(observe(&registry, &rows, &[&declaration, PIN], Some(path)),
+                Ok((Some(selected), Observation::Verified)) if selected == path)
+            );
+        }
+        registry.entries[3].verifiers.clear();
+        absent(&registry, &rows, &[&gzip]);
+        registry.entries[1].row.runtime_disposition = "committed-ledger".into();
+        absent(&registry, &rows, &[]);
     }
 
     #[test]
