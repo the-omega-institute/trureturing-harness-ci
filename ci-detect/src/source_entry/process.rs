@@ -9,7 +9,7 @@ use std::{
         fd::AsFd,
         unix::{net::UnixStream, process::ExitStatusExt},
     },
-    path::Path,
+    path::{Path, PathBuf},
     process::{ChildStdout, Command, Stdio},
     sync::{Arc, mpsc},
     thread,
@@ -163,28 +163,83 @@ pub(super) fn check_repository_git(root: &Path) -> Result<()> {
     Ok(())
 }
 
+fn directory_id(path: &Path) -> io::Result<(u64, u64)> {
+    use std::os::unix::fs::MetadataExt;
+    path.metadata().map(|m| (m.dev(), m.ino()))
+}
+
+// A realpath alone loses intermediate links. Record every directory that
+// supplies a name, including link targets, but not the parent step in "../bin".
+fn git_parents(file: &Path) -> io::Result<Vec<(u64, u64)>> {
+    use std::{collections::HashSet, path::Component};
+    let mut pending = file.to_owned();
+    let mut seen = HashSet::new();
+    let mut parents = Vec::new();
+    'resolve: while seen.insert(pending.clone()) {
+        let mut prefix = PathBuf::new();
+        let mut parts = pending.components();
+        while let Some(part) = parts.next() {
+            if let Component::Normal(_) = part {
+                parents.push(directory_id(&prefix)?);
+            }
+            prefix.push(part);
+            if prefix.symlink_metadata()?.is_symlink() {
+                let target = prefix.read_link()?;
+                prefix.pop();
+                pending = prefix.join(target).join(parts.as_path());
+                continue 'resolve;
+            }
+        }
+        return Ok(parents);
+    }
+    Err(rustix::io::Errno::LOOP.into())
+}
+
+fn select_git(
+    root: &Path,
+    cwd: &Path,
+    search: Option<&std::ffi::OsStr>,
+) -> std::result::Result<PathBuf, Failure> {
+    use crate::policy::dispatch::{GitOrigin, git_executable, git_origin};
+    use rustix::fs::{Access, access};
+    // Probe relative entries where execv would use them. Keep the absolute
+    // spelling for both execv and launch errors, including external links.
+    let file = search
+        .into_iter()
+        .flat_map(std::env::split_paths)
+        .filter(|dir| !dir.as_os_str().is_empty())
+        .map(|dir| cwd.join(dir).join("git"))
+        .find(|p| git_executable(p.is_file(), access(p, Access::EXEC_OK).is_ok()))
+        .ok_or_else(|| start_error(Path::new("git"), cwd, rustix::io::Errno::NOENT.into()))?;
+    let failure = |error| start_error(&file, cwd, error);
+    let absolute = std::path::absolute(&file).map_err(failure)?;
+    let resolved = absolute.canonicalize().map_err(failure)?;
+    let checkout = directory_id(root).map_err(failure)?;
+    let work = if cwd == root {
+        checkout
+    } else {
+        directory_id(cwd).map_err(failure)?
+    };
+    let mut parents = git_parents(&absolute).map_err(failure)?;
+    if resolved != absolute {
+        parents.extend(git_parents(&resolved).map_err(failure)?);
+    }
+    match git_origin(checkout, work, &parents) {
+        GitOrigin::Repository => Err(failure(rustix::io::Errno::ACCESS.into())),
+        GitOrigin::External => Ok(absolute),
+    }
+}
+
 // Process.Start selects one executable. execvp can instead try a later PATH
 // entry or pass an unrecognised image to a shell, losing the launch errno.
-fn git_command(path: &Path, args: &[&str]) -> std::result::Result<Command, Failure> {
+fn git_command(root: &Path, path: &Path, args: &[&str]) -> std::result::Result<Command, Failure> {
     use std::ffi::{CString, c_char};
     use std::os::unix::{ffi::OsStrExt, process::CommandExt};
     unsafe extern "C" {
         fn execv(file: *const c_char, argv: *const *const c_char) -> i32;
     }
 
-    let executable = std::env::var_os("PATH").and_then(|paths| {
-        std::env::split_paths(&paths)
-            .filter(|d| !d.as_os_str().is_empty())
-            .map(|d| d.join("git"))
-            .find(|p| p.is_file() && rustix::fs::access(p, rustix::fs::Access::EXEC_OK).is_ok())
-    });
-    let Some(executable) = executable else {
-        return Err(start_error(
-            Path::new("git"),
-            path,
-            rustix::io::Errno::NOENT.into(),
-        ));
-    };
+    let executable = select_git(root, path, std::env::var_os("PATH").as_deref())?;
     let invalid = |_| {
         let error = io::Error::new(
             io::ErrorKind::InvalidInput,
@@ -276,10 +331,22 @@ pub(super) fn run_for<T: Send>(
     capture: Capture,
     read: impl FnOnce(BufReader<Reader<'_>>) -> Result<T> + Send,
 ) -> std::result::Result<Output<T>, Failure> {
+    run_in((path, path), program, args, input, timeout, capture, read)
+}
+
+pub(super) fn run_in<T: Send>(
+    (root, path): (&Path, &Path),
+    program: &str,
+    args: &[&str],
+    input: &[u8],
+    timeout: Duration,
+    capture: Capture,
+    read: impl FnOnce(BufReader<Reader<'_>>) -> Result<T> + Send,
+) -> std::result::Result<Output<T>, Failure> {
     let (cancel, drain) = UnixStream::pair().map_err(|e| Failure::other(e.to_string()))?;
     let cancel = Arc::new(cancel);
     let mut command = if program == "git" {
-        git_command(path, args)?
+        git_command(root, path, args)?
     } else {
         let mut command = Command::new(program);
         command.args(args);
@@ -455,6 +522,126 @@ pub(super) fn helper(
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn git_selection_checks_link_origins_and_the_effective_directory() {
+        use std::{
+            env, fs,
+            os::unix::fs::{PermissionsExt, symlink},
+        };
+        let temp = tempfile::tempdir().unwrap();
+        let base = temp.path().canonicalize().unwrap();
+        let repo = base.join("repo");
+        let work = base.join("git metadata");
+        let tools = base.join("repo tools");
+        let links = base.join("links");
+        let relay = base.join("relay");
+        for dir in [&repo, &work, &tools, &links, &relay] {
+            fs::create_dir(dir).unwrap();
+        }
+        let file = |dir: &Path| {
+            let git = dir.join("git");
+            fs::write(&git, b"fixture").unwrap();
+            fs::set_permissions(git, fs::Permissions::from_mode(0o700)).unwrap();
+        };
+        file(&repo);
+        file(&tools);
+        file(&work);
+        symlink("../repo tools/git", links.join("git")).unwrap();
+        symlink(&tools, repo.join("outside")).unwrap();
+        symlink("../repo/outside/git", relay.join("git")).unwrap();
+        let alias = base.join("alias");
+        symlink(&repo, &alias).unwrap();
+        let select = |cwd: &Path, first: &Path| {
+            let search = env::join_paths([first, &tools]).unwrap();
+            select_git(&alias, cwd, Some(&search)).map_err(|e| e.native_error)
+        };
+        for dir in [
+            &repo,
+            &alias,
+            &relay,
+            &repo.join("outside"),
+            &work,
+            Path::new("."),
+        ] {
+            assert_eq!(select(&work, dir), Err(Some(libc::EACCES)), "{dir:?}");
+        }
+        assert_eq!(select(&repo, Path::new("outside")), Err(Some(libc::EACCES)));
+        assert_eq!(select(&work, Path::new("../repo")), Err(Some(libc::EACCES)));
+        assert_eq!(select(&work, &links).unwrap(), links.join("git"));
+        assert_eq!(
+            select(&repo, Path::new("../links")).unwrap(),
+            repo.join("../links/git")
+        );
+        for dir in [Path::new(""), Path::new("absent"), &tools] {
+            assert_eq!(select(&repo, dir).unwrap(), tools.join("git"));
+        }
+        assert_eq!(
+            select_git(&repo, &repo, None).err().unwrap().native_error,
+            Some(libc::ENOENT)
+        );
+    }
+
+    #[test]
+    fn external_git_timeout_and_retry_keep_the_selected_program_and_streams() {
+        use std::{env, fs, os::unix::fs::symlink};
+        let current = thread::current();
+        let test = current.name().unwrap();
+        match env::args().next_back().as_deref() {
+            Some("git-stall") => {
+                fs::write("started", []).unwrap();
+                thread::sleep(Duration::from_secs(10));
+                std::process::exit(1);
+            }
+            Some("git-success") => {
+                assert_eq!(env::args().next().as_deref(), Some("git"));
+                let mut bytes = Vec::new();
+                io::stdin().read_to_end(&mut bytes).unwrap();
+                assert_eq!(bytes, b"input");
+                io::stdout().write_all(b"response").unwrap();
+                io::stderr().write_all(b"diagnostic").unwrap();
+                std::process::exit(0);
+            }
+            Some("git-driver") => {}
+            _ => {
+                let temp = tempfile::tempdir().unwrap();
+                let base = temp.path().canonicalize().unwrap();
+                let cwd = base.join("checkout");
+                fs::create_dir(&cwd).unwrap();
+                symlink(env::current_exe().unwrap(), base.join("git")).unwrap();
+                let output = Command::new(env::current_exe().unwrap())
+                    .args(["--exact", test, "git-driver"])
+                    .current_dir(&base)
+                    .env("PATH", "..")
+                    .output()
+                    .unwrap();
+                assert!(output.status.success(), "{output:?}");
+                assert!(cwd.join("started").is_file());
+                return;
+            }
+        }
+        let invoke = |role: &str| {
+            run(
+                Path::new("checkout"),
+                "git",
+                &["--exact", test, "--nocapture", role],
+                b"input",
+                1,
+                4096,
+                |r| bounded(r, 4096),
+            )
+        };
+        let error = invoke("git-stall").err().unwrap();
+        assert!(
+            error.starts_with("git timed out after 1 seconds"),
+            "{error}"
+        );
+        let reply = invoke("git-success").unwrap();
+        assert_eq!(reply.code, 0);
+        assert!(reply.data.ends_with(b"response"));
+        assert_eq!(reply.error, b"diagnostic");
+    }
+
     #[test]
     fn bounded_limit() {
         assert_eq!(bounded(&b"abc"[..], 3).unwrap(), b"abc");
