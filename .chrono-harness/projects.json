@@ -30,7 +30,9 @@
     "admission-selftest",
     "admission-selftest-tests",
     "admission-check-fast",
-    "admission-check-fast-tests"
+    "architecture-project",
+    "admission-check-fast-tests",
+    "architecture-project-tests"
   ],
   "projects": [
     {
@@ -532,6 +534,23 @@
       }
     },
     {
+      "id": "architecture-project",
+      "kind": "production",
+      "language": "rust",
+      "root": "architecture-project",
+      "test_project": "architecture-project-tests",
+      "actions": {
+        "build": {
+          "operation": "build.architecture-project",
+          "tool": "sh",
+          "argv": [
+            "-c",
+            "cd architecture-project && exec cargo build --release --locked -j2"
+          ]
+        }
+      }
+    },
+    {
       "id": "admission-check-fast-tests",
       "kind": "test",
       "language": "rust",
@@ -547,6 +566,26 @@
           "argv": [
             "-c",
             "cd admission-check-fast && exec cargo test --locked -j2"
+          ]
+        }
+      }
+    },
+    {
+      "id": "architecture-project-tests",
+      "kind": "test",
+      "language": "rust",
+      "root": "architecture-project/tests",
+      "tests_for": "architecture-project",
+      "test_groups": {
+        "architecture-project-tests": "execute"
+      },
+      "actions": {
+        "execute": {
+          "operation": "test.architecture-project",
+          "tool": "sh",
+          "argv": [
+            "-c",
+            "cd architecture-project && exec cargo test --locked -j2"
           ]
         }
       }
