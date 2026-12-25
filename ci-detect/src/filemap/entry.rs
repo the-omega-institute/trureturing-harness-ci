@@ -117,7 +117,7 @@ fn literal(path: &str) -> bool {
         })
 }
 
-fn parse_link(table: &Table, location: &str) -> Result<Link> {
+pub(super) fn parse_link(table: &Table, location: &str) -> Result<Link> {
     let bad = || {
         invalid(
             location,
@@ -137,11 +137,12 @@ fn parse_link(table: &Table, location: &str) -> Result<Link> {
         .and_then(Value::as_str)
         .filter(|s| matches!(*s, "file" | "directory"))
         .ok_or_else(bad)?;
-    let path = table["pattern"]
-        .as_str()
+    let path = table
+        .get("pattern")
+        .and_then(Value::as_str)
         .filter(|p| literal(p))
         .ok_or_else(bad)?;
-    if table["runtime_disposition"].as_str() != Some("committed-source") {
+    if table.get("runtime_disposition").and_then(Value::as_str) != Some("committed-source") {
         return Err(bad());
     }
     let mut parts: Vec<_> = path.split('/').collect();
@@ -220,7 +221,10 @@ fn actors<'a>(table: &'a Table, key: &str, location: &str) -> Result<Vec<&'a str
     Ok(values)
 }
 
-fn exclusions(table: &Table, location: &str) -> std::result::Result<Vec<Pattern>, RegistryError> {
+pub(super) fn exclusions(
+    table: &Table,
+    location: &str,
+) -> std::result::Result<Vec<Pattern>, RegistryError> {
     let Some(raw) = table.get("exclude") else {
         return Ok(Vec::new());
     };

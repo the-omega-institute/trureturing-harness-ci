@@ -6,7 +6,7 @@ use super::{
     scope::Scope,
     source,
 };
-use crate::policy;
+use crate::policy::{self, Registration};
 use std::collections::{HashMap, HashSet};
 
 const RUN_LOCAL_TRACKED: &str = "run-local artifact must be removed from the Git index; the FILEMAP declaration must not be changed to make this finding go away";
@@ -37,18 +37,23 @@ pub(super) fn is_policy_path(path: &str) -> bool {
     path == ROOT || path.strip_prefix("Meta/").is_some_and(source::fragment)
 }
 
-pub(super) fn experimental(path: &str) -> bool {
-    if path.starts_with("experiments/") || path.starts_with("Evidence/D5/experiments/") {
-        return true;
-    }
-    let Some(relative) = path.strip_prefix(REPORTS) else {
-        return false;
+pub(super) fn registration(path: &str, count: usize) -> Registration {
+    let report = path.strip_prefix(REPORTS);
+    let text = report.is_some_and(|relative| relative.ends_with(".txt"));
+    let notice = text && {
+        let leaf = path.rsplit('/').next().unwrap().to_ascii_uppercase();
+        leaf.contains("LICENSE") || leaf.contains("NOTICE")
     };
-    if relative == "README.md" || relative.starts_with("licenses/") && relative.ends_with(".md") {
-        return false;
-    }
-    let leaf = path.rsplit('/').next().unwrap().to_ascii_uppercase();
-    !relative.ends_with(".txt") || !(leaf.contains("LICENSE") || leaf.contains("NOTICE"))
+    policy::filemap_registration(
+        path.starts_with("experiments/") || path.starts_with("Evidence/D5/experiments/"),
+        report.is_some(),
+        report == Some("README.md"),
+        report
+            .is_some_and(|relative| relative.starts_with("licenses/") && relative.ends_with(".md")),
+        text,
+        notice,
+        count,
+    )
 }
 
 impl Registry {
@@ -255,74 +260,38 @@ impl<'a> Candidate<'a> {
                 return Err(format!("non-regular repository entry: {error}"));
             }
         }
-        for row in &links {
-            let path = row.path.as_str();
-            let reject = |reason| format!("non-regular repository entry {path}: {reason}");
-            let link = self
-                .registry
+        super::links::validate(&self.present, &self.by_path, |path| {
+            self.registry
                 .entries
                 .iter()
                 .find(|entry| entry.pattern() == path)
                 .and_then(|entry| entry.link.as_ref())
-                .filter(|link| row.link_target.as_ref() == Some(&link.target))
-                .ok_or_else(|| {
-                    reject("symlink target must exactly match its FILEMAP declaration")
-                })?;
-            let target = link.resolved.as_str();
-            if links
-                .iter()
-                .any(|row| target == row.path || below(target, &row.path))
-            {
-                return Err(reject(
-                    "symlink target must have no symlink ancestors or chains",
-                ));
-            }
-            if link.directory {
-                let mut members = self
-                    .present
-                    .iter()
-                    .filter(|row| below(&row.path, target))
-                    .peekable();
-                if self.by_path.contains_key(target)
-                    || members.peek().is_none()
-                    || members.any(|row| row.kind != FileKind::Regular)
-                {
-                    return Err(reject(
-                        "target directory must contain plain files, all present in the same snapshot",
-                    ));
-                }
-            } else if !self.by_path.contains_key(target) {
-                return Err(reject(
-                    "plain target file must be present in the same snapshot",
-                ));
-            }
-        }
+        })?;
         Ok(())
     }
 
     fn coverage(&self, findings: &mut Vec<Finding>) {
         for row in self.selected() {
             let path = row.path.as_str();
-            if experimental(path) {
-                add(findings, "FILEMAP-EXPERIMENT-EXTERNAL", path, EXPERIMENTAL);
-                continue;
-            }
             let matches = self.matches(path);
-            match matches {
-                [] if path.starts_with(REPORTS) => add(
+            match registration(path, matches.len()) {
+                Registration::External => {
+                    add(findings, "FILEMAP-EXPERIMENT-EXTERNAL", path, EXPERIMENTAL)
+                }
+                Registration::MissingReport => add(
                     findings,
                     "FILEMAP-REPORT-UNREGISTERED",
                     path,
                     "docs/reports files require a matching FILEMAP entry before use",
                 ),
-                [] => add(
+                Registration::Missing => add(
                     findings,
                     "FILEMAP-UNCLASSIFIED",
                     path,
                     "tracked repository file matches no FILEMAP pattern",
                 ),
-                [_] => {}
-                _ => add(
+                Registration::Unique => {}
+                Registration::Ambiguous => add(
                     findings,
                     "FILEMAP-AMBIGUOUS",
                     path,
@@ -483,7 +452,7 @@ impl<'a> Candidate<'a> {
     }
 }
 
-fn below(path: &str, parent: &str) -> bool {
+pub(super) fn below(path: &str, parent: &str) -> bool {
     path.strip_prefix(parent)
         .is_some_and(|suffix| suffix.starts_with('/'))
 }
@@ -642,6 +611,10 @@ pub(super) fn inspect(
         lean_report::observe(
             !release_members.is_empty(),
             candidate.tracked_judge_program(lean_report::WORKSPACE_PROFILE),
+            candidate
+                .by_path
+                .get(lean_report::SOURCE)
+                .is_some_and(|row| row.published_contents.is_some()),
         )?
     } else {
         lean_report::Observation::Unselected
@@ -722,7 +695,10 @@ pub(super) fn inspect(
     }) && lean_report::reg_inspector_selected(candidate.registry, worktree)?;
     let (counts, headroom) = super::headroom::observe(&candidate)?;
     let registry_inputs = super::actors::RegistryInputs {
-        headroom: counts.filter(|_| matches!(headroom, admission::Observation::Verified)),
+        headroom: policy::filemap_verified_headroom(
+            counts,
+            matches!(headroom, admission::Observation::Verified),
+        ),
         reg_inspector,
         readers: super::admission_readers::selected(&candidate, worktree)?,
         gate_authority: matches!(gate_authority, admission::Observation::Verified),
@@ -1249,6 +1225,105 @@ mod tests {
         assert_eq!(findings.len(), 1);
         assert_eq!(findings[0].code, "FILEMAP-LEAN-GENERATED-IMPORT");
         assert_eq!(findings[0].path, path);
+    }
+
+    #[test]
+    fn headroom_uses_only_the_declared_registered_census_and_a_tracked_profile() {
+        use super::super::{admission::Observation, headroom};
+        use std::{
+            os::unix::process::ExitStatusExt,
+            process::{ExitStatus, Output},
+        };
+
+        const DECL: &str = headroom::DECLARATION;
+        const PROFILE: &str = "Meta/tool-source-headroom/mise.toml";
+        const ROWS: &str = "Meta/headroom-input.rows.json";
+        const GZIP: &str = "Meta/headroom-input.json.gz";
+        const PIN: &str = r#"tools."http:trureturing-tool-headroom".version = "1""#;
+        let census = |path| {
+            let mut entry = data(path);
+            entry.verifiers = vec![headroom::READER.into()];
+            entry
+        };
+        let mut program = data(PROFILE);
+        program.kind = Kind::Program;
+        let mut registry = Registry {
+            entries: vec![program, census(DECL), census(ROWS), census(GZIP)],
+            residence_violations: 0,
+            evidence: Vec::new(),
+            documents: vec![],
+        };
+        let rows = [row(DECL), row(PROFILE), row(ROWS), row(GZIP)];
+        let observe =
+            |registry: &Registry, rows: &[WorktreeRow], inputs: &[&str], expected: Option<&str>| {
+                let mut reads = [DECL, PROFILE].into_iter().zip(inputs);
+                let result = headroom::observe_with(
+                    &Candidate::new(registry, rows, &Scope::WHOLE_TREE),
+                    |path| {
+                        let (next, text) = reads.next().expect("unexpected FILEMAP read");
+                        assert_eq!(path, next);
+                        Ok((*text).to_owned())
+                    },
+                    |cmd| {
+                        let path = expected.expect("unexpected Git call");
+                        assert_eq!(cmd.get_args().nth(6).unwrap(), path);
+                        Ok(ExitStatus::from_raw(0))
+                    },
+                    |_| {
+                        assert!(expected.is_some());
+                        Ok(Output {
+                            status: ExitStatus::from_raw(0),
+                            stdout: "rev=HEAD  行数硬线=1000\n--- 目录(按余量升序) ---\n"
+                                .as_bytes()
+                                .to_vec(),
+                            stderr: Vec::new(),
+                        })
+                    },
+                );
+                assert!(reads.next().is_none());
+                result
+            };
+        let absent = |registry: &Registry, rows: &[WorktreeRow], inputs: &[&str]| {
+            assert!(matches!(
+                observe(registry, rows, inputs, None),
+                Ok((None, Observation::Absent))
+            ));
+        };
+        absent(&registry, &rows[1..], &[]);
+        absent(&registry, &rows[..1], &[]);
+        let mut untracked = row(PROFILE);
+        untracked.index_mode = None;
+        absent(&registry, &[row(DECL), untracked], &[]);
+
+        assert!(matches!(observe(&registry, &rows, &["{"], None),
+            Ok((None, Observation::Rejected(reason))) if reason.starts_with(DECL)));
+        for invalid in ["{}", r#"{"path":1}"#, r#"{"path":"Meta/unrelated.json"}"#] {
+            assert!(matches!(observe(&registry, &rows, &[invalid], None),
+                Ok((None, Observation::Rejected(reason))) if reason == "capacity declaration must select a registered census"));
+        }
+        let gzip = format!(r#"{{"path":"{GZIP}"}}"#);
+        absent(&registry, &rows[..3], &[&gzip]);
+        assert!(
+            matches!(observe(&registry, &rows, &[&gzip, "["], None), Err(e) if e.starts_with(PROFILE))
+        );
+        for unpinned in [
+            "",
+            r#"tools."http:trureturing-tool-headroom".version = """#,
+            r#"tools."http:trureturing-tool-headroom".version = 1"#,
+        ] {
+            absent(&registry, &rows, &[&gzip, unpinned]);
+        }
+        for path in [GZIP, ROWS, GZIP] {
+            let declaration = format!(r#"{{"path":"{path}"}}"#);
+            assert!(
+                matches!(observe(&registry, &rows, &[&declaration, PIN], Some(path)),
+                Ok((Some(selected), Observation::Verified)) if selected == path)
+            );
+        }
+        registry.entries[3].verifiers.clear();
+        absent(&registry, &rows, &[&gzip]);
+        registry.entries[1].row.runtime_disposition = "committed-ledger".into();
+        absent(&registry, &rows, &[]);
     }
 
     #[test]

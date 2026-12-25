@@ -7,6 +7,20 @@ use vstd::prelude::*;
 use vstd::string::StringSliceAdditionalSpecFns;
 
 verus! {
+pub fn installed_report_inspector(
+    fixed: bool,
+    selectable: bool,
+    driver_configured: bool,
+) -> (installed: bool)
+    ensures
+        installed == (fixed || (selectable && !driver_configured)),
+        fixed ==> installed,
+        !fixed && driver_configured ==> !installed,
+        !fixed && !driver_configured ==> installed == selectable,
+{
+    fixed || (selectable && !driver_configured)
+}
+
 pub enum CheckOutcome { Success, Timeout, Cancelled, Failure }
 
 pub fn check_outcome(code: u8) -> (outcome: CheckOutcome)
@@ -217,6 +231,25 @@ pub fn current_work(current: bool, report_scope: bool, delta_scope: bool) -> (pl
 }
 
 verus! {
+// Each declared name was unique and resolved in the supplied map.
+pub fn complete_snapshot(declared: usize, supplied: usize) -> (valid: bool)
+    ensures valid <==> supplied == declared,
+{
+    supplied == declared
+}
+
+pub fn link_covered(count: usize) -> (valid: bool)
+    ensures valid <==> count == 1,
+{
+    count == 1
+}
+
+pub fn plain_directory(file: bool, populated: bool, has_link: bool) -> (valid: bool)
+    ensures valid <==> !file && populated && !has_link,
+{
+    !file && populated && !has_link
+}
+
 pub fn filemap_scope_valid(has_paths: bool, actors: bool) -> (valid: bool)
     ensures valid <==> has_paths || actors
 {
@@ -279,6 +312,120 @@ pub fn filemap_registry_roles(loaded: bool, loader: bool, checker: bool) -> (rol
     RegistryRoles { consumer: loaded && (loader || checker), data_verifier: loaded && loader }
 }
 
+pub fn filemap_headroom_data(disposition: &str, unlinked: bool, verifies: bool) -> (eligible: bool)
+    ensures eligible == (disposition.spec_bytes() == "committed-source".spec_bytes() && unlinked && verifies),
+{
+    same_bytes(disposition.as_bytes(), "committed-source".as_bytes()) && unlinked && verifies
+}
+
+pub fn filemap_headroom_declared(declaration: bool, profile: bool) -> (read: bool)
+    ensures read == (declaration && profile),
+{
+    declaration && profile
+}
+
+pub fn filemap_headroom_pinned(version: Option<&str>) -> (pinned: bool)
+    ensures pinned == (version.is_some() && version.unwrap()@.len() > 0),
+{
+    match version {
+        Some(value) => !value.is_empty(),
+        None => false,
+    }
+}
+
+pub fn filemap_headroom_census(path: &str) -> (selected: Option<&'static str>)
+    ensures
+        selected.is_some() == (path.spec_bytes() == "Meta/headroom-input.rows.json".spec_bytes()
+            || path.spec_bytes() == "Meta/headroom-input.json.gz".spec_bytes()),
+        selected.is_some() ==> selected.unwrap().spec_bytes() == path.spec_bytes(),
+{
+    if same_bytes(path.as_bytes(), "Meta/headroom-input.rows.json".as_bytes()) {
+        Some("Meta/headroom-input.rows.json")
+    } else if same_bytes(path.as_bytes(), "Meta/headroom-input.json.gz".as_bytes()) {
+        Some("Meta/headroom-input.json.gz")
+    } else {
+        None
+    }
+}
+
+// Both commands must exit normally with code zero before consuming the next input.
+pub fn filemap_headroom_success(code: Option<i32>) -> (proceed: bool)
+    ensures proceed == (code == Some(0i32)),
+{
+    matches!(code, Some(0))
+}
+
+// A directory heading must occupy a whole line. A bare CR at EOF is data.
+pub open spec fn headroom_line(bytes: Seq<u8>, start: int, heading: Seq<u8>) -> bool {
+    let end = start + heading.len();
+    &&& 0 <= start < bytes.len()
+    &&& start == 0 || bytes[start - 1] == 10
+    &&& end <= bytes.len()
+    &&& forall|j: int| 0 <= j < heading.len() ==> #[trigger] bytes[start + j] == heading[j]
+    &&& end == bytes.len() || bytes[end] == 10
+        || (end + 1 < bytes.len() && bytes[end] == 13 && bytes[end + 1] == 10)
+}
+
+fn headroom_line_at(bytes: &[u8], start: usize, heading: &[u8]) -> (found: bool)
+    requires start < bytes.len(),
+    ensures found == headroom_line(bytes@, start as int, heading@),
+{
+    if (start > 0 && bytes[start - 1] != 10) || heading.len() > bytes.len() - start {
+        return false;
+    }
+    let end = start + heading.len();
+    let mut j = 0;
+    while j < heading.len()
+        invariant
+            j <= heading.len(), start + heading.len() <= bytes.len(),
+            forall|k: int| 0 <= k < j ==> #[trigger] bytes@[start + k] == heading@[k],
+        decreases heading.len() - j,
+    {
+        if bytes[start + j] != heading[j] { return false; }
+        j += 1;
+    }
+    end == bytes.len() || bytes[end] == 10
+        || (end + 1 < bytes.len() && bytes[end] == 13 && bytes[end + 1] == 10)
+}
+
+pub fn filemap_headroom_report(report: &str) -> (valid: bool)
+    ensures valid == ({
+        let bytes = report.spec_bytes();
+        let prefix = "rev=HEAD  行数硬线=".spec_bytes();
+        let heading = "--- 目录(按余量升序) ---".spec_bytes();
+        &&& prefix.len() <= bytes.len()
+        &&& forall|j: int| 0 <= j < prefix.len() ==> #[trigger] bytes[j] == prefix[j]
+        &&& exists|i: int| #[trigger] headroom_line(bytes, i, heading)
+    }),
+{
+    byte_prefix(report.as_bytes(), "rev=HEAD  行数硬线=".as_bytes())
+        && headroom_has_line(report.as_bytes(), "--- 目录(按余量升序) ---".as_bytes())
+}
+
+fn headroom_has_line(bytes: &[u8], heading: &[u8]) -> (found: bool)
+    ensures found == (exists|i: int| #[trigger] headroom_line(bytes@, i, heading@)),
+{
+    let mut i = 0;
+    while i < bytes.len()
+        invariant i <= bytes.len(),
+            forall|k: int| 0 <= k < i ==> !#[trigger] headroom_line(bytes@, k, heading@),
+        decreases bytes.len() - i,
+    {
+        if headroom_line_at(bytes, i, heading) { return true; }
+        i += 1;
+    }
+    false
+}
+
+// Keep a rejected path for diagnostics only. It cannot authorize either registry role.
+pub fn filemap_verified_headroom(counts: Option<&'static str>, verified: bool) -> (selected: Option<&'static str>)
+    ensures
+        selected.is_some() == (verified && counts.is_some()),
+        selected.is_some() ==> selected.unwrap().spec_bytes() == counts.unwrap().spec_bytes(),
+{
+    if verified { counts } else { None }
+}
+
 pub fn filemap_headroom_roles(verified_census: &str, path: &str, name: &str) -> (roles: RegistryRoles)
     ensures roles.consumer == (
                 (verified_census.spec_bytes() == "Meta/headroom-input.rows.json".spec_bytes()
@@ -288,8 +435,7 @@ pub fn filemap_headroom_roles(verified_census: &str, path: &str, name: &str) -> 
                     || path.spec_bytes() == verified_census.spec_bytes())),
             roles.data_verifier == roles.consumer,
 {
-    let known = same_bytes(verified_census.as_bytes(), "Meta/headroom-input.rows.json".as_bytes())
-        || same_bytes(verified_census.as_bytes(), "Meta/headroom-input.json.gz".as_bytes());
+    let known = filemap_headroom_census(verified_census).is_some();
     let accepted = known && same_bytes(name.as_bytes(), "trureturing-tool-headroom".as_bytes())
         && (same_bytes(path.as_bytes(), "Meta/headroom-input.json".as_bytes())
             || same_bytes(path.as_bytes(), verified_census.as_bytes()));
@@ -368,6 +514,27 @@ pub fn filemap_issued_runtime_pin(fixed: bool, layout: bool, canonical: bool, di
     filemap_scoped_lean_runtime_pin(fixed, layout, canonical, digest) && same_bytes(digest, issued)
 }
 
+/// A reissue keeps the original profile's input selection. Compare the complete identity.
+pub fn filemap_profile_identity(value: &str, original: &str, reissued: &str) -> (accepted: bool)
+    ensures accepted == (value.spec_bytes() == original.spec_bytes()
+        || value.spec_bytes() == reissued.spec_bytes()),
+{
+    same_bytes(value.as_bytes(), original.as_bytes()) || same_bytes(value.as_bytes(), reissued.as_bytes())
+}
+
+pub fn filemap_deposit_binding(source: bool, executable: bool) -> (eligible: bool)
+    ensures eligible == ((source && !executable) || (!source && executable)),
+{
+    source != executable
+}
+
+/// The profile outlives the old source pattern. Ambiguous or non-program matches are invalid.
+pub fn filemap_deposit_registration(profile_registered: bool, source_count: usize, program: bool) -> (eligible: bool)
+    ensures eligible == (profile_registered && (source_count == 0 || (source_count == 1 && program))),
+{
+    profile_registered && (source_count == 0 || (source_count == 1 && program))
+}
+
 pub fn filemap_deposit_consumer(observed: bool, content_data: bool, frozen_state: bool, name: &str, field: &str) -> (selected: bool)
     ensures selected == (observed && content_data && frozen_state
         && name.spec_bytes() == "DagLedgerAlignWriter".spec_bytes()
@@ -389,6 +556,21 @@ pub fn filemap_package_source_selected(aggregate: bool, live: bool) -> (selected
     ensures selected == (!aggregate && !live),
 {
     !aggregate && !live
+}
+
+/// The reader checks regular-file type and mode before supplying bytes or digest text.
+pub fn filemap_workspace_input(
+    claimed: bool, installed: Option<&[u8]>, issued: &[u8],
+) -> (usable: bool)
+    ensures usable == (!claimed && match installed {
+        Some(value) => value@ == issued@,
+        None => true,
+    }),
+{
+    !claimed && match installed {
+        Some(value) => same_bytes(value, issued),
+        None => true,
+    }
 }
 
 pub fn filemap_scoped_lean_verifier(
@@ -501,6 +683,84 @@ pub fn filemap_data_dependency(data: bool, policy: bool, machine: bool) -> (insp
 }
 
 verus! {
+pub fn registered_material_selected(included: bool, excluded: bool) -> (selected: bool)
+    ensures selected == (included && !excluded),
+{
+    included && !excluded
+}
+
+pub enum Registration { External, MissingReport, Missing, Unique, Ambiguous }
+
+pub fn filemap_registration(
+    experiment: bool, report: bool, entrypoint: bool, markdown_license: bool,
+    text: bool, notice_or_license: bool, count: usize,
+) -> (result: Registration)
+    ensures
+        (result is External) == (experiment || (report && !entrypoint && !markdown_license && !(text && notice_or_license))),
+        !(result is External) ==> ((result is MissingReport) == (count == 0 && report)),
+        !(result is External) ==> ((result is Missing) == (count == 0 && !report)),
+        !(result is External) ==> ((result is Unique) == (count == 1)),
+        !(result is External) ==> ((result is Ambiguous) == (count > 1)),
+{
+    if experiment || (report && !entrypoint && !markdown_license && !(text && notice_or_license)) {
+        Registration::External
+    } else if count == 0 {
+        if report { Registration::MissingReport } else { Registration::Missing }
+    } else if count == 1 {
+        Registration::Unique
+    } else {
+        Registration::Ambiguous
+    }
+}
+
+pub fn coordinate_segment(bytes: &[u8], camel: bool) -> (valid: bool)
+    ensures valid == (bytes@.len() > 0
+        && (camel ==> 65 <= bytes@[0] <= 90)
+        && !(bytes@.len() == 1 && bytes@[0] == 46)
+        && !(bytes@.len() == 2 && bytes@[0] == 46 && bytes@[1] == 46)
+        && forall|i: int| 0 <= i < bytes@.len() ==>
+            (65 <= #[trigger] bytes@[i] <= 90 || 97 <= bytes@[i] <= 122 || 48 <= bytes@[i] <= 57
+             || (!camel && (bytes@[i] == 95 || bytes@[i] == 46 || bytes@[i] == 45)))),
+{
+    if bytes.is_empty() || (camel && (bytes[0] < 65 || bytes[0] > 90))
+        || (bytes.len() == 1 && bytes[0] == 46)
+        || (bytes.len() == 2 && bytes[0] == 46 && bytes[1] == 46) {
+        return false;
+    }
+    let mut i = 0;
+    while i < bytes.len()
+        invariant i <= bytes.len(), forall|j: int| 0 <= j < i ==>
+            (65 <= #[trigger] bytes@[j] <= 90 || 97 <= bytes@[j] <= 122 || 48 <= bytes@[j] <= 57
+             || (!camel && (bytes@[j] == 95 || bytes@[j] == 46 || bytes@[j] == 45))),
+        decreases bytes.len() - i,
+    {
+        let b = bytes[i];
+        if !((65 <= b && b <= 90) || (97 <= b && b <= 122) || (48 <= b && b <= 57)
+            || (!camel && (b == 95 || b == 46 || b == 45))) { return false; }
+        i += 1;
+    }
+    true
+}
+
+pub enum EvidenceScope { Experiments, Kernels, Special, Formal, Invalid }
+
+pub fn evidence_scope(
+    depth: usize, experiments: bool, kernels: bool, special: bool, controlled: bool,
+) -> (scope: EvidenceScope)
+    ensures
+        (scope is Experiments) == (depth == 2 && experiments),
+        (scope is Kernels) == (depth == 2 && !experiments && kernels),
+        (scope is Special) == (depth == 2 && !experiments && !kernels && special),
+        (scope is Formal) == (depth >= 3 && controlled),
+        (scope is Invalid) == !(depth == 2 && (experiments || kernels || special) || depth >= 3 && controlled),
+{
+    if depth == 2 && experiments { EvidenceScope::Experiments }
+    else if depth == 2 && kernels { EvidenceScope::Kernels }
+    else if depth == 2 && special { EvidenceScope::Special }
+    else if depth >= 3 && controlled { EvidenceScope::Formal }
+    else { EvidenceScope::Invalid }
+}
+
 pub fn filemap_exact_entry(root: bool, charter: bool, exact: bool) -> (finding: bool)
     ensures finding == ((root || charter) && !exact),
 {

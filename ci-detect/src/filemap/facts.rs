@@ -183,18 +183,34 @@ pub(super) fn indexed_tools_paths(root: &Path, rows: &[WorktreeRow]) -> Result<B
     Ok(claimed)
 }
 
-pub(super) fn host_owns(root: &Path, name: &str, claimed: &BTreeSet<String>) -> Result<bool> {
+pub(super) fn claimed_path(name: &str, claimed: &BTreeSet<String>) -> bool {
     let child_prefix = format!("{name}/");
-    if claimed.iter().any(|path| path.starts_with(&child_prefix)) {
+    claimed.iter().any(|path| path.starts_with(&child_prefix))
+        || Path::new(name)
+            .ancestors()
+            .any(|part| part.to_str().is_some_and(|path| claimed.contains(path)))
+}
+
+pub(super) fn host_owns(root: &Path, name: &str, claimed: &BTreeSet<String>) -> Result<bool> {
+    host_owns_source(root, name, claimed, None)
+}
+
+fn host_owns_source(
+    root: &Path,
+    name: &str,
+    claimed: &BTreeSet<String>,
+    published: Option<(Mode, &[u8])>,
+) -> Result<bool> {
+    if claimed_path(name, claimed) {
         return Ok(true);
     }
     let mut relative = std::path::PathBuf::new();
     for part in name.split('/') {
         relative.push(part);
-        if relative.to_str().is_some_and(|path| claimed.contains(path)) {
-            return Ok(true);
-        }
         match fs::symlink_metadata(root.join(&relative)) {
+            Ok(info) if relative == Path::new(name) && info.is_file() => {
+                return Ok(!super::compiler_startup::matches(root, name, published)?);
+            }
             Ok(info) if relative == Path::new(name) || !info.is_dir() => return Ok(true),
             Ok(_) => {}
             Err(error) if error.kind() == io::ErrorKind::NotFound => {}
@@ -249,6 +265,17 @@ pub(super) fn supply_published_with_modes(
     rows: &mut Vec<WorktreeRow>,
     published: impl IntoIterator<Item = (String, Mode, Vec<u8>)>,
 ) -> Result<()> {
+    supply_files(root, rows, published, |name, mode, bytes, claimed| {
+        host_owns_source(root, name, claimed, Some((mode, bytes)))
+    })
+}
+
+pub(super) fn supply_files(
+    root: &Path,
+    rows: &mut Vec<WorktreeRow>,
+    published: impl IntoIterator<Item = (String, Mode, Vec<u8>)>,
+    owns: impl Fn(&str, Mode, &[u8], &BTreeSet<String>) -> Result<bool>,
+) -> Result<()> {
     let mut claimed = staged_tools_deletions(root)?;
     claimed.extend(
         rows.iter()
@@ -257,8 +284,10 @@ pub(super) fn supply_published_with_modes(
     );
     let original_len = rows.len();
     for (name, mode, contents) in published {
-        if crate::policy::filemap_package_source_selected(false, host_owns(root, &name, &claimed)?)
-        {
+        if crate::policy::filemap_package_source_selected(
+            false,
+            owns(&name, mode, &contents, &claimed)?,
+        ) {
             rows.push(WorktreeRow {
                 path: name,
                 index_mode: None,
