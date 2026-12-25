@@ -1,0 +1,9 @@
+ArchitectureTests source materials
+Copyright 2026 The Omega Institute
+
+This distribution includes unmodified source materials from
+https://github.com/the-omega-institute/trureturing-tools
+under the Apache License, Version 2.0. See LICENSE in this directory.
+The source revisions are the four directories under selftest-sources.
+Each architecture.json records original repository paths and SHA-256 digests.
+The corresponding file bytes are stored in architecture-sources by digest.
