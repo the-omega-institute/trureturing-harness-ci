@@ -118,15 +118,18 @@ fn the_complete_ordered_result_controls_exit_without_a_report() {
     assert_eq!(policy::verdict(&[], &[]), 2);
     assert_eq!(policy::verdict(&plan, &[]), 2);
     assert_eq!(policy::verdict(&plan, &rows), 0);
+    assert_eq!(policy::count_passed(&rows), 26);
     assert_eq!(policy::verdict(&plan, &rows[1..]), 2);
     rows.swap(2, 3);
     assert_eq!(policy::verdict(&plan, &rows), 2);
     rows.swap(2, 3);
     rows[0].state = State::Failed;
     assert_eq!(policy::verdict(&plan, &rows), 1);
+    assert_eq!(policy::count_passed(&rows), 25);
     for state in [State::Error, State::Pending] {
         rows[25].state = state;
         assert_eq!(policy::verdict(&plan, &rows), 2);
+        assert_eq!(policy::count_passed(&rows), 24);
     }
     rows[25].state = State::Passed;
     rows[25].id = rows[0].id;
@@ -135,6 +138,18 @@ fn the_complete_ordered_result_controls_exit_without_a_report() {
     assert_eq!(policy::verdict(&plan, &rows), 2);
     assert_eq!(policy::result_state(false, false, false), State::Pending);
     assert_eq!(policy::result_state(true, true, false), State::Pending);
+}
+
+#[test]
+fn export_must_agree_with_execution_on_both_counts_and_success() {
+    for (passed, exit) in [(26, 0), (25, 1), (24, 2)] {
+        let check =
+            |total, count, success| policy::matches_export(26, passed, exit, total, count, success);
+        assert!(check(26, passed, exit == 0));
+        assert!(!check(27, passed, exit == 0));
+        assert!(!check(26, passed - 1, exit == 0));
+        assert!(!check(26, passed, exit != 0));
+    }
 }
 
 #[test]
@@ -227,4 +242,109 @@ fn retention_is_opt_in_and_failed_publication_cannot_clobber_a_report() {
         }
     }
     assert_eq!(fs::read(file).unwrap(), b"previous data");
+}
+
+#[test]
+fn sources_follow_regular_links_and_reject_special_targets_before_reading() {
+    use rustix::fs::{CWD, Mode, mkfifoat};
+    use std::os::unix::fs::symlink;
+
+    let temp = tempfile::tempdir().unwrap();
+    let root = temp.path();
+    let install = root.join("install");
+    let make = root.join("Makefile");
+    let published = install.join("check-fast/filter");
+    put(&make, fixture().makefile);
+    put(&published, architecture::required_filter());
+    let mut inputs = vec![make, published];
+    for (path, directory) in MATERIALS {
+        let packaged = install.join(directory).join(path);
+        put(&packaged, "reference");
+        inputs.push(packaged);
+    }
+    let fifo = root.join("fifo");
+    mkfifoat(CWD, &fifo, Mode::RUSR | Mode::WUSR).unwrap();
+    let original = root.join("original");
+    let reject = || {
+        assert_eq!(
+            Sources::read(root, &install).err().unwrap().to_string(),
+            "the source path is neither a regular file nor a symlink to a regular file"
+        );
+    };
+    for input in inputs {
+        fs::rename(&input, &original).unwrap();
+        for target in [Path::new("/dev/null"), &fifo] {
+            symlink(target, &input).unwrap();
+            reject();
+            fs::remove_file(&input).unwrap();
+        }
+        symlink(&original, &input).unwrap();
+        Sources::read(root, &install).unwrap();
+        fs::remove_file(&input).unwrap();
+        fs::rename(&original, &input).unwrap();
+    }
+    for (path, _) in MATERIALS {
+        let local = root.join(path);
+        fs::create_dir_all(local.parent().unwrap()).unwrap();
+        symlink(&original, &local).unwrap();
+        let inputs = Sources::read(root, &install).unwrap();
+        assert_eq!(inputs.wrappers, "reference");
+        fs::remove_file(&local).unwrap();
+        fs::create_dir(&local).unwrap();
+        reject();
+        fs::remove_dir(&local).unwrap();
+        mkfifoat(CWD, &local, Mode::RUSR | Mode::WUSR).unwrap();
+        reject();
+        fs::remove_file(&local).unwrap();
+    }
+    put(&root.join("tools/StrataLint.sln"), "");
+    for (path, _) in MATERIALS {
+        let local = root.join(path);
+        symlink(&original, &local).unwrap();
+        assert!(Sources::read(root, &install).is_err());
+        fs::remove_file(&local).unwrap();
+        put(&local, "local");
+    }
+    for content in ["", " ", "{", r#"{"sdk":{"version":"88.8.888"}}"#] {
+        put(&root.join("global.json"), content);
+        assert_eq!(Sources::read(root, &install).unwrap().symbols, "local");
+    }
+    for (path, _) in MATERIALS {
+        let local = root.join(path);
+        fs::rename(&local, &original).unwrap();
+        symlink("/dev/null", &local).unwrap();
+        reject();
+        fs::remove_file(&local).unwrap();
+        fs::rename(&original, &local).unwrap();
+        Sources::read(root, &install).unwrap();
+    }
+}
+
+#[test]
+fn a_broken_diagnostic_stream_cannot_mask_the_assertion_or_its_message() {
+    struct Broken(io::ErrorKind);
+    impl Write for Broken {
+        fn write(&mut self, _: &[u8]) -> io::Result<usize> {
+            Err(self.0.into())
+        }
+        fn flush(&mut self) -> io::Result<()> {
+            Err(self.0.into())
+        }
+    }
+    let input = fixture();
+    let cases = input.selected();
+    for kind in [io::ErrorKind::StorageFull, io::ErrorKind::BrokenPipe] {
+        let mut stdout = vec![];
+        let receipt = observe(cases[21], None).unwrap();
+        let message = receipt.message.clone().unwrap();
+        let observed = receipt.print(&mut stdout, &mut Broken(kind)).unwrap();
+        assert_eq!(observed.state, State::Failed);
+        assert!(String::from_utf8(stdout).unwrap().contains(&message));
+        for case in [cases[21], cases[25]] {
+            let result = observe(case, None)
+                .unwrap()
+                .print(&mut Broken(kind), &mut vec![]);
+            assert_eq!(result.err().unwrap().kind(), kind);
+        }
+    }
 }

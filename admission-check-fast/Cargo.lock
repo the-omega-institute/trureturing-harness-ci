@@ -531,6 +531,7 @@ dependencies = [
  "check-fast-capacity",
  "check-fast-policy",
  "flate2",
+ "rustix",
  "sha2",
  "tar",
  "tempfile",

@@ -1,11 +1,12 @@
 //! Execute all check-fast assertions. Reports are an optional output only.
 use check_fast_capacity as capacity;
 use check_fast_policy as architecture;
+use rustix::fs::{Mode, OFlags, open};
 use std::{
     env,
     ffi::OsStr,
     fs,
-    io::{self, Write},
+    io::{self, Read, Write},
     path::{Path, PathBuf},
 };
 use trx_writer::{FailureKind, Observation, Outcome};
@@ -59,11 +60,25 @@ struct Sources {
     wrappers: String,
 }
 
+// Follow symlinks as in the original overlay. Inspect the opened descriptor,
+// so a path replaced by a FIFO cannot block preflight or bypass the check.
+fn open_input(path: &Path) -> io::Result<fs::File> {
+    let flags = OFlags::RDONLY | OFlags::CLOEXEC | OFlags::NONBLOCK | OFlags::NOCTTY;
+    let file = fs::File::from(open(path, flags, Mode::empty())?);
+    if !file.metadata()?.is_file() {
+        return Err(io::Error::new(
+            io::ErrorKind::InvalidInput,
+            "the source path is neither a regular file nor a symlink to a regular file",
+        ));
+    }
+    Ok(file)
+}
+
 impl Sources {
     fn read(host: &Path, install: &Path) -> Result<Self> {
-        let makefile = fs::read_to_string(host.join("Makefile"))?;
+        let makefile = io::read_to_string(open_input(&host.join("Makefile"))?)?;
         let selected = filter(&makefile)?;
-        let published = fs::read_to_string(install.join("check-fast/filter"))?;
+        let published = io::read_to_string(open_input(&install.join("check-fast/filter"))?)?;
         if !policy::same_bytes(selected.as_bytes(), published.trim_end().as_bytes()) {
             return Err("CHECK_FAST_FILTER differs from the published fast test selection".into());
         }
@@ -71,13 +86,17 @@ impl Sources {
         let full = host.join("tools/StrataLint.sln").is_file();
         let read = |(path, directory): (&str, &str)| -> io::Result<Vec<u8>> {
             let local = host.join(path);
-            if policy::use_local(full, !full && local.try_exists()?) {
-                fs::read(local)
+            let source = if policy::use_local(full, !full && local.try_exists()?) {
+                local
             } else {
-                fs::read(install.join(directory).join(path))
-            }
+                install.join(directory).join(path)
+            };
+            let mut bytes = Vec::new();
+            open_input(&source)?.read_to_end(&mut bytes)?;
+            Ok(bytes)
         };
-        // Keep the historical required file and the original overlay/error order.
+        // Both repository layout helpers require global.json as a root marker.
+        // SDK selection was a separate concern of the managed launcher.
         let [global, symbols, proof, wrappers] = MATERIALS;
         read(global)?;
         Ok(Self {
@@ -233,7 +252,9 @@ impl Receipt {
     fn print(self, out: &mut dyn Write, err: &mut dyn Write) -> io::Result<policy::Observed> {
         let name = self.display;
         if let Some(message) = self.message {
-            writeln!(err, "    {name} [FAIL]")?;
+            // The authoritative diagnostic goes to stdout. Losing the redundant
+            // stderr marker must not hide it or skip the remaining assertions.
+            let _ = writeln!(err, "    {name} [FAIL]");
             writeln!(out, "  Failed {name}\n  Error Message:\n{message}")?;
         } else {
             writeln!(out, "  Passed {name}")?;
@@ -285,23 +306,24 @@ fn execute(
         rows.push(receipt.print(out, err)?);
     }
     let exit = policy::verdict(&plan, &rows);
-    let passed = rows
-        .iter()
-        .filter(|r| r.state == policy::State::Passed)
-        .count();
+    let passed = policy::count_passed(&rows);
     if let (Some(run), Some(dir)) = (writer, directory.as_ref()) {
         let summary = run.finish(dir)?;
-        if summary.total != rows.len()
-            || summary.passed != passed
-            || summary.is_success() != (exit == 0)
-        {
+        if !policy::matches_export(
+            rows.len(),
+            passed,
+            exit,
+            summary.total,
+            summary.passed,
+            summary.is_success(),
+        ) {
             return Err("check-fast export summary disagrees with execution".into());
         }
     }
     if exit == 0 {
         writeln!(out, "\nTest Run Successful.")?;
     } else {
-        writeln!(err, "Test Run Failed.")?;
+        let _ = writeln!(err, "Test Run Failed.");
     }
     writeln!(out, "Total tests: {}\n     Passed: {passed}", rows.len())?;
     if passed < rows.len() {

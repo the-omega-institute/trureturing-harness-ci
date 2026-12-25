@@ -104,6 +104,44 @@ pub fn result_state(passed: bool, fault: bool, has_message: bool) -> (s: State)
     else { State::Failed }
 }
 
+pub open spec fn passes(rows: Seq<Observed>) -> nat
+    decreases rows.len()
+{
+    if rows.len() == 0 { 0 } else {
+        passes(rows.drop_last()) + if rows.last().state is Passed { 1nat } else { 0nat }
+    }
+}
+
+pub fn count_passed(rows: &[Observed]) -> (count: usize)
+    ensures count == passes(rows@), count <= rows.len(),
+{
+    let mut count: usize = 0;
+    let mut i = 0;
+    while i < rows.len()
+        invariant count <= i <= rows.len(), count == passes(rows@.take(i as int)),
+        decreases rows.len() - i,
+    {
+        proof {
+            let prefix = rows@.take(i + 1);
+            assert(prefix.drop_last() =~= rows@.take(i as int));
+            assert(prefix.last() == rows@[i as int]);
+        }
+        if matches!(rows[i].state, State::Passed) { count += 1; }
+        i += 1;
+    }
+    assert(rows@.take(rows.len() as int) =~= rows@);
+    count
+}
+
+pub fn matches_export(total: usize, passed: usize, exit: i32,
+    reported_total: usize, reported_passed: usize, success: bool) -> (agrees: bool)
+    ensures
+        agrees == (reported_total == total && reported_passed == passed && success == (exit == 0)),
+        !agrees == (reported_total != total || reported_passed != passed || success != (exit == 0)),
+{
+    reported_total == total && reported_passed == passed && success == (exit == 0)
+}
+
 pub open spec fn aligned(plan: Seq<u128>, actual: Seq<Observed>, n: int) -> bool {
     forall|i: int| 0 <= i < n ==> #[trigger] actual[i].id == plan[i] &&
         (actual[i].state is Passed || actual[i].state is Failed)

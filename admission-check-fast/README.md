@@ -31,9 +31,19 @@ The [original driver](https://github.com/the-omega-institute/trureturing-harness
 defines filter parsing and overlay precedence. The host Makefile must declare
 the published selection exactly once. The selection must cover all four
 required expressions. The Make assertion uses the same Makefile contents.
-A local policy file overrides its packaged counterpart. With
-`tools/StrataLint.sln` present all four local files are mandatory, including
-`global.json`. That file remains a required input, with no SDK invocation.
+The Makefile, installed filter and source inputs must be readable regular
+files or links to them. The command checks each opened file before reading
+it. A FIFO with no writer fails preflight without waiting for a writer.
+For the four source inputs, local files override packaged sources.
+If a local path is missing or a link is dangling, the command uses the
+packaged source. If `tools/StrataLint.sln` resolves to a regular file,
+all four local sources are mandatory and no fallback applies.
+
+The architecture checks use `global.json` as a repository root marker.
+The command reads it first among the four sources. Its contents do not
+select a test or an SDK. Invalid SDK configuration and unavailable SDK
+versions could stop the historical .NET CLI before any assertion ran.
+These SDK startup errors do not apply to the native command.
 
 Run 21 [capacity assertions](../check-fast-capacity/README.md) in their
 original order, followed by four [architecture assertions and the Make
@@ -41,7 +51,9 @@ case](../check-fast-policy/README.md). A failed assertion prints its name on
 stderr and its original diagnostic on stdout. Later cases still execute.
 Exit 0 requires 26 distinct, ordered, resolved passes. An assertion failure
 returns 1, including unsupported syntax. Usage, missing inputs, incomplete
-execution, execution faults and report publication errors return 2.
+execution, execution faults, stdout write failures and report publication
+errors return 2. If only stderr is unavailable, the assertion diagnostics
+and totals still go to stdout and the assertion failure still returns 1.
 
 Only a nonempty `TEST_RESULTS_DIRECTORY` requests a report. Each such call
 retains a new `invocation.*/canonical.trx` using the
@@ -51,9 +63,12 @@ results. No report is read or used for selection. Existing reports remain
 untouched. After interruption or a write failure, rerun in a fresh invocation.
 
 Strict Verus checks filter decisions, identity uniqueness, ordered coverage
-and the verdict for projected outcomes. External Git behavior, file access,
-decoding, projection into those decisions, console and XML serialization
-require separate checks. The syntax implementation does not promise arbitrary
-Roslyn error recovery. The reference for differential checks and rollback is
+against the selected plan, the in-memory verdict, the passed count and
+agreement with the writer's total, passed count and success flag. The
+source identities require comparison with the original suite. External Git
+behavior, file access, decoding, projection into those decisions, console and
+XML serialization require separate checks. The syntax implementation does
+not promise arbitrary Roslyn error recovery. The reference for differential
+checks and rollback is
 [the historical operator](https://github.com/the-omega-institute/trureturing-harness-ci/releases/tag/admission-check-fast-v0.1.0-alpha.1.pr.934).
 Restore the previous host version and platform digests to roll back.

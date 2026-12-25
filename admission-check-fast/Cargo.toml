@@ -9,6 +9,7 @@ publish = false
 flate2 = "1"
 check-fast-policy = { path = "../check-fast-policy" }
 check-fast-capacity = { path = "../check-fast-capacity" }
+rustix = { version = "1", features = ["fs"] }
 trx-writer = { path = "../trx-writer" }
 uuid = "1"
 sha2 = "0.11"
