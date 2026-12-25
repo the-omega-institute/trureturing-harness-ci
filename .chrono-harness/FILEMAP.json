@@ -8318,6 +8318,13 @@
       "timeout_seconds": 600,
       "output_limit_bytes": 2097152
     },
+    "test:architecture-entries-tests": {
+      "operations": [
+        "test.architecture-entries"
+      ],
+      "timeout_seconds": 600,
+      "output_limit_bytes": 2097152
+    },
     "test:architecture-inputs-tests": {
       "operations": [
         "test.architecture-inputs"
@@ -8433,6 +8440,10 @@
     },
     {
       "test": "architecture-source-graph-tests",
+      "cost": "unmeasured"
+    },
+    {
+      "test": "architecture-entries-tests",
       "cost": "unmeasured"
     },
     {
