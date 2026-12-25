@@ -456,3 +456,100 @@ fn stream_limits_are_independent_and_inclusive() -> io::Result<()> {
     }
     Ok(())
 }
+
+// Keep this process's environment intact while probing inheritance in both
+// directions. The child Rust test executable stands in for Git.
+#[test]
+fn git_environment_keeps_configuration_and_isolates_only_fixture_storage() -> io::Result<()> {
+    const TEST: &str =
+        "tests::git_environment_keeps_configuration_and_isolates_only_fixture_storage";
+    const CONFIG: &[(&str, &str)] = &[
+        ("GIT_CONFIG_NOSYSTEM", "1"),
+        ("GIT_CONFIG_SYSTEM", "custom-system"),
+        ("GIT_CONFIG_COUNT", "1"),
+        ("GIT_CONFIG_KEY_0", "core.excludesFile"),
+        ("GIT_CONFIG_VALUE_0", "rules with spaces"),
+    ];
+    const PARENT: &[&str] = &[
+        "GIT_DIR",
+        "GIT_WORK_TREE",
+        "GIT_COMMON_DIR",
+        "GIT_INDEX_FILE",
+        "GIT_OBJECT_DIRECTORY",
+        "GIT_ALTERNATE_OBJECT_DIRECTORIES",
+        "GIT_SHALLOW_FILE",
+        "GIT_NAMESPACE",
+        "GIT_PREFIX",
+        "GIT_QUARANTINE_PATH",
+    ];
+    let exe = std::env::current_exe()?;
+    let marker =
+        std::env::args().find_map(|s| s.strip_prefix("--skip=copy_env_").map(str::to_owned));
+    if let Some(mode) = marker {
+        if mode == "driver" {
+            for fixture in [true, false] {
+                let child = if fixture { "fixture" } else { "checkout" };
+                let out = git::run(
+                    &exe,
+                    Path::new("."),
+                    &[
+                        "--exact",
+                        TEST,
+                        "--nocapture",
+                        &format!("--skip=copy_env_{child}"),
+                    ],
+                    fixture,
+                    Duration::from_secs(10),
+                )
+                .unwrap();
+                assert_eq!(
+                    out.exit,
+                    0,
+                    "{child}: {}",
+                    String::from_utf8_lossy(&out.stdout)
+                );
+                assert!(String::from_utf8_lossy(&out.stdout).contains("checked inheritance"));
+            }
+        } else {
+            assert_eq!(
+                std::env::var_os("GIT_CONFIG_GLOBAL"),
+                std::env::var_os("EXPECTED_GLOBAL")
+            );
+            for &(key, value) in CONFIG {
+                assert_eq!(std::env::var(key).as_deref(), Ok(value), "{key}");
+            }
+            for &key in PARENT {
+                assert_eq!(
+                    std::env::var_os(key),
+                    (mode == "checkout").then(|| "parent".into()),
+                    "{key}"
+                );
+            }
+            println!("checked inheritance");
+        }
+        return Ok(());
+    }
+    let dir = tempfile::tempdir()?;
+    for global in ["/dev/null", "explicit config"] {
+        let mut child = std::process::Command::new(&exe);
+        child
+            .current_dir(dir.path())
+            .args(["--exact", TEST, "--nocapture", "--skip=copy_env_driver"])
+            .env("GIT_CONFIG_GLOBAL", global)
+            .env("EXPECTED_GLOBAL", global);
+        for &(key, value) in CONFIG {
+            child.env(key, value);
+        }
+        for &key in PARENT {
+            child.env(key, "parent");
+        }
+        let result = child.output()?;
+        assert!(
+            result.status.success(),
+            "{} {}",
+            String::from_utf8_lossy(&result.stdout),
+            String::from_utf8_lossy(&result.stderr)
+        );
+    }
+    Ok(())
+}

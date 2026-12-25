@@ -27,10 +27,25 @@ fn command(git: &Path, root: &Path, args: &[&str], fixture: bool) -> Command {
     // Never redirect a fixture's init, add or commit into a parent's
     // repository, index or object store. The fact keeps its Git environment.
     if fixture {
-        for (key, _) in std::env::vars_os() {
-            if key.as_encoded_bytes().starts_with(b"GIT_") {
-                cmd.env_remove(key);
-            }
+        // Configuration selection (including GIT_CONFIG_GLOBAL=/dev/null)
+        // affects which untracked files Git can see. Preserve it on every call.
+        for key in [
+            "GIT_DIR",
+            "GIT_WORK_TREE",
+            "GIT_IMPLICIT_WORK_TREE",
+            "GIT_COMMON_DIR",
+            "GIT_INDEX_FILE",
+            "GIT_OBJECT_DIRECTORY",
+            "GIT_ALTERNATE_OBJECT_DIRECTORIES",
+            "GIT_QUARANTINE_PATH",
+            "GIT_SHALLOW_FILE",
+            "GIT_GRAFT_FILE",
+            "GIT_REPLACE_REF_BASE",
+            "GIT_NO_REPLACE_OBJECTS",
+            "GIT_NAMESPACE",
+            "GIT_PREFIX",
+        ] {
+            cmd.env_remove(key);
         }
     }
     cmd

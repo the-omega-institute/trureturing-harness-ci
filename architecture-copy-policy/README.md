@@ -19,8 +19,11 @@ outside the inspected checkout. Select Git before changing directories. Use a
 trusted process environment and system temporary root outside the checkout.
 The fact uses the supplied checkout and inherited Git environment, including
 the selected index. The four theory cases each initialize a new repository.
-Their commands omit inherited `GIT_*` overrides to keep writes out of the
-parent repository. Git configuration, templates and hooks are trusted inputs.
+Their commands clear [parent repository, worktree, index, object and ref
+locations](src/git.rs) while inheriting Git configuration selection and overrides.
+This includes `GIT_CONFIG_GLOBAL`, `GIT_CONFIG_SYSTEM`, `GIT_CONFIG_NOSYSTEM`
+and command-scope configuration. Ignore rules affect the actual untracked
+scan. Configuration, templates and hooks are trusted inputs.
 The two candidate source strings are inert bytes.
 
 Select by `Case::test_id` from `CASES`. Time each call to `case.execute(inputs)`
