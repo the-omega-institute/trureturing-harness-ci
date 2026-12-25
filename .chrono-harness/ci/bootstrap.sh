@@ -28,7 +28,15 @@ if [ "$#" -eq 0 ] && [ "${GITHUB_ACTIONS:-}" = true ]; then
     done <<EOF
 $programs
 EOF
-    mise install "$@"
+    # Use the checkout's release channel and checksums for the check profile only.
+    configured=$(mise ls --current --json)
+    disabled=$(mise settings get disable_tools)
+    MISE_DISABLE_TOOLS=$(printf '%s\n' "$configured" | jq -er --argjson disabled "$disabled" --args '
+        ($ARGS.positional - (keys - $disabled)) as $missing |
+        if $missing != [] then error("Missing or disabled check tools: \($missing)")
+        else ($disabled + (keys - $ARGS.positional)) | join(",") end' "$@")
+    export MISE_DISABLE_TOOLS
+    sh .chrono-harness/install-tools.sh
 fi
 
 bin=.chrono-harness/bin

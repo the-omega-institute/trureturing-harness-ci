@@ -1054,7 +1054,12 @@
       "owner": "host",
       "surface": "product",
       "cost": "unmeasured",
-      "edges": []
+      "edges": [
+        {
+          "kind": "runtime-input",
+          "to": "file:.chrono-harness/ci/bootstrap.sh"
+        }
+      ]
     },
     {
       "path": ".chrono-harness/judges.json",
