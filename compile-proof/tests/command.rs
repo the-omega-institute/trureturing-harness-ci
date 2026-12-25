@@ -1,0 +1,682 @@
+//! The only program on PATH is this test's dotnet double.
+use std::{
+    env, fs,
+    io::{Read, Write},
+    path::Path,
+    process::{self, Command, Stdio},
+    time::{Duration, Instant},
+};
+
+const CAP: &str = "capability-proof";
+const BAN: &str = "banned-api-proof";
+const CAP_PROJECT: &str = "tools/tests/CompileFailProof/CompileFailProof.csproj";
+const BAN_PROJECT: &str = "tools/tests/BannedApiCompileFailProof/BannedApiCompileFailProof.csproj";
+const ENGINE: &str = "tools/StrataLint.Engine/StrataLint.Engine.csproj";
+const SOURCE: &str = "tools/tests/BannedApiCompileFailProof/BannedApiViolations.cs";
+const CAP_ERROR: &str = "MissingCapability.cs(13,27): error CS7036: missing 'metaClear'\n";
+const BAN_ERROR: &str = "BannedApiViolations.cs(2,4): error RS0030: banned\n";
+const OVERFLOW: &str =
+    "INFRASTRUCTURE_FAILURE compile-proof: process output exceeded 16777216 bytes\n";
+const LIMIT: usize = 16 * 1024 * 1024;
+const RESTORE: &str = "out\nerr\n";
+
+fn main() {
+    if Path::new(&env::args_os().next().unwrap())
+        .file_name()
+        .unwrap()
+        == "dotnet"
+    {
+        mock_compiler();
+    }
+    let tmp = tempfile::tempdir().unwrap();
+    let bin = tmp.path().canonicalize().unwrap().join("installed release");
+    let host = tmp.path().join("host");
+    let scratch = tmp.path().join("scratch");
+    for dir in [&bin, &host, &scratch] {
+        fs::create_dir(dir).unwrap();
+    }
+    let cli = bin.join("trureturing-admission");
+    fs::copy(env!("CARGO_BIN_EXE_trureturing-admission"), &cli).unwrap();
+    fs::copy(env::current_exe().unwrap(), bin.join("dotnet")).unwrap();
+    let fixtures = bin.join("compile-proof");
+    for path in [
+        "Directory.Build.props",
+        "Directory.Packages.props",
+        "global.json",
+        "tools/tests/Directory.Build.props",
+        "tools/Architecture/BannedSymbols.Determinism.txt",
+        "tools/Architecture/BannedSymbols.txt",
+        "tools/Architecture/BannedSymbols.Guid.txt",
+        "tools/tests/BannedApiCompileFailProof/packages.lock.json",
+        "tools/tests/CompileFailProof/MissingCapability.cs",
+        BAN_PROJECT,
+    ] {
+        put(&fixtures, path, path);
+    }
+    let reference =
+        r#"<ProjectReference Include="../../StrataLint.Engine/StrataLint.Engine.csproj" />"#;
+    put(
+        &fixtures,
+        CAP_PROJECT,
+        &format!("<Project>{reference}</Project>"),
+    );
+    put(&fixtures, SOURCE, "blank\ncall // banned-api-proof\n");
+    blocked_delivery(&cli, &bin, &host, &scratch);
+    let run = |proof: &str, case: &str, code, out: &str, err: &str| {
+        let result = Command::new(&cli)
+            .args(["compile-proof", proof])
+            .current_dir(&host)
+            .env_clear()
+            .env("PATH", &bin)
+            .env("TMPDIR", &scratch)
+            .env("CASE", case)
+            .env("BASE", &bin)
+            .env("PROOF", proof)
+            .output()
+            .unwrap();
+        assert_eq!(result.status.code(), Some(code), "{case}: {result:?}");
+        assert_eq!(String::from_utf8(result.stdout).unwrap(), out, "{case}");
+        assert_eq!(String::from_utf8(result.stderr).unwrap(), err, "{case}");
+        assert_eq!(scratch.read_dir().unwrap().count(), 0);
+    };
+    run(
+        "unknown",
+        "invalid",
+        2,
+        "",
+        "INFRASTRUCTURE_FAILURE compile-proof: USAGE: StrataLint compile-proof capability-proof|banned-api-proof\n",
+    );
+    for (proof, diagnostic, error) in [(CAP, "CS7036", CAP_ERROR), (BAN, "RS0030", BAN_ERROR)] {
+        let expected = format!(
+            "EXPECTED_DIAGNOSTIC {{\"proof\":\"{proof}\",\"diagnostic\":\"{diagnostic}\",\"status\":\"matched\",\"raw_exit\":1}}\n"
+        );
+        let rejected = format!("COMPILATION_PROOF_FAILED {proof}\n");
+        run(
+            proof,
+            "restore",
+            2,
+            RESTORE,
+            "INFRASTRUCTURE_FAILURE compile-proof restore failed\n",
+        );
+        run(
+            proof,
+            "failed",
+            2,
+            RESTORE,
+            "INFRASTRUCTURE_FAILURE compile-proof build failed\n",
+        );
+        run(proof, "compiled", 1, RESTORE, &rejected);
+        run(
+            proof,
+            "restore diagnostic",
+            1,
+            &format!("{RESTORE}{error}"),
+            &rejected,
+        );
+        run(
+            proof,
+            "unexpected success",
+            1,
+            &format!("{RESTORE}{error}"),
+            &rejected,
+        );
+        run(proof, "empty", 1, RESTORE, &rejected);
+        run(
+            proof,
+            "mixed",
+            1,
+            &format!("{RESTORE}{error}unexpected: error CS1029: unrelated\n"),
+            &rejected,
+        );
+        run(
+            proof,
+            "success",
+            0,
+            &format!("{RESTORE}{error}{error}{expected}"),
+            "",
+        );
+    }
+    run(
+        CAP,
+        "wrong argument",
+        1,
+        &format!("{RESTORE}MissingCapability.cs(13,27): error CS7036: missing 'metaClearer'\n"),
+        "COMPILATION_PROOF_FAILED capability-proof\n",
+    );
+    put(&host, SOURCE, "call // banned-api-proof\n");
+    run(
+        BAN,
+        "changed",
+        1,
+        &format!("{RESTORE}{BAN_ERROR}{BAN_ERROR}"),
+        "COMPILATION_PROOF_FAILED banned-api-proof\n",
+    );
+    put(&host, SOURCE, "");
+    run(
+        BAN,
+        "empty markers",
+        1,
+        &format!("{RESTORE}{BAN_ERROR}{BAN_ERROR}"),
+        "COMPILATION_PROOF_FAILED banned-api-proof\n",
+    );
+    put(&host, CAP_PROJECT, "<Project/>");
+    run(
+        CAP,
+        "missing",
+        2,
+        "",
+        "INFRASTRUCTURE_FAILURE compile-proof: missing registered capability Engine project reference\n",
+    );
+    put(
+        &host,
+        CAP_PROJECT,
+        &format!("<Project>{reference}{reference}</Project>"),
+    );
+    run(
+        CAP,
+        "ambiguous",
+        2,
+        "",
+        "INFRASTRUCTURE_FAILURE compile-proof: ambiguous capability Engine project reference\n",
+    );
+    for stream in ["stdout", "stderr"] {
+        run(BAN, &format!("over-{stream}"), 2, RESTORE, OVERFLOW);
+        run(
+            BAN,
+            &format!("exact-{stream}"),
+            1,
+            &format!("{RESTORE}{}", "x".repeat(LIMIT)),
+            "COMPILATION_PROOF_FAILED banned-api-proof\n",
+        );
+    }
+    put(&host, ENGINE, "");
+    run(CAP, "over-engine", 2, RESTORE, OVERFLOW);
+    run(
+        CAP,
+        "over-stderr",
+        2,
+        &format!("{RESTORE}engine\n"),
+        OVERFLOW,
+    );
+    run(
+        CAP,
+        "prerequisite",
+        2,
+        &format!("{RESTORE}engine\n"),
+        "INFRASTRUCTURE_FAILURE compile-proof prerequisite build failed\n",
+    );
+    run(
+        CAP,
+        "full",
+        1,
+        &format!("{RESTORE}engine\n"),
+        "COMPILATION_PROOF_FAILED capability-proof\n",
+    );
+    put(&host, BAN_PROJECT, "");
+    fs::remove_file(host.join(SOURCE)).unwrap();
+    // A check after reading the file would wait for a writer forever.
+    let fifo = std::ffi::CString::new(host.join(SOURCE).as_os_str().as_encoded_bytes()).unwrap();
+    // SAFETY: fifo is a live, NUL-terminated pathname in this test's private tree.
+    assert_eq!(unsafe { libc::mkfifo(fifo.as_ptr(), 0o600) }, 0);
+    for (path, code, out, err) in [
+        (
+            Path::new(""),
+            2,
+            &b""[..],
+            &b"INFRASTRUCTURE_FAILURE compile-proof: No such file or directory (os error 2)\n"[..],
+        ),
+        (
+            bin.as_path(),
+            73,
+            b"launcher stdout\xff",
+            b"launcher stderr\xfe",
+        ),
+    ] {
+        let mut child = Command::new(&cli)
+            .args(["compile-proof", BAN])
+            .current_dir(&host)
+            .env_clear()
+            .env("PATH", path)
+            .env("BASE", &bin)
+            .env("PROOF", BAN)
+            .env("CASE", "launcher failure")
+            .stdout(Stdio::piped())
+            .stderr(Stdio::piped())
+            .spawn()
+            .unwrap();
+        let deadline = Instant::now() + Duration::from_secs(5);
+        while child.try_wait().unwrap().is_none() {
+            if Instant::now() >= deadline {
+                child.kill().unwrap();
+                child.wait().unwrap();
+                panic!("source open blocked before SDK launch");
+            }
+            std::thread::sleep(Duration::from_millis(10));
+        }
+        let output = child.wait_with_output().unwrap();
+        assert_eq!(output.status.code(), Some(code));
+        assert_eq!(output.stdout, out);
+        assert_eq!(output.stderr, err);
+    }
+    // Without the project file this same FIFO is an override copied before launch.
+    fs::remove_file(host.join(BAN_PROJECT)).unwrap();
+    projected_fifo(&cli, &host, &scratch);
+    put(&host, BAN_PROJECT, "");
+    fs::remove_file(host.join(SOURCE)).unwrap();
+    for path in [Path::new(""), scratch.as_path()] {
+        let result = Command::new(&cli)
+            .args(["compile-proof", BAN])
+            .current_dir(&host)
+            .env_clear()
+            .env("PATH", path)
+            .output()
+            .unwrap();
+        assert_eq!(result.status.code(), Some(2));
+        assert_eq!(result.stdout, b"");
+        assert_eq!(
+            result.stderr,
+            b"INFRASTRUCTURE_FAILURE compile-proof: No such file or directory (os error 2)\n"
+        );
+    }
+    let denied = tmp.path().join("denied");
+    put(&denied, "dotnet", "");
+    for (dirs, diagnostic) in [
+        (
+            vec![&denied, &scratch],
+            "Permission denied (os error 13)".to_owned(),
+        ),
+        (
+            vec![&denied, &bin],
+            format!(
+                "Could not find file '{}'.",
+                host.canonicalize().unwrap().join(SOURCE).display()
+            ),
+        ),
+    ] {
+        let result = Command::new(&cli)
+            .args(["compile-proof", BAN])
+            .current_dir(&host)
+            .env_clear()
+            .env("PATH", env::join_paths(dirs).unwrap())
+            .env("BASE", &bin)
+            .env("PROOF", BAN)
+            .env("CASE", "missing source")
+            .output()
+            .unwrap();
+        assert_eq!(result.status.code(), Some(2));
+        assert!(result.stdout.is_empty());
+        assert_eq!(
+            String::from_utf8(result.stderr).unwrap(),
+            format!("INFRASTRUCTURE_FAILURE compile-proof: {diagnostic}\n")
+        );
+    }
+    run(
+        BAN,
+        "missing source",
+        2,
+        "",
+        &format!(
+            "INFRASTRUCTURE_FAILURE compile-proof: Could not find file '{}'.\n",
+            host.canonicalize().unwrap().join(SOURCE).display()
+        ),
+    );
+    put(&host, SOURCE, "blank\ncall // banned-api-proof\n");
+    run(
+        BAN,
+        "redirect",
+        2,
+        "",
+        "INFRASTRUCTURE_FAILURE compile-proof: compiler working directory mismatch\n",
+    );
+    run(
+        BAN,
+        "withdraw SDK",
+        2,
+        RESTORE,
+        &format!(
+            "INFRASTRUCTURE_FAILURE compile-proof: dotnet (working directory '{}'): {}\n",
+            host.canonicalize().unwrap().display(),
+            std::io::Error::from_raw_os_error(libc::ENOENT)
+        ),
+    );
+    fs::rename(bin.join("withdrawn"), bin.join("dotnet")).unwrap();
+    run(
+        BAN,
+        "restore",
+        2,
+        RESTORE,
+        "INFRASTRUCTURE_FAILURE compile-proof restore failed\n",
+    );
+    run(
+        BAN,
+        "overflow",
+        2,
+        "",
+        "INFRASTRUCTURE_FAILURE compile-proof: process output exceeded 16777216 bytes\n",
+    );
+}
+
+fn blocked_delivery(cli: &Path, bin: &Path, host: &Path, scratch: &Path) {
+    for ignored in [
+        None,
+        Some(libc::SIGHUP),
+        Some(libc::SIGINT),
+        Some(libc::SIGTERM),
+    ] {
+        check_delivery(cli, bin, host, scratch, ignored);
+    }
+}
+
+fn command_with_signals(cli: &Path, ignored: Option<i32>) -> Command {
+    use std::os::unix::process::CommandExt;
+    let mut command = Command::new(cli);
+    // SAFETY: only async-signal-safe calls run between fork and exec. Alter
+    // dispositions solely in this child, independently of the test runner.
+    unsafe {
+        command.pre_exec(move || {
+            for sig in [libc::SIGHUP, libc::SIGINT, libc::SIGTERM] {
+                let action = if Some(sig) == ignored {
+                    libc::SIG_IGN
+                } else {
+                    libc::SIG_DFL
+                };
+                if libc::signal(sig, action) == libc::SIG_ERR {
+                    return Err(std::io::Error::last_os_error());
+                }
+            }
+            Ok(())
+        });
+    }
+    command
+}
+
+fn check_delivery(cli: &Path, bin: &Path, host: &Path, scratch: &Path, ignored: Option<i32>) {
+    use std::os::{fd::AsRawFd, unix::process::ExitStatusExt};
+    let mut child = command_with_signals(cli, ignored)
+        .args(["compile-proof", BAN])
+        .current_dir(host)
+        .env_clear()
+        .env("PATH", bin)
+        .env("TMPDIR", scratch)
+        .env("BASE", bin)
+        .env("PROOF", BAN)
+        .env("CASE", "blocked stdout")
+        .stdout(Stdio::piped())
+        .stderr(Stdio::piped())
+        .spawn()
+        .unwrap();
+    // Wait for transcript bytes without consuming any pipe capacity.
+    let mut ready = libc::pollfd {
+        fd: child.stdout.as_ref().unwrap().as_raw_fd(),
+        events: libc::POLLIN,
+        revents: 0,
+    };
+    // SAFETY: ready describes one live descriptor owned by the direct child handle.
+    if unsafe { libc::poll(&mut ready, 1, 10_000) } != 1 || ready.revents & libc::POLLIN == 0 {
+        let _ = child.kill();
+        panic!(
+            "missing transcript: {:?}",
+            child.wait_with_output().unwrap()
+        );
+    }
+    if let Some(sig) = ignored {
+        // SAFETY: this direct child is still unreaped.
+        assert_eq!(unsafe { libc::kill(child.id() as i32, sig) }, 0);
+        let mut stdout = child.stdout.take().unwrap();
+        let drain = std::thread::spawn(move || {
+            let mut bytes = Vec::new();
+            stdout.read_to_end(&mut bytes).unwrap();
+            bytes
+        });
+        let deadline = Instant::now() + Duration::from_secs(5);
+        while child.try_wait().unwrap().is_none() {
+            if Instant::now() >= deadline {
+                child.kill().unwrap();
+                child.wait().unwrap();
+                panic!("delivery did not recover after ignored signal {sig}");
+            }
+            std::thread::sleep(Duration::from_millis(10));
+        }
+        let output = child.wait_with_output().unwrap();
+        let bytes = drain.join().unwrap();
+        assert_eq!(output.status.code(), Some(0), "ignored signal {sig}");
+        assert!(output.stderr.is_empty());
+        assert!(bytes.starts_with(RESTORE.as_bytes()));
+        assert_eq!(
+            String::from_utf8(bytes)
+                .unwrap()
+                .matches("EXPECTED_DIAGNOSTIC ")
+                .count(),
+            1
+        );
+        assert_eq!(scratch.read_dir().unwrap().count(), 0);
+        return;
+    }
+    // SAFETY: the child has not been reaped.
+    assert_eq!(unsafe { libc::kill(child.id() as i32, libc::SIGTERM) }, 0);
+    let deadline = Instant::now() + Duration::from_secs(2);
+    while child.try_wait().unwrap().is_none() {
+        if Instant::now() >= deadline {
+            child.kill().unwrap();
+            child.wait().unwrap();
+            panic!("transcript delivery ignored SIGTERM");
+        }
+        std::thread::sleep(Duration::from_millis(10));
+    }
+    let output = child.wait_with_output().unwrap();
+    assert_eq!(output.status.signal(), Some(libc::SIGTERM));
+    assert!(output.stdout.starts_with(RESTORE.as_bytes()));
+    assert!(!String::from_utf8_lossy(&output.stdout).contains("EXPECTED_DIAGNOSTIC"));
+    assert!(output.stderr.is_empty());
+    assert_eq!(scratch.read_dir().unwrap().count(), 0);
+}
+
+fn projected_fifo(cli: &Path, host: &Path, scratch: &Path) {
+    use std::os::unix::{fs::OpenOptionsExt, process::ExitStatusExt};
+
+    for signal in [Some(libc::SIGTERM), None] {
+        let mut child = command_with_signals(cli, None)
+            .args(["compile-proof", BAN])
+            .current_dir(host)
+            .env_clear()
+            .env("PATH", "")
+            .env("TMPDIR", scratch)
+            .stdout(Stdio::piped())
+            .stderr(Stdio::piped())
+            .spawn()
+            .unwrap();
+        let deadline = Instant::now() + Duration::from_secs(5);
+        let mut acted = false;
+        while child.try_wait().unwrap().is_none() {
+            if Instant::now() >= deadline {
+                child.kill().unwrap();
+                child.wait().unwrap();
+                panic!("projected FIFO did not settle after {signal:?}");
+            }
+            if !acted {
+                if let Some(sig) = signal {
+                    // The previous input is copied before opening SOURCE.
+                    if scratch.read_dir().unwrap().any(|entry| {
+                        entry
+                            .unwrap()
+                            .path()
+                            .join("tools/Architecture/BannedSymbols.Determinism.txt")
+                            .is_file()
+                    }) {
+                        std::thread::sleep(Duration::from_millis(50));
+                        // SAFETY: this direct child has not been reaped.
+                        assert_eq!(unsafe { libc::kill(child.id() as i32, sig) }, 0);
+                        acted = true;
+                    }
+                } else {
+                    match fs::OpenOptions::new()
+                        .write(true)
+                        .custom_flags(libc::O_NONBLOCK)
+                        .open(host.join(SOURCE))
+                    {
+                        Ok(_) => acted = true,
+                        Err(e) if e.raw_os_error() == Some(libc::ENXIO) => (),
+                        Err(e) => panic!("{e}"),
+                    }
+                }
+            }
+            std::thread::sleep(Duration::from_millis(10));
+        }
+        let output = child.wait_with_output().unwrap();
+        assert!(acted, "projection stopped before FIFO: {output:?}");
+        assert!(output.stdout.is_empty());
+        if let Some(sig) = signal {
+            assert_eq!(output.status.signal(), Some(sig));
+            assert!(output.stderr.is_empty());
+        } else {
+            assert_eq!(output.status.code(), Some(2));
+            let expected = fs::copy(host, scratch.join("unused")).unwrap_err();
+            assert_eq!(
+                output.stderr,
+                format!("INFRASTRUCTURE_FAILURE compile-proof: {expected}\n").as_bytes()
+            );
+        }
+        assert_eq!(scratch.read_dir().unwrap().count(), 0);
+    }
+}
+
+fn put(root: &Path, path: &str, text: &str) {
+    let p = root.join(path);
+    fs::create_dir_all(p.parent().unwrap()).unwrap();
+    fs::write(p, text).unwrap();
+}
+
+fn mock_compiler() -> ! {
+    let bin = env::var("BASE").unwrap();
+    assert_eq!(
+        env::var("ProofEngineAssembly").unwrap(),
+        format!("{bin}/managed/StrataLint.Engine.dll")
+    );
+    assert_eq!(std::io::stdin().read(&mut [0; 1]).unwrap(), 0);
+    let case = env::var("CASE").unwrap();
+    let cap = env::var("PROOF").unwrap() == CAP;
+    let project = if cap { CAP_PROJECT } else { BAN_PROJECT };
+    let args: Vec<_> = env::args().skip(1).collect();
+    if args[0].ends_with("/managed/CompilerInputs.dll") {
+        if case == "launcher failure" {
+            std::io::stdout().write_all(b"launcher stdout\xff").unwrap();
+            std::io::stderr().write_all(b"launcher stderr\xfe").unwrap();
+            process::exit(73)
+        }
+        let root = if case == "redirect" {
+            Path::new(&bin).to_owned()
+        } else {
+            env::current_dir().unwrap()
+        };
+        let text = if cap {
+            assert_eq!(args.len(), 1);
+            String::new()
+        } else {
+            assert_eq!(&args[1..], &[SOURCE]);
+            fs::read_to_string(SOURCE).unwrap_or_else(|_| {
+                eprintln!(
+                    "INFRASTRUCTURE_FAILURE compile-proof: Could not find file '{}'.",
+                    root.join(SOURCE).display()
+                );
+                process::exit(2)
+            })
+        };
+        print!("{}\0{text}", root.display());
+        process::exit(0)
+    }
+    let error = if cap { CAP_ERROR } else { BAN_ERROR };
+    if args == ["restore", project, "--locked-mode", "-nr:false"] {
+        if cap && !Path::new(ENGINE).is_file() {
+            let body = fs::read_to_string(CAP_PROJECT).unwrap();
+            assert!(body.contains("<HintPath>$(ProofEngineAssembly)</HintPath>"));
+            assert!(!body.contains("ProjectReference"));
+            assert_eq!(
+                fs::read_to_string("tools/tests/CompileFailProof/packages.lock.json").unwrap(),
+                "tools/tests/BannedApiCompileFailProof/packages.lock.json"
+            );
+        }
+        if case == "overflow" {
+            std::io::stderr()
+                .write_all(&vec![b'x'; 16 * 1024 * 1024 + 1])
+                .unwrap();
+        }
+        if case == "withdraw SDK" {
+            fs::rename(
+                Path::new(&bin).join("dotnet"),
+                Path::new(&bin).join("withdrawn"),
+            )
+            .unwrap();
+        }
+        println!("out");
+        eprintln!("err");
+        if case == "restore diagnostic" {
+            eprint!("{error}");
+        }
+        process::exit(i32::from(case == "restore"));
+    }
+    if args
+        == [
+            "build",
+            ENGINE,
+            "--no-restore",
+            "--configuration",
+            "Release",
+            "-nr:false",
+        ]
+    {
+        assert!(cap && Path::new(ENGINE).is_file());
+        if case == "over-engine" {
+            std::io::stdout().write_all(&vec![b'x'; LIMIT + 1]).unwrap();
+        }
+        println!("engine");
+        process::exit(i32::from(case == "prerequisite"));
+    }
+    assert_eq!(
+        args,
+        [
+            "build",
+            project,
+            "--no-restore",
+            "--no-dependencies",
+            "--configuration",
+            "Release",
+            "-nr:false"
+        ]
+    );
+    if case.starts_with("over-") || case.starts_with("exact-") {
+        let mut pipe: Box<dyn Write> = if case.ends_with("stdout") {
+            Box::new(std::io::stdout())
+        } else {
+            Box::new(std::io::stderr())
+        };
+        pipe.write_all(&vec![b'x'; LIMIT + usize::from(case.starts_with("over-"))])
+            .unwrap();
+        process::exit(0);
+    }
+    if case == "blocked stdout" {
+        std::io::stdout()
+            .write_all(&vec![b'\n'; 2 * 1024 * 1024])
+            .unwrap();
+    }
+    match case.as_str() {
+        "compiled" => process::exit(0),
+        "failed" => process::exit(2),
+        "empty" | "full" | "restore diagnostic" => process::exit(1),
+        "unexpected success" => {
+            print!("{error}");
+            process::exit(0);
+        }
+        "wrong argument" => {
+            print!("{}", error.replace("metaClear", "metaClearer"));
+            process::exit(1);
+        }
+        _ => {}
+    }
+    print!("{error}");
+    if case == "mixed" {
+        eprintln!("unexpected: error CS1029: unrelated");
+    } else {
+        eprint!("{error}");
+    }
+    process::exit(1)
+}

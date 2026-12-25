@@ -1,0 +1,76 @@
+name: Admission compiler proofs
+on:
+  pull_request:
+    paths:
+      - 'compile-proof/**'
+      - '.github/workflows/compile-proof.yml'
+      - '.config/mise/conf.d/chrono-harness.toml'
+  push:
+    branches: [dev]
+    paths:
+      - 'compile-proof/**'
+      - '.github/workflows/compile-proof.yml'
+      - '.config/mise/conf.d/chrono-harness.toml'
+permissions:
+  contents: read
+jobs:
+  command:
+    strategy:
+      matrix:
+        include:
+          - runner: ubuntu-24.04
+            platform: linux-x86_64
+          - runner: ubuntu-24.04-arm
+            platform: linux-aarch64
+          - runner: macos-15
+            platform: macos-aarch64
+    runs-on: ${{ matrix.runner }}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+        with:
+          persist-credentials: false
+      - uses: jdx/mise-action@138657d3802327733c2c415677eb495ff96a46ca
+        if: matrix.platform != 'linux-aarch64'
+        with:
+          version: 2026.11.12
+          install: false
+          cache: false
+      - uses: actions/setup-dotnet@26b0ec14cb23fa6904739307f278c14f94c95bf1
+        env:
+          DOTNET_INSTALL_DIR: ${{ runner.temp }}/proof-dotnet
+        with:
+          dotnet-version: '10.0.103'
+      - name: Build and test the standalone command
+        working-directory: compile-proof
+        run: |
+          cargo fmt --check
+          cargo test --locked -j2
+          cargo build --release --locked -j2
+      - name: Verify input comparisons, project selection and compiler verdicts
+        if: matrix.platform != 'linux-aarch64'
+        run: |
+          rustup toolchain install 1.95.0 --profile minimal
+          mise trust
+          mise install http:verus
+          "$(mise which verus)" --crate-type=lib --no-cheating --no-external-by-default \
+            compile-proof/src/policy.rs -o "$RUNNER_TEMP/compile-proof-policy.rlib"
+      - name: Rebuild Engine and package both original proof projects
+        working-directory: compile-proof
+        run: |
+          release=https://github.com/the-omega-institute/trureturing-harness-ci/releases/download
+          source="$RUNNER_TEMP/tools-226.pack"
+          restore="$RUNNER_TEMP/stratalint-restore-inputs.tar.gz"
+          curl -fsSL "$release/solution-source-v0.1.0-alpha.3.pr.896/tools-226.pack" -o "$source"
+          curl -fsSL "$release/stratalint-restore-v0.1.0-alpha.2.pr.923/stratalint-restore-inputs.tar.gz" -o "$restore"
+          archive="$RUNNER_TEMP/trureturing-admission-${{ matrix.platform }}.tar.gz"
+          target/release/package-compile-proof "$source" "$restore" "$archive"
+          mkdir "$RUNNER_TEMP/proof-scratch"
+          ln -s "$RUNNER_TEMP/proof-scratch" "$RUNNER_TEMP/proof-alias"
+          TMPDIR="$RUNNER_TEMP/proof-alias" \
+            target/release/package-compile-proof "$source" "$restore" "$RUNNER_TEMP/repeat.tar.gz"
+          cmp "$archive" "$RUNNER_TEMP/repeat.tar.gz"
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9
+        with:
+          name: trureturing-admission-${{ matrix.platform }}
+          path: ${{ runner.temp }}/trureturing-admission-${{ matrix.platform }}.tar.gz
+          if-no-files-found: error

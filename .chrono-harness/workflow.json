@@ -29,6 +29,7 @@
       "operator-transfer-tests",
       "research-deposit-tests",
       "research-amend-tests",
+      "compile-proof-tests",
       "architecture-inputs-tests",
       "admission-selftest-tests",
       "admission-check-fast-tests",
