@@ -16,3 +16,7 @@ toml = "0.9"
 
 [lints.rust]
 unexpected_cfgs = { level = "warn", check-cfg = ["cfg(verus_keep_ghost)"] }
+
+[[test]]
+name = "locked"
+harness = false

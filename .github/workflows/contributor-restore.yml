@@ -43,6 +43,7 @@ jobs:
           cargo fmt --check
           cargo test --locked
           cargo build --release --locked
+          cargo test --release --locked --test locked
       - name: Verify the production checkout and restore policy
         if: matrix.platform != 'linux-aarch64'
         run: |
@@ -51,17 +52,6 @@ jobs:
           mise install http:verus
           verifier=$(mise which verus)
           "$verifier" --crate-type=lib --no-cheating --no-external-by-default contributor-restore/src/main.rs -o "$RUNNER_TEMP/contributor-policy.rlib"
-      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
-        with:
-          repository: the-omega-institute/trureturing-tools
-          ref: c4639332001b6d53595511941f7016acf013b176
-          path: locked-source
-          persist-credentials: false
-      - uses: actions/setup-dotnet@v5
-        with:
-          global-json-file: locked-source/global.json
-      - name: Compare the original solution and repaired worktree at the same paths
-        run: python3 contributor-restore/tests/locked.py contributor-restore/target/release/trureturing-contributor-restore locked-source
       - name: Package the tested binary
         working-directory: contributor-restore
         run: cp target/release/trureturing-contributor-restore "$RUNNER_TEMP/trureturing-contributor-restore-${{ matrix.platform }}"
