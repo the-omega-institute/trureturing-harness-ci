@@ -142,6 +142,16 @@ pub fn selftest_bytes_equal(left: &[u8], right: &[u8]) -> (equal: bool)
     true
 }
 
+/// A parsed source is present only when the old directory and pointer coexist.
+pub fn selftest_pin_conflict(selected: &[u8], historical: Option<&[u8]>) -> (reject: bool)
+    ensures reject == (historical is Some && historical->Some_0@ == selected@),
+{
+    match historical {
+        Some(source) => selftest_bytes_equal(source, selected),
+        None => false,
+    }
+}
+
 pub fn selftest_probe_matches(gid: &[u8], path: &[u8], expected_gid: &[u8], expected_path: &[u8]) -> (matches: bool)
     ensures matches == (gid@ == expected_gid@ && path@ == expected_path@),
 {

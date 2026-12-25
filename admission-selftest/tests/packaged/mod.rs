@@ -16,6 +16,7 @@ const PASS: &str = include_str!("../fixtures/pass.txt");
 const FILEMAP: &str = include_str!("../fixtures/FILEMAP.toml");
 const DOMAINS: &str = "domains:\n  Carrier:\n    stratum: S0\n    definition: The golden integer carrier, conjugation, norm, and units.\n";
 const SELECTOR: &str = "Meta/admission-selftest/source.json";
+const OLD_PIN: &str = "Meta/tools-release.json";
 const CLI: &str = "trureturing-admission";
 const TOWER: &str = "tools/TOWER.yaml";
 const SOURCE: &str = "tools/StrataLint.Cli/Admission/ProductionCliEnvironment.cs";
@@ -65,6 +66,10 @@ pub(super) fn index() {
     // ls-files follows the domain read. Move exactly once, before returning the first index.
     if Path::new("next-domains").exists() {
         fs::rename("next-domains", "Meta/domains.yaml").unwrap();
+    }
+    // Each observation reads the index before checking the old pin.
+    if reads.metadata().unwrap().len() == 2 && Path::new("next-pin").exists() {
+        fs::rename("next-pin", OLD_PIN).unwrap();
     }
     for path in env::var("SELFTEST_TRACKED").unwrap().lines() {
         print!("100644 0000000000000000000000000000000000000001 0\t{path}\0");
@@ -171,7 +176,22 @@ impl Host<'_> {
         self.pass();
     }
 
-    fn governance(&self, tracked: &[&str]) {
+    fn governance(&self, materials: &Path) {
+        for name in [TOWER, GUID, ENGINE, LOCK] {
+            let path = self.root.join(name);
+            fs::create_dir_all(path.parent().unwrap()).unwrap();
+            fs::copy(materials.join(name), path).unwrap();
+        }
+        fs::create_dir_all(self.root.join(SOURCE).parent().unwrap()).unwrap();
+        fs::write(self.root.join(SOURCE), "namespace StrataLint.Cli;\n").unwrap();
+        // Only a tracked deletion can remove a project from the inventory.
+        let project = "tools/StrataLint.Configuration/StrataLint.Configuration.csproj";
+        self.reject(
+            &[project],
+            1,
+            &format!("governance=namespace registration: registered engineering project is absent: {project}"),
+        );
+        let tracked = &[TOWER, SOURCE, GUID, ENGINE, LOCK];
         let pass = || self.expect(&["selftest"], tracked, 2, 0, PASS, "");
         pass();
         let private = "StrataLint.Engine: Microsoft.CodeAnalysis.BannedApiAnalyzers PackageReference must set PrivateAssets=all";
@@ -182,10 +202,8 @@ impl Host<'_> {
             assert_ne!(changed, original, "{name}");
             fs::write(&path, changed).unwrap();
             self.reject(tracked, 1, &format!("governance={message}"));
-            if !tracked.is_empty() {
-                // The same broken, untracked file must not shadow installed materials.
-                self.pass();
-            }
+            // The same broken, untracked file must not shadow installed materials.
+            self.pass();
             fs::write(path, original).unwrap();
             pass();
         };
@@ -285,45 +303,76 @@ impl Host<'_> {
         self.pass();
     }
 
-    fn overlays(&self, materials: &Path, inventory: &Value, registration: &Value) {
-        for name in inventory["policy"].as_object().unwrap().keys() {
-            let path = self.root.join(name);
-            fs::create_dir_all(path.parent().unwrap()).unwrap();
-            fs::copy(materials.join(name), path).unwrap();
-        }
-        fs::create_dir_all(self.root.join(SOURCE).parent().unwrap()).unwrap();
-        fs::write(self.root.join(SOURCE), "namespace StrataLint.Cli;\n").unwrap();
-        self.governance(&[TOWER, SOURCE, GUID, ENGINE, LOCK]);
+    fn retired_installation(&self) {
+        let pin = self.root.join(OLD_PIN);
+        let digest = "a".repeat(64);
+        let preview = |source: &str| json!({"version":"v0.1.1-pr.fixture", "source_sha":source, "sha256":digest});
+        let dev =
+            |source: &str| json!({"version":format!("v0.1.1-dev.g{source}"), "sha256":digest});
+        let other = if self.source == SOURCE_226 {
+            SOURCE_229
+        } else {
+            SOURCE_226
+        };
+        let write = |value: Value| fs::write(&pin, value.to_string()).unwrap();
+        let conflict = "matching historical tools installation is no longer supported";
 
-        // Exercise the digest-bound override with inert cache bytes. Project membership
-        // needs only the paths, the global exceptions and the one source under test.
-        for project in registration["projects"].as_array().unwrap() {
-            let path = self.root.join(project["path"].as_str().unwrap());
-            if !path.exists() {
-                fs::create_dir_all(path.parent().unwrap()).unwrap();
-                fs::write(path, "<Project/>").unwrap();
-            }
-            for global in project["global_namespace_exceptions"].as_array().unwrap() {
-                let path = self.root.join(global.as_str().unwrap());
-                fs::create_dir_all(path.parent().unwrap()).unwrap();
-                fs::write(path, "").unwrap();
-            }
+        // A conflict on either observation withholds the entire transcript.
+        fs::write(self.root.join("next-pin"), dev(self.source).to_string()).unwrap();
+        self.reject(&[], 2, conflict);
+        self.reject(&[], 1, conflict);
+        self.reject(
+            &[SOURCE, SOURCE],
+            1,
+            &format!("unmerged Git index path: {SOURCE}"),
+        );
+        fs::remove_file(&pin).unwrap();
+        self.pass();
+
+        let file = self.root.join(SOURCE);
+        let original = fs::read(&file).unwrap();
+        fs::write(&file, "namespace Changed.Cli;\n").unwrap();
+        write(preview(self.source));
+        self.reject(&[], 1, conflict);
+        self.reject(&[SOURCE], 1, conflict);
+        for valid in [preview(other), dev(other)] {
+            write(valid);
+            self.pass();
+            self.reject(
+                &[SOURCE],
+                1,
+                &format!(
+                    "governance={SOURCE}: namespace Changed.Cli does not match StrataLint.Cli"
+                ),
+            );
         }
-        let marker = b"fixture for cache authentication";
-        let digest = hash(marker);
-        let cache = self
-            .root
-            .join(format!("build/tools-releases/{digest}.tar.gz"));
-        fs::create_dir_all(cache.parent().unwrap()).unwrap();
-        let pin =
-            json!({"version":"v0.1.1-pr.fixture", "source_sha": self.source, "sha256":digest});
-        fs::write(self.root.join("Meta/tools-release.json"), pin.to_string()).unwrap();
-        fs::write(&cache, "damaged").unwrap();
-        self.reject(&[], 1, "historical tools archive digest mismatch");
-        fs::write(&cache, marker).unwrap();
-        self.governance(&[]);
+        fs::write(file, original).unwrap();
+        self.expect(&["selftest"], &[SOURCE], 2, 0, PASS, "");
+
+        for mut bad in [preview(other), dev(self.source)] {
+            bad["sha256"] = json!("A".repeat(64));
+            write(bad);
+            self.reject(&[], 1, "invalid historical archive digest");
+        }
+        for invalid in [
+            json!({"version":"v0.1.1", "sha256":digest}),
+            json!({"version":"v0.1.1-pr.fixture", "sha256":digest}),
+            preview(&other[..12]),
+        ] {
+            write(invalid);
+            self.reject(&[], 1, "missing or invalid historical tools source");
+        }
+        write(dev(&other[..12]));
+        self.reject(&[], 1, "invalid development tools tag");
+        fs::write(&pin, "{").unwrap();
+        self.reject(&[], 1, "EOF while parsing an object at line 1 column 1");
+
+        // Without the directory even a malformed pin is ignored.
         fs::rename(self.root.join("tools"), self.root.join("withdrawn")).unwrap();
-        fs::remove_file(cache).unwrap();
+        self.pass();
+        write(preview(self.source));
+        self.pass();
+        fs::remove_file(pin).unwrap();
         self.pass();
     }
 
@@ -445,7 +494,8 @@ pub(super) fn check(archive: &Path) {
         };
         host.inputs();
         host.ownership(&registration);
-        host.overlays(&materials, &inventory, &registration);
+        host.governance(&materials);
+        host.retired_installation();
         host.damage(&materials);
         let [passed, divergent, refused] = host.exits.map(Cell::into_inner);
         println!(
