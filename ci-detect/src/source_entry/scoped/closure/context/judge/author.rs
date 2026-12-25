@@ -59,14 +59,21 @@ pub(super) fn scan(
 ) -> Result<()> {
     // #372: ignoring a historical pin would silently exclude package members.
     // The native author command must not download or execute the old package.
-    if !retired::absent(&root.join(git::PIN)) {
-        return Err(format!(
+    let pinned = || {
+        format!(
             "cannot certify a complete tracked surface with {}",
             git::PIN
-        ));
+        )
+    };
+    if !retired::absent(&root.join(git::PIN)) {
+        return Err(pinned());
     }
     let mut selected = Vec::new();
     for path in paths {
+        // An unstaged deletion must not hide the index's package inventory.
+        if path == git::PIN {
+            return Err(pinned());
+        }
         let units: Vec<_> = path.encode_utf16().collect();
         let step = author_step(&units);
         if step != Step::Done {

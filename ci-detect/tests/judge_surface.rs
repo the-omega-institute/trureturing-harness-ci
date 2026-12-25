@@ -159,7 +159,17 @@ fn main() {
     let pin = root.join("Meta/tools-release.json");
     fs::write(&pin, "{}").unwrap();
     expect(run(), 1, &[], "Meta/tools-release.json");
+    let before_pin = fs::read_to_string(&index).unwrap();
+    fs::write(
+        &index,
+        before_pin.clone() + &entry("Meta/tools-release.json"),
+    )
+    .unwrap();
+    expect(run(), 1, &[], "Meta/tools-release.json");
     fs::remove_file(pin).unwrap();
+    expect(run(), 1, &[], "Meta/tools-release.json");
+    fs::write(&index, before_pin).unwrap();
+    expect(run(), 0, &clean, "");
     expect(
         command()
             .arg(&root)
