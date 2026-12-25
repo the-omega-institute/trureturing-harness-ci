@@ -2574,6 +2574,18 @@
       ]
     },
     {
+      "path": "architecture-policy/src/registration/compile.rs",
+      "owner": "architecture-policy",
+      "surface": "product",
+      "cost": "unmeasured",
+      "edges": [
+        {
+          "kind": "test-execution",
+          "to": "test:architecture-policy-tests"
+        }
+      ]
+    },
+    {
       "path": "architecture-policy/src/registration/schema.rs",
       "owner": "architecture-policy",
       "surface": "product",

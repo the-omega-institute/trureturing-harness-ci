@@ -65,14 +65,22 @@ set, so only pattern validation and exact-input presence affect these facts.
 Invalid registration and XML return `UnsupportedSyntax`. Unreadable selected
 files return `InvalidOperation`. Parser diagnostics are native.
 
-Verus covers the prefix and substring tests, eligible Compile name, ordered
-proof comparison, cardinality, ownership and edge debt decisions, normalized
-debt incidence and existence of an unaffected pair. The trusted boundary
-includes JSON object parsing, schema validation, reference traversal,
-group construction, input selection, Unicode normalization, XML parsing
-and diagnostic rendering. Identity keys use single-character uppercase
-without expansion. Equivalence for every Unicode version or arbitrary
-XML subtree serialization has not been established.
+A Compile element with no namespace includes an explicit empty default
+namespace. Include must be an unqualified attribute. An invalid xml:space
+value anywhere in a project fails the document load before checking that
+project's Compile items. Projects remain independent, in original path order.
+
+Verus covers the prefix and substring tests, empty namespace and normalized
+xml:space decisions, eligible Compile name, proof ordering, cardinality,
+ownership and edge debt decisions, normalized debt incidence and existence
+of an unaffected pair. Identity keys use one scalar per input scalar. The
+verified casing decision takes the Rust uppercase fallback and implements
+the simple Greek capitals and exceptions observed with .NET 10.0.3
+[OrdinalCasing](https://github.com/dotnet/runtime/blob/dc5fd7a8dce8309e4add8fd4bd5d8718f221b15a/src/libraries/System.Private.CoreLib/src/System/Globalization/OrdinalCasing.Icu.cs#L156-L185).
+Unicode tables, JSON object parsing, schema validation, reference traversal,
+group construction, input selection, XML parsing and diagnostic rendering
+remain trusted. Equivalence across every runtime or Unicode version and
+arbitrary XML subtree serialization has not been established.
 
 ## Scope and trust
 

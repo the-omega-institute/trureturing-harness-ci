@@ -373,3 +373,142 @@ fn a_duplicate_manifest_precedes_schema_errors_and_is_never_collapsed() {
     f.write(&sample());
     passes(&f.run());
 }
+
+#[test]
+fn compile_namespace_reset_preserves_project_order_and_recovers() {
+    let f = Fixture::new(&sample());
+    let first = &f.paths[1].1;
+    let next = &f.paths[2].1;
+    fs::write(next, "<broken").unwrap();
+    for xml in [
+        r#"<Project><Compile xmlns="" Include="Blueprint/file.cs"/></Project>"#,
+        r#"<Project xmlns="urn:p"><Compile xmlns="" Include="Blueprint/file.cs"/></Project>"#,
+    ] {
+        fs::write(first, xml).unwrap();
+        let rows = f.run();
+        assert_eq!(
+            failure(&rows[0], FailureKind::Assertion),
+            concat!(
+                "Assert.DoesNotContain() Failure: Filter matched in collection\n",
+                "             ↓ (pos 0)\n",
+                "Collection: [<Compile xmlns=\"\" Include=\"Blueprint/file.cs\" />]"
+            )
+        );
+        passes(&rows[1..]);
+    }
+    fs::write(
+        first,
+        r#"<Project xmlns="urn:p"><Compile Include="Blueprint"/></Project>"#,
+    )
+    .unwrap();
+    failure(&f.run()[0], FailureKind::UnsupportedSyntax);
+    fs::write(next, "<Project/>").unwrap();
+    passes(&f.run());
+    fs::write(first, r#"<Project xmlns="urn:p"><ItemGroup xmlns=""><Compile Include="Blueprint"/></ItemGroup></Project>"#).unwrap();
+    assert!(
+        failure(&f.run()[0], FailureKind::Assertion)
+            .ends_with(r#"[<Compile Include="Blueprint" />]"#)
+    );
+}
+
+#[test]
+fn compile_loads_the_entire_document_before_testing_includes() {
+    let f = Fixture::new(&sample());
+    let p = &f.paths[1].1;
+    for space in ["bad", "DEFAULT", "", "\u{a0}preserve"] {
+        for include in ["Good", "Blueprint"] {
+            fs::write(p, format!(r#"<Project><Compile Include="{include}"/><ItemGroup xml:space="{space}"/></Project>"#)).unwrap();
+            let rows = f.run();
+            assert!(failure(&rows[0], FailureKind::UnsupportedSyntax).contains("xml:space"));
+            passes(&rows[1..]);
+        }
+    }
+    fs::write(p, r#"<Project xml:space=" default "><ItemGroup xml:space="&#x9;preserve&#xA;"/><Compile space="bad"/></Project>"#).unwrap();
+    passes(&f.run());
+}
+
+#[test]
+fn compile_diagnostics_retain_explicit_namespace_order_and_indentation() {
+    let f = Fixture::new(&sample());
+    for (xml, rendered) in [
+        (
+            r#"<Compile xmlns:p='urn:test' Include='Blueprint'/>"#,
+            r#"<Compile xmlns:p="urn:test" Include="Blueprint" />"#,
+        ),
+        (
+            r#"<Compile xmlns:q='urn:y' q:b='x' Include='Blueprint'/>"#,
+            r#"<Compile xmlns:q="urn:y" q:b="x" Include="Blueprint" />"#,
+        ),
+        (
+            r#"<Compile Include='Blueprint' xmlns:q='urn:q' q:x='a'/>"#,
+            r#"<Compile Include="Blueprint" xmlns:q="urn:q" q:x="a" />"#,
+        ),
+        (
+            "<Compile Include='Blueprint'><Link>Path</Link></Compile>",
+            "<Compile Include=\"Blueprint\">\n  <Link>Path</Link>\n</Compile>",
+        ),
+        (
+            "<Compile Include='Blueprint'> <Link>c&lt;d</Link> </Compile>",
+            "<Compile Include=\"Blueprint\">\n  <Link>c&lt;d</Link>\n</Compile>",
+        ),
+        (
+            "<Compile Include='Blueprint' xml:space='preserve'>   </Compile>",
+            "<Compile Include=\"Blueprint\" xml:space=\"preserve\">   </Compile>",
+        ),
+    ] {
+        fs::write(&f.paths[1].1, format!("<Project>{xml}</Project>")).unwrap();
+        assert_eq!(
+            failure(&f.run()[0], FailureKind::Assertion),
+            format!(
+                "Assert.DoesNotContain() Failure: Filter matched in collection\n             ↓ (pos 0)\nCollection: [{rendered}]"
+            )
+        );
+    }
+}
+
+#[test]
+fn topology_uses_simple_ordinal_casing_for_ownership_and_duplicate_debt() {
+    for (lower, upper) in [
+        ('ᾀ', 'ᾈ'),
+        ('ᾗ', 'ᾟ'),
+        ('ᾠ', 'ᾨ'),
+        ('ᾳ', 'ᾼ'),
+        ('ῃ', 'ῌ'),
+        ('ῳ', 'ῼ'),
+    ] {
+        let mut m = sample();
+        m["projects"][0]["assembly"] = json!(upper);
+        m["projects"][1]["owner"]["assembly"] = json!(lower);
+        let f = Fixture::new(&m);
+        passes(&f.run());
+        m["projects"][0]["assembly"] = json!(lower);
+        let mut other = project("Q.csproj", &upper.to_string(), "production");
+        other["owned_test_assembly"] = json!("Other.Tests");
+        m["projects"].as_array_mut().unwrap().push(other);
+        let duplicate = Fixture::new(&m);
+        let rows = duplicate.run();
+        passes(&rows[..2]);
+        assert_eq!(
+            failure(&rows[2], FailureKind::Assertion),
+            format!(
+                "Assert.Contains() Failure: Filter not matched in collection\nCollection: [Tuple (\"Product.Tests\", \"{lower}\")]"
+            )
+        );
+        m["projects"][5]["assembly"] = json!("Other");
+        duplicate.write(&m);
+        passes(&duplicate.run());
+    }
+    for (left, right) in [
+        ("ß", "SS"),
+        ("ᾀ", "ἈΙ"),
+        ("ı", "I"),
+        ("ſ", "S"),
+        ("\u{16ebb}", "\u{16ea0}"),
+        ("\u{16ed3}", "\u{16eb8}"),
+    ] {
+        let mut m = sample();
+        m["projects"][0]["assembly"] = json!(left);
+        m["projects"][1]["owner"]["assembly"] = json!(right);
+        failure(&Fixture::new(&m).run()[2], FailureKind::Assertion);
+    }
+}

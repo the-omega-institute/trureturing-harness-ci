@@ -1,5 +1,6 @@
 //! The strict wire contract and the part of ProjectInputs observable by Read.
 use super::MANIFEST;
+use crate::policy;
 use serde::{
     Deserialize,
     de::{MapAccess, Visitor, value::MapAccessDeserializer},
@@ -211,10 +212,12 @@ pub(super) fn identity(s: &str) -> String {
     s.chars()
         .map(|c| {
             let mut upper = c.to_uppercase();
-            match (upper.next(), upper.next()) {
-                (Some(u), None) if c != '\u{131}' && c != '\u{17f}' => u,
+            let fallback = match (upper.next(), upper.next()) {
+                (Some(u), None) => u,
                 _ => c,
-            }
+            };
+            char::from_u32(policy::ordinal_upper(c as u32, fallback as u32))
+                .expect("ordinal casing preserves Unicode scalars")
         })
         .collect()
 }

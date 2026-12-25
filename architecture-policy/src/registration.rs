@@ -1,5 +1,6 @@
 //! Three independent engineering registration, Compile and topology facts.
 //! Every method reopens the files used by its original assertion.
+mod compile;
 mod schema;
 mod topology;
 use crate::{
@@ -265,78 +266,7 @@ fn compile_inputs(i: Inputs<'_>) -> Check {
             .iter()
             .find(|f| f.relative_path == p.path)
             .map_or(fallback.as_path(), |f| f.full_path);
-        projects::document(path, check_xml)?;
+        projects::document(path, |doc| compile::check(path, doc))?;
     }
     Ok(())
-}
-
-fn check_xml(doc: &roxmltree::Document<'_>) -> Check {
-    let mut nodes = Vec::new();
-    let mut first = None;
-    for n in doc.descendants().filter(|n| n.is_element()) {
-        let tag = n.tag_name();
-        let unqualified = tag.namespace().is_none();
-        if policy::forbidden_compile(
-            unqualified,
-            tag.name().as_bytes(),
-            n.attributes()
-                .find(|a| a.namespace().is_none() && a.name() == "Include")
-                .map(|a| a.value().as_bytes()),
-            b"Blueprint",
-        ) {
-            first.get_or_insert(nodes.len());
-        }
-        if unqualified && tag.name() == "Compile" {
-            nodes.push(n)
-        }
-    }
-    if let Some(index) = first {
-        let items: Vec<_> = nodes.into_iter().map(compile_text).collect();
-        return fail(forbidden(&items, index));
-    }
-    Ok(())
-}
-
-// XElement uses the decoded attribute values and writes namespace bindings
-// needed by a detached element. Do not replace quote characters inside data.
-fn compile_text(node: roxmltree::Node<'_, '_>) -> String {
-    fn escaped(value: &str) -> String {
-        value
-            .replace('&', "&amp;")
-            .replace('<', "&lt;")
-            .replace('>', "&gt;")
-            .replace('"', "&quot;")
-            .replace('\t', "&#x9;")
-            .replace('\r', "&#xD;")
-            .replace('\n', "&#xA;")
-    }
-    let source = node.document().input_text();
-    let raw = &source[node.range()];
-    let mut out = String::from("<Compile");
-    let mut namespaces = Vec::new();
-    let mut seen = HashSet::new();
-    for a in node.attributes() {
-        let name = &source[a.range_qname()];
-        if let Some((prefix, _)) = name.split_once(':')
-            && prefix != "xml"
-            && seen.insert(prefix)
-            && let Some(ns) = a.namespace()
-        {
-            namespaces.push(format!(" xmlns:{prefix}=\"{}\"", escaped(ns)));
-        }
-        out.push_str(&format!(" {name}=\"{}\"", escaped(a.value())));
-    }
-    for binding in namespaces {
-        out.push_str(&binding)
-    }
-    if raw.ends_with("/>") {
-        out.push_str(" />")
-    } else {
-        out.push('>');
-        for child in node.children() {
-            out.push_str(&source[child.range()]);
-        }
-        out.push_str("</Compile>");
-    }
-    out
 }

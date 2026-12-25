@@ -425,6 +425,37 @@ pub fn blueprint_pattern(pattern: &[u8], prefix: &[u8]) -> (hit: bool)
     matches_at(pattern, prefix, 0)
 }
 
+/// An empty default binding and the absence of a namespace both denote XNamespace.None.
+pub fn unqualified(namespace: Option<&[u8]>) -> (yes: bool)
+    ensures yes == match namespace { None => true, Some(ns) => ns@.len() == 0 },
+{
+    match namespace { None => true, Some(ns) => ns.is_empty() }
+}
+
+/// The caller removes only XML whitespace from a decoded xml:space value.
+pub fn valid_xml_space(value: &[u8]) -> (ok: bool)
+    ensures ok == (value@ == "default".spec_bytes() || value@ == "preserve".spec_bytes()),
+{
+    equal(value, "default".as_bytes()) || equal(value, "preserve".as_bytes())
+}
+
+/// OrdinalCasing uses simple Greek capitals where Rust expands to two scalars.
+/// The pinned CLR does not fold the Unicode 17 Beria Erfe supplementary pairs.
+/// The supplied fallback is the single-scalar Rust uppercase or the input.
+pub fn ordinal_upper(c: u32, fallback: u32) -> (key: u32)
+    ensures
+        key == (if c == 0x131 || c == 0x17f || 0x16ebb <= c <= 0x16ed3 { c as int }
+            else if 0x1f80 <= c <= 0x1f87 || 0x1f90 <= c <= 0x1f97 || 0x1fa0 <= c <= 0x1fa7 { c + 8 }
+            else if c == 0x1fb3 || c == 0x1fc3 || c == 0x1ff3 { c + 9 }
+            else { fallback as int }),
+{
+    if c == 0x131 || c == 0x17f || matches!(c, 0x16ebb..=0x16ed3) { c }
+    else if matches!(c, 0x1f80..=0x1f87) || matches!(c, 0x1f90..=0x1f97)
+        || matches!(c, 0x1fa0..=0x1fa7) { c + 8 }
+    else if c == 0x1fb3 || c == 0x1fc3 || c == 0x1ff3 { c + 9 }
+    else { fallback }
+}
+
 pub fn forbidden_compile(unqualified: bool, name: &[u8], include: Option<&[u8]>, needle: &[u8]) -> (hit: bool)
     ensures hit == (unqualified && name@ == "Compile".spec_bytes()
         && match include {
