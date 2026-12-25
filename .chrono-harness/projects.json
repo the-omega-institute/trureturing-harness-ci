@@ -8,6 +8,8 @@
     "ci-detect",
     "ci-detect-tests",
     "operator-await",
+    "restore-inputs",
+    "restore-inputs-tests",
     "solution-filemap",
     "solution-filemap-tests",
     "tool-headroom",
@@ -216,6 +218,43 @@
           "argv": [
             "-c",
             "cd transcript-selfaudit && exec cargo test --locked"
+          ]
+        }
+      }
+    },
+    {
+      "id": "restore-inputs",
+      "kind": "production",
+      "language": "rust",
+      "root": "restore-inputs",
+      "test_project": "restore-inputs-tests",
+      "actions": {
+        "build": {
+          "operation": "build.restore-inputs",
+          "tool": "sh",
+          "argv": [
+            "-c",
+            "cd restore-inputs && exec cargo build --release --locked"
+          ]
+        }
+      }
+    },
+    {
+      "id": "restore-inputs-tests",
+      "kind": "test",
+      "language": "rust",
+      "root": "restore-inputs/tests",
+      "tests_for": "restore-inputs",
+      "test_groups": {
+        "restore-inputs-tests": "execute"
+      },
+      "actions": {
+        "execute": {
+          "operation": "test.restore-inputs",
+          "tool": "sh",
+          "argv": [
+            "-c",
+            "cd restore-inputs && exec cargo test --locked"
           ]
         }
       }
