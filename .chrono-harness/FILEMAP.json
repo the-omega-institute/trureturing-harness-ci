@@ -2779,11 +2779,11 @@
       "edges": [
         {
           "kind": "test-execution",
-          "to": "test:architecture-policy-tests"
+          "to": "test:architecture-cold-build-tests"
         },
         {
           "kind": "test-execution",
-          "to": "test:architecture-cold-build-tests"
+          "to": "test:architecture-policy-tests"
         }
       ]
     },
@@ -2833,11 +2833,11 @@
       "edges": [
         {
           "kind": "test-execution",
-          "to": "test:architecture-policy-tests"
+          "to": "test:architecture-cold-build-tests"
         },
         {
           "kind": "test-execution",
-          "to": "test:architecture-cold-build-tests"
+          "to": "test:architecture-policy-tests"
         }
       ]
     },
@@ -2849,11 +2849,11 @@
       "edges": [
         {
           "kind": "test-execution",
-          "to": "test:architecture-policy-tests"
+          "to": "test:architecture-cold-build-tests"
         },
         {
           "kind": "test-execution",
-          "to": "test:architecture-cold-build-tests"
+          "to": "test:architecture-policy-tests"
         }
       ]
     },
@@ -2865,11 +2865,11 @@
       "edges": [
         {
           "kind": "test-execution",
-          "to": "test:architecture-policy-tests"
+          "to": "test:architecture-cold-build-tests"
         },
         {
           "kind": "test-execution",
-          "to": "test:architecture-cold-build-tests"
+          "to": "test:architecture-policy-tests"
         }
       ]
     },
@@ -2881,11 +2881,11 @@
       "edges": [
         {
           "kind": "test-execution",
-          "to": "test:architecture-policy-tests"
+          "to": "test:architecture-cold-build-tests"
         },
         {
           "kind": "test-execution",
-          "to": "test:architecture-cold-build-tests"
+          "to": "test:architecture-policy-tests"
         }
       ]
     },
@@ -2897,11 +2897,11 @@
       "edges": [
         {
           "kind": "test-execution",
-          "to": "test:architecture-policy-tests"
+          "to": "test:architecture-cold-build-tests"
         },
         {
           "kind": "test-execution",
-          "to": "test:architecture-cold-build-tests"
+          "to": "test:architecture-policy-tests"
         }
       ]
     },
@@ -2913,11 +2913,11 @@
       "edges": [
         {
           "kind": "test-execution",
-          "to": "test:architecture-policy-tests"
+          "to": "test:architecture-cold-build-tests"
         },
         {
           "kind": "test-execution",
-          "to": "test:architecture-cold-build-tests"
+          "to": "test:architecture-policy-tests"
         }
       ]
     },
@@ -2929,11 +2929,11 @@
       "edges": [
         {
           "kind": "test-execution",
-          "to": "test:architecture-policy-tests"
+          "to": "test:architecture-cold-build-tests"
         },
         {
           "kind": "test-execution",
-          "to": "test:architecture-cold-build-tests"
+          "to": "test:architecture-policy-tests"
         }
       ]
     },
@@ -2945,11 +2945,11 @@
       "edges": [
         {
           "kind": "test-execution",
-          "to": "test:architecture-policy-tests"
+          "to": "test:architecture-cold-build-tests"
         },
         {
           "kind": "test-execution",
-          "to": "test:architecture-cold-build-tests"
+          "to": "test:architecture-policy-tests"
         }
       ]
     },
@@ -2961,11 +2961,11 @@
       "edges": [
         {
           "kind": "test-execution",
-          "to": "test:architecture-policy-tests"
+          "to": "test:architecture-cold-build-tests"
         },
         {
           "kind": "test-execution",
-          "to": "test:architecture-cold-build-tests"
+          "to": "test:architecture-policy-tests"
         }
       ]
     },
@@ -2977,11 +2977,11 @@
       "edges": [
         {
           "kind": "test-execution",
-          "to": "test:architecture-policy-tests"
+          "to": "test:architecture-cold-build-tests"
         },
         {
           "kind": "test-execution",
-          "to": "test:architecture-cold-build-tests"
+          "to": "test:architecture-policy-tests"
         }
       ]
     },
@@ -2993,11 +2993,11 @@
       "edges": [
         {
           "kind": "test-execution",
-          "to": "test:architecture-policy-tests"
+          "to": "test:architecture-cold-build-tests"
         },
         {
           "kind": "test-execution",
-          "to": "test:architecture-cold-build-tests"
+          "to": "test:architecture-policy-tests"
         }
       ]
     },
