@@ -6,3 +6,9 @@ paths and diagnostic text of StrataLint.ArchitectureTests from
 https://github.com/the-omega-institute/trureturing-tools
 at 372fa6de8bc85967fceddb2be5e3226894c80fa1 under the Apache License,
 Version 2.0. See LICENSE and README.md in this directory.
+
+The registration module adapts the EngineeringProjectSchema, identity,
+registration, path validation and TestProjectTopologyPolicy contracts
+from StrataLint.Engineering and StrataLint.Engine at the same revision.
+The map-only JSON record visitor follows the repository's Apache-2.0
+admission-selftest/src/selftest_namespace/schema.rs implementation.

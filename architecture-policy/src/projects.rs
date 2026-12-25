@@ -92,7 +92,10 @@ fn declaration_valid(after: &str, detected: policy::Encoding, ascii: bool) -> bo
     )
 }
 
-pub fn references(path: &Path, expected: &[&str]) -> Check {
+pub(super) fn document(
+    path: &Path,
+    inspect: impl FnOnce(&roxmltree::Document<'_>) -> Check,
+) -> Check {
     let (encoding, text) = crate::read_text(path, true)?;
     let declaration = text
         .strip_prefix("<?xml")
@@ -147,21 +150,27 @@ pub fn references(path: &Path, expected: &[&str]) -> Check {
             ));
         }
     }
-    let mut actual: Vec<_> = doc
-        .descendants()
-        .filter_map(|node| {
-            policy::reference(
-                node.is_element(),
-                node.tag_name().name().as_bytes(),
-                b"ProjectReference",
-                node.attributes()
-                    .find(|a| a.namespace().is_none() && a.name() == "Include")
-                    .map(|a| a.value()),
-            )
-        })
-        .collect();
-    actual.sort_by(|a, b| ordinal(a, b));
-    diagnostic::ordered(expected, &actual)
+    inspect(&doc)
+}
+
+pub fn references(path: &Path, expected: &[&str]) -> Check {
+    document(path, |doc| {
+        let mut actual: Vec<_> = doc
+            .descendants()
+            .filter_map(|node| {
+                policy::reference(
+                    node.is_element(),
+                    node.tag_name().name().as_bytes(),
+                    b"ProjectReference",
+                    node.attributes()
+                        .find(|a| a.namespace().is_none() && a.name() == "Include")
+                        .map(|a| a.value()),
+                )
+            })
+            .collect();
+        actual.sort_by(|a, b| ordinal(a, b));
+        diagnostic::ordered(expected, &actual)
+    })
 }
 
 pub fn solution(path: &Path) -> Check {

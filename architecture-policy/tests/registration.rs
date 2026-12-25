@@ -1,0 +1,375 @@
+//! In-memory selections and inert data. No Git, SDK, child process or report.
+use architecture_policy::{
+    FailureKind, File, Observation, Outcome,
+    registration::{Inputs, METHODS, evaluate},
+};
+use serde_json::{Value, json};
+use std::{
+    fs,
+    path::{Path, PathBuf},
+};
+
+const MANIFEST: &str = "Meta/engineering-projects.json";
+const SCRIPT: &str = "tools/tests/StrataLint.ScriptTests/StrataLint.ScriptTests.csproj";
+const PROOF_ONE: &str = "tools/tests/BannedApiCompileFailProof/BannedApiCompileFailProof.csproj";
+const PROOF_TWO: &str = "tools/tests/CompileFailProof/CompileFailProof.csproj";
+
+fn project(path: &str, name: &str, role: &str) -> Value {
+    json!({
+        "path":path,"assembly":name,"role":role,"include":["src/**/*.cs"],"exclude":[],
+        "root_namespace":"Unit.Tests","namespace_exclude":[],"global_namespace_exceptions":[],
+        "owner":null,"owned_test_assembly":null,"test_partition":null,"references":[]
+    })
+}
+fn sample() -> Value {
+    let mut product = project("P.csproj", "Product", "production");
+    product["owned_test_assembly"] = json!("Product.Tests");
+    let mut test = project("T.csproj", "Product.Tests", "owned-test");
+    test["owner"] = json!({"path":"P.csproj","assembly":"PRODUCT"});
+    test["test_partition"] = json!("test");
+    test["references"] = json!(["P.csproj"]);
+    let mut script = project(SCRIPT, "Script", "cross-cutting-test");
+    script["test_partition"] = json!("script");
+    json!({
+        "version":1,"rule_build_inputs":[],"historical_projects":[],
+        "projects":[product,test,script,
+            project(PROOF_TWO,"Second","compile-fail-proof"),
+            project(PROOF_ONE,"First","compile-fail-proof")]
+    })
+}
+
+struct Fixture {
+    root: tempfile::TempDir,
+    paths: Vec<(String, PathBuf)>,
+}
+impl Fixture {
+    fn new(m: &Value) -> Self {
+        let root = tempfile::tempdir().unwrap();
+        fs::create_dir(root.path().join("Meta")).unwrap();
+        let mut paths = vec![(MANIFEST.into(), root.path().join(MANIFEST))];
+        for p in m["projects"].as_array().unwrap() {
+            let name = p["path"].as_str().unwrap();
+            let path = root.path().join(name);
+            fs::create_dir_all(path.parent().unwrap()).unwrap();
+            fs::write(&path, "<Project/>").unwrap();
+            paths.push((name.to_owned(), path));
+        }
+        let fixture = Self { root, paths };
+        fixture.write(m);
+        fixture
+    }
+    fn write(&self, m: &Value) {
+        fs::write(&self.paths[0].1, m.to_string()).unwrap()
+    }
+    fn files(&self) -> Vec<File<'_>> {
+        self.paths.iter().map(|(p, f)| file(p, f)).collect()
+    }
+    fn run(&self) -> [Observation; 3] {
+        evaluate(Inputs {
+            checkout: self.root.path(),
+            files: &self.files(),
+            registered_sources: &[],
+        })
+    }
+}
+fn file<'a>(relative_path: &'a str, full_path: &'a Path) -> File<'a> {
+    File {
+        relative_path,
+        full_path,
+    }
+}
+fn failure(o: &Observation, expected: FailureKind) -> &str {
+    let Outcome::Failed { kind, message } = &o.outcome else {
+        panic!("{} passed", o.display_name)
+    };
+    assert_eq!(*kind, expected, "{message}");
+    message
+}
+fn passes(rows: &[Observation]) {
+    for o in rows {
+        assert_eq!(o.outcome, Outcome::Passed, "{}", o.display_name)
+    }
+}
+
+#[test]
+fn original_identities_and_independent_execution() {
+    let f = Fixture::new(&sample());
+    let files = f.files();
+    let inputs = Inputs {
+        checkout: f.root.path(),
+        files: &files,
+        registered_sources: &[],
+    };
+    let rows = evaluate(inputs);
+    passes(&rows);
+    for ((row,method),(id,name)) in rows.iter().zip(METHODS).zip([
+        ("13c72fc9-998a-ff41-3611-4a66c5939242","DependencyDirectionTests.RegisteredProgramCompileInputsExcludeBlueprintDefinitions"),
+        ("32dca3ad-29ce-953b-d5e3-331113ef3054","EngineeringProjectRegistrationTests.RepositoryRegistrationKeepsScriptCiExclusionAndBothProofProjects"),
+        ("03df5c62-d98c-e5f7-d4c6-b72a72040aff","TestProjectTopologyPolicyTests.CurrentRepositoryTopologyContainsKnownDebtAndOwnedPairs")
+    ]){
+        assert_eq!(row.test_id,id);
+        assert_eq!(row.assembly,"StrataLint.ArchitectureTests");
+        assert_eq!(row.display_name,format!("StrataLint.ArchitectureTests.{name}"));
+        assert_eq!(*row,method.execute(inputs));
+    }
+}
+
+#[test]
+fn selection_precedence_distinguishes_project_lookup_from_enumeration() {
+    let f = Fixture::new(&sample());
+    let issued = f.root.path().join("issued.xml");
+    fs::write(
+        &issued,
+        "<Project><Compile Include='Blueprint.cs'/></Project>",
+    )
+    .unwrap();
+    let missing = f.root.path().join("missing");
+    let registered = [file("P.csproj", &issued), file(MANIFEST, &missing)];
+    let files = f.files();
+    let inputs = Inputs {
+        checkout: f.root.path(),
+        files: &files,
+        registered_sources: &registered,
+    };
+    let rows = evaluate(inputs);
+    assert_eq!(
+        failure(&rows[0], FailureKind::Assertion),
+        "Assert.DoesNotContain() Failure: Filter matched in collection\n             ↓ (pos 0)\nCollection: [<Compile Include=\"Blueprint.cs\" />]"
+    );
+    passes(&rows[1..]);
+    let mut incomplete = files.clone();
+    incomplete.remove(1);
+    let rows = evaluate(Inputs {
+        files: &incomplete,
+        ..inputs
+    });
+    assert_eq!(
+        failure(&rows[0], FailureKind::UnsupportedSyntax),
+        "registered engineering project is absent: P.csproj"
+    );
+    passes(&rows[1..]);
+    let registered = [
+        file("src/other.cs", &missing),
+        file("ignored.csx", &missing),
+    ];
+    let rows = evaluate(Inputs {
+        registered_sources: &registered,
+        ..inputs
+    });
+    passes(&rows[..1]);
+    for row in &rows[1..] {
+        assert!(failure(row, FailureKind::InvalidOperation).contains("missing"))
+    }
+    fs::write(&missing, "").unwrap();
+    passes(&evaluate(Inputs {
+        registered_sources: &registered,
+        ..inputs
+    }));
+}
+
+#[test]
+fn all_registration_failures_precede_xml_and_each_execution_reopens_inputs() {
+    let mut m = sample();
+    let f = Fixture::new(&m);
+    fs::write(&f.paths[1].1, "<?xmlversion='1.0'?><Project/>").unwrap();
+    for n in [0, 1] {
+        m["projects"][n]["include"] = json!(["Blueprint/**/*.cs"])
+    }
+    f.write(&m);
+    let rows = f.run();
+    let msg = failure(&rows[0], FailureKind::Assertion);
+    assert!(msg.starts_with("Assert.All() Failure: 2 out of 5 items"));
+    assert!(msg.contains("[0]: Item:  EngineeringProjectRegistration { Path = P.csproj"));
+    assert!(msg.contains("[1]: Item:  EngineeringProjectRegistration { Path = T.csproj"));
+    passes(&rows[1..]);
+    f.write(&sample());
+    failure(&f.run()[0], FailureKind::UnsupportedSyntax);
+    fs::write(&f.paths[1].1, "<Project/>").unwrap();
+    passes(&f.run());
+}
+
+#[test]
+fn compile_uses_unqualified_names_and_decoded_ordinal_substrings() {
+    let mut m = sample();
+    m["projects"][0]["include"] = json!(["blueprint/*.cs", "src/Blueprint/**/*.cs"]);
+    let f = Fixture::new(&m);
+    let p = &f.paths[1].1;
+    fs::write(p,r#"<Project xmlns:p="urn:p"><Compile p:Include="Blueprint"/><p:Compile Include="Blueprint"/><Compile Include="blueprint.cs"/><Compile Remove="Blueprint"/></Project>"#).unwrap();
+    passes(&f.run());
+    fs::write(p,r#"<Project xmlns:p="urn:p"><Compile p:Include="Blueprint"/><Compile Include="p&apos;s&amp;B&#108;ueprint"/></Project>"#).unwrap();
+    assert_eq!(
+        failure(&f.run()[0], FailureKind::Assertion),
+        concat!(
+            "Assert.DoesNotContain() Failure: Filter matched in collection\n",
+            "                                                                ↓ (pos 1)\n",
+            "Collection: [<Compile p:Include=\"Blueprint\" xmlns:p=\"urn:p\" />, <Compile Include=\"p's&amp;Blueprint\" />]"
+        )
+    );
+}
+
+#[test]
+fn role_first_then_sorted_proof_projects() {
+    let mut m = sample();
+    let f = Fixture::new(&m);
+    m["projects"][2]["role"] = json!("test-support");
+    m["projects"][2]["test_partition"] = Value::Null;
+    m["projects"][3]["role"] = json!("test-support");
+    f.write(&m);
+    assert_eq!(
+        failure(&f.run()[1], FailureKind::Assertion),
+        "Assert.Equal() Failure: Strings differ\n           ↓ (pos 0)\nExpected: \"cross-cutting-test\"\nActual:   \"test-support\"\n           ↑ (pos 0)"
+    );
+    m["projects"][2] = sample()["projects"][2].take();
+    f.write(&m);
+    let rows = f.run();
+    let diagnostic = failure(&rows[1], FailureKind::Assertion);
+    assert!(diagnostic.contains("↓ (pos 1)"));
+    assert!(
+        diagnostic
+            .contains("Actual:   ArrayWhereSelectIterator<TestProjectTopologyProject, string> [")
+    );
+    passes(&rows[2..]);
+    f.write(&sample());
+    passes(&f.run());
+}
+
+#[test]
+fn all_six_debt_kinds_can_disqualify_an_owned_pair() {
+    for kind in [
+        "duplicate",
+        "missing",
+        "orphan",
+        "expected",
+        "extra",
+        "cross",
+    ] {
+        let mut m = sample();
+        let mut other = project("Q.csproj", "Other", "production");
+        other["owned_test_assembly"] = json!("Other.Tests");
+        match kind {
+            "duplicate" => other["assembly"] = json!("product"),
+            "missing" => m["projects"][0]["owned_test_assembly"] = json!("Different.Tests"),
+            "orphan" => m["projects"][1]["owner"]["assembly"] = json!("Wrong"),
+            "expected" => m["projects"][1]["references"] = json!([]),
+            "extra" => m["projects"][1]["references"] = json!(["P.csproj", "Q.csproj"]),
+            "cross" => m["projects"][2]["references"] = json!(["T.csproj"]),
+            _ => unreachable!(),
+        }
+        m["projects"].as_array_mut().unwrap().push(other);
+        let f = Fixture::new(&m);
+        let rows = f.run();
+        passes(&rows[..2]);
+        assert!(
+            failure(&rows[2], FailureKind::Assertion)
+                .starts_with("Assert.Contains() Failure: Filter not matched in collection"),
+            "{kind}"
+        );
+    }
+}
+
+#[test]
+fn unrelated_debt_is_allowed_and_external_tests_do_not_create_local_pairs() {
+    let mut m = sample();
+    let mut other = project("Q.csproj", "Other", "production");
+    other["owned_test_assembly"] = json!("Other.Tests");
+    m["projects"].as_array_mut().unwrap().push(other);
+    let f = Fixture::new(&m);
+    passes(&f.run());
+    m["external_owned_tests"] = json!([{"path":"Elsewhere.csproj","assembly":"other.tests","test_partition":"elsewhere","owner":{"path":"Q.csproj","assembly":"OTHER"}}]);
+    f.write(&m);
+    passes(&f.run());
+    m["projects"][1]["role"] = json!("cross-cutting-test");
+    m["projects"][1]["owner"] = Value::Null;
+    f.write(&m);
+    assert_eq!(
+        failure(&f.run()[2], FailureKind::Assertion),
+        "Assert.Contains() Failure: Filter not matched in collection\nCollection: []"
+    );
+    m["external_owned_tests"][0]["owner"]["assembly"] = json!("Bogus");
+    f.write(&m);
+    for row in f.run() {
+        assert_eq!(
+            failure(&row, FailureKind::UnsupportedSyntax),
+            "invalid production owner for external owned test: Elsewhere.csproj"
+        )
+    }
+}
+
+#[test]
+fn invalid_shapes_graphs_and_exact_inputs_fail_closed_then_recover() {
+    let f = Fixture::new(&sample());
+    for case in [
+        "unknown",
+        "missing",
+        "historical",
+        "cycle",
+        "reference",
+        "exact",
+        "pattern",
+        "duplicate",
+        "partition",
+        "namespace",
+        "input",
+        "owner",
+    ] {
+        let mut m = sample();
+        match case {
+            "unknown" => m["projects"][0]["extra"] = json!(true),
+            "missing" => {
+                m["projects"][0].as_object_mut().unwrap().remove("owner");
+            }
+            "historical" => m["historical_projects"] = json!([m["projects"][0]]),
+            "cycle" => m["projects"][0]["references"] = json!(["T.csproj"]),
+            "reference" => m["projects"][1]["references"] = json!(["missing.csproj"]),
+            "exact" => m["projects"][0]["include"] = json!(["Blueprint/missing.cs"]),
+            "pattern" => m["projects"][0]["include"] = json!(["../*.cs"]),
+            "duplicate" => m["projects"][3]["assembly"] = json!("Product"),
+            "partition" => m["projects"][1]["test_partition"] = json!("script"),
+            "namespace" => m["projects"][0]["root_namespace"] = json!("Bad.1"),
+            "input" => m["rule_build_inputs"] = json!(["x", "x"]),
+            "owner" => m["projects"][1]["owner"] = json!(["P.csproj", "Product"]),
+            _ => unreachable!(),
+        }
+        f.write(&m);
+        for row in f.run() {
+            assert!(
+                !failure(&row, FailureKind::UnsupportedSyntax).is_empty(),
+                "{case}"
+            )
+        }
+    }
+    fs::write(
+        &f.paths[0].1,
+        sample().to_string().replacen('{', "{\"version\":1,", 1),
+    )
+    .unwrap();
+    for row in f.run() {
+        failure(&row, FailureKind::UnsupportedSyntax);
+    }
+    f.write(&sample());
+    passes(&f.run());
+}
+
+#[test]
+fn a_duplicate_manifest_precedes_schema_errors_and_is_never_collapsed() {
+    let f = Fixture::new(&sample());
+    let mut files = f.files();
+    files.push(files[0]);
+    let inputs = Inputs {
+        checkout: f.root.path(),
+        files: &files,
+        registered_sources: &[],
+    };
+    for row in evaluate(inputs) {
+        assert_eq!(
+            failure(&row, FailureKind::InvalidOperation),
+            "Sequence contains more than one matching element"
+        );
+    }
+    fs::write(&f.paths[0].1, "{").unwrap();
+    for row in evaluate(inputs) {
+        failure(&row, FailureKind::InvalidOperation);
+    }
+    f.write(&sample());
+    passes(&f.run());
+}

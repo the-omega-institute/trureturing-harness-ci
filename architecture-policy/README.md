@@ -1,6 +1,6 @@
 # Architecture file policy
 
-The Rust library `architecture_policy` evaluates thirteen file-based methods of
+The Rust library `architecture_policy` evaluates thirteen file-based and three registration methods of
 `StrataLint.ArchitectureTests`. It has no command, process launcher, source
 archive, managed dependency, result writer or host configuration.
 
@@ -29,6 +29,50 @@ diagnostic, `InvalidOperation` reports a read failure and `UnsupportedSyntax`
 reports a decoding or XML error. Infrastructure diagnostics are native.
 `ArgumentOutOfRange` is reserved for compatibility with the other policy
 library. The caller owns timing, evidence, filtering and aggregate status.
+
+## Registration and topology
+
+Use `registration::METHODS` for three more individually timed calls. Each
+`method.execute(registration::Inputs { checkout, files, registered_sources })`
+returns the same `Observation` type as the file checks. Alternatively,
+`registration::evaluate` returns the three observations in order. Each
+call reads current inputs independently. Validate selection, identity
+coverage and outcomes directly in the caller. No report is needed.
+
+Supply the checkout root, the complete ordered candidate enumeration
+(`files`) and the separate ordered authenticated dictionary
+(`registered_sources`). Each entry in either slice is a `File`. Keep the
+original key, selected physical path and precedence. For the installed
+checkout, the complete enumeration already includes absent issued keys
+after local entries. Do not infer the dictionary from that enumeration.
+
+* The Compile check reads the manifest from the checkout when enumerated.
+  First check all registered patterns, then read each project in ordinal
+  path order, preferring the issued file over the checkout path. Only an
+  unqualified `Compile` with an unqualified `Include` participates.
+* Both topology checks append absent dictionary entries to the enumeration
+  and read the manifest and all case-sensitive `.cs` and `.csproj` entries
+  before binding. The script role precedes the sorted proof project list.
+  The debt calculation consumes declared references, including edges from
+  cross-cutting tests to other tests. The closed set of six debt kinds is
+  exhaustive. At least one local owned pair must avoid every debt endpoint.
+  External tests can fulfill product ownership but cannot witness that pair.
+
+The registration reader validates current and historical declarations, then
+binds current projects and visits declared references. It checks exact Compile
+members even if excluded. The original caller discards the expanded wildcard
+set, so only pattern validation and exact-input presence affect these facts.
+Invalid registration and XML return `UnsupportedSyntax`. Unreadable selected
+files return `InvalidOperation`. Parser diagnostics are native.
+
+Verus covers the prefix and substring tests, eligible Compile name, ordered
+proof comparison, cardinality, ownership and edge debt decisions, normalized
+debt incidence and existence of an unaffected pair. The trusted boundary
+includes JSON object parsing, schema validation, reference traversal,
+group construction, input selection, Unicode normalization, XML parsing
+and diagnostic rendering. Identity keys use single-character uppercase
+without expansion. Equivalence for every Unicode version or arbitrary
+XML subtree serialization has not been established.
 
 ## Scope and trust
 
@@ -77,6 +121,10 @@ under [Apache-2.0](LICENSE). See [NOTICE](NOTICE). The corresponding files
 are `Determinism/HangGuardRouting{,Tests}.cs`, `Runtime/BoundedProcessRunnerBudgetTests.cs`,
 `Runtime/ColdBuildBudgetReviewLineTests.cs`, `RepositoryIo/WorkflowTestProhibitionTests.cs`,
 `Dependencies/TestProjectTopologyPolicyTests.cs` and `Dependencies/DependencyDirectionTests.cs`.
+The registration checks also follow `RepositoryIo/EngineeringProjectRegistrationTests.cs`,
+`RepositoryLayout.cs`, and the fixed
+[engineering schema](https://github.com/the-omega-institute/trureturing-tools/tree/372fa6de8bc85967fceddb2be5e3226894c80fa1/tools/StrataLint.Engineering)
+and [registry and topology policies](https://github.com/the-omega-institute/trureturing-tools/tree/372fa6de8bc85967fceddb2be5e3226894c80fa1/tools/StrataLint.Engine/RepositoryIo).
 Test identities are from the
 [fixed Admission distribution](https://github.com/the-omega-institute/trureturing-harness-ci/releases/tag/current-admission-v0.1.0-alpha.92.pr.459).
 No old results are used at runtime.

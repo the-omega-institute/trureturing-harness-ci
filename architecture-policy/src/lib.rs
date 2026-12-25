@@ -1,4 +1,5 @@
-//! Thirteen StrataLint.ArchitectureTests over caller-selected, ordered files.
+//! StrataLint.ArchitectureTests over caller-selected, ordered files.
+//! Project registration and topology use [registration::Inputs].
 //! See [Inputs] for the three independent enumerations and four direct lookups.
 #![forbid(unsafe_code)]
 
@@ -195,18 +196,32 @@ impl Method {
     /// Execute this method against the actual selected files.
     #[must_use]
     pub fn execute(&self, inputs: Inputs<'_>) -> Observation {
-        let outcome = match (self.check)(inputs) {
-            Ok(()) => Outcome::Passed,
-            Err((kind, message)) => Outcome::Failed { kind, message },
-        };
-        Observation {
-            assembly: "StrataLint.ArchitectureTests",
-            class_name: self.class_name,
-            method_name: self.method_name,
-            test_id: self.test_id,
-            display_name: format!("{}.{}", self.class_name, self.method_name),
-            outcome,
-        }
+        observe(
+            self.class_name,
+            self.method_name,
+            self.test_id,
+            (self.check)(inputs),
+        )
+    }
+}
+
+fn observe(
+    class_name: &'static str,
+    method_name: &'static str,
+    test_id: &'static str,
+    result: Check,
+) -> Observation {
+    let outcome = match result {
+        Ok(()) => Outcome::Passed,
+        Err((kind, message)) => Outcome::Failed { kind, message },
+    };
+    Observation {
+        assembly: "StrataLint.ArchitectureTests",
+        class_name,
+        method_name,
+        test_id,
+        display_name: format!("{class_name}.{method_name}"),
+        outcome,
     }
 }
 
@@ -220,6 +235,8 @@ macro_rules! method {
         }
     };
 }
+
+pub mod registration;
 
 /// Execution order is independent of TRX serialization order.
 pub const METHODS: [Method; 13] = [
