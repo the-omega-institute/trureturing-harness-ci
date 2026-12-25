@@ -457,6 +457,13 @@ fn main() {
 }
 
 #[cfg(target_os = "linux")]
+fn hand_off(job: process::Child, bin: &str) {
+    // The private subreaper in forwarded() takes responsibility for this
+    // exact child after the forwarder exits, including after a final exec.
+    fs::write(Path::new(bin).join("unjoined.pid"), job.id().to_string()).unwrap();
+}
+
+#[cfg(target_os = "linux")]
 fn collect_orphan(pid: i32, deadline: Instant, expected: i32) {
     use std::os::unix::process::ExitStatusExt;
 
@@ -465,7 +472,12 @@ fn collect_orphan(pid: i32, deadline: Instant, expected: i32) {
         // SAFETY: only the child launched by this case, with writable status.
         let result = unsafe { libc::waitpid(pid, &mut status, libc::WNOHANG) };
         if result == pid {
-            assert_eq!(process::ExitStatus::from_raw(status).code(), Some(expected));
+            let result = process::ExitStatus::from_raw(status);
+            if expected < 0 {
+                assert_eq!(result.signal(), Some(-expected));
+            } else {
+                assert_eq!(result.code(), Some(expected));
+            }
             return;
         }
         assert_eq!(result, 0, "{}", std::io::Error::last_os_error());
@@ -533,7 +545,11 @@ fn forwarded(cli: &Path, bin: &Path, host: &Path, scratch: &Path) {
             collect_orphan(
                 pid.parse().unwrap(),
                 deadline,
-                if case.ends_with("failed") { 73 } else { 0 },
+                match case {
+                    "unjoined stalled" => -libc::SIGKILL,
+                    "unjoined failed" | "unjoined late failed" => 73,
+                    _ => 0,
+                },
             );
             // SAFETY: restore ordinary adoption after this private child.
             assert_eq!(unsafe { libc::prctl(libc::PR_SET_CHILD_SUBREAPER, 0) }, 0);
@@ -822,6 +838,8 @@ fn forwarded(cli: &Path, bin: &Path, host: &Path, scratch: &Path) {
     run("unknown route", 2, b"", unknown, "");
     #[cfg(target_os = "linux")]
     {
+        run("unjoined late failed", 2, b"", unidentified, "");
+        run("unjoined stalled", 41, b"outer\0\xff", b"proxy\n", "");
         // A late shell failure forwards the real inner observation,
         // including the complete transcript, without a success record.
         let json = format!(
@@ -852,6 +870,13 @@ fn forwarded(cli: &Path, bin: &Path, host: &Path, scratch: &Path) {
             format!("proxy\n{json}").as_bytes(),
             "restore\nbuild\n",
         );
+        for case in [
+            "waiting incomplete exec",
+            "waiting nested",
+            "unjoined pending exec",
+        ] {
+            run(case, 2, b"", unidentified, "");
+        }
         for case in ["waiting", "unjoined"] {
             run(case, 0, format!(
                 "{RESTORE}{BAN_ERROR}{BAN_ERROR}EXPECTED_DIAGNOSTIC {{\"proof\":\"{BAN}\",\"diagnostic\":\"RS0030\",\"status\":\"matched\",\"raw_exit\":1}}\n"
@@ -1335,6 +1360,20 @@ fn mock_compiler() -> ! {
     let cap = env::var("PROOF").unwrap() == CAP;
     let project = if cap { CAP_PROJECT } else { BAN_PROJECT };
     let args: Vec<_> = env::args().skip(1).collect();
+    #[cfg(target_os = "linux")]
+    if args.first().is_some_and(|arg| arg == "dispatch") {
+        // An independent Rust dispatcher may defer or wait for a request.
+        let mut next = Command::new(Path::new(&bin).join("dotnet"));
+        next.arg("--list-runtimes")
+            .arg(env::var_os("REQUEST").unwrap());
+        if case == "unjoined pending exec" {
+            std::thread::sleep(Duration::from_millis(125));
+        }
+        if case != "waiting incomplete exec" {
+            assert!(next.status().unwrap().success());
+        }
+        process::exit(0);
+    }
     if let Some(log) = env::var_os("LOG") {
         use std::os::unix::process::CommandExt;
         let mut log = fs::OpenOptions::new().append(true).open(log).unwrap();
@@ -1451,19 +1490,43 @@ fn mock_compiler() -> ! {
                 println!("test");
             }
             #[cfg(target_os = "linux")]
+            if matches!(
+                case.as_str(),
+                "waiting incomplete exec" | "waiting nested" | "unjoined pending exec"
+            ) {
+                let mut dispatch = Command::new(Path::new(&bin).join("dotnet"));
+                dispatch
+                    .arg("dispatch")
+                    .env("REQUEST", &args[1])
+                    .env_remove("LOG")
+                    .stdout(Stdio::null())
+                    .stderr(Stdio::null());
+                if case == "waiting incomplete exec" {
+                    dispatch.arg(&args[1]);
+                }
+                if case == "unjoined pending exec" {
+                    hand_off(dispatch.spawn().unwrap(), &bin);
+                } else {
+                    assert!(dispatch.status().unwrap().success());
+                }
+                panic!("{}", target.exec());
+            }
+            #[cfg(target_os = "linux")]
             if case.contains("unjoined") {
+                if matches!(case.as_str(), "unjoined late failed" | "unjoined stalled") {
+                    target.stdout(Stdio::null()).stderr(Stdio::null());
+                }
                 if case.contains("untraced") {
                     std::io::stdout().write_all(b"before\x00\xff").unwrap();
                     std::io::stdout().flush().unwrap();
                 }
                 // The test driver adopts and waits for this child. The
                 // launcher's exit 0 says nothing about the target's status.
-                let orphan = target.spawn().unwrap();
-                fs::write(
-                    Path::new(&bin).join("unjoined.pid"),
-                    orphan.id().to_string(),
-                )
-                .unwrap();
+                hand_off(target.spawn().unwrap(), &bin);
+                if case == "unjoined stalled" {
+                    std::io::stdout().write_all(b"outer\0\xff").unwrap();
+                    process::exit(41);
+                }
                 process::exit(0);
             }
             if case.contains("waiting") {
@@ -1571,6 +1634,35 @@ fn mock_compiler() -> ! {
             process::exit(73)
         }
         let dir = env::var_os("DOTNET_HOST_TRACEFILE").unwrap();
+        #[cfg(target_os = "linux")]
+        if case == "unjoined stalled" {
+            std::thread::sleep(Duration::from_secs(8));
+            process::exit(73);
+        }
+        #[cfg(target_os = "linux")]
+        if case == "unjoined late failed"
+            || (case == "unjoined pending exec" && env::var_os("LOG").is_none())
+        {
+            // As in .NET, a directory selects a per-process log. A missing
+            // path is a file destination. Check scratch after the last writer.
+            if case == "unjoined late failed" {
+                std::thread::sleep(Duration::from_millis(125));
+            }
+            let path = Path::new(&dir);
+            let log = if path.is_dir() {
+                path.join(format!("dotnet.{}.log", process::id()))
+            } else {
+                path.to_owned()
+            };
+            if let Err(e) = fs::write(log, inventory_trace(&bin)) {
+                assert_eq!(e.kind(), std::io::ErrorKind::NotFound);
+            }
+            process::exit(if case == "unjoined late failed" {
+                73
+            } else {
+                0
+            });
+        }
         let pid = if case.starts_with("unobserved") {
             0
         } else {

@@ -22,6 +22,10 @@ use std::{
 const LIMIT: usize = 16 * 1024 * 1024;
 const BUDGET: Duration = Duration::from_secs(300);
 const SIGNAL_INTERVAL: Duration = Duration::from_millis(100);
+// After the launcher exits with both pipes closed, an unclassified job
+// has lost its opportunity to authorize a proof. Allow only cleanup.
+#[cfg(target_os = "linux")]
+const LAUNCH_CLEANUP: Duration = Duration::from_secs(1);
 
 // The muxer names a directory trace by executable and PID. A forwarder
 // may itself run dotnet first. That other process's trace is not evidence
@@ -42,6 +46,8 @@ struct Launcher {
     exec_cwd: Option<PathBuf>,
     #[cfg(target_os = "linux")]
     waiting: bool,
+    #[cfg(target_os = "linux")]
+    incomplete: bool,
 }
 
 // The native host uses these three settings when resolving runtimeconfig.
@@ -533,6 +539,26 @@ struct LaunchChild {
 
 #[cfg(target_os = "linux")]
 impl LaunchChild {
+    const EVENTS: libc::c_int =
+        libc::PTRACE_O_TRACEEXEC | libc::PTRACE_O_TRACEFORK | libc::PTRACE_O_TRACEVFORK;
+
+    // Only a creation event in this invocation can register a child.
+    fn from_fork(parent: i32) -> io::Result<Self> {
+        let mut child: libc::c_ulong = 0;
+        // SAFETY: the stopped parent reported a fork or vfork. The kernel
+        // writes the PID of its automatically stopped child to this word.
+        if unsafe { libc::ptrace(libc::PTRACE_GETEVENTMSG, parent, 0usize, &mut child) } < 0 {
+            return Err(io::Error::last_os_error());
+        }
+        if child == 0 || child > i32::MAX as libc::c_ulong {
+            return Err(io::ErrorKind::InvalidData.into());
+        }
+        Ok(Self {
+            pid: child as i32,
+            ..Self::default()
+        })
+    }
+
     // At exec the muxer has not written yet. At the exit stop its
     // waiting parent has not resumed. Count both drained and queued
     // bytes on the same pipe, without consuming the queued bytes.
@@ -552,9 +578,14 @@ impl LaunchChild {
         Some(result)
     }
 
-    // Only PIDs delivered by a fork or vfork event on our own launcher
-    // enter this list. Keep the shell's normal wait status independent.
-    fn poll(&mut self, pipes: [i32; 2], output: &[Pipe; 2]) -> io::Result<()> {
+    // A dispatcher may itself start the recipient. Its own successful
+    // wait cannot replace the recipient's identity or exit status.
+    fn poll(
+        &mut self,
+        pipes: [i32; 2],
+        output: &[Pipe; 2],
+        jobs: &mut Vec<Self>,
+    ) -> io::Result<()> {
         if self.done {
             return Ok(());
         }
@@ -585,13 +616,13 @@ impl LaunchChild {
         let mut signal = libc::WSTOPSIG(status);
         if !self.started {
             // SAFETY: the first stop is the kernel's automatic attach
-            // notification. Disable further fork tracing on this child.
+            // notification. Retain the launch events and request an exit stop.
             if unsafe {
                 libc::ptrace(
                     libc::PTRACE_SETOPTIONS,
                     self.pid,
                     0usize,
-                    (libc::PTRACE_O_TRACEEXEC | libc::PTRACE_O_TRACEEXIT) as usize,
+                    (Self::EVENTS | libc::PTRACE_O_TRACEEXIT) as usize,
                 )
             } < 0
             {
@@ -601,6 +632,12 @@ impl LaunchChild {
             if signal == libc::SIGSTOP {
                 signal = 0;
             }
+        } else if matches!(
+            status >> 16,
+            libc::PTRACE_EVENT_FORK | libc::PTRACE_EVENT_VFORK
+        ) {
+            jobs.push(Self::from_fork(self.pid)?);
+            signal = 0;
         } else if status >> 16 == libc::PTRACE_EVENT_EXEC {
             signal = 0;
             self.forwarding = Forwarding::default();
@@ -647,16 +684,20 @@ impl Launcher {
     }
 
     fn classified_children(&self) -> bool {
-        // A sibling can close the last pipe after the launcher exits.
-        // Its exit stop seals its final image even when the terminal
-        // wait status has not yet arrived. The muxer still needs exit 0.
-        self.forks
-            .iter()
-            .all(|child| (child.done || child.end.is_some()) && !child.uncertain)
+        // A helper's exit stop seals its final image. A recipient also
+        // needs its terminal status before the proof can proceed.
+        self.forks.iter().all(|child| {
+            crate::policy::launch_child_complete(
+                child.forwarding.observed_host.is_some(),
+                child.uncertain,
+                child.end.is_some(),
+                child.done,
+            )
+        })
     }
 
-    // A final exec supersedes helpers. When it follows another tagged
-    // recipient, include both in accounting and refuse a proof.
+    // A final exec belongs to the same invocation. Include it even if a
+    // preceding job has not yet declared or completed its request.
     fn finish_exec(&mut self, output: &Output) {
         if self.waiting || self.forwarding.observed_host.is_none() {
             return;
@@ -668,11 +709,7 @@ impl Launcher {
                 output.stdout.len()
             };
         }
-        if self
-            .forks
-            .iter()
-            .any(|c| c.forwarding.observed_host.is_some())
-        {
+        if !self.forks.is_empty() {
             self.forks.push(LaunchChild {
                 pid: self.pid as i32,
                 done: true,
@@ -691,7 +728,7 @@ impl Launcher {
         trace_dir: Option<&Path>,
         output: &mut Output,
     ) -> Option<PathBuf> {
-        let complete = self.classified_children();
+        let complete = crate::policy::launch_complete(self.incomplete, self.classified_children());
         let mut requests = self
             .forks
             .iter_mut()
@@ -868,9 +905,11 @@ impl Launcher {
     }
 
     fn observe(&mut self, pipes: [i32; 2], output: &[Pipe; 2]) -> io::Result<()> {
+        let mut jobs = Vec::new();
         for child in &mut self.forks {
-            child.poll(pipes, output)?;
+            child.poll(pipes, output, &mut jobs)?;
         }
+        self.forks.extend(jobs);
         // SAFETY: wait for stops only, on our direct child. Do not consume
         // exit events: the pipe loop and group cleanup own the final wait.
         let mut info: libc::siginfo_t = unsafe { std::mem::zeroed() };
@@ -906,22 +945,10 @@ impl Launcher {
             libc::PTRACE_EVENT_FORK | libc::PTRACE_EVENT_VFORK
         );
         if fork {
-            let mut child: libc::c_ulong = 0;
-            // SAFETY: this stopped launcher just reported a fork. The
-            // event message writes the PID of its automatically stopped child.
-            if unsafe { libc::ptrace(libc::PTRACE_GETEVENTMSG, pid, 0usize, &mut child) } < 0 {
-                return Err(io::Error::last_os_error());
-            }
-            if child == 0 || child > i32::MAX as libc::c_ulong {
-                return Err(io::ErrorKind::InvalidData.into());
-            }
-            self.forks.push(LaunchChild {
-                pid: child as i32,
-                ..LaunchChild::default()
-            });
+            self.forks.push(LaunchChild::from_fork(pid)?);
             self.waiting = true;
         } else if exec {
-            // A later exec wins over any preceding inventory helper.
+            // Retain earlier jobs. finish_exec adds this image to their count.
             self.waiting = false;
             self.first_exec = false;
             self.live = live_muxer(self.pid);
@@ -949,9 +976,7 @@ impl Launcher {
                         libc::PTRACE_SETOPTIONS,
                         pid,
                         0usize,
-                        (libc::PTRACE_O_TRACEEXEC
-                            | libc::PTRACE_O_TRACEFORK
-                            | libc::PTRACE_O_TRACEVFORK) as usize,
+                        LaunchChild::EVENTS as usize,
                     )
                 } < 0
                 {
@@ -980,7 +1005,14 @@ pub struct Launch {
 pub fn launch(cwd: &Path, engine: &Path, interrupted: &AtomicUsize) -> Result<Launch> {
     // A full project need not provide writable temporary storage. The
     // direct child's executable can still establish the target in that case.
-    let trace = tempfile::tempdir().ok();
+    // The muxer treats a missing trace directory as a file name. Place
+    // it inside the owned directory so a late open after cleanup cannot
+    // create a file in the caller's temporary directory.
+    let owner = tempfile::tempdir().ok();
+    let trace = owner.as_ref().and_then(|dir| {
+        let path = dir.path().join("host");
+        std::fs::create_dir(&path).ok().map(|()| path)
+    });
     let mut command = Command::new("dotnet");
     command
         .current_dir(cwd)
@@ -992,7 +1024,7 @@ pub fn launch(cwd: &Path, engine: &Path, interrupted: &AtomicUsize) -> Result<La
         command
             .env("DOTNET_HOST_TRACE", "1")
             .env("DOTNET_HOST_TRACE_VERBOSITY", "4")
-            .env("DOTNET_HOST_TRACEFILE", dir.path());
+            .env("DOTNET_HOST_TRACEFILE", dir);
     }
     let mut launcher = Launcher {
         program: find_program(
@@ -1006,7 +1038,7 @@ pub fn launch(cwd: &Path, engine: &Path, interrupted: &AtomicUsize) -> Result<La
     #[cfg(target_os = "linux")]
     launcher.watch(&mut command);
     let mut output = capture_process(&mut command, None, interrupted, Some(&mut launcher))?;
-    let trace_dir = trace.as_ref().map(|d| d.path());
+    let trace_dir = trace.as_deref();
     let installation = engine
         .parent()
         .and_then(Path::parent)
@@ -1378,6 +1410,10 @@ fn capture_process(
         };
         let mut output: [Pipe; 2] = std::array::from_fn(|_| Pipe::new(&mut events));
         let mut buf = [0; 8192];
+        #[cfg(target_os = "linux")]
+        let mut cleanup = None;
+        #[cfg(target_os = "linux")]
+        let mut cancelled = false;
         loop {
             if interrupted.load(Ordering::SeqCst) != 0 {
                 return Err(io::Error::from(io::ErrorKind::Interrupted).into());
@@ -1418,6 +1454,36 @@ fn capture_process(
                 // A forwarder can close both streams before exec. Its
                 // next notification may be a stop, not the final exit.
                 if launcher.is_some() && exited(child.id()) == Some(false) {
+                    std::thread::sleep(Duration::from_millis(1));
+                    continue;
+                }
+                // A dispatcher can release the last pipe while still
+                // launching a child. Keep servicing its creation and exit
+                // notifications until the owned jobs finish. Never detach
+                // with a new child still at its automatic initial stop.
+                #[cfg(target_os = "linux")]
+                if let Some(slot) = launcher.as_deref_mut()
+                    && slot.forks.iter().any(|job| !job.done)
+                {
+                    slot.incomplete |= !slot.classified_children();
+                    let end = cleanup.get_or_insert_with(|| Instant::now() + LAUNCH_CLEANUP);
+                    if Instant::now() >= *end {
+                        slot.incomplete = true;
+                        if cancelled {
+                            return Err("unfinished dotnet launcher jobs".into());
+                        }
+                        // SAFETY: the unreaped leader reserves this private
+                        // group. Keep draining its exit notifications and
+                        // return the original status and both captured pipes.
+                        let result = unsafe { libc::kill(-(child.id() as i32), libc::SIGKILL) };
+                        if result != 0
+                            && io::Error::last_os_error().raw_os_error() != Some(libc::ESRCH)
+                        {
+                            return Err(io::Error::last_os_error().into());
+                        }
+                        cancelled = true;
+                        *end = Instant::now() + LAUNCH_CLEANUP;
+                    }
                     std::thread::sleep(Duration::from_millis(1));
                     continue;
                 }

@@ -57,12 +57,11 @@ identity. The command still performs its own launch. A Linux exec stop
 identifies the first successful executable, superseding the PATH
 prediction if an earlier candidate had a missing interpreter.
 
-On Linux, observe execs of the launcher and its immediate fork or vfork
-children. Count recipients of this request separately from other
-commands, including concurrent inventory helpers. A later launcher exec
-takes precedence over helpers. A second recipient, even via exec, cannot
-authorize a proof. For a launcher that forks, require one recipient and
-enough exit observations to classify every sibling. Require
+On Linux, account for the launcher's fork and vfork events, including
+nested dispatchers within this invocation. A final launcher exec shares
+the same request count. Count recipients separately from concurrent
+inventory helpers. For a launcher that forks, require exactly one
+recipient and enough exit observations to classify every job. Require
 the child's successful exit, matching executable, working directory,
 both output routes and runtime settings. Check the child's PID-specific
 trace against the observed root. If no trace is available, require a
@@ -113,9 +112,16 @@ On Linux a launcher can exit without waiting for its muxer. The captured
 pipes can both reach EOF between the muxer's exit stop and its final
 wait status. Keep polling that recipient for the terminal status, with
 interruption still enabled. Only a normal exit with status zero can
-authorize the next step. This wait does not include unrelated helpers
-or processes still running after they closed both pipes. Missing exit
-evidence cannot authorize a proof.
+authorize the next step. If the launcher has exited and both pipes have
+closed while a job remains unclassified, refuse the proof. Late results
+can help account for bytes but cannot authorize compilation.
+
+Keep handling outstanding job notifications for up to one second after
+closure. If necessary stop the private launcher group and allow one
+more second for exit notifications. Preserve the launcher's status and
+captured bytes when cleanup completes. The SDK budgets are separate.
+The trace directory lives under a private temporary parent so a late
+writer cannot recreate its name as a file after parent removal.
 
 When the waiting launcher fails after its one confirmed muxer succeeds,
 retain its status and the bytes following the child's exit on both
@@ -207,7 +213,8 @@ profile to roll back. There is no fallback to another installation.
 [Production Verus functions](src/policy.rs) check argument and byte
 equality, project selection, admission given output route and settings
 availability, pending status given recipient, exit stop and terminal
-observations, early failure given the launch and waiting-child outcomes,
+observations, job completion given uncertainty and exit evidence, refusal
+after incomplete closure, early failure given the launch and waiting-child outcomes,
 containment of a proposed inventory in a given interval, waiting-child
 selection given identity, recipient count, completeness, exit and
 stream observations, pipe selection given identity comparisons, path entry

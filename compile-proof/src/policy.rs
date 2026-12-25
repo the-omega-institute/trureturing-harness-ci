@@ -140,6 +140,25 @@ pub fn pending_muxer_exit(recipient: bool, exit_stop: bool, terminal: bool) -> (
     recipient && exit_stop && !terminal
 }
 
+// Only a known helper can be classified from an exit stop alone.
+pub fn launch_child_complete(recipient: bool, uncertain: bool, exit_stop: bool, terminal: bool) -> (complete: bool)
+    ensures
+        complete == (!uncertain && (terminal || (!recipient && exit_stop))),
+        complete && recipient ==> terminal,
+        uncertain || (!terminal && !exit_stop) ==> !complete,
+{
+    !uncertain && (terminal || (!recipient && exit_stop))
+}
+
+// Cleanup can collect late statuses, but cannot reverse an incomplete close.
+pub fn launch_complete(incomplete_at_close: bool, classified: bool) -> (complete: bool)
+    ensures
+        complete == (!incomplete_at_close && classified),
+        incomplete_at_close ==> !complete,
+{
+    !incomplete_at_close && classified
+}
+
 // Count recipients of this request, independently of sibling commands.
 // A missing observation must not turn two possible recipients into one.
 pub fn waiting_muxer(requests: usize, complete: bool, identified: bool, succeeded: bool,
