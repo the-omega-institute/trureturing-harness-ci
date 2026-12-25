@@ -7757,6 +7757,13 @@
       "timeout_seconds": 600,
       "output_limit_bytes": 2097152
     },
+    "test:architecture-copy-policy-tests": {
+      "operations": [
+        "test.architecture-copy-policy"
+      ],
+      "timeout_seconds": 600,
+      "output_limit_bytes": 2097152
+    },
     "test:architecture-policy-tests": {
       "operations": [
         "test.architecture-policy"
@@ -7867,6 +7874,10 @@
     },
     {
       "test": "trx-writer-tests",
+      "cost": "unmeasured"
+    },
+    {
+      "test": "architecture-copy-policy-tests",
       "cost": "unmeasured"
     },
     {
