@@ -739,8 +739,8 @@
       ]
     },
     {
-      "path": "contributor-restore/tests/locked.py",
-      "owner": "contributor-restore",
+      "path": "contributor-restore/tests/locked.rs",
+      "owner": "contributor-restore-tests",
       "surface": "product",
       "cost": "unmeasured",
       "edges": [
