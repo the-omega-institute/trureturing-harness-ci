@@ -104,11 +104,17 @@ fn installed_file(path: &Path, repo: &Path) -> Result<PathBuf, String> {
 }
 
 fn dotnet(repo: &Path, search: Option<&OsStr>) -> Result<PathBuf, String> {
+    // Preserve the launch diagnostic only when every PATH entry reported
+    // ENOENT. An unset PATH or an inaccessible candidate is not that case.
+    let mut all_missing = search.is_some();
     for dir in search.into_iter().flat_map(env::split_paths) {
         // Empty and relative elements are relative to the caller's repository.
         // A non-candidate in such a directory must not mask a later installation.
         let candidate = repo.join(&dir).join("dotnet");
-        let executable = candidate.is_file() && access(&candidate, Access::EXEC_OK).is_ok();
+        let metadata = candidate.metadata();
+        all_missing &= matches!(&metadata, Err(e) if e.raw_os_error() == Some(libc::ENOENT));
+        let executable =
+            metadata.is_ok_and(|m| m.is_file()) && access(&candidate, Access::EXEC_OK).is_ok();
         match host_candidate(executable, dir.is_absolute()) {
             HostCandidate::Skip => continue,
             HostCandidate::Reject => return Err("Absolute dotnet location required on PATH".into()),
@@ -125,6 +131,10 @@ fn dotnet(repo: &Path, search: Option<&OsStr>) -> Result<PathBuf, String> {
             .parent()
             .map(Path::to_owned)
             .ok_or_else(|| "Missing dotnet root".into());
+    }
+    if all_missing {
+        let error = std::io::Error::from_raw_os_error(libc::ENOENT);
+        return Err(format!("cannot start current admission: {error}"));
     }
     Err("Cannot find executable dotnet on PATH".into())
 }

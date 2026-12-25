@@ -39,6 +39,9 @@ fn main() -> io::Result<ExitCode> {
             actual.len()
         );
     }
+    if args[0] == "diff" && step["after"] == "refresh-index" {
+        fs::write("mock-index", b"refreshed")?;
+    }
     if args == json!(["protected-delta-inputs"]) {
         match step["after"].as_str() {
             None => {}

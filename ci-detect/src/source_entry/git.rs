@@ -1572,6 +1572,59 @@ mod tests {
             "base must name the commit itself"
         );
 
+        // A worktree diff can refresh the index before Scribe is requested.
+        // Model that write separately from the mock's command transcript.
+        assert!(!bin.join("dotnet").try_exists().unwrap());
+        let missing = format!(
+            "cannot start current admission: {}",
+            std::io::Error::from_raw_os_error(libc::ENOENT)
+        );
+        fs::write(root.join("changed"), []).unwrap();
+        let index = root.join("mock-index");
+        for (command, flag) in [
+            ("check-current", "--scope-base"),
+            ("check-delta", "--protected-base"),
+        ] {
+            for base in ["HEAD", BASE] {
+                let mut steps = vec![output(&["ls-files", "--stage", "-z"], ""), others("")];
+                let (message, expected_index) = if base == BASE {
+                    let mut probe = worktree(0);
+                    probe["after"] = json!("refresh-index");
+                    steps.extend([
+                        verified(),
+                        head(),
+                        cached(0),
+                        probe,
+                        directory(),
+                        object(""),
+                    ]);
+                    steps.extend([cached(0), worktree(0), others("")]);
+                    if command == "check-delta" {
+                        steps.push(output(&["ls-tree", "-r", "-l", "-z", BASE], ""));
+                    }
+                    (missing.as_str(), "refreshed")
+                } else {
+                    (
+                        "delta requires an explicit 40-hex base commit SHA",
+                        "original",
+                    )
+                };
+                fs::write(&index, "original").unwrap();
+                let args = [command, flag, base, "--changed-paths-from", "changed"]
+                    .map(std::ffi::OsString::from);
+                let options = crate::source_entry::scoped::parse(&args).unwrap();
+                let result = replay(&root, &steps, || {
+                    // SAFETY: the child PATH contains only the Git mock. No CLR can load.
+                    Ok(unsafe { options.check_installed(&root, &bin, None) })
+                })
+                .unwrap();
+                assert_eq!(result.exit, 2);
+                assert!(result.stdout.is_empty());
+                assert_eq!(result.stderr, format!("INFRASTRUCTURE_FAILURE {message}\n"));
+                assert_eq!(fs::read_to_string(&index).unwrap(), expected_index);
+            }
+        }
+
         // Stop at the failing command, including either probe after diff-tree.
         let failure = |mut steps: Vec<Value>, code: u8| {
             let last = steps.last_mut().unwrap();

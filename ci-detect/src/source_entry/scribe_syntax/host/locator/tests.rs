@@ -41,6 +41,28 @@ fn unexpected(_: &Path, _: &Path) -> Result<PathBuf, String> {
 }
 
 #[test]
+fn only_an_entirely_missing_search_has_the_launch_diagnostic() {
+    let f = fixture();
+    let first = f.managed.join("bin");
+    let absent = f.managed.join("absent");
+    let paths = env::join_paths([&first, &absent]).unwrap();
+    let locate = |path| locate_with(&f.root, &f.managed, path, unexpected).unwrap_err();
+    let missing = std::io::Error::from_raw_os_error(libc::ENOENT);
+    assert_eq!(
+        locate(Some(&paths)),
+        format!("cannot start current admission: {missing}")
+    );
+    let no_executable = "Cannot find executable dotnet on PATH";
+    assert_eq!(locate(None), no_executable);
+    file(&first.join("dotnet"), 0o600);
+    assert_eq!(locate(Some(&paths)), no_executable);
+    let reverse = env::join_paths([&absent, &first]).unwrap();
+    assert_eq!(locate(Some(&reverse)), no_executable);
+    let recovered = env::join_paths([&first, &f.sdk]).unwrap();
+    assert_eq!(dotnet(&f.root, Some(&recovered)).unwrap(), f.sdk);
+}
+
+#[test]
 fn non_candidates_and_a_system_symlink_preserve_the_selected_installation() {
     let f = fixture();
     let bin = f.managed.parent().unwrap().join("bin");
