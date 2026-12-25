@@ -13,6 +13,13 @@ fn original_identities() {
             c.assembly, c.class_name, c.method_name, c.display_name, c.test_id
         ));
     }
+    assert_eq!(
+        Sha256::digest(rows.concat())
+            .iter()
+            .map(|byte| format!("{byte:02x}"))
+            .collect::<String>(),
+        "9d6f2dbe38e3e34d67bcbbcb63773e58ee95573d19682d1ff83cd1a1011b11e2"
+    );
     rows.sort();
     assert_eq!(rows.len(), 53);
     assert_eq!(
