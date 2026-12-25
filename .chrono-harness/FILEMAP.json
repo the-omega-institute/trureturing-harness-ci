@@ -628,6 +628,18 @@
       ]
     },
     {
+      "path": "judge-surface/tests/release/installed.rs",
+      "owner": "judge-surface-tests",
+      "surface": "product",
+      "cost": "unmeasured",
+      "edges": [
+        {
+          "kind": "test-execution",
+          "to": "test:judge-surface-tests"
+        }
+      ]
+    },
+    {
       "path": "judge-surface/tests/surface.rs",
       "owner": "judge-surface-tests",
       "surface": "product",
