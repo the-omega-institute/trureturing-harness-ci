@@ -283,6 +283,12 @@
       "tracked": false
     },
     {
+      "path": "architecture-inputs/target/",
+      "owner": "architecture-inputs",
+      "kind": "build-output",
+      "tracked": false
+    },
+    {
       "path": "admission-selftest/target/",
       "owner": "admission-selftest",
       "kind": "build-output",

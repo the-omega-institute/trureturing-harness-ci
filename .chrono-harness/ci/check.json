@@ -29,6 +29,7 @@
       "operator-transfer/target/",
       "research-deposit/target/",
       "research-amend/target/",
+      "architecture-inputs/target/",
       "admission-selftest/target/"
     ],
     "required_inputs": [
@@ -106,6 +107,12 @@
           "test:research-amend-tests"
         ],
         "report_path": ".chrono-harness/state/research-amend-tests/check.json"
+      },
+      "architecture-inputs-tests": {
+        "tests": [
+          "test:architecture-inputs-tests"
+        ],
+        "report_path": ".chrono-harness/state/architecture-inputs-tests/check.json"
       },
       "admission-selftest-tests": {
         "tests": [
