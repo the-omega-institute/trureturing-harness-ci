@@ -48,8 +48,11 @@ fn main() {
         .as_deref()
         .map(Path::new)
         .unwrap_or_else(|| Path::new(env!("CARGO_BIN_EXE_trureturing-formalization-capacity")));
-    let limit = root.join("directory-admission-limit");
-    let binary = root.join("trureturing-admission");
+    // The host working directory must never supply the installed limit.
+    fs::write(root.join("directory-admission-limit"), "1\n").unwrap();
+    let installation = tempfile::tempdir().unwrap();
+    let limit = installation.path().join("directory-admission-limit");
+    let binary = installation.path().join("trureturing-admission");
     fs::copy(source, &binary).unwrap();
     if installed.is_some() {
         fs::copy(source.with_file_name("directory-admission-limit"), &limit).unwrap();
@@ -141,6 +144,13 @@ fn main() {
     invalid(bucket, "empty directory admission limit");
     fs::write(&limit, "bad").unwrap();
     invalid(bucket, "invalid digit found in string");
+    fs::write(&limit, "95\n").unwrap();
+    run(
+        &[bucket],
+        1,
+        &format!("limit 95\n{bucket} 95\n{mirror} 95\n"),
+        "",
+    );
     fs::write(&limit, "96\n").unwrap();
     counts(bucket, 95, 95, 0);
 }

@@ -156,7 +156,15 @@ jobs:
           package=$(mktemp -d)
           install -m 755 target/release/trureturing-formalization-capacity "$package/trureturing-admission"
           install -m 644 directory-admission-limit "$package/"
-          tar -czf "$archive" -C "$package" trureturing-admission directory-admission-limit
+          # Keep the archive independent of installation times and gzip headers.
+          export TZ=UTC COPYFILE_DISABLE=1
+          touch -t 197001010000 "$package/trureturing-admission" "$package/directory-admission-limit"
+          pack_capacity() {
+            tar --format=ustar -cf - -C "$package" trureturing-admission directory-admission-limit | gzip -n
+          }
+          pack_capacity > "$archive"
+          pack_capacity > "$package/repeat.tar.gz"
+          cmp "$archive" "$package/repeat.tar.gz"
           install_dir=$(mktemp -d)
           tar -xzf "$archive" -C "$install_dir"
           CAPACITY_UNDER_TEST="$install_dir/trureturing-admission" cargo test --locked --test formalization_capacity
