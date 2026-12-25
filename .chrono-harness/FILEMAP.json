@@ -2736,6 +2736,10 @@
         {
           "kind": "test-execution",
           "to": "test:architecture-project-tests"
+        },
+        {
+          "kind": "test-execution",
+          "to": "test:architecture-entries-tests"
         }
       ]
     },
@@ -2782,6 +2786,10 @@
         {
           "kind": "test-execution",
           "to": "test:architecture-project-tests"
+        },
+        {
+          "kind": "test-execution",
+          "to": "test:architecture-entries-tests"
         }
       ]
     },
@@ -2798,6 +2806,10 @@
         {
           "kind": "test-execution",
           "to": "test:architecture-project-tests"
+        },
+        {
+          "kind": "test-execution",
+          "to": "test:architecture-entries-tests"
         }
       ]
     },
@@ -2814,6 +2826,10 @@
         {
           "kind": "test-execution",
           "to": "test:architecture-project-tests"
+        },
+        {
+          "kind": "test-execution",
+          "to": "test:architecture-entries-tests"
         }
       ]
     },
@@ -2830,6 +2846,10 @@
         {
           "kind": "test-execution",
           "to": "test:architecture-project-tests"
+        },
+        {
+          "kind": "test-execution",
+          "to": "test:architecture-entries-tests"
         }
       ]
     },
@@ -2846,6 +2866,10 @@
         {
           "kind": "test-execution",
           "to": "test:architecture-project-tests"
+        },
+        {
+          "kind": "test-execution",
+          "to": "test:architecture-entries-tests"
         }
       ]
     },
@@ -2862,6 +2886,10 @@
         {
           "kind": "test-execution",
           "to": "test:architecture-project-tests"
+        },
+        {
+          "kind": "test-execution",
+          "to": "test:architecture-entries-tests"
         }
       ]
     },
@@ -2878,6 +2906,10 @@
         {
           "kind": "test-execution",
           "to": "test:architecture-project-tests"
+        },
+        {
+          "kind": "test-execution",
+          "to": "test:architecture-entries-tests"
         }
       ]
     },
@@ -2894,6 +2926,10 @@
         {
           "kind": "test-execution",
           "to": "test:architecture-project-tests"
+        },
+        {
+          "kind": "test-execution",
+          "to": "test:architecture-entries-tests"
         }
       ]
     },
@@ -2910,6 +2946,10 @@
         {
           "kind": "test-execution",
           "to": "test:architecture-project-tests"
+        },
+        {
+          "kind": "test-execution",
+          "to": "test:architecture-entries-tests"
         }
       ]
     },
@@ -2926,6 +2966,10 @@
         {
           "kind": "test-execution",
           "to": "test:architecture-project-tests"
+        },
+        {
+          "kind": "test-execution",
+          "to": "test:architecture-entries-tests"
         }
       ]
     },
@@ -2942,6 +2986,10 @@
         {
           "kind": "test-execution",
           "to": "test:architecture-project-tests"
+        },
+        {
+          "kind": "test-execution",
+          "to": "test:architecture-entries-tests"
         }
       ]
     },
@@ -2958,6 +3006,10 @@
         {
           "kind": "test-execution",
           "to": "test:architecture-project-tests"
+        },
+        {
+          "kind": "test-execution",
+          "to": "test:architecture-entries-tests"
         }
       ]
     },
@@ -3190,6 +3242,142 @@
         {
           "kind": "test-execution",
           "to": "test:architecture-source-graph-tests"
+        }
+      ]
+    },
+    {
+      "path": ".github/workflows/architecture-entries.yml",
+      "owner": "host",
+      "surface": "product",
+      "cost": "unmeasured",
+      "edges": []
+    },
+    {
+      "path": "architecture-entries/.gitignore",
+      "owner": "host",
+      "surface": "product",
+      "cost": "unmeasured",
+      "edges": []
+    },
+    {
+      "path": "architecture-entries/Cargo.lock",
+      "owner": "architecture-entries",
+      "surface": "product",
+      "cost": "unmeasured",
+      "edges": [
+        {
+          "kind": "test-execution",
+          "to": "test:architecture-entries-tests"
+        }
+      ]
+    },
+    {
+      "path": "architecture-entries/Cargo.toml",
+      "owner": "architecture-entries",
+      "surface": "product",
+      "cost": "unmeasured",
+      "edges": [
+        {
+          "kind": "test-execution",
+          "to": "test:architecture-entries-tests"
+        }
+      ]
+    },
+    {
+      "path": "architecture-entries/LICENSE",
+      "owner": "host",
+      "surface": "documentation",
+      "cost": "unmeasured",
+      "edges": []
+    },
+    {
+      "path": "architecture-entries/NOTICE",
+      "owner": "architecture-entries",
+      "surface": "product",
+      "cost": "unmeasured",
+      "edges": [
+        {
+          "kind": "test-execution",
+          "to": "test:architecture-entries-tests"
+        }
+      ]
+    },
+    {
+      "path": "architecture-entries/README.md",
+      "owner": "host",
+      "surface": "documentation",
+      "cost": "unmeasured",
+      "edges": []
+    },
+    {
+      "path": "architecture-entries/rust-toolchain.toml",
+      "owner": "architecture-entries",
+      "surface": "product",
+      "cost": "unmeasured",
+      "edges": [
+        {
+          "kind": "test-execution",
+          "to": "test:architecture-entries-tests"
+        }
+      ]
+    },
+    {
+      "path": "architecture-entries/src/lib.rs",
+      "owner": "architecture-entries",
+      "surface": "product",
+      "cost": "unmeasured",
+      "edges": [
+        {
+          "kind": "test-execution",
+          "to": "test:architecture-entries-tests"
+        }
+      ]
+    },
+    {
+      "path": "architecture-entries/src/policy.rs",
+      "owner": "architecture-entries",
+      "surface": "product",
+      "cost": "unmeasured",
+      "edges": [
+        {
+          "kind": "test-execution",
+          "to": "test:architecture-entries-tests"
+        }
+      ]
+    },
+    {
+      "path": "architecture-entries/src/projects.rs",
+      "owner": "architecture-entries",
+      "surface": "product",
+      "cost": "unmeasured",
+      "edges": [
+        {
+          "kind": "test-execution",
+          "to": "test:architecture-entries-tests"
+        }
+      ]
+    },
+    {
+      "path": "architecture-entries/src/sites.rs",
+      "owner": "architecture-entries",
+      "surface": "product",
+      "cost": "unmeasured",
+      "edges": [
+        {
+          "kind": "test-execution",
+          "to": "test:architecture-entries-tests"
+        }
+      ]
+    },
+    {
+      "path": "architecture-entries/tests/production.rs",
+      "owner": "architecture-entries-tests",
+      "surface": "product",
+      "cost": "unmeasured",
+      "edges": [
+        {
+          "kind": "test-execution",
+          "to": "test:architecture-entries-tests"
         }
       ]
     },

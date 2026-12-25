@@ -298,6 +298,12 @@
       "tracked": false
     },
     {
+      "path": "architecture-entries/target/",
+      "owner": "architecture-entries",
+      "kind": "build-output",
+      "tracked": false
+    },
+    {
       "path": "architecture-inputs/target/",
       "owner": "architecture-inputs",
       "kind": "build-output",
