@@ -129,7 +129,11 @@ fn mock(root: &Path) -> ! {
         (
             "mise",
             ["--quiet", "config", "get", "--file", "Meta/research-renderer-corpus/mise.toml", QUERY],
-        ) => println!("fixture"),
+        ) => match case.as_str() {
+            "blank" => println!("  "),
+            "invalid" => process::exit(2),
+            _ => println!("fixture"),
+        },
         (
             "mise",
             ["--quiet", "-C", PROFILE, "exec", "http:trureturing-scribe@fixture", "--", "trureturing-scribe", "renderer-corpus"],
@@ -139,16 +143,6 @@ fn mock(root: &Path) -> ! {
             if case == "corpus" {
                 println!("Failed!");
                 process::exit(8);
-            }
-            println!("Passed!");
-        }
-        (
-            "dotnet",
-            ["test", "tools/tests/StrataLint.Scribe.Tests/StrataLint.Scribe.Tests.csproj", "--configuration", "Release", "--filter", "FullyQualifiedName~FormulaCorpusInventoryTests"],
-        ) => {
-            remember_log(root, "scribe", io::stdout());
-            if case == "prose" {
-                process::exit(1);
             }
             println!("Passed!");
         }
@@ -185,7 +179,7 @@ fn exercise(root: &Path, case: &str, exit: i32) {
     fs::write(work.join("subject.lean"), LEAN).unwrap();
     fs::write(work.join("prose.cs"), old).unwrap();
     fs::write(work.join("prose.md"), old).unwrap();
-    if matches!(case, "corpus" | "pinned") {
+    if case != "missing" {
         fs::create_dir_all(work.join(PROFILE)).unwrap();
         fs::write(work.join(PROFILE).join("mise.toml"), "[tools]\n").unwrap();
     }
@@ -207,7 +201,11 @@ fn exercise(root: &Path, case: &str, exit: i32) {
         "first" | "second-no-write" => "retry",
         "second" => "retry-second",
         // Corpus failure is non-blocking. The next correction starts at the amended HEAD.
-        "corpus" => {
+        "corpus" | "blank" | "invalid" | "missing" => {
+            if case == "missing" {
+                fs::create_dir_all(work.join(PROFILE)).unwrap();
+                fs::write(work.join(PROFILE).join("mise.toml"), "[tools]\n").unwrap();
+            }
             fs::write(work.join("prose.cs"), NEXT).unwrap();
             "recovery"
         }
@@ -275,51 +273,42 @@ fn run(dir: &Path, initial: &Value, case: &str, exit: i32) {
             }
         }
     }
+    let mut err = String::new();
     if exit == 0 {
-        if matches!(case, "prose" | "retry" | "retry-second") {
+        if case != "missing" {
             expected.push(json!([
-                "dotnet",
+                "mise",
                 [
-                    "test",
-                    "tools/tests/StrataLint.Scribe.Tests/StrataLint.Scribe.Tests.csproj",
-                    "--configuration",
-                    "Release",
-                    "--filter",
-                    "FullyQualifiedName~FormulaCorpusInventoryTests"
+                    "--quiet",
+                    "config",
+                    "get",
+                    "--file",
+                    "Meta/research-renderer-corpus/mise.toml",
+                    QUERY
                 ]
             ]));
-            out += if case == "prose" {
-                "SCRIBE_TEST_EXIT=1\n"
+        }
+        if matches!(case, "missing" | "blank" | "invalid") {
+            err = if case == "invalid" {
+                format!("mise --quiet config get --file {PROFILE}/mise.toml {QUERY} exited exit status: 2\n")
             } else {
-                "SCRIBE_TEST_EXIT=0\nPassed!\n"
+                format!("missing Scribe version in {PROFILE}/mise.toml\n")
             };
+            out += "SCRIBE_TEST_EXIT=1\n";
         } else {
-            expected.extend([
-                json!([
-                    "mise",
-                    [
-                        "--quiet",
-                        "config",
-                        "get",
-                        "--file",
-                        "Meta/research-renderer-corpus/mise.toml",
-                        QUERY
-                    ]
-                ]),
-                json!([
-                    "mise",
-                    [
-                        "--quiet",
-                        "-C",
-                        PROFILE,
-                        "exec",
-                        "http:trureturing-scribe@fixture",
-                        "--",
-                        "trureturing-scribe",
-                        "renderer-corpus"
-                    ]
-                ]),
-            ]);
+            expected.push(json!([
+                "mise",
+                [
+                    "--quiet",
+                    "-C",
+                    PROFILE,
+                    "exec",
+                    "http:trureturing-scribe@fixture",
+                    "--",
+                    "trureturing-scribe",
+                    "renderer-corpus"
+                ]
+            ]));
             out += if case == "corpus" {
                 "SCRIBE_TEST_EXIT=8\nFailed!\n"
             } else {
@@ -341,12 +330,15 @@ fn run(dir: &Path, initial: &Value, case: &str, exit: i32) {
     }
     assert_eq!(calls, expected, "{case}: {result:?}");
     assert_eq!(result.status.code(), Some(exit), "{case}: {result:?}");
-    assert!(result.stderr.is_empty(), "{case}: {result:?}");
+    assert_eq!(String::from_utf8(result.stderr).unwrap(), err, "{case}");
     let actual = String::from_utf8(result.stdout).unwrap();
     assert_eq!(actual, out, "{case}");
     assert_eq!(snapshot(dir, start), prior);
     assert_eq!(snapshot(dir, BASE), *initial);
     let mut expected_tree = initial.clone();
+    if case == "recovery" {
+        expected_tree["Meta/research-renderer-corpus/mise.toml"] = json!("[tools]\n");
+    }
     if changed {
         expected_tree["subject.lean"] = json!("-- changed\n");
     } else {
@@ -371,7 +363,8 @@ fn run(dir: &Path, initial: &Value, case: &str, exit: i32) {
         ("EMIT2_EXIT=", "emit2"),
         ("SCRIBE_TEST_EXIT=", "scribe"),
     ] {
-        if actual.lines().any(|line| line.starts_with(marker)) {
+        let started = stage != "scribe" || err.is_empty();
+        if started && actual.lines().any(|line| line.starts_with(marker)) {
             let path = format!("/tmp/op-amend-{stage}-{pid}.log");
             assert!(
                 remove_log(dir, stage, Path::new(&path)),
@@ -409,7 +402,9 @@ fn main() {
         ("first", 5),
         ("second", 5),
         ("second-no-write", 5),
-        ("prose", 0),
+        ("missing", 0),
+        ("blank", 0),
+        ("invalid", 0),
         ("corpus", 0),
         ("pinned", 0),
     ] {

@@ -23,3 +23,10 @@ pub fn emit_guard(status: i32) -> u8 {
         5
     }
 }
+
+/// Only the worktree's selected renderer can run the corpus.
+#[cfg_attr(verus_keep_ghost, verus_spec(result => ensures
+    result == (profile && version)))]
+pub fn corpus_ready(profile: bool, version: bool) -> bool {
+    profile && version
+}
