@@ -1,12 +1,17 @@
 //! The synthetic repositories and launcher inputs of LeanBuildLockTests.
+use crate::policy::{self, DirectoryAccess};
 use crate::process::Commands;
 use crate::{Case, Report, builds};
+use nix::dir::Dir;
+use nix::fcntl::{AtFlags, OFlag};
 use nix::sys::signal::Signal;
-use nix::unistd::{AccessFlags, access};
+use nix::sys::stat::{self, FileStat, Mode, SFlag};
+use nix::unistd::{AccessFlags, access, geteuid};
 use std::env;
 use std::fs;
 use std::io;
-use std::os::unix::fs::{FileTypeExt, symlink};
+use std::os::fd::AsFd;
+use std::os::unix::fs::{FileTypeExt, PermissionsExt, symlink};
 use std::os::unix::process::ExitStatusExt;
 use std::path::{Path, PathBuf};
 use std::process::Command;
@@ -239,10 +244,94 @@ fn scenario(
     Ok(())
 }
 
+const DIRECTORY: OFlag = OFlag::O_DIRECTORY
+    .union(OFlag::O_NOFOLLOW)
+    .union(OFlag::O_CLOEXEC);
+
+fn directory_access(info: &FileStat, device: stat::dev_t) -> DirectoryAccess {
+    policy::directory_access(
+        info.st_mode & SFlag::S_IFMT.bits() == SFlag::S_IFDIR.bits(),
+        info.st_dev == device,
+        info.st_uid,
+        geteuid().as_raw(),
+        Mode::from_bits_truncate(info.st_mode).contains(Mode::S_IRWXU),
+    )
+}
+
+// A checkout hook can leave nonempty read-only directories. Restore only
+// directory access, never file permissions (files may have outside hard links).
+// Resolve one component at a time relative to an already open directory.
+fn restore_directories(root: Dir, device: stat::dev_t) -> io::Result<()> {
+    // Keep descriptors for the active path only, even for a wide checkout.
+    let read = |dir: Dir| -> io::Result<_> {
+        match directory_access(&stat::fstat(&dir)?, device) {
+            DirectoryAccess::Skip => return Err(io::ErrorKind::PermissionDenied.into()),
+            DirectoryAccess::Restore => stat::fchmod(&dir, Mode::S_IRWXU)?,
+            DirectoryAccess::Traverse => {}
+        }
+        let entries = Dir::openat(&dir, c".", DIRECTORY, Mode::empty())?;
+        Ok((dir, entries.into_iter()))
+    };
+    let mut stack = vec![read(root)?];
+    while let Some((dir, entries)) = stack.last_mut() {
+        let Some(entry) = entries.next() else {
+            stack.pop();
+            continue;
+        };
+        let entry = entry?;
+        let name = entry.file_name();
+        if matches!(name.to_bytes(), b"." | b"..") {
+            continue;
+        }
+        let parent = dir.as_fd();
+        let info = stat::fstatat(parent, name, AtFlags::AT_SYMLINK_NOFOLLOW)?;
+        let action = directory_access(&info, device);
+        if action == DirectoryAccess::Skip {
+            continue;
+        }
+        // A directory without owner read permission cannot be opened
+        // for enumeration until access is restored.
+        if action == DirectoryAccess::Restore && info.st_mode & Mode::S_IRUSR.bits() == 0 {
+            stat::fchmodat(
+                parent,
+                name,
+                Mode::S_IRWXU,
+                stat::FchmodatFlags::NoFollowSymlink,
+            )?;
+        }
+        let child = Dir::openat(parent, name, DIRECTORY, Mode::empty())?;
+        stack.push(read(child)?);
+    }
+    Ok(())
+}
+
+pub(super) fn cleanup(dir: tempfile::TempDir, root: Dir) -> io::Result<()> {
+    let path = dir.keep();
+    let anchor = stat::fstat(&root)?;
+    let remove = || -> io::Result<()> {
+        let current = match stat::lstat(&path) {
+            Err(nix::errno::Errno::ENOENT) => return Ok(()),
+            result => result?,
+        };
+        if (current.st_dev, current.st_ino) != (anchor.st_dev, anchor.st_ino) {
+            return Err(io::Error::other("fixture directory was replaced"));
+        }
+        fs::remove_dir_all(&path)
+    };
+    match remove() {
+        Err(error) if error.kind() == io::ErrorKind::PermissionDenied => {
+            restore_directories(root, anchor.st_dev)?;
+            remove()
+        }
+        result => result,
+    }
+}
+
 pub fn run(repo: &Path, commands: &mut impl Commands, selected: Case) -> Report {
     let mut report = Report::default();
     let dir = match tempfile::Builder::new()
         .prefix("lean-build-lock-")
+        .permissions(fs::Permissions::from_mode(0o700))
         // The random suffix length is visible in shortened Make diagnostics.
         .rand_bytes(8)
         .tempdir()
@@ -253,10 +342,17 @@ pub fn run(repo: &Path, commands: &mut impl Commands, selected: Case) -> Report 
             return report;
         }
     };
+    let root = match Dir::open(dir.path(), DIRECTORY, Mode::empty()) {
+        Ok(root) => root,
+        Err(error) => {
+            report.errors.push(error.into());
+            return report;
+        }
+    };
     if let Err(error) = scenario(repo, dir.path(), commands, &mut report, selected) {
         report.errors.push(error);
     }
-    if let Err(error) = dir.close() {
+    if let Err(error) = cleanup(dir, root) {
         report.errors.push(error);
     }
     report

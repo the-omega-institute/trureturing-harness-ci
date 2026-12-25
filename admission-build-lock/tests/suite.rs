@@ -26,6 +26,7 @@ struct Fixture {
     bad_revision: bool,
     source: Option<&'static [u8]>,
     products: bool,
+    restricted: Option<(&'static str, u32)>,
     starts: usize,
 }
 
@@ -40,6 +41,7 @@ impl Fixture {
             bad_revision: false,
             source: Some(b"def dep := 1\n"),
             products: false,
+            restricted: None,
             starts: 0,
         }
     }
@@ -190,6 +192,15 @@ impl Commands for Fixture {
                     if self.products {
                         fs::create_dir(reader.join(".lake"))?;
                     }
+                    if let Some((name, mode)) = self.restricted {
+                        let nested = reader.join(name);
+                        fs::create_dir_all(&nested)?;
+                        fs::write(nested.join("orphan"), b"inside")?;
+                        symlink(&self.repo, nested.join("outside"))?;
+                        symlink(&nested, nested.join("loop"))?;
+                        fs::hard_link(self.repo.join("Makefile"), nested.join("file"))?;
+                        fs::set_permissions(nested, fs::Permissions::from_mode(mode))?;
+                    }
                 }
                 _ => panic!("unexpected adapter call"),
             }
@@ -219,6 +230,102 @@ impl Commands for Fixture {
         }
         Ok(self.setup.session())
     }
+}
+
+#[test]
+fn reader_cleanup_recovers_private_directories_without_changing_link_targets() {
+    let repo = checkout(true);
+    let witness = repo.path().join("witness");
+    fs::write(&witness, b"untouched").unwrap();
+    let makefile = repo.path().join("Makefile");
+    fs::set_permissions(&makefile, fs::Permissions::from_mode(0o444)).unwrap();
+    let original = repo.path().metadata().unwrap().permissions();
+    fs::set_permissions(repo.path(), fs::Permissions::from_mode(0o555)).unwrap();
+    for restricted in [Some((".git/nested", 0o555)), Some((".git/nested", 0)), None] {
+        let mut mock = Fixture::new(repo.path());
+        mock.restricted = restricted;
+        let text = mock.invoke(Some(READER), 0);
+        assert_eq!(mock.step, 9);
+        assert!(text.ends_with("\nOK\n"));
+        assert_eq!(fs::read(&witness).unwrap(), b"untouched");
+        assert_eq!(
+            makefile.metadata().unwrap().permissions().mode() & 0o777,
+            0o444
+        );
+        assert_eq!(
+            repo.path().metadata().unwrap().permissions().mode() & 0o777,
+            0o555
+        );
+    }
+    fs::set_permissions(repo.path(), original).unwrap();
+}
+
+#[test]
+fn reader_cleanup_does_not_displace_an_adapter_error_in_the_suite() {
+    let repo = checkout(false);
+    let mut mock = Fixture::new(repo.path());
+    mock.restricted = Some((".git/nested", 0o555));
+    mock.fail = Some(9);
+    let text = mock.invoke(None, 1);
+    assert_eq!((mock.scratch.len(), mock.step, mock.starts), (9, 9, 8));
+    assert_eq!(text.matches("non-zero exit status 37").count(), 1);
+    // The first build's group cleanup and the adapter each failed once.
+    assert!(text.ends_with("FAILED (failures=7, errors=2)\n"));
+}
+
+fn private_tree(parent: &Path) -> (tempfile::TempDir, nix::dir::Dir) {
+    let dir = tempfile::tempdir_in(parent).unwrap();
+    let root = nix::dir::Dir::open(
+        dir.path(),
+        nix::fcntl::OFlag::O_DIRECTORY | nix::fcntl::OFlag::O_CLOEXEC,
+        nix::sys::stat::Mode::empty(),
+    )
+    .unwrap();
+    (dir, root)
+}
+
+#[test]
+fn cleanup_reports_permanent_denial_without_changing_the_parent() {
+    let parent = tempfile::tempdir().unwrap();
+    let (dir, root) = private_tree(parent.path());
+    let original = parent.path().metadata().unwrap().permissions();
+    fs::set_permissions(parent.path(), fs::Permissions::from_mode(0o555)).unwrap();
+    let denied = nix::unistd::access(parent.path(), nix::unistd::AccessFlags::W_OK).is_err();
+    let result = fixture::cleanup(dir, root);
+    let mode = parent.path().metadata().unwrap().permissions().mode();
+    fs::set_permissions(parent.path(), original).unwrap();
+    assert_eq!(mode & 0o777, 0o555);
+    if denied {
+        assert_eq!(result.unwrap_err().kind(), io::ErrorKind::PermissionDenied);
+    } else {
+        // A privileged process can remove the directory despite the mode.
+        result.unwrap();
+    }
+}
+
+#[test]
+fn cleanup_rejects_a_replaced_root_and_leaves_the_replacement_alone() {
+    let parent = tempfile::tempdir().unwrap();
+    let (dir, root) = private_tree(parent.path());
+    let path = dir.path().to_owned();
+    fs::rename(&path, parent.path().join("moved")).unwrap();
+    fs::create_dir(&path).unwrap();
+    fs::write(path.join("keep"), b"outside").unwrap();
+    let error = fixture::cleanup(dir, root).unwrap_err();
+    assert!(error.to_string().contains("replaced"));
+    assert_eq!(fs::read(path.join("keep")).unwrap(), b"outside");
+}
+
+#[test]
+fn reader_cleanup_preserves_only_the_product_failure_and_then_recovers() {
+    let repo = checkout(true);
+    let mut mock = Fixture::new(repo.path());
+    mock.restricted = Some((".lake", 0o555));
+    let text = mock.invoke(Some(READER), 1);
+    assert!(text.contains("AssertionError: True is not false"));
+    assert!(text.ends_with("FAILED (failures=1)\n"));
+    assert!(!text.contains("ERROR"));
+    Fixture::new(repo.path()).invoke(Some(READER), 0);
 }
 
 #[test]

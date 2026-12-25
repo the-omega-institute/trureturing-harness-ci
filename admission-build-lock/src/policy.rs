@@ -207,6 +207,31 @@ pub fn reader_check(source_matches: bool, has_products: bool) -> (result: Reader
     }
 }
 
+// Only the fixture user's directories on the original device qualify for
+// recovery. File type, ownership and mode come from no-follow observations.
+#[derive(PartialEq, Eq, Debug)]
+pub enum DirectoryAccess {
+    Skip,
+    Traverse,
+    Restore,
+}
+
+pub fn directory_access(directory: bool, same_device: bool, uid: u32, owner: u32, rwx: bool)
+    -> (action: DirectoryAccess)
+    ensures
+        (action == DirectoryAccess::Skip) == (!directory || !same_device || uid != owner),
+        (action == DirectoryAccess::Traverse) == (directory && same_device && uid == owner && rwx),
+        (action == DirectoryAccess::Restore) == (directory && same_device && uid == owner && !rwx),
+{
+    if !directory || !same_device || uid != owner {
+        DirectoryAccess::Skip
+    } else if rwx {
+        DirectoryAccess::Traverse
+    } else {
+        DirectoryAccess::Restore
+    }
+}
+
 pub fn exit_code(failures: usize, errors: usize) -> (code: u8)
     ensures
         (code == 0) == (failures == 0 && errors == 0),

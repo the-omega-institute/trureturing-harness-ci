@@ -137,6 +137,12 @@ ESRCH proceeds to wait and close any remaining pipes. Every other signal
 error remains visible. A denied kill with a live child can leave processes
 behind. The caller retains its external hang guard.
 
+After process cleanup, the runner removes its private fixture tree. If
+removal encounters a permission denial, it restores owner access on
+restricted directories within that tree and retries once. It checks the
+root identity, skips symlinks and leaves regular file permissions alone.
+An unresolved cleanup error counts separately from the original assertion.
+
 The runner emits test names and results on stderr, leaves stdout
 empty and exits 0 for success or 1 for failure or error. Usage errors exit 2.
 A failed diagnostic write or flush exits 120. An initial report failure
@@ -159,8 +165,8 @@ Verus check in the [workflow](../.github/workflows/admission-build-lock.yml)
 verifies the production byte search, assertion priority, group error policy,
 option precedence, exec error retention, deferral at the first UTF-8
 error given the decoder facts and EOF, exact line comparisons, phase
-counts, leader status checks, lock probe decisions, reader assertion priority
-and the aggregate exit decision in
+counts, leader status checks, lock probe decisions, reader assertion priority,
+directory recovery eligibility and the aggregate exit decision in
 [policy.rs](src/policy.rs). File operations, flock, PATH construction, execve,
 Git, session creation, OS signals, stream transport, option name lookup,
 Unicode classification, UTF-8 decoding, reporting and clock readings are
