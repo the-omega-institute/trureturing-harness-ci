@@ -52,6 +52,8 @@ pub mod literature;
 pub mod mirror;
 #[path = "module_state_policy.rs"]
 pub mod module_state;
+#[path = "package_policy.rs"]
+pub mod package;
 #[path = "reg_policy.rs"]
 pub mod reg;
 #[path = "registration_policy.rs"]

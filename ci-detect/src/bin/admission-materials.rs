@@ -1,4 +1,4 @@
-//! Stage the packager's twelve logical inputs and six registered check materials.
+//! Stage verified inputs, build the platform archive and check membership output.
 //! The managed publish directory is independent and retains its own checks.
 use flate2::read::GzDecoder;
 use sha2::{Digest, Sha256};
@@ -11,6 +11,14 @@ use std::{
     path::Path,
 };
 use trureturing_ci_detect::{Result, policy};
+
+#[path = "admission_materials/package.rs"]
+mod package;
+
+const CATALOGS: [&str; 2] = [
+    include_str!("../../rule-build-materials.json"),
+    include_str!("../../historical-delta-sources.json"),
+];
 
 // Current Admission #670, source 535149eb4cebfbe8c0e74d8b1f7fc3bd356bcc2f.
 // Both FILEMAP digests and the platform pins come from Meta/current-admission/mise.toml.
@@ -70,14 +78,37 @@ fn sha256_hex(data: &[u8]) -> String {
 
 fn main() -> Result<()> {
     let args: Vec<_> = env::args_os().skip(1).collect();
-    let [platform, archive, output] = args.as_slice() else {
-        return Err("usage: admission-materials PLATFORM ARCHIVE OUTPUT".into());
-    };
-    stage_materials(
-        platform.to_str().ok_or("invalid admission platform")?,
-        Path::new(archive),
-        Path::new(output),
-    )
+    match args.as_slice() {
+        [cmd, platform, archive, output] if cmd == "scribe-member" => package::scribe_member(
+            platform.to_str().ok_or("invalid Scribe platform")?,
+            archive.as_ref(),
+            output.as_ref(),
+        ),
+        [cmd, rows, expected, path] if cmd == "history" || cmd == "history-lines" => {
+            package::history(
+                rows.to_str().ok_or("invalid row count")?.parse()?,
+                expected.as_encoded_bytes(),
+                path.as_ref(),
+                cmd == "history-lines",
+            )
+        }
+        [cmd, command, managed, source, readers, runtime, output] if cmd == "package" => {
+            package::build(
+                command.as_ref(),
+                managed.as_ref(),
+                source.as_ref(),
+                readers.as_ref(),
+                runtime.to_str().ok_or("invalid publish runtime")?,
+                output.as_ref(),
+            )
+        }
+        [platform, archive, output] => stage_materials(
+            platform.to_str().ok_or("invalid admission platform")?,
+            archive.as_ref(),
+            output.as_ref(),
+        ),
+        _ => Err("usage: admission-materials PLATFORM ARCHIVE OUTPUT".into()),
+    }
 }
 
 fn stage_materials(platform: &str, archive: &Path, output: &Path) -> Result<()> {
@@ -98,10 +129,7 @@ fn catalog() -> Result<Catalog> {
     for (path, digest) in READERS {
         members.insert(format!("sources/{path}"), (path.into(), digest.into()));
     }
-    for data in [
-        include_str!("../../rule-build-materials.json"),
-        include_str!("../../historical-delta-sources.json"),
-    ] {
+    for data in CATALOGS {
         for (path, material) in serde_json::from_str::<BTreeMap<String, Material>>(data)? {
             if members
                 .insert(material.member, (path, material.sha256))
@@ -185,11 +213,14 @@ mod tests {
     use super::*;
     use flate2::{Compression, write::GzEncoder};
 
-    fn fixture(members: &[(&str, u32, &[u8])]) -> Vec<u8> {
+    pub(super) fn fixture(members: &[(&str, u32, &[u8])]) -> Vec<u8> {
         fixture_with_type(members, tar::EntryType::Regular)
     }
 
-    fn fixture_with_type(members: &[(&str, u32, &[u8])], kind: tar::EntryType) -> Vec<u8> {
+    pub(super) fn fixture_with_type(
+        members: &[(&str, u32, &[u8])],
+        kind: tar::EntryType,
+    ) -> Vec<u8> {
         let mut archive = tar::Builder::new(GzEncoder::new(Vec::new(), Compression::fast()));
         for &(path, mode, bytes) in members {
             let mut header = tar::Header::new_ustar();

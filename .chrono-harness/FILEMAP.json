@@ -1702,6 +1702,18 @@
       ]
     },
     {
+      "path": "ci-detect/src/package_policy.rs",
+      "owner": "ci-detect",
+      "surface": "product",
+      "cost": "unmeasured",
+      "edges": [
+        {
+          "kind": "test-execution",
+          "to": "test:ci-detect-tests"
+        }
+      ]
+    },
+    {
       "path": "ci-detect/src/lib.rs",
       "owner": "ci-detect",
       "surface": "product",
@@ -4056,18 +4068,6 @@
       ]
     },
     {
-      "path": "ci-detect/package_admission.py",
-      "owner": "ci-detect",
-      "surface": "product",
-      "cost": "unmeasured",
-      "edges": [
-        {
-          "kind": "test-execution",
-          "to": "test:ci-detect-tests"
-        }
-      ]
-    },
-    {
       "path": "ci-detect/rule-build-materials.json",
       "owner": "ci-detect",
       "surface": "product",
@@ -4129,6 +4129,30 @@
     },
     {
       "path": "ci-detect/src/bin/admission-materials.rs",
+      "owner": "ci-detect",
+      "surface": "product",
+      "cost": "unmeasured",
+      "edges": [
+        {
+          "kind": "test-execution",
+          "to": "test:ci-detect-tests"
+        }
+      ]
+    },
+    {
+      "path": "ci-detect/src/bin/admission_materials/package.rs",
+      "owner": "ci-detect",
+      "surface": "product",
+      "cost": "unmeasured",
+      "edges": [
+        {
+          "kind": "test-execution",
+          "to": "test:ci-detect-tests"
+        }
+      ]
+    },
+    {
+      "path": "ci-detect/src/bin/admission_materials/tests.rs",
       "owner": "ci-detect",
       "surface": "product",
       "cost": "unmeasured",
