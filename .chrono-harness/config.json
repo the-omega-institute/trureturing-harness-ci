@@ -281,6 +281,12 @@
       "owner": "operator-transfer",
       "kind": "build-output",
       "tracked": false
+    },
+    {
+      "path": "admission-selftest/target/",
+      "owner": "admission-selftest",
+      "kind": "build-output",
+      "tracked": false
     }
   ]
 }

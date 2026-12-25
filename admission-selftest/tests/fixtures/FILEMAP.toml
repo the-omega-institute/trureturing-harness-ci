@@ -1,0 +1,14 @@
+schema_version = 6
+files = [
+  { pattern = ".chrono-harness/.gitignore", kind = "program", admission_plane = "judge", produced_by = "none", consumed_by = ["GitHub-Actions", "developer"], verified_by = ["repository-policy"], artifact_id = "none", runtime_disposition = "committed-source" },
+]
+[residence_policy]
+case_id = "RESIDENCE-EPOCH"
+desired = "data-must-live-outside-tools"
+known_violation_count = 0
+status = "closed"
+
+[evidence.artifact_kinds."csv"]
+profile = "opaque-text"
+selectors = ["result"]
+path_selectors = ["formal"]

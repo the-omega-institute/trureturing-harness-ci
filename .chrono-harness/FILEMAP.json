@@ -2405,6 +2405,418 @@
         "role": "data",
         "roots": []
       }
+    },
+    {
+      "path": ".github/workflows/admission-selftest.yml",
+      "owner": "host",
+      "surface": "product",
+      "cost": "unmeasured",
+      "edges": []
+    },
+    {
+      "path": "admission-selftest/.gitignore",
+      "owner": "host",
+      "surface": "product",
+      "cost": "unmeasured",
+      "edges": []
+    },
+    {
+      "path": "admission-selftest/Cargo.lock",
+      "owner": "admission-selftest",
+      "surface": "product",
+      "cost": "unmeasured",
+      "edges": [
+        {
+          "kind": "test-execution",
+          "to": "test:admission-selftest-tests"
+        }
+      ]
+    },
+    {
+      "path": "admission-selftest/Cargo.toml",
+      "owner": "admission-selftest",
+      "surface": "product",
+      "cost": "unmeasured",
+      "edges": [
+        {
+          "kind": "test-execution",
+          "to": "test:admission-selftest-tests"
+        }
+      ]
+    },
+    {
+      "path": "admission-selftest/LICENSE",
+      "owner": "host",
+      "surface": "documentation",
+      "cost": "unmeasured",
+      "edges": []
+    },
+    {
+      "path": "admission-selftest/README.md",
+      "owner": "host",
+      "surface": "documentation",
+      "cost": "unmeasured",
+      "edges": []
+    },
+    {
+      "path": "admission-selftest/governance.pack",
+      "owner": "admission-selftest",
+      "surface": "product",
+      "cost": "unmeasured",
+      "edges": [
+        {
+          "kind": "test-execution",
+          "to": "test:admission-selftest-tests"
+        }
+      ]
+    },
+    {
+      "path": "admission-selftest/rust-toolchain.toml",
+      "owner": "admission-selftest",
+      "surface": "product",
+      "cost": "unmeasured",
+      "edges": [
+        {
+          "kind": "test-execution",
+          "to": "test:admission-selftest-tests"
+        }
+      ]
+    },
+    {
+      "path": "admission-selftest/selftest-rules.json",
+      "owner": "admission-selftest",
+      "surface": "product",
+      "cost": "unmeasured",
+      "edges": [
+        {
+          "kind": "test-execution",
+          "to": "test:admission-selftest-tests"
+        }
+      ]
+    },
+    {
+      "path": "admission-selftest/sources.json",
+      "owner": "admission-selftest",
+      "surface": "product",
+      "cost": "unmeasured",
+      "edges": [
+        {
+          "kind": "test-execution",
+          "to": "test:admission-selftest-tests"
+        }
+      ]
+    },
+    {
+      "path": "admission-selftest/src/bin/package-selftest.rs",
+      "owner": "admission-selftest",
+      "surface": "product",
+      "cost": "unmeasured",
+      "edges": [
+        {
+          "kind": "test-execution",
+          "to": "test:admission-selftest-tests"
+        }
+      ]
+    },
+    {
+      "path": "admission-selftest/src/filemap/canonical.rs",
+      "owner": "admission-selftest",
+      "surface": "product",
+      "cost": "unmeasured",
+      "edges": [
+        {
+          "kind": "test-execution",
+          "to": "test:admission-selftest-tests"
+        }
+      ]
+    },
+    {
+      "path": "admission-selftest/src/filemap/domains.rs",
+      "owner": "admission-selftest",
+      "surface": "product",
+      "cost": "unmeasured",
+      "edges": [
+        {
+          "kind": "test-execution",
+          "to": "test:admission-selftest-tests"
+        }
+      ]
+    },
+    {
+      "path": "admission-selftest/src/filemap/entry.rs",
+      "owner": "admission-selftest",
+      "surface": "product",
+      "cost": "unmeasured",
+      "edges": [
+        {
+          "kind": "test-execution",
+          "to": "test:admission-selftest-tests"
+        }
+      ]
+    },
+    {
+      "path": "admission-selftest/src/filemap/mod.rs",
+      "owner": "admission-selftest",
+      "surface": "product",
+      "cost": "unmeasured",
+      "edges": [
+        {
+          "kind": "test-execution",
+          "to": "test:admission-selftest-tests"
+        }
+      ]
+    },
+    {
+      "path": "admission-selftest/src/filemap/source.rs",
+      "owner": "admission-selftest",
+      "surface": "product",
+      "cost": "unmeasured",
+      "edges": [
+        {
+          "kind": "test-execution",
+          "to": "test:admission-selftest-tests"
+        }
+      ]
+    },
+    {
+      "path": "admission-selftest/src/formal_route.rs",
+      "owner": "admission-selftest",
+      "surface": "product",
+      "cost": "unmeasured",
+      "edges": [
+        {
+          "kind": "test-execution",
+          "to": "test:admission-selftest-tests"
+        }
+      ]
+    },
+    {
+      "path": "admission-selftest/src/lib.rs",
+      "owner": "admission-selftest",
+      "surface": "product",
+      "cost": "unmeasured",
+      "edges": [
+        {
+          "kind": "test-execution",
+          "to": "test:admission-selftest-tests"
+        }
+      ]
+    },
+    {
+      "path": "admission-selftest/src/main.rs",
+      "owner": "admission-selftest",
+      "surface": "product",
+      "cost": "unmeasured",
+      "edges": [
+        {
+          "kind": "test-execution",
+          "to": "test:admission-selftest-tests"
+        }
+      ]
+    },
+    {
+      "path": "admission-selftest/src/policy.rs",
+      "owner": "admission-selftest",
+      "surface": "product",
+      "cost": "unmeasured",
+      "edges": [
+        {
+          "kind": "test-execution",
+          "to": "test:admission-selftest-tests"
+        }
+      ]
+    },
+    {
+      "path": "admission-selftest/src/selftest.rs",
+      "owner": "admission-selftest",
+      "surface": "product",
+      "cost": "unmeasured",
+      "edges": [
+        {
+          "kind": "test-execution",
+          "to": "test:admission-selftest-tests"
+        }
+      ]
+    },
+    {
+      "path": "admission-selftest/src/selftest_governance/package.rs",
+      "owner": "admission-selftest",
+      "surface": "product",
+      "cost": "unmeasured",
+      "edges": [
+        {
+          "kind": "test-execution",
+          "to": "test:admission-selftest-tests"
+        }
+      ]
+    },
+    {
+      "path": "admission-selftest/src/selftest_governance.rs",
+      "owner": "admission-selftest",
+      "surface": "product",
+      "cost": "unmeasured",
+      "edges": [
+        {
+          "kind": "test-execution",
+          "to": "test:admission-selftest-tests"
+        }
+      ]
+    },
+    {
+      "path": "admission-selftest/src/selftest_governance_policy/decision.rs",
+      "owner": "admission-selftest",
+      "surface": "product",
+      "cost": "unmeasured",
+      "edges": [
+        {
+          "kind": "test-execution",
+          "to": "test:admission-selftest-tests"
+        }
+      ]
+    },
+    {
+      "path": "admission-selftest/src/selftest_governance_policy/project.rs",
+      "owner": "admission-selftest",
+      "surface": "product",
+      "cost": "unmeasured",
+      "edges": [
+        {
+          "kind": "test-execution",
+          "to": "test:admission-selftest-tests"
+        }
+      ]
+    },
+    {
+      "path": "admission-selftest/src/selftest_governance_policy/symbols.rs",
+      "owner": "admission-selftest",
+      "surface": "product",
+      "cost": "unmeasured",
+      "edges": [
+        {
+          "kind": "test-execution",
+          "to": "test:admission-selftest-tests"
+        }
+      ]
+    },
+    {
+      "path": "admission-selftest/src/selftest_governance_policy/tower.rs",
+      "owner": "admission-selftest",
+      "surface": "product",
+      "cost": "unmeasured",
+      "edges": [
+        {
+          "kind": "test-execution",
+          "to": "test:admission-selftest-tests"
+        }
+      ]
+    },
+    {
+      "path": "admission-selftest/src/selftest_governance_policy/yaml.rs",
+      "owner": "admission-selftest",
+      "surface": "product",
+      "cost": "unmeasured",
+      "edges": [
+        {
+          "kind": "test-execution",
+          "to": "test:admission-selftest-tests"
+        }
+      ]
+    },
+    {
+      "path": "admission-selftest/src/selftest_governance_policy.rs",
+      "owner": "admission-selftest",
+      "surface": "product",
+      "cost": "unmeasured",
+      "edges": [
+        {
+          "kind": "test-execution",
+          "to": "test:admission-selftest-tests"
+        }
+      ]
+    },
+    {
+      "path": "admission-selftest/src/selftest_namespace/glob.rs",
+      "owner": "admission-selftest",
+      "surface": "product",
+      "cost": "unmeasured",
+      "edges": [
+        {
+          "kind": "test-execution",
+          "to": "test:admission-selftest-tests"
+        }
+      ]
+    },
+    {
+      "path": "admission-selftest/src/selftest_namespace/policy.rs",
+      "owner": "admission-selftest",
+      "surface": "product",
+      "cost": "unmeasured",
+      "edges": [
+        {
+          "kind": "test-execution",
+          "to": "test:admission-selftest-tests"
+        }
+      ]
+    },
+    {
+      "path": "admission-selftest/src/selftest_namespace/schema.rs",
+      "owner": "admission-selftest",
+      "surface": "product",
+      "cost": "unmeasured",
+      "edges": [
+        {
+          "kind": "test-execution",
+          "to": "test:admission-selftest-tests"
+        }
+      ]
+    },
+    {
+      "path": "admission-selftest/src/selftest_namespace/tests.rs",
+      "owner": "admission-selftest",
+      "surface": "product",
+      "cost": "unmeasured",
+      "edges": [
+        {
+          "kind": "test-execution",
+          "to": "test:admission-selftest-tests"
+        }
+      ]
+    },
+    {
+      "path": "admission-selftest/src/selftest_namespace.rs",
+      "owner": "admission-selftest",
+      "surface": "product",
+      "cost": "unmeasured",
+      "edges": [
+        {
+          "kind": "test-execution",
+          "to": "test:admission-selftest-tests"
+        }
+      ]
+    },
+    {
+      "path": "admission-selftest/tests/fixtures/FILEMAP.toml",
+      "owner": "admission-selftest-tests",
+      "surface": "product",
+      "cost": "unmeasured",
+      "edges": [
+        {
+          "kind": "test-execution",
+          "to": "test:admission-selftest-tests"
+        }
+      ]
+    },
+    {
+      "path": "admission-selftest/tests/installed.rs",
+      "owner": "admission-selftest-tests",
+      "surface": "product",
+      "cost": "unmeasured",
+      "edges": [
+        {
+          "kind": "test-execution",
+          "to": "test:admission-selftest-tests"
+        }
+      ]
     }
   ],
   "project_edges": [],
@@ -2485,6 +2897,13 @@
       ],
       "timeout_seconds": 600,
       "output_limit_bytes": 2097152
+    },
+    "test:admission-selftest-tests": {
+      "operations": [
+        "test.admission-selftest"
+      ],
+      "timeout_seconds": 600,
+      "output_limit_bytes": 2097152
     }
   },
   "cost_models": {
@@ -2539,6 +2958,10 @@
     },
     {
       "test": "research-amend-tests",
+      "cost": "unmeasured"
+    },
+    {
+      "test": "admission-selftest-tests",
       "cost": "unmeasured"
     }
   ]

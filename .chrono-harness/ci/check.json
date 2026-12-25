@@ -28,7 +28,8 @@
       "tool-host-cleanup/target/",
       "operator-transfer/target/",
       "research-deposit/target/",
-      "research-amend/target/"
+      "research-amend/target/",
+      "admission-selftest/target/"
     ],
     "required_inputs": [
       ".chrono-harness/ci/check.json",
@@ -105,6 +106,12 @@
           "test:research-amend-tests"
         ],
         "report_path": ".chrono-harness/state/research-amend-tests/check.json"
+      },
+      "admission-selftest-tests": {
+        "tests": [
+          "test:admission-selftest-tests"
+        ],
+        "report_path": ".chrono-harness/state/admission-selftest-tests/check.json"
       }
     },
     "shared_operations": {}
