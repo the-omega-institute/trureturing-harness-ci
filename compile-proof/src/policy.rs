@@ -131,6 +131,15 @@ pub fn launch_observed(route: OutputRoute, settings: bool) -> (known: bool)
     settings && !matches!(route, OutputRoute::Unknown)
 }
 
+// An exit stop seals the image but does not report the final wait status.
+pub fn pending_muxer_exit(recipient: bool, exit_stop: bool, terminal: bool) -> (pending: bool)
+    ensures
+        pending == (recipient && exit_stop && !terminal),
+        recipient && exit_stop && !pending ==> terminal,
+{
+    recipient && exit_stop && !terminal
+}
+
 // Count recipients of this request, independently of sibling commands.
 // A missing observation must not turn two possible recipients into one.
 pub fn waiting_muxer(requests: usize, complete: bool, identified: bool, succeeded: bool,

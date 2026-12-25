@@ -636,6 +636,16 @@ impl LaunchChild {
 
 #[cfg(target_os = "linux")]
 impl Launcher {
+    fn pending_muxer_exit(&self) -> bool {
+        self.forks.iter().any(|child| {
+            crate::policy::pending_muxer_exit(
+                child.forwarding.observed_host.is_some(),
+                child.end.is_some(),
+                child.done,
+            )
+        })
+    }
+
     fn classified_children(&self) -> bool {
         // A sibling can close the last pipe after the launcher exits.
         // Its exit stop seals its final image even when the terminal
@@ -1394,6 +1404,17 @@ fn capture_process(
             }
             // Wait for both EOFs before reaping. This also bounds inherited pipe writers.
             if poll.iter().all(|p| p.fd < 0) {
+                // A shell can exit without waiting. The muxer's last writer
+                // can close after its exit stop but before waitpid reports
+                // the terminal status. Keep polling that same recipient.
+                #[cfg(target_os = "linux")]
+                if launcher
+                    .as_ref()
+                    .is_some_and(|slot| slot.pending_muxer_exit())
+                {
+                    std::thread::sleep(Duration::from_millis(1));
+                    continue;
+                }
                 // A forwarder can close both streams before exec. Its
                 // next notification may be a stop, not the final exit.
                 if launcher.is_some() && exited(child.id()) == Some(false) {

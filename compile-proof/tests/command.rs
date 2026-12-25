@@ -456,6 +456,24 @@ fn main() {
     );
 }
 
+#[cfg(target_os = "linux")]
+fn collect_orphan(pid: i32, deadline: Instant, expected: i32) {
+    use std::os::unix::process::ExitStatusExt;
+
+    loop {
+        let mut status = 0;
+        // SAFETY: only the child launched by this case, with writable status.
+        let result = unsafe { libc::waitpid(pid, &mut status, libc::WNOHANG) };
+        if result == pid {
+            assert_eq!(process::ExitStatus::from_raw(status).code(), Some(expected));
+            return;
+        }
+        assert_eq!(result, 0, "{}", std::io::Error::last_os_error());
+        assert!(Instant::now() < deadline, "unjoined muxer did not exit");
+        std::thread::sleep(Duration::from_millis(1));
+    }
+}
+
 // The forwarder precedes the muxer. The resolver and proof driver must
 // agree on the actual installation even with an empty inventory.
 fn forwarded(cli: &Path, bin: &Path, host: &Path, scratch: &Path) {
@@ -469,6 +487,11 @@ fn forwarded(cli: &Path, bin: &Path, host: &Path, scratch: &Path) {
     fs::copy(env::current_exe().unwrap(), opaque.join("dotnet")).unwrap();
     let log = proxy.join("log");
     let run = |case: &str, code: i32, stdout: &[u8], stderr: &[u8], steps: &str| {
+        #[cfg(target_os = "linux")]
+        if case.contains("unjoined") {
+            // SAFETY: adopt the orphan in this single-threaded test driver.
+            assert_eq!(unsafe { libc::prctl(libc::PR_SET_CHILD_SUBREAPER, 1) }, 0);
+        }
         fs::write(&log, "").unwrap();
         let path = if case.ends_with(" cwd") {
             env::join_paths([Path::new(""), bin]).unwrap()
@@ -504,6 +527,17 @@ fn forwarded(cli: &Path, bin: &Path, host: &Path, scratch: &Path) {
             std::thread::sleep(Duration::from_millis(10));
         }
         let result = child.wait_with_output().unwrap();
+        #[cfg(target_os = "linux")]
+        if case.contains("unjoined") {
+            let pid = fs::read_to_string(bin.join("unjoined.pid")).unwrap();
+            collect_orphan(
+                pid.parse().unwrap(),
+                deadline,
+                if case.ends_with("failed") { 73 } else { 0 },
+            );
+            // SAFETY: restore ordinary adoption after this private child.
+            assert_eq!(unsafe { libc::prctl(libc::PR_SET_CHILD_SUBREAPER, 0) }, 0);
+        }
         assert_eq!(result.status.code(), Some(code), "{case}: {result:?}");
         assert_eq!(result.stdout, stdout, "{case}");
         assert_eq!(result.stderr, stderr, "{case}");
@@ -557,6 +591,27 @@ fn forwarded(cli: &Path, bin: &Path, host: &Path, scratch: &Path) {
     }
     run("no trace", 2, b"", b"proxy\nINFRASTRUCTURE_FAILURE compile-proof: could not identify the launched dotnet installation\n", "");
     let unidentified = b"proxy\nINFRASTRUCTURE_FAILURE compile-proof: could not identify the launched dotnet installation\n";
+    #[cfg(target_os = "linux")]
+    {
+        run(
+            "no framework unjoined",
+            74,
+            b"resolver stdout\xff",
+            b"proxy\nresolver stderr\xfe",
+            "",
+        );
+        run(
+            "unjoined failed",
+            2,
+            b"out\0\xff",
+            &[
+                b"proxy\nerr\xfe".as_slice(),
+                &unidentified[b"proxy\n".len()..],
+            ]
+            .concat(),
+            "",
+        );
+    }
     for (case, message) in [
         ("opaque child", unidentified.as_slice()),
         ("unknown route stderr", unknown.as_slice()),
@@ -633,6 +688,15 @@ fn forwarded(cli: &Path, bin: &Path, host: &Path, scratch: &Path) {
             format!("proxy\n{missing}").as_bytes(),
             "",
         );
+        for case in ["unjoined untraced", "unjoined untraced stderr"] {
+            run(
+                case,
+                2,
+                b"before\x00\xff",
+                format!("proxy\n{missing}").as_bytes(),
+                "",
+            );
+        }
         run("waiting merged", 2, missing.as_bytes(), b"proxy\n", "");
         // Only the second muxer received this invocation. A separate
         // inventory on the other pipe belongs to the launcher.
@@ -788,9 +852,11 @@ fn forwarded(cli: &Path, bin: &Path, host: &Path, scratch: &Path) {
             format!("proxy\n{json}").as_bytes(),
             "restore\nbuild\n",
         );
-        run("waiting", 0, format!(
-            "{RESTORE}{BAN_ERROR}{BAN_ERROR}EXPECTED_DIAGNOSTIC {{\"proof\":\"{BAN}\",\"diagnostic\":\"RS0030\",\"status\":\"matched\",\"raw_exit\":1}}\n"
-        ).as_bytes(), b"", "restore\nbuild\n");
+        for case in ["waiting", "unjoined"] {
+            run(case, 0, format!(
+                "{RESTORE}{BAN_ERROR}{BAN_ERROR}EXPECTED_DIAGNOSTIC {{\"proof\":\"{BAN}\",\"diagnostic\":\"RS0030\",\"status\":\"matched\",\"raw_exit\":1}}\n"
+            ).as_bytes(), b"", "restore\nbuild\n");
+        }
         run("waiting concurrent", 0, format!(
             "{RESTORE}{BAN_ERROR}{BAN_ERROR}EXPECTED_DIAGNOSTIC {{\"proof\":\"{BAN}\",\"diagnostic\":\"RS0030\",\"status\":\"matched\",\"raw_exit\":1}}\n"
         ).as_bytes(), b"", "--list-runtimes\nrestore\nbuild\n");
@@ -1337,6 +1403,7 @@ fn mock_compiler() -> ! {
             } else if matches!(
                 case.as_str(),
                 "stdout to stderr"
+                    | "unjoined untraced stderr"
                     | "waiting stdout to stderr"
                     | "waiting merged tail"
                     | "waiting redirected failure tail"
@@ -1382,6 +1449,22 @@ fn mock_compiler() -> ! {
             }
             if case == "noisy" {
                 println!("test");
+            }
+            #[cfg(target_os = "linux")]
+            if case.contains("unjoined") {
+                if case.contains("untraced") {
+                    std::io::stdout().write_all(b"before\x00\xff").unwrap();
+                    std::io::stdout().flush().unwrap();
+                }
+                // The test driver adopts and waits for this child. The
+                // launcher's exit 0 says nothing about the target's status.
+                let orphan = target.spawn().unwrap();
+                fs::write(
+                    Path::new(&bin).join("unjoined.pid"),
+                    orphan.id().to_string(),
+                )
+                .unwrap();
+                process::exit(0);
             }
             if case.contains("waiting") {
                 #[cfg(target_os = "linux")]
@@ -1496,7 +1579,8 @@ fn mock_compiler() -> ! {
         if !matches!(
             case.as_str(),
             "waiting untraced failure tail" | "waiting parallel untraced"
-        ) && !(case == "waiting split untraced" && args.len() == 2)
+        ) && !case.starts_with("unjoined untraced")
+            && !(case == "waiting split untraced" && args.len() == 2)
         {
             fs::write(
                 Path::new(&dir).join(format!("dotnet.{pid}.log")),
@@ -1513,6 +1597,11 @@ fn mock_compiler() -> ! {
             assert_eq!(error.raw_os_error(), Some(libc::ENOSPC));
         } else if !case.starts_with("no framework") && case != "truncated" {
             print!("{}", inventory(&bin));
+        }
+        if case == "unjoined failed" {
+            std::io::stdout().write_all(b"out\0\xff").unwrap();
+            std::io::stderr().write_all(b"err\xfe").unwrap();
+            process::exit(73);
         }
         if case == "redirect" {
             let root = env::current_dir().unwrap();

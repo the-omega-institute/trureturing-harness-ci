@@ -61,7 +61,7 @@ On Linux, observe execs of the launcher and its immediate fork or vfork
 children. Count recipients of this request separately from other
 commands, including concurrent inventory helpers. A later launcher exec
 takes precedence over helpers. A second recipient, even via exec, cannot
-authorize a proof. For a waiting launcher require one recipient and
+authorize a proof. For a launcher that forks, require one recipient and
 enough exit observations to classify every sibling. Require
 the child's successful exit, matching executable, working directory,
 both output routes and runtime settings. Check the child's PID-specific
@@ -108,6 +108,14 @@ shared pipe. Count each complete byte range once. An identical inventory
 between requests stays on its original stream along with any surrounding
 diagnostics, including non-UTF-8 text.
 A failed launch without a confirmed successful muxer passes through unchanged.
+
+On Linux a launcher can exit without waiting for its muxer. The captured
+pipes can both reach EOF between the muxer's exit stop and its final
+wait status. Keep polling that recipient for the terminal status, with
+interruption still enabled. Only a normal exit with status zero can
+authorize the next step. This wait does not include unrelated helpers
+or processes still running after they closed both pipes. Missing exit
+evidence cannot authorize a proof.
 
 When the waiting launcher fails after its one confirmed muxer succeeds,
 retain its status and the bytes following the child's exit on both
@@ -198,7 +206,8 @@ profile to roll back. There is no fallback to another installation.
 
 [Production Verus functions](src/policy.rs) check argument and byte
 equality, project selection, admission given output route and settings
-availability, early failure given the launch and waiting-child outcomes,
+availability, pending status given recipient, exit stop and terminal
+observations, early failure given the launch and waiting-child outcomes,
 containment of a proposed inventory in a given interval, waiting-child
 selection given identity, recipient count, completeness, exit and
 stream observations, pipe selection given identity comparisons, path entry
