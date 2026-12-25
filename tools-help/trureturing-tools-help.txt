@@ -1,24 +1,44 @@
-make -C tools worktree-maintenance-install  Install one clone-local launchd/systemd user maintenance service
-make -C tools worktree-maintenance-notify   Queue a maintenance event without waiting
-make -C tools worktree-maintenance-run      Run one exclusive maintenance sweep
-make -C tools worktree-maintenance-status   Read service, result and pending-event state
-make -C tools worktree-maintenance-uninstall  Remove the clone-local user service
-make -C tools help                         Show this target list
+Contributor command reference (adapted from tools-command-reference-v0.1.0-alpha.1, Apache-2.0)
+
+Host commands - run from the trureturing checkout root
+make help                           Show host commands. Use make tools-help to print this reference.
+make worktree-maintenance-install    Install or refresh this clone's user service and pinned worker on macOS arm64 or Linux x86-64
+make worktree-maintenance-uninstall  Remove this clone's user service
+make worktree-maintenance-notify     Queue a maintenance request without waiting for the sweep
+make worktree-maintenance-run        Run one maintenance sweep now. This can remove expired worktrees.
+make worktree-maintenance-status     Show the service, last result and pending events
+make filemap-conform [FILEMAP_SCOPE=path | FILEMAP_PRODUCER=name]  Check the whole tree, supply a JSON scope file or query one producer's write set. Choose at most one option.
+make check-fast                     Run the fast repository checks through Admission
+make compiled-judge-test            Run the standalone compiled judge regressions in this checkout
+make compile-proof PROOF=capability-proof  Verify one expected compiler rejection. Use PROOF=banned-api-proof for the other check.
+make selftest                       Run the Admission selftest and compare two readings of the host
+make research-readouts AS_OF=UTC [ISSUES="N N"]  Recompute readings at a YYYY-MM-DDTHH:MM:SSZ cutoff. Supply space-separated issue numbers for authenticated gh or omit ISSUES to read a JSON snapshot on stdin.
+
+Host cleanup - preview first and preserve unfinished work before deletion
+BASE labels the worktree report only. The Git base is refs/remotes/origin/dev.
+make clean-lanes FORCE=0 [BASE=origin/dev]  Preview linked worktrees with HEAD commits strictly over 6 hours old by committer time.
+  The preview includes dirty or locked candidates. Only command-line FORCE=1 removes eligible trees.
+  Git locks, pending source, unfinished Git operations and busy leases protect trees. Branch refs remain.
+make clean-all FORCE=0 [REPOSITORY=path] [BASE=origin/dev] [CLEAN_MIN_AGE_HOURS=24] [VERBOSE=1] [CLEAN_CODEX_HOME=path] [CLEAN_SSHX_HOME=path] [CLEAN_TMP_ROOT=path]
+  Preview Codex, sshx, temporary artifacts and sibling worktree remnants (24 hours by default).
+  FORCE=1 deletes, even if inherited from the environment. Keep FORCE=0 on the command line for a preview.
+  With automatic cleanup enabled, the service handles registered worktrees separately.
+  Otherwise their 6-hour HEAD cutoff is independent of CLEAN_MIN_AGE_HOURS.
+
+Standalone solution checkout - use tools-229.pack or tools-226.pack from the host contributor guide
+make -C tools dotnet [DOTNET_PROJECT=tools/path.csproj]  Restore and build the selected project or full solution with warnings as errors
+make -C tools capacity-audit [REPOSITORY=path]  Audit the current git index against repository capacity limits
+make -C tools research-readouts-test       Strict preregistration, score and five-mode tests
+
+Private contributor checkout - prepare host inputs and tools-213.pack using the full solution instructions
 make -C tools compiled-dependencies <request.json  Build and read a finite compiled declaration domain; DEPENDENCY_NO_BUILD=1 reports unverified/missing artifacts
 make -C tools compiled-dependencies-test   Finite dependency graph and missing-state protocol tests
-make -C tools research-readouts AS_OF=UTC [ISSUES="N N"]  Recompute issue-backed research readings; stdin snapshots when ISSUES is absent
-make -C tools research-readouts-test       Strict preregistration, score and five-mode tests
-make -C tools filemap-conform [FILEMAP_SCOPE=path | FILEMAP_PRODUCER=name]  Build and run standalone FileMap
-make -C tools dotnet [DOTNET_PROJECT=tools/path.csproj]  Restore and build the selected project or full solution with warnings as errors
-make -C tools compiled-judge-test          Run the compiled judge regressions in a consumer checkout
-make -C tools check-fast                   Run the required fast repository structure checks
 make -C tools test                         Run the full .NET harness test suite
-make -C tools compile-proof PROOF=capability-proof|banned-api-proof  Verify one expected compiler rejection
-make -C tools selftest                     Run deterministic StrataLint selftest
-make -C tools capacity-audit [REPOSITORY=path]  Audit the current git index against repository capacity limits
+
+Scribe checkout - use the tag in the host's Meta/scribe-test-project/mise.toml
 make -C tools update-renderer-contract     Update the fixed synthetic renderer contract
-make -C tools clean-lanes [BASE=origin/dev] [FORCE=1]  Preview (dry-run) registered worktrees older than 6h by HEAD committer time; FORCE=1 executes. Strictly newer/equal trees are retained; dirty or unfinished bytes may be discarded by native forced removal and branch refs remain. Main and identity protection stay in force.
-make -C tools clean-all [FORCE=1] [CLEAN_MIN_AGE_HOURS=24] [VERBOSE=1]  Preview Codex, sshx, temporary artifacts and sibling worktree remnants (24h default), plus registered worktrees (HEAD commit age strictly greater than 6h); FORCE=1 deletes; optional CLEAN_CODEX_HOME, CLEAN_SSHX_HOME, CLEAN_TMP_ROOT
+
+Original experiments - use the standalone solution checkout and keep experiment data in trureturing-experiments
 make -C tools xi-quantization [XI_MODE=mps|cpu] [XI_REPORT=path]  Certify the fixed xi resolution prefix; default 1..1399999 on MPS
 make -C tools xi-quantization-test         Run exact scientific behavior tests (no GPU)
 make -C tools prime-slab-search SLAB_FIRST=id SLAB_LAST=id [SLAB_STATE=external-path] [SLAB_CHUNK=64] [SLAB_MAX_CHUNKS=0]  Bounded MPS prime slabs; 0 max-chunks means finish the explicit window
