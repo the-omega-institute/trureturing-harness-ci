@@ -2371,6 +2371,135 @@
       }
     },
     {
+      "path": ".github/workflows/architecture-inputs.yml",
+      "owner": "host",
+      "surface": "product",
+      "cost": "unmeasured",
+      "edges": []
+    },
+    {
+      "path": "architecture-inputs/.gitignore",
+      "owner": "host",
+      "surface": "product",
+      "cost": "unmeasured",
+      "edges": []
+    },
+    {
+      "path": "architecture-inputs/Cargo.lock",
+      "owner": "architecture-inputs",
+      "surface": "product",
+      "cost": "unmeasured",
+      "edges": [
+        {
+          "kind": "test-execution",
+          "to": "test:architecture-inputs-tests"
+        }
+      ]
+    },
+    {
+      "path": "architecture-inputs/Cargo.toml",
+      "owner": "architecture-inputs",
+      "surface": "product",
+      "cost": "unmeasured",
+      "edges": [
+        {
+          "kind": "test-execution",
+          "to": "test:architecture-inputs-tests"
+        }
+      ]
+    },
+    {
+      "path": "architecture-inputs/NOTICE",
+      "owner": "architecture-inputs",
+      "surface": "product",
+      "cost": "unmeasured",
+      "edges": [
+        {
+          "kind": "test-execution",
+          "to": "test:architecture-inputs-tests"
+        }
+      ]
+    },
+    {
+      "path": "architecture-inputs/README.md",
+      "owner": "host",
+      "surface": "documentation",
+      "cost": "unmeasured",
+      "edges": []
+    },
+    {
+      "path": "architecture-inputs/catalogs.json",
+      "owner": "architecture-inputs",
+      "surface": "product",
+      "cost": "unmeasured",
+      "edges": [
+        {
+          "kind": "test-execution",
+          "to": "test:architecture-inputs-tests"
+        }
+      ]
+    },
+    {
+      "path": "architecture-inputs/projects.pack",
+      "owner": "architecture-inputs",
+      "surface": "product",
+      "cost": "unmeasured",
+      "edges": [
+        {
+          "kind": "test-execution",
+          "to": "test:architecture-inputs-tests"
+        }
+      ]
+    },
+    {
+      "path": "architecture-inputs/rust-toolchain.toml",
+      "owner": "architecture-inputs",
+      "surface": "product",
+      "cost": "unmeasured",
+      "edges": [
+        {
+          "kind": "test-execution",
+          "to": "test:architecture-inputs-tests"
+        }
+      ]
+    },
+    {
+      "path": "architecture-inputs/src/main.rs",
+      "owner": "architecture-inputs",
+      "surface": "product",
+      "cost": "unmeasured",
+      "edges": [
+        {
+          "kind": "test-execution",
+          "to": "test:architecture-inputs-tests"
+        }
+      ]
+    },
+    {
+      "path": "architecture-inputs/src/policy.rs",
+      "owner": "architecture-inputs",
+      "surface": "product",
+      "cost": "unmeasured",
+      "edges": [
+        {
+          "kind": "test-execution",
+          "to": "test:architecture-inputs-tests"
+        }
+      ]
+    },
+    {
+      "path": "architecture-inputs/tests/package.rs",
+      "owner": "architecture-inputs-tests",
+      "surface": "product",
+      "cost": "unmeasured",
+      "edges": [
+        {
+          "kind": "test-execution",
+          "to": "test:architecture-inputs-tests"
+        }
+      ]
+    },
+    {
       "path": ".github/workflows/admission-selftest.yml",
       "owner": "host",
       "surface": "product",
@@ -2413,7 +2542,12 @@
       "owner": "host",
       "surface": "documentation",
       "cost": "unmeasured",
-      "edges": []
+      "edges": [
+        {
+          "kind": "test-execution",
+          "to": "test:architecture-inputs-tests"
+        }
+      ]
     },
     {
       "path": "admission-selftest/README.md",
@@ -2431,6 +2565,10 @@
         {
           "kind": "test-execution",
           "to": "test:admission-selftest-tests"
+        },
+        {
+          "kind": "test-execution",
+          "to": "test:architecture-inputs-tests"
         }
       ]
     },
@@ -2467,6 +2605,10 @@
         {
           "kind": "test-execution",
           "to": "test:admission-selftest-tests"
+        },
+        {
+          "kind": "test-execution",
+          "to": "test:architecture-inputs-tests"
         }
       ]
     },
@@ -3175,6 +3317,13 @@
       "timeout_seconds": 600,
       "output_limit_bytes": 2097152
     },
+    "test:architecture-inputs-tests": {
+      "operations": [
+        "test.architecture-inputs"
+      ],
+      "timeout_seconds": 600,
+      "output_limit_bytes": 2097152
+    },
     "test:admission-selftest-tests": {
       "operations": [
         "test.admission-selftest"
@@ -3249,6 +3398,10 @@
     },
     {
       "test": "research-amend-tests",
+      "cost": "unmeasured"
+    },
+    {
+      "test": "architecture-inputs-tests",
       "cost": "unmeasured"
     },
     {
