@@ -3334,6 +3334,42 @@
       ]
     },
     {
+      "path": "admission-selftest/tests/fixtures/namespaces.txt",
+      "owner": "admission-selftest-tests",
+      "surface": "product",
+      "cost": "unmeasured",
+      "edges": [
+        {
+          "kind": "test-execution",
+          "to": "test:admission-selftest-tests"
+        }
+      ]
+    },
+    {
+      "path": "admission-selftest/tests/fixtures/pass.txt",
+      "owner": "admission-selftest-tests",
+      "surface": "product",
+      "cost": "unmeasured",
+      "edges": [
+        {
+          "kind": "test-execution",
+          "to": "test:admission-selftest-tests"
+        }
+      ]
+    },
+    {
+      "path": "admission-selftest/tests/packaged/mod.rs",
+      "owner": "admission-selftest-tests",
+      "surface": "product",
+      "cost": "unmeasured",
+      "edges": [
+        {
+          "kind": "test-execution",
+          "to": "test:admission-selftest-tests"
+        }
+      ]
+    },
+    {
       "path": "admission-selftest/tests/installed.rs",
       "owner": "admission-selftest-tests",
       "surface": "product",

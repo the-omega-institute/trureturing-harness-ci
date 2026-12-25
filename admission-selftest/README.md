@@ -19,6 +19,7 @@ cargo fmt --check
 cargo test --locked -j2
 cargo build --release --locked -j2
 target/release/package-selftest "$PWD/trureturing-admission-linux-x86_64.tar.gz"
+cargo test --release --locked -j2 --test installed -- --archive "$PWD/trureturing-admission-linux-x86_64.tar.gz"
 ```
 
 Use the target platform in the filename. With a custom `CARGO_TARGET_DIR`,
@@ -29,6 +30,27 @@ and checks [the four pins](sources.json) before replacing the output.
 Only the native command, four inventories and forty policy inputs ship.
 To roll back the host, restore the previous selftest mise profile and run
 `make selftest` again with the same source selection.
+
+## Installed regression
+
+The archive test runs the unpacked release executable against all four pins
+in [sources.json](sources.json). It checks the complete [success output](tests/fixtures/pass.txt)
+for the small FILEMAP and Carrier fixtures, including the 27 registered rules
+and four deferred cases. Only a Rust mock of the Git index is on PATH.
+The mock can switch the domain file after the first read. A changed second
+digest or a rejected second input must leave stdout empty.
+
+The [namespace fixture](tests/fixtures/namespaces.txt) lists the directory
+under `tools/`, expected root namespace and relative global exceptions from
+the [54-project host](https://github.com/the-omega-institute/trureturing/blob/a8ae5a8cdd44d337585b0df1b9cb5a1ac9107413/Meta/engineering-projects.json).
+The [53-project host](https://github.com/the-omega-institute/trureturing/blob/85857ce8e90e3141aac4f78b7af74303c9209a1c/Meta/engineering-projects.json)
+omits PrScript. Both 52-project inventories also omit HeaderScript.
+The fixture uses one recursive C# include per directory, test-support roles
+and empty references. It tests ownership independently of inventory declarations.
+The host overrides use packaged policy files, a single namespace probe,
+project stubs and inert bytes for cache authentication. Each mutation checks
+the diagnostic and restores the input before requiring success again.
+No source checkout, historical archive or managed runtime is needed.
 
 ## Source and verification boundary
 
