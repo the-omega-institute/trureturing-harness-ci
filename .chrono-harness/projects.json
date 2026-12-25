@@ -29,6 +29,8 @@
     "research-amend-tests",
     "trx-writer",
     "trx-writer-tests",
+    "architecture-policy",
+    "architecture-policy-tests",
     "architecture-inputs",
     "architecture-inputs-tests",
     "check-fast-capacity",
@@ -520,6 +522,43 @@
           "argv": [
             "-c",
             "cd trx-writer && cargo test --locked -j2 && mkdir -p target && exec verus --crate-type=lib --no-cheating --no-external-by-default src/policy.rs -o target/libtrx_writer_proof.rlib"
+          ]
+        }
+      }
+    },
+    {
+      "id": "architecture-policy",
+      "kind": "production",
+      "language": "rust",
+      "root": "architecture-policy",
+      "test_project": "architecture-policy-tests",
+      "actions": {
+        "build": {
+          "operation": "build.architecture-policy",
+          "tool": "sh",
+          "argv": [
+            "-c",
+            "cd architecture-policy && exec cargo build --release --locked -j2"
+          ]
+        }
+      }
+    },
+    {
+      "id": "architecture-policy-tests",
+      "kind": "test",
+      "language": "rust",
+      "root": "architecture-policy/tests",
+      "tests_for": "architecture-policy",
+      "test_groups": {
+        "architecture-policy-tests": "execute"
+      },
+      "actions": {
+        "execute": {
+          "operation": "test.architecture-policy",
+          "tool": "sh",
+          "argv": [
+            "-c",
+            "cd architecture-policy && exec cargo test --locked -j2"
           ]
         }
       }
