@@ -1,0 +1,2 @@
+    internal const int ArtifactHardLineLimit = 1000;
+    internal const int DirectoryFileLimit = 96;
