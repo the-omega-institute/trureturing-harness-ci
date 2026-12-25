@@ -219,26 +219,11 @@ jobs:
             cmp original.out installed.out
             cmp original.err installed.err
           done
-      - name: Compare the installed protected delta inputs with the ordinary historical archive
+      - name: Verify four historical protected deltas with the installed Admission CLI
+        working-directory: ci-detect
         env:
-          GH_TOKEN: ${{ github.token }}
-        run: |
-          gh release download v0.1.1-pr.133.333.ga7985b1df1fd -R the-omega-institute/trureturing-tools \
-            --pattern trureturing-tools.tar.gz --dir "$RUNNER_TEMP"
-          python3 -I -B ci-detect/tests/protected_delta_archive.py "$RUNNER_TEMP/installed/trureturing-admission" \
-            "$RUNNER_TEMP/trureturing-tools.tar.gz"
-          gh release download v0.1.1-pr.161.337.ge34a010050ed -R the-omega-institute/trureturing-tools \
-            --pattern trureturing-tools.tar.gz --dir "$RUNNER_TEMP/tools-161"
-          python3 -I -B ci-detect/tests/protected_delta_archive.py "$RUNNER_TEMP/installed/trureturing-admission" \
-            "$RUNNER_TEMP/tools-161/trureturing-tools.tar.gz" 72572ffdde1c1f92555d601bc591533015893ae2c35a798b6abce8cea8759250
-          gh release download v0.1.1-pr.136.338.g4443fdbcbcdf -R the-omega-institute/trureturing-tools \
-            --pattern trureturing-tools.tar.gz --dir "$RUNNER_TEMP/tools-136"
-          python3 -I -B ci-detect/tests/protected_delta_archive.py "$RUNNER_TEMP/installed/trureturing-admission" \
-            "$RUNNER_TEMP/tools-136/trureturing-tools.tar.gz" cee5ad9a3e5187f45687fc29a0d8305b6cf224834409c1202ca2b305270bde72
-          gh release download v0.1.1-pr.162.339.g474c7ba54255 -R the-omega-institute/trureturing-tools \
-            --pattern trureturing-tools.tar.gz --dir "$RUNNER_TEMP/tools-162"
-          python3 -I -B ci-detect/tests/protected_delta_archive.py "$RUNNER_TEMP/installed/trureturing-admission" \
-            "$RUNNER_TEMP/tools-162/trureturing-tools.tar.gz" 95440bcf8ca4ee5fb9fb17035ccd89cd8b065a20f256b17f10474f884032c822
+          CARGO_TARGET_DIR: ${{ runner.temp }}/admission-target
+        run: cargo test --locked --test protected_delta -- --include-ignored --nocapture
       - name: Compare the installed fast structure checks with the original test assemblies
         run: |
           python3 -I -B ci-detect/tests/installed_check_fast.py "$RUNNER_TEMP/installed/trureturing-admission" \
