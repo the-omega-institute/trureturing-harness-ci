@@ -45,8 +45,9 @@ fn logged(command: &mut Command, name: &str) -> io::Result<(i32, PathBuf)> {
 fn corpus() -> io::Result<(i32, PathBuf)> {
     let profile = "Meta/research-renderer-corpus";
     let path = format!("{profile}/mise.toml");
-    if Path::new(&path).is_file() {
-        let version = text(
+    let declared = Path::new(&path).is_file();
+    let version = if declared {
+        text(
             "mise",
             &[
                 "--quiet",
@@ -56,31 +57,27 @@ fn corpus() -> io::Result<(i32, PathBuf)> {
                 &path,
                 "tools.\"http:trureturing-scribe\".version",
             ],
-        )?;
-        let mut command = Command::new("mise");
-        command.env("MISE_ACTIVATE_AGGRESSIVE", "1").args([
-            "--quiet",
-            "-C",
-            profile,
-            "exec",
-            &format!("http:trureturing-scribe@{version}"),
-            "--",
-            "trureturing-scribe",
-            "renderer-corpus",
-        ]);
-        logged(&mut command, "scribe")
+        )?
     } else {
-        let mut command = Command::new("dotnet");
-        command.args([
-            "test",
-            "tools/tests/StrataLint.Scribe.Tests/StrataLint.Scribe.Tests.csproj",
-            "--configuration",
-            "Release",
-            "--filter",
-            "FullyQualifiedName~FormulaCorpusInventoryTests",
-        ]);
-        logged(&mut command, "scribe")
+        String::new()
+    };
+    if !policy::corpus_ready(declared, !version.trim().is_empty()) {
+        return Err(io::Error::other(format!(
+            "missing Scribe version in {path}"
+        )));
     }
+    let mut command = Command::new("mise");
+    command.env("MISE_ACTIVATE_AGGRESSIVE", "1").args([
+        "--quiet",
+        "-C",
+        profile,
+        "exec",
+        &format!("http:trureturing-scribe@{version}"),
+        "--",
+        "trureturing-scribe",
+        "renderer-corpus",
+    ]);
+    logged(&mut command, "scribe")
 }
 
 fn amend(worktree: &Path) -> io::Result<u8> {

@@ -57,3 +57,37 @@ input matches the [pinned directory rule](https://github.com/the-omega-institute
 Keep the limit aligned with the enforcement version used by the consumer.
 Verus checks the decision to admit one additional file to each count.
 Git, path and file metadata, parsing and output remain native operations.
+
+## Research deposit header check
+
+The `trureturing-research-header-check` archive installs `trureturing-admission`
+beside `artifact-hard-line-limit` and `directory-admission-limit`. Keep both
+decimal inputs aligned with the SL-003 `ArtifactHardLineLimit` and
+`DirectoryFileLimit` in the consumer's pinned admission rules.
+The checker reads these files from its own installation.
+
+Run `trureturing-admission header-check FILE...` in the research worktree.
+This preflight checks the six-line or seven-line header shape, required keys,
+LF line count, worktree membership and the containing directory's visible
+`*.lean` entries. Both limits allow equality. For G modules it follows textual
+D5 imports in breadth-first order, reporting reachable I and E modules.
+Missing imports are skipped. Full admission checks GID identity and the
+compiled import graph separately.
+
+Run `trureturing-admission header-check --dirs DIR...` before adding a file.
+This counts direct regular files after repository-relative exclusions and
+refuses a directory already at the limit. A missing directory has full capacity.
+Both modes report findings in input order. Exit 0 means all inputs passed,
+1 indicates a refusal and 2 indicates missing arguments or a wrong command.
+Research deposit maps a nonzero check to exit 6 before staging.
+
+Run `trureturing-admission header-check --selftest` to exercise `--dirs` in a
+temporary Git worktree. It checks Blueprint pairs, a full Library directory,
+direct Lean entries, canonical Problems dossiers and an absolute Blueprint
+path. Each check prints its first output line. Exit 0 requires all five
+expected results, including refusal of the full directory. Failure exits 1.
+
+Verus checks header error priority, LF counting, both capacity comparisons,
+the layer decision, selftest exit expectations and batch exit aggregation.
+Rust command tests exercise file access, parsing, graph traversal and
+rendering with Git mocked at the process boundary.
