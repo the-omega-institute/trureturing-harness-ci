@@ -16,7 +16,7 @@ pub(super) enum Site {
     Method(String),
 }
 
-pub(super) fn parser() -> Result<Parser> {
+fn parser() -> Result<Parser> {
     let mut parser = Parser::new();
     parser
         .set_language(&tree_sitter_c_sharp::LANGUAGE.into())
@@ -164,11 +164,7 @@ fn children(node: Node<'_>) -> impl Iterator<Item = Node<'_>> {
 }
 
 /// Inspect declarations only. A method body cannot contain an ordinary method.
-pub(super) fn visit(
-    parser: &mut Parser,
-    source: &Source<'_>,
-    mut emit: impl FnMut(Site),
-) -> Result<()> {
+fn visit(parser: &mut Parser, source: &Source<'_>, mut emit: impl FnMut(Site)) -> Result<()> {
     let tree = parser.parse(&source.text, None).ok_or_else(|| {
         (
             FailureKind::UnsupportedSyntax,
@@ -211,6 +207,53 @@ pub(super) fn visit(
             }
             _ => {}
         }
+    }
+    Ok(())
+}
+
+/// Consume one graph for the whole selection. Only the graph's closed
+/// declaration subset is guaranteed to have no global statements.
+/// Never mix methods from a partial graph with a second pass.
+pub(super) fn discover<'a>(
+    sources: &'a [Source<'_>],
+    mut emit: impl FnMut(&'a Source<'_>, Site),
+) -> Result<()> {
+    use architecture_source_graph::{FailureKind as GraphFailure, Graph, Source as Input};
+    use std::collections::BTreeMap;
+    let inputs: Vec<_> = sources
+        .iter()
+        .map(|s| Input {
+            relative_path: s.path,
+            text: &s.text,
+        })
+        .collect();
+    match Graph::from_sources(&inputs) {
+        Ok(graph) => {
+            let paths: BTreeMap<_, _> = sources.iter().map(|s| (s.path, s)).collect();
+            for method in graph.methods() {
+                // Graph::methods returns only ordinary static methods.
+                if policy::entry(method.name.as_bytes(), true, true) {
+                    let source = paths.get(method.path).ok_or_else(|| {
+                        (
+                            FailureKind::InvalidOperation,
+                            format!("unselected method source: {}", method.path),
+                        )
+                    })?;
+                    emit(source, Site::Method(method.display()));
+                }
+            }
+        }
+        Err(failure) => match failure.kind {
+            // An entry census can use explicit declaration syntax even when
+            // the reference graph cannot resolve bodies, arrays or globals.
+            GraphFailure::UnsupportedSyntax => {
+                let mut parser = parser()?;
+                for source in sources {
+                    visit(&mut parser, source, |site| emit(source, site))?;
+                }
+            }
+            GraphFailure::Assertion => return Err((FailureKind::Assertion, failure.message)),
+        },
     }
     Ok(())
 }

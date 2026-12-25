@@ -44,6 +44,15 @@ A mismatch uses the shared ordered collection diagnostic.
 
 ## Declaration boundary
 
+Pass the whole selection to [architecture-source-graph](../architecture-source-graph).
+Its closed subset supports ordinary static methods and has no global
+statements. Use each returned method's name, display and declaring path.
+When that graph reports unsupported syntax, discard the incomplete graph
+and inspect the entire selection for explicit declarations and globals.
+Only a complete pass supplies descriptions. The graph's current subset
+excludes the original array signatures, so those source catalogs require
+this declaration pass.
+
 The C# grammar supplies declaration sites and global statements. The
 visitor reads explicit namespace and containing type names, modifiers,
 identifier values, built-in parameter types and array ranks. It ignores

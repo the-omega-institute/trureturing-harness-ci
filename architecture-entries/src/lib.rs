@@ -104,22 +104,19 @@ fn descriptions(files: &[File<'_>]) -> Result<Vec<String>> {
         .iter()
         .map(|_| Entries::default())
         .collect();
-    let mut parser = sites::parser()?;
-    for source in &selected.sources {
-        sites::visit(&mut parser, source, |site| {
-            for &owner in &source.owners {
-                let project = selected.executables[owner];
-                match site {
-                    sites::Site::Method(ref display) => {
-                        entries[owner].methods.push(format!("{project}::{display}"))
-                    }
-                    sites::Site::Global => entries[owner]
-                        .globals
-                        .push(format!("{project}::top-level:{}", source.path)),
+    sites::discover(&selected.sources, |source, site| {
+        for &owner in &source.owners {
+            let project = selected.executables[owner];
+            match site {
+                sites::Site::Method(ref display) => {
+                    entries[owner].methods.push(format!("{project}::{display}"))
                 }
+                sites::Site::Global => entries[owner]
+                    .globals
+                    .push(format!("{project}::top-level:{}", source.path)),
             }
-        })?;
-    }
+        }
+    })?;
     finish(&selected, entries)
 }
 
@@ -166,6 +163,51 @@ mod tests {
                 "tools/A/app.csproj::top-level:tools/A/first.cs",
                 "tools/A/app.csproj::top-level:tools/A/second.cs",
             ]
+        );
+    }
+
+    #[test]
+    fn shared_graph_declarations_are_assigned_by_source_across_projects() {
+        let dir = tempfile::tempdir().unwrap();
+        let p = dir.path().join("p");
+        let a = dir.path().join("a");
+        let b = dir.path().join("b");
+        fs::write(&p, "<P><OutputType>Exe</OutputType></P>").unwrap();
+        fs::write(
+            &a,
+            "namespace A; static class First { static int Main(int arg) => arg; }",
+        )
+        .unwrap();
+        fs::write(&b, "namespace B; static class Second { static bool Main() => true; static int Other() => 1; }").unwrap();
+        let files = [
+            ("tools/B/B.cs", &b),
+            ("tools/A/A.csproj", &p),
+            ("tools/B/B.csproj", &p),
+            ("tools/A/A.cs", &a),
+        ]
+        .map(|(relative_path, full_path)| File {
+            relative_path,
+            full_path,
+        });
+        assert_eq!(
+            descriptions(&files).unwrap(),
+            [
+                "tools/A/A.csproj::A.First.Main(int)",
+                "tools/B/B.csproj::B.Second.Main()"
+            ]
+        );
+        fs::write(
+            &a,
+            "namespace A; static class First { static int Other(int arg) => arg; }",
+        )
+        .unwrap();
+        assert_eq!(
+            descriptions(&files).unwrap_err(),
+            (
+                FailureKind::InvalidOperation,
+                "tracked executable project has no discovered C# entry point: tools/A/A.csproj"
+                    .into()
+            )
         );
     }
 }

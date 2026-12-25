@@ -3084,6 +3084,10 @@
         {
           "kind": "test-execution",
           "to": "test:architecture-source-graph-tests"
+        },
+        {
+          "kind": "test-execution",
+          "to": "test:architecture-entries-tests"
         }
       ]
     },
@@ -3134,6 +3138,10 @@
         {
           "kind": "test-execution",
           "to": "test:architecture-source-graph-tests"
+        },
+        {
+          "kind": "test-execution",
+          "to": "test:architecture-entries-tests"
         }
       ]
     },
@@ -3146,6 +3154,10 @@
         {
           "kind": "test-execution",
           "to": "test:architecture-source-graph-tests"
+        },
+        {
+          "kind": "test-execution",
+          "to": "test:architecture-entries-tests"
         }
       ]
     },
@@ -3158,6 +3170,10 @@
         {
           "kind": "test-execution",
           "to": "test:architecture-source-graph-tests"
+        },
+        {
+          "kind": "test-execution",
+          "to": "test:architecture-entries-tests"
         }
       ]
     },
@@ -3170,6 +3186,10 @@
         {
           "kind": "test-execution",
           "to": "test:architecture-source-graph-tests"
+        },
+        {
+          "kind": "test-execution",
+          "to": "test:architecture-entries-tests"
         }
       ]
     },
@@ -3182,6 +3202,10 @@
         {
           "kind": "test-execution",
           "to": "test:architecture-source-graph-tests"
+        },
+        {
+          "kind": "test-execution",
+          "to": "test:architecture-entries-tests"
         }
       ]
     },
@@ -3194,6 +3218,10 @@
         {
           "kind": "test-execution",
           "to": "test:architecture-source-graph-tests"
+        },
+        {
+          "kind": "test-execution",
+          "to": "test:architecture-entries-tests"
         }
       ]
     },
@@ -3206,6 +3234,10 @@
         {
           "kind": "test-execution",
           "to": "test:architecture-source-graph-tests"
+        },
+        {
+          "kind": "test-execution",
+          "to": "test:architecture-entries-tests"
         }
       ]
     },
@@ -3218,6 +3250,10 @@
         {
           "kind": "test-execution",
           "to": "test:architecture-source-graph-tests"
+        },
+        {
+          "kind": "test-execution",
+          "to": "test:architecture-entries-tests"
         }
       ]
     },
@@ -3230,6 +3266,10 @@
         {
           "kind": "test-execution",
           "to": "test:architecture-source-graph-tests"
+        },
+        {
+          "kind": "test-execution",
+          "to": "test:architecture-entries-tests"
         }
       ]
     },

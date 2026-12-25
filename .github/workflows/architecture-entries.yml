@@ -4,6 +4,7 @@ on:
     paths:
       - 'architecture-entries/**'
       - 'architecture-policy/**'
+      - 'architecture-source-graph/**'
       - '.github/workflows/architecture-entries.yml'
       - '.config/mise/conf.d/chrono-harness.toml'
   push:
@@ -11,6 +12,7 @@ on:
     paths:
       - 'architecture-entries/**'
       - 'architecture-policy/**'
+      - 'architecture-source-graph/**'
       - '.github/workflows/architecture-entries.yml'
       - '.config/mise/conf.d/chrono-harness.toml'
 permissions:
