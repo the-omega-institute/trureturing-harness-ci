@@ -148,3 +148,28 @@ jobs:
           name: trureturing-review-queue-${{ matrix.platform }}
           path: ${{ runner.temp }}/trureturing-review-queue-${{ matrix.platform }}.tar.gz
           if-no-files-found: error
+
+      - name: Package the standalone formalization preflight
+        working-directory: ci-detect
+        run: |
+          archive="$RUNNER_TEMP/trureturing-formalization-capacity-${{ matrix.platform }}.tar.gz"
+          package=$(mktemp -d)
+          install -m 755 target/release/trureturing-formalization-capacity "$package/trureturing-admission"
+          install -m 644 directory-admission-limit "$package/"
+          # Keep the archive independent of installation times and gzip headers.
+          export TZ=UTC COPYFILE_DISABLE=1
+          touch -t 197001010000 "$package/trureturing-admission" "$package/directory-admission-limit"
+          pack_capacity() {
+            tar --format=ustar -cf - -C "$package" trureturing-admission directory-admission-limit | gzip -n
+          }
+          pack_capacity > "$archive"
+          pack_capacity > "$package/repeat.tar.gz"
+          cmp "$archive" "$package/repeat.tar.gz"
+          install_dir=$(mktemp -d)
+          tar -xzf "$archive" -C "$install_dir"
+          CAPACITY_UNDER_TEST="$install_dir/trureturing-admission" cargo test --locked --test formalization_capacity
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9
+        with:
+          name: trureturing-formalization-capacity-${{ matrix.platform }}
+          path: ${{ runner.temp }}/trureturing-formalization-capacity-${{ matrix.platform }}.tar.gz
+          if-no-files-found: error

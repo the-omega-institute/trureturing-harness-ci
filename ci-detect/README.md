@@ -41,3 +41,19 @@ Run `trureturing-seat-attempt --lane-verdicts LANE` with `LANE_FLIGHT_PREFIX` se
 Run `trureturing-seat-gate NAME WORKTREE CAP SINCE` with the seat waiter's `ps -axo pid=,ppid=,command=` snapshot on standard input. Set `OP_SCRATCH` to the research scratch directory and `OP_NAME_PREFIX` to the optional session prefix. The waiter supplies the Unix timestamp when the seat began waiting and retains its existing gate lock around this call. A grant prints the number of active flights and the requesting seat’s priority and exits 0. A busy physical worktree, full capacity or higher-priority waiter returns its reason and exits 1. Unreadable state returns 16.
 
 The production command calls the Verus-checked `seat_capacity`, `aged_seat` and `waiter_precedes` decisions. Process rows, runner argument rendering, waiter JSON and flight files, filesystem path resolution and the wall clock supply their inputs. The production tests include stale waiter PIDs, duplicate runner rows, a physical path alias and restoration of priority order.
+
+## Formalization directory preflight
+
+The `trureturing-formalization-capacity` archive installs `trureturing-admission`
+and its sibling `directory-admission-limit`. From the host root run
+`trureturing-admission formalization-capacity D5/DIRECTORY`. This profile
+provides only the preflight. It needs Git and the working tree.
+
+The command prints the limit and the direct regular file counts for the
+directory and its Blueprint mirror. Generated Blueprint Markdown is excluded.
+It exits 0 when both have room for one file, 1 when either is full, and 2
+on invalid input, an unreadable limit or an enumeration error. The release
+input matches the [pinned directory rule](https://github.com/the-omega-institute/trureturing-tools/blob/72f0b579ffd5c7bcedc034362be6267777b064eb/tools/StrataLint.Engine/Rules/RepositoryRules.Structure.cs#L138).
+Keep the limit aligned with the enforcement version used by the consumer.
+Verus checks the decision to admit one additional file to each count.
+Git, path and file metadata, parsing and output remain native operations.
