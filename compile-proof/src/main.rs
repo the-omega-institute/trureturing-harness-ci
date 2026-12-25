@@ -304,6 +304,20 @@ fn run(name: &str, interrupted: &AtomicUsize, response: &mut Response) -> Result
     Ok(0)
 }
 
+// exec preserves SIG_IGN, including SIGHUP inherited through nohup.
+// Query before installing either the cleanup or delivery handler.
+fn inherited_ignore(sig: libc::c_int) -> io::Result<bool> {
+    let mut action = std::mem::MaybeUninit::<libc::sigaction>::uninit();
+    // SAFETY: a null new action is read-only. On success sigaction fills
+    // the old action before we read its handler field.
+    unsafe {
+        if libc::sigaction(sig, std::ptr::null(), action.as_mut_ptr()) != 0 {
+            return Err(io::Error::last_os_error());
+        }
+        Ok(action.assume_init().sa_sigaction == libc::SIG_IGN)
+    }
+}
+
 fn propagate_signal(signal: &AtomicUsize) {
     let sig = signal.load(Ordering::SeqCst) as i32;
     if sig != 0 {
@@ -329,6 +343,9 @@ fn main() {
     let mut response = Response::default();
     let outcome = (|| -> Result<i32> {
         for sig in [libc::SIGINT, libc::SIGTERM, libc::SIGHUP] {
+            if inherited_ignore(sig)? {
+                continue;
+            }
             signal_hook::flag::register_usize(sig, Arc::clone(&signal), sig as usize)?;
             signal_hook::flag::register_conditional_default(sig, Arc::clone(&delivering))?;
         }

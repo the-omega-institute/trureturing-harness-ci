@@ -357,8 +357,42 @@ fn main() {
 }
 
 fn blocked_delivery(cli: &Path, bin: &Path, host: &Path, scratch: &Path) {
+    for ignored in [
+        None,
+        Some(libc::SIGHUP),
+        Some(libc::SIGINT),
+        Some(libc::SIGTERM),
+    ] {
+        check_delivery(cli, bin, host, scratch, ignored);
+    }
+}
+
+fn command_with_signals(cli: &Path, ignored: Option<i32>) -> Command {
+    use std::os::unix::process::CommandExt;
+    let mut command = Command::new(cli);
+    // SAFETY: only async-signal-safe calls run between fork and exec. Alter
+    // dispositions solely in this child, independently of the test runner.
+    unsafe {
+        command.pre_exec(move || {
+            for sig in [libc::SIGHUP, libc::SIGINT, libc::SIGTERM] {
+                let action = if Some(sig) == ignored {
+                    libc::SIG_IGN
+                } else {
+                    libc::SIG_DFL
+                };
+                if libc::signal(sig, action) == libc::SIG_ERR {
+                    return Err(std::io::Error::last_os_error());
+                }
+            }
+            Ok(())
+        });
+    }
+    command
+}
+
+fn check_delivery(cli: &Path, bin: &Path, host: &Path, scratch: &Path, ignored: Option<i32>) {
     use std::os::{fd::AsRawFd, unix::process::ExitStatusExt};
-    let mut child = Command::new(cli)
+    let mut child = command_with_signals(cli, ignored)
         .args(["compile-proof", BAN])
         .current_dir(host)
         .env_clear()
@@ -385,6 +419,39 @@ fn blocked_delivery(cli: &Path, bin: &Path, host: &Path, scratch: &Path) {
             child.wait_with_output().unwrap()
         );
     }
+    if let Some(sig) = ignored {
+        // SAFETY: this direct child is still unreaped.
+        assert_eq!(unsafe { libc::kill(child.id() as i32, sig) }, 0);
+        let mut stdout = child.stdout.take().unwrap();
+        let drain = std::thread::spawn(move || {
+            let mut bytes = Vec::new();
+            stdout.read_to_end(&mut bytes).unwrap();
+            bytes
+        });
+        let deadline = Instant::now() + Duration::from_secs(5);
+        while child.try_wait().unwrap().is_none() {
+            if Instant::now() >= deadline {
+                child.kill().unwrap();
+                child.wait().unwrap();
+                panic!("delivery did not recover after ignored signal {sig}");
+            }
+            std::thread::sleep(Duration::from_millis(10));
+        }
+        let output = child.wait_with_output().unwrap();
+        let bytes = drain.join().unwrap();
+        assert_eq!(output.status.code(), Some(0), "ignored signal {sig}");
+        assert!(output.stderr.is_empty());
+        assert!(bytes.starts_with(RESTORE.as_bytes()));
+        assert_eq!(
+            String::from_utf8(bytes)
+                .unwrap()
+                .matches("EXPECTED_DIAGNOSTIC ")
+                .count(),
+            1
+        );
+        assert_eq!(scratch.read_dir().unwrap().count(), 0);
+        return;
+    }
     // SAFETY: the child has not been reaped.
     assert_eq!(unsafe { libc::kill(child.id() as i32, libc::SIGTERM) }, 0);
     let deadline = Instant::now() + Duration::from_secs(2);
@@ -408,7 +475,7 @@ fn projected_fifo(cli: &Path, host: &Path, scratch: &Path) {
     use std::os::unix::{fs::OpenOptionsExt, process::ExitStatusExt};
 
     for signal in [Some(libc::SIGTERM), None] {
-        let mut child = Command::new(cli)
+        let mut child = command_with_signals(cli, None)
             .args(["compile-proof", BAN])
             .current_dir(host)
             .env_clear()

@@ -58,8 +58,9 @@ loop reports its own states and has no CLR tasks or cancellation token.
 A projected fixture copies host overrides before launching the CLR. A
 single in-process worker performs these copies in order. A blocked open
 does not prevent the caller from removing its scratch directory and
-terminating by signal. Once cleanup finishes, output writes use default
-signal termination. A success record follows the completed transcript
+terminating by signal. The CLI leaves inherited ignored dispositions for
+HUP, INT and TERM untouched. For the other signals in this set, output
+writes use default termination once cleanup finishes. A success record follows the completed transcript
 only if no interruption is pending.
 
 On interruption, forward the signal to the SDK process group, stop any
