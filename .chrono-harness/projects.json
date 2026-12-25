@@ -26,7 +26,9 @@
     "research-amend",
     "research-amend-tests",
     "admission-selftest",
-    "admission-selftest-tests"
+    "admission-selftest-tests",
+    "admission-check-fast",
+    "admission-check-fast-tests"
   ],
   "projects": [
     {
@@ -469,6 +471,43 @@
           "argv": [
             "-c",
             "cd admission-selftest && exec cargo test --locked -j2"
+          ]
+        }
+      }
+    },
+    {
+      "id": "admission-check-fast",
+      "kind": "production",
+      "language": "rust",
+      "root": "admission-check-fast",
+      "test_project": "admission-check-fast-tests",
+      "actions": {
+        "build": {
+          "operation": "build.admission-check-fast",
+          "tool": "sh",
+          "argv": [
+            "-c",
+            "cd admission-check-fast && exec cargo build --release --locked -j2"
+          ]
+        }
+      }
+    },
+    {
+      "id": "admission-check-fast-tests",
+      "kind": "test",
+      "language": "rust",
+      "root": "admission-check-fast/tests",
+      "tests_for": "admission-check-fast",
+      "test_groups": {
+        "admission-check-fast-tests": "execute"
+      },
+      "actions": {
+        "execute": {
+          "operation": "test.admission-check-fast",
+          "tool": "sh",
+          "argv": [
+            "-c",
+            "cd admission-check-fast && exec cargo test --locked -j2"
           ]
         }
       }

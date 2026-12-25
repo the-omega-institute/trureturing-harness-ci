@@ -29,7 +29,8 @@
       "operator-transfer-tests",
       "research-deposit-tests",
       "research-amend-tests",
-      "admission-selftest-tests"
+      "admission-selftest-tests",
+      "admission-check-fast-tests"
     ],
     "bind": [
       "base",
