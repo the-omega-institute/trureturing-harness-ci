@@ -370,6 +370,59 @@ pub fn xml_declaration(version: &[u8], standalone: Option<&[u8]>,
     }
 }
 
+/// A named prefix cannot be bound to an empty URI. The default can be reset.
+pub fn valid_namespace_binding(prefixed: bool, uri: &[u8]) -> (ok: bool)
+    ensures ok == (!prefixed || uri@.len() > 0),
+{
+    !prefixed || !uri.is_empty()
+}
+
+/// The caller removes only XML whitespace from a decoded xml:space value.
+pub fn valid_xml_space(value: &[u8]) -> (ok: bool)
+    ensures ok == (value@ == "default".spec_bytes() || value@ == "preserve".spec_bytes()),
+{
+    equal(value, "default".as_bytes()) || equal(value, "preserve".as_bytes())
+}
+
+pub open spec fn member(unit: u16, ranges: &[(u16, u16)]) -> bool {
+    exists|j: int| 0 <= j < ranges.len() && #[trigger] ranges@[j].0 <= unit <= ranges@[j].1
+}
+
+fn in_ranges(unit: u16, ranges: &[(u16, u16)]) -> (found: bool)
+    ensures found == member(unit, ranges),
+{
+    let mut i = 0;
+    while i < ranges.len()
+        invariant
+            i <= ranges.len(),
+            forall|j: int| 0 <= j < i ==> !(#[trigger] ranges@[j].0 <= unit <= ranges@[j].1),
+        decreases ranges.len() - i,
+    {
+        if ranges[i].0 <= unit && unit <= ranges[i].1 {
+            assert(ranges@[i as int].0 <= unit <= ranges@[i as int].1);
+            return true;
+        }
+        i += 1;
+    }
+    false
+}
+
+/// XML 1.0 fourth edition uses separate NCName start and continuation sets.
+pub fn xml_name_unit(unit: u16, first: bool, starts: &[(u16, u16)], extra: &[(u16, u16)]) -> (ok: bool)
+    ensures ok == (member(unit, starts) || (!first && member(unit, extra))),
+{
+    in_ranges(unit, starts) || (!first && in_ranges(unit, extra))
+}
+
+/// An unmarked stream initially promotes one byte per code unit. A name
+/// continuation means a PI. Otherwise a declaration needs XML whitespace.
+pub fn xml_initial_unit(byte: u8, starts: &[(u16,u16)], extra: &[(u16,u16)]) -> (ok: bool)
+    ensures ok == (byte == 9 || byte == 10 || byte == 13 || byte == 32 || byte == 58
+        || member(byte as u16, starts) || member(byte as u16, extra)),
+{
+    matches!(byte, 9 | 10 | 13 | 32 | 58) || xml_name_unit(byte as u16, false, starts, extra)
+}
+
 /// The text decoder has already consumed the file's optional BOM.
 pub fn xml_start(text: &[u8]) -> (ok: bool)
     ensures ok == (text.len() < 3 || text@[0] != 0xef || text@[1] != 0xbb || text@[2] != 0xbf),

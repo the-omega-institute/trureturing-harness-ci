@@ -80,6 +80,18 @@ fn read_text(path: &Path, xml: bool) -> Result<(Encoding, String), (FailureKind,
     })?;
     let (encoding, body) = detect(&raw, xml);
     let text = if xml && encoding == Encoding::Utf8 && raw.len() == body.len() {
+        // Only the unmarked stream probes this byte before decoding UTF-8.
+        if let [b'<', b'?', b'x', b'm', b'l', byte, ..] = body
+            && !projects::valid_initial_unit(*byte)
+        {
+            return Err((
+                FailureKind::UnsupportedSyntax,
+                format!(
+                    "{}: invalid or incompatible XML declaration",
+                    path.display()
+                ),
+            ));
+        }
         decode_unmarked_xml(body)
     } else {
         decode(body, encoding, xml)
