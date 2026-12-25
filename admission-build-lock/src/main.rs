@@ -1,6 +1,7 @@
 mod fixture;
 mod policy;
 mod process;
+mod skip_lock;
 
 use std::env;
 use std::ffi::{OsStr, OsString};
@@ -13,6 +14,14 @@ use unicode_general_category::{GeneralCategory, get_general_category};
 
 const CASE: &str = "test_missing_git_identity_fails_before_producer";
 const MARKER: &str = "producer entered";
+const SKIP_CASE: &str = "test_skip_lock_runs_while_another_build_holds_lock_without_releasing_it";
+
+#[derive(Clone, Copy)]
+enum Case {
+    MissingIdentity,
+    SkipLock,
+}
+
 const NAME: &str = "trureturing-cache-publish-contracts";
 const DASH: &str = "----------------------------------------------------------------------";
 const RULE: &str = "======================================================================";
@@ -96,6 +105,7 @@ fn diagnostic(error: &io::Error) -> String {
         libc::EISDIR => "IsADirectoryError",
         libc::ECHILD => "ChildProcessError",
         libc::EPIPE => "BrokenPipeError",
+        libc::EAGAIN | libc::EINPROGRESS | libc::EALREADY => "BlockingIOError",
         libc::ESRCH => "ProcessLookupError",
         _ => "OSError",
     };
@@ -280,19 +290,23 @@ fn try_run(
             return Ok(1);
         }
     };
-    if case != CASE {
+    let (selected, name) = if case == CASE {
+        (Case::MissingIdentity, CASE)
+    } else if case == SKIP_CASE {
+        (Case::SkipLock, SKIP_CASE)
+    } else {
         writeln!(
             out,
             "{NAME}: unimplemented build-lock case: {}",
             displayed_os(&case)
         )?;
         return Ok(1);
-    }
-    let label = format!("{CASE} (lean_build_lock_contract.LeanBuildLockTests.{CASE})");
+    };
+    let label = format!("{name} (lean_build_lock_contract.LeanBuildLockTests.{name})");
     let start = Instant::now();
     write!(out, "{label} ... ")?;
     out.flush()?;
-    let report = fixture::run(&repo, commands);
+    let report = fixture::run(&repo, commands, selected);
     report.finish(out, &label, start.elapsed())
 }
 

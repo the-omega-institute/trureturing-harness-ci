@@ -1,6 +1,6 @@
 //! The synthetic repositories and launcher inputs of LeanBuildLockTests.
-use crate::Report;
 use crate::process::Commands;
+use crate::{Case, Report, skip_lock};
 use nix::sys::signal::Signal;
 use nix::unistd::{AccessFlags, access};
 use std::env;
@@ -15,7 +15,7 @@ pub const WRAPPER: &str = "tools/scripts/worktree/lean-cache-run.sh";
 pub const ADAPTER: &str = "tools/scripts/worktree/lean-git/git";
 pub const PROFILE: &str = ".config/mise/conf.d/reg-interface.toml";
 
-fn path_error(error: io::Error, path: &Path) -> io::Error {
+pub(super) fn path_error(error: io::Error, path: &Path) -> io::Error {
     io::Error::other(format!(
         "{}: {}",
         super::diagnostic(&error),
@@ -89,6 +89,7 @@ fn scenario(
     dir: &Path,
     commands: &mut impl Commands,
     report: &mut Report,
+    selected: Case,
 ) -> io::Result<()> {
     let root = dir.join("main checkout");
     copy_sources(repo, &root)?;
@@ -152,7 +153,11 @@ fn scenario(
     let mut path = bin.into_os_string();
     path.push(":");
     path.push(env::var_os("PATH").ok_or_else(|| io::Error::other("KeyError: 'PATH'"))?);
-    let mut cmd = Command::new("bash");
+    let program = match selected {
+        Case::MissingIdentity => "bash",
+        Case::SkipLock => "make",
+    };
+    let mut cmd = Command::new(program);
     cmd.env("FULL_BUILD", "1")
         .env("PATH", path)
         .env("STRATALINT_LEAN_PRODUCER_DLL", "")
@@ -183,6 +188,11 @@ fn scenario(
         cmd.env_remove(key);
     }
 
+    if let Case::SkipLock = selected {
+        skip_lock::run(dir, &cmd, commands, report);
+        return Ok(());
+    }
+
     let other = dir.join("not a repository");
     copy_sources(repo, &other)?;
     cmd.current_dir(other)
@@ -194,7 +204,7 @@ fn scenario(
     Ok(())
 }
 
-pub fn run(repo: &Path, commands: &mut impl Commands) -> Report {
+pub fn run(repo: &Path, commands: &mut impl Commands, selected: Case) -> Report {
     let mut report = Report::default();
     let dir = match tempfile::Builder::new()
         .prefix("lean-build-lock-")
@@ -206,7 +216,7 @@ pub fn run(repo: &Path, commands: &mut impl Commands) -> Report {
             return report;
         }
     };
-    if let Err(error) = scenario(repo, dir.path(), commands, &mut report) {
+    if let Err(error) = scenario(repo, dir.path(), commands, &mut report, selected) {
         report.errors.push(error);
     }
     if let Err(error) = dir.close() {

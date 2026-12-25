@@ -1120,3 +1120,6 @@ fn missing_path_is_reported_after_git_setup_before_launch() {
     assert!(text.contains("\nKeyError: 'PATH'\n"), "{text}");
     io::stdout().write_all(text.as_bytes()).unwrap();
 }
+
+#[path = "skip_lock.rs"]
+mod skip_lock_tests;

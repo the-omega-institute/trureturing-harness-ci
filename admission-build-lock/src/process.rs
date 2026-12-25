@@ -8,12 +8,11 @@ use std::os::unix::ffi::OsStringExt;
 use std::os::unix::process::{CommandExt, ExitStatusExt};
 use std::process::{Child, ChildStdin, Command, ExitStatus, Stdio};
 
-fn decode_error(error: std::string::FromUtf8Error) -> io::Error {
-    let utf8 = error.utf8_error();
+fn decode_error(bytes: &[u8], utf8: std::str::Utf8Error) -> io::Error {
     let start = utf8.valid_up_to();
-    let first = error.as_bytes()[start];
+    let first = bytes[start];
     let (len, reason) = match utf8.error_len() {
-        None => (error.as_bytes().len() - start, "unexpected end of data"),
+        None => (bytes.len() - start, "unexpected end of data"),
         Some(n) if (0xc2..=0xf4).contains(&first) => (n, "invalid continuation byte"),
         Some(n) => (n, "invalid start byte"),
     };
@@ -77,7 +76,7 @@ unsafe impl Send for ExecList {}
 // SAFETY: neither the array nor its pointees can be mutated through shared access.
 unsafe impl Sync for ExecList {}
 
-// Both programs are bare names. Like subprocess, search the child's PATH
+// The programs are bare names. Like subprocess, search the child's PATH
 // after chdir and never interpret an unrecognized executable via /bin/sh.
 fn direct_exec(command: &mut Command, new_session: bool) -> io::Result<()> {
     let mut env: BTreeMap<_, _> = std::env::vars_os().collect();
@@ -183,6 +182,8 @@ pub struct Session<L, I, O> {
     leader: L,
     input: Option<I>,
     output: Option<O>,
+    text: String,
+    partial: Vec<u8>,
 }
 
 impl<L: Leader, I: Write, O: Read> Session<L, I, O> {
@@ -191,7 +192,53 @@ impl<L: Leader, I: Write, O: Read> Session<L, I, O> {
             leader,
             input: Some(input),
             output: Some(output),
+            text: String::new(),
+            partial: Vec::new(),
         }
+    }
+
+    // Text-mode readline decodes an entire read before returning its first
+    // line, even if a bad byte follows the newline. Keep the valid remainder
+    // and any incomplete code point for the waiter's second acknowledgement.
+    pub fn line(&mut self) -> io::Result<String> {
+        let output = self.output.as_mut().expect("open stdout");
+        let mut buf = [0; 8192];
+        loop {
+            if let Some(end) = self.text.find(['\r', '\n']) {
+                let tail = &self.text[end..];
+                if tail != "\r" {
+                    let len = if tail.starts_with("\r\n") { 2 } else { 1 };
+                    let line = format!("{}\n", &self.text[..end]);
+                    self.text.drain(..end + len);
+                    return Ok(line);
+                }
+            }
+            let n = match output.read(&mut buf) {
+                Err(error) if error.kind() == io::ErrorKind::Interrupted => continue,
+                result => result?,
+            };
+            self.partial.extend_from_slice(&buf[..n]);
+            let valid = match std::str::from_utf8(&self.partial) {
+                Ok(all) => all,
+                Err(error) if n != 0 && error.error_len().is_none() => {
+                    std::str::from_utf8(&self.partial[..error.valid_up_to()]).expect("valid prefix")
+                }
+                Err(error) => return Err(decode_error(&self.partial, error)),
+            };
+            self.text.push_str(valid);
+            self.partial.drain(..valid.len());
+            if n == 0 {
+                return Ok(std::mem::take(&mut self.text).replace('\r', "\n"));
+            }
+        }
+    }
+
+    // Unlike communicate, finish_phase keeps stdin open and propagates EPIPE.
+    pub fn finish_phase(&mut self) -> io::Result<i32> {
+        let input = self.input.as_mut().expect("open stdin");
+        input.write_all(b"0\n")?;
+        input.flush()?;
+        self.leader.wait()
     }
 
     pub(crate) fn communicate(&mut self) -> io::Result<(i32, String)> {
@@ -210,7 +257,8 @@ impl<L: Leader, I: Write, O: Read> Session<L, I, O> {
             .read_to_end(&mut bytes)?;
         self.output.take();
         let status = self.leader.wait()?;
-        let text = String::from_utf8(bytes).map_err(decode_error)?;
+        let text =
+            String::from_utf8(bytes).map_err(|e| decode_error(e.as_bytes(), e.utf8_error()))?;
         Ok((status, text.replace("\r\n", "\n").replace('\r', "\n")))
     }
 

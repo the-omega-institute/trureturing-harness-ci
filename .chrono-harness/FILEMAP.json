@@ -3350,7 +3350,31 @@
       ]
     },
     {
+      "path": "admission-build-lock/src/skip_lock.rs",
+      "owner": "admission-build-lock",
+      "surface": "product",
+      "cost": "unmeasured",
+      "edges": [
+        {
+          "kind": "test-execution",
+          "to": "test:admission-build-lock-tests"
+        }
+      ]
+    },
+    {
       "path": "admission-build-lock/tests/build_lock.rs",
+      "owner": "admission-build-lock-tests",
+      "surface": "product",
+      "cost": "unmeasured",
+      "edges": [
+        {
+          "kind": "test-execution",
+          "to": "test:admission-build-lock-tests"
+        }
+      ]
+    },
+    {
+      "path": "admission-build-lock/tests/skip_lock.rs",
       "owner": "admission-build-lock-tests",
       "surface": "product",
       "cost": "unmeasured",

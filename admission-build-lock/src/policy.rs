@@ -67,6 +67,43 @@ pub fn judge(status: i32, output: &[u8], marker: &[u8]) -> (result: Assertion)
     Assertion::Passed
 }
 
+// A prefix without the line terminator never acknowledges a phase.
+pub fn exact_line(expected: &[u8], actual: &[u8]) -> (ok: bool)
+    ensures ok == (actual.len() == expected.len() && at(actual@, expected@, 0)),
+{
+    actual.len() == expected.len() && matches_at(actual, expected, 0)
+}
+
+#[derive(Debug, PartialEq, Eq)]
+pub enum Probe {
+    Passed,
+    UnexpectedlyFree,
+    Error,
+}
+
+// The first probe is assertRaises(BlockingIOError). After the last wait
+// the same nonblocking flock must succeed. Other errors never count as busy.
+pub fn probe(expect_held: bool, errno: Option<i32>, again: i32, already: i32, in_progress: i32)
+    -> (result: Probe)
+    ensures
+        (result == Probe::Passed) == (
+            (expect_held && (errno == Some(again) || errno == Some(already) ||
+                errno == Some(in_progress))) || (!expect_held && errno.is_none())),
+        (result == Probe::UnexpectedlyFree) == (expect_held && errno.is_none()),
+        (result == Probe::Error) == (errno.is_some() &&
+            (!expect_held || (errno != Some(again) && errno != Some(already) &&
+                errno != Some(in_progress)))),
+{
+    match errno {
+        None => if expect_held { Probe::UnexpectedlyFree } else { Probe::Passed },
+        Some(n) => if expect_held && (n == again || n == already || n == in_progress) {
+            Probe::Passed
+        } else {
+            Probe::Error
+        },
+    }
+}
+
 // Retain the first error other than a missing path component. If no
 // such error occurs the caller reports the final attempted path's errno.
 pub fn save_exec_error(saved: Option<i32>, errno: i32, missing: i32, not_dir: i32)

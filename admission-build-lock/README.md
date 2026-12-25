@@ -1,8 +1,8 @@
 # Admission build-lock contract
 
-This Unix executable runs one selected case for the
+This Unix executable runs either of two named cases for the
 [LeanCacheScript caller](https://github.com/the-omega-institute/trureturing-tools/blob/0fec2a109572746575deca258deb22cbe4aa9116/tools/tests/StrataLint.LeanCacheScript.Tests/LeanBuildLockScriptTests.cs).
-Keep the installed Admission selector on its pinned release. The other seven
+Keep the installed Admission selector on its pinned release. The other six
 named cases, the offline reader and whole-suite discovery are outside this
 slice. An unsupported selection fails without dispatching another runner.
 
@@ -21,31 +21,53 @@ cargo build --release --locked -j2
 target/release/trureturing-cache-publish-contracts build-lock \
   --repository "$TRURETURING_LEAN_CACHE_SCRIPT_INPUTS" \
   --case test_missing_git_identity_fails_before_producer
+target/release/trureturing-cache-publish-contracts build-lock \
+  --repository "$TRURETURING_LEAN_CACHE_SCRIPT_INPUTS" \
+  --case test_skip_lock_runs_while_another_build_holds_lock_without_releasing_it
 ~~~
 
-The Rust fixture creates a main checkout, two linked worktrees, a native
-producer and a directory without Git identity. It executes Git and Bash.
-The supplied launcher is the subject of the contract. With these inputs its
-Git lookup fails before lock acquisition, the reader or a producer can run.
-There is no Tools install, managed test runner, interpreter dependency for
-the Rust command, archive builder or fallback. Other launcher paths may
-have their own dependencies. Run only against trusted inputs.
+The Rust fixture creates a main checkout, two linked worktrees and a native
+producer. Run only against trusted inputs. The fixture does not invoke the
+managed suite or the Python runner. The supplied Makefile and launcher are
+the subjects of the tests and retain their own dependencies.
+
+The missing-identity case runs Bash outside any repository. Its Git lookup
+fails before lock acquisition. The runner sends the phase reply, drains
+combined output and waits for the leader. The first assertion requires a
+nonzero status. The next excludes the literal producer marker anywhere in
+the output. Early closure of this child's stdin is benign.
+
+The skip-lock case runs Make with D5.Probe in three independent sessions.
+The main checkout enters first. The first linked tree enters with
+LEAN_SKIP_LOCK=1. The second linked tree must report waiting with
+LEAN_SKIP_LOCK=0. Each phase reply writes and flushes a zero line. A
+broken pipe here is an error. After the bypass exits successfully, an
+exclusive nonblocking lock attempt on the main checkout's shared lock
+must encounter contention. After the holder exits successfully, the
+waiter must enter and exit successfully. The final probe must acquire the
+lock. Every failed check stops the protocol and cleanup runs in reverse
+launch order.
+
+The [consumer Makefile](https://github.com/the-omega-institute/trureturing/blob/f51d8e916e780ca60d5fd2f03ae3823d01f6108e/Makefile#L325-L332)
+requires a compiler profile absent from the synthetic tree. Its first Make
+diagnostic fails the initial line assertion. The [earlier consumer](https://github.com/the-omega-institute/trureturing/blob/550f924464951fd07039751fd7753a2cc9fb0b2c/Makefile#L333-L338)
+selects the supplied launcher in that tree. That launcher uses Python for
+its own descriptor-9 lock. Keep these inputs and outcomes separate. The
+runner does not patch the launcher, supply a missing profile or substitute
+a different Make target.
 
 Required inputs follow symlinks. A named pipe fails before opening it or
 starting Git, even when there is no writer. The optional profile is copied
 only if it resolves to a regular file. Path diagnostics preserve undecodable
 bytes as surrogate escapes.
 
-Git and Bash start by direct execve in PATH order. A failed attempt can be
+Git, Bash and Make start by direct execve in PATH order. A failed attempt can be
 followed by a working executable. If all attempts fail, report the first
 error other than ENOENT or ENOTDIR, or the last error if all were lookup
 misses. An executable format error never starts a fallback shell. Status
 127 from a successfully started launcher is an ordinary nonzero status.
 
-The command sends the original phase reply, drains combined output and
-waits for the leader. The first assertion requires nonzero status. The next
-excludes the literal producer marker anywhere in the output. Cleanup sends
-SIGKILL to the session's group even after a wait. A successful kill or
+Cleanup sends SIGKILL to the session's group even after a wait. A successful kill or
 ESRCH proceeds to wait and close any remaining pipes. Every other signal
 error remains visible. A denied kill with a live child can leave processes
 behind. The caller retains its external hang guard.
@@ -53,7 +75,7 @@ behind. The caller retains its external hang guard.
 The selected case emits the test name and result on stderr, leaves stdout
 empty and exits 0 for success or 1 for failure or error. Usage errors exit 2.
 A failed diagnostic write or flush exits 120. An initial report failure
-prevents fixture setup. Early closure of the child's input is independent.
+prevents fixture setup.
 Missing option values fail before a later occurrence can replace them.
 Option recognition uses raw names, including unambiguous prefixes. Repository
 lookup precedes the test banner. Unix access checks and signal names use nix.
@@ -67,11 +89,12 @@ again. Neither step changes a host pin.
 ## Verification and origin
 
 Run the registered admission-build-lock-tests unit. Its Rust tests substitute
-Git, launcher I/O, waits and group signals at their boundaries. The pinned
+Git, Make, launcher I/O, waits and group signals at their boundaries. The pinned
 Verus check in the [workflow](../.github/workflows/admission-build-lock.yml)
 verifies the production byte search, assertion priority, group error policy,
-option precedence, exec error retention and final exit decision in
-[policy.rs](src/policy.rs). File operations, PATH construction, execve,
+option precedence, exec error retention, exact line comparisons, lock
+probe decisions and final exit decisions in
+[policy.rs](src/policy.rs). File operations, flock, PATH construction, execve,
 Git, session creation, OS signals, stream transport, option name lookup,
 Unicode classification, UTF-8 decoding, reporting and clock readings are
 outside the proof.
