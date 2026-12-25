@@ -334,3 +334,17 @@ fn propagates_git_error_and_refuses_an_unmerged_index() {
         )
     );
 }
+
+#[test]
+fn sl003_counts_a_new_output_once_and_never_wraps() {
+    for (count, existing, expected) in [
+        (95, false, true),
+        (96, true, true),
+        (96, false, false),
+        (97, true, false),
+        (usize::MAX, false, false),
+        (usize::MAX, true, false),
+    ] {
+        assert_eq!(decision::has_room(count, existing), expected);
+    }
+}

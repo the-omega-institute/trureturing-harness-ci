@@ -60,15 +60,6 @@ jobs:
           mise install http:verus
           mise exec http:verus -- verus --crate-type=lib --no-cheating --no-external-by-default \
             ci-detect/src/route/decision.rs -o "$RUNNER_TEMP/manifest-route-policy.rlib"
-      - name: Bind SL-003 to the pinned original enforcement source
-        run: |
-          source="https://raw.githubusercontent.com/the-omega-institute/trureturing-tools/2135d2cca4cccfeaee8f9901f84974b74722714e/tools/StrataLint.Engine/Rules/RepositoryRules.Structure.cs"
-          curl --fail --silent --show-error --location "$source" --output "$RUNNER_TEMP/RouteStructure.cs"
-          printf '%s  %s\n' 4c74003357ae6f60eacfbf40fa8904373a4dfa5ea3629d045d9b9ac06d787ce2 "$RUNNER_TEMP/RouteStructure.cs" | sha256sum --check
-          historical=$(sed -n 's/^    internal const int DirectoryFileLimit = \([0-9][0-9]*\);$/\1/p' "$RUNNER_TEMP/RouteStructure.cs")
-          production=$(sed -n 's/^pub const DIRECTORY_FILE_LIMIT: usize = \([0-9][0-9]*\);$/\1/p' ci-detect/src/route/decision.rs)
-          test -n "$historical"
-          test "$historical" = "$production"
   package:
     needs: proof
     strategy:
