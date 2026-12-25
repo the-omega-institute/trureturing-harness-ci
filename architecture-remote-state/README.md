@@ -1,0 +1,69 @@
+# Architecture remote state
+
+This Rust library implements the 13 methods and 16 cases of
+[RemoteStateEarlyFeedbackPolicyTests](https://github.com/the-omega-institute/trureturing-tools/blob/372fa6de8bc85967fceddb2be5e3226894c80fa1/tools/tests/StrataLint.ArchitectureTests/RepositoryIo/RemoteStateIndependencePolicyTests.cs#L10-L293).
+It reports the [recognized shapes](https://github.com/the-omega-institute/trureturing-tools/blob/372fa6de8bc85967fceddb2be5e3226894c80fa1/tools/tests/StrataLint.ArchitectureTests/RepositoryIo/RemoteStateIndependencePolicy.cs#L44-L328)
+in inert C# text. It makes no claim about remote reachability. It never
+executes source, launches a command or contacts an endpoint.
+
+## Runner contract
+
+Select entries in `CASES` by original identity. Preserve all four revision
+arguments and the truncated display of the file argument. The array follows
+the recorded invocation start order. The five identity fields come from the
+[ArchitectureTests project](https://github.com/the-omega-institute/trureturing-tools/tree/372fa6de8bc85967fceddb2be5e3226894c80fa1/tools/tests/StrataLint.ArchitectureTests)
+and the [fixed assembly](https://github.com/the-omega-institute/trureturing-harness-ci/releases/tag/current-admission-v0.1.0-alpha.92.pr.459).
+The comparison report SHA-256 is
+`c18262b0844a9d6954a6ec61539521900f436d540a43ff1b0d84172bc8af4cfe`.
+The library has no report input or output.
+
+```text
+runner -> selected Case -> execute(path) -> inspect(path, text) -> findings
+       -> first failed assertion or Passed -> Observation
+```
+
+Call `case.execute(worktree_command_tests)` inside the timer for that row.
+Use `case.required_path()` to identify the one input that needs resolution.
+The caller owns selection, source authentication, overrides and errors during
+lookup. Supply the actual selected path for `WORKTREE`. The other 15 calls
+ignore the path and inspect [inert fixture strings](src/fixtures.rs). The
+HTTP case inspects the loopback input only after the live-shaped example
+meets its assertions. Four theory cases instantiate their own revision.
+`evaluate(path)` calls all 16 separately when individual timing is unnecessary.
+
+For the file row each execution reads the selected file anew. A read error
+returns `InvalidOperation` with the failing path and I/O message. Syntax
+errors are findings, so they can fail the original collection assertion.
+An assertion failure preserves its kind and witness. Other cases can still
+run. Only `Passed` satisfies a selected case. The runner owns aggregate
+status, coverage and optional export. No persistence or installation is
+required. Restoring the input takes effect on the next call.
+
+## Syntax and verification
+
+The parser uses the same tree-sitter C# grammar and identifier decoding as
+[check-fast-policy](../check-fast-policy/src/csharp.rs), with local syntax
+projection for these shapes. A Unicode category match removes format
+characters from identifier values. Invocation recognition follows syntax
+nodes, method-local declarations and initializer chains with cycle detection.
+The first pass collects syntax errors. The next pass inspects invocations
+in source traversal order. The last checks constructor-based
+`ProcessStartInfo` declarations and their argument lists. Original messages,
+paths and physical lines accompany shape matches.
+
+The [production Verus unit](src/policy.rs) verifies byte equality, allowed
+revisions, dispatch and minimum arity, command sets, the operand scan up to
+`--`, HTTP and process decisions over projected facts and the ordering of
+count, location and detail checks. Run locked Rust tests in this directory
+and use the [strict workflow command](../.github/workflows/architecture-remote-state.yml)
+from the repository root. The native grammar needs a C compiler at build time.
+
+File selection and decoding, tree-sitter parsing and recovery, conditional
+source masking, names and literal decoding, alias traversal, URI projection,
+finding order, comparison inputs and diagnostic rendering are trusted.
+The parser uses syntax only. Symbol binding, helper bodies reached through
+other calls, reflection, arbitrary property assignments and generated sources
+are outside the recognition contract. Conditional expression nesting beyond
+128 levels reports unsupported syntax as a finding. General Roslyn error
+recovery, all dialects of System.Uri and exact xUnit formatting on arbitrary
+malformed input are unverified.

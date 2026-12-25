@@ -274,6 +274,12 @@
       "tracked": false
     },
     {
+      "path": "architecture-remote-state/target/",
+      "owner": "architecture-remote-state",
+      "kind": "build-output",
+      "tracked": false
+    },
+    {
       "path": "architecture-policy/target/",
       "owner": "architecture-policy",
       "kind": "build-output",

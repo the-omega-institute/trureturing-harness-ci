@@ -31,6 +31,7 @@
       "research-deposit/target/",
       "research-amend/target/",
       "trx-writer/target/",
+      "architecture-remote-state/target/",
       "architecture-policy/target/",
       "architecture-inputs/target/",
       "check-fast-capacity/target/",
@@ -49,6 +50,12 @@
     "registration_config": ".chrono-harness/config.json",
     "facts_config": ".chrono-harness/config.json",
     "units": {
+      "architecture-remote-state-tests": {
+        "tests": [
+          "test:architecture-remote-state-tests"
+        ],
+        "report_path": ".chrono-harness/state/architecture-remote-state-tests/check.json"
+      },
       "readings-tests": {
         "tests": [
           "test:readings-tests"

@@ -1,0 +1,479 @@
+use architecture_remote_state::{
+    CASES, FailureKind, Finding, Outcome, WORKTREE, evaluate, inspect,
+};
+use std::{collections::HashSet, fs};
+
+fn method(body: &str) -> Vec<Finding> {
+    inspect(
+        "Test.cs",
+        &format!(
+            "class T {{ void M() {{\nvar checkout = TestRepositoryLayout.FindRoot();\n{body}\n}} }}"
+        ),
+    )
+}
+
+fn ops(body: &str) -> Vec<String> {
+    method(body).into_iter().map(|f| f.operation).collect()
+}
+
+#[test]
+fn identities_and_independent_execution() -> std::io::Result<()> {
+    let dir = tempfile::tempdir()?;
+    let path = dir.path().join("input");
+    fs::write(&path, "class T {}")?;
+    let rows = evaluate(&path);
+    assert_eq!(
+        rows.iter().map(|r| r.test_id).collect::<HashSet<_>>().len(),
+        16
+    );
+    assert_eq!(
+        rows.iter()
+            .map(|r| r.method_name)
+            .collect::<HashSet<_>>()
+            .len(),
+        13
+    );
+    assert_eq!(
+        CASES
+            .iter()
+            .filter_map(|c| c.required_path())
+            .collect::<Vec<_>>(),
+        [WORKTREE]
+    );
+    for (case, row) in CASES.into_iter().zip(&rows) {
+        assert_eq!(row, &case.execute(&path));
+        assert_eq!(row.assembly, "StrataLint.ArchitectureTests");
+        assert_eq!(
+            row.class_name,
+            "StrataLint.ArchitectureTests.RemoteStateEarlyFeedbackPolicyTests"
+        );
+        assert_eq!(row.outcome, Outcome::Passed, "{}", row.display_name);
+    }
+    assert!(
+        rows[5]
+            .display_name
+            .ends_with("(relativePath: \"tools/tests/StrataLint.Tests/Commands/WorktreeComm\"···)")
+    );
+    for (row, (rev, id)) in rows[6..10].iter().zip([
+        ("refs/tags/v1", "f575501a-1640-eb58-d9db-3f09b00371e5"),
+        ("refs/heads/dev", "d2aa4ee0-ebaf-cc79-5ba1-1257bca706d0"),
+        ("HEAD~1", "557e6258-0cfe-f423-ddd2-8255d993b04f"),
+        (
+            "0123456789012345678901234567890123456789",
+            "d58168ee-1323-10d9-d980-11e35a59185e",
+        ),
+    ]) {
+        assert_eq!(row.test_id, id);
+        assert_eq!(
+            row.display_name,
+            format!(
+                "{}.RealRepositoryOnlyHeadAndBaseReferencesAreAllowed(revision: \"{rev}\")",
+                row.class_name
+            )
+        );
+    }
+    Ok(())
+}
+
+#[test]
+fn read_failure_overrides_and_recovery_do_not_change_other_cases() -> std::io::Result<()> {
+    let dir = tempfile::tempdir()?;
+    let path = dir.path().join("override.cs");
+    let missing = evaluate(&path);
+    for (i, row) in missing.iter().enumerate() {
+        if i == 5 {
+            assert!(
+                matches!(&row.outcome,Outcome::Failed{kind:FailureKind::InvalidOperation,message} if message.contains("override.cs"))
+            );
+        } else {
+            assert_eq!(row.outcome, Outcome::Passed);
+        }
+    }
+    let source =
+        "class Test {\r\nvoid F() {\r\nRunGit(RepositoryLayout.FindRoot(), \"pull\");\r\n} }";
+    for bytes in [
+        source.as_bytes().to_vec(),
+        [b"\xef\xbb\xbf".as_slice(), source.as_bytes()].concat(),
+        [0xfe, 0xff]
+            .into_iter()
+            .chain(source.encode_utf16().flat_map(u16::to_be_bytes))
+            .collect(),
+        [255, 254, 0, 0]
+            .into_iter()
+            .chain(source.chars().flat_map(|c| (c as u32).to_le_bytes()))
+            .collect(),
+    ] {
+        fs::write(&path, &bytes)?;
+        assert_eq!(
+            CASES[5].execute(&path).outcome,
+            Outcome::Failed {
+                kind: FailureKind::Assertion,
+                message: format!(
+                    "Assert.Empty() Failure: Collection was not empty\nCollection: [{WORKTREE}:3: git pull: early-feedback shape match, not a remote-unreachability proof: real checkout command contacts a repository remote]"
+                )
+            }
+        );
+        assert_eq!(fs::read(&path)?, bytes);
+    }
+    fs::write(&path, "class T { void M( {")?;
+    assert!(
+        matches!(CASES[5].execute(&path).outcome,Outcome::Failed{kind:FailureKind::Assertion,message} if message.contains("unrecognized C#"))
+    );
+    fs::write(&path, "class T { string s=\"git fetch\"; }")?;
+    assert!(evaluate(&path).iter().all(|o| o.outcome == Outcome::Passed));
+    assert_eq!(fs::read_dir(dir.path())?.count(), 1);
+    Ok(())
+}
+
+#[test]
+fn gateway_requires_the_original_literal_and_reports_a_physical_location() {
+    let read = |expr: &str| {
+        method(&format!(
+            "var gateway=new GitRepositoryGateway(checkout);\n(gateway).ReadRevisionFile({expr});"
+        ))
+    };
+    for expr in [
+        r#""HEAD""#,
+        r#"@"HEAD^1""#,
+        r#""H\u0045AD""#,
+        r#""HEA\x44""#,
+        r#""""HEAD""""#,
+    ] {
+        assert!(read(expr).is_empty(), "{expr}");
+    }
+    for expr in [
+        r#""refs/heads/dev""#,
+        r#""refs/tags/v1""#,
+        r#""HEAD~1""#,
+        r#""0123456789012345678901234567890123456789""#,
+        r#""head""#,
+        r#"("HEAD")"#,
+        r#""HE" + "AD""#,
+        r#"$"HEAD""#,
+        r#""HEAD"u8"#,
+        "revision",
+        "",
+    ] {
+        assert_eq!(
+            read(expr),
+            [Finding {
+                path: "Test.cs".into(),
+                line: 4,
+                operation: "disallowed revision".into(),
+                message: "real checkout revision is not head or base (HEAD or HEAD^1)".into()
+            }],
+            "{expr}"
+        );
+    }
+}
+
+#[test]
+fn aliases_use_the_method_scope_and_break_cycles() {
+    let findings = method(
+        r#"
+        var first = second;
+        var second = first;
+        var a = checkout;
+        var g = (new Namespace.GitRepositoryGateway(a));
+        var alias = (g);
+        alias.InspectAdmissionTopology();
+        first.ReadRevision("unresolved");
+        new GitRepositoryGateway((a)).ReadRevision("origin/dev");
+        new GitRepositoryGateway(Wrap(N.TestRepositoryLayout.FindRoot())).ReadRevision("dev");
+        alias.ReadRevision("dev");
+    "#,
+    );
+    assert_eq!(
+        findings.iter().map(|f| f.line).collect::<Vec<_>>(),
+        [9, 12, 13]
+    );
+    assert_eq!(
+        findings[0].message,
+        "real checkout topology inspection calls git ls-remote"
+    );
+    assert!(
+        inspect(
+            "X.cs",
+            r#"class T {
+        void A(){var x = TestRepositoryLayout.FindRoot();}
+        void B(){RunGit(x,"fetch");}
+    }"#
+        )
+        .is_empty()
+    );
+    assert_eq!(
+        ops(r#"void Local(){RunGit(checkout, "fetch");}"#),
+        ["git fetch"]
+    );
+}
+
+#[test]
+fn remote_commands_and_revision_operand_boundaries() {
+    for command in ["fetch", "pull", "ls-remote"] {
+        assert_eq!(
+            ops(&format!("RunGit(checkout,\"{command}\");")),
+            [format!("git {command}")]
+        );
+    }
+    for cmd in [
+        "branch",
+        "cat-file",
+        "checkout",
+        "diff",
+        "log",
+        "ls-tree",
+        "merge-base",
+        "reset",
+        "rev-parse",
+        "show",
+        "switch",
+    ] {
+        let run = |tail: &str| ops(&format!("RunGit(checkout,\"{cmd}\",{tail});"));
+        assert!(run(r#""-n","HEAD^1","HEAD","--",unknown,"origin/dev""#).is_empty());
+        for args in [
+            "unknown",
+            r#""""#,
+            r#""HEAD","dev","--""#,
+            r#""--all","HEAD~1""#,
+        ] {
+            assert_eq!(run(args), ["disallowed revision"], "{cmd} {args}");
+        }
+    }
+    assert_eq!(
+        ops(
+            r#"RunGit(checkout, command); RunGit(checkout,"status",arg); RunGit(checkout); RunGit(fixture.Path,"fetch");"#
+        ),
+        ["git command"]
+    );
+}
+
+#[test]
+fn process_arrays_keep_unknown_values_and_skip_spreads() {
+    let run = |args: &str| {
+        ops(&format!(
+            "N.BoundedProcessRunner.Run(\"/usr/bin/git\",{args},checkout);"
+        ))
+    };
+    for args in [
+        r#"["fetch"]"#,
+        r#"new []{"fetch"}"#,
+        r#"new string[]{"fetch"}"#,
+        r#"[..rest,"fetch"]"#,
+    ] {
+        assert_eq!(run(args), ["git fetch"]);
+    }
+    for args in ["[]", "values", "new string[2]", "[unknown]"] {
+        assert_eq!(run(args), ["git command"]);
+    }
+    assert_eq!(run(r#"["show",dynamicArg]"#), ["disallowed revision"]);
+    assert!(ops(r#"BoundedProcessRunner.Run("notgit",["fetch"],checkout); BoundedProcessRunner.Run("git",["fetch"],tmp);"#).is_empty());
+}
+
+#[test]
+fn cli_and_http_are_inspected_without_execution() {
+    for api in [
+        "api", "issue", "pr", "release", "repo", "run", "search", "workflow",
+    ] {
+        assert_eq!(
+            ops(&format!(
+                "BoundedProcessRunner.Run(\"/bin/gh\",[\"{api}\"]);"
+            )),
+            ["remote API"]
+        );
+    }
+    assert_eq!(
+        ops(r#"
+        BoundedProcessRunner.Run("gh",[]);
+        BoundedProcessRunner.Run("gh",[unknown]);
+        BoundedProcessRunner.Run("gh",args);
+        BoundedProcessRunner.Run("curl", ["-s","https://a.github.com/api/v3"]);
+        BoundedProcessRunner.Run("wget", new[]{"https://gitlab.com/api/v4"});
+        BoundedProcessRunner.Run("wget", ["https://github.com/api/v3"]);
+    "#),
+        ["remote API", "remote API", "remote API"]
+    );
+    for method in [
+        "GetAsync",
+        "GetByteArrayAsync",
+        "GetStreamAsync",
+        "GetStringAsync",
+        "PostAsync",
+        "SendAsync",
+    ] {
+        let run = |value: &str| {
+            ops(&format!(
+                "System.Net.Http.HttpClient c = factory(); c.{method}({value});"
+            ))
+        };
+        for value in [
+            r#""https://API.GitHub.com:443/repos/foo""#,
+            r#""https://gitlab.com/api/x""#,
+            r#""https://sub.github.com/api/""#,
+            "uri",
+            "",
+        ] {
+            assert_eq!(run(value), ["remote API"], "{method} {value}");
+        }
+        for value in [
+            r#""http://127.0.0.1:8080/api/""#,
+            r#""https://api.github.com@localhost/""#,
+            r#""https://gitlab.com/API/v4""#,
+            r#""/api/v4""#,
+            r#""https://badgithub.com/api/""#,
+        ] {
+            assert!(run(value).is_empty());
+        }
+    }
+    assert_eq!(
+        ops(r#"new HttpClient().GetAsync(url); new Other().GetAsync(url);"#),
+        ["remote API"]
+    );
+}
+
+#[test]
+fn process_start_info_comes_after_invocations_and_uses_only_constructor_and_argument_list() {
+    let hits = method(
+        r#"var p=new System.Diagnostics.ProcessStartInfo("git"){WorkingDirectory=checkout};
+        other.ArgumentList.Add("log");
+        p.ArgumentList.Add("fetch");
+        var q=new ProcessStartInfo("git","diff"){WorkingDirectory=checkout};
+        q.ArgumentList.Add(x);
+        RunGit(checkout,"pull");
+        var ignored=new ProcessStartInfo("git");
+        ignored.WorkingDirectory=checkout;
+        ignored.ArgumentList.Add("fetch");"#,
+    );
+    assert_eq!(
+        hits.iter()
+            .map(|f| (f.line, f.operation.as_str()))
+            .collect::<Vec<_>>(),
+        [
+            (8, "git pull"),
+            (3, "git fetch"),
+            (6, "disallowed revision")
+        ]
+    );
+}
+
+#[test]
+fn inactive_arms_comments_and_remote_shaped_strings_are_inert() {
+    let source = r####"
+        // RunGit(checkout, "fetch");
+        string x = """RunGit(checkout,"fetch")""";
+        var y=@"RunGit(checkout,""pull"")";
+        /* new HttpClient().GetAsync(url); */
+        #if false
+        RunGit(checkout,"fetch");
+        #elif true
+        RunGit(checkout,"pull");
+        #else
+        RunGit(checkout,"ls-remote");
+        #endif
+    "####;
+    assert_eq!(ops(source), ["git pull"]);
+    assert_eq!(ops(r#"@RunGit(checkout,"fetch");"#), ["git fetch"]);
+}
+
+#[test]
+fn syntax_errors_precede_later_shape_matches() {
+    let hits = method("#error Invalid\nRunGit(checkout,\"fetch\");");
+    assert_eq!(hits[0].operation, "unrecognized C#");
+    assert_eq!(hits[0].line, 3);
+    assert_eq!(hits[1].operation, "git fetch");
+    assert!(!inspect("X.cs", "class T { void M() {").is_empty());
+}
+
+#[test]
+fn conditional_symbols_escapes_and_nested_inactive_code() {
+    let selected = inspect(
+        "T.cs",
+        r#"#define ALLOWED
+class C { void M(){
+var r=RepositoryLayout.FindRoot();
+#if ALLOWED && !UNKNOWN
+#if false
+RunGit(r,"pull");
+#else
+R\u0075nGit(r, "fetch");
+#endif
+#else
+RunGit(r,"ls-remote");
+#endif
+} }"#,
+    );
+    assert_eq!(selected.len(), 1, "{selected:?}");
+    assert_eq!(selected[0].operation, "git fetch");
+    assert_eq!(selected[0].line, 8);
+    assert!(ops("#if false\nRunGit(checkout,\"pull\");\n#endif").is_empty());
+    assert_eq!(
+        ops("#if false\nno-syntax !!!\n#else\nRunGit(checkout,\"pull\");\n#endif"),
+        ["git pull"]
+    );
+}
+
+#[test]
+fn a_real_checkout_requires_a_direct_find_root_or_an_initializer_chain() {
+    assert_eq!(
+        ops(r#"
+    var x=checkout;
+    var y=x;
+    var git=new GitRepositoryGateway(y);
+    (git).ReadRevisionFile("HEAD^1", "file");
+    (git).ReadRevisionFile("origin/dev", "file");
+    RunGit(FixtureLayout.FindRoot(), "pull");
+    RunGit(TestRepositoryLayout.FindRoot, "fetch");
+    RunGit(FindRoot(), "pull");
+    RunGit(y, "fetch");
+    "#),
+        ["disallowed revision", "git fetch"]
+    );
+    assert!(
+        ops(r#"var client=new HttpClient(); var alias=client; alias.SendAsync(req);"#).is_empty()
+    );
+    assert!(ops(r#"var a=RepositoryLayout.FindRoot(); var x=new GitRepositoryGateway(a); x.ReadRevision("""
+        HEAD
+        """);"#).is_empty());
+}
+
+#[test]
+fn format_units_in_identifiers_and_nonliteral_array_heads() {
+    assert_eq!(ops("Run\u{200b}Git(checkout,\"pull\");"), ["git pull"]);
+    assert_eq!(
+        ops("RunGit(checkout,\"log\",\"HE\u{200b}AD\");"),
+        ["disallowed revision"]
+    );
+    assert_eq!(
+        ops(r#"BoundedProcessRunner.Run("git",new object[]{this,"fetch"},checkout);"#),
+        ["git command"]
+    );
+    assert_eq!(ops("#endif"), ["unrecognized C#"]);
+}
+
+#[test]
+fn mixed_findings_preserve_count_order_and_witnesses() {
+    let rows = method(
+        r#"
+        var p=new ProcessStartInfo("git","fetch"){WorkingDirectory=checkout};
+        RunGit(checkout,"show","refs/heads/dev");
+        new HttpClient().SendAsync(request);
+        RunGit(checkout,"show","refs/heads/dev");"#,
+    );
+    assert_eq!(rows.len(), 4);
+    assert_eq!(
+        rows.iter().map(|f| f.line).collect::<Vec<_>>(),
+        [5, 6, 7, 4]
+    );
+    assert_eq!(
+        rows[0].message,
+        "git show resolves a revision that is not head or base (HEAD or HEAD^1)"
+    );
+    assert_eq!(
+        rows[1].message,
+        "test HTTP query is not proven independent of live repository state"
+    );
+    assert_eq!(rows[2].operation, "disallowed revision");
+    assert_eq!(
+        rows[3].to_string(),
+        "Test.cs:4: git fetch: early-feedback shape match, not a remote-unreachability proof: real checkout command contacts a repository remote"
+    );
+}

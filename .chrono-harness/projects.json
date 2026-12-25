@@ -29,6 +29,8 @@
     "research-amend-tests",
     "trx-writer",
     "trx-writer-tests",
+    "architecture-remote-state",
+    "architecture-remote-state-tests",
     "architecture-policy",
     "architecture-policy-tests",
     "architecture-inputs",
@@ -522,6 +524,43 @@
           "argv": [
             "-c",
             "cd trx-writer && cargo test --locked -j2 && mkdir -p target && exec verus --crate-type=lib --no-cheating --no-external-by-default src/policy.rs -o target/libtrx_writer_proof.rlib"
+          ]
+        }
+      }
+    },
+    {
+      "id": "architecture-remote-state",
+      "kind": "production",
+      "language": "rust",
+      "root": "architecture-remote-state",
+      "test_project": "architecture-remote-state-tests",
+      "actions": {
+        "build": {
+          "operation": "build.architecture-remote-state",
+          "tool": "sh",
+          "argv": [
+            "-c",
+            "cd architecture-remote-state && exec cargo build --release --locked -j2"
+          ]
+        }
+      }
+    },
+    {
+      "id": "architecture-remote-state-tests",
+      "kind": "test",
+      "language": "rust",
+      "root": "architecture-remote-state/tests",
+      "tests_for": "architecture-remote-state",
+      "test_groups": {
+        "architecture-remote-state-tests": "execute"
+      },
+      "actions": {
+        "execute": {
+          "operation": "test.architecture-remote-state",
+          "tool": "sh",
+          "argv": [
+            "-c",
+            "cd architecture-remote-state && exec cargo test --locked -j2"
           ]
         }
       }
