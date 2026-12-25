@@ -78,8 +78,19 @@ absence to both resolver calls and the SDK commands. No other child
 environment variables are copied back.
 
 If installation, forwarded output route or settings cannot be established,
-suppress the unattributed inventory and stop before framework resolution,
-full-project source reads and restore. This can reject a short-lived
+stop before framework resolution, full-project source reads and restore.
+On this rejection path, use the private verbose .NET 10 traces as data
+only. Compare the complete set of discovered framework names, versions
+and paths with whole inventories on the two pipes. When all probes agree
+and their count matches copies on just one compatible pipe, remove the
+last copy there. Keep surrounding diagnostic bytes, including non-UTF-8
+text. A trace from a separate child cannot select a library or authorize
+compilation. Failed launcher bytes pass through unchanged.
+
+Missing, partial or conflicting evidence leaves the streams intact.
+They can then include an installation path. Trace data establishes a byte
+match only. It cannot identify the writer of an identical replacement.
+The identity check can reject a non-exec shell forwarder, a short-lived
 forwarder, a restricted process or a non-pipe macOS destination. Live
 sampling cannot guarantee observation of every intervening exec.
 For a confirmed redirect, keep the entire forwarder prefix and exclude

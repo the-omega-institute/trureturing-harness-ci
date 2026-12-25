@@ -25,6 +25,7 @@ fn main() {
         let root = env::var("BASE").unwrap();
         assert_eq!(Path::new(&env::args_os().nth(1).unwrap()), Path::new(&root));
         let case = env::var("CASE").unwrap();
+        assert!(!case.starts_with("opaque") && !case.starts_with("unknown route"));
         #[cfg(target_os = "linux")]
         check_roll_forward(&case);
         if env::args().nth(2).as_deref() == Some("--list-runtimes") {
@@ -463,11 +464,16 @@ fn forwarded(cli: &Path, bin: &Path, host: &Path, scratch: &Path) {
     // A forwarder is not the muxer merely because this directory exists.
     fs::create_dir_all(proxy.join("host/fxr")).unwrap();
     fs::copy(env::current_exe().unwrap(), proxy.join("dotnet")).unwrap();
+    let opaque = proxy.join("opaque");
+    fs::create_dir(&opaque).unwrap();
+    fs::copy(env::current_exe().unwrap(), opaque.join("dotnet")).unwrap();
     let log = proxy.join("log");
     let run = |case: &str, code: i32, stdout: &[u8], stderr: &[u8], steps: &str| {
         fs::write(&log, "").unwrap();
         let path = if case.ends_with(" cwd") {
             env::join_paths([Path::new(""), bin]).unwrap()
+        } else if case.starts_with("opaque") {
+            opaque.clone().into_os_string()
         } else {
             proxy.clone().into_os_string()
         };
@@ -543,6 +549,16 @@ fn forwarded(cli: &Path, bin: &Path, host: &Path, scratch: &Path) {
     }
     run("no trace", 2, b"", b"proxy\nINFRASTRUCTURE_FAILURE compile-proof: could not identify the launched dotnet installation\n", "");
     let unidentified = b"proxy\nINFRASTRUCTURE_FAILURE compile-proof: could not identify the launched dotnet installation\n";
+    for (case, message) in [
+        ("opaque child", unidentified.as_slice()),
+        ("unknown route stderr", unknown.as_slice()),
+        ("opaque stdout", unidentified.as_slice()),
+        ("opaque no evidence", unidentified.as_slice()),
+    ] {
+        let mut diagnostics = b"proxy\nbefore\x00\xffafter\xfe\n".to_vec();
+        diagnostics.extend_from_slice(message.strip_prefix(b"proxy\n").unwrap());
+        run(case, 2, b"out\xff\x00tail", &diagnostics, "");
+    }
     run("unobserved FIFO", 2, b"", unidentified, "");
     run("truncated", 2, b"", unidentified, "");
     let fifo = host.join(SOURCE).with_extension("fifo");
@@ -1040,6 +1056,15 @@ fn inventory(root: &str) -> String {
     format!("Microsoft.NETCore.App 10.0.3 [{root}/shared/Microsoft.NETCore.App]\n")
 }
 
+fn inventory_trace(root: &str) -> String {
+    format!(
+        "Host path: [{root}/dotnet]\nDotnet path: [{root}/]\n\
+         Application '--list-runtimes' is not a managed executable.\n\
+         Gathering FX locations in [{root}/shared/Microsoft.NETCore.App]\n\
+         Found FX version [10.0.3]\n"
+    )
+}
+
 #[cfg(target_os = "linux")]
 fn check_roll_forward(case: &str) {
     let expected = match case {
@@ -1086,13 +1111,42 @@ fn mock_compiler() -> ! {
         if env::current_exe().unwrap().parent().unwrap() != Path::new(&bin) {
             writeln!(log, "proxy").unwrap();
             eprintln!("proxy");
+            if case.starts_with("opaque") || case == "unknown route stderr" {
+                writeln!(log, "{}", args[0]).unwrap();
+                let pid = if case == "unknown route stderr" {
+                    process::id()
+                } else {
+                    1
+                };
+                let dir = env::var_os("DOTNET_HOST_TRACEFILE").unwrap();
+                let mut stdout = std::io::stdout().lock();
+                let mut stderr = std::io::stderr().lock();
+                stdout.write_all(b"out\xff\x00").unwrap();
+                stderr.write_all(b"before\x00\xff").unwrap();
+                if case != "opaque no evidence" {
+                    fs::write(
+                        Path::new(&dir).join(format!("dotnet.{pid}.log")),
+                        inventory_trace(&bin),
+                    )
+                    .unwrap();
+                    if case == "opaque stdout" {
+                        stdout.write_all(inventory(&bin).as_bytes()).unwrap();
+                    } else {
+                        stderr.write_all(inventory(&bin).as_bytes()).unwrap();
+                    }
+                }
+                stdout.write_all(b"tail").unwrap();
+                stdout.flush().unwrap();
+                stderr.write_all(b"after\xfe\n").unwrap();
+                process::exit(0);
+            }
             if matches!(case.as_str(), "unknown route" | "unknown route cwd") {
                 // A claimed root and an exact list, but no target exec.
                 writeln!(log, "{}", args[0]).unwrap();
                 let dir = env::var_os("DOTNET_HOST_TRACEFILE").unwrap();
                 fs::write(
                     Path::new(&dir).join(format!("dotnet.{}.log", process::id())),
-                    format!("Host path: [{bin}/dotnet]\nDotnet path: [{bin}/]\n"),
+                    inventory_trace(&bin),
                 )
                 .unwrap();
                 print!("{}", inventory(&bin));
@@ -1182,7 +1236,7 @@ fn mock_compiler() -> ! {
         };
         fs::write(
             Path::new(&dir).join(format!("dotnet.{pid}.log")),
-            format!("Host path: [{bin}/dotnet]\nDotnet path: [{bin}/]\n"),
+            inventory_trace(&bin),
         )
         .unwrap();
         if case.starts_with("full ") {

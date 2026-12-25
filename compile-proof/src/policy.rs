@@ -131,6 +131,25 @@ pub fn launch_observed(route: OutputRoute, settings: bool) -> (known: bool)
     settings && !matches!(route, OutputRoute::Unknown)
 }
 
+// A failed identity check cannot authorize a launch. Its private traces
+// can account for an inventory only on one compatible captured pipe.
+pub fn inventory_pipe(route: OutputRoute, probes: usize, out: usize, err: usize) -> (pipe: OutputRoute)
+    ensures
+        pipe is Visible <==> probes > 0 && probes == out && err == 0
+            && (route is Visible || route is Unknown),
+        pipe is Stderr <==> probes > 0 && probes == err && out == 0
+            && (route is Stderr || route is Unknown),
+        pipe is Visible || pipe is Stderr || pipe is Unknown,
+{
+    if probes > 0 && probes == out && err == 0 && matches!(route, OutputRoute::Visible | OutputRoute::Unknown) {
+        OutputRoute::Visible
+    } else if probes > 0 && probes == err && out == 0 && matches!(route, OutputRoute::Stderr | OutputRoute::Unknown) {
+        OutputRoute::Stderr
+    } else {
+        OutputRoute::Unknown
+    }
+}
+
 #[derive(Clone, Copy)]
 pub enum PathSearch { Launcher, Sdk }
 

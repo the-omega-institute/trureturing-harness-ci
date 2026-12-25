@@ -196,18 +196,18 @@ impl Forwarding {
 #[path = "darwin.rs"]
 mod darwin;
 
-fn traced_root(dir: &Path, pid: u32) -> Option<PathBuf> {
+fn host_trace(path: &Path) -> Option<Vec<u8>> {
     let file = OpenOptions::new()
         .read(true)
         .custom_flags(libc::O_NOFOLLOW | libc::O_NONBLOCK)
-        .open(dir.join(format!("dotnet.{pid}.log")))
+        .open(path)
         .ok()?;
     if !file.metadata().ok()?.is_file() {
         return None;
     }
     let mut bytes = Vec::new();
-    file.take(LIMIT as u64).read_to_end(&mut bytes).ok()?;
-    observed_root(&bytes)
+    file.take(LIMIT as u64 + 1).read_to_end(&mut bytes).ok()?;
+    (bytes.len() <= LIMIT).then_some(bytes)
 }
 
 fn observed_root(trace: &[u8]) -> Option<PathBuf> {
@@ -231,6 +231,114 @@ fn observed_root(trace: &[u8]) -> Option<PathBuf> {
         }
     }
     None
+}
+
+// A shell can wait for dotnet. Its child's trace can explain private
+// output. Only the direct PID is eligible to establish launch identity.
+fn probe_inventories(dir: &Path) -> Option<(usize, Vec<Vec<u8>>)> {
+    let mut reference = None;
+    let mut probes = 0;
+    let mut remaining = LIMIT;
+    for entry in std::fs::read_dir(dir).ok()? {
+        let path = entry.ok()?.path();
+        let name = path.file_name()?.to_str()?;
+        name.strip_prefix("dotnet.")?
+            .strip_suffix(".log")?
+            .parse::<u32>()
+            .ok()?;
+        let trace = host_trace(&path)?;
+        remaining = remaining.checked_sub(trace.len())?;
+        let rows = traced_inventory(&trace)?;
+        if let Some(previous) = &reference {
+            if previous != &rows {
+                return None;
+            }
+        } else {
+            reference = Some(rows);
+        }
+        probes += 1;
+    }
+    Some((probes, reference?))
+}
+
+// hostfxr traces framework discovery in directory order, then prints
+// the complete set in version order. Compare the rows as bytes, without
+// opening traced paths or interpreting version numbers.
+fn traced_inventory(trace: &[u8]) -> Option<Vec<Vec<u8>>> {
+    let shared = observed_root(trace)?.join("shared");
+    let mut lines = trace.split(|&b| b == b'\n');
+    lines.find(|line| *line == b"Application '--list-runtimes' is not a managed executable.")?;
+    let mut current = None;
+    let mut rows = Vec::new();
+    let mut remaining = LIMIT;
+    for line in lines {
+        if let Some(path) = line.strip_prefix(b"Gathering FX locations in [") {
+            let dir = Path::new(OsStr::from_bytes(path.strip_suffix(b"]")?));
+            if dir.parent()? != shared {
+                return None;
+            }
+            current = Some(dir);
+        } else if let Some(version) = line.strip_prefix(b"Found FX version [") {
+            let dir = current?;
+            let name = dir.file_name()?.as_bytes();
+            let version = version.strip_suffix(b"]")?;
+            let path = dir.as_os_str().as_bytes();
+            remaining = remaining.checked_sub(name.len() + version.len() + path.len() + 5)?;
+            rows.push([name, b" ", version, b" [", path, b"]\n"].concat());
+        }
+    }
+    rows.sort_unstable();
+    (!rows.is_empty()).then_some(rows)
+}
+
+fn inventory_spans(bytes: &[u8], rows: &[Vec<u8>], probes: usize) -> Vec<std::ops::Range<usize>> {
+    let size: usize = rows.iter().map(Vec::len).sum();
+    let mut end = 0;
+    let mut consumed = 0;
+    bytes
+        .split_inclusive(|&b| b == b'\n')
+        .filter_map(|line| {
+            end += line.len();
+            if !line.ends_with(b"]\n") || end - consumed < size {
+                return None;
+            }
+            let start = end - size;
+            let block = &bytes[start..end];
+            let mut actual: Vec<_> = block
+                .split_inclusive(|&b| b == b'\n')
+                .take(rows.len() + 1)
+                .collect();
+            if actual.len() != rows.len() {
+                return None;
+            }
+            actual.sort_unstable();
+            if actual != rows {
+                return None;
+            }
+            consumed = end;
+            Some(start..end)
+        })
+        .take(probes + 1)
+        .collect()
+}
+
+fn reject_probe(output: &mut Output, route: OutputRoute, dir: Option<&Path>) {
+    let Some((probes, rows)) = dir.and_then(probe_inventories) else {
+        return;
+    };
+    let out = inventory_spans(&output.stdout, &rows, probes);
+    let err = inventory_spans(&output.stderr, &rows, probes);
+    // Remove at most the final copy. Preserve earlier lists and binary
+    // diagnostics. Missing or conflicting evidence preserves both pipes.
+    match crate::policy::inventory_pipe(route, probes, out.len(), err.len()) {
+        OutputRoute::Visible => {
+            output.stdout.drain(out[probes - 1].clone());
+        }
+        OutputRoute::Stderr => {
+            output.stderr.drain(err[probes - 1].clone());
+        }
+        _ => {}
+    }
 }
 
 // An exec forwarder may clear the trace environment. Observe only our
@@ -406,7 +514,7 @@ pub fn launch(cwd: &Path, engine: &Path, interrupted: &AtomicUsize) -> Result<La
     if let Some(dir) = &trace {
         command
             .env("DOTNET_HOST_TRACE", "1")
-            .env("DOTNET_HOST_TRACE_VERBOSITY", "3")
+            .env("DOTNET_HOST_TRACE_VERBOSITY", "4")
             .env("DOTNET_HOST_TRACEFILE", dir.path());
     }
     let mut launcher = Launcher {
@@ -429,19 +537,16 @@ pub fn launch(cwd: &Path, engine: &Path, interrupted: &AtomicUsize) -> Result<La
             forwarding,
         });
     }
-    let root = trace
-        .as_ref()
-        .and_then(|d| traced_root(d.path(), launcher.pid))
-        .or(launcher.live);
+    let trace_dir = trace.as_ref().map(|d| d.path());
+    let direct =
+        trace_dir.and_then(|d| host_trace(&d.join(format!("dotnet.{}.log", launcher.pid))));
+    let root = direct.as_deref().and_then(observed_root).or(launcher.live);
     if let Some(dir) = &root {
         let settings_known = forwarding.bind(launcher.program.as_deref(), dir);
         if !crate::policy::launch_observed(forwarding.route, settings_known)
             || !crate::policy::launch_observed(forwarding.error_route, settings_known)
         {
-            output.stdout.clear();
-            if forwarding.route == OutputRoute::Stderr {
-                output.stderr.clear();
-            }
+            reject_probe(&mut output, forwarding.route, trace_dir);
             forwarding.route = OutputRoute::Unknown;
             return Ok(Launch {
                 output,
@@ -488,12 +593,7 @@ pub fn launch(cwd: &Path, engine: &Path, interrupted: &AtomicUsize) -> Result<La
             });
         }
     } else {
-        // A successful opaque launcher has no attributable inventory. Do not
-        // leak a runtime list or infer its hidden installation.
-        output.stdout.clear();
-        if forwarding.route == OutputRoute::Stderr {
-            output.stderr.clear();
-        }
+        reject_probe(&mut output, forwarding.route, trace_dir);
     }
     Ok(Launch {
         output,
@@ -870,6 +970,46 @@ fn capture_process(
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn a_rejected_probe_keeps_ambiguous_or_unrelated_bytes() {
+        use crate::policy::inventory_pipe;
+        use OutputRoute::{Stderr, Unknown, Visible};
+        assert!(inventory_pipe(Unknown, 1, 1, 0) == Visible);
+        assert!(inventory_pipe(Unknown, 2, 0, 2) == Stderr);
+        for (route, probes, out, err) in [
+            (Unknown, 0, 0, 0),
+            (Unknown, 1, 1, 1),
+            (Unknown, 1, 2, 0),
+            (Unknown, 2, 0, 1),
+            (Visible, 1, 0, 1),
+            (Stderr, 1, 1, 0),
+            (OutputRoute::Redirected, 1, 1, 0),
+        ] {
+            assert!(inventory_pipe(route, probes, out, err) == Unknown);
+        }
+        let trace = b"Host path: [/sdk/dotnet]\nDotnet path: [/sdk/]\n\
+            Application '--list-runtimes' is not a managed executable.\n\
+            Gathering FX locations in [/sdk/shared/F]\n\
+            Found FX version [10.0.10]\nFound FX version [10.0.9]\n";
+        let rows = traced_inventory(trace).unwrap();
+        let list = b"F 10.0.9 [/sdk/shared/F]\nF 10.0.10 [/sdk/shared/F]\n";
+        let mut bytes = b"before\xff\x00".to_vec();
+        let start = bytes.len();
+        bytes.extend(list);
+        bytes.extend(list);
+        bytes.extend(b"after\xfe");
+        let spans = inventory_spans(&bytes, &rows, 2);
+        assert_eq!(spans.len(), 2);
+        assert_eq!(spans[0], start..start + list.len());
+        bytes.drain(spans[1].clone());
+        assert_eq!(
+            bytes,
+            [b"before\xff\x00".as_slice(), list, b"after\xfe"].concat()
+        );
+        assert!(inventory_spans(&list[1..], &rows, 1).is_empty());
+        assert!(traced_inventory(b"Found FX version [10.0.3]\n").is_none());
+    }
 
     #[test]
     fn only_the_initial_exec_searches_empty_path_components() {
