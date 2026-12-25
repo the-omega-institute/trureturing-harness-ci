@@ -274,6 +274,12 @@
       "tracked": false
     },
     {
+      "path": "architecture-copy-policy/target/",
+      "owner": "architecture-copy-policy",
+      "kind": "build-output",
+      "tracked": false
+    },
+    {
       "path": "architecture-policy/target/",
       "owner": "architecture-policy",
       "kind": "build-output",

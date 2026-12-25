@@ -2534,6 +2534,130 @@
       }
     },
     {
+      "path": ".github/workflows/architecture-copy-policy.yml",
+      "owner": "host",
+      "surface": "product",
+      "cost": "unmeasured",
+      "edges": []
+    },
+    {
+      "path": "architecture-copy-policy/.gitignore",
+      "owner": "host",
+      "surface": "product",
+      "cost": "unmeasured",
+      "edges": []
+    },
+    {
+      "path": "architecture-copy-policy/Cargo.lock",
+      "owner": "architecture-copy-policy",
+      "surface": "product",
+      "cost": "unmeasured",
+      "edges": [
+        {
+          "kind": "test-execution",
+          "to": "test:architecture-copy-policy-tests"
+        }
+      ]
+    },
+    {
+      "path": "architecture-copy-policy/Cargo.toml",
+      "owner": "architecture-copy-policy",
+      "surface": "product",
+      "cost": "unmeasured",
+      "edges": [
+        {
+          "kind": "test-execution",
+          "to": "test:architecture-copy-policy-tests"
+        }
+      ]
+    },
+    {
+      "path": "architecture-copy-policy/LICENSE",
+      "owner": "host",
+      "surface": "documentation",
+      "cost": "unmeasured",
+      "edges": []
+    },
+    {
+      "path": "architecture-copy-policy/NOTICE",
+      "owner": "architecture-copy-policy",
+      "surface": "product",
+      "cost": "unmeasured",
+      "edges": [
+        {
+          "kind": "test-execution",
+          "to": "test:architecture-copy-policy-tests"
+        }
+      ]
+    },
+    {
+      "path": "architecture-copy-policy/README.md",
+      "owner": "host",
+      "surface": "documentation",
+      "cost": "unmeasured",
+      "edges": []
+    },
+    {
+      "path": "architecture-copy-policy/rust-toolchain.toml",
+      "owner": "architecture-copy-policy",
+      "surface": "product",
+      "cost": "unmeasured",
+      "edges": [
+        {
+          "kind": "test-execution",
+          "to": "test:architecture-copy-policy-tests"
+        }
+      ]
+    },
+    {
+      "path": "architecture-copy-policy/src/lib.rs",
+      "owner": "architecture-copy-policy",
+      "surface": "product",
+      "cost": "unmeasured",
+      "edges": [
+        {
+          "kind": "test-execution",
+          "to": "test:architecture-copy-policy-tests"
+        }
+      ]
+    },
+    {
+      "path": "architecture-copy-policy/src/policy.rs",
+      "owner": "architecture-copy-policy",
+      "surface": "product",
+      "cost": "unmeasured",
+      "edges": [
+        {
+          "kind": "test-execution",
+          "to": "test:architecture-copy-policy-tests"
+        }
+      ]
+    },
+    {
+      "path": "architecture-copy-policy/src/git.rs",
+      "owner": "architecture-copy-policy",
+      "surface": "product",
+      "cost": "unmeasured",
+      "edges": [
+        {
+          "kind": "test-execution",
+          "to": "test:architecture-copy-policy-tests"
+        }
+      ]
+    },
+    {
+      "path": "architecture-copy-policy/tests/unit/copy.rs",
+      "owner": "architecture-copy-policy-tests",
+      "surface": "product",
+      "cost": "unmeasured",
+      "edges": [
+        {
+          "kind": "test-execution",
+          "to": "test:architecture-copy-policy-tests"
+        }
+      ]
+    },
+    {
       "path": ".github/workflows/architecture-policy.yml",
       "owner": "host",
       "surface": "product",
