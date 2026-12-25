@@ -178,6 +178,156 @@ fn headers(f: &Fixture) {
     println!("usage, header priority, multiple findings and sticky batch rejection passed");
 }
 
+fn separators(f: &Fixture) {
+    let blocked =
+        "SL-010 地层违规:G 工件的 import 闭包里有 I/E 事实:\n      D5/B.lean (generality: I)";
+    // Compare all scalar values to the Unicode property plus the four separators.
+    let mut positive = vec![String::from("\t\x1f \u{a0}")];
+    for c in char::MIN..=char::MAX {
+        let expected = c.is_whitespace() || matches!(c, '\x1c'..='\x1f');
+        assert_eq!(
+            trureturing_ci_detect::policy::header::separator(c),
+            expected,
+            "{c:?}"
+        );
+        // CR and LF end the logical line before either expression runs.
+        if expected && !matches!(c, '\r' | '\n') {
+            positive.push(c.to_string());
+        }
+    }
+    for s in positive {
+        f.write("D5/B.lean", "b\ngenerality: I\n");
+        f.write(FILE, &format!("{HEADER}import{s}D5.B\n"));
+        f.reject(blocked);
+        f.write(FILE, &format!("{HEADER}import D5.B\n"));
+        f.write("D5/B.lean", &format!("b\r\ngenerality:{s}I\r\n"));
+        f.reject(blocked);
+    }
+    for s in ["\x1b", "\u{180e}", "\u{200b}", "\u{feff}", "\r", "\n"] {
+        f.write("D5/B.lean", "b\ngenerality: I\n");
+        f.write(FILE, &format!("{HEADER}import{s}D5.B\n"));
+        f.pass(if s == "\n" { 8 } else { 7 }, 1, "G");
+        f.write(FILE, &format!("{HEADER}import D5.B\n"));
+        f.write("D5/B.lean", &format!("b\ngenerality:{s}I\n"));
+        f.pass(7, 1, "G");
+    }
+    f.write("D5/B.lean", "b\ngenerality:\x1eI\nimport D5.A\n");
+    f.write(
+        "D5/A.lean",
+        "a\ngenerality: G\nimport\x1dD5.B\nimport D5.B\n",
+    );
+    let source = format!("{HEADER}import\x1cD5.A\r\ndef stop := 1\nimport\x1fD5.C\n");
+    f.write("D5/C.lean", "c\ngenerality: E\n");
+    f.write(FILE, &source);
+    f.reject(blocked);
+    f.write(FILE, &source.replace("generality: G", "generality:\x1cG"));
+    f.pass(9, 1, "?");
+}
+
+fn marker_bytes(f: &Fixture) {
+    const ROOT: &str = "D5/F/A.lean";
+    const SOURCE: &str = "/- GID: D5/F/A\n   generality: G\n   mirror-B: b\n   mirror-E: e\n   anchors: []\n   digest: d -/\n";
+    let unclosed = format!("  ✗ {ROOT}  <- 头部块没有 ' -/' 收尾\n{BAD}");
+    let warning = format!("grep: {ROOT}: binary file matches\n");
+    let check = |bytes: &[u8]| {
+        fs::write(f.root.join(ROOT), bytes).unwrap();
+        f.run(&["header-check", ROOT], 1, &unclosed, &warning);
+    };
+    f.write(ROOT, SOURCE);
+    f.write("D5/B.lean", "b\ngenerality: I\n");
+    check(format!("{SOURCE}-- \0\n").as_bytes());
+    check(b"/- GID: X\nwrong length -/\n\0");
+    check(b"/- GID: X\nwrong length -/\xff\n");
+    check(SOURCE.replace("GID", "G\0ID").as_bytes());
+    check(format!("{SOURCE}-- \0\n{}", "x\n".repeat(1000)).as_bytes());
+    check(format!("{SOURCE}import D5.B\n-- \0\n").as_bytes());
+    check(SOURCE.replace("   digest", "other\n   digest\0").as_bytes());
+    check(SOURCE.replace("anchors", "other\0").as_bytes());
+    for tail in [
+        b" -/\xff\n".as_slice(),
+        b" -/\x80",
+        b"\xe2\x82 -/\r\n",
+        b" -/\0",
+    ] {
+        check(&[SOURCE.as_bytes().strip_suffix(b" -/\n").unwrap(), tail].concat());
+    }
+    f.write(ROOT, "bad first\n -/\0\n");
+    f.files(
+        &[ROOT],
+        1,
+        &format!("  ✗ {ROOT}  <- 首行不是 '/- GID: …'，实为: bad first\n"),
+    );
+    f.write(ROOT, "/- GID: X\n -\0/\n");
+    f.run(&["header-check", ROOT], 1, &unclosed, "");
+    let success = format!("  ✓ {ROOT}  (6 行 / 目录 1 文件 / generality: G 地层合规)\n");
+    // An unprintable earlier match does not hide a later printable one.
+    let (before, after) = SOURCE.split_once("mirror-B: b").unwrap();
+    fs::write(
+        f.root.join(ROOT),
+        [before.as_bytes(), b"mirror-B: b -/\xff", after.as_bytes()].concat(),
+    )
+    .unwrap();
+    f.run(
+        &["header-check", ROOT],
+        0,
+        &format!("{success}{OK}"),
+        &warning,
+    );
+    // The fixed Linux comparison exposes the completed match before a later read.
+    for (offset, prefix) in [
+        (98_304, SOURCE.to_owned()),
+        (
+            196_608,
+            SOURCE.replace("digest: d", &format!("digest: {}", "d".repeat(100_000))),
+        ),
+    ] {
+        let mut bytes = prefix.into_bytes();
+        bytes.resize(offset - 1, b'x');
+        bytes.push(0);
+        check(&bytes);
+        bytes[offset - 1] = b'x';
+        bytes.push(0);
+        fs::write(f.root.join(ROOT), bytes).unwrap();
+        f.files(&[ROOT], 0, &success.replace("6 行", "7 行"));
+    }
+    f.write(ROOT, SOURCE);
+    f.files(&[ROOT], 0, &success);
+    f.write(FILE, &format!("{HEADER}\0"));
+    f.run(
+        &["header-check", "absent", FILE, ROOT],
+        1,
+        &format!("  ✗ absent  <- 文件不存在\n  ✗ {FILE}  <- 头部块没有 ' -/' 收尾\n{success}{BAD}"),
+        &format!("grep: {FILE}: binary file matches\n"),
+    );
+}
+
+fn decoding(f: &Fixture) {
+    let source = format!("{HEADER}import D5.B\n");
+    let child = HEADER.replace("generality: G", "generality: I");
+    f.write(FILE, &source);
+    f.write("D5/B.lean", &child);
+    let invalid = b"-- \xff\n";
+    fs::write(f.root.join(FILE), [source.as_bytes(), invalid].concat()).unwrap();
+    f.reject("SL-010 地层违规:G 工件的 import 闭包里有 I/E 事实:\n      D5/B.lean (generality: I)");
+    f.write(FILE, &source);
+    for n in [0, 10_000] {
+        let data = format!("{child}-- {}", "x".repeat(n));
+        fs::write(
+            f.root.join("D5/B.lean"),
+            [data.as_bytes(), b"\xff\n"].concat(),
+        )
+        .unwrap();
+        f.reject("SL-010: stream did not contain valid UTF-8");
+    }
+    f.write("D5/B.lean", &child);
+    f.write(FILE, &format!("{source}import D5.C\n"));
+    fs::write(f.root.join("D5/C.lean"), invalid).unwrap();
+    f.reject("SL-010: stream did not contain valid UTF-8");
+    f.write("D5/B.lean", HEADER);
+    f.write("D5/C.lean", HEADER);
+    f.pass(8, 1, "G");
+}
+
 fn file_limits(f: &Fixture) {
     for n in [877, 1000, 1001] {
         for tail in ["", "\n"] {
@@ -454,6 +604,9 @@ fn main() {
     for (name, check) in [
         ("headers", headers as fn(&Fixture)),
         ("closure", closure),
+        ("separators", separators),
+        ("markers", marker_bytes),
+        ("decoding", decoding),
         ("files", file_limits),
         ("directories", directories),
         ("selftest", selftest),
