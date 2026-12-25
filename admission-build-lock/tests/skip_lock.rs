@@ -177,6 +177,8 @@ impl Builds {
             )),
             "{text}"
         );
+        let scratch = self.setup.dir.file_name().unwrap().to_str().unwrap();
+        assert_eq!(scratch.strip_prefix("lean-build-lock-").unwrap().len(), 8);
         assert!(!self.setup.dir.exists());
         text
     }

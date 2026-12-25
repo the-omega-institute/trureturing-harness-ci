@@ -208,6 +208,8 @@ pub fn run(repo: &Path, commands: &mut impl Commands, selected: Case) -> Report 
     let mut report = Report::default();
     let dir = match tempfile::Builder::new()
         .prefix("lean-build-lock-")
+        // The random suffix length is visible in shortened Make diagnostics.
+        .rand_bytes(8)
         .tempdir()
     {
         Ok(dir) => dir,
