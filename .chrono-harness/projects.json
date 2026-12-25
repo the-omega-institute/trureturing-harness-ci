@@ -30,8 +30,10 @@
     "admission-selftest",
     "admission-selftest-tests",
     "admission-check-fast",
+    "trx-evidence",
     "architecture-project",
     "admission-check-fast-tests",
+    "trx-evidence-tests",
     "architecture-project-tests"
   ],
   "projects": [
@@ -534,6 +536,23 @@
       }
     },
     {
+      "id": "trx-evidence",
+      "kind": "production",
+      "language": "rust",
+      "root": "trx-evidence",
+      "test_project": "trx-evidence-tests",
+      "actions": {
+        "build": {
+          "operation": "build.trx-evidence",
+          "tool": "sh",
+          "argv": [
+            "-c",
+            "cd trx-evidence && exec cargo build --release --locked -j2"
+          ]
+        }
+      }
+    },
+    {
       "id": "architecture-project",
       "kind": "production",
       "language": "rust",
@@ -566,6 +585,26 @@
           "argv": [
             "-c",
             "cd admission-check-fast && exec cargo test --locked -j2"
+          ]
+        }
+      }
+    },
+    {
+      "id": "trx-evidence-tests",
+      "kind": "test",
+      "language": "rust",
+      "root": "trx-evidence/tests",
+      "tests_for": "trx-evidence",
+      "test_groups": {
+        "trx-evidence-tests": "execute"
+      },
+      "actions": {
+        "execute": {
+          "operation": "test.trx-evidence",
+          "tool": "sh",
+          "argv": [
+            "-c",
+            "cd trx-evidence && exec cargo test --locked -j2"
           ]
         }
       }

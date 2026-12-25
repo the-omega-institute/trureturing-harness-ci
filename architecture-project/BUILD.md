@@ -1,4 +1,4 @@
-# Build the architecture test and TRX verifier
+# Build the architecture test runtime
 
 Use Git, the Rust toolchain pinned in this directory and .NET SDK 10.0.103
 on Linux or macOS. Put that SDK first on `PATH`. NuGet needs access to its
@@ -49,17 +49,17 @@ byte and the 32 raw SHA-256 bytes of its contents.
 ## Runtime layout and comparison
 
 The Release build maps its physical source root to `/trureturing-tools`.
-The two SDK dependency manifests select the DLLs for each consumer.
+The architecture test dependency manifest selects runtime DLLs.
 
 - `project-tests/assemblies/` contains the architecture DLL, its dependency
   and runtime configuration files, the VSTest 18.0.1 host and dependencies,
   and the xUnit 3.1.4 adapter supplied as a separate build item.
-- `managed/` contains `StrataLint.TestEvidence.dll`, its runtime configuration,
-  `StrataLint.Engineering.dll` and `StrataLint.Runtime.dll`. As in #459, the
-  verifier loads its neighbors directly. The test host has its own copies.
+- The Rust executable links the [shared verifier](../trx-evidence/README.md).
+  The test project's CLI dependency graph includes TestEvidence as a library.
+  There is no separate verifier runtime directory.
 - `LICENSE` and `LICENSE.KaTeX` retain the Apache 2.0 and embedded KaTeX notices.
 
-Compare the [50 output paths](assemblies.txt) and their file hashes across
+Compare the [46 output paths](assemblies.txt) and their file hashes across
 two builds in different directories. For an independent reference, build
 the full #459 source with just the lock repair above and the same SDK and
 flags. Compare each runtime file with the corresponding build output.

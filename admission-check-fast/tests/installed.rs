@@ -30,66 +30,59 @@ fn dotnet() {
         read("tools/TestSupport/StrataLint.TestSupport/TemporaryFileSystem.cs"),
         "package"
     );
-    if args[0] == "vstest" {
-        assert_eq!(args.len(), 8);
-        for (arg, name) in args[1..4].iter().zip([
-            "StrataLint.Tests.dll",
-            "StrataLint.ArchitectureTests.dll",
-            "StrataLint.WorkflowScript.Tests.dll",
-        ]) {
-            assert_eq!(Path::new(arg), view.join("tools/tests/fast").join(name));
-            assert_eq!(read(arg), "assembly");
-        }
-        assert_eq!(read("tools/tests/fast/StrataLint.Runtime.dll"), "shared");
-        assert_eq!(read("tools/tests/fast/override.dll"), "private");
-        assert!(!Path::new("tools/tests/fast/ignored.json").exists());
-        assert_eq!(
-            args[4..7],
-            [
-                "--TestCaseFilter:first|second",
-                "--logger:console;verbosity=normal",
-                "--logger:trx;LogFileName=canonical.trx"
-            ]
-        );
-        let results = Path::new(args[7].strip_prefix("--ResultsDirectory:").unwrap());
-        assert!(results.is_dir());
-        if case == "ephemeral" {
-            assert_eq!(results, view.join("results"));
-        } else {
-            assert_eq!(
-                results.parent(),
-                Some(root.join("retained results").as_path())
-            );
-            assert!(
-                results
-                    .file_name()
-                    .unwrap()
-                    .to_str()
-                    .unwrap()
-                    .starts_with("invocation.")
-            );
-        }
-        fs::write(results.join("started"), view.as_os_str().as_encoded_bytes()).unwrap();
-        println!("run");
-        eprintln!("runner stderr");
-        if case == "failed" {
-            exit(1);
-        }
-    } else {
-        assert_eq!(args.len(), 4);
-        assert_eq!(
-            Path::new(&args[0]),
-            root.join("managed/StrataLint.TestEvidence.dll")
-        );
-        assert_eq!(args[1..3], ["verify-trx", "--results-directory"]);
-        let started = fs::read(Path::new(&args[3]).join("started")).unwrap();
-        assert_eq!(started, view.as_os_str().as_encoded_bytes());
-        println!("verify");
-        eprintln!("verifier stderr");
-        if case == "rejected" {
-            exit(37);
-        }
+    assert_eq!(args[0], "vstest");
+    assert_eq!(args.len(), 8);
+    for (arg, name) in args[1..4].iter().zip([
+        "StrataLint.Tests.dll",
+        "StrataLint.ArchitectureTests.dll",
+        "StrataLint.WorkflowScript.Tests.dll",
+    ]) {
+        assert_eq!(Path::new(arg), view.join("tools/tests/fast").join(name));
+        assert_eq!(read(arg), "assembly");
     }
+    assert_eq!(read("tools/tests/fast/StrataLint.Runtime.dll"), "shared");
+    assert_eq!(read("tools/tests/fast/override.dll"), "private");
+    assert!(!Path::new("tools/tests/fast/ignored.json").exists());
+    assert_eq!(
+        args[4..7],
+        [
+            "--TestCaseFilter:first|second",
+            "--logger:console;verbosity=normal",
+            "--logger:trx;LogFileName=canonical.trx"
+        ]
+    );
+    let results = Path::new(args[7].strip_prefix("--ResultsDirectory:").unwrap());
+    assert!(results.is_dir());
+    if case == "ephemeral" {
+        assert_eq!(results, view.join("results"));
+    } else {
+        assert_eq!(
+            results.parent(),
+            Some(root.join("retained results").as_path())
+        );
+        assert!(
+            results
+                .file_name()
+                .unwrap()
+                .to_str()
+                .unwrap()
+                .starts_with("invocation.")
+        );
+    }
+    fs::write(results.join("started"), view.as_os_str().as_encoded_bytes()).unwrap();
+    println!("run");
+    eprintln!("runner stderr");
+    if case == "failed" {
+        exit(1);
+    }
+    let body = if case == "rejected" {
+        "<Wrong/>"
+    } else {
+        "<TestRun><ResultSummary outcome='Completed'><Counters executed='1'/></ResultSummary>
+<UnitTestResult testId='1' outcome='Passed'/><UnitTest storage='StrataLint.ArchitectureTests.dll' id='1'>
+<TestMethod className='Example.Sample' name='A'/></UnitTest></TestRun>"
+    };
+    fs::write(results.join("canonical.trx"), body).unwrap();
 }
 
 fn main() {
@@ -202,13 +195,20 @@ fn main() {
     symlink(env::current_exe().unwrap(), root.join("dotnet")).unwrap();
     assert_eq!(trureturing_check_fast::policy::test_failure(None), Some(2));
     invoke(cmd, "failed", 1, "run\n", "runner stderr\n");
-    for (case, code) in [("rejected", 37), ("recovered", 0), ("ephemeral", 0)] {
+    invoke(
+        cmd,
+        "rejected",
+        2,
+        "run\n",
+        "runner stderr\nTEST_EVIDENCE_FAILED invalid TRX root\n",
+    );
+    for case in ["recovered", "ephemeral"] {
         invoke(
             cmd,
             case,
-            code,
-            "run\nverify\n",
-            "runner stderr\nverifier stderr\n",
+            0,
+            "run\nTEST_EVIDENCE_ACCEPTED evidence=trx executed=1\n",
+            "runner stderr\n",
         );
     }
     let retained = fs::read_dir(root.join("retained results"))

@@ -16,7 +16,6 @@ const COMMIT: &str = "9f4354443e8c3688fbbcc0266b1744ca8f4c9030";
 const PACK_SHA256: &str = "cfb1ffdf614cdae4876e6ba2e081cc218f03054ad514e149853b9ec102373cef";
 const PACK_SIZE: u64 = 3_475_026;
 const SOURCE_SHA256: &str = "8f86da349b9d1a13768aea69e4bd99b679920f765dbb6f23fe25f1669a2c5241";
-const VERIFIER_DLL: &str = "StrataLint.TestEvidence.dll";
 const KATEX_LICENSE: &str = "tools/StrataLint.Scribe/Vendor/Katex/LICENSE";
 
 fn hex(bytes: &[u8]) -> String {
@@ -192,32 +191,20 @@ fn runtime(outputs: &Path, owner: &str) -> Result<BTreeSet<String>> {
 
 fn install(source: &Path, outputs: &Path, destination: &Path) -> Result<()> {
     let mut tests = runtime(outputs, ARCHITECTURE_DLL)?;
-    let verifier = runtime(outputs, VERIFIER_DLL)?;
-    if !tests.contains("testhost.dll")
-        || !verifier.contains("StrataLint.Engineering.dll")
-        || !verifier.contains("StrataLint.Runtime.dll")
-    {
-        return Err("incomplete test host or evidence runtime".into());
+    if !tests.contains("testhost.dll") {
+        return Err("incomplete test host runtime".into());
     }
     // The xUnit adapter is an SDK copy item outside the runtime manifest.
     tests.insert("xunit.runner.visualstudio.testadapter.dll".into());
-    for (directory, files, owner) in [
-        ("project-tests/assemblies", tests, ARCHITECTURE_DLL),
-        ("managed", verifier, VERIFIER_DLL),
-    ] {
-        let dir = destination.join(directory);
-        fs::create_dir_all(&dir)?;
-        for name in files {
-            fs::copy(outputs.join(&name), dir.join(name))?;
-        }
-        let config = Path::new(owner).with_extension("runtimeconfig.json");
+    let dir = destination.join("project-tests/assemblies");
+    fs::create_dir_all(&dir)?;
+    for name in tests {
+        fs::copy(outputs.join(&name), dir.join(name))?;
+    }
+    for extension in ["runtimeconfig.json", "deps.json"] {
+        let config = Path::new(ARCHITECTURE_DLL).with_extension(extension);
         fs::copy(outputs.join(&config), dir.join(config))?;
     }
-    let deps = Path::new(ARCHITECTURE_DLL).with_extension("deps.json");
-    fs::copy(
-        outputs.join(&deps),
-        destination.join("project-tests/assemblies").join(deps),
-    )?;
     fs::copy(source.join("LICENSE"), destination.join("LICENSE"))?;
     fs::copy(
         source.join(KATEX_LICENSE),

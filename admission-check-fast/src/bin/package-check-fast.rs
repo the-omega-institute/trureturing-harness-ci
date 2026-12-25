@@ -1,4 +1,4 @@
-//! Rebuild the three test projects and their real verifier from CI's #896 source pack.
+//! Rebuild the three test projects from CI's #896 source pack.
 use flate2::{Compression, write::GzEncoder};
 use sha2::{Digest, Sha256};
 use std::{collections::BTreeSet, env, fs, path::Path, process::Command};
@@ -84,7 +84,7 @@ fn build(source: &Path, outputs: &Path) -> Result<()> {
     Ok(())
 }
 
-// Use SDK runtime manifests for the original shared DLL layout. The adapter
+// Keep the SDK runtime DLLs needed by the CLI dispatch tests. The adapter
 // is supplied as a copy item, outside the NuGet runtime assets.
 fn dependencies(outputs: &Path, assembly: &str) -> Result<BTreeSet<String>> {
     let deps: serde_json::Value =
@@ -119,8 +119,8 @@ fn package(source: &Path, outputs: &Path, binary: &Path, out: &Path) -> Result<(
         tests.insert(format!("{owner}.deps.json"));
         tests.insert(format!("{owner}.runtimeconfig.json"));
     }
-    if !shared.contains("StrataLint.TestEvidence.dll") || !tests.contains("testhost.dll") {
-        return Err("missing test host or test evidence assembly".into());
+    if !tests.contains("testhost.dll") {
+        return Err("missing test host".into());
     }
     let makefile = fs::read_to_string(source.join("tools/Makefile"))?;
     let selection = filter(&makefile)?;
@@ -153,11 +153,6 @@ fn package(source: &Path, outputs: &Path, binary: &Path, out: &Path) -> Result<(
     for file in &shared {
         add(&format!("managed/{file}"), &fs::read(outputs.join(file))?)?;
     }
-    let config = "StrataLint.TestEvidence.runtimeconfig.json";
-    add(
-        &format!("managed/{config}"),
-        &fs::read(outputs.join(config))?,
-    )?;
     for file in tests.difference(&shared) {
         add(
             &format!("check-fast/assemblies/{file}"),

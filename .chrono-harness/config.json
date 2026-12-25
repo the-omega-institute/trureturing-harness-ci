@@ -286,6 +286,12 @@
       "tracked": false
     },
     {
+      "path": "trx-evidence/target/",
+      "owner": "trx-evidence",
+      "kind": "build-output",
+      "tracked": false
+    },
+    {
       "path": "architecture-project/target/",
       "owner": "architecture-project",
       "kind": "build-output",

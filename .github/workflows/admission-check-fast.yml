@@ -3,12 +3,14 @@ on:
   pull_request:
     paths:
       - 'admission-check-fast/**'
+      - 'trx-evidence/**'
       - '.github/workflows/admission-check-fast.yml'
       - '.config/mise/conf.d/chrono-harness.toml'
   push:
     branches: [dev]
     paths:
       - 'admission-check-fast/**'
+      - 'trx-evidence/**'
       - '.github/workflows/admission-check-fast.yml'
       - '.config/mise/conf.d/chrono-harness.toml'
 permissions:
@@ -54,7 +56,7 @@ jobs:
           mise install http:verus
           "$(mise which verus)" --crate-type=lib --no-cheating --no-external-by-default \
             admission-check-fast/src/policy.rs -o "$RUNNER_TEMP/admission-check-fast-policy.rlib"
-      - name: Rebuild all three test assemblies and their TRX verifier twice
+      - name: Rebuild all three test assemblies twice
         working-directory: admission-check-fast
         run: |
           release=https://github.com/the-omega-institute/trureturing-harness-ci/releases/download

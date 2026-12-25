@@ -3,7 +3,7 @@
 The host selects this installation for one exact `make test-project` path.
 Other projects keep their own installation. The executable runs the
 ArchitectureTests assembly against the invoking checkout and checks the
-result with TestEvidence. Git and the .NET SDK on the caller's path remain
+result with the [Rust TRX verifier](../trx-evidence/README.md). Git and the .NET SDK on the caller's path remain
 part of the runtime contract.
 
 ```sh
@@ -63,6 +63,7 @@ The [Verus module](src/policy.rs) checks byte equality, the logical
 selector and option shape, the prepared filename mapping, source
 precedence and VSTest status propagation. The runner uses those functions
 in production. Argument decoding, process execution, Git, filesystem I/O,
-hashing, serialization, archive handling, managed assertions and TRX
-interpretation remain trusted. The tests replace external programs at the
+hashing, serialization, archive handling, managed assertions and XML
+decoding remain trusted. See the [shared policy](../trx-evidence/src/policy.rs)
+for the verified TRX decisions. The tests replace external programs at the
 process boundary. Use the host Make target for real checkout comparisons.

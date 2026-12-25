@@ -32,6 +32,7 @@
       "architecture-inputs/target/",
       "admission-selftest/target/",
       "admission-check-fast/target/",
+      "trx-evidence/target/",
       "architecture-project/target/"
     ],
     "required_inputs": [
@@ -127,6 +128,12 @@
           "test:admission-check-fast-tests"
         ],
         "report_path": ".chrono-harness/state/admission-check-fast-tests/check.json"
+      },
+      "trx-evidence-tests": {
+        "tests": [
+          "test:trx-evidence-tests"
+        ],
+        "report_path": ".chrono-harness/state/trx-evidence-tests/check.json"
       },
       "architecture-project-tests": {
         "tests": [

@@ -3241,6 +3241,215 @@
           "to": "test:architecture-project-tests"
         }
       ]
+    },
+    {
+      "path": ".github/workflows/trx-evidence.yml",
+      "owner": "host",
+      "surface": "product",
+      "cost": "unmeasured",
+      "edges": []
+    },
+    {
+      "path": "trx-evidence/.gitignore",
+      "owner": "host",
+      "surface": "product",
+      "cost": "unmeasured",
+      "edges": []
+    },
+    {
+      "path": "trx-evidence/Cargo.lock",
+      "owner": "trx-evidence",
+      "surface": "product",
+      "cost": "unmeasured",
+      "edges": [
+        {
+          "kind": "test-execution",
+          "to": "test:trx-evidence-tests"
+        }
+      ]
+    },
+    {
+      "path": "trx-evidence/Cargo.toml",
+      "owner": "trx-evidence",
+      "surface": "product",
+      "cost": "unmeasured",
+      "edges": [
+        {
+          "kind": "test-execution",
+          "to": "test:trx-evidence-tests"
+        },
+        {
+          "kind": "test-execution",
+          "to": "test:admission-check-fast-tests"
+        },
+        {
+          "kind": "test-execution",
+          "to": "test:architecture-project-tests"
+        }
+      ]
+    },
+    {
+      "path": "trx-evidence/README.md",
+      "owner": "host",
+      "surface": "documentation",
+      "cost": "unmeasured",
+      "edges": []
+    },
+    {
+      "path": "trx-evidence/rust-toolchain.toml",
+      "owner": "trx-evidence",
+      "surface": "product",
+      "cost": "unmeasured",
+      "edges": [
+        {
+          "kind": "test-execution",
+          "to": "test:trx-evidence-tests"
+        }
+      ]
+    },
+    {
+      "path": "trx-evidence/src/defaults.rs",
+      "owner": "trx-evidence",
+      "surface": "product",
+      "cost": "unmeasured",
+      "edges": [
+        {
+          "kind": "test-execution",
+          "to": "test:trx-evidence-tests"
+        },
+        {
+          "kind": "test-execution",
+          "to": "test:admission-check-fast-tests"
+        },
+        {
+          "kind": "test-execution",
+          "to": "test:architecture-project-tests"
+        }
+      ]
+    },
+    {
+      "path": "trx-evidence/src/lib.rs",
+      "owner": "trx-evidence",
+      "surface": "product",
+      "cost": "unmeasured",
+      "edges": [
+        {
+          "kind": "test-execution",
+          "to": "test:trx-evidence-tests"
+        },
+        {
+          "kind": "test-execution",
+          "to": "test:admission-check-fast-tests"
+        },
+        {
+          "kind": "test-execution",
+          "to": "test:architecture-project-tests"
+        }
+      ]
+    },
+    {
+      "path": "trx-evidence/src/main.rs",
+      "owner": "trx-evidence",
+      "surface": "product",
+      "cost": "unmeasured",
+      "edges": [
+        {
+          "kind": "test-execution",
+          "to": "test:trx-evidence-tests"
+        }
+      ]
+    },
+    {
+      "path": "trx-evidence/src/policy.rs",
+      "owner": "trx-evidence",
+      "surface": "product",
+      "cost": "unmeasured",
+      "edges": [
+        {
+          "kind": "test-execution",
+          "to": "test:trx-evidence-tests"
+        },
+        {
+          "kind": "test-execution",
+          "to": "test:admission-check-fast-tests"
+        },
+        {
+          "kind": "test-execution",
+          "to": "test:architecture-project-tests"
+        }
+      ]
+    },
+    {
+      "path": "trx-evidence/src/xml.rs",
+      "owner": "trx-evidence",
+      "surface": "product",
+      "cost": "unmeasured",
+      "edges": [
+        {
+          "kind": "test-execution",
+          "to": "test:trx-evidence-tests"
+        },
+        {
+          "kind": "test-execution",
+          "to": "test:admission-check-fast-tests"
+        },
+        {
+          "kind": "test-execution",
+          "to": "test:architecture-project-tests"
+        }
+      ]
+    },
+    {
+      "path": "trx-evidence/src/xml/diagnostics.rs",
+      "owner": "trx-evidence",
+      "surface": "product",
+      "cost": "unmeasured",
+      "edges": [
+        {
+          "kind": "test-execution",
+          "to": "test:trx-evidence-tests"
+        },
+        {
+          "kind": "test-execution",
+          "to": "test:admission-check-fast-tests"
+        },
+        {
+          "kind": "test-execution",
+          "to": "test:architecture-project-tests"
+        }
+      ]
+    },
+    {
+      "path": "trx-evidence/src/xml/encoding.rs",
+      "owner": "trx-evidence",
+      "surface": "product",
+      "cost": "unmeasured",
+      "edges": [
+        {
+          "kind": "test-execution",
+          "to": "test:trx-evidence-tests"
+        },
+        {
+          "kind": "test-execution",
+          "to": "test:admission-check-fast-tests"
+        },
+        {
+          "kind": "test-execution",
+          "to": "test:architecture-project-tests"
+        }
+      ]
+    },
+    {
+      "path": "trx-evidence/tests/evidence.rs",
+      "owner": "trx-evidence-tests",
+      "surface": "product",
+      "cost": "unmeasured",
+      "edges": [
+        {
+          "kind": "test-execution",
+          "to": "test:trx-evidence-tests"
+        }
+      ]
     }
   ],
   "project_edges": [],
@@ -3343,6 +3552,13 @@
       "timeout_seconds": 600,
       "output_limit_bytes": 2097152
     },
+    "test:trx-evidence-tests": {
+      "operations": [
+        "test.trx-evidence"
+      ],
+      "timeout_seconds": 600,
+      "output_limit_bytes": 2097152
+    },
     "test:architecture-project-tests": {
       "operations": [
         "test.architecture-project"
@@ -3415,6 +3631,10 @@
     },
     {
       "test": "admission-check-fast-tests",
+      "cost": "unmeasured"
+    },
+    {
+      "test": "trx-evidence-tests",
       "cost": "unmeasured"
     },
     {

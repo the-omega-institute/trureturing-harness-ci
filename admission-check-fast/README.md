@@ -31,7 +31,7 @@ so the packager leaves those targets out of the archive. The packager
 publishes the archive only after compression succeeds.
 
 The SDK builds the three test projects and their dependencies. Their runtime
-manifests determine which DLLs are shared with the verifier. The package
+manifests determine the DLLs shared with the CLI. The package
 also contains the VSTest adapter, runtime settings, policy inputs, licenses
 and Rust command. Keep the assemblies under `check-fast/assemblies` so mise
 discovers the executable in the installation root. The build needs no Tools
@@ -48,13 +48,16 @@ four local files are mandatory, including `global.json`.
 
 VSTest runs the capacity command regressions, Roslyn repository IO policy,
 banned API coverage and Make filter check. The production CLI and Git remain
-part of the indexed-file regressions. A successful run invokes
-`StrataLint.TestEvidence.dll verify-trx` on the same results directory.
-Both subprocesses inherit stdout and stderr. The first failing child supplies
-the exit code. A signal without an exit status, a usage error or a staging
-failure returns 2. Verus covers byte equality and the decision to proceed to
-verification. Git, SHA-256, file access, SDK builds, process execution,
-test discovery, assertions and TRX interpretation remain trusted.
+part of the indexed-file regressions. A successful run calls the
+[shared Rust verifier](../trx-evidence/README.md) on the same results
+directory. The CLI dependency graph still contains TestEvidence as a
+library. Verification runs within the operator. VSTest inherits both
+streams and its nonzero status propagates unchanged. A signal without an
+exit status, verification error, usage error or staging failure returns 2.
+Verus covers byte equality, the decision to proceed to verification and
+the [TRX policies](../trx-evidence/src/policy.rs). Git, SHA-256, file access,
+SDK builds, process execution, test discovery, assertions and XML decoding
+remain trusted.
 
 Set `TEST_RESULTS_DIRECTORY` to retain a distinct `invocation.*` directory
 per call. Otherwise normal exit removes the private results. After interruption,

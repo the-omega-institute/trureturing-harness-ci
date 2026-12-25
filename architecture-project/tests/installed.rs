@@ -45,71 +45,58 @@ fn sdk(args: &[String]) {
     for name in ["CI_DOTNET_PREPARED", "CI_DOTNET_EVIDENCE_PREPARED"] {
         assert!(env::var_os(name).is_none());
     }
-    if args[0] == "vstest" {
-        assert_eq!(
-            PathBuf::from(env::var_os("TRURETURING_ARCHITECTURE_TEST_CHECKOUT").unwrap()),
-            host
-        );
-        let map = env::var_os("TRURETURING_ARCHITECTURE_TEST_SOURCES");
-        if env::var_os("NO_SELECTOR").is_some() {
-            assert!(map.is_none());
-        } else {
-            let file = PathBuf::from(map.unwrap());
-            let actual: serde_json::Value =
-                serde_json::from_slice(&fs::read(&file).unwrap()).unwrap();
-            let solution = if env::var_os("HISTORICAL").is_some() {
-                host.join("tools/StrataLint.sln")
-            } else {
-                install.join("architecture-sources").join("a".repeat(64))
-            };
-            assert_eq!(
-                actual,
-                json!({"tools/local":host.join("tools/local"),"tools/StrataLint.sln":solution})
-            );
-            put(host.join("map-path"), file.as_os_str().as_encoded_bytes());
-        }
-        let mut i = 2;
-        let target = if env::var_os("PREPARED").is_some() {
-            host.join("ready")
-        } else {
-            install.join("project-tests/assemblies")
-        };
-        assert_eq!(Path::new(&args[1]), target.join(ARCHITECTURE_DLL));
-        if let Ok(filter) = env::var("EXPECT_FILTER") {
-            assert_eq!(args[i], format!("--TestCaseFilter:{filter}"));
-            i += 1;
-        }
-        assert_eq!(args[i], "--logger:console;verbosity=normal");
-        assert_eq!(args[i + 1], "--logger:trx;LogFileName=canonical.trx");
-        let out = Path::new(args[i + 2].strip_prefix("--ResultsDirectory:").unwrap());
-        assert!(out.is_dir());
-        assert_eq!(args.len(), i + 3);
-        put(out.join("canonical.trx"), b"generated");
-        println!("test output");
-        eprintln!("test diagnostic");
-        if env::var_os("FAIL_SUITE").is_some() {
-            exit(17);
-        }
+    assert_eq!(args[0], "vstest");
+    assert_eq!(
+        PathBuf::from(env::var_os("TRURETURING_ARCHITECTURE_TEST_CHECKOUT").unwrap()),
+        host
+    );
+    let map = env::var_os("TRURETURING_ARCHITECTURE_TEST_SOURCES");
+    if env::var_os("NO_SELECTOR").is_some() {
+        assert!(map.is_none());
     } else {
+        let file = PathBuf::from(map.unwrap());
+        let actual: serde_json::Value = serde_json::from_slice(&fs::read(&file).unwrap()).unwrap();
+        let solution = if env::var_os("HISTORICAL").is_some() {
+            host.join("tools/StrataLint.sln")
+        } else {
+            install.join("architecture-sources").join("a".repeat(64))
+        };
         assert_eq!(
-            Path::new(&args[0]),
-            install.join("managed/StrataLint.TestEvidence.dll")
+            actual,
+            json!({"tools/local":host.join("tools/local"),"tools/StrataLint.sln":solution})
         );
-        assert_eq!(args.len(), 6);
-        assert_eq!(&args[1..3], ["verify-trx", "--results-directory"]);
-        assert_eq!(
-            &args[4..],
-            ["--required-assembly", "StrataLint.ArchitectureTests"]
-        );
-        assert_eq!(
-            fs::read(Path::new(&args[3]).join("canonical.trx")).unwrap(),
-            b"generated"
-        );
-        println!("evidence output");
-        if env::var_os("FAIL_VERIFIER").is_some() {
-            exit(23);
-        }
+        put(host.join("map-path"), file.as_os_str().as_encoded_bytes());
     }
+    let mut i = 2;
+    let target = if env::var_os("PREPARED").is_some() {
+        host.join("ready")
+    } else {
+        install.join("project-tests/assemblies")
+    };
+    assert_eq!(Path::new(&args[1]), target.join(ARCHITECTURE_DLL));
+    if let Ok(filter) = env::var("EXPECT_FILTER") {
+        assert_eq!(args[i], format!("--TestCaseFilter:{filter}"));
+        i += 1;
+    }
+    assert_eq!(args[i], "--logger:console;verbosity=normal");
+    assert_eq!(args[i + 1], "--logger:trx;LogFileName=canonical.trx");
+    let out = Path::new(args[i + 2].strip_prefix("--ResultsDirectory:").unwrap());
+    assert!(out.is_dir());
+    assert_eq!(args.len(), i + 3);
+    println!("test output");
+    eprintln!("test diagnostic");
+    if env::var_os("FAIL_SUITE").is_some() {
+        exit(17);
+    }
+    let trx = "<TestRun><ResultSummary outcome='Completed'><Counters executed='1'/></ResultSummary>
+<UnitTestResult testId='1' outcome='Passed'/><UnitTest storage='StrataLint.ArchitectureTests.dll' id='1'>
+<TestMethod className='Example.Sample' name='A'/></UnitTest></TestRun>";
+    let body = if env::var_os("WRONG_ASSEMBLY").is_some() {
+        trx.replace("StrataLint.ArchitectureTests.dll", "Unexpected.dll")
+    } else {
+        trx.to_owned()
+    };
+    put(out.join("canonical.trx"), body);
 }
 
 fn main() {
@@ -129,9 +116,6 @@ fn main() {
     for name in ["dotnet", "git"] {
         symlink(env::current_exe().unwrap(), host.join(name)).unwrap();
     }
-    let verifier = install.join("managed/StrataLint.TestEvidence.dll");
-    put(&verifier, []);
-    put(verifier.with_extension("runtimeconfig.json"), []);
     for dir in [install.join("project-tests/assemblies"), host.join("ready")] {
         let assembly = dir.join(ARCHITECTURE_DLL);
         for ext in ["dll", "deps.json", "runtimeconfig.json"] {
@@ -177,7 +161,10 @@ fn main() {
             .output()
             .unwrap();
         assert_eq!(result.status.code(), Some(expected), "{args:?} {result:?}");
-        if expected == 2 {
+        if vars.iter().any(|(name, _)| *name == "WRONG_ASSEMBLY") {
+            assert_eq!(result.stdout, b"test output\n");
+            assert_eq!(result.stderr,b"test diagnostic\nTEST_EVIDENCE_FAILED TRX has no executed identity from required assembly StrataLint.ArchitectureTests\n");
+        } else if expected == 2 {
             assert!(result.stdout.is_empty());
             assert!(
                 result
@@ -189,7 +176,7 @@ fn main() {
             let expected = if expected == 17 {
                 "test output\n"
             } else {
-                "test output\nevidence output\n"
+                "test output\nTEST_ASSEMBLY_EVIDENCE_ACCEPTED assembly=StrataLint.ArchitectureTests evidence=trx executed=1\n"
             };
             assert_eq!(result.stdout, expected.as_bytes());
             assert_eq!(result.stderr, b"test diagnostic\n");
@@ -218,7 +205,7 @@ fn main() {
     run(&project, &[], 0);
     let retained = ("TEST_RESULTS_DIRECTORY", "results");
     run(&project, &[retained, ("FAIL_SUITE", "yes")], 17);
-    run(&project, &[retained, ("FAIL_VERIFIER", "yes")], 23);
+    run(&project, &[retained, ("WRONG_ASSEMBLY", "yes")], 2);
     assert_eq!(fs::read_dir(host.join("results")).unwrap().count(), 2);
     let filter = "Name=one | Name=two";
     run(
@@ -270,6 +257,11 @@ fn main() {
     assert!(run(&project, &[], 2).contains("archive digest mismatch"));
     put(cache, b"archive");
     run(&project, &[("HISTORICAL", "1")], 0);
-    fs::remove_file(&verifier).unwrap();
+    fs::remove_file(
+        install
+            .join("project-tests/assemblies")
+            .join(ARCHITECTURE_DLL),
+    )
+    .unwrap();
     assert!(run(&project, &[], 2).contains("missing installed project-test file"));
 }

@@ -125,11 +125,5 @@ pub fn run() -> Result<i32> {
     if let Some(code) = policy::test_failure(status.code()) {
         return Ok(code);
     }
-    let verify = Command::new("dotnet")
-        .current_dir(view)
-        .arg(managed.join("StrataLint.TestEvidence.dll"))
-        .args(["verify-trx", "--results-directory"])
-        .arg(&results)
-        .status()?;
-    Ok(verify.code().unwrap_or(2))
+    Ok(trureturing_trx_evidence::report(&results, &[]))
 }

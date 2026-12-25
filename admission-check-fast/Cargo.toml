@@ -6,6 +6,7 @@ license = "Apache-2.0"
 publish = false
 
 [dependencies]
+trureturing-trx-evidence = { path = "../trx-evidence" }
 flate2 = "1"
 serde_json = "1"
 sha2 = "0.11"

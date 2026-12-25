@@ -13,7 +13,6 @@ use std::{
 };
 
 const ISSUED_ASSEMBLIES: &str = "project-tests/assemblies";
-const VERIFIER: &str = "managed/StrataLint.TestEvidence.dll";
 const TRX: &str = "canonical.trx";
 fn filter_value(value: &OsStr) -> Option<&str> {
     value.to_str().filter(|value| !value.trim().is_empty())
@@ -74,27 +73,6 @@ fn vstest(
     tests
 }
 
-fn verifier_command(
-    consumer: &Path,
-    verifier: &Path,
-    results: &Path,
-    required: &[PathBuf],
-) -> Result<Command> {
-    let mut command = dotnet(consumer);
-    command
-        .arg(verifier)
-        .args(["verify-trx", "--results-directory"])
-        .arg(results);
-    for assembly in required {
-        command.arg("--required-assembly").arg(
-            assembly
-                .file_stem()
-                .ok_or("installed test assembly has no filename stem")?,
-        );
-    }
-    Ok(command)
-}
-
 pub fn run(options: &[OsString]) -> Result<i32> {
     let (prepared, options) = match options.split_first() {
         Some((flag, rest)) if flag == "--built-assembly" => (true, rest),
@@ -124,10 +102,7 @@ pub fn run(options: &[OsString]) -> Result<i32> {
     } else {
         install.join(ISSUED_ASSEMBLIES).join(filename)
     };
-    let verifier = install.join(VERIFIER);
     test_assembly_files(&assembly)?;
-    installed_file(&verifier)?;
-    installed_file(&verifier.with_extension("runtimeconfig.json"))?;
 
     let scratch;
     let results =
@@ -155,6 +130,9 @@ pub fn run(options: &[OsString]) -> Result<i32> {
     if let Some(code) = policy::test_failure(command.status()?.code()) {
         return Ok(code);
     }
-    let verified = verifier_command(&consumer, &verifier, &results, &assemblies)?.status()?;
-    Ok(verified.code().unwrap_or(2))
+    let required = Path::new(filename)
+        .file_stem()
+        .and_then(OsStr::to_str)
+        .ok_or("installed test assembly has no filename stem")?;
+    Ok(trureturing_trx_evidence::report(&results, &[required]))
 }

@@ -1,9 +1,5 @@
 LICENSE
 LICENSE.KaTeX
-managed/StrataLint.Engineering.dll
-managed/StrataLint.Runtime.dll
-managed/StrataLint.TestEvidence.dll
-managed/StrataLint.TestEvidence.runtimeconfig.json
 project-tests/assemblies/Acornima.dll
 project-tests/assemblies/Dunet.dll
 project-tests/assemblies/Jint.dll
