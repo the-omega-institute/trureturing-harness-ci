@@ -33,6 +33,7 @@
       "trx-writer-tests",
       "architecture-copy-policy-tests",
       "architecture-policy-tests",
+      "architecture-source-graph-tests",
       "architecture-inputs-tests",
       "check-fast-capacity-tests",
       "admission-selftest-tests",

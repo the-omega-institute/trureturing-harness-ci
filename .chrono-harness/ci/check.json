@@ -33,6 +33,7 @@
       "trx-writer/target/",
       "architecture-copy-policy/target/",
       "architecture-policy/target/",
+      "architecture-source-graph/target/",
       "architecture-inputs/target/",
       "check-fast-capacity/target/",
       "admission-selftest/target/",
@@ -139,6 +140,12 @@
           "test:architecture-policy-tests"
         ],
         "report_path": ".chrono-harness/state/architecture-policy-tests/check.json"
+      },
+      "architecture-source-graph-tests": {
+        "tests": [
+          "test:architecture-source-graph-tests"
+        ],
+        "report_path": ".chrono-harness/state/architecture-source-graph-tests/check.json"
       },
       "architecture-inputs-tests": {
         "tests": [

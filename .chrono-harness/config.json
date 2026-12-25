@@ -286,6 +286,12 @@
       "tracked": false
     },
     {
+      "path": "architecture-source-graph/target/",
+      "owner": "architecture-source-graph",
+      "kind": "build-output",
+      "tracked": false
+    },
+    {
       "path": "restore-inputs/target/",
       "owner": "restore-inputs",
       "kind": "build-output",

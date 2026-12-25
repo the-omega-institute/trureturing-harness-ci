@@ -33,6 +33,8 @@
     "architecture-copy-policy-tests",
     "architecture-policy",
     "architecture-policy-tests",
+    "architecture-source-graph",
+    "architecture-source-graph-tests",
     "architecture-inputs",
     "architecture-inputs-tests",
     "check-fast-capacity",
@@ -598,6 +600,43 @@
           "argv": [
             "-c",
             "cd architecture-policy && exec cargo test --locked -j2"
+          ]
+        }
+      }
+    },
+    {
+      "id": "architecture-source-graph",
+      "kind": "production",
+      "language": "rust",
+      "root": "architecture-source-graph",
+      "test_project": "architecture-source-graph-tests",
+      "actions": {
+        "build": {
+          "operation": "build.architecture-source-graph",
+          "tool": "sh",
+          "argv": [
+            "-c",
+            "cd architecture-source-graph && exec cargo build --release --locked -j2"
+          ]
+        }
+      }
+    },
+    {
+      "id": "architecture-source-graph-tests",
+      "kind": "test",
+      "language": "rust",
+      "root": "architecture-source-graph/tests",
+      "tests_for": "architecture-source-graph",
+      "test_groups": {
+        "architecture-source-graph-tests": "execute"
+      },
+      "actions": {
+        "execute": {
+          "operation": "test.architecture-source-graph",
+          "tool": "sh",
+          "argv": [
+            "-c",
+            "cd architecture-source-graph && exec cargo test --locked -j2"
           ]
         }
       }
