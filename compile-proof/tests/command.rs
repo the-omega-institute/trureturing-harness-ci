@@ -455,8 +455,8 @@ fn main() {
     );
 }
 
-// Only the forwarder is on PATH. The muxer, its resolver and the proof
-// driver must agree on the other directory even with an empty inventory.
+// The forwarder precedes the muxer. The resolver and proof driver must
+// agree on the actual installation even with an empty inventory.
 fn forwarded(cli: &Path, bin: &Path, host: &Path, scratch: &Path) {
     let proxy = bin.join("forwarder");
     fs::create_dir(&proxy).unwrap();
@@ -466,11 +466,16 @@ fn forwarded(cli: &Path, bin: &Path, host: &Path, scratch: &Path) {
     let log = proxy.join("log");
     let run = |case: &str, code: i32, stdout: &[u8], stderr: &[u8], steps: &str| {
         fs::write(&log, "").unwrap();
+        let path = if case.ends_with(" cwd") {
+            env::join_paths([Path::new(""), bin]).unwrap()
+        } else {
+            proxy.clone().into_os_string()
+        };
         let mut child = command_with_signals(cli, None)
             .args(["compile-proof", BAN])
             .current_dir(host)
             .env_clear()
-            .env("PATH", &proxy)
+            .env("PATH", path)
             .env("BASE", bin)
             .env("LOG", &log)
             .env("DOTNET_ROLL_FORWARD", "Disable")
@@ -514,6 +519,13 @@ fn forwarded(cli: &Path, bin: &Path, host: &Path, scratch: &Path) {
     unavailable(); // full project with a FIFO and no writer
     let unknown = b"proxy\nINFRASTRUCTURE_FAILURE compile-proof: could not verify the forwarded dotnet output and runtime settings\n";
     run("unknown route", 2, b"", unknown, "");
+    #[cfg(target_os = "linux")]
+    {
+        // A trace naming the later PATH candidate must not make the actual
+        // project-local launcher direct or cause the FIFO to be opened.
+        fs::copy(proxy.join("dotnet"), host.join("dotnet")).unwrap();
+        run("unknown route cwd", 2, b"", unknown, "");
+    }
     run("no trace", 2, b"", b"proxy\nINFRASTRUCTURE_FAILURE compile-proof: could not identify the launched dotnet installation\n", "");
     let unidentified = b"proxy\nINFRASTRUCTURE_FAILURE compile-proof: could not identify the launched dotnet installation\n";
     run("unobserved FIFO", 2, b"", unidentified, "");
@@ -537,6 +549,18 @@ fn forwarded(cli: &Path, bin: &Path, host: &Path, scratch: &Path) {
         );
     }
     let list = inventory(bin.to_str().unwrap());
+    #[cfg(target_os = "linux")]
+    run(
+        "closed missing cwd",
+        2,
+        list.as_bytes(),
+        format!(
+            "proxy\nINFRASTRUCTURE_FAILURE compile-proof: Could not find file '{}'.\n",
+            host.canonicalize().unwrap().join(SOURCE).display()
+        )
+        .as_bytes(),
+        "",
+    );
     #[cfg(target_os = "linux")]
     run(
         "masked missing",
@@ -607,6 +631,24 @@ fn forwarded(cli: &Path, bin: &Path, host: &Path, scratch: &Path) {
     );
     #[cfg(target_os = "linux")]
     {
+        run("unknown route cwd", 2, b"", unknown, "");
+        let denied = b"proxy\nINFRASTRUCTURE_FAILURE output: Access to the path is denied.\n";
+        run("closed cwd", 2, list.as_bytes(), denied, "restore\nbuild\n");
+        run(
+            "closed restore cwd",
+            2,
+            list.as_bytes(),
+            denied,
+            "restore\n",
+        );
+        run(
+            "masked cwd",
+            2,
+            b"",
+            b"INFRASTRUCTURE_FAILURE compile-proof: expected value at line 1 column 1\n",
+            "restore\nbuild\n",
+        );
+        fs::remove_file(host.join("dotnet")).unwrap();
         run(
             "masked",
             2,
@@ -896,9 +938,14 @@ fn put(root: &Path, path: &str, text: &str) {
 
 fn launcher_prefix_memory() {
     use trureturing_admission::{OutputRoute::*, launch_observed};
-    for route in [Visible, Redirected, Unknown] {
+    for route in [Visible, Redirected, Unwritable, Unknown] {
         assert!(!launch_observed(route, false));
         assert_eq!(launch_observed(route, true), route != Unknown);
+        assert!(!trureturing_admission::output_denied(route, false));
+        assert_eq!(
+            trureturing_admission::output_denied(route, true),
+            route == Unwritable
+        );
     }
     let inventory = b"Microsoft.NETCore.App 10.0.3 [/sdk/shared/Microsoft.NETCore.App]\n";
     assert_eq!(inventory.len(), 65);
@@ -976,7 +1023,7 @@ fn mock_compiler() -> ! {
         if env::current_exe().unwrap().parent().unwrap() != Path::new(&bin) {
             writeln!(log, "proxy").unwrap();
             eprintln!("proxy");
-            if case == "unknown route" {
+            if matches!(case.as_str(), "unknown route" | "unknown route cwd") {
                 // A claimed root and an exact list, but no target exec.
                 writeln!(log, "{}", args[0]).unwrap();
                 let dir = env::var_os("DOTNET_HOST_TRACEFILE").unwrap();
@@ -994,6 +1041,18 @@ fn mock_compiler() -> ! {
             if case == "clear environment" {
                 writeln!(log, "{}", args[0]).unwrap();
                 target.env_clear();
+            } else if case.starts_with("closed ") {
+                print!("{}", inventory(&bin));
+                std::io::stdout().flush().unwrap();
+                // SAFETY: close only this double's own stdout before exec.
+                unsafe {
+                    target.pre_exec(|| {
+                        if libc::close(1) < 0 {
+                            return Err(std::io::Error::last_os_error());
+                        }
+                        Ok(())
+                    });
+                }
             } else if case.starts_with("masked") || case == "quiet" {
                 if case != "quiet" {
                     print!("{}", inventory(&bin));
@@ -1089,7 +1148,7 @@ fn mock_compiler() -> ! {
         }
         process::exit(i32::from(matches!(
             case.as_str(),
-            "restore" | "repeated restore" | "masked restore"
+            "restore" | "repeated restore" | "masked restore" | "closed restore cwd"
         )));
     }
     if args

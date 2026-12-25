@@ -50,7 +50,10 @@ launcher's status and both byte streams. Runtime enumeration alone succeeds
 even on an installation with no shared framework. Identify the target from
 the native .NET 10 host trace for the direct child's PID. A separate
 enumeration started by a forwarder has its own PID. The trace uses a
-private temporary directory when available.
+private temporary directory when available. The initial command search
+uses the selected working directory for every empty PATH component,
+including an entirely empty PATH. An unset PATH supplies no predicted
+identity. The command still performs its own launch.
 
 On Linux, request exec notifications only in the launcher child. Follow
 successive images even if the forwarder itself is next to host/fxr.
@@ -61,7 +64,7 @@ observation to the final installation. Never use stdout to select a
 library.
 
 A direct muxer inherits the driver's pipe and policy. For a forwarded
-muxer, distinguish visible, redirected and unknown stdout. Compare the
+muxer, distinguish visible, redirected, unwritable and unknown stdout. Compare the
 target descriptor with the captured pipe and retain only the three
 [host roll-forward settings](https://github.com/dotnet/dotnet/blob/c2435c3e0f46de784341ac3ed62863ce77e117b4/src/runtime/src/native/corehost/runtime_config.cpp#L15-L37)
 from its initial environment. Linux uses procfs. macOS uses pipe peer
@@ -80,6 +83,13 @@ cannot establish success. These checks concern the captured streams.
 They do not reproduce a forwarder's separate output files or arbitrary
 changes to the target environment.
 
+On Linux, an absent fd 1 with an accessible descriptor table or a
+read-only descriptor cannot receive an observation. Preserve the
+forwarder prefix, earlier source failures and the original SDK order.
+At observation delivery, use the original CLI output error for the
+[Unix write failure](https://github.com/dotnet/dotnet/blob/c2435c3e0f46de784341ac3ed62863ce77e117b4/src/runtime/src/libraries/Common/src/Interop/Unix/Interop.IOErrors.cs#L136-L142).
+An inaccessible descriptor table leaves the route unknown.
+
 [The native resolver](src/bin/resolve-framework.rs) uses SDK nethost and
 that installation's hostfxr in separate child processes. Obtain one reference
 inventory via the native muxer entry point. For a visible muxer, remove
@@ -89,7 +99,7 @@ application. Forward the host's errors with the native driver's application
 path.
 
 For each subsequent SDK command, look for dotnet beside the observed host,
-then in the working directory, then on PATH, as in
+then in the working directory, then in nonempty PATH entries, as in
 [Process.Start on Unix](https://github.com/dotnet/dotnet/blob/c2435c3e0f46de784341ac3ed62863ce77e117b4/src/runtime/src/libraries/System.Diagnostics.Process/src/System/Diagnostics/Process.Unix.cs#L706-L750).
 Keep forwarder output on infrastructure failure, excluding runtime inventory.
 Discard the forwarder's stderr after a completed observation. Unexpected
@@ -130,7 +140,8 @@ profile to roll back. There is no fallback to another installation.
 
 [Production Verus functions](src/policy.rs) check argument and byte
 equality, project selection, admission given output route and settings
-availability, prefix length given stdout routing and inventory,
+availability, path entry inclusion given the search and emptiness,
+output denial given route and payload, prefix length given routing and inventory,
 the branches given launcher success and SDK location predicates, byte
 order marks, stage status, row equality and the final conjunction.
 Execution order, target identification, trace parsing, descriptor and

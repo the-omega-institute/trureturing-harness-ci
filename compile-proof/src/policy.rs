@@ -117,6 +117,7 @@ pub fn visible_prefix(bytes: &[u8], inventory: &[u8], redirected: bool) -> (n: O
 pub enum OutputRoute {
     Visible,
     Redirected,
+    Unwritable,
     #[default]
     Unknown,
 }
@@ -126,6 +127,23 @@ pub fn launch_observed(route: OutputRoute, settings: bool) -> (known: bool)
     ensures known == (settings && !(route is Unknown)),
 {
     settings && !matches!(route, OutputRoute::Unknown)
+}
+
+#[derive(Clone, Copy)]
+pub enum PathSearch { Launcher, Sdk }
+
+// The initial exec treats an empty PATH component as the current directory.
+// The subsequent SDK search already considered the project separately.
+pub fn search_entry(search: PathSearch, empty: bool) -> (include: bool)
+    ensures include == (!empty || search is Launcher),
+{
+    !empty || matches!(search, PathSearch::Launcher)
+}
+
+pub fn output_denied(route: OutputRoute, has_output: bool) -> (denied: bool)
+    ensures denied == (route is Unwritable && has_output),
+{
+    matches!(route, OutputRoute::Unwritable) && has_output
 }
 
 pub enum SdkLocation { Host, Project, Search }

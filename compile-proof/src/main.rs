@@ -170,6 +170,15 @@ struct Response {
     success: Vec<u8>,
 }
 
+// CliApplication reports unwritable console output separately from a
+// failed compiler invocation. Its Unix EBADF mapping has no path argument.
+fn output_error(response: &mut Response) -> io::Result<()> {
+    writeln!(
+        response.stderr,
+        "INFRASTRUCTURE_FAILURE output: Access to the path is denied."
+    )
+}
+
 fn run(name: &str, interrupted: &AtomicUsize, response: &mut Response) -> Result<i32> {
     let capability = name == "capability-proof";
     let project = if capability { CAP_PROJECT } else { BAN_PROJECT };
@@ -226,15 +235,21 @@ fn run(name: &str, interrupted: &AtomicUsize, response: &mut Response) -> Result
     } else {
         None
     };
+    let mut has_transcript = false;
     let mut step =
         |args: &[&str], fixture_build: bool, stage: &str| -> Result<Option<CompilerObservation>> {
             // Only completed invocations contribute to the transcript.
             let (raw_exit, diagnostics) =
                 capture::dotnet(cwd, &engine, &sdk_root, &forwarding, args, interrupted)?;
+            has_transcript |= !diagnostics.is_empty();
             if forwarding.route == policy::OutputRoute::Visible {
                 response.stdout.extend_from_slice(diagnostics.as_bytes());
             }
             if !policy::completed(fixture_build, raw_exit) {
+                if policy::output_denied(forwarding.route, has_transcript) {
+                    output_error(response)?;
+                    return Ok(None);
+                }
                 writeln!(
                     response.stderr,
                     "INFRASTRUCTURE_FAILURE compile-proof {stage} failed"
@@ -290,6 +305,12 @@ fn run(name: &str, interrupted: &AtomicUsize, response: &mut Response) -> Result
     else {
         return Ok(2);
     };
+    // A completed observation always has a JSON payload, even when both
+    // compiler streams are empty. Preserve bytes from the forwarder.
+    if policy::output_denied(forwarding.route, true) {
+        output_error(response)?;
+        return Ok(2);
+    }
     response.stderr.clear();
     // The outer command parsed one JSON observation. Keep the parser's
     // diagnostics for malformed forwarder text. Even valid JSON from the

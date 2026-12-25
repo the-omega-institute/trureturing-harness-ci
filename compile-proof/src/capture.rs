@@ -1,5 +1,8 @@
 //! Each SDK process owns its two pipes, process group and five-minute budget.
-use crate::{Result, policy::OutputRoute};
+use crate::{
+    Result,
+    policy::{OutputRoute, PathSearch},
+};
 use std::sync::atomic::{AtomicUsize, Ordering};
 use std::{
     ffi::OsStr,
@@ -76,11 +79,29 @@ impl Forwarding {
 
     // A forwarder can print its own inventory and redirect the muxer's stdout.
     #[cfg(target_os = "linux")]
-    fn redirected(pid: u32, stdout: i32) -> io::Result<bool> {
+    fn output_route(pid: u32, stdout: i32) -> io::Result<OutputRoute> {
         use std::os::unix::fs::MetadataExt;
+        let dir = PathBuf::from(format!("/proc/{pid}/fd"));
+        let target = dir.join("1");
+        // procfs exposes access mode on the link itself. The dynamic
+        // loader can temporarily reuse a closed fd 1 for a read-only file.
+        match std::fs::symlink_metadata(&target) {
+            Ok(link) if link.mode() & 0o200 == 0 => return Ok(OutputRoute::Unwritable),
+            Err(e) if e.kind() == io::ErrorKind::NotFound => {
+                // An inaccessible descriptor table is not evidence of closure.
+                std::fs::read_dir(dir)?;
+                return Ok(OutputRoute::Unwritable);
+            }
+            Err(e) => return Err(e),
+            Ok(_) => {}
+        }
         let pipe = std::fs::metadata(format!("/proc/self/fd/{stdout}"))?;
-        let fd = std::fs::metadata(format!("/proc/{pid}/fd/1"))?;
-        Ok((fd.dev(), fd.ino()) != (pipe.dev(), pipe.ino()))
+        let fd = std::fs::metadata(target)?;
+        Ok(if (fd.dev(), fd.ino()) == (pipe.dev(), pipe.ino()) {
+            OutputRoute::Visible
+        } else {
+            OutputRoute::Redirected
+        })
     }
 
     fn configure(&self, cmd: &mut Command) {
@@ -97,11 +118,7 @@ impl Forwarding {
 
     #[cfg(any(target_os = "linux", target_os = "macos"))]
     fn sample(pid: u32, stdout: i32, host: PathBuf) -> Self {
-        let route = match Self::redirected(pid, stdout) {
-            Ok(true) => OutputRoute::Redirected,
-            Ok(false) => OutputRoute::Visible,
-            Err(_) => OutputRoute::Unknown,
-        };
+        let route = Self::output_route(pid, stdout).unwrap_or(OutputRoute::Unknown);
         Self {
             route,
             settings: Self::roll_forward(pid).ok(),
@@ -340,7 +357,12 @@ pub fn launch(cwd: &Path, engine: &Path, interrupted: &AtomicUsize) -> Result<La
             .env("DOTNET_HOST_TRACEFILE", dir.path());
     }
     let mut launcher = Launcher {
-        program: find_program(cwd).and_then(|path| path.canonicalize().ok()),
+        program: find_program(
+            cwd,
+            std::env::var_os("PATH").as_deref(),
+            PathSearch::Launcher,
+        )
+        .and_then(|path| path.canonicalize().ok()),
         ..Launcher::default()
     };
     #[cfg(target_os = "linux")]
@@ -398,7 +420,7 @@ pub fn launch(cwd: &Path, engine: &Path, interrupted: &AtomicUsize) -> Result<La
         let prefix = crate::policy::visible_prefix(
             &output.stdout,
             &inventory.stdout,
-            forwarding.route == OutputRoute::Redirected,
+            forwarding.route != OutputRoute::Visible,
         );
         if let Some(n) = prefix {
             output.stdout.truncate(n);
@@ -428,9 +450,9 @@ pub fn launch(cwd: &Path, engine: &Path, interrupted: &AtomicUsize) -> Result<La
     })
 }
 
-fn find_program(cwd: &Path) -> Option<PathBuf> {
-    std::env::split_paths(&std::env::var_os("PATH")?)
-        .filter(|dir| !dir.as_os_str().is_empty())
+fn find_program(cwd: &Path, path: Option<&OsStr>, search: PathSearch) -> Option<PathBuf> {
+    std::env::split_paths(path?)
+        .filter(|dir| crate::policy::search_entry(search, dir.as_os_str().is_empty()))
         .map(|dir| cwd.join(dir).join("dotnet"))
         .find(|file| {
             let Ok(name) = std::ffi::CString::new(file.as_os_str().as_bytes()) else {
@@ -467,13 +489,17 @@ pub fn dotnet(
     let program = match crate::policy::sdk_location(installed, !installed && local.is_file()) {
         crate::policy::SdkLocation::Host => host,
         crate::policy::SdkLocation::Project => local,
-        crate::policy::SdkLocation::Search => find_program(cwd).ok_or_else(|| {
-            start_error(
-                OsStr::new("dotnet"),
-                cwd,
-                &io::Error::from_raw_os_error(libc::ENOENT),
-            )
-        })?,
+        crate::policy::SdkLocation::Search => {
+            find_program(cwd, std::env::var_os("PATH").as_deref(), PathSearch::Sdk).ok_or_else(
+                || {
+                    start_error(
+                        OsStr::new("dotnet"),
+                        cwd,
+                        &io::Error::from_raw_os_error(libc::ENOENT),
+                    )
+                },
+            )?
+        }
     };
     let mut cmd = Command::new(program);
     forwarding.configure(&mut cmd);
@@ -792,6 +818,38 @@ fn capture_process(
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn only_the_initial_exec_searches_empty_path_components() {
+        use std::os::unix::fs::symlink;
+        let project = tempfile::tempdir().unwrap();
+        let cwd = project.path();
+        let local = cwd.join("dotnet");
+        let sdk = cwd.join("sdk");
+        std::fs::create_dir(&sdk).unwrap();
+        let installed = sdk.join("dotnet");
+        for file in [&local, &installed] {
+            symlink(std::env::current_exe().unwrap(), file).unwrap();
+        }
+        for (path, launch, secondary) in [
+            (":sdk", Some(&local), Some(&installed)),
+            ("missing::sdk", Some(&local), Some(&installed)),
+            ("missing:", Some(&local), None),
+            ("", Some(&local), None),
+            (":", Some(&local), None),
+            ("sdk:", Some(&installed), Some(&installed)),
+            (".:sdk", Some(&local), Some(&local)),
+        ] {
+            for (search, expected) in [(PathSearch::Launcher, launch), (PathSearch::Sdk, secondary)]
+            {
+                let actual = find_program(cwd, Some(OsStr::new(path)), search);
+                assert_eq!(actual.as_ref(), expected, "{path:?}");
+            }
+        }
+        for search in [PathSearch::Launcher, PathSearch::Sdk] {
+            assert!(find_program(cwd, None, search).is_none());
+        }
+    }
 
     #[test]
     fn a_known_root_does_not_establish_the_forwarded_pipe_or_policy() {

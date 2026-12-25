@@ -1,5 +1,5 @@
 //! Darwin observations for our unreaped, direct launcher child only.
-use super::{Forwarding, RollForward};
+use super::{Forwarding, OutputRoute, RollForward};
 use std::{io, mem::size_of, ptr};
 
 // XNU bsd/sys/proc_info.h, proc_fileinfo followed by pipe_info.
@@ -28,13 +28,17 @@ fn pipe(pid: i32, fd: i32) -> io::Result<PipeInfo> {
 }
 
 impl Forwarding {
-    pub(super) fn redirected(pid: u32, stdout: i32) -> io::Result<bool> {
+    pub(super) fn output_route(pid: u32, stdout: i32) -> io::Result<OutputRoute> {
         let ours = pipe(std::process::id() as i32, stdout)?;
         let target = pipe(pid as i32, 1)?;
         if ours.handle == 0 || target.peer == 0 {
             return Err(io::ErrorKind::InvalidData.into());
         }
-        Ok(ours.handle != target.peer)
+        Ok(if ours.handle == target.peer {
+            OutputRoute::Visible
+        } else {
+            OutputRoute::Redirected
+        })
     }
 
     pub(super) fn roll_forward(pid: u32) -> io::Result<RollForward> {
