@@ -12,11 +12,13 @@ use nix::{
     sys::stat::{self, FileStat, Mode, SFlag},
     unistd::{AccessFlags, access, geteuid},
 };
-use serde_json::Value;
+use serde_json::{Value, value::RawValue};
 use std::os::fd::AsFd;
 use std::{
+    collections::BTreeMap,
     fs, io,
     os::unix::{
+        ffi::OsStrExt,
         fs::{FileTypeExt, PermissionsExt, symlink},
         process::ExitStatusExt,
     },
@@ -354,23 +356,16 @@ fn invoke(
             }
             Ok(None)
         }
-        Case::Canonical => {
-            let document = json(&read(&fact)?)?;
-            let repository = field(&document, "repository")?;
-            let expected = root.canonicalize()?;
-            let matches = repository.as_str().is_some_and(|s| {
-                policy::exact(s.as_bytes(), expected.as_os_str().as_encoded_bytes())
-            });
-            Ok((!matches).then(|| format!("{} != {repository}", expected.display())))
-        }
+        Case::Canonical => check_repository(&root, &read(&fact)?),
         _ => {
-            let document = json(&read(&fact)?)?;
+            let text = read(&fact)?;
+            let document = json(&text)?;
             let report = field(&document, "report")?;
             let project = matches!(example, "projectProbe" | "fixture/projectProbe:exe");
-            let matches = policy::report(case, project, reading(report));
+            let matches = policy::report(case, project, reading(report)?);
             if case == Case::Aggregate {
                 let programs = field(&document, "programs")?;
-                if !matches || !policy::no_programs(reading(programs)) {
+                if !matches || !policy::no_programs(reading(programs)?) {
                     return Ok(Some(format!("(6, 0) != ({report}, {programs})")));
                 }
             } else if !matches {
@@ -444,8 +439,9 @@ fn check_timing(stdout: &str) -> Verdict {
         ("native-materials", Phase::Materials),
         ("native-constant-check", Phase::Constant),
     ] {
-        let observed = field(field(&row, key)?, "elapsed_ns")?;
-        if !policy::timing(phase, reading(observed)) {
+        let entry = json(field(&row, key)?.get())?;
+        let observed = field(&entry, "elapsed_ns")?;
+        if !policy::timing(phase, reading(observed)?) {
             return Ok(Some(format!("{key} elapsed_ns: {observed}")));
         }
     }
@@ -456,21 +452,83 @@ fn read(path: &Path) -> io::Result<String> {
     decode_text(&fs::read(path).map_err(|e| path_error(e, path))?)
 }
 
-fn json(text: &str) -> io::Result<Value> {
-    serde_json::from_str(text).map_err(|e| io::Error::other(format!("JSONDecodeError: {e}")))
+// serde_json's byte visitor combines paired escapes but keeps lone surrogates
+// as WTF-8. This also lets us ignore unfamiliar keys without losing their identity.
+#[derive(PartialEq, Eq, PartialOrd, Ord)]
+struct JsonString(Vec<u8>);
+
+impl<'de> serde::Deserialize<'de> for JsonString {
+    fn deserialize<D: serde::Deserializer<'de>>(decoder: D) -> Result<Self, D::Error> {
+        struct Bytes;
+        impl serde::de::Visitor<'_> for Bytes {
+            type Value = JsonString;
+
+            fn expecting(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+                f.write_str("a JSON string")
+            }
+
+            fn visit_bytes<E: serde::de::Error>(self, bytes: &[u8]) -> Result<JsonString, E> {
+                Ok(JsonString(bytes.to_vec()))
+            }
+        }
+        decoder.deserialize_bytes(Bytes)
+    }
 }
 
-fn field<'a>(value: &'a Value, key: &str) -> io::Result<&'a Value> {
-    if !value.is_object() {
+type Object<'a> = BTreeMap<JsonString, &'a RawValue>;
+
+fn json_error(error: serde_json::Error) -> io::Error {
+    io::Error::other(format!("JSONDecodeError: {error}"))
+}
+
+fn json(text: &str) -> io::Result<Object<'_>> {
+    // Validate the entire document, including control characters in keys,
+    // before requesting byte strings or selecting just the contract fields.
+    let raw: &RawValue = serde_json::from_str(text).map_err(json_error)?;
+    if !raw.get().starts_with('{') {
         return Err(io::Error::other("TypeError: expected a JSON object"));
     }
+    serde_json::from_str(raw.get()).map_err(json_error)
+}
+
+fn field<'a>(value: &Object<'a>, key: &str) -> io::Result<&'a RawValue> {
     value
-        .get(key)
+        .get(&JsonString(key.as_bytes().to_vec()))
+        .copied()
         .ok_or_else(|| io::Error::other(format!("KeyError: '{key}'")))
 }
 
-fn reading(value: &Value) -> Reading {
-    match value {
+pub(crate) fn check_repository(root: &Path, text: &str) -> Verdict {
+    let repository = field(&json(text)?, "repository")?;
+    let expected = root.canonicalize()?;
+    // Compare in the recorder's string domain. Decoding any sequence of
+    // surrogate escapes back to bytes would conflate "\udcc3\udca9" with "é".
+    let mut path = Vec::new();
+    for chunk in expected.as_os_str().as_bytes().utf8_chunks() {
+        path.extend_from_slice(chunk.valid().as_bytes());
+        for &byte in chunk.invalid() {
+            let (a, b, c) = policy::escaped_byte(byte);
+            path.extend_from_slice(&[a, b, c]);
+        }
+    }
+    if repository.get().starts_with('"') {
+        let actual: JsonString = serde_json::from_str(repository.get()).map_err(json_error)?;
+        if policy::exact(&actual.0, &path) {
+            return Ok(None);
+        }
+    }
+    Ok(Some(format!(
+        "{} != {repository}",
+        quoted_os(expected.as_os_str())
+    )))
+}
+
+fn reading(raw: &RawValue) -> io::Result<Reading> {
+    if matches!(raw.get().as_bytes()[0], b'"' | b'[' | b'{') {
+        return Ok(Reading::Other);
+    }
+    let value: Value = serde_json::from_str(raw.get()).map_err(json_error)?;
+    Ok(match &value {
         Value::Null => Reading::Null,
         Value::Bool(flag) => Reading::Integer(i64::from(*flag)),
         Value::Number(n) => match n.as_f64() {
@@ -478,7 +536,7 @@ fn reading(value: &Value) -> Reading {
             _ => Reading::Other,
         },
         _ => Reading::Other,
-    }
+    })
 }
 
 fn unchanged(path: &Path) -> Verdict {

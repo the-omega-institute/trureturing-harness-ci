@@ -10,6 +10,7 @@ dependencies = [
  "nix",
  "pyo3",
  "pyo3-build-config",
+ "serde",
  "serde_json",
  "tempfile",
  "unicode-general-category",

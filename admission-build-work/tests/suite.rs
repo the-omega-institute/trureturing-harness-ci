@@ -582,3 +582,128 @@ fn read_only_subdirectories_are_cleaned_without_touching_external_targets() {
     assert_eq!((code, count), (0, 24), "{log}");
     assert_eq!(fs::read(&sentinel).unwrap(), b"unchanged");
 }
+
+#[test]
+fn escaped_surrogates_do_not_hide_counts_or_timing() {
+    let (code, log, calls) = suite(|i, root, result| {
+        match i {
+            2 => {
+                let timing = TIMES.replace(r#""elapsed_ns""#, r#""path":"\udcff","elapsed_ns""#);
+                return Ok(output(0, &timing, ""));
+            }
+            1 | 3..=7 | 19 | 20 | 24 => {
+                let fact = root.join("work/build-work.json");
+                let text = fs::read_to_string(&fact)?;
+                fs::write(
+                    fact,
+                    text.replacen('{', r#"{"\udcff":[{"path":"\udcfe"}],"report":99,"#, 1),
+                )?;
+            }
+            _ => {}
+        }
+        Ok(result)
+    });
+    assert_eq!((code, calls), (0, 24), "{log}");
+    for value in [r#""\udcff""#, "5", "[]"] {
+        let log = failure(1, |root, result| {
+            fs::write(
+                root.join("work/build-work.json"),
+                format!(r#"{{"repository":"\udcff","programs":0,"report":{value}}}"#),
+            )?;
+            Ok(result)
+        });
+        assert!(log.ends_with("FAILED (failures=1)\n"), "{log}");
+    }
+}
+
+#[test]
+fn malformed_json_in_unused_fields_is_still_an_error() {
+    for invalid in [
+        r#""\udcg0""#,
+        r#""\udc""#,
+        r#""\q""#,
+        "\"\u{1}\"",
+        "[1,]",
+        "01",
+        "1e",
+        r#""incomplete"#,
+    ] {
+        let log = failure(1, |root, result| {
+            fs::write(
+                root.join("work/build-work.json"),
+                format!(r#"{{"report":6,"programs":0,"extra":{invalid}}}"#),
+            )?;
+            Ok(result)
+        });
+        assert!(
+            log.contains("JSONDecodeError:") && log.ends_with("FAILED (errors=1)\n"),
+            "{log}"
+        );
+    }
+}
+
+// Linux permits arbitrary non-NUL, non-slash bytes in a directory name.
+#[cfg(target_os = "linux")]
+#[test]
+fn ascii_alias_resolves_to_exact_surrogateescaped_unix_path() {
+    use std::os::unix::ffi::OsStrExt;
+    let parent = tempfile::tempdir().unwrap();
+    let prefix = serde_json::to_string(&parent.path().canonicalize().unwrap()).unwrap();
+    let prefix = prefix.strip_suffix('"').unwrap();
+    let alias = parent.path().join("ascii-link");
+    for (name, expected, wrong) in [
+        (&b"path-\xff"[..], r"path-\uDCff", r"path-\udcfe"),
+        (b"path-\xfe", r"path-\udcfe", r"path-\udcff"),
+        (b"path-\\udcff", r"path-\\udcff", r"path-\udcff"),
+        ("�".as_bytes(), r"\ufffd", r"\udcff"),
+        ("é".as_bytes(), r"\u00e9", r"\udcc3\udca9"),
+        ("😀".as_bytes(), r"\ud83d\ude00", r"\ud83d\ude01"),
+        (
+            b"\xed\xa0\x80\xe2\x82",
+            r"\udced\udca0\udc80\udce2\udc82",
+            r"\ud800\udce2\udc82",
+        ),
+    ] {
+        let target = parent.path().join(OsStr::from_bytes(name));
+        fs::create_dir(&target).unwrap();
+        symlink(&target, &alias).unwrap();
+        for (suffix, matches) in [(expected, true), (wrong, false)] {
+            let fact = format!(r#"{{"repository":{prefix}/{suffix}"}}"#);
+            let problem = fixture::check_repository(&alias, &fact).unwrap();
+            assert_eq!(problem.is_none(), matches, "{fact} {problem:?}");
+        }
+        fs::remove_file(&alias).unwrap();
+    }
+}
+
+#[test]
+fn every_surrogateescaped_byte_remains_distinct_from_unicode() {
+    for byte in 128..=255u8 {
+        let (a, b, c) = policy::escaped_byte(byte);
+        assert_eq!(a, 0xed);
+        assert!((0xb2..=0xb3).contains(&b));
+        assert!((0x80..=0xbf).contains(&c));
+        assert_eq!((b - 0xb0) * 64 + (c - 0x80), byte);
+    }
+}
+
+#[test]
+fn escaped_bytes_do_not_relax_document_or_path_validation() {
+    for (bytes, detail) in [
+        (&b"{\"repository\":\"\xff\"}"[..], "UnicodeDecodeError:"),
+        (
+            b"{\"repository\":\"\\udcff\",\"\x01\":0}",
+            "JSONDecodeError:",
+        ),
+        (br#"{"repository":"\udcff"} false"#, "JSONDecodeError:"),
+        (br#"{"other":"\udcff"}"#, "KeyError: 'repository'"),
+        (br#"{"repository":["\udcff"]}"#, "FAIL:"),
+        (br#"{"repository":"\udcff"}"#, "FAIL:"),
+    ] {
+        let log = failure(20, |root, result| {
+            fs::write(root.join("work/build-work.json"), bytes)?;
+            Ok(result)
+        });
+        assert!(log.contains(detail), "{log}");
+    }
+}

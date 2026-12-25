@@ -30,6 +30,18 @@ fn matches_at(output: &[u8], marker: &[u8], i: usize) -> (found: bool)
     true
 }
 
+// Encode U+DC00 + byte as a WTF-8 triple. The last two octets recover
+// the original byte, including each distinct invalid Unix filename byte.
+pub fn escaped_byte(byte: u8) -> (out: (u8, u8, u8))
+    ensures
+        out.0 == 0xed,
+        out.1 as int == 0xb0 + byte as int / 64,
+        out.2 as int == 0x80 + byte as int % 64,
+        (out.1 as int - 0xb0) * 64 + (out.2 as int - 0x80) == byte as int,
+{
+    (0xed, 0xb0 + byte / 64, 0x80 + byte % 64)
+}
+
 pub fn exact(actual: &[u8], expected: &[u8]) -> (ok: bool)
     ensures ok == (actual.len() == expected.len() && at(actual@, expected@, 0)),
 {

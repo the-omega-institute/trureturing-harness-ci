@@ -24,6 +24,8 @@ The Rust runner constructs 24 private fixtures for nine methods, captures 23 ext
 | Blocked parent, directory destination or missing log | Exit 2, unknown work, no work marker, previous bytes and sentinel intact, no staging files |
 | Direct replacement | Old file still present with its previous bytes immediately before the only replacement, then report 0 |
 
+Work and timing documents must be syntactically valid JSON. The runner reads only the asserted fields. It compares the canonical Unix path to the recorder string with UTF-8 and surrogateescape semantics. An undecodable byte, a literal backslash escape and a Unicode replacement character remain distinct.
+
 The final JSON and the hard link cannot show whether the destination briefly disappeared before replacement. A Rust callback observes `Path.replace` synchronously in the direct call, then delegates the actual operation to the original method. The binding is restored before the result is evaluated. The callback examines the actual destination and does not infer a syscall count from names or poll the directory. Run only with trusted inputs. The external recorder executes in the process for this one observation.
 
 ## Verification and scope
@@ -45,7 +47,7 @@ Verify the production decisions from the repository root with the configured Ver
   admission-build-work/src/policy.rs -o "$CARGO_TARGET_DIR/work-policy.rlib"
 ```
 
-Verus proves the status and marker decisions, report counts, durations, byte comparisons, prior-file requirement, replacement count, residue check, cleanup eligibility and exit rules on supplied observations. The subject, bindings, process execution, path and filesystem observations, JSON extraction, text decoding, stream I/O and scheduling remain runtime boundaries. The Rust tests simulate the command and direct invocation. Measure a private installation against the unchanged recorder separately. Withdraw and reinstall only that private binary for rollback.
+Verus proves the status and marker decisions, report counts, durations, reversible encoding of individual escaped bytes, byte comparisons, prior-file requirement, replacement count, residue check, cleanup eligibility and exit rules on supplied observations. The subject, bindings, process execution, path and filesystem observations, JSON extraction, text decoding, stream I/O and scheduling remain runtime boundaries. The Rust tests simulate the command and direct invocation. Measure a private installation against the unchanged recorder separately. Withdraw and reinstall only that private binary for rollback.
 
 [Tools #291](https://github.com/the-omega-institute/trureturing-tools/blob/1a828a8826f45e23ba9029fc40c44534d0a124da/cache-publish-contracts/lib/build_work_contract.py) supplies the [Apache-2.0](LICENSE) assertion contract. The CLI, reporting, process and cleanup code reuse the [independently reviewed producer primitives](https://github.com/the-omega-institute/trureturing-harness-ci/tree/bf29df368d954e958b1aa4f3fe3a8f7488d81031/admission-judge-producer). No managed test, historical driver or selector is needed.
 
