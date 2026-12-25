@@ -1,4 +1,5 @@
 //! Run the installed queue against the same native command doubles as the Cargo binary.
+use rustix::process::{Flock, FlockOffsetType, FlockType, Pid, Signal, fcntl_getlk, kill_process};
 use std::fs::{self, File, OpenOptions};
 use std::io::{self, Read, Seek, Write};
 use std::os::fd::{AsFd, OwnedFd};
@@ -13,6 +14,10 @@ const ENTRY: &str = "lane quality 01 123";
 const TIMEOUT: Duration = Duration::from_secs(15);
 
 fn mock_broker(brief: &str, out: &str) {
+    // Keep a process-owned record lock until this double exits. Even if it
+    // stalls before the handshake the test can identify its current owner.
+    let witness = File::open(env::var_os("TEST_BROKER_WITNESS").unwrap()).unwrap();
+    rustix::fs::fcntl_lock(&witness, rustix::fs::FlockOperation::NonBlockingLockShared).unwrap();
     let scratch = PathBuf::from(env::var_os("OP_SCRATCH").unwrap());
     let queue = PathBuf::from(env::var_os("OP_GPTPRO_QUEUE").unwrap());
     assert!(scratch.join("state/gptpro.lock").is_dir());
@@ -206,6 +211,7 @@ fn both_queue_and_broker_contention_preserve_the_head() {
 // prevent collecting the child's status and its failure diagnostics.
 struct Consumer {
     child: Child,
+    witness: tempfile::NamedTempFile,
     stdout: File,
     stderr: File,
 }
@@ -213,6 +219,26 @@ impl Consumer {
     fn start(cmd: &mut Command) -> Self {
         let stdout = tempfile::tempfile().unwrap();
         let stderr = tempfile::tempfile().unwrap();
+        let witness = tempfile::NamedTempFile::new().unwrap();
+        cmd.env(
+            "TEST_BROKER_WITNESS",
+            witness.path().canonicalize().unwrap(),
+        );
+        // SAFETY: only async-signal-safe operations on a private signal set.
+        // A CI launcher can block or ignore TERM. Reset it in this child only.
+        unsafe {
+            cmd.pre_exec(|| {
+                let mut set = std::mem::MaybeUninit::<libc::sigset_t>::uninit();
+                if libc::sigemptyset(set.as_mut_ptr()) != 0
+                    || libc::sigaddset(set.as_mut_ptr(), libc::SIGTERM) != 0
+                    || libc::signal(libc::SIGTERM, libc::SIG_DFL) == libc::SIG_ERR
+                    || libc::sigprocmask(libc::SIG_UNBLOCK, set.as_ptr(), std::ptr::null_mut()) != 0
+                {
+                    return Err(io::Error::last_os_error());
+                }
+                Ok(())
+            });
+        }
         let child = cmd
             .stdout(stdout.try_clone().unwrap())
             .stderr(stderr.try_clone().unwrap())
@@ -220,20 +246,43 @@ impl Consumer {
             .unwrap();
         Self {
             child,
+            witness,
             stdout,
             stderr,
         }
     }
 
-    fn terminate(&mut self) -> io::Result<()> {
-        use rustix::process::{Pid, Signal, kill_process};
+    fn broker(&self) -> io::Result<Option<Pid>> {
+        let query = Flock {
+            start: 0,
+            length: 0,
+            pid: None,
+            typ: FlockType::WriteLock,
+            offset_type: FlockOffsetType::Set,
+        };
+        Ok(fcntl_getlk(&self.witness, &query)?.and_then(|lock| lock.pid))
+    }
 
+    fn terminate(&mut self) -> io::Result<()> {
         if self.child.try_wait()?.is_some() {
             return Ok(());
         }
         // The queue starts its broker in a separate process group. Let the
         // queue forward TERM, reap the broker and release both locks first.
         let _ = kill_process(Pid::from_child(&self.child), Signal::TERM);
+        let _ = kill_process(Pid::from_child(&self.child), Signal::CONT);
+        if self
+            .child
+            .wait_timeout(Duration::from_millis(250))?
+            .is_some()
+        {
+            return Ok(());
+        }
+        // A stopped broker cannot handle the forwarded signal. Only resume
+        // the holder of this consumer's private witness, never a stored PID.
+        if let Ok(Some(pid)) = self.broker() {
+            let _ = kill_process(pid, Signal::CONT);
+        }
         if self.child.wait_timeout(Duration::from_secs(3))?.is_none() {
             self.child.kill()?;
             self.child.wait()?;
@@ -352,13 +401,17 @@ fn silent_child_times_out_and_is_reaped() {
 fn stalled_broker_is_reaped_on_timeout_and_drop() {
     use rustix::process::{Pid, test_kill_process};
 
-    for timeout in [true, false] {
+    for (timeout, stopped) in [(true, false), (false, false), (true, true), (false, true)] {
         let f = Fixture::new();
         put(&f.queue, ENTRY);
         let (mut owner, mut wire) = connect(f.command("stall"));
         let mut bytes = [0; 4];
         wire.read_exact(&mut bytes).unwrap();
         let broker = Pid::from_raw(i32::from_be_bytes(bytes)).unwrap();
+        assert_eq!(owner.broker().unwrap(), Some(broker));
+        if stopped {
+            kill_process(broker, Signal::STOP).unwrap();
+        }
         if timeout {
             assert_eq!(
                 owner.finish(Duration::from_millis(50)).unwrap_err().kind(),
