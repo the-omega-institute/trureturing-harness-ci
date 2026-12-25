@@ -5,6 +5,58 @@ use verus_builtin_macros::verus;
 use vstd::prelude::*;
 
 verus! {
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum FailureKind {
+    Assertion,
+    InvalidOperation,
+    DecoderFallback,
+    ArgumentOutOfRange,
+}
+
+// The CLI catches read errors and prints only the message. Direct batch
+// assertions also observe the exception type, including reader-thread errors.
+#[derive(Debug, PartialEq, Eq)]
+pub enum ReadError {
+    Invalid(String),
+    Decoder(String),
+}
+
+impl Clone for ReadError {
+    fn clone(&self) -> (copy: Self)
+        ensures copy == *self,
+    {
+        match self {
+            Self::Invalid(message) => Self::Invalid(message.clone()),
+            Self::Decoder(message) => Self::Decoder(message.clone()),
+        }
+    }
+}
+
+impl ReadError {
+    pub fn message(&self) -> (text: &str)
+        ensures
+            self matches ReadError::Invalid(value) ==> text@ == value@,
+            self matches ReadError::Decoder(value) ==> text@ == value@,
+    {
+        match self {
+            Self::Invalid(message) | Self::Decoder(message) => message.as_str(),
+        }
+    }
+
+    pub fn exception(&self) -> (pair: (FailureKind, &'static str))
+        ensures
+            (self is Invalid) ==> (pair.0 is InvalidOperation
+                && pair.1@ == "System.InvalidOperationException"@),
+            (self is Decoder) ==> (pair.0 is DecoderFallback
+                && pair.1@ == "System.Text.DecoderFallbackException"@),
+    {
+        match self {
+            Self::Invalid(_) => (FailureKind::InvalidOperation, "System.InvalidOperationException"),
+            Self::Decoder(_) => (FailureKind::DecoderFallback, "System.Text.DecoderFallbackException"),
+        }
+    }
+}
+
 pub fn structural_exclusion(docs: bool, manifest: bool, backfill: bool, digestion: bool,
     frozen: bool, blueprint: bool, markdown: bool) -> (excluded: bool)
     ensures excluded == (docs || manifest || backfill || digestion || frozen || (blueprint && markdown)),

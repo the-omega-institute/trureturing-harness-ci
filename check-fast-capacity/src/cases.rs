@@ -155,10 +155,13 @@ impl Case {
                 kind: FailureKind::Assertion,
                 message,
             },
-            Err(fixtures::Fault::Invalid(message)) => Outcome::Failed {
-                kind: FailureKind::InvalidOperation,
-                message: format!("System.InvalidOperationException : {message}"),
-            },
+            Err(fixtures::Fault::Read(error)) => {
+                let (kind, name) = error.exception();
+                Outcome::Failed {
+                    kind,
+                    message: format!("{name} : {}", error.message()),
+                }
+            }
             Err(fixtures::Fault::ArgumentOutOfRange) => Outcome::Failed {
                 kind: FailureKind::ArgumentOutOfRange,
                 message: "System.ArgumentOutOfRangeException : Index was out of range. Must be non-negative and less than the size of the collection. (Parameter 'index')".into(),

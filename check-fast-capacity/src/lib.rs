@@ -12,7 +12,22 @@ pub use audit::Output;
 pub use cases::{CASES, Case};
 use std::path::Path;
 
-type Result<T> = std::result::Result<T, String>;
+pub use policy::FailureKind;
+use policy::ReadError;
+
+impl From<String> for ReadError {
+    fn from(message: String) -> Self {
+        Self::Invalid(message)
+    }
+}
+
+impl From<&str> for ReadError {
+    fn from(message: &str) -> Self {
+        Self::Invalid(message.into())
+    }
+}
+
+type Result<T> = std::result::Result<T, ReadError>;
 
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct Observation {
@@ -29,13 +44,6 @@ pub enum Outcome {
     Passed,
     Failed { kind: FailureKind, message: String },
     Error { message: String },
-}
-
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub enum FailureKind {
-    Assertion,
-    InvalidOperation,
-    ArgumentOutOfRange,
 }
 
 /// Dispatch a capacity-audit invocation in the production environment.

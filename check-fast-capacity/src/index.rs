@@ -27,8 +27,7 @@ impl Access for Index {
             &[],
             process::Capture::Streaming(process::GIT_LIMIT),
             |reader| parse_entries(reader),
-        )
-        .map_err(|failure| failure.detail)?
+        )?
         .success("git ls-files --stage failed")
     }
 
@@ -65,7 +64,7 @@ pub fn parse_entries(mut reader: impl BufRead) -> Result<Vec<Entry>> {
             fields.next().is_some(),
             !paths.insert(path.clone()),
         ) {
-            return Err(format!("unmerged or duplicate repository entry: {path}"));
+            return Err(format!("unmerged or duplicate repository entry: {path}").into());
         }
         entries.push(Entry {
             path,
@@ -90,7 +89,6 @@ pub fn invoke(
         process::Capture::Bounded(limit),
         |reader| process::bounded(reader, limit),
     )
-    .map_err(|failure| failure.detail)
 }
 
 pub fn process_reply(option: &str, result: process::Output<Vec<u8>>) -> Result<Vec<u8>> {
@@ -101,7 +99,8 @@ pub fn process_reply(option: &str, result: process::Output<Vec<u8>>) -> Result<V
             format!("git cat-file {option} failed")
         } else {
             msg.to_owned()
-        });
+        }
+        .into());
     }
     Ok(result.data)
 }
@@ -132,10 +131,7 @@ fn length(file: &Entry, header: &str) -> Result<usize> {
     {
         return Ok(size);
     }
-    Err(format!(
-        "git cat-file emitted invalid metadata for {}",
-        file.path
-    ))
+    Err(format!("git cat-file emitted invalid metadata for {}", file.path).into())
 }
 
 pub fn read_files(
@@ -199,7 +195,7 @@ fn parse_batch(
             .ok_or_else(|| format!("git cat-file omitted metadata for {path}"))?;
         let size = length(file, process::strict(&bytes[..end])?)?;
         if size != expected {
-            return Err(format!("indexed blob size changed for {path}"));
+            return Err(format!("indexed blob size changed for {path}").into());
         }
         let start = end + 1;
         let stop = policy::batch_body(expected, size, start, bytes)

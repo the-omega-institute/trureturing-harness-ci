@@ -1,4 +1,4 @@
-use super::Result;
+use super::{ReadError, Result};
 use rustix::{
     event::{PollFd, PollFlags, poll},
     fs::{OFlags, fcntl_getfl, fcntl_setfl},
@@ -25,7 +25,7 @@ pub(super) fn strict(bytes: &[u8]) -> Result<&str> {
         let index = error.valid_up_to();
         let bad = &bytes[index..index+error.error_len().unwrap_or(bytes.len()-index)];
         let message: String = bad.iter().map(|b| format!("[{b:02X}]")).collect();
-        format!("Unable to translate bytes {message} at index {index} from specified code page to Unicode.")
+        ReadError::Decoder(format!("Unable to translate bytes {message} at index {index} from specified code page to Unicode."))
     })
 }
 
@@ -102,7 +102,7 @@ impl<T> Output<T> {
             return Ok(self.data);
         }
         let msg = strict(&self.error)?.trim();
-        Err(if msg.is_empty() { fallback } else { msg }.to_owned())
+        Err(if msg.is_empty() { fallback } else { msg }.into())
     }
 }
 pub(super) fn bounded(input: impl Read, limit: usize) -> Result<Vec<u8>> {
@@ -112,34 +112,20 @@ pub(super) fn bounded(input: impl Read, limit: usize) -> Result<Vec<u8>> {
         .read_to_end(&mut bytes)
         .map_err(|e| e.to_string())?;
     if bytes.len() > limit {
-        return Err(format!("process output exceeded {limit} bytes"));
+        return Err(format!("process output exceeded {limit} bytes").into());
     }
     Ok(bytes)
 }
-pub(super) struct Failure {
-    pub detail: String,
-}
-
-impl Failure {
-    fn other(detail: impl Into<String>) -> Self {
-        Self {
-            detail: detail.into(),
-        }
-    }
-}
-
-fn start_error(executable: &Path, path: &Path, error: io::Error) -> Failure {
+fn start_error(executable: &Path, path: &Path, error: io::Error) -> ReadError {
     // Directory spelling comes from the caller. AppContext.BaseDirectory
     // includes its trailing separator, the repository root normally does not.
     let root = path.display();
     let raw = error.to_string();
     let message = raw.split(" (os error ").next().unwrap_or(&raw);
-    Failure {
-        detail: format!(
-            "An error occurred trying to start process '{}' with working directory '{root}'. {message}",
-            executable.display()
-        ),
-    }
+    ReadError::Invalid(format!(
+        "An error occurred trying to start process '{}' with working directory '{root}'. {message}",
+        executable.display()
+    ))
 }
 
 // The managed launcher refused an inaccessible regular file named git
@@ -153,14 +139,14 @@ pub(super) fn check_repository_git(root: &Path) -> Result<()> {
             rustix::fs::access(&git, rustix::fs::Access::EXEC_OK)
     {
         let root = root.canonicalize().unwrap_or_else(|_| root.to_owned());
-        return Err(start_error(&root.join("git"), &root, error.into()).detail);
+        return Err(start_error(&root.join("git"), &root, error.into()));
     }
     Ok(())
 }
 
 // Process.Start selects one executable. execvp can instead try a later PATH
 // entry or pass an unrecognised image to a shell, losing the launch errno.
-fn git_command(path: &Path, args: &[&str]) -> std::result::Result<Command, Failure> {
+fn git_command(path: &Path, args: &[&str]) -> Result<Command> {
     use std::ffi::{CString, c_char};
     use std::os::unix::{ffi::OsStrExt, process::CommandExt};
     unsafe extern "C" {
@@ -224,8 +210,8 @@ pub(super) fn run_for<T: Send>(
     input: &[u8],
     capture: Capture,
     read: impl FnOnce(BufReader<Reader<'_>>) -> Result<T> + Send,
-) -> std::result::Result<Output<T>, Failure> {
-    let (cancel, drain) = UnixStream::pair().map_err(|e| Failure::other(e.to_string()))?;
+) -> Result<Output<T>> {
+    let (cancel, drain) = UnixStream::pair().map_err(|e| ReadError::from(e.to_string()))?;
     let cancel = Arc::new(cancel);
     let mut command = git_command(path, args)?;
     let program = "git";
@@ -254,11 +240,11 @@ pub(super) fn run_for<T: Send>(
     let mut stdout = child
         .stdout
         .take()
-        .ok_or_else(|| Failure::other("process has no stdout"))?;
+        .ok_or_else(|| ReadError::from("process has no stdout"))?;
     let mut stderr = child
         .stderr
         .take()
-        .ok_or_else(|| Failure::other("process has no stderr"))?;
+        .ok_or_else(|| ReadError::from("process has no stderr"))?;
     thread::scope(|scope| -> Result<Output<T>> {
         let (tx, rx) = mpsc::channel();
         let signal = tx.clone();
@@ -337,12 +323,14 @@ pub(super) fn run_for<T: Send>(
                 }
                 let left = deadline.saturating_duration_since(Instant::now());
                 if left.is_zero() {
-                    return Err(observations.timeout(
-                        program,
-                        // BoundedProcessRunner formats TotalSeconds with "0".
-                        timeout.as_secs_f64().round() as u64,
-                        status.is_some(),
-                    ));
+                    return Err(observations
+                        .timeout(
+                            program,
+                            // BoundedProcessRunner formats TotalSeconds with "0".
+                            timeout.as_secs_f64().round() as u64,
+                            status.is_some(),
+                        )
+                        .into());
                 }
                 let wait = left.min(Duration::from_millis(1));
                 if pending_readers == 0 {
@@ -386,5 +374,4 @@ pub(super) fn run_for<T: Send>(
             .ok_or("process terminated by signal")?;
         Ok(Output { code, data, error })
     })
-    .map_err(Failure::other)
 }

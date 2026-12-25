@@ -97,7 +97,7 @@ pub struct Output {
     pub stderr: String,
 }
 
-fn failure(stage: &str, message: String) -> Output {
+fn failure(stage: &str, message: &str) -> Output {
     Output {
         exit: policy::command_status(false, true, 0),
         stderr: format!("INFRASTRUCTURE_FAILURE capacity-audit: stage={stage} {message}\n"),
@@ -115,11 +115,11 @@ pub fn run(root: &Path, args: &[&str], access: &mut impl Access) -> Output {
     }
     let entries = match access.enumerate(root) {
         Ok(entries) => entries,
-        Err(e) => return failure("index-enumeration", e),
+        Err(e) => return failure("index-enumeration", e.message()),
     };
     let files = match access.read(root, &entries) {
         Ok(files) => files,
-        Err(e) => return failure("file-read", e),
+        Err(e) => return failure("file-read", e.message()),
     };
     let mut findings = inspect(&files);
     findings.sort_by(|(p, a), (q, b)| {

@@ -118,6 +118,9 @@ impl Git for Snapshot {
         if body && self.fault == "truncated" {
             data.pop();
         }
+        if self.fault == if body { "body-utf" } else { "metadata-utf" } {
+            data[0] = 0xff;
+        }
         assert!(data.len() <= limit);
         Ok(process::Output {
             data,
@@ -133,6 +136,22 @@ impl Access for Snapshot {
         self.calls.push("ls-files --stage -z".into());
         if self.fault == "list" {
             return Err("injected list failure".into());
+        }
+        if self.fault == "path-utf" {
+            return index::parse_entries(&b"100644 x 0\t\xff.cs\0"[..]);
+        }
+        if self.fault == "stderr-utf" || self.fault == "ordinary-error" {
+            let error = if self.fault == "stderr-utf" {
+                vec![0xff]
+            } else {
+                DECODE.as_bytes().to_vec()
+            };
+            return process::Output {
+                code: 1,
+                data: vec![],
+                error,
+            }
+            .success("git ls-files --stage failed");
         }
         if self.fault == "empty" {
             return Ok(vec![]);
@@ -338,7 +357,12 @@ fn index_inventory_requires_stage_zero_unique_utf8_and_a_terminator() {
         ),
         (&b"100644 x 0\t\xff\0"[..], "Unable to translate bytes [FF]"),
     ] {
-        assert!(index::parse_entries(bytes).unwrap_err().contains(reason));
+        assert!(
+            index::parse_entries(bytes)
+                .unwrap_err()
+                .message()
+                .contains(reason)
+        );
     }
 }
 
@@ -387,7 +411,7 @@ fn sized_batches_require_full_frames_and_report_the_first_fault() {
             "git cat-file emitted unexpected trailing content",
         ),
     ] {
-        assert_eq!(read_one(bytes, 1, limit).unwrap_err(), reason);
+        assert_eq!(read_one(bytes, 1, limit).unwrap_err().message(), reason);
     }
     assert!(
         index::read_files(&[], 100, |_, _, _| panic!("empty index must skip Git"))
@@ -414,7 +438,9 @@ fn sized_batches_require_full_frames_and_report_the_first_fault() {
             Ok(bad.as_bytes().to_owned())
         });
         let err = result.unwrap_err();
-        assert!(err.contains("invalid metadata") || err.contains("size inventory"));
+        assert!(
+            err.message().contains("invalid metadata") || err.message().contains("size inventory")
+        );
     }
 }
 
@@ -491,4 +517,86 @@ fn git_blob_lengths_preserve_int32_boundaries_and_reject_invalid_prefixes() {
     ] {
         assert_eq!(policy::byte_count(raw.as_bytes()), result, "{raw:?}");
     }
+}
+
+const DECODE: &str =
+    "Unable to translate bytes [FF] at index 0 from specified code page to Unicode.";
+
+#[test]
+fn direct_reads_preserve_decoder_errors_even_with_identical_process_diagnostics() {
+    for fault in [
+        "path-utf",
+        "stderr-utf",
+        "metadata-utf",
+        "body-utf",
+        "ordinary-error",
+    ] {
+        let mut git = Snapshot {
+            fault,
+            ..Default::default()
+        };
+        let (kind, name) = if fault == "ordinary-error" {
+            (
+                FailureKind::InvalidOperation,
+                "System.InvalidOperationException",
+            )
+        } else {
+            (
+                FailureKind::DecoderFallback,
+                "System.Text.DecoderFallbackException",
+            )
+        };
+        assert_eq!(
+            CASES[13].execute_with(&mut git).outcome,
+            Outcome::Failed {
+                kind,
+                message: format!("{name} : {DECODE}")
+            },
+            "{fault}"
+        );
+        let repo = tempfile::tempdir().unwrap();
+        let root = repo.path();
+        let mut git = Snapshot {
+            fault,
+            ..Default::default()
+        };
+        git.root = Some(root.to_owned());
+        git.staged.insert("path".into(), "0".repeat(40));
+        git.objects.push(vec![1]);
+        let stage = if matches!(fault, "body-utf" | "metadata-utf") {
+            "file-read"
+        } else {
+            "index-enumeration"
+        };
+        let (mut out, mut err) = (vec![], vec![]);
+        assert_eq!(
+            audit::dispatch(root, &["capacity-audit"], &mut git, &mut out, &mut err),
+            Some(2)
+        );
+        assert!(out.is_empty());
+        assert_eq!(
+            err,
+            format!("INFRASTRUCTURE_FAILURE capacity-audit: stage={stage} {DECODE}\n").as_bytes()
+        );
+    }
+}
+
+#[test]
+fn metadata_is_strict_and_process_error_content_uses_replacement_decoding() {
+    assert_eq!(
+        process::strict(b"abc\xe2\x82a"),
+        Err(ReadError::Decoder(
+            "Unable to translate bytes [E2][82] at index 3 from specified code page to Unicode."
+                .into()
+        ))
+    );
+    let cmd = process::Output {
+        code: 24,
+        data: vec![1],
+        error: b"oops\xff".to_vec(),
+    };
+    assert_eq!(
+        index::process_reply("--batch", cmd),
+        Err(ReadError::Invalid("oops�".into()))
+    );
 }

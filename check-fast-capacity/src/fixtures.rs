@@ -1,6 +1,6 @@
 //! Execute the original repository, command and injected-fault assertions.
 use crate::{
-    Result,
+    ReadError, Result,
     audit::{self, HARD, LIMIT, Output, TOLERANCE},
     cases::Kind::{self, *},
     diagnostics,
@@ -11,7 +11,7 @@ use std::{fs, io, path::Path, process::Command};
 
 pub(crate) enum Fault {
     Assertion(String),
-    Invalid(String),
+    Read(ReadError),
     ArgumentOutOfRange,
     Error(String),
 }
@@ -22,9 +22,9 @@ impl From<io::Error> for Fault {
         Self::Error(error.to_string())
     }
 }
-impl From<String> for Fault {
-    fn from(error: String) -> Self {
-        Self::Invalid(error)
+impl From<ReadError> for Fault {
+    fn from(error: ReadError) -> Self {
+        Self::Read(error)
     }
 }
 
@@ -226,7 +226,7 @@ fn fault_probe(kind: Kind) -> Check {
                 "wrong-object" => format!("{} blob 1\n", "b".repeat(40)),
                 "wrong-type" => format!("{oid} tree 1\n"),
                 "negative-size" => format!("{oid} blob -1\n"),
-                _ => return Err(format!("unknown size fault {name}")),
+                _ => return Err(format!("unknown size fault {name}").into()),
             },
             Changed(_) if check => line.clone(),
             Changed(size) => format!("{oid} blob {size}\n{}\n", "x".repeat(size)),
@@ -257,6 +257,10 @@ fn fault_probe(kind: Kind) -> Check {
         return Err(assertion(
             "Assert.Throws() Failure: No exception was thrown\nExpected: typeof(System.InvalidOperationException)",
         ));
+    };
+    let error = match error {
+        ReadError::Invalid(message) => message,
+        other => return Err(other.into()),
     };
     let expected = match kind {
         Oversized if requests != 1 => return Err(equal(1, requests)),
