@@ -29,6 +29,7 @@
       "operator-transfer-tests",
       "research-deposit-tests",
       "research-amend-tests",
+      "compile-proof-tests",
       "admission-selftest-tests"
     ],
     "bind": [

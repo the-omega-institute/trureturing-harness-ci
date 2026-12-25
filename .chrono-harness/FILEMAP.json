@@ -10,6 +10,123 @@
       "edges": []
     },
     {
+      "path": ".github/workflows/compile-proof.yml",
+      "owner": "host",
+      "surface": "product",
+      "cost": "unmeasured",
+      "edges": []
+    },
+    {
+      "path": "compile-proof/.gitignore",
+      "owner": "host",
+      "surface": "product",
+      "cost": "unmeasured",
+      "edges": []
+    },
+    {
+      "path": "compile-proof/Cargo.lock",
+      "owner": "compile-proof",
+      "surface": "product",
+      "cost": "unmeasured",
+      "edges": [
+        {
+          "kind": "test-execution",
+          "to": "test:compile-proof-tests"
+        }
+      ]
+    },
+    {
+      "path": "compile-proof/Cargo.toml",
+      "owner": "compile-proof",
+      "surface": "product",
+      "cost": "unmeasured",
+      "edges": [
+        {
+          "kind": "test-execution",
+          "to": "test:compile-proof-tests"
+        }
+      ]
+    },
+    {
+      "path": "compile-proof/README.md",
+      "owner": "host",
+      "surface": "documentation",
+      "cost": "unmeasured",
+      "edges": []
+    },
+    {
+      "path": "compile-proof/rust-toolchain.toml",
+      "owner": "compile-proof",
+      "surface": "product",
+      "cost": "unmeasured",
+      "edges": [
+        {
+          "kind": "test-execution",
+          "to": "test:compile-proof-tests"
+        }
+      ]
+    },
+    {
+      "path": "compile-proof/src/bin/package-compile-proof.rs",
+      "owner": "compile-proof",
+      "surface": "product",
+      "cost": "unmeasured",
+      "edges": [
+        {
+          "kind": "test-execution",
+          "to": "test:compile-proof-tests"
+        }
+      ]
+    },
+    {
+      "path": "compile-proof/src/capture.rs",
+      "owner": "compile-proof",
+      "surface": "product",
+      "cost": "unmeasured",
+      "edges": [
+        {
+          "kind": "test-execution",
+          "to": "test:compile-proof-tests"
+        }
+      ]
+    },
+    {
+      "path": "compile-proof/src/main.rs",
+      "owner": "compile-proof",
+      "surface": "product",
+      "cost": "unmeasured",
+      "edges": [
+        {
+          "kind": "test-execution",
+          "to": "test:compile-proof-tests"
+        }
+      ]
+    },
+    {
+      "path": "compile-proof/src/policy.rs",
+      "owner": "compile-proof",
+      "surface": "product",
+      "cost": "unmeasured",
+      "edges": [
+        {
+          "kind": "test-execution",
+          "to": "test:compile-proof-tests"
+        }
+      ]
+    },
+    {
+      "path": "compile-proof/tests/command.rs",
+      "owner": "compile-proof-tests",
+      "surface": "product",
+      "cost": "unmeasured",
+      "edges": [
+        {
+          "kind": "test-execution",
+          "to": "test:compile-proof-tests"
+        }
+      ]
+    },
+    {
       "path": "transcript-selfaudit/.gitignore",
       "owner": "host",
       "surface": "product",
@@ -982,10 +1099,7 @@
       "surface": "membership",
       "cost": "unmeasured",
       "edges": [],
-      "verification": {
-        "role": "data",
-        "roots": []
-      }
+      "verification": {"role": "data", "roots": []}
     },
     {
       "path": ".chrono-harness/FILEMAP.json",
@@ -993,10 +1107,7 @@
       "surface": "judge-policy",
       "cost": "unmeasured",
       "edges": [],
-      "verification": {
-        "role": "data",
-        "roots": []
-      }
+      "verification": {"role": "data", "roots": []}
     },
     {
       "path": ".chrono-harness/USAGE.md",
@@ -1004,10 +1115,7 @@
       "surface": "documentation",
       "cost": "unmeasured",
       "edges": [],
-      "verification": {
-        "role": "data",
-        "roots": []
-      }
+      "verification": {"role": "data", "roots": []}
     },
     {
       "path": ".chrono-harness/ci/bootstrap.sh",
@@ -1022,10 +1130,7 @@
       "surface": "judge-policy",
       "cost": "unmeasured",
       "edges": [],
-      "verification": {
-        "role": "data",
-        "roots": []
-      }
+      "verification": {"role": "data", "roots": []}
     },
     {
       "path": ".chrono-harness/ci/github.json",
@@ -1033,10 +1138,7 @@
       "surface": "judge-policy",
       "cost": "unmeasured",
       "edges": [],
-      "verification": {
-        "role": "data",
-        "roots": []
-      }
+      "verification": {"role": "data", "roots": []}
     },
     {
       "path": ".chrono-harness/config.json",
@@ -1044,10 +1146,7 @@
       "surface": "judge-policy",
       "cost": "unmeasured",
       "edges": [],
-      "verification": {
-        "role": "data",
-        "roots": []
-      }
+      "verification": {"role": "data", "roots": []}
     },
     {
       "path": ".chrono-harness/install-tools.sh",
@@ -1062,10 +1161,7 @@
       "surface": "judge-policy",
       "cost": "unmeasured",
       "edges": [],
-      "verification": {
-        "role": "data",
-        "roots": []
-      }
+      "verification": {"role": "data", "roots": []}
     },
     {
       "path": ".chrono-harness/licenses/methodology-attribution.md",
@@ -1073,10 +1169,7 @@
       "surface": "documentation",
       "cost": "unmeasured",
       "edges": [],
-      "verification": {
-        "role": "data",
-        "roots": []
-      }
+      "verification": {"role": "data", "roots": []}
     },
     {
       "path": ".chrono-harness/licenses/trureturing-Apache-2.0.txt",
@@ -1084,10 +1177,7 @@
       "surface": "documentation",
       "cost": "unmeasured",
       "edges": [],
-      "verification": {
-        "role": "data",
-        "roots": []
-      }
+      "verification": {"role": "data", "roots": []}
     },
     {
       "path": ".chrono-harness/pr-policy.json",
@@ -1102,10 +1192,7 @@
       "surface": "judge-policy",
       "cost": "unmeasured",
       "edges": [],
-      "verification": {
-        "role": "data",
-        "roots": []
-      }
+      "verification": {"role": "data", "roots": []}
     },
     {
       "path": ".chrono-harness/rules.json",
@@ -1134,10 +1221,7 @@
       "surface": "documentation",
       "cost": "unmeasured",
       "edges": [],
-      "verification": {
-        "role": "data",
-        "roots": []
-      }
+      "verification": {"role": "data", "roots": []}
     },
     {
       "path": ".chrono-harness/workflow.json",
@@ -1145,10 +1229,7 @@
       "surface": "judge-policy",
       "cost": "unmeasured",
       "edges": [],
-      "verification": {
-        "role": "data",
-        "roots": []
-      }
+      "verification": {"role": "data", "roots": []}
     },
     {
       "path": ".chrono-harness/worktree.json",
@@ -1156,10 +1237,7 @@
       "surface": "judge-policy",
       "cost": "unmeasured",
       "edges": [],
-      "verification": {
-        "role": "data",
-        "roots": []
-      }
+      "verification": {"role": "data", "roots": []}
     },
     {
       "path": ".config/mise/conf.d/.gitignore",
@@ -1195,10 +1273,7 @@
       "surface": "documentation",
       "cost": "unmeasured",
       "edges": [],
-      "verification": {
-        "role": "data",
-        "roots": []
-      }
+      "verification": {"role": "data", "roots": []}
     },
     {
       "path": ".github/ISSUE_TEMPLATE/documentation.yml",
@@ -1206,10 +1281,7 @@
       "surface": "documentation",
       "cost": "unmeasured",
       "edges": [],
-      "verification": {
-        "role": "data",
-        "roots": []
-      }
+      "verification": {"role": "data", "roots": []}
     },
     {
       "path": ".github/ISSUE_TEMPLATE/enhancement.yml",
@@ -1217,10 +1289,7 @@
       "surface": "documentation",
       "cost": "unmeasured",
       "edges": [],
-      "verification": {
-        "role": "data",
-        "roots": []
-      }
+      "verification": {"role": "data", "roots": []}
     },
     {
       "path": ".github/ISSUE_TEMPLATE/question.yml",
@@ -1228,10 +1297,7 @@
       "surface": "documentation",
       "cost": "unmeasured",
       "edges": [],
-      "verification": {
-        "role": "data",
-        "roots": []
-      }
+      "verification": {"role": "data", "roots": []}
     },
     {
       "path": ".github/PULL_REQUEST_TEMPLATE.md",
@@ -1239,10 +1305,7 @@
       "surface": "documentation",
       "cost": "unmeasured",
       "edges": [],
-      "verification": {
-        "role": "data",
-        "roots": []
-      }
+      "verification": {"role": "data", "roots": []}
     },
     {
       "path": ".github/dependabot.yml",
@@ -1283,10 +1346,7 @@
       "surface": "membership",
       "cost": "unmeasured",
       "edges": [],
-      "verification": {
-        "role": "data",
-        "roots": []
-      }
+      "verification": {"role": "data", "roots": []}
     },
     {
       "path": ".github/workflows/issue-roadmap.yml",
@@ -1351,10 +1411,7 @@
       "surface": "documentation",
       "cost": "unmeasured",
       "edges": [],
-      "verification": {
-        "role": "data",
-        "roots": []
-      }
+      "verification": {"role": "data", "roots": []}
     },
     {
       "path": "ci-detect/.gitignore",
@@ -2365,10 +2422,7 @@
       "surface": "documentation",
       "cost": "unmeasured",
       "edges": [],
-      "verification": {
-        "role": "data",
-        "roots": []
-      }
+      "verification": {"role": "data", "roots": []}
     },
     {
       "path": ".github/workflows/admission-selftest.yml",
@@ -2785,6 +2839,13 @@
   ],
   "project_edges": [],
   "execution_plans": {
+    "test:compile-proof-tests": {
+      "operations": [
+        "test.compile-proof"
+      ],
+      "timeout_seconds": 600,
+      "output_limit_bytes": 2097152
+    },
     "test:readings-tests": {
       "operations": [
         "test.readings"
@@ -2922,6 +2983,10 @@
     },
     {
       "test": "research-amend-tests",
+      "cost": "unmeasured"
+    },
+    {
+      "test": "compile-proof-tests",
       "cost": "unmeasured"
     },
     {

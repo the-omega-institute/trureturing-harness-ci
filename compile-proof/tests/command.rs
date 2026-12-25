@@ -1,0 +1,308 @@
+//! The only program on PATH is this test's dotnet double.
+use std::{
+    env, fs,
+    io::{Read, Write},
+    path::Path,
+    process::{self, Command},
+};
+
+const CAP: &str = "capability-proof";
+const BAN: &str = "banned-api-proof";
+const CAP_PROJECT: &str = "tools/tests/CompileFailProof/CompileFailProof.csproj";
+const BAN_PROJECT: &str = "tools/tests/BannedApiCompileFailProof/BannedApiCompileFailProof.csproj";
+const ENGINE: &str = "tools/StrataLint.Engine/StrataLint.Engine.csproj";
+const SOURCE: &str = "tools/tests/BannedApiCompileFailProof/BannedApiViolations.cs";
+const CAP_ERROR: &str = "MissingCapability.cs(13,27): error CS7036: missing 'metaClear'\n";
+const BAN_ERROR: &str = "BannedApiViolations.cs(2,4): error RS0030: banned\n";
+const RESTORE: &str = "out\nerr\n";
+
+fn main() {
+    if Path::new(&env::args_os().next().unwrap())
+        .file_name()
+        .unwrap()
+        == "dotnet"
+    {
+        mock_compiler();
+    }
+    let tmp = tempfile::tempdir().unwrap();
+    let bin = tmp.path().canonicalize().unwrap().join("installed release");
+    let host = tmp.path().join("host");
+    let scratch = tmp.path().join("scratch");
+    for dir in [&bin, &host, &scratch] {
+        fs::create_dir(dir).unwrap();
+    }
+    let cli = bin.join("trureturing-admission");
+    fs::copy(env!("CARGO_BIN_EXE_trureturing-admission"), &cli).unwrap();
+    fs::copy(env::current_exe().unwrap(), bin.join("dotnet")).unwrap();
+    let fixtures = bin.join("compile-proof");
+    for path in [
+        "Directory.Build.props",
+        "Directory.Packages.props",
+        "global.json",
+        "tools/tests/Directory.Build.props",
+        "tools/Architecture/BannedSymbols.Determinism.txt",
+        "tools/Architecture/BannedSymbols.txt",
+        "tools/Architecture/BannedSymbols.Guid.txt",
+        "tools/tests/BannedApiCompileFailProof/packages.lock.json",
+        "tools/tests/CompileFailProof/MissingCapability.cs",
+        BAN_PROJECT,
+    ] {
+        put(&fixtures, path, path);
+    }
+    let reference =
+        r#"<ProjectReference Include="../../StrataLint.Engine/StrataLint.Engine.csproj" />"#;
+    put(
+        &fixtures,
+        CAP_PROJECT,
+        &format!("<Project>{reference}</Project>"),
+    );
+    put(&fixtures, SOURCE, "blank\ncall // banned-api-proof\n");
+    let run = |proof: &str, case: &str, code, out: &str, err: &str| {
+        let result = Command::new(&cli)
+            .args(["compile-proof", proof])
+            .current_dir(&host)
+            .env_clear()
+            .env("PATH", &bin)
+            .env("TMPDIR", &scratch)
+            .env("CASE", case)
+            .env("BASE", &bin)
+            .env("PROOF", proof)
+            .output()
+            .unwrap();
+        assert_eq!(result.status.code(), Some(code), "{case}: {result:?}");
+        assert_eq!(String::from_utf8(result.stdout).unwrap(), out, "{case}");
+        assert_eq!(String::from_utf8(result.stderr).unwrap(), err, "{case}");
+        assert_eq!(scratch.read_dir().unwrap().count(), 0);
+    };
+    run(
+        "unknown",
+        "invalid",
+        2,
+        "",
+        "INFRASTRUCTURE_FAILURE compile-proof: USAGE: StrataLint compile-proof capability-proof|banned-api-proof\n",
+    );
+    for (proof, diagnostic, error) in [(CAP, "CS7036", CAP_ERROR), (BAN, "RS0030", BAN_ERROR)] {
+        let expected = format!(
+            "EXPECTED_DIAGNOSTIC {{\"proof\":\"{proof}\",\"diagnostic\":\"{diagnostic}\",\"status\":\"matched\",\"raw_exit\":1}}\n"
+        );
+        let rejected = format!("COMPILATION_PROOF_FAILED {proof}\n");
+        run(
+            proof,
+            "restore",
+            2,
+            RESTORE,
+            "INFRASTRUCTURE_FAILURE compile-proof restore failed\n",
+        );
+        run(
+            proof,
+            "failed",
+            2,
+            RESTORE,
+            "INFRASTRUCTURE_FAILURE compile-proof build failed\n",
+        );
+        run(proof, "compiled", 1, RESTORE, &rejected);
+        run(
+            proof,
+            "restore diagnostic",
+            1,
+            &format!("{RESTORE}{error}"),
+            &rejected,
+        );
+        run(
+            proof,
+            "unexpected success",
+            1,
+            &format!("{RESTORE}{error}"),
+            &rejected,
+        );
+        run(proof, "empty", 1, RESTORE, &rejected);
+        run(
+            proof,
+            "mixed",
+            1,
+            &format!("{RESTORE}{error}unexpected: error CS1029: unrelated\n"),
+            &rejected,
+        );
+        run(
+            proof,
+            "success",
+            0,
+            &format!("{RESTORE}{error}{error}{expected}"),
+            "",
+        );
+    }
+    run(
+        CAP,
+        "wrong argument",
+        1,
+        &format!("{RESTORE}MissingCapability.cs(13,27): error CS7036: missing 'metaClearer'\n"),
+        "COMPILATION_PROOF_FAILED capability-proof\n",
+    );
+    put(&host, SOURCE, "call // banned-api-proof\n");
+    run(
+        BAN,
+        "changed",
+        1,
+        &format!("{RESTORE}{BAN_ERROR}{BAN_ERROR}"),
+        "COMPILATION_PROOF_FAILED banned-api-proof\n",
+    );
+    put(&host, SOURCE, "");
+    run(
+        BAN,
+        "empty markers",
+        1,
+        &format!("{RESTORE}{BAN_ERROR}{BAN_ERROR}"),
+        "COMPILATION_PROOF_FAILED banned-api-proof\n",
+    );
+    put(&host, CAP_PROJECT, "<Project/>");
+    run(
+        CAP,
+        "missing",
+        2,
+        "",
+        "INFRASTRUCTURE_FAILURE compile-proof: missing registered capability Engine project reference\n",
+    );
+    put(
+        &host,
+        CAP_PROJECT,
+        &format!("<Project>{reference}{reference}</Project>"),
+    );
+    run(
+        CAP,
+        "ambiguous",
+        2,
+        "",
+        "INFRASTRUCTURE_FAILURE compile-proof: ambiguous capability Engine project reference\n",
+    );
+    put(&host, ENGINE, "");
+    run(
+        CAP,
+        "prerequisite",
+        2,
+        &format!("{RESTORE}engine\n"),
+        "INFRASTRUCTURE_FAILURE compile-proof prerequisite build failed\n",
+    );
+    run(
+        CAP,
+        "full",
+        1,
+        &format!("{RESTORE}engine\n"),
+        "COMPILATION_PROOF_FAILED capability-proof\n",
+    );
+    put(&host, BAN_PROJECT, "");
+    fs::remove_file(host.join(SOURCE)).unwrap();
+    run(
+        BAN,
+        "missing source",
+        2,
+        "",
+        &format!(
+            "INFRASTRUCTURE_FAILURE compile-proof: Could not find file '{}'.\n",
+            host.canonicalize().unwrap().join(SOURCE).display()
+        ),
+    );
+    put(&host, SOURCE, "blank\ncall // banned-api-proof\n");
+    run(
+        BAN,
+        "restore",
+        2,
+        RESTORE,
+        "INFRASTRUCTURE_FAILURE compile-proof restore failed\n",
+    );
+    run(
+        BAN,
+        "overflow",
+        2,
+        "",
+        "INFRASTRUCTURE_FAILURE compile-proof: process output exceeded 16777216 bytes\n",
+    );
+}
+
+fn put(root: &Path, path: &str, text: &str) {
+    let p = root.join(path);
+    fs::create_dir_all(p.parent().unwrap()).unwrap();
+    fs::write(p, text).unwrap();
+}
+
+fn mock_compiler() -> ! {
+    let bin = env::var("BASE").unwrap();
+    assert_eq!(
+        env::var("ProofEngineAssembly").unwrap(),
+        format!("{bin}/managed/StrataLint.Engine.dll")
+    );
+    assert_eq!(std::io::stdin().read(&mut [0; 1]).unwrap(), 0);
+    let case = env::var("CASE").unwrap();
+    let cap = env::var("PROOF").unwrap() == CAP;
+    let project = if cap { CAP_PROJECT } else { BAN_PROJECT };
+    let args: Vec<_> = env::args().skip(1).collect();
+    let error = if cap { CAP_ERROR } else { BAN_ERROR };
+    if args == ["restore", project, "--locked-mode", "-nr:false"] {
+        if cap && !Path::new(ENGINE).is_file() {
+            let body = fs::read_to_string(CAP_PROJECT).unwrap();
+            assert!(body.contains("<HintPath>$(ProofEngineAssembly)</HintPath>"));
+            assert!(!body.contains("ProjectReference"));
+            assert_eq!(
+                fs::read_to_string("tools/tests/CompileFailProof/packages.lock.json").unwrap(),
+                "tools/tests/BannedApiCompileFailProof/packages.lock.json"
+            );
+        }
+        if case == "overflow" {
+            std::io::stderr()
+                .write_all(&vec![b'x'; 16 * 1024 * 1024 + 1])
+                .unwrap();
+        }
+        println!("out");
+        eprintln!("err");
+        if case == "restore diagnostic" {
+            eprint!("{error}");
+        }
+        process::exit(i32::from(case == "restore"));
+    }
+    if args
+        == [
+            "build",
+            ENGINE,
+            "--no-restore",
+            "--configuration",
+            "Release",
+            "-nr:false",
+        ]
+    {
+        assert!(cap && Path::new(ENGINE).is_file());
+        println!("engine");
+        process::exit(i32::from(case == "prerequisite"));
+    }
+    assert_eq!(
+        args,
+        [
+            "build",
+            project,
+            "--no-restore",
+            "--no-dependencies",
+            "--configuration",
+            "Release",
+            "-nr:false"
+        ]
+    );
+    match case.as_str() {
+        "compiled" => process::exit(0),
+        "failed" => process::exit(2),
+        "empty" | "full" | "restore diagnostic" => process::exit(1),
+        "unexpected success" => {
+            print!("{error}");
+            process::exit(0);
+        }
+        "wrong argument" => {
+            print!("{}", error.replace("metaClear", "metaClearer"));
+            process::exit(1);
+        }
+        _ => {}
+    }
+    print!("{error}");
+    if case == "mixed" {
+        eprintln!("unexpected: error CS1029: unrelated");
+    } else {
+        eprint!("{error}");
+    }
+    process::exit(1)
+}
