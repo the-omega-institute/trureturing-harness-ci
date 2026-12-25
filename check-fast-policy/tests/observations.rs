@@ -373,3 +373,78 @@ fn collection_strings_limit_the_escaped_utf16_text() {
         );
     }
 }
+
+#[test]
+fn conditional_literals_are_classified_after_decoding() {
+    for symbol in [r"tr\u0075e", r"\u0074rue", "tr\u{200c}ue"] {
+        let conditional = WRAPPERS.replace(
+            "EnsureTemporaryPath(path)",
+            &format!("\n#if {symbol}\npath\n#else\nEnsureTemporaryPath(path)\n#endif\n"),
+        );
+        assert!(
+            failed(&wrapper(&conditional), FailureKind::Assertion)
+                .ends_with(".IdentifierNameSyntax)")
+        );
+    }
+    let disabled = WRAPPERS.replace(
+        "EnsureTemporaryPath(path)",
+        "\n#if false\n/*open\n#else\npath\n#endif\n",
+    );
+    assert!(
+        failed(&wrapper(&disabled), FailureKind::Assertion).ends_with(".IdentifierNameSyntax)")
+    );
+}
+
+#[test]
+fn diagnostics_keep_original_spans_and_clip_strings_before_escaping() {
+    let path = WRAPPERS.replace(
+        "TemporaryPath(path)",
+        "TemporaryPath(path\n#if true\n+ \"suffix\"\n#endif\n)",
+    );
+    assert!(
+        failed(&wrapper(&path), FailureKind::Assertion)
+            .contains(r#"Actual:   "path\n#if true\n+ "suffix"""#)
+    );
+    let receiver = WRAPPERS.replace(
+        "System.IO.File.Exists",
+        "System.\n#if true\nIO.\n#endif\nFile.Exists",
+    );
+    assert!(
+        failed(&wrapper(&receiver), FailureKind::Assertion)
+            .contains("System.\n#if true\nIO.\n#endif\nFile.Exists")
+    );
+    let text = WRAPPERS.replace(
+        "TemporaryPath(path)",
+        &format!(r#"TemporaryPath(path + "abc\\{}")"#, "x".repeat(44)),
+    );
+    assert!(
+        failed(&wrapper(&text), FailureKind::Assertion).contains(&format!(
+            r#"Actual:   "path + "abc\\\\{}"···"#,
+            "x".repeat(28)
+        ))
+    );
+}
+
+#[test]
+fn disabled_text_cannot_hide_unprotected_methods() {
+    for junk in ["/*open", "var multi = @\"", "var text = \"\"\""] {
+        for alternative in ["#else", "#elif true"] {
+            let method = format!(
+                "\n#if false\n{junk}\n{alternative}\nbool Other(string path) => System.IO.File.Exists(path);\n#endif\n"
+            );
+            let source = WRAPPERS.replace("void Delete", &format!("{method}void Delete"));
+            assert!(
+                failed(&wrapper(&source), FailureKind::Assertion)
+                    .ends_with(".IdentifierNameSyntax)")
+            );
+        }
+    }
+}
+
+#[test]
+fn as_expression_preserves_the_original_argument_type() {
+    let source = WRAPPERS.replace("EnsureTemporaryPath(path)", "path as string");
+    assert!(
+        failed(&wrapper(&source), FailureKind::Assertion).ends_with(".BinaryExpressionSyntax)")
+    );
+}

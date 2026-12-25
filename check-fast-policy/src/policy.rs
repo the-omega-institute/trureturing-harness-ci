@@ -62,7 +62,7 @@ pub open spec fn count(lines: Seq<bool>) -> nat
 }
 
 pub fn count_marked(lines: &[bool]) -> (total: usize)
-    ensures total == count(lines@),
+    ensures total == count(lines@), total <= lines.len(),
 {
     let mut total: usize = 0;
     let mut i = 0;
@@ -299,6 +299,46 @@ pub fn window_start(index: usize, length: usize) -> (start: usize)
 {
     if index <= 2 || length <= 5 { 0 }
     else if index - 2 < length - 5 { index - 2 } else { length - 5 }
+}
+
+pub fn outer_arm(events: &[bool]) -> (outer: bool)
+    ensures outer == (2 * count(events@) == events.len() + 1),
+{
+    let opens = count_marked(events);
+    opens > 0 && opens - 1 == events.len() - opens
+}
+
+pub fn symbol(name: Vec<u8>, yes:&[u8], no:&[u8]) -> (expression: Condition)
+    ensures
+        (expression is Literal) == (name@ == yes@ || name@ == no@),
+        expression is Literal ==> expression->Literal_0 == (name@ == yes@),
+        expression is Name ==> expression->Name_0@ == name@,
+        expression is Name || expression is Literal,
+{
+    if same_bytes(name.as_slice(), yes) { Condition::Literal(true) }
+    else if same_bytes(name.as_slice(), no) { Condition::Literal(false) }
+    else { Condition::Name(name) }
+}
+
+pub fn blank(bytes: &mut [u8])
+    ensures
+        bytes.len() == old(bytes).len(),
+        forall|i:int| 0 <= i < bytes.len() ==> #[trigger] bytes@[i] ==
+            if old(bytes)@[i] == 10 || old(bytes)@[i] == 13 { old(bytes)@[i] } else { 32u8 },
+{
+    let mut i=0;
+    while i < bytes.len()
+        invariant
+            i <= bytes.len(),
+            bytes.len() == old(bytes).len(),
+            forall|j:int| 0 <= j < i ==> #[trigger] bytes@[j] ==
+                if old(bytes)@[j] == 10 || old(bytes)@[j] == 13 { old(bytes)@[j] } else { 32u8 },
+            forall|j:int| i <= j < bytes.len() ==> #[trigger] bytes@[j] == old(bytes)@[j],
+        decreases bytes.len() - i,
+    {
+        if bytes[i] != 10 && bytes[i] != 13 { bytes[i]=32; }
+        i+=1;
+    }
 }
 
 }

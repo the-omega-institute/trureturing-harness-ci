@@ -108,11 +108,13 @@ pub fn strings(expected: &str, actual: &str) -> String {
         .min(actual.encode_utf16().count());
     let start = pos.saturating_sub(20).min(shorter.saturating_sub(41));
     let render = |s: &str| {
-        let units = s.encode_utf16().skip(start).collect::<Vec<_>>();
+        let mut input = s.encode_utf16().skip(start);
+        let units = input.by_ref().take(41).collect::<Vec<_>>();
+        let suffix = if input.next().is_some() { "···" } else { "" };
         let prefix = if start > 0 { "···" } else { "" };
         format!(
-            "{prefix}{}",
-            quoted_limit(&String::from_utf16_lossy(&units), 41, false)
+            "{prefix}{}{suffix}",
+            quoted_limit(&String::from_utf16_lossy(&units), 41 * 4, false)
         )
     };
     let pad = " ".repeat(11 + pos - start + if start > 0 { 3 } else { 0 });
