@@ -118,6 +118,24 @@ pub fn xml_char(c: u32) -> (ok: bool)
         (0xe000..=0xfffd).contains(&c) || (0x10000..=0x10ffff).contains(&c)
 }
 
+// TRX diagnostic text represents each supplementary scalar by its two
+// escaped UTF-16 code units. The two ranges and reconstruction fix the pair.
+pub fn diagnostic_pair(c: u32) -> (pair: Option<(u16, u16)>)
+    ensures
+        pair.is_some() == (0x10000 <= c <= 0x10ffff),
+        match pair {
+            Some((hi, lo)) => 0xd800 <= hi <= 0xdbff && 0xdc00 <= lo <= 0xdfff &&
+                c == 0x10000 + (hi - 0xd800) * 1024 + (lo - 0xdc00),
+            None => true,
+        },
+{
+    if !(0x10000..=0x10ffff).contains(&c) { return None; }
+    let offset = c - 0x10000;
+    let high = 0xd800 + offset / 1024;
+    let low = 0xdc00 + offset % 1024;
+    Some((high as u16, low as u16))
+}
+
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum State { Passed, Failed, Error }
 

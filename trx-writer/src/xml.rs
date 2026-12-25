@@ -1,5 +1,5 @@
 //! TRX 2010 projection. All three sections traverse the same ordered rows.
-use crate::{Outcome, Row, Run, Summary};
+use crate::{Outcome, Row, Run, Summary, policy};
 use chrono::{DateTime, Local};
 use std::{
     fmt::{self, Write as _},
@@ -13,11 +13,22 @@ const ALL: &str = "19431567-8539-422a-85d7-44ee4e166bda";
 const UNIT: &str = "13cdc9d9-ddb5-4fa4-a97d-d965ccfc6d4b";
 
 // References preserve CR and attribute whitespace across XML normalization.
-struct Xml<'a>(&'a str);
+enum Xml<'a> {
+    Attribute(&'a str),
+    Diagnostic(&'a str),
+}
 
 impl fmt::Display for Xml<'_> {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
-        for c in self.0.chars() {
+        let (text, diagnostic) = match self {
+            Self::Attribute(s) => (s, false),
+            Self::Diagnostic(s) => (s, true),
+        };
+        for c in text.chars() {
+            if diagnostic && let Some((hi, lo)) = policy::diagnostic_pair(c as u32) {
+                write!(f, "\\u{hi:04x}\\u{lo:04x}")?;
+                continue;
+            }
             match c {
                 '&' => f.write_str("&amp;")?,
                 '<' => f.write_str("&lt;")?,
@@ -68,7 +79,7 @@ fn result(out: &mut impl Write, row: &Row<'_>, computer: &Xml<'_>) -> io::Result
         out,
         r#"    <UnitTestResult executionId="{execution}" testId="{}" testName="{}" computerName="{computer}" duration="{}" startTime="{}" endTime="{}" testType="{UNIT}" outcome="{state}" testListId="{LIST}" relativeResultsDirectory="{execution}""#,
         case.test_id,
-        Xml(&case.display_name),
+        Xml::Attribute(&case.display_name),
         interval(row.elapsed),
         timestamp(row.start),
         timestamp(row.end)
@@ -83,22 +94,30 @@ fn result(out: &mut impl Write, row: &Row<'_>, computer: &Xml<'_>) -> io::Result
     }
     writeln!(out, ">\n      <Output>")?;
     if !output.stdout.is_empty() {
-        writeln!(out, "        <StdOut>{}</StdOut>", Xml(&output.stdout))?;
+        writeln!(
+            out,
+            "        <StdOut>{}</StdOut>",
+            Xml::Diagnostic(&output.stdout)
+        )?;
     }
     if !output.stderr.is_empty() {
-        writeln!(out, "        <StdErr>{}</StdErr>", Xml(&output.stderr))?;
+        writeln!(
+            out,
+            "        <StdErr>{}</StdErr>",
+            Xml::Diagnostic(&output.stderr)
+        )?;
     }
     if let Some(text) = message {
         writeln!(
             out,
             "        <ErrorInfo>\n          <Message>{}</Message>",
-            Xml(text)
+            Xml::Diagnostic(text)
         )?;
         if !output.stack_trace.is_empty() {
             writeln!(
                 out,
                 "          <StackTrace>{}</StackTrace>",
-                Xml(&output.stack_trace)
+                Xml::Diagnostic(&output.stack_trace)
             )?;
         }
         writeln!(out, "        </ErrorInfo>")?;
@@ -114,7 +133,7 @@ pub(super) fn write(
     end: Duration,
     counts: &Summary,
 ) -> io::Result<()> {
-    let computer = Xml(&run.computer);
+    let computer = Xml::Attribute(&run.computer);
     let start = timestamp(run.started);
     let finish = timestamp(end);
     let date = DateTime::<Local>::from(UNIX_EPOCH + run.started);
@@ -144,7 +163,7 @@ pub(super) fn write(
       <Execution id="{}" />
       <TestMethod codeBase="{assembly}.dll" adapterTypeName="executor://xunit/VsTestRunner3/netcore/" className="{}" name="{}" />
     </UnitTest>"#,
-            Xml(&case.display_name),
+            Xml::Attribute(&case.display_name),
             assembly.to_ascii_lowercase(),
             case.test_id,
             row.execution,

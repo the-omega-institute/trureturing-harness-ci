@@ -405,3 +405,53 @@ fn publication_honors_the_callers_file_creation_mask() {
         ordinary.metadata().unwrap().permissions().mode() & 0o777,
     );
 }
+
+#[test]
+fn diagnostic_text_escapes_surrogate_pairs_without_changing_theory_identity() {
+    let dir = tempdir().unwrap();
+    let mut run = Run::start(2).unwrap();
+    let diagnostic = "注<&>🪄中文\\n\\ud83e\\ude84\r\n\u{10000}\u{10ffff}";
+    let expected = "注<&>\\ud83e\\ude84中文\\n\\ud83e\\ude84\r\n\\ud800\\udc00\\udbff\\udfff";
+    run.execute(|| Observation {
+        output: Output {
+            stdout: diagnostic.into(),
+            stderr: diagnostic.into(),
+            stack_trace: diagnostic.into(),
+        },
+        ..example(
+            A,
+            THEORY,
+            Outcome::Failed {
+                kind: FailureKind::Assertion,
+                message: diagnostic.into(),
+            },
+        )
+    })
+    .unwrap();
+    run.execute(|| {
+        example(
+            B,
+            "Example.Cases.Check",
+            Outcome::Error {
+                message: diagnostic.into(),
+            },
+        )
+    })
+    .unwrap();
+    let result = run.finish(dir.path()).unwrap();
+    assert_eq!((result.failed, result.error), (1, 1));
+    let xml = fs::read_to_string(dir.path().join("canonical.trx")).unwrap();
+    let doc = Document::parse(&xml).unwrap();
+    for tag in ["Message", "StdOut", "StdErr", "StackTrace"] {
+        let fields = nodes(&doc, tag);
+        assert_eq!(fields.len(), if tag == "Message" { 2 } else { 1 });
+        for field in fields {
+            assert_eq!(field.text(), Some(expected), "{tag}");
+        }
+    }
+    assert_eq!(
+        nodes(&doc, "UnitTestResult")[0].attribute("testName"),
+        Some(THEORY)
+    );
+    assert_eq!(nodes(&doc, "UnitTest")[0].attribute("name"), Some(THEORY));
+}

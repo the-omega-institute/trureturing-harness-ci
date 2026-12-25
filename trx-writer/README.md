@@ -22,6 +22,9 @@ report input, assembly loader or reader dependency.
    outside the policy verdict. Supply actual stdout, stderr and stack trace
    when available. Unavailable channels stay empty. The runner retains any
    diagnostics it needs for its own console and exit protocol.
+   Pass raw Unicode. In TRX diagnostic text only, each supplementary
+   character becomes two lowercase UTF-16 escapes, as in \ud83e\ude84.
+   Existing backslashes and the original test identity are preserved.
 4. Continue after a failed test or reported fault. Propagate writer errors.
    A panic, invalid observation, extra or missing row prevents publication.
    Call `run.finish(&directory)` once. It flushes and syncs a temporary
@@ -48,6 +51,7 @@ theory suffix are structural to this writer.
 The registered `trx-writer-tests` action runs Rust behavior tests and strict
 Verus verification of the production functions in `src/policy.rs`. The
 contracts cover identifier and display structure, XML character eligibility,
+the range and reconstruction of diagnostic surrogate pairs,
 nonzero and fresh numeric identities, count limits, execution and completion
 predicates, timestamp order, outcome labels, occurrence counts and the
 all-passed summary. They assume the inputs supplied by the Rust caller.
