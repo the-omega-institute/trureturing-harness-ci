@@ -65,30 +65,20 @@ impl Observation<'_> {
         if self.test_id.len() != 36 || id.is_nil() {
             return Err(invalid("expected a nonzero hyphenated TRX test ID"));
         }
-        let message = match &self.outcome {
+        match &self.outcome {
             Outcome::Passed => {
                 if !self.output.stack_trace.is_empty() {
                     return Err(invalid("a passing test cannot have a failure stack trace"));
                 }
-                ""
             }
             Outcome::Failed { message, .. } | Outcome::Error { message } => {
                 if message.trim().is_empty() {
                     return Err(invalid("missing TRX failure message"));
                 }
-                message
             }
-        };
-        if ![
-            message,
-            &self.display_name,
-            &self.output.stdout,
-            &self.output.stderr,
-            &self.output.stack_trace,
-        ]
-        .into_iter()
-        .all(valid_text)
-        {
+        }
+        // Identity must round-trip exactly. Diagnostic fields are encoded by the writer.
+        if !valid_text(&self.display_name) {
             return Err(invalid("invalid XML character in TRX observation"));
         }
         Ok(id)

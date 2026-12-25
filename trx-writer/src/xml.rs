@@ -25,9 +25,15 @@ impl fmt::Display for Xml<'_> {
             Self::Diagnostic(s) => (s, true),
         };
         for c in text.chars() {
-            if diagnostic && let Some((hi, lo)) = policy::diagnostic_pair(c as u32) {
-                write!(f, "\\u{hi:04x}\\u{lo:04x}")?;
-                continue;
+            if diagnostic {
+                if let Some(unit) = policy::diagnostic_unit(c as u32) {
+                    write!(f, "\\u{unit:04x}")?;
+                    continue;
+                }
+                if let Some((hi, lo)) = policy::diagnostic_pair(c as u32) {
+                    write!(f, "\\u{hi:04x}\\u{lo:04x}")?;
+                    continue;
+                }
             }
             match c {
                 '&' => f.write_str("&amp;")?,

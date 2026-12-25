@@ -118,6 +118,17 @@ pub fn xml_char(c: u32) -> (ok: bool)
         (0xe000..=0xfffd).contains(&c) || (0x10000..=0x10ffff).contains(&c)
 }
 
+// XML forbids some BMP units even in numeric references. Emit these as
+// literal escapes, leaving TAB, LF and CR for XML whitespace handling.
+pub fn diagnostic_unit(c: u32) -> (unit: Option<u16>)
+    ensures
+        unit.is_some() == ((c < 32 && c != 9 && c != 10 && c != 13) ||
+            0xd800 <= c <= 0xdfff || c == 0xfffe || c == 0xffff),
+        match unit { Some(value) => value == c, None => true },
+{
+    if c <= 0xffff && !xml_char(c) { Some(c as u16) } else { None }
+}
+
 // TRX diagnostic text represents each supplementary scalar by its two
 // escaped UTF-16 code units. The two ranges and reconstruction fix the pair.
 pub fn diagnostic_pair(c: u32) -> (pair: Option<(u16, u16)>)

@@ -92,10 +92,7 @@ fn rejects_invalid_or_inconsistent_identity_and_invalid_xml() {
             ..check(A, 1)
         },
         Observation {
-            output: Output {
-                stderr: "\u{ffff}".into(),
-                ..Output::default()
-            },
+            display_name: "Example.Cases.Check(\u{ffff})".into(),
             ..check(A, 1)
         },
         Observation {
@@ -106,10 +103,7 @@ fn rejects_invalid_or_inconsistent_identity_and_invalid_xml() {
             ..check(A, 1)
         },
         Observation {
-            output: Output {
-                stack_trace: "bad\0trace".into(),
-                ..Output::default()
-            },
+            display_name: "Example.Cases.Check(\u{1a})".into(),
             ..check(A, -1)
         },
         check("00000000-0000-0000-0000-000000000000", 1),
@@ -454,4 +448,58 @@ fn diagnostic_text_escapes_surrogate_pairs_without_changing_theory_identity() {
         Some(THEORY)
     );
     assert_eq!(nodes(&doc, "UnitTest")[0].attribute("name"), Some(THEORY));
+}
+
+#[test]
+fn diagnostics_escape_xml_forbidden_units_and_preserve_xunit_text() {
+    let dir = tempdir().unwrap();
+    let controls = (0u8..=31).map(char::from).collect::<String>();
+    let raw = format!("{controls}\u{fffe}\u{ffff}🪄<&>中文\\x01\\x1a\\a\\v\\u001a");
+    let expected = concat!(
+        r"\u0000\u0001\u0002\u0003\u0004\u0005\u0006\u0007\u0008",
+        "\t\n",
+        r"\u000b\u000c",
+        "\r",
+        r"\u000e\u000f",
+        r"\u0010\u0011\u0012\u0013\u0014\u0015\u0016\u0017",
+        r"\u0018\u0019\u001a\u001b\u001c\u001d\u001e\u001f",
+        r"\ufffe\uffff\ud83e\ude84<&>中文\x01\x1a\a\v\u001a"
+    );
+    let mut run = Run::start(2).unwrap();
+    run.execute(|| Observation {
+        output: Output {
+            stdout: raw.clone(),
+            stderr: "\u{ffff}".into(),
+            stack_trace: "bad\0trace".into(),
+        },
+        ..example(
+            A,
+            THEORY,
+            Outcome::Failed {
+                kind: FailureKind::Assertion,
+                message: raw.clone(),
+            },
+        )
+    })
+    .unwrap();
+    run.execute(|| example(B, "Example.Cases.Check", Outcome::Error { message: raw }))
+        .unwrap();
+    let result = run.finish(dir.path()).unwrap();
+    assert_eq!((result.failed, result.error), (1, 1));
+    let xml = fs::read_to_string(dir.path().join("canonical.trx")).unwrap();
+    let doc = Document::parse(&xml).unwrap();
+    assert_eq!(
+        nodes(&doc, "Message")
+            .iter()
+            .map(|n| n.text())
+            .collect::<Vec<_>>(),
+        [Some(expected), Some(expected)]
+    );
+    assert_eq!(nodes(&doc, "StdOut")[0].text(), Some(expected));
+    assert_eq!(nodes(&doc, "StdErr")[0].text(), Some(r"\uffff"));
+    assert_eq!(nodes(&doc, "StackTrace")[0].text(), Some(r"bad\u0000trace"));
+    assert_eq!(
+        nodes(&doc, "UnitTestResult")[0].attribute("testName"),
+        Some(THEORY)
+    );
 }

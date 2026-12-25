@@ -22,9 +22,10 @@ report input, assembly loader or reader dependency.
    outside the policy verdict. Supply actual stdout, stderr and stack trace
    when available. Unavailable channels stay empty. The runner retains any
    diagnostics it needs for its own console and exit protocol.
-   Pass raw Unicode. In TRX diagnostic text only, each supplementary
-   character becomes two lowercase UTF-16 escapes, as in \ud83e\ude84.
-   Existing backslashes and the original test identity are preserved.
+   Pass raw Unicode. In TRX diagnostic text, each UTF-16 unit disallowed
+   in XML becomes a lowercase literal escape such as `\u001a`. Each
+   supplementary character becomes two escapes, as in `\ud83e\ude84`.
+   Tabs, line breaks and existing backslashes survive XML parsing unchanged.
 4. Continue after a failed test or reported fault. Propagate writer errors.
    A panic, invalid observation, extra or missing row prevents publication.
    Call `run.finish(&directory)` once. It flushes and syncs a temporary
@@ -42,7 +43,7 @@ The original test ID survives serialization. Assembly names in storage and
 codeBase are logical DLL names. The adapter URI preserves the test identity
 convention. No historical installation path, adapter log or stack is invented.
 Timestamps use local offsets and seven fractional digits. Elapsed time uses
-100 ns ticks. Text must be valid XML 1.0. Identifier segments use ASCII
+100 ns ticks. Identity text must be valid XML 1.0. Identifier segments use ASCII
 letters, underscores and noninitial digits. Only the outer parentheses of a
 theory suffix are structural to this writer.
 
@@ -51,7 +52,7 @@ theory suffix are structural to this writer.
 The registered `trx-writer-tests` action runs Rust behavior tests and strict
 Verus verification of the production functions in `src/policy.rs`. The
 contracts cover identifier and display structure, XML character eligibility,
-the range and reconstruction of diagnostic surrogate pairs,
+single-unit diagnostic escaping, the range and reconstruction of surrogate pairs,
 nonzero and fresh numeric identities, count limits, execution and completion
 predicates, timestamp order, outcome labels, occurrence counts and the
 all-passed summary. They assume the inputs supplied by the Rust caller.
