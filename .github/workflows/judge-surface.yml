@@ -21,10 +21,13 @@ jobs:
         include:
           - runner: ubuntu-24.04
             platform: linux-x86_64
+            admission_sha256: 697a7abed62b388b62b5b3ded74fb711e289535aaa109af82473b48d6c706b28
           - runner: ubuntu-24.04-arm
             platform: linux-aarch64
+            admission_sha256: c97462601ec4a6ea9ce2c8815619a0975202727fd8275583b4ce0e22b67b6de0
           - runner: macos-15
             platform: macos-aarch64
+            admission_sha256: f0006719769d4c13262b98beec50fdc433a90b0f129ccae1ac1f2f6f99173cc0
     runs-on: ${{ matrix.runner }}
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
@@ -60,6 +63,30 @@ jobs:
       - name: Package the tested binary
         working-directory: judge-surface
         run: tar -czf "$RUNNER_TEMP/trureturing-judge-surface-${{ matrix.platform }}.tar.gz" -C target/release trureturing-judge-surface bridge/Scan.dll bridge/Scan.deps.json bridge/Scan.runtimeconfig.json
+      - name: Verify the independent Admission Engine package
+        env:
+          GH_TOKEN: ${{ github.token }}
+          PLATFORM: ${{ matrix.platform }}
+          SHA256: ${{ matrix.admission_sha256 }}
+        run: |
+          gh release download current-admission-v0.1.0-alpha.131.pr.670 --repo the-omega-institute/trureturing-harness-ci \
+            --pattern "trureturing-admission-$PLATFORM.tar.gz" --output "$RUNNER_TEMP/admission.tar.gz"
+          printf '%s  %s\n' "$SHA256" "$RUNNER_TEMP/admission.tar.gz" | shasum -a 256 -c -
+      - name: Qualify the packaged scanner with the real Engine and Git index
+        working-directory: judge-surface
+        env:
+          PLATFORM: ${{ matrix.platform }}
+        run: |
+          ulimit -c 0
+          unset GIT_DIR GIT_WORK_TREE GIT_INDEX_FILE
+          stage=$(mktemp -d "$RUNNER_TEMP/surface.XXXXXXXX")
+          rustfmt --edition 2021 --check tests/release/installed.rs
+          rustc --edition 2021 tests/release/installed.rs -o "$stage/qualify"
+          cd "$stage"
+          mkdir package
+          tar -xzf "$RUNNER_TEMP/trureturing-judge-surface-$PLATFORM.tar.gz" -C package
+          tar -xzf "$RUNNER_TEMP/admission.tar.gz" managed
+          ./qualify
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9
         with:
           name: trureturing-judge-surface-${{ matrix.platform }}
