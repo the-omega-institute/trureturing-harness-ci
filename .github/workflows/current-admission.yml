@@ -65,8 +65,28 @@ jobs:
         env:
           PROJECT: ${{ steps.managed.outputs.project }}
           REVISION: ${{ steps.managed.outputs.source }}
+          BUILD_TREE: ${{ steps.managed.outputs.build_tree }}
         run: |
           test "$(git rev-parse HEAD)" = "$REVISION"
+          git grep -l -F '"YamlDotNet"' -- Directory.Packages.props 'tools/**/packages.lock.json' > "$RUNNER_TEMP/yaml-inputs"
+          while IFS= read -r file; do
+            sed '
+              /^    <PackageVersion Include="YamlDotNet" /s/Version="16\.3\.0"/Version="18.1.2"/
+              s/^          "YamlDotNet": "\[16\.3\.0, )"/          "YamlDotNet": "[18.1.2, )"/
+              /^      "YamlDotNet": {$/,/^      }/ {
+                s/^        "requested": "\[16\.3\.0, )"/        "requested": "[18.1.2, )"/
+                s/^        "resolved": "16\.3\.0"/        "resolved": "18.1.2"/
+                s|^        "contentHash": "SgMOdxbz8X65z8hraIs6hOEdnkH6hESTAIUa7viEngHOYaH+6q5XJmwr1+yb9vJpNQ19hCQY69xbFsLtXpobQA=="|        "contentHash": "tICOyA2dfHxfaz1zYUQuos988sMUk/EMjmZ+BR97Y0I6vdjwSdAsIiZM5ev8abxYc+8Sbej1mYCYT2J3sjJ98w=="|
+              }
+            ' "$file" > "$RUNNER_TEMP/yaml-updated"
+            mv "$RUNNER_TEMP/yaml-updated" "$file"
+          done < "$RUNNER_TEMP/yaml-inputs"
+          (
+            export GIT_INDEX_FILE="$RUNNER_TEMP/admission-build.index"
+            git read-tree HEAD
+            git add -u
+            test "$(git write-tree)" = "$BUILD_TREE"
+          )
           dotnet publish "$PROJECT" -c Release --self-contained false -p:UseAppHost=false \
             -p:RestoreLockedMode=true "-p:PathMap=$PWD=/trureturing-tools" --output "$RUNNER_TEMP/admission-managed"
       - name: Build the three fast test assemblies from the pinned release source

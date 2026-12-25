@@ -13,7 +13,7 @@
   },
   "tools/StrataLint.Engine/packages.lock.json": {
     "member": "managed/RuleBuildInputs/packages.lock.json",
-    "sha256": "b9c6e675f950dfd0dd77c8565230944d3b5cc86be0e462deabd793217360a43b"
+    "sha256": "ef6f02bff6f0e3504bd7f64b60b3a4027b121231a8ce264bb8adea22b7d10da1"
   },
   "tools/StrataLint.Engine/RepositoryIo/EngineeringProjectRegistry.cs": {
     "member": "managed/RuleBuildInputs/EngineeringProjectRegistry.cs",
