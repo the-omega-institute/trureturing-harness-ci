@@ -195,13 +195,19 @@ fn run(name: &str, interrupted: &AtomicUsize, response: &mut Response) -> Result
     let engine = installation.join("managed/StrataLint.Engine.dll");
     let root = cwd.canonicalize()?;
     let selected = root.metadata()?;
-    let launch = capture::launch(cwd, &engine, interrupted)?;
+    let capture::Launch {
+        output: launch,
+        root: sdk_root,
+    } = capture::launch(cwd, &engine, interrupted)?;
+    // Preserve the forwarding command's bytes on infrastructure failures.
+    response.stdout = launch.stdout;
+    let prefix = response.stdout.len();
+    response.stderr = launch.stderr;
     let action = policy::after_launch(launch.status.success(), capability);
     if let policy::InputAction::ForwardFailure = action {
-        response.stdout = launch.stdout;
-        response.stderr = launch.stderr;
         return Ok(launch.status.code().unwrap_or(2));
     }
+    let sdk_root = sdk_root.ok_or("could not identify the launched dotnet installation")?;
     // A launcher cannot redirect subsequent reads or builds by swapping
     // the selected directory, even if its path is unchanged.
     let current = cwd.metadata()?;
@@ -219,7 +225,8 @@ fn run(name: &str, interrupted: &AtomicUsize, response: &mut Response) -> Result
     let mut step =
         |args: &[&str], fixture_build: bool, stage: &str| -> Result<Option<CompilerObservation>> {
             // Only completed invocations contribute to the transcript.
-            let (raw_exit, diagnostics) = capture::dotnet(cwd, &engine, args, interrupted)?;
+            let (raw_exit, diagnostics) =
+                capture::dotnet(cwd, &engine, &sdk_root, args, interrupted)?;
             response.stdout.extend_from_slice(diagnostics.as_bytes());
             if !policy::completed(fixture_build, raw_exit) {
                 writeln!(
@@ -277,6 +284,19 @@ fn run(name: &str, interrupted: &AtomicUsize, response: &mut Response) -> Result
     else {
         return Ok(2);
     };
+    response.stderr.clear();
+    // The outer command parsed one JSON observation. Keep the parser's
+    // diagnostics for malformed forwarder text. Even valid JSON from the
+    // launcher must never supply or replace compiler observations.
+    if response.stdout[..prefix]
+        .iter()
+        .any(|b| !matches!(b, b' ' | b'\n' | b'\r' | b'\t'))
+    {
+        let bytes = std::mem::take(&mut response.stdout);
+        serde_json::from_slice::<serde_json::Value>(&bytes[..prefix])?;
+        return Err("unexpected stdout from dotnet launcher".into());
+    }
+    response.stdout.drain(..prefix);
     obs.source = source;
     if !obs.matches(capability)? {
         writeln!(response.stderr, "COMPILATION_PROOF_FAILED {name}")?;

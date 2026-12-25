@@ -21,6 +21,16 @@ const LIMIT: usize = 16 * 1024 * 1024;
 const RESTORE: &str = "out\nerr\n";
 
 fn main() {
+    if env::current_exe().unwrap().file_name().unwrap() == "resolve-framework" {
+        let root = env::var("BASE").unwrap();
+        assert_eq!(Path::new(&env::args_os().nth(1).unwrap()), Path::new(&root));
+        if env::var("CASE").unwrap() == "no framework" {
+            std::io::stdout().write_all(b"resolver stdout\xff").unwrap();
+            std::io::stderr().write_all(b"resolver stderr\xfe").unwrap();
+            process::exit(74);
+        }
+        process::exit(0);
+    }
     if Path::new(&env::args_os().next().unwrap())
         .file_name()
         .unwrap()
@@ -29,7 +39,11 @@ fn main() {
         mock_compiler();
     }
     let tmp = tempfile::tempdir().unwrap();
-    let bin = tmp.path().canonicalize().unwrap().join("installed release");
+    let bin = tmp
+        .path()
+        .canonicalize()
+        .unwrap()
+        .join("installed [release]");
     let host = tmp.path().join("host");
     let scratch = tmp.path().join("scratch");
     for dir in [&bin, &host, &scratch] {
@@ -38,6 +52,12 @@ fn main() {
     let cli = bin.join("trureturing-admission");
     fs::copy(env!("CARGO_BIN_EXE_trureturing-admission"), &cli).unwrap();
     fs::copy(env::current_exe().unwrap(), bin.join("dotnet")).unwrap();
+    fs::create_dir(bin.join("native")).unwrap();
+    fs::copy(
+        env::current_exe().unwrap(),
+        bin.join("native/resolve-framework"),
+    )
+    .unwrap();
     let fixtures = bin.join("compile-proof");
     for path in [
         "Directory.Build.props",
@@ -62,12 +82,18 @@ fn main() {
     );
     put(&fixtures, SOURCE, "blank\ncall // banned-api-proof\n");
     blocked_delivery(&cli, &bin, &host, &scratch);
+    let fallback = bin.join("fallback");
     let run = |proof: &str, case: &str, code, out: &str, err: &str| {
+        let path = if case.starts_with("fallback") {
+            env::join_paths([&bin, &fallback]).unwrap()
+        } else {
+            bin.as_os_str().to_owned()
+        };
         let result = Command::new(&cli)
             .args(["compile-proof", proof])
             .current_dir(&host)
             .env_clear()
-            .env("PATH", &bin)
+            .env("PATH", path)
             .env("TMPDIR", &scratch)
             .env("CASE", case)
             .env("BASE", &bin)
@@ -258,6 +284,7 @@ fn main() {
         assert_eq!(output.stdout, out);
         assert_eq!(output.stderr, err);
     }
+    forwarded(&cli, &bin, &host, &scratch);
     full_project_fifo(&cli, &bin, &host, &scratch);
     // Without the project file this same FIFO is an override copied before launch.
     fs::remove_file(host.join(BAN_PROJECT)).unwrap();
@@ -376,12 +403,32 @@ fn main() {
         2,
         RESTORE,
         &format!(
-            "INFRASTRUCTURE_FAILURE compile-proof: dotnet (working directory '{}'): {}\n",
-            host.canonicalize().unwrap().display(),
-            std::io::Error::from_raw_os_error(libc::ENOENT)
+            "INFRASTRUCTURE_FAILURE compile-proof: An error occurred trying to start process 'dotnet' with working directory '{}'. No such file or directory\n",
+            host.canonicalize().unwrap().display()
         ),
     );
     fs::rename(bin.join("withdrawn"), bin.join("dotnet")).unwrap();
+    // The host goes away between restore and build. Observe the winner
+    // with and without a working-directory executable ahead of PATH.
+    fs::create_dir(&fallback).unwrap();
+    for dir in [&fallback, &host] {
+        fs::copy(env::current_exe().unwrap(), dir.join("dotnet")).unwrap();
+    }
+    for case in ["fallback local", "fallback path"] {
+        run(
+            BAN,
+            case,
+            0,
+            &format!(
+                "{RESTORE}{BAN_ERROR}{BAN_ERROR}EXPECTED_DIAGNOSTIC {{\"proof\":\"{BAN}\",\"diagnostic\":\"RS0030\",\"status\":\"matched\",\"raw_exit\":1}}\n"
+            ),
+            "",
+        );
+        fs::rename(bin.join("withdrawn"), bin.join("dotnet")).unwrap();
+        if case == "fallback local" {
+            fs::remove_file(host.join("dotnet")).unwrap();
+        }
+    }
     run(
         BAN,
         "restore",
@@ -396,6 +443,94 @@ fn main() {
         "",
         "INFRASTRUCTURE_FAILURE compile-proof: process output exceeded 16777216 bytes\n",
     );
+}
+
+// Only the forwarder is on PATH. The muxer, its resolver and the proof
+// driver must agree on the other directory even with an empty inventory.
+fn forwarded(cli: &Path, bin: &Path, host: &Path, scratch: &Path) {
+    let proxy = bin.join("forwarder");
+    fs::create_dir(&proxy).unwrap();
+    fs::copy(env::current_exe().unwrap(), proxy.join("dotnet")).unwrap();
+    let log = proxy.join("log");
+    let run = |case: &str, code: i32, stdout: &[u8], stderr: &[u8], steps: &str| {
+        fs::write(&log, "").unwrap();
+        let mut child = command_with_signals(cli, None)
+            .args(["compile-proof", BAN])
+            .current_dir(host)
+            .env_clear()
+            .env("PATH", &proxy)
+            .env("BASE", bin)
+            .env("LOG", &log)
+            .env("TMPDIR", scratch)
+            .env("PROOF", BAN)
+            .env("CASE", case)
+            .stdout(Stdio::piped())
+            .stderr(Stdio::piped())
+            .spawn()
+            .unwrap();
+        let deadline = Instant::now() + Duration::from_secs(5);
+        while child.try_wait().unwrap().is_none() {
+            if Instant::now() >= deadline {
+                child.kill().unwrap();
+                child.wait().unwrap();
+                panic!("forwarded {case} did not finish");
+            }
+            std::thread::sleep(Duration::from_millis(10));
+        }
+        let result = child.wait_with_output().unwrap();
+        assert_eq!(result.status.code(), Some(code), "{case}: {result:?}");
+        assert_eq!(result.stdout, stdout, "{case}");
+        assert_eq!(result.stderr, stderr, "{case}");
+        assert_eq!(
+            fs::read_to_string(&log).unwrap(),
+            format!("proxy\n--list-runtimes\n{steps}")
+        );
+        assert_eq!(scratch.read_dir().unwrap().count(), 0);
+    };
+    let unavailable = || {
+        run(
+            "no framework",
+            74,
+            b"outer\xffresolver stdout\xff",
+            b"proxy\nresolver stderr\xfe",
+            "",
+        )
+    };
+    unavailable(); // full project with a FIFO and no writer
+    run("no trace", 2, b"", b"proxy\nINFRASTRUCTURE_FAILURE compile-proof: could not identify the launched dotnet installation\n", "");
+    let fifo = host.join(SOURCE).with_extension("fifo");
+    fs::rename(host.join(SOURCE), &fifo).unwrap();
+    unavailable(); // missing source
+    run(
+        "missing source",
+        2,
+        b"outer\xff",
+        format!(
+            "proxy\nINFRASTRUCTURE_FAILURE compile-proof: Could not find file '{}'.\n",
+            host.canonicalize().unwrap().join(SOURCE).display()
+        )
+        .as_bytes(),
+        "",
+    );
+    put(host, SOURCE, "blank\ncall // banned-api-proof\n");
+    run(
+        "restore",
+        2,
+        RESTORE.as_bytes(),
+        b"proxy\nINFRASTRUCTURE_FAILURE compile-proof restore failed\n",
+        "restore\n",
+    );
+    run("success", 0, format!(
+        "{RESTORE}{BAN_ERROR}{BAN_ERROR}EXPECTED_DIAGNOSTIC {{\"proof\":\"{BAN}\",\"diagnostic\":\"RS0030\",\"status\":\"matched\",\"raw_exit\":1}}\n"
+    ).as_bytes(), b"", "restore\nbuild\n");
+    run(
+        "noisy",
+        2,
+        b"",
+        b"INFRASTRUCTURE_FAILURE compile-proof: expected ident at line 1 column 2\n",
+        "restore\nbuild\n",
+    );
+    fs::rename(fifo, host.join(SOURCE)).unwrap();
 }
 
 fn blocked_delivery(cli: &Path, bin: &Path, host: &Path, scratch: &Path) {
@@ -662,11 +797,44 @@ fn mock_compiler() -> ! {
     let cap = env::var("PROOF").unwrap() == CAP;
     let project = if cap { CAP_PROJECT } else { BAN_PROJECT };
     let args: Vec<_> = env::args().skip(1).collect();
+    if let Some(log) = env::var_os("LOG") {
+        use std::os::unix::process::CommandExt;
+        let mut log = fs::OpenOptions::new().append(true).open(log).unwrap();
+        if env::current_exe().unwrap().parent().unwrap() != Path::new(&bin) {
+            writeln!(log, "proxy").unwrap();
+            eprintln!("proxy");
+            if case == "noisy" {
+                println!("test");
+            }
+            if case == "no framework" || case == "missing source" {
+                std::io::stdout().write_all(b"outer\xff").unwrap();
+                std::io::stdout().flush().unwrap();
+            }
+            panic!(
+                "{}",
+                Command::new(Path::new(&bin).join("dotnet"))
+                    .args(&args)
+                    .exec()
+            );
+        }
+        writeln!(log, "{}", args[0]).unwrap();
+    }
     if args == ["--list-runtimes"] {
+        if case == "no trace" {
+            process::exit(0);
+        }
         if case == "launcher failure" {
             std::io::stdout().write_all(b"launcher stdout\xff").unwrap();
             std::io::stderr().write_all(b"launcher stderr\xfe").unwrap();
             process::exit(73)
+        }
+        let mut trace = fs::OpenOptions::new()
+            .append(true)
+            .open(env::var_os("DOTNET_HOST_TRACEFILE").unwrap())
+            .unwrap();
+        writeln!(trace, "Host path: [{bin}/dotnet]\nDotnet path: [{bin}/]").unwrap();
+        if case != "no framework" {
+            println!("Microsoft.NETCore.App 10.0.3 [{bin}/shared/Microsoft.NETCore.App]");
         }
         if case == "redirect" {
             let root = env::current_dir().unwrap();
@@ -691,7 +859,8 @@ fn mock_compiler() -> ! {
                 .write_all(&vec![b'x'; 16 * 1024 * 1024 + 1])
                 .unwrap();
         }
-        if case == "withdraw SDK" {
+        if case == "withdraw SDK" || case.starts_with("fallback") {
+            assert_eq!(env::current_exe().unwrap(), Path::new(&bin).join("dotnet"));
             fs::rename(
                 Path::new(&bin).join("dotnet"),
                 Path::new(&bin).join("withdrawn"),
@@ -734,6 +903,17 @@ fn mock_compiler() -> ! {
             "-nr:false"
         ]
     );
+    if case == "fallback local" {
+        assert_eq!(
+            env::current_exe().unwrap(),
+            env::current_dir().unwrap().join("dotnet")
+        );
+    } else if case == "fallback path" {
+        assert_eq!(
+            env::current_exe().unwrap(),
+            Path::new(&bin).join("fallback/dotnet")
+        );
+    }
     if case.starts_with("over-") || case.starts_with("exact-") {
         let mut pipe: Box<dyn Write> = if case.ends_with("stdout") {
             Box::new(std::io::stdout())

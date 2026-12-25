@@ -2,12 +2,15 @@
 use crate::Result;
 use std::sync::atomic::{AtomicUsize, Ordering};
 use std::{
-    io::{self, Read},
+    ffi::OsStr,
+    fs::File,
+    io::{self, Read, Seek},
     os::unix::{
+        ffi::OsStrExt,
         io::AsRawFd,
         process::{CommandExt, ExitStatusExt},
     },
-    path::Path,
+    path::{Path, PathBuf},
     process::{Command, Output, Stdio},
     time::{Duration, Instant},
 };
@@ -16,67 +19,176 @@ const LIMIT: usize = 16 * 1024 * 1024;
 const BUDGET: Duration = Duration::from_secs(300);
 const SIGNAL_INTERVAL: Duration = Duration::from_millis(100);
 
-fn command(cwd: &Path, engine: &Path) -> Command {
-    let mut cmd = Command::new("dotnet");
-    cmd.current_dir(cwd).env("ProofEngineAssembly", engine);
-    cmd
+// A forwarding executable can live outside the installation it invokes.
+// Capture only this launch's native host trace, separately from both streams.
+#[cfg(target_os = "linux")]
+fn trace_file() -> io::Result<File> {
+    use std::os::fd::FromRawFd;
+    // SAFETY: a successful call returns a new descriptor owned by this File.
+    let fd = unsafe { libc::memfd_create(c"dotnet-host".as_ptr(), libc::MFD_CLOEXEC) };
+    if fd < 0 {
+        return tempfile::tempfile();
+    }
+    Ok(unsafe { File::from_raw_fd(fd) })
 }
 
-// Ask the actual muxer to enumerate runtimes before opening a full-project
-// source. This uses no project assembly, restore, SDK resolver or build.
-// A failing launcher owns its exit status and both unmodified streams.
-pub fn launch(cwd: &Path, engine: &Path, interrupted: &AtomicUsize) -> Result<Output> {
-    let output = capture(
-        command(cwd, engine).arg("--list-runtimes"),
-        None,
-        interrupted,
-    )?;
-    if !output.status.success() {
-        return Ok(output);
+#[cfg(not(target_os = "linux"))]
+fn trace_file() -> io::Result<File> {
+    tempfile::tempfile()
+}
+
+fn observed_root(trace: &[u8]) -> Option<PathBuf> {
+    // The muxer emits this adjacent pair just before hostfxr startup. Do
+    // not infer a framework or installation from the list of runtimes.
+    let mut lines = trace.split(|&b| b == b'\n').rev();
+    while let Some(line) = lines.next() {
+        let Some(root) = line
+            .strip_prefix(b"Dotnet path: [")
+            .and_then(|s| s.strip_suffix(b"]"))
+        else {
+            continue;
+        };
+        let host = lines
+            .next()?
+            .strip_prefix(b"Host path: [")?
+            .strip_suffix(b"]")?;
+        let root = Path::new(OsStr::from_bytes(root));
+        if root.is_absolute() && root.join("dotnet") == Path::new(OsStr::from_bytes(host)) {
+            return Some(root.to_owned());
+        }
     }
-    // The muxer can enumerate zero runtimes successfully. Resolve the
-    // target framework against that same installation before reading source.
-    // A forwarding command need not expose a private host/fxr tree.
-    if let Some(root) = muxer_root(cwd) {
+    None
+}
+
+// Only remove trailing inventory records from this muxer. A forwarding
+// command may have written arbitrary bytes before exec, even without LF.
+fn strip_inventory(bytes: &mut Vec<u8>, root: &Path) {
+    let shared = root.join("shared");
+    let marker = [b" [".as_slice(), shared.as_os_str().as_bytes(), b"/"].concat();
+    while let Some(line) = bytes.strip_suffix(b"]\n") {
+        let Some(open) = line.windows(marker.len()).rposition(|s| s == marker) else {
+            break;
+        };
+        let path = Path::new(OsStr::from_bytes(&line[open + 2..]));
+        let Some(name) = path.file_name().filter(|_| path.parent() == Some(&shared)) else {
+            break;
+        };
+        let Some(version) = line[..open].iter().rposition(|&b| b == b' ') else {
+            break;
+        };
+        let Some(prefix) = line[..version].strip_suffix(name.as_bytes()) else {
+            break;
+        };
+        bytes.truncate(prefix.len());
+    }
+}
+
+pub struct Launch {
+    pub output: Output,
+    pub root: Option<PathBuf>,
+}
+
+pub fn launch(cwd: &Path, engine: &Path, interrupted: &AtomicUsize) -> Result<Launch> {
+    let mut trace = trace_file()?;
+    let fd = trace.as_raw_fd();
+    let mut command = Command::new("dotnet");
+    command
+        .current_dir(cwd)
+        .env("ProofEngineAssembly", engine)
+        .env("DOTNET_HOST_TRACE", "1")
+        .env("DOTNET_HOST_TRACE_VERBOSITY", "3")
+        .env("DOTNET_HOST_TRACEFILE", format!("/dev/fd/{fd}"))
+        .arg("--list-runtimes");
+    // SAFETY: fcntl is async-signal-safe. Only the forked launcher inherits
+    // the private file. No descriptor flags change in the proof driver.
+    unsafe {
+        command.pre_exec(move || {
+            if libc::fcntl(fd, libc::F_SETFD, 0) == -1 {
+                return Err(io::Error::last_os_error());
+            }
+            Ok(())
+        });
+    }
+    let mut output = capture(&mut command, None, interrupted)?;
+    if !output.status.success() {
+        return Ok(Launch { output, root: None });
+    }
+    trace.rewind()?;
+    let mut bytes = Vec::new();
+    trace.take(LIMIT as u64).read_to_end(&mut bytes)?;
+    let root = observed_root(&bytes);
+    if let Some(dir) = &root {
+        strip_inventory(&mut output.stdout, dir);
         let installation = engine
             .parent()
             .and_then(Path::parent)
             .ok_or("missing admission installation")?;
-        return capture(
+        let resolved = capture(
             Command::new(installation.join("native/resolve-framework"))
                 .current_dir(cwd)
-                .arg(root),
+                .arg(dir),
             None,
             interrupted,
-        );
+        )?;
+        output.status = resolved.status;
+        output.stdout.extend(resolved.stdout);
+        output.stderr.extend(resolved.stderr);
     }
-    Ok(output)
+    Ok(Launch { output, root })
 }
 
-fn muxer_root(cwd: &Path) -> Option<std::path::PathBuf> {
-    use std::os::unix::ffi::OsStrExt;
-    let path = std::env::var_os("PATH")?;
-    let executable = std::env::split_paths(&path)
+fn find_program(cwd: &Path) -> Option<PathBuf> {
+    std::env::split_paths(&std::env::var_os("PATH")?)
+        .filter(|dir| !dir.as_os_str().is_empty())
         .map(|dir| cwd.join(dir).join("dotnet"))
         .find(|file| {
             let Ok(name) = std::ffi::CString::new(file.as_os_str().as_bytes()) else {
                 return false;
             };
-            // SAFETY: name is a live terminated pathname. Skip non-executable
-            // candidates just as the successful PATH launch did.
+            // SAFETY: name is a live terminated path.
             file.is_file() && unsafe { libc::access(name.as_ptr(), libc::X_OK) == 0 }
-        })?;
-    let root = executable.canonicalize().ok()?.parent()?.to_owned();
-    root.join("host/fxr").is_dir().then_some(root)
+        })
+}
+
+fn start_error(program: &OsStr, cwd: &Path, error: &io::Error) -> String {
+    let message = error.to_string();
+    let detail = message
+        .rsplit_once(" (os error ")
+        .map_or(message.as_str(), |(s, _)| s);
+    format!(
+        "An error occurred trying to start process '{}' with working directory '{}'. {detail}",
+        program.to_string_lossy(),
+        cwd.display()
+    )
 }
 
 pub fn dotnet(
     cwd: &Path,
     engine: &Path,
+    root: &Path,
     args: &[&str],
     interrupted: &AtomicUsize,
 ) -> Result<(i32, String)> {
-    let result = capture(command(cwd, engine).args(args), Some(BUDGET), interrupted)?;
+    let host = root.join("dotnet");
+    let local = cwd.join("dotnet");
+    let installed = host.is_file();
+    let program = match crate::policy::sdk_location(installed, !installed && local.is_file()) {
+        crate::policy::SdkLocation::Host => host,
+        crate::policy::SdkLocation::Project => local,
+        crate::policy::SdkLocation::Search => find_program(cwd).ok_or_else(|| {
+            start_error(
+                OsStr::new("dotnet"),
+                cwd,
+                &io::Error::from_raw_os_error(libc::ENOENT),
+            )
+        })?,
+    };
+    let mut cmd = Command::new(program);
+    cmd.arg0("dotnet")
+        .current_dir(cwd)
+        .env("ProofEngineAssembly", engine)
+        .args(args);
+    let result = capture(&mut cmd, Some(BUDGET), interrupted)?;
     let mut text = String::from_utf8_lossy(&result.stdout).into_owned();
     text.push_str(&String::from_utf8_lossy(&result.stderr));
     let status = result.status;
@@ -244,12 +356,7 @@ fn capture(
         .spawn()
         .map_err(|error| -> Box<dyn std::error::Error> {
             match (budget, cmd.get_current_dir()) {
-                (Some(_), Some(dir)) => format!(
-                    "{} (working directory '{}'): {error}",
-                    cmd.get_program().to_string_lossy(),
-                    dir.display()
-                )
-                .into(),
+                (Some(_), Some(dir)) => start_error(cmd.get_program(), dir, &error).into(),
                 _ => error.into(),
             }
         })?;

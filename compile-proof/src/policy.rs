@@ -73,6 +73,19 @@ pub fn proof_name(argc: usize, command: &[u8], name: &[u8],
         && (same_bytes(name, capability) || same_bytes(name, banned))
 }
 
+pub enum SdkLocation { Host, Project, Search }
+
+pub fn sdk_location(host: bool, local: bool) -> (location: SdkLocation)
+    ensures
+        location is Host <==> host,
+        location is Project <==> !host && local,
+        location is Search <==> !host && !local,
+{
+    if host { SdkLocation::Host }
+    else if local { SdkLocation::Project }
+    else { SdkLocation::Search }
+}
+
 pub enum InputAction { ForwardFailure, ReadSource, Restore }
 
 pub fn after_launch(launched: bool, capability: bool) -> (action: InputAction)

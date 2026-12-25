@@ -47,13 +47,20 @@ fixture. Never synthesize an API or a compiler result.
 After project selection and projection, invoke the actual `dotnet`
 muxer with `--list-runtimes` in the selected directory. Forward a failed
 launcher's status and both byte streams. Runtime enumeration alone succeeds
-even on an installation with no shared framework. For a directly located
-muxer, [the native resolver](src/bin/resolve-framework.rs) uses the SDK
-nethost and the selected installation's hostfxr to initialize the target
+even on an installation with no shared framework. The native host trace goes to a private descriptor for this invocation.
+Read the paired host and installation paths from the .NET 10 muxer, even
+through an exec forwarder. Do not open a full project's source if the
+forwarder suppresses that evidence. [The native resolver](src/bin/resolve-framework.rs)
+uses SDK nethost and that installation's hostfxr to initialize the target
 framework configuration without running an application. It forwards the
-host's errors. Its application path identifies the native driver. A
-forwarding command with no adjacent host/fxr exposes only its own launch
-result. It cannot establish framework availability at a hidden destination.
+host's errors. Its application path identifies the native driver.
+
+For each subsequent SDK command, look for dotnet beside the observed host,
+then in the working directory, then on PATH, as in
+[Process.Start on Unix](https://github.com/dotnet/dotnet/blob/c2435c3e0f46de784341ac3ed62863ce77e117b4/src/runtime/src/libraries/System.Diagnostics.Process/src/System/Diagnostics/Process.Unix.cs#L706-L750).
+Keep forwarder output on infrastructure failure, excluding runtime inventory.
+Discard the forwarder's stderr after a completed observation. Unexpected
+non-whitespace stdout invalidates that observation.
 
 Rust checks the physical directory and its device and inode across launch.
 For the banned proof, [the native reader](src/inputs.rs) opens the original
@@ -89,8 +96,10 @@ and infrastructure or usage errors return 2. Restore the entire previous
 profile to roll back. There is no fallback to another installation.
 
 [Production Verus functions](src/policy.rs) check argument and byte
-equality, project selection, launch order, byte order marks, stage status,
-row equality and the final conjunction. Trust the
+equality, project selection, the branches given launcher success and SDK
+location predicates, byte order marks, stage status, row equality and the
+final conjunction. Execution order, target identification, trace parsing
+and FFI remain outside the proofs. Trust the
 pinned inputs, SHA-256, archive and filesystem operations, process handling,
 text and XML decoding, regular expressions, sorting, SDK host, compiler and
 analyzer. Rust tests use a command double for the SDK. Real compiler
