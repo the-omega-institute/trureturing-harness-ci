@@ -110,6 +110,53 @@ pub fn add_record(files: u64, findings: u64, count: u64) -> (next: Option<(u64, 
     }
 }
 
+#[derive(Clone, Copy, PartialEq, Eq)]
+pub enum Engine { Explicit, Built, Missing }
+
+// An unusable explicit candidate never falls through to a different build.
+pub fn select_engine(explicit: bool, supplied: bool, built: bool) -> (choice: Engine)
+    ensures
+        (choice == Engine::Explicit) == (explicit && supplied),
+        (choice == Engine::Built) == (!explicit && built),
+        (choice == Engine::Missing) == (if explicit { !supplied } else { !built }),
+{
+    if explicit {
+        if supplied { Engine::Explicit } else { Engine::Missing }
+    } else if built { Engine::Built } else { Engine::Missing }
+}
+
+// The initial predecessor is empty. Each subsequent path must strictly follow
+// the preceding path in the same ordinal order used by the author scanner.
+pub fn next_file(
+    files: u64, findings: u64, complete: bool, previous: &[u16], path: &[u16], count: u64,
+) -> (next: Option<(u64, u64)>)
+    ensures
+        next.is_some() == (!complete && super::finding::before(previous@, path@)
+            && files < u64::MAX && findings + count <= u64::MAX),
+        next.is_some() ==> next.unwrap().0 == files + 1 && next.unwrap().1 == findings + count,
+{
+    if complete || ordinal(previous, path) != -1 { None }
+    else { add_record(files, findings, count) }
+}
+
+pub fn finish_scan(complete: bool, files: u64, findings: u64, reported_files: u64, reported_findings: u64)
+    -> (ok: bool)
+    ensures ok == (!complete && files == reported_files && findings == reported_findings),
+{
+    !complete && files == reported_files && findings == reported_findings
+}
+
+// Only valid EOF plus a successful candidate process permits a result line.
+pub fn verdict(complete: bool, success: bool, findings: u64) -> (code: Option<u8>)
+    ensures
+        code.is_some() == (complete && success),
+        code == Some(0u8) <==> complete && success && findings == 0,
+        code == Some(1u8) <==> complete && success && findings > 0,
+{
+    if !complete || !success { None }
+    else if findings == 0 { Some(0) } else { Some(1) }
+}
+
 // Only a positive impact answer may request text. A scanner has no Boolean result.
 pub fn advance(path: &[u16], step: Step, reply: i32) -> (next: Step)
     ensures

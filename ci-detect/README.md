@@ -42,6 +42,18 @@ Run `trureturing-seat-gate NAME WORKTREE CAP SINCE` with the seat waiter's `ps -
 
 The production command calls the Verus-checked `seat_capacity`, `aged_seat` and `waiter_precedes` decisions. Process rows, runner argument rendering, waiter JSON and flight files, filesystem path resolution and the wall clock supply their inputs. The production tests include stale waiter PIDs, duplicate runner rows, a physical path alias and restoration of priority order.
 
+## Run the SL-030 preflight
+
+Build the author tools with `cargo build --locked --release --bin trureturing-judge-surface --bin trureturing-judge-surface-engine` from `ci-detect`. The driver and the candidate ship in separate, single-program archives.
+
+Run `trureturing-judge-surface TREE --engine PATH` when the rule source and scanned tree are separate. Choose the native engine you just built or explicitly installed. Relative paths start at the caller's directory. Only run a candidate you trust. The driver executes that file as a program with the logical worktree root as its sole argument.
+
+Without `--engine`, the only candidate is `TREE/ci-detect/target/release/trureturing-judge-surface-engine`. There is no PATH or adjacent-install fallback. Missing selections and obsolete DLLs exit 64. An invalid tree or execution error exits 1.
+
+Each finding prints `SL-030 PATH: MESSAGE`. A complete scan ends with `REAL_SURFACE_RESULT files=N findings=M` and returns 0 for a clean scan or 1 for findings. Earlier findings remain visible after failure. Malformed, truncated or unordered output, inconsistent counts, a failed process or a 300-second timeout suppress the summary and return 1. The candidate's stderr passes through.
+
+Verus checks selection, strict UTF-16 order using the previous path, count updates and agreement, and the exit decision. The scanner owns the inventory. The driver trusts path and process observations, JSON decoding and I/O.
+
 ## SL-030 candidate scanner
 
 Build the rule author's candidate with `cargo build --release --locked --bin trureturing-judge-surface-engine` in `ci-detect`. Run `target/release/trureturing-judge-surface-engine TREE` with a Git worktree root. The executable contains the candidate's inventory policy and scanner. It needs an external Git executable on PATH. It does not load an installed judge or execute scanned commands.
