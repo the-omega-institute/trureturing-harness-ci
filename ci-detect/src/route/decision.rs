@@ -6,7 +6,7 @@ use vstd::prelude::*;
 
 verus! {
 
-// SL-003 admission limit from StrataLint.Engine/Rules/RepositoryRules.Structure.cs.
+// SL-003 counts the projected occupancy, including a newly created file.
 pub const DIRECTORY_FILE_LIMIT: usize = 96;
 
 pub enum Eligibility {
@@ -65,7 +65,7 @@ pub fn canonical_inverse(gid: &[u8], inverse: &[u8]) -> (valid: bool)
 // Each side projects one structural file. The generated Blueprint Markdown takes no slot.
 pub fn has_room(current: usize, output_present: bool) -> (allowed: bool)
     ensures allowed == (current as int + (if output_present { 0int } else { 1int })
-        <= DIRECTORY_FILE_LIMIT as int),
+        <= 96int),
 {
     if output_present { current <= DIRECTORY_FILE_LIMIT }
     else { current < DIRECTORY_FILE_LIMIT }
