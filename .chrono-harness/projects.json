@@ -30,7 +30,9 @@
     "admission-selftest",
     "admission-selftest-tests",
     "admission-check-fast",
-    "admission-check-fast-tests"
+    "admission-check-fast-tests",
+    "admission-cache-contracts",
+    "admission-cache-contracts-tests"
   ],
   "projects": [
     {
@@ -547,6 +549,43 @@
           "argv": [
             "-c",
             "cd admission-check-fast && exec cargo test --locked -j2"
+          ]
+        }
+      }
+    },
+    {
+      "id": "admission-cache-contracts",
+      "kind": "production",
+      "language": "rust",
+      "root": "admission-cache-contracts",
+      "test_project": "admission-cache-contracts-tests",
+      "actions": {
+        "build": {
+          "operation": "build.admission-cache-contracts",
+          "tool": "sh",
+          "argv": [
+            "-c",
+            "cd admission-cache-contracts && exec cargo build --release --locked -j2"
+          ]
+        }
+      }
+    },
+    {
+      "id": "admission-cache-contracts-tests",
+      "kind": "test",
+      "language": "rust",
+      "root": "admission-cache-contracts/tests",
+      "tests_for": "admission-cache-contracts",
+      "test_groups": {
+        "admission-cache-contracts-tests": "execute"
+      },
+      "actions": {
+        "execute": {
+          "operation": "test.admission-cache-contracts",
+          "tool": "sh",
+          "argv": [
+            "-c",
+            "cd admission-cache-contracts && cargo test --locked -j2 && exec python3 -IB tests/cleanup.py"
           ]
         }
       }

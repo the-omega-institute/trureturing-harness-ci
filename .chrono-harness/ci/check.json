@@ -31,7 +31,8 @@
       "research-amend/target/",
       "architecture-inputs/target/",
       "admission-selftest/target/",
-      "admission-check-fast/target/"
+      "admission-check-fast/target/",
+      "admission-cache-contracts/target/"
     ],
     "required_inputs": [
       ".chrono-harness/ci/check.json",
@@ -126,6 +127,12 @@
           "test:admission-check-fast-tests"
         ],
         "report_path": ".chrono-harness/state/admission-check-fast-tests/check.json"
+      },
+      "admission-cache-contracts-tests": {
+        "tests": [
+          "test:admission-cache-contracts-tests"
+        ],
+        "report_path": ".chrono-harness/state/admission-cache-contracts-tests/check.json"
       }
     },
     "shared_operations": {}

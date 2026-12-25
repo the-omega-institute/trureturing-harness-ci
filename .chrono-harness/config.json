@@ -299,6 +299,12 @@
       "owner": "admission-check-fast",
       "kind": "build-output",
       "tracked": false
+    },
+    {
+      "path": "admission-cache-contracts/target/",
+      "owner": "admission-cache-contracts",
+      "kind": "build-output",
+      "tracked": false
     }
   ]
 }

@@ -1,0 +1,57 @@
+name: Admission cache contracts
+on:
+  pull_request:
+    paths:
+      - 'admission-cache-contracts/**'
+      - '.github/workflows/admission-cache-contracts.yml'
+      - '.config/mise/conf.d/chrono-harness.toml'
+  push:
+    branches: [dev]
+    paths:
+      - 'admission-cache-contracts/**'
+      - '.github/workflows/admission-cache-contracts.yml'
+      - '.config/mise/conf.d/chrono-harness.toml'
+permissions:
+  contents: read
+jobs:
+  command:
+    strategy:
+      matrix:
+        include:
+          - runner: ubuntu-24.04
+            platform: linux-x86_64
+          - runner: ubuntu-24.04-arm
+            platform: linux-aarch64
+          - runner: macos-15
+            platform: macos-aarch64
+    runs-on: ${{ matrix.runner }}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+        with:
+          persist-credentials: false
+      - uses: jdx/mise-action@138657d3802327733c2c415677eb495ff96a46ca
+        if: matrix.platform != 'linux-aarch64'
+        with:
+          version: 2026.11.12
+          install: false
+          cache: false
+      - name: Build the complete runner contract without a Tools installation
+        working-directory: admission-cache-contracts
+        run: |
+          cargo fmt --check
+          cargo clippy --locked --all-targets --all-features -- -D warnings
+          cargo test --locked -j2
+          cargo build --release --locked -j2
+          archive="$RUNNER_TEMP/trureturing-cache-publish-contracts.tar.gz"
+          target/release/package-cache-contracts "$archive"
+          target/release/package-cache-contracts "$RUNNER_TEMP/repeat.tar.gz"
+          cmp "$archive" "$RUNNER_TEMP/repeat.tar.gz"
+          python3 -IB tests/cleanup.py
+      - name: Verify the archive acceptance decision
+        if: matrix.platform != 'linux-aarch64'
+        run: |
+          rustup toolchain install 1.95.0 --profile minimal
+          mise trust
+          mise install http:verus
+          "$(mise which verus)" --crate-type=lib --no-cheating --no-external-by-default \
+            admission-cache-contracts/src/policy.rs -o "$RUNNER_TEMP/cache-contract-policy.rlib"
