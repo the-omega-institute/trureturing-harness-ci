@@ -23,8 +23,12 @@ before indexing the bytes in a private bare repository. It extracts the
 These include the four test sources, their full projects and project
 references, the CLI resources, SDK settings, YamlDotNet 18.1.2 locks,
 original Make filter and policy files. NuGet auditing remains enabled.
-A missing input, failed locked build or incomplete runtime closure stops
-packaging. The packager publishes the archive only after compression succeeds.
+Packaging stops if an input is missing, the locked build fails or a managed
+DLL selected for this suite is missing. The archive includes the managed
+`QuestPDF.dll`. The selected assertions do not use the native runtime
+targets listed in the manifests, including QuestPDF's native libraries,
+so the packager leaves those targets out of the archive. The packager
+publishes the archive only after compression succeeds.
 
 The SDK builds the three test projects and their dependencies. Their runtime
 manifests determine which DLLs are shared with the verifier. The package
