@@ -42,3 +42,11 @@ harness = false
 name = "research_header_check"
 path = "tests/research_header_check.rs"
 harness = false
+
+[[test]]
+name = "review_queue"
+path = "tests/review_queue.rs"
+harness = false
+
+[dev-dependencies]
+wait-timeout = "0.2"
