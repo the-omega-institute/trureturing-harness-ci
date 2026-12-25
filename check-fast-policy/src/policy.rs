@@ -176,4 +176,129 @@ pub fn check_path(exempt: bool, argument: bool, invocation: bool, guard: bool,
     else { PathDecision::Accepted }
 }
 
+
+pub open spec fn defined(history: Seq<(&[u8], bool)>, name: Seq<u8>) -> bool
+    decreases history.len()
+{
+    if history.len() == 0 { false }
+    else if history.last().0@ == name { history.last().1 }
+    else { defined(history.drop_last(), name) }
+}
+
+pub fn lookup(history: &[(&[u8], bool)], name: &[u8]) -> (enabled: bool)
+    ensures enabled == defined(history@, name@),
+{
+    let mut n = history.len();
+    assert(history@.take(n as int) =~= history@);
+    while n > 0
+        invariant
+            n <= history.len(),
+            defined(history@, name@) == defined(history@.take(n as int), name@),
+        decreases n,
+    {
+        let (key, value) = history[n-1];
+        proof {
+            let prefix = history@.take(n as int);
+            assert(prefix.last() == history@[n-1]);
+            assert(prefix.drop_last() =~= history@.take(n-1));
+            reveal_with_fuel(defined, 2);
+        }
+        if same_bytes(key,name) { return value; }
+        n -= 1;
+    }
+    false
+}
+
+// Project syntax to an expression before evaluating symbols or branches.
+pub enum Condition {
+    Name(Vec<u8>), Literal(bool), Not(Box<Condition>),
+    Equal(Box<Condition>, Box<Condition>), Different(Box<Condition>, Box<Condition>),
+    And(Box<Condition>, Box<Condition>), Or(Box<Condition>, Box<Condition>),
+}
+
+pub open spec fn meaning(c: Condition, h: Seq<(&[u8],bool)>) -> bool
+    decreases c
+{
+    match c {
+        Condition::Name(n) => defined(h,n@),
+        Condition::Literal(value) => value,
+        Condition::Not(a) => !meaning(*a,h),
+        Condition::Equal(a,b) => meaning(*a,h) == meaning(*b,h),
+        Condition::Different(a,b) => meaning(*a,h) != meaning(*b,h),
+        Condition::And(a,b) => meaning(*a,h) && meaning(*b,h),
+        Condition::Or(a,b) => meaning(*a,h) || meaning(*b,h),
+    }
+}
+
+pub fn evaluate(c: &Condition, h: &[(&[u8],bool)]) -> (enabled: bool)
+    ensures enabled == meaning(*c,h@),
+    decreases c,
+{
+    match c {
+        Condition::Name(n) => lookup(h,n.as_slice()),
+        Condition::Literal(value) => *value,
+        Condition::Not(a) => !evaluate(a,h),
+        Condition::Equal(a,b) => evaluate(a,h) == evaluate(b,h),
+        Condition::Different(a,b) => evaluate(a,h) != evaluate(b,h),
+        Condition::And(a,b) => evaluate(a,h) && evaluate(b,h),
+        Condition::Or(a,b) => evaluate(a,h) || evaluate(b,h),
+    }
+}
+
+// A directive stream begins at the first #if. The first balanced prefix
+// contains the entire conditional, including nested directives.
+pub open spec fn balanced(events: Seq<bool>, n: nat) -> bool {
+    n > 0 && n <= events.len() && 2 * count(events.take(n as int)) == n
+}
+
+pub fn matching_end(events: &[bool]) -> (end: Option<usize>)
+    ensures
+        end.is_none() ==> (forall |i: int| 0 < i <= events.len() ==> !#[trigger] balanced(events@, i as nat)),
+        end.is_some() ==> end.unwrap() < events.len() && balanced(events@,(end.unwrap()+1) as nat)
+            && (forall |j:int| 0 < j <= end.unwrap() ==> !#[trigger] balanced(events@,j as nat)),
+{
+    let mut opens = 0usize;
+    let mut i=0;
+    while i < events.len()
+        invariant
+            opens <= i <= events.len(),
+            opens == count(events@.take(i as int)),
+            forall |j:int| 0 < j <= i ==> !#[trigger] balanced(events@, j as nat),
+        decreases events.len() - i,
+    {
+        proof {
+            let prefix = events@.take(i+1);
+            assert(prefix.drop_last() =~= events@.take(i as int));
+            assert(prefix.last() == events@[i as int]);
+        }
+        if events[i] { opens+=1; }
+        i+=1;
+        if opens == i-opens {return Some(i-1);}
+        assert(!balanced(events@,i as nat));
+    }
+    None
+}
+
+pub enum Branch { First, Alternative, ElseIf, Disabled }
+pub fn select_branch(enabled: bool, alternative: bool, elif: bool) -> (choice: Branch)
+    ensures
+        (choice is First) == enabled,
+        (choice is Alternative) == (!enabled && alternative && !elif),
+        (choice is ElseIf) == (!enabled && alternative && elif),
+        (choice is Disabled) == (!enabled && !alternative),
+{
+    if enabled { Branch::First }
+    else if !alternative { Branch::Disabled }
+    else if elif { Branch::ElseIf }
+    else { Branch::Alternative }
+}
+
+pub fn window_start(index: usize, length: usize) -> (start: usize)
+    ensures start == if index <= 2 || length <= 5 { 0int }
+        else if index - 2 < length - 5 { index - 2 } else { length - 5 },
+{
+    if index <= 2 || length <= 5 { 0 }
+    else if index - 2 < length - 5 { index - 2 } else { length - 5 }
+}
+
 }

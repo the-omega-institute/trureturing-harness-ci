@@ -6,25 +6,60 @@ pub fn quoted(text: &str) -> String {
 }
 
 fn quoted_limit(text: &str, limit: usize, escape_quotes: bool) -> String {
-    let mut result = String::from("\"");
-    let mut units = 0;
+    // Collection formatting escapes the value before clipping the UTF-16
+    // display. A split surrogate is replaced when the message is encoded.
+    let mut escaped = String::new();
+    let mut width = 0;
     for ch in text.chars() {
-        units += ch.len_utf16();
-        if units > limit {
-            result.push_str("\"···");
-            return result;
-        }
+        let before = escaped.len();
         match ch {
-            '\r' => result.push_str("\\r"),
-            '\n' => result.push_str("\\n"),
-            '\t' => result.push_str("\\t"),
-            '"' if escape_quotes => result.push_str("\\\""),
-            '\\' => result.push_str("\\\\"),
-            _ => result.push(ch),
+            '\0' => escaped.push_str("\\0"),
+            '\x07' => escaped.push_str("\\a"),
+            '\x08' => escaped.push_str("\\b"),
+            '\t' => escaped.push_str("\\t"),
+            '\n' => escaped.push_str("\\n"),
+            '\x0b' => escaped.push_str("\\v"),
+            '\x0c' => escaped.push_str("\\f"),
+            '\r' => escaped.push_str("\\r"),
+            c if c < ' ' => escaped.push_str(&format!("\\x{:02x}", c as u32)),
+            '"' if escape_quotes => escaped.push_str("\\\""),
+            '\\' => escaped.push_str("\\\\"),
+            _ => escaped.push(ch),
+        }
+        width += if ch.is_ascii() {
+            escaped.len() - before
+        } else {
+            ch.len_utf16()
+        };
+        if width > limit {
+            break;
         }
     }
-    result.push('"');
-    result
+    let mut chars = escaped.encode_utf16();
+    let units = chars.by_ref().take(limit).collect::<Vec<_>>();
+    let ellipsis = if chars.next().is_some() { "···" } else { "" };
+    format!("\"{}\"{ellipsis}", String::from_utf16_lossy(&units))
+}
+
+pub fn window(items: &[&str], index: usize, start: usize) -> (String, String) {
+    let mut parts = Vec::new();
+    if start > 0 {
+        parts.push("···".to_owned());
+    }
+    let mut offset = 11;
+    for (i, s) in items.iter().enumerate().skip(start).take(5) {
+        if i == index {
+            offset += parts
+                .iter()
+                .map(|s| s.encode_utf16().count() + 2)
+                .sum::<usize>();
+        }
+        parts.push(quoted(s));
+    }
+    if items.len() > start + 5 {
+        parts.push("···".to_owned());
+    }
+    (format!("[{}]", parts.join(", ")), " ".repeat(offset))
 }
 
 pub fn collection(items: &[&str], render: fn(&str) -> String) -> String {

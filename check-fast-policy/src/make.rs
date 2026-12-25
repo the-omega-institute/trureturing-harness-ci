@@ -1,6 +1,6 @@
 use crate::{
     Check, assertion,
-    diagnostics::{collection, quoted, single},
+    diagnostics::{quoted, single, window},
     policy,
 };
 
@@ -40,22 +40,22 @@ pub fn selection(makefile: &str) -> Check {
     }
     let index = policy::first_mismatch(&equal);
     let mut msg = String::from("Assert.Equal() Failure: Collections differ");
-    let offset = 11
-        + REQUIRED[..index]
-            .iter()
-            .map(|s| quoted(s).chars().count() + 2)
-            .sum::<usize>();
-    let pad = " ".repeat(offset);
+    // If one side ends at the mismatch, its window follows the other
+    // side. Otherwise each list independently shows up to five items.
+    let actual_start = policy::window_start(index, actual.len());
+    let expected_start = if index == REQUIRED.len() {
+        actual_start
+    } else {
+        0
+    };
+    let (expected, down) = window(&REQUIRED, index, expected_start);
+    let (shown, up) = window(&actual, index, actual_start);
     if index < REQUIRED.len() {
-        msg.push_str(&format!("\n{pad}↓ (pos {index})"));
+        msg.push_str(&format!("\n{down}↓ (pos {index})"));
     }
-    msg.push_str(&format!(
-        "\nExpected: {}\nActual:   {}",
-        collection(&REQUIRED, quoted),
-        collection(&actual, quoted)
-    ));
+    msg.push_str(&format!("\nExpected: {expected}\nActual:   {shown}"));
     if index < actual.len() {
-        msg.push_str(&format!("\n{pad}↑ (pos {index})"));
+        msg.push_str(&format!("\n{up}↑ (pos {index})"));
     }
     Err(assertion(msg))
 }

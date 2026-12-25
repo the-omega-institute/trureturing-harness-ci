@@ -6,7 +6,8 @@ use crate::{
     diagnostics::{collection, single, strings},
     policy::{self, PathDecision},
 };
-use std::{borrow::Cow, collections::HashSet};
+use regex::Regex;
+use std::{borrow::Cow, sync::LazyLock};
 use tree_sitter::{Node, Parser};
 
 fn unsupported(reason: &str) -> (FailureKind, String) {
@@ -59,10 +60,14 @@ fn identifier<'a>(source: &'a str, node: Node<'_>) -> Cow<'a, str> {
     } else {
         name
     };
-    let raw = text(source, name);
+    identifier_value(text(source, name))
+}
+
+fn identifier_value(raw: &str) -> Cow<'_, str> {
+    static FORMAT: LazyLock<Regex> = LazyLock::new(|| Regex::new(r"\p{Cf}").unwrap());
     let raw = raw.strip_prefix('@').unwrap_or(raw);
     if !raw.contains('\\') {
-        return Cow::Borrowed(raw);
+        return FORMAT.replace_all(raw, "");
     }
     let mut value = String::new();
     let mut chars = raw.chars();
@@ -82,7 +87,7 @@ fn identifier<'a>(source: &'a str, node: Node<'_>) -> Cow<'a, str> {
         };
         value.push(c);
     }
-    Cow::Owned(value)
+    Cow::Owned(FORMAT.replace_all(&value, "").into_owned())
 }
 
 fn expression(arg: Node<'_>) -> Option<Node<'_>> {
@@ -99,6 +104,7 @@ fn syntax_name(node: Node<'_>) -> Option<&'static str> {
         "array_creation_expression" => "ArrayCreationExpressionSyntax",
         "implicit_array_creation_expression" => "ImplicitArrayCreationExpressionSyntax",
         "implicit_object_creation_expression" => "ImplicitObjectCreationExpressionSyntax",
+        "switch_expression" => "SwitchExpressionSyntax",
         "await_expression" => "AwaitExpressionSyntax",
         "default_expression" if node.child_by_field_name("type").is_none() => {
             "LiteralExpressionSyntax"
@@ -162,9 +168,13 @@ fn wrapper(source: &str, method: Node<'_>) -> Check {
         .and_then(|n| n.child_by_field_name("function"))
         .map(|n| text(source, n))
         .unwrap_or_default();
-    let parameter = members(method, "parameters", "parameter")
-        .first()
-        .map(|n| identifier(source, *n));
+    let parameter = method.child_by_field_name("parameters").and_then(|list| {
+        // The grammar stores a final params array directly on the list.
+        list.named_children(&mut list.walk())
+            .find(|child| child.kind() == "parameter")
+            .or_else(|| list.child_by_field_name("name").map(|_| list))
+            .map(|declaration| identifier(source, declaration))
+    });
     let args = invocation
         .map(|n| members(n, "arguments", "argument"))
         .unwrap_or_default();
@@ -215,47 +225,57 @@ fn wrapper(source: &str, method: Node<'_>) -> Check {
     Err(assertion(message))
 }
 
-// ParseText starts with no command-line symbols. Evaluate the condition tree,
-// including #define and #undef directives preceding the selected branch.
-fn condition_value(
-    source: &str,
-    node: Node<'_>,
-    symbols: &HashSet<&str>,
-    depth: usize,
-) -> Option<bool> {
-    let eval = |child| condition_value(source, child, symbols, depth.checked_sub(1)?);
+// ParseText starts with no command-line symbols. Keep the parser projection
+// separate from the semantics of symbol updates and conditional expressions.
+fn condition_ast(source: &str, node: Node<'_>, depth: usize) -> Option<policy::Condition> {
+    use policy::Condition::*;
+    let child = |node| condition_ast(source, node, depth.checked_sub(1)?).map(Box::new);
     match node.kind() {
-        "identifier" => Some(symbols.contains(text(source, node))),
-        "boolean_literal" => Some(text(source, node) == "true"),
-        "unary_expression" => Some(!eval(node.child_by_field_name("argument")?)?),
-        "parenthesized_expression" => eval(node.named_child(0)?),
+        "identifier" => Some(Name(
+            identifier_value(text(source, node)).as_bytes().to_vec(),
+        )),
+        "boolean_literal" => Some(Literal(text(source, node) == "true")),
+        "unary_expression" => Some(Not(child(node.child_by_field_name("argument")?)?)),
+        "parenthesized_expression" => Some(*child(node.named_child(0)?)?),
         "binary_expression" => {
-            let left = eval(node.child_by_field_name("left")?)?;
-            let right = eval(node.child_by_field_name("right")?)?;
-            match node.child_by_field_name("operator")?.kind() {
-                "==" => Some(left == right),
-                "!=" => Some(left != right),
-                "&&" => Some(left && right),
-                "||" => Some(left || right),
-                _ => None,
-            }
+            let left = child(node.child_by_field_name("left")?)?;
+            let right = child(node.child_by_field_name("right")?)?;
+            Some(match node.child_by_field_name("operator")?.kind() {
+                "==" => Equal(left, right),
+                "!=" => Different(left, right),
+                "&&" => And(left, right),
+                "||" => Or(left, right),
+                _ => return None,
+            })
         }
         _ => None,
     }
 }
 
 // The grammar exposes the first arm as syntax but stores all alternatives
-// together as raw text. Resolve the outermost directive, then parse again
-// so that only enabled declarations and invocations can participate.
+// together as raw text. Apply the selected branch and reparse its actual text.
 fn active_source(source: &str, root: Node<'_>) -> Result<Option<String>, (FailureKind, String)> {
-    let conditions = descendants(root, "preproc_if");
-    let Some(condition) = conditions.first() else {
+    use policy::Branch;
+    let mut events = descendants(root, "preproc_if");
+    let Some(&condition) = events.first() else {
         return Ok(None);
     };
+    events.extend(descendants(root, "preproc_endif"));
+    events.sort_by_key(Node::start_byte);
+    let opens = events
+        .iter()
+        .map(|n| n.kind() == "preproc_if")
+        .collect::<Vec<_>>();
+    let end_index = policy::matching_end(&opens).ok_or_else(|| unsupported("unmatched #if"))?;
+    let end = events[end_index];
+    let last_nested = events[..end_index]
+        .last()
+        .ok_or_else(|| unsupported("unmatched #endif"))?
+        .end_byte();
     let mut changes = descendants(root, "preproc_define");
     changes.extend(descendants(root, "preproc_undef"));
     changes.sort_by_key(Node::start_byte);
-    let mut symbols = HashSet::new();
+    let mut history = Vec::new();
     for change in changes
         .into_iter()
         .take_while(|n| n.start_byte() < condition.start_byte())
@@ -268,66 +288,57 @@ fn active_source(source: &str, root: Node<'_>) -> Result<Option<String>, (Failur
             .next()
             .unwrap_or_default()
             .trim();
-        if change.kind() == "preproc_define" {
-            symbols.insert(name);
-        } else {
-            symbols.remove(name);
-        }
+        history.push((identifier_value(name), change.kind() == "preproc_define"));
     }
-    let enabled = condition
+    let history = history
+        .iter()
+        .map(|(s, defined)| (s.as_bytes(), *defined))
+        .collect::<Vec<_>>();
+    let ast = condition
         .child_by_field_name("condition")
-        .and_then(|test| condition_value(source, test, &symbols, 128))
+        .and_then(|test| condition_ast(source, test, 128))
         .ok_or_else(|| unsupported("unsupported C# preprocessor condition"))?;
     let open = source[..condition.start_byte()]
         .rfind('#')
         .ok_or_else(|| unsupported("missing #if"))?;
-    let mut last_nested = condition.end_byte();
-    let mut started = conditions.iter().peekable();
-    let mut nesting = 0usize;
-    for end in descendants(root, "preproc_endif") {
-        while started
-            .next_if(|n| n.start_byte() < end.start_byte())
-            .is_some()
-        {
-            nesting += 1;
+    let close = source[..end.start_byte()]
+        .rfind('#')
+        .filter(|close| *close >= last_nested)
+        .ok_or_else(|| unsupported("missing #endif"))?;
+    let alt = descendants(root, "preproc_else")
+        .into_iter()
+        .find(|n| n.start_byte() >= last_nested && n.start_byte() < close);
+    let alternative = alt
+        .map(|n| text(source, n).trim_start_matches('#').trim_start())
+        .unwrap_or_default();
+    let tail = alternative.strip_prefix("elif");
+    let mut active = source[..open].to_owned();
+    match policy::select_branch(
+        policy::evaluate(&ast, &history),
+        alt.is_some(),
+        tail.is_some(),
+    ) {
+        Branch::First => {
+            active.push_str(&source[condition.end_byte()..alt.map_or(close, |a| a.start_byte())])
         }
-        nesting = nesting
-            .checked_sub(1)
-            .ok_or_else(|| unsupported("unmatched #endif"))?;
-        if nesting != 0 {
-            last_nested = end.end_byte();
-            continue;
+        Branch::ElseIf => {
+            active.push_str("#if");
+            active.push_str(tail.ok_or_else(|| unsupported("missing #elif"))?);
+            active.push_str(&source[close..end.end_byte()]);
         }
-        let close = source[..end.start_byte()]
-            .rfind('#')
-            .filter(|close| *close >= last_nested)
-            .ok_or_else(|| unsupported("missing #endif"))?;
-        let alt = descendants(root, "preproc_else")
-            .into_iter()
-            .find(|n| n.start_byte() >= last_nested && n.start_byte() < close);
-        let mut active = source[..open].to_owned();
-        if enabled {
-            active.push_str(&source[condition.end_byte()..alt.map_or(close, |a| a.start_byte())]);
-        } else if let Some(other) = alt {
-            let alternative = text(source, other).trim_start_matches('#').trim_start();
-            if let Some(tail) = alternative.strip_prefix("elif") {
-                active.push_str("#if");
-                active.push_str(tail);
-                active.push_str(&source[close..end.end_byte()]);
-            } else {
-                let (directive, body) = alternative
-                    .split_once('\n')
-                    .ok_or_else(|| unsupported("missing #else body"))?;
-                if directive.split("//").next().map(str::trim) != Some("else") {
-                    return Err(unsupported("unsupported conditional alternative"));
-                }
-                active.push_str(body);
+        Branch::Alternative => {
+            let (directive, body) = alternative
+                .split_once('\n')
+                .ok_or_else(|| unsupported("missing #else body"))?;
+            if directive.split("//").next().map(str::trim) != Some("else") {
+                return Err(unsupported("unsupported conditional alternative"));
             }
+            active.push_str(body);
         }
-        active.push_str(&source[end.end_byte()..]);
-        return Ok(Some(active));
+        Branch::Disabled => {}
     }
-    Err(unsupported("unmatched #if"))
+    active.push_str(&source[end.end_byte()..]);
+    Ok(Some(active))
 }
 
 pub fn wrappers(source: &str) -> Check {

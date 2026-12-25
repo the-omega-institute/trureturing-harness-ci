@@ -169,6 +169,7 @@ fn guard_expression_parameter_and_error_precedence() {
         ("default(string)", "DefaultExpressionSyntax"),
         ("new[] {path}", "ImplicitArrayCreationExpressionSyntax"),
         ("await f(path)", "AwaitExpressionSyntax"),
+        ("path switch { _ => path }", "SwitchExpressionSyntax"),
     ] {
         assert!(
             failed(&change(expression), FailureKind::Assertion).ends_with(&format!(".{kind})"))
@@ -275,4 +276,100 @@ fn filter_selection_preserves_exact_prefix_and_removes_only_empty_segments() {
         make_filter(&FILTER.replace('|', "||")).outcome,
         Outcome::Passed
     );
+}
+
+#[test]
+fn preprocessor_symbols_use_identifier_values_in_both_directions() {
+    for (name, test) in [(r"\u0041", "A"), ("A", r"\u0041"), (r"\U00000041", "A")] {
+        let source = format!(
+            "#define {name}\n{}",
+            WRAPPERS.replace(
+                "EnsureTemporaryPath(path)",
+                &format!("\n#if {test}\npath\n#else\nEnsureTemporaryPath(path)\n#endif\n")
+            )
+        );
+        assert!(
+            failed(&wrapper(&source), FailureKind::Assertion).ends_with(".IdentifierNameSyntax)")
+        );
+        let disabled = source.replacen('\n', &format!("\n#undef {test}\n"), 1);
+        assert_eq!(wrapper(&disabled).outcome, Outcome::Passed);
+    }
+}
+
+#[test]
+fn format_characters_affect_raw_expressions_but_not_identifier_values() {
+    for name in ["Temporary\u{200c}FileSystem", r"Temporary\u200CFileSystem"] {
+        let duplicate = wrapper(&format!("{WRAPPERS}\nclass {name} {{}}"));
+        assert_eq!(
+            failed(&duplicate, FailureKind::InvalidOperation),
+            "System.InvalidOperationException : Sequence contains more than one matching element"
+        );
+    }
+    assert_eq!(
+        wrapper(&WRAPPERS.replace("string path", r"string pa\u200cth")).outcome,
+        Outcome::Passed
+    );
+    failed(
+        &wrapper(&WRAPPERS.replace(
+            "EnsureTemporaryPath(path)",
+            "EnsureTempor\u{200c}aryPath(path)",
+        )),
+        FailureKind::Assertion,
+    );
+}
+
+#[test]
+fn parameter_arrays_supply_the_first_parameter_only_when_alone() {
+    let with = |s: &str| wrapper(&WRAPPERS.replace("string path", s));
+    assert_eq!(with("params string[] path").outcome, Outcome::Passed);
+    assert_eq!(
+        with("string path, params string[] remaining").outcome,
+        Outcome::Passed
+    );
+    assert!(
+        failed(&with("params string[] other"), FailureKind::Assertion)
+            .contains("Expected: \"other\"")
+    );
+}
+
+#[test]
+fn collection_differences_show_the_window_around_the_mismatch() {
+    for (extra, width, start) in [
+        ("|X|Y", 187, "ArchitectureTests.Re"),
+        ("|X|Y|Z", 130, "ArchitectureTests.Ba"),
+    ] {
+        let row = make_filter(&format!("{}{extra}\n", FILTER.trim_end()));
+        let message = failed(&row, FailureKind::Assertion);
+        let lines = message.lines().collect::<Vec<_>>();
+        assert!(lines[1].starts_with("Expected: [···, "));
+        assert!(lines[1].contains(start));
+        assert!(lines[2].contains("\"X\", \"Y\""));
+        assert_eq!(lines[3], format!("{}↑ (pos 4)", " ".repeat(width)));
+    }
+}
+
+#[test]
+fn collection_strings_limit_the_escaped_utf16_text() {
+    for (value, rendered) in [
+        (
+            format!("{}\tZX", "a".repeat(47)),
+            format!("\"{}\\tZ\"···", "a".repeat(47)),
+        ),
+        (
+            format!("{}😀", "a".repeat(49)),
+            format!("\"{}�\"···", "a".repeat(49)),
+        ),
+        ("\u{1}".to_string(), "\"\\x01\"".to_string()),
+    ] {
+        let make = make_filter(&format!("CHECK_FAST_FILTER := ABC|{value}\n"));
+        assert!(failed(&make, FailureKind::Assertion).contains(&format!("\"ABC\", {rendered}]")));
+        let [_, _, time, _] = architecture(
+            WRAPPERS,
+            &format!("{value}\n{}", SYMBOLS.replace("Stopwatch", "wat")),
+            MARKER,
+        );
+        assert!(
+            failed(&time, FailureKind::Assertion).contains(&format!("Set:       [{rendered}, "))
+        );
+    }
 }

@@ -38,7 +38,9 @@ supplies independent comparison data. Neither is a build or runtime input.
 The registered test operation runs locked Rust tests and strict Verus on
 [the production decisions](src/policy.rs). Verus covers equality, ordered
 diagnostic rows, error conditions, membership, counts, first mismatch,
-filter requirements and path-check precedence. Rust projects syntax and
+filter requirements, path-check precedence, symbol lookup, conditional
+expressions, matching directives, branch selection and the collection display
+window. Rust projects syntax and
 lines, extracts diagnostics with a regular expression and formats errors.
 The native tree-sitter C# grammar and parser require a C compiler at build
 time. They are trusted syntax inputs. General Roslyn recovery and arbitrary
