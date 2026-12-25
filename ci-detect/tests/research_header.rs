@@ -138,6 +138,28 @@ fn main() {
         "usage: header-check.sh --dirs <dir>...\n",
         false,
     );
+    // A first-line preview counts bytes in C and characters in a UTF-8 locale.
+    // Retain the original bytes even when a character cannot be decoded.
+    let mut line = vec![b'x'; 57];
+    line.extend_from_slice(b"\xe2\x82\xac\xffaz");
+    for (locale, end) in [("C", 60), ("C.UTF-8", 62)] {
+        fs::write(&m, &line).unwrap();
+        let result = Command::new(&binary)
+            .current_dir(root)
+            .env("PATH", root)
+            .env("LC_ALL", locale)
+            .env("HEADER_ROOT", root)
+            .args(["header-check", MODULE])
+            .output()
+            .unwrap();
+        assert_eq!(result.status.code(), Some(1));
+        assert!(result.stderr.is_empty());
+        assert!(
+            result
+                .stdout
+                .ends_with(&[&line[..end], b"\n", BAD.as_bytes()].concat())
+        );
+    }
     fs::write(&m, HEADER).unwrap();
     expect(&[MODULE], 0, &accept(6, 1));
     expect(

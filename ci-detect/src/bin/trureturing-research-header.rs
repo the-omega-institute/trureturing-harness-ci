@@ -248,6 +248,32 @@ fn lean_entries(dir: &Path) -> u64 {
     count
 }
 
+// Match the shell's first-line slice without transcoding invalid input.
+// Each undecodable byte occupies one position in the character count.
+fn preview(line: &[u8]) -> &[u8] {
+    if byte_locale() {
+        return &line[..line.len().min(60)];
+    }
+    let mut remaining = 60;
+    let mut end = 0;
+    for chunk in line.utf8_chunks() {
+        for ch in chunk.valid().chars() {
+            if remaining == 0 {
+                return &line[..end];
+            }
+            remaining -= 1;
+            end += ch.len_utf8();
+        }
+        let take = remaining.min(chunk.invalid().len());
+        remaining -= take;
+        end += take;
+        if remaining == 0 {
+            break;
+        }
+    }
+    &line[..end]
+}
+
 fn file(
     name: &Path,
     owner: &Path,
@@ -273,11 +299,8 @@ fn file(
     let first = lines.first().copied().unwrap_or("");
     if !first.starts_with("/- GID: ") {
         write!(out, "  ✗ {label}  <- 首行不是 '/- GID: …'，实为: ")?;
-        if byte_locale() {
-            out.write_all(&first.as_bytes()[..first.len().min(60)])?;
-        } else {
-            write!(out, "{}", first.chars().take(60).collect::<String>())?;
-        }
+        let raw = data.split(|&b| b == b'\n').next().unwrap_or_default();
+        out.write_all(preview(raw))?;
         writeln!(out)?;
         return Ok(false);
     }
