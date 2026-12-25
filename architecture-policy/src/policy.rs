@@ -370,6 +370,29 @@ pub fn xml_declaration(version: &[u8], standalone: Option<&[u8]>,
     }
 }
 
+/// A qualified attribute with local name xmlns is an ordinary attribute
+/// unless its prefix is xmlns. The caller also tests colliding local names
+/// with their leading escape characters removed.
+pub fn ordinary_xmlns(prefix: &[u8], local: &[u8]) -> (yes: bool)
+    ensures yes == (prefix.len() > 0 && prefix@ != "xmlns".spec_bytes()
+        && local@ == "xmlns".spec_bytes()),
+{
+    !prefix.is_empty() && !equal(prefix, "xmlns".as_bytes()) && equal(local, "xmlns".as_bytes())
+}
+
+/// Declarations are unique per start tag. The xmlns prefix is reserved.
+pub fn namespace_declaration(prefix: Option<&[u8]>, duplicate: bool) -> (ok: bool)
+    ensures ok == (!duplicate && match prefix {
+        None => true,
+        Some(p) => p@ != "xmlns".spec_bytes(),
+    }),
+{
+    !duplicate && match prefix {
+        None => true,
+        Some(p) => !equal(p, "xmlns".as_bytes()),
+    }
+}
+
 /// A named prefix cannot be bound to an empty URI. The default can be reset.
 pub fn valid_namespace_binding(prefixed: bool, uri: &[u8]) -> (ok: bool)
     ensures ok == (!prefixed || uri@.len() > 0),

@@ -883,3 +883,64 @@ fn project_load_rejects_prefixed_resets_and_invalid_space_before_references() ->
     }
     Ok(())
 }
+
+#[test]
+fn namespace_errors_precede_all_three_reference_checks() -> io::Result<()> {
+    let tmp = tempfile::NamedTempFile::new()?;
+    let p = tmp.path();
+    for (method, good) in METHODS[10..].iter().zip(reference_projects()) {
+        let check = || method.execute(empty(p));
+        let bad = good.replacen("Include=\"../../", "Include=\"Bogus/", 1);
+        for body in [&good, &bad] {
+            for child in [
+                r#"<x xmlns="" xmlns=""/>"#,
+                r#"<x xmlns:xml="http://www.w3.org/XML/1998/namespace" xmlns:xml="http://www.w3.org/XML/1998/namespace"/>"#,
+                r#"<x xmlns:xmlns="urn:invalid"/>"#,
+                r#"<x q:xmlns="urn:value"/>"#,
+                r#"<x xmlns:q="urn:q" xmlns:p="urn:q" q:xmlns="a" p:xmlns="b"/>"#,
+                r#"<x xmlns:xml="urn:invalid"/>"#,
+                "<xml:1bad/>",
+                "<xml:part></_xml_part>",
+            ] {
+                fs::write(p, format!("<root>{body}{child}</root>"))?;
+                failure(&check(), FailureKind::UnsupportedSyntax);
+            }
+        }
+        fs::write(p, good)?;
+        assert_eq!(check().outcome, Outcome::Passed);
+    }
+    Ok(())
+}
+
+#[test]
+fn implicit_xml_prefix_and_ordinary_qualified_xmlns_preserve_local_names() -> io::Result<()> {
+    let tmp = tempfile::NamedTempFile::new()?;
+    let p = tmp.path();
+    for (method, good) in METHODS[10..].iter().zip(reference_projects()) {
+        let check = || method.execute(empty(p));
+        let bad = good.replacen("Include=\"../../", "Include=\"Bogus/", 1);
+        for body in [&good, &bad] {
+            fs::write(p, body)?;
+            let expected = check().outcome;
+            for child in [
+                "<xml:part/>",
+                r#"<xml:part xmlns:xml="http://www.w3.org/XML/1998/namespace"><xml:part/></xml:part>"#,
+                r#"<x q:xmlns="v" q:_xmlns="w" xmlns:q="urn:q" xmlns=""><x xmlns=""/></x>"#,
+                r#"<x xmlns:q="urn:q"><y q:xmlns="" xml:xmlns="urn:value"/></x>"#,
+                r#"<_xml_ProjectReference Include="ignored"/>"#,
+                r#"<_x><!-- <xml:1bad/> --><![CDATA[<x q:xmlns="v"/>]]></_x>"#,
+            ] {
+                fs::write(p, format!("<root>{body}{child}</root>"))?;
+                assert_eq!(check().outcome, expected, "{child}");
+            }
+            fs::write(
+                p,
+                body.replace("p:ProjectReference", "xml:ProjectReference"),
+            )?;
+            assert_eq!(check().outcome, expected);
+        }
+        fs::write(p, good)?;
+        assert_eq!(check().outcome, Outcome::Passed);
+    }
+    Ok(())
+}
