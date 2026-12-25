@@ -1,0 +1,278 @@
+use check_fast_policy::{
+    FailureKind, Inputs, Observation, Outcome, architecture, evaluate, make_filter,
+};
+
+const WRAPPERS: &str = include_str!("data/wrappers.txt");
+const SYMBOLS: &str = include_str!("data/symbols.txt");
+const FILTER: &str = include_str!("data/selection.txt");
+const MARKER: &str = "// banned-api-proof";
+
+fn run(wrappers: &str, symbols: &str, proof: &str, makefile: &str) -> [Observation; 5] {
+    evaluate(Inputs {
+        temporary_file_system: wrappers,
+        banned_symbols: symbols,
+        banned_api_violations: proof,
+        makefile,
+    })
+}
+
+fn failed(row: &Observation, kind: FailureKind) -> &str {
+    let Outcome::Failed {
+        kind: actual,
+        message,
+    } = &row.outcome
+    else {
+        panic!("expected failure in {}", row.display_name)
+    };
+    assert_eq!(*actual, kind);
+    assert!(!message.is_empty());
+    message
+}
+
+fn wrapper(source: &str) -> Observation {
+    let [first, ..] = architecture(source, SYMBOLS, MARKER);
+    first
+}
+
+#[test]
+fn original_identities_are_emitted_in_execution_order() {
+    let proof = format!("{MARKER}\n").repeat(27);
+    let rows = run(WRAPPERS, SYMBOLS, &proof, FILTER);
+    let expected = include_str!("data/identities.tsv")
+        .lines()
+        .collect::<Vec<_>>();
+    assert_eq!(rows.len(), expected.len());
+    for (row, line) in rows.iter().zip(expected) {
+        assert_eq!(
+            [
+                row.assembly,
+                row.class_name,
+                row.method_name,
+                row.display_name.as_str(),
+                row.test_id
+            ]
+            .join("\t"),
+            line
+        );
+        assert_eq!(row.outcome, Outcome::Passed, "{}", row.display_name);
+    }
+    assert_eq!(architecture(WRAPPERS, SYMBOLS, &proof), rows[..4]);
+    assert_eq!(make_filter(FILTER), rows[4]);
+}
+
+#[test]
+fn an_early_failure_does_not_skip_other_cases_or_carry_over() {
+    let bad = WRAPPERS.replace("EnsureTemporaryPath(path)", "path");
+    let rows = run(&bad, "", "", "CHECK_FAST_FILTER := ");
+    let errors = rows
+        .iter()
+        .map(|r| failed(r, FailureKind::Assertion))
+        .collect::<Vec<_>>();
+    assert_eq!(
+        errors[0],
+        "Assert.IsType() Failure: Value is not the exact type\nExpected: typeof(Microsoft.CodeAnalysis.CSharp.Syntax.InvocationExpressionSyntax)\nActual:   typeof(Microsoft.CodeAnalysis.CSharp.Syntax.IdentifierNameSyntax)"
+    );
+    assert_eq!(
+        errors[1],
+        "Assert.True() Failure\nExpected: True\nActual:   False"
+    );
+    assert!(errors[2].starts_with("Assert.All() Failure: 8 out of 8"));
+    assert_eq!(
+        errors[3],
+        "Assert.Equal() Failure: Values differ\nExpected: 27\nActual:   0"
+    );
+    assert_eq!(
+        errors[4],
+        "Assert.False() Failure\nExpected: False\nActual:   True"
+    );
+    let recovered = run(WRAPPERS, SYMBOLS, &format!("{MARKER}\n").repeat(27), FILTER);
+    assert!(recovered.iter().all(|r| r.outcome == Outcome::Passed));
+}
+
+#[test]
+fn select_direct_nested_methods_and_one_real_qualified_invocation() {
+    for (source, reason) in [
+        ("class Missing {}", "no matching element"),
+        (
+            "class TemporaryFileSystem {} class TemporaryFileSystem {}",
+            "more than one matching element",
+        ),
+    ] {
+        assert_eq!(
+            failed(&wrapper(source), FailureKind::InvalidOperation),
+            format!("System.InvalidOperationException : Sequence contains {reason}")
+        );
+    }
+    let empty = wrapper("class TemporaryFileSystem { class A { class B { void M(){} } } }");
+    assert_eq!(
+        failed(&empty, FailureKind::Assertion),
+        "Assert.NotEmpty() Failure: Collection was empty"
+    );
+    let operation = "System.IO.File.Exists(EnsureTemporaryPath(path))";
+    for changed in [
+        "false",
+        "Other.File.Exists(path)",
+        "global::System.IO.File.Exists(path)",
+        "System  .IO.File.Exists(path)",
+    ] {
+        let row = wrapper(&WRAPPERS.replace(operation, changed));
+        assert!(
+            failed(&row, FailureKind::Assertion).contains("did not contain any matching items")
+        );
+    }
+    let duplicate = wrapper(&WRAPPERS.replace(operation, &format!("{operation} || {operation}")));
+    assert!(failed(&duplicate, FailureKind::Assertion).ends_with("Match indices: 0, 2"));
+}
+
+#[test]
+fn guard_expression_parameter_and_error_precedence() {
+    let change = |s: &str| wrapper(&WRAPPERS.replace("EnsureTemporaryPath(path)", s));
+    assert_eq!(
+        failed(&change("Wrong(abc, def)"), FailureKind::Assertion),
+        "Assert.Equal() Failure: Strings differ\n           ↓ (pos 0)\nExpected: \"EnsureTemporaryPath\"\nActual:   \"Wrong\"\n           ↑ (pos 0)"
+    );
+    assert_eq!(
+        failed(&change("EnsureTemporaryPath()"), FailureKind::Assertion),
+        "Assert.Single() Failure: The collection was empty"
+    );
+    assert_eq!(
+        failed(
+            &change("EnsureTemporaryPath(path, other)"),
+            FailureKind::Assertion
+        ),
+        "Assert.Single() Failure: The collection contained 2 items\nCollection: [path, other]"
+    );
+    assert_eq!(
+        failed(
+            &change("EnsureTemporaryPath(paths)"),
+            FailureKind::Assertion
+        ),
+        "Assert.Equal() Failure: Strings differ\nExpected: \"path\"\nActual:   \"paths\"\n               ↑ (pos 4)"
+    );
+    assert!(
+        failed(
+            &change("(EnsureTemporaryPath(path))"),
+            FailureKind::Assertion
+        )
+        .contains("ParenthesizedExpressionSyntax")
+    );
+    assert!(failed(&change(""), FailureKind::ArgumentOutOfRange).contains("Parameter 'index'"));
+    for expr in [
+        "EnsureTemporaryPath(/* comment */ path)",
+        "path: EnsureTemporaryPath(path)",
+        "EnsureTemporaryPath(path: path)",
+    ] {
+        assert_eq!(change(expr).outcome, Outcome::Passed);
+    }
+    for (expression, kind) in [
+        ("this", "ThisExpressionSyntax"),
+        ("default(string)", "DefaultExpressionSyntax"),
+        ("new[] {path}", "ImplicitArrayCreationExpressionSyntax"),
+        ("await f(path)", "AwaitExpressionSyntax"),
+    ] {
+        assert!(
+            failed(&change(expression), FailureKind::Assertion).ends_with(&format!(".{kind})"))
+        );
+    }
+    let raw = wrapper(
+        &WRAPPERS
+            .replace("string path", "string @path")
+            .replace("TemporaryPath(path)", "TemporaryPath(@path)"),
+    );
+    assert!(failed(&raw, FailureKind::Assertion).contains("Actual:   \"@path\""));
+}
+
+#[test]
+fn active_branches_and_syntax_boundaries() {
+    let branch = |cond: &str| {
+        wrapper(&format!(
+            "{WRAPPERS}\n#if {cond}\nclass TemporaryFileSystem {{}}\n#else\nclass Other {{}}\n#endif\n"
+        ))
+    };
+    assert_eq!(branch("false").outcome, Outcome::Passed);
+    assert_eq!(branch("DEBUG").outcome, Outcome::Passed);
+    failed(&branch("true"), FailureKind::InvalidOperation);
+    assert_eq!(branch("DEBUG || TRACE").outcome, Outcome::Passed);
+    failed(
+        &branch("(false == !true) && (true || NO)"),
+        FailureKind::InvalidOperation,
+    );
+    let duplicate = "class TemporaryFileSystem {}";
+    let source = format!(
+        "#define FLAG\n{WRAPPERS}\n#if false\n#if true\n{duplicate}\n#endif\n#elif FLAG && !DEBUG\n{duplicate}\n#else\nclass B {{}}\n#endif\n"
+    );
+    failed(&wrapper(&source), FailureKind::InvalidOperation);
+    assert_eq!(
+        wrapper(&source.replace("#define FLAG", "#define FLAG\n#undef FLAG")).outcome,
+        Outcome::Passed
+    );
+    assert_eq!(
+        wrapper(WRAPPERS.trim_end().strip_suffix('}').unwrap()).outcome,
+        Outcome::Passed
+    );
+    failed(
+        &wrapper("class TemporaryFileSystem { { = "),
+        FailureKind::UnsupportedSyntax,
+    );
+}
+
+#[test]
+fn each_symbol_is_required_verbatim_in_set_order_independent_of_duplicates() {
+    for line in SYMBOLS.lines().skip(7) {
+        let replaced = SYMBOLS.replace(line, &format!("{line} "));
+        let [_, _, time, _] = architecture(WRAPPERS, &replaced, MARKER);
+        let msg = failed(&time, FailureKind::Assertion);
+        if line.starts_with("T:System.Diagnostics.Stopwatch;") {
+            assert!(msg.starts_with("Assert.Contains() Failure: Item not found in set"));
+        } else {
+            assert!(msg.starts_with("Assert.All() Failure: 1 out of 8"));
+        }
+    }
+    let mut lines = SYMBOLS.lines().rev().collect::<Vec<_>>();
+    lines.push(lines[0]);
+    let [_, _, time, _] = architecture(WRAPPERS, &lines.join("\r\n"), MARKER);
+    assert_eq!(time.outcome, Outcome::Passed);
+}
+
+#[test]
+fn marker_count_is_independent_of_the_diagnostic_probe() {
+    for separator in ["\n", "\r\n", "\r"] {
+        let proof = format!("{MARKER} {MARKER}{separator}").repeat(27);
+        let [_, probe, _, count] = architecture(WRAPPERS, SYMBOLS, &proof);
+        assert_eq!(probe.outcome, Outcome::Passed);
+        assert_eq!(count.outcome, Outcome::Passed);
+    }
+    for n in [1, 26, 28] {
+        let [_, probe, _, count] =
+            architecture(WRAPPERS, SYMBOLS, &format!("{MARKER}\n").repeat(n));
+        assert_eq!(probe.outcome, Outcome::Passed);
+        assert_eq!(
+            failed(&count, FailureKind::Assertion),
+            format!("Assert.Equal() Failure: Values differ\nExpected: 27\nActual:   {n}")
+        );
+    }
+}
+
+#[test]
+fn filter_selection_preserves_exact_prefix_and_removes_only_empty_segments() {
+    let duplicate = make_filter(&FILTER.repeat(2));
+    assert!(failed(&duplicate, FailureKind::Assertion).ends_with("Match indices: 0, 1"));
+    let absent = make_filter("all:\n");
+    assert_eq!(
+        failed(&absent, FailureKind::Assertion),
+        "Assert.Single() Failure: The collection did not contain any matching items\nExpected:   (predicate expression)\nCollection: [\"all:\", \"\"]"
+    );
+    for input in [
+        format!(" {FILTER}"),
+        FILTER.replace('|', "| |"),
+        FILTER.replace("ArchitectureTests", "Other"),
+        format!("{}|Extra", FILTER.trim_end()),
+        FILTER.split('|').next().unwrap().to_owned(),
+    ] {
+        failed(&make_filter(&input), FailureKind::Assertion);
+    }
+    assert_eq!(
+        make_filter(&FILTER.replace('|', "||")).outcome,
+        Outcome::Passed
+    );
+}

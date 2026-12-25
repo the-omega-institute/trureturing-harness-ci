@@ -2937,6 +2937,195 @@
       "edges": []
     },
     {
+      "path": "check-fast-policy/.gitignore",
+      "owner": "host",
+      "surface": "product",
+      "cost": "unmeasured",
+      "edges": []
+    },
+    {
+      "path": "check-fast-policy/Cargo.lock",
+      "owner": "check-fast-policy",
+      "surface": "product",
+      "cost": "unmeasured",
+      "edges": [
+        {
+          "kind": "test-execution",
+          "to": "test:check-fast-policy-tests"
+        }
+      ]
+    },
+    {
+      "path": "check-fast-policy/Cargo.toml",
+      "owner": "check-fast-policy",
+      "surface": "product",
+      "cost": "unmeasured",
+      "edges": [
+        {
+          "kind": "test-execution",
+          "to": "test:check-fast-policy-tests"
+        }
+      ]
+    },
+    {
+      "path": "check-fast-policy/LICENSE",
+      "owner": "host",
+      "surface": "documentation",
+      "cost": "unmeasured",
+      "edges": []
+    },
+    {
+      "path": "check-fast-policy/README.md",
+      "owner": "host",
+      "surface": "documentation",
+      "cost": "unmeasured",
+      "edges": []
+    },
+    {
+      "path": "check-fast-policy/rust-toolchain.toml",
+      "owner": "check-fast-policy",
+      "surface": "product",
+      "cost": "unmeasured",
+      "edges": [
+        {
+          "kind": "test-execution",
+          "to": "test:check-fast-policy-tests"
+        }
+      ]
+    },
+    {
+      "path": "check-fast-policy/src/banned.rs",
+      "owner": "check-fast-policy",
+      "surface": "product",
+      "cost": "unmeasured",
+      "edges": [
+        {
+          "kind": "test-execution",
+          "to": "test:check-fast-policy-tests"
+        }
+      ]
+    },
+    {
+      "path": "check-fast-policy/src/csharp.rs",
+      "owner": "check-fast-policy",
+      "surface": "product",
+      "cost": "unmeasured",
+      "edges": [
+        {
+          "kind": "test-execution",
+          "to": "test:check-fast-policy-tests"
+        }
+      ]
+    },
+    {
+      "path": "check-fast-policy/src/diagnostics.rs",
+      "owner": "check-fast-policy",
+      "surface": "product",
+      "cost": "unmeasured",
+      "edges": [
+        {
+          "kind": "test-execution",
+          "to": "test:check-fast-policy-tests"
+        }
+      ]
+    },
+    {
+      "path": "check-fast-policy/src/lib.rs",
+      "owner": "check-fast-policy",
+      "surface": "product",
+      "cost": "unmeasured",
+      "edges": [
+        {
+          "kind": "test-execution",
+          "to": "test:check-fast-policy-tests"
+        }
+      ]
+    },
+    {
+      "path": "check-fast-policy/src/make.rs",
+      "owner": "check-fast-policy",
+      "surface": "product",
+      "cost": "unmeasured",
+      "edges": [
+        {
+          "kind": "test-execution",
+          "to": "test:check-fast-policy-tests"
+        }
+      ]
+    },
+    {
+      "path": "check-fast-policy/src/policy.rs",
+      "owner": "check-fast-policy",
+      "surface": "product",
+      "cost": "unmeasured",
+      "edges": [
+        {
+          "kind": "test-execution",
+          "to": "test:check-fast-policy-tests"
+        }
+      ]
+    },
+    {
+      "path": "check-fast-policy/tests/data/identities.tsv",
+      "owner": "check-fast-policy-tests",
+      "surface": "product",
+      "cost": "unmeasured",
+      "edges": [
+        {
+          "kind": "test-execution",
+          "to": "test:check-fast-policy-tests"
+        }
+      ]
+    },
+    {
+      "path": "check-fast-policy/tests/data/selection.txt",
+      "owner": "check-fast-policy-tests",
+      "surface": "product",
+      "cost": "unmeasured",
+      "edges": [
+        {
+          "kind": "test-execution",
+          "to": "test:check-fast-policy-tests"
+        }
+      ]
+    },
+    {
+      "path": "check-fast-policy/tests/data/symbols.txt",
+      "owner": "check-fast-policy-tests",
+      "surface": "product",
+      "cost": "unmeasured",
+      "edges": [
+        {
+          "kind": "test-execution",
+          "to": "test:check-fast-policy-tests"
+        }
+      ]
+    },
+    {
+      "path": "check-fast-policy/tests/data/wrappers.txt",
+      "owner": "check-fast-policy-tests",
+      "surface": "product",
+      "cost": "unmeasured",
+      "edges": [
+        {
+          "kind": "test-execution",
+          "to": "test:check-fast-policy-tests"
+        }
+      ]
+    },
+    {
+      "path": "check-fast-policy/tests/observations.rs",
+      "owner": "check-fast-policy-tests",
+      "surface": "product",
+      "cost": "unmeasured",
+      "edges": [
+        {
+          "kind": "test-execution",
+          "to": "test:check-fast-policy-tests"
+        }
+      ]
+    },
+    {
       "path": "admission-check-fast/.gitignore",
       "owner": "host",
       "surface": "product",
@@ -3336,6 +3525,13 @@
       "timeout_seconds": 600,
       "output_limit_bytes": 2097152
     },
+    "test:check-fast-policy-tests": {
+      "operations": [
+        "test.check-fast-policy"
+      ],
+      "timeout_seconds": 600,
+      "output_limit_bytes": 2097152
+    },
     "test:admission-check-fast-tests": {
       "operations": [
         "test.admission-check-fast"
@@ -3411,6 +3607,10 @@
     },
     {
       "test": "admission-selftest-tests",
+      "cost": "unmeasured"
+    },
+    {
+      "test": "check-fast-policy-tests",
       "cost": "unmeasured"
     },
     {

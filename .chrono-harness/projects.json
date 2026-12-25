@@ -29,6 +29,8 @@
     "architecture-inputs-tests",
     "admission-selftest",
     "admission-selftest-tests",
+    "check-fast-policy",
+    "check-fast-policy-tests",
     "admission-check-fast",
     "architecture-project",
     "admission-check-fast-tests",
@@ -512,6 +514,43 @@
           "argv": [
             "-c",
             "cd admission-selftest && exec cargo test --locked -j2"
+          ]
+        }
+      }
+    },
+    {
+      "id": "check-fast-policy",
+      "kind": "production",
+      "language": "rust",
+      "root": "check-fast-policy",
+      "test_project": "check-fast-policy-tests",
+      "actions": {
+        "build": {
+          "operation": "build.check-fast-policy",
+          "tool": "sh",
+          "argv": [
+            "-c",
+            "cd check-fast-policy && exec cargo build --release --locked -j2"
+          ]
+        }
+      }
+    },
+    {
+      "id": "check-fast-policy-tests",
+      "kind": "test",
+      "language": "rust",
+      "root": "check-fast-policy/tests",
+      "tests_for": "check-fast-policy",
+      "test_groups": {
+        "check-fast-policy-tests": "execute"
+      },
+      "actions": {
+        "execute": {
+          "operation": "test.check-fast-policy",
+          "tool": "sh",
+          "argv": [
+            "-c",
+            "cd check-fast-policy && cargo test --locked -j2 && mkdir -p target && exec verus --crate-type=lib --no-cheating --no-external-by-default src/policy.rs -o target/libcheck_fast_policy_proof.rlib"
           ]
         }
       }

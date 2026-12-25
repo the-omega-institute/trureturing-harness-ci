@@ -1,0 +1,23 @@
+namespace Example;
+class TemporaryFileSystem
+{
+    class File
+    {
+        bool Exists(string path) => System.IO.File.Exists(EnsureTemporaryPath(path));
+        void Delete(string filename)
+        {
+            // System.IO.File.Delete(filename);
+            var sample = "System.IO.Directory.Delete(filename)";
+            System.IO.File.Delete(EnsureTemporaryPath(filename));
+        }
+    }
+
+    class Directory
+    {
+        void Create(string folder) => System.IO.Directory.CreateDirectory(EnsureTemporaryPath(folder));
+        object Temp(string prefix) => System.IO.Directory.CreateTempSubdirectory(prefix);
+        string Current() => System.IO.Directory.GetCurrentDirectory();
+    }
+
+    string OutsideWrappers(string file) => System.IO.File.ReadAllText(file);
+}
