@@ -3,7 +3,7 @@ use std::{
     env,
     ffi::OsString,
     fs,
-    io::{self, BufRead, BufReader},
+    io::{self, BufRead, BufReader, Write},
     os::unix::ffi::{OsStrExt, OsStringExt},
     path::{Path, PathBuf},
     process::{Command, ExitCode},
@@ -115,7 +115,7 @@ fn generality(line: &str, root: bool) -> String {
             let value = if root {
                 rest.strip_prefix(' ')?
             } else {
-                rest.trim_start()
+                rest.trim_start_matches(header::separator)
             };
             let word = value.split(|c: char| !c.is_ascii_alphabetic()).next()?;
             (!word.is_empty()).then_some(word)
@@ -129,10 +129,10 @@ fn generality(line: &str, root: bool) -> String {
 
 fn imports(line: &str, queue: &mut VecDeque<String>) -> bool {
     if let Some(rest) = line.strip_prefix("import")
-        && rest.starts_with(char::is_whitespace)
+        && rest.starts_with(header::separator)
     {
         let module = rest
-            .trim_start()
+            .trim_start_matches(header::separator)
             .split(|c: char| !(c.is_ascii_alphanumeric() || matches!(c, '_' | '.')))
             .next()
             .unwrap_or_default();
@@ -190,6 +190,24 @@ fn closure(repo: &Path, text: &str, general: bool) -> io::Result<Vec<String>> {
     Ok(bad)
 }
 
+// Inspect the original LF-delimited bytes before lossy decoding. A suppressed
+// match can precede a printable closing line. Only the first visible line counts.
+fn closing_marker(data: &[u8]) -> (usize, bool) {
+    let nul = header::first_nul(data);
+    let mut offset = 0;
+    let mut binary = false;
+    for (i, line) in data.split_inclusive(|&b| b == b'\n').enumerate() {
+        offset += line.len();
+        if header::has_marker(line) {
+            if header::visible(offset - 1, nul, str::from_utf8(line).is_ok()) {
+                return (i + 1, binary);
+            }
+            binary = true;
+        }
+    }
+    (0, binary)
+}
+
 fn check_file(file: &Path, hard: usize) -> Result<(), String> {
     let f = file.display();
     let fail = |reason: &str| format!("  ✗ {f}  <- {reason}");
@@ -200,8 +218,13 @@ fn check_file(file: &Path, hard: usize) -> Result<(), String> {
         fs::read(file).map_err(|_| fail("无法按 C# CountArtifactLines 口径计数 —— fail closed"))?;
     let text = String::from_utf8_lossy(&data);
     let lines = || text.split('\n');
-    let first = lines().next().unwrap_or_default();
-    let end = lines().position(|s| s.contains(" -/")).map_or(0, |n| n + 1);
+    // Shell command substitution drops NULs from the first-line preview.
+    let first = lines().next().unwrap_or_default().replace('\0', "");
+    let gid = first.starts_with("/- GID: ");
+    let (end, binary) = closing_marker(&data);
+    if header::binary_notice(gid, binary) {
+        let _ = writeln!(io::stderr().lock(), "grep: {f}: binary file matches");
+    }
     let utility = lines()
         .nth(5)
         .is_some_and(|s| s.starts_with("   utility: "));
@@ -212,12 +235,7 @@ fn check_file(file: &Path, hard: usize) -> Result<(), String> {
             !lines().any(|s| s.starts_with(&prefix))
         })
         .collect();
-    match header::diagnose(
-        first.starts_with("/- GID: "),
-        end,
-        utility,
-        missing.is_empty(),
-    ) {
+    match header::diagnose(gid, end, utility, missing.is_empty()) {
         Header::FirstLine => {
             return Err(fail(&format!(
                 "首行不是 '/- GID: …'，实为: {}",

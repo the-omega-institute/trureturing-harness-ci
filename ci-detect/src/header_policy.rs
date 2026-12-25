@@ -5,6 +5,83 @@ use vstd::prelude::*;
 
 verus! {
 
+// Unicode White_Space plus the four information separators accepted by the
+// import reader. Logical line splitting happens before token matching.
+pub fn separator(c: char) -> (yes: bool)
+    ensures
+        yes == (9 <= c as int <= 13 || 28 <= c as int <= 32
+            || c as int == 0x85 || c as int == 0xa0 || c as int == 0x1680
+            || 0x2000 <= c as int <= 0x200a || c as int == 0x2028
+            || c as int == 0x2029 || c as int == 0x202f
+            || c as int == 0x205f || c as int == 0x3000),
+{
+    matches!(c as u32,
+        9..=13 | 28..=32 | 0x85 | 0xa0 | 0x1680 | 0x2000..=0x200a
+            | 0x2028 | 0x2029 | 0x202f | 0x205f | 0x3000)
+}
+
+pub fn first_nul(raw: &[u8]) -> (at: Option<usize>)
+    ensures
+        at matches Some(i) ==> i < raw.len() && raw@[i as int] == 0
+            && (forall|j: int| 0 <= j < i ==> raw@[j] != 0),
+        at.is_none() ==> forall|j: int| 0 <= j < raw.len() ==> raw@[j] != 0,
+{
+    let mut i = 0;
+    while i < raw.len()
+        invariant i <= raw.len(), forall|j: int| 0 <= j < i ==> raw@[j] != 0,
+        decreases raw.len() - i,
+    {
+        if raw[i] == 0 { return Some(i); }
+        i += 1;
+    }
+    None
+}
+
+// Exact ASCII bytes of " -/" anywhere in the line.
+pub open spec fn marker_at(line: Seq<u8>, i: int) -> bool {
+    0 <= i && i + 2 < line.len()
+        && line[i] == 0x20 && line[i + 1] == 0x2d && line[i + 2] == 0x2f
+}
+
+pub fn has_marker(line: &[u8]) -> (yes: bool)
+    ensures yes == (exists|i: int| marker_at(line@, i)),
+{
+    let mut i = 0;
+    while line.len() - i >= 3
+        invariant i <= line.len(), forall|j: int| j < i ==> !marker_at(line@, j),
+        decreases line.len() - i,
+    {
+        if line[i] == 0x20 && line[i + 1] == 0x2d && line[i + 2] == 0x2f {
+            assert(marker_at(line@, i as int));
+            return true;
+        }
+        i += 1;
+    }
+    false
+}
+
+// Fixed Linux x86-64 C.UTF-8 reference (GNU grep 3.12). A NUL in the
+// read completing a line hides its match. Later reads cannot retract it.
+// last is the zero-based byte position of the LF or final unterminated byte.
+pub const REFERENCE_READ: usize = 98_304;
+
+pub fn visible(last: usize, nul: Option<usize>, utf8: bool) -> (yes: bool)
+    ensures
+        nul.is_none() ==> yes == utf8,
+        nul matches Some(i) ==> yes == (utf8 && last / REFERENCE_READ < i / REFERENCE_READ),
+{
+    utf8 && match nul {
+        None => true,
+        Some(i) => last / REFERENCE_READ < i / REFERENCE_READ,
+    }
+}
+
+pub fn binary_notice(gid: bool, suppressed: bool) -> (emit: bool)
+    ensures emit == (gid && suppressed),
+{
+    gid && suppressed
+}
+
 pub enum Header {
     FirstLine,
     Unclosed,
