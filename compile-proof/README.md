@@ -1,0 +1,97 @@
+# Admission compiler proofs
+
+The [host Make entry](https://github.com/the-omega-institute/trureturing/blob/9395334894e94fc49857c1d436fb0bc4f9e4eaa5/Makefile#L233-L236)
+uses `trureturing-admission compile-proof capability-proof` and
+`trureturing-admission compile-proof banned-api-proof` from the same installation.
+This binary implements those two calls only. Keep all other profiles independent.
+
+## Build inputs
+
+Run the [compiler proof workflow](../.github/workflows/compile-proof.yml)
+from this checkout. The Rust packager takes the pinned
+[solution-source #896](../solution-source/README.md#locked-builds-with-yamldotnet-1812)
+`tools-226.pack`, [restore #923](../restore-inputs/README.md#yamldotnet-1812)
+`stratalint-restore-inputs.tar.gz` and a fresh output archive path. Both assets
+are issued by Harness CI. SHA-256 verification precedes extraction. A missing
+or damaged asset stops packaging. No historical CLI or Tools checkout is used.
+
+The selected shallow commit is `9f4354443e8c3688fbbcc0266b1744ca8f4c9030`.
+The package extracts the Apache license, the two original proof projects
+and sources, the analyzer lock, three symbol lists, SDK and build settings,
+and Engine with its three project dependencies. The four projects and locks
+must match the restore archive byte for byte. The negative fixtures are
+outside that solution. The SDK rebuilds the real Engine with locked restore,
+NuGet auditing and YamlDotNet 18.1.2. The installed Engine file is the compiler's reference
+assembly from `obj/Release/net10.0/ref`. It carries the original signatures
+and parameter names for compilation. The executable Engine implementation
+and its project dependencies stay in the temporary build tree. A complete
+local capability project still builds its own prerequisite.
+
+The package also contains twelve original fixture files, their license,
+the Rust driver, a Rust framework resolver, the SDK-generated runtime
+configuration for the Engine target, and the SDK's native nethost library
+with its license and notices. The packager obtains the host pack version,
+platform and SDK path from MSBuild. Assemble the archive twice and compare
+compressed bytes before upload.
+
+## Execution and evidence
+
+Use SDK 10.0.103 and the installed profile at the host root.
+Follow [the original selection and diagnostic rules](https://github.com/the-omega-institute/trureturing-harness-ci/blob/cd07cdc4f24aac872d58dbd34a0d99ba8933b07b/ci-detect/src/compile_proof.rs).
+Use a complete local proof project in place, including its Engine project for
+capability. Otherwise create a temporary project, preferring each available
+host file. Replace exactly one registered capability reference with the
+installed assembly and use the same locked direct analyzer as the banned
+fixture. Never synthesize an API or a compiler result.
+
+After project selection and projection, invoke the actual `dotnet`
+muxer with `--list-runtimes` in the selected directory. Forward a failed
+launcher's status and both byte streams. Runtime enumeration alone succeeds
+even on an installation with no shared framework. For a directly located
+muxer, [the native resolver](src/bin/resolve-framework.rs) uses the SDK
+nethost and the selected installation's hostfxr to initialize the target
+framework configuration without running an application. It forwards the
+host's errors. Its application path identifies the native driver. A
+forwarding command with no adjacent host/fxr exposes only its own launch
+result. It cannot establish framework availability at a hidden destination.
+
+Rust checks the physical directory and its device and inode across launch.
+For the banned proof, [the native reader](src/inputs.rs) opens the original
+source before restore, takes a shared lock and decodes UTF-8 or BOM-marked
+UTF-16 and UTF-32 with replacement fallback. A blocked read remains
+interruptible. Capability proofs do not open a banned source. No launcher
+output can provide the source or select a working directory.
+
+Run locked restore, then the Engine prerequisite for a full capability
+project, then the negative build with dependencies and restore disabled.
+Each SDK invocation has a 300-second deadline and 16 MiB per output stream.
+Append stdout before stderr for each completed step. A launch failure,
+overflow or timeout retains those steps and omits the incomplete step.
+On timeout, sample the byte counts, observed EOFs and child exit state
+before cleanup. Event numbers reflect observation order. The native poll
+loop reports its own states and has no CLR tasks or cancellation token.
+A projected fixture copies host overrides before invoking the muxer. A
+single in-process worker performs these copies in order. A blocked open
+does not prevent the caller from removing its scratch directory and
+terminating by signal. The CLI leaves inherited ignored dispositions for
+HUP, INT and TERM untouched. For the other signals in this set, output
+writes use default termination once cleanup finishes. A success record follows the completed transcript
+only if no interruption is pending.
+
+On interruption, forward the signal to the SDK process group, stop any
+remaining group members and wait for the direct child before propagating
+the signal. Orphaned descendants need a system or parent reaper.
+
+Only the final build supplies diagnostics. The success record requires exit 1 from that compiler, only the
+expected errors and either CS7036 naming metaClear or RS0030 for precisely
+the nonempty set of marked rows. A match returns 0, a failed proof returns 1
+and infrastructure or usage errors return 2. Restore the entire previous
+profile to roll back. There is no fallback to another installation.
+
+[Production Verus functions](src/policy.rs) check argument and byte
+equality, project selection, launch order, byte order marks, stage status,
+row equality and the final conjunction. Trust the
+pinned inputs, SHA-256, archive and filesystem operations, process handling,
+text and XML decoding, regular expressions, sorting, SDK host, compiler and
+analyzer. Rust tests use a command double for the SDK. Real compiler
+qualification and release adoption require separate evidence.

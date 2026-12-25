@@ -1,0 +1,126 @@
+#![allow(unexpected_cfgs)]
+#[cfg(not(verus_keep_ghost))]
+use verus_builtin_macros::verus;
+#[cfg(verus_keep_ghost)]
+use vstd::prelude::*;
+
+verus! {
+
+pub fn same_bytes(left: &[u8], right: &[u8]) -> (equal: bool)
+    ensures equal == (left@ == right@),
+{
+    if left.len() != right.len() {
+        return false;
+    }
+    let mut i = 0;
+    while i < left.len()
+        invariant
+            i <= left.len(), left.len() == right.len(),
+            forall|j: int| 0 <= j < i ==> #[trigger] left@[j] == right@[j],
+        decreases left.len() - i,
+    {
+        if left[i] != right[i] {
+            return false;
+        }
+        i += 1;
+    }
+    assert(left@ =~= right@);
+    true
+}
+
+pub fn proof_rows_match(expected: &[usize], actual: &[usize]) -> (matched: bool)
+    ensures matched == (expected@ == actual@),
+{
+    if expected.len() != actual.len() { return false; }
+    let mut i = 0;
+    while i < expected.len()
+        invariant
+            i <= expected.len(), expected.len() == actual.len(),
+            forall|j: int| 0 <= j < i ==> #[trigger] expected@[j] == actual@[j],
+        decreases expected.len() - i,
+    {
+        if expected[i] != actual[i] { return false; }
+        i += 1;
+    }
+    assert(expected@ =~= actual@);
+    true
+}
+
+pub fn compilation_proof_matches(compiler_rejected: bool, expected: bool, all_errors_match: bool, marked_lines_match: bool) -> (accepted: bool)
+    ensures accepted == (compiler_rejected && expected && all_errors_match && marked_lines_match),
+{
+    compiler_rejected && expected && all_errors_match && marked_lines_match
+}
+
+pub fn use_source_project(capability: bool, project: bool, engine: bool) -> (full: bool)
+    ensures full == (project && (!capability || engine)),
+{
+    project && (!capability || engine)
+}
+
+pub fn completed(build_fixture: bool, exit: i32) -> (ok: bool)
+    ensures ok == (exit == 0 || (build_fixture && exit == 1)),
+{
+    exit == 0 || (build_fixture && exit == 1)
+}
+
+pub fn proof_name(argc: usize, command: &[u8], name: &[u8],
+    verb: &[u8], capability: &[u8], banned: &[u8]) -> (accepted: bool)
+    ensures accepted == (argc == 2 && command@ == verb@
+        && (name@ == capability@ || name@ == banned@)),
+{
+    argc == 2 && same_bytes(command, verb)
+        && (same_bytes(name, capability) || same_bytes(name, banned))
+}
+
+pub enum InputAction { ForwardFailure, ReadSource, Restore }
+
+pub fn after_launch(launched: bool, capability: bool) -> (action: InputAction)
+    ensures
+        action is ForwardFailure <==> !launched,
+        action is ReadSource <==> launched && !capability,
+        action is Restore <==> launched && capability,
+{
+    if !launched { InputAction::ForwardFailure }
+    else if capability { InputAction::Restore }
+    else { InputAction::ReadSource }
+}
+
+fn prefix<const N: usize>(data: &[u8], mark: &[u8; N]) -> (matches: bool)
+    ensures matches == (N <= data.len() && data@.take(N as int) == mark@),
+{
+    if data.len() < N { return false; }
+    let mut i = 0;
+    while i < N
+        invariant
+            i <= N, N <= data.len(),
+            forall|j: int| 0 <= j < i ==> #[trigger] data@[j] == mark@[j],
+        decreases N - i,
+    {
+        if data[i] != mark[i] { return false; }
+        i += 1;
+    }
+    assert(data@.take(N as int) =~= mark@);
+    true
+}
+
+pub enum Encoding { Utf8, Utf8Bom, Utf16Le, Utf16Be, Utf32Le, Utf32Be }
+
+// The UTF-32 LE signature begins with the complete UTF-16 LE signature.
+pub fn encoding(data: &[u8]) -> (enc: Encoding)
+    ensures
+        enc is Utf32Le <==> data.len() >= 4 && data@.take(4) == seq![255u8,254u8,0u8,0u8],
+        enc is Utf32Be <==> data.len() >= 4 && data@.take(4) == seq![0u8,0u8,254u8,255u8],
+        enc is Utf16Le <==> !(enc is Utf32Le) && data.len() >= 2 && data@.take(2) == seq![255u8,254u8],
+        enc is Utf16Be <==> data.len() >= 2 && data@.take(2) == seq![254u8,255u8],
+        enc is Utf8Bom <==> data.len() >= 3 && data@.take(3) == seq![239u8,187u8,191u8],
+{
+    if prefix(data, &[255,254,0,0]) { Encoding::Utf32Le }
+    else if prefix(data, &[0,0,254,255]) { Encoding::Utf32Be }
+    else if prefix(data, &[255,254]) { Encoding::Utf16Le }
+    else if prefix(data, &[254,255]) { Encoding::Utf16Be }
+    else if prefix(data, &[239,187,191]) { Encoding::Utf8Bom }
+    else { Encoding::Utf8 }
+}
+
+}
