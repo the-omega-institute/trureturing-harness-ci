@@ -628,19 +628,7 @@
       ]
     },
     {
-      "path": "judge-surface/tests/compare.py",
-      "owner": "judge-surface-tests",
-      "surface": "product",
-      "cost": "unmeasured",
-      "edges": [
-        {
-          "kind": "test-execution",
-          "to": "test:judge-surface-tests"
-        }
-      ]
-    },
-    {
-      "path": "judge-surface/tests/current.py",
+      "path": "judge-surface/tests/surface.rs",
       "owner": "judge-surface-tests",
       "surface": "product",
       "cost": "unmeasured",
