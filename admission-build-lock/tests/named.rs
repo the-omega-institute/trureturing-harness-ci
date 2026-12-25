@@ -23,6 +23,7 @@ enum Event {
     Bash,
     Skip,
     Line(usize, &'static [u8]),
+    ReadError(usize, i32),
     Write(usize, &'static [u8]),
     Flush(usize),
     Wait(usize, i32),
@@ -68,8 +69,13 @@ impl Child {
 
 impl Read for Child {
     fn read(&mut self, buf: &mut [u8]) -> io::Result<usize> {
-        let Line(i, bytes) = self.next() else {
-            panic!("unexpected read")
+        let (i, bytes) = match self.next() {
+            Line(i, bytes) => (i, bytes),
+            ReadError(i, errno) => {
+                assert_eq!(i, self.0);
+                return Err(io::Error::from_raw_os_error(errno));
+            }
+            event => panic!("unexpected read before {event:?}"),
         };
         assert_eq!(i, self.0);
         buf[..bytes.len()].copy_from_slice(bytes);
@@ -353,6 +359,170 @@ fn unrelated_git_checkout_enters_before_either_reply() {
     script.truncate(3);
     script.push(Line(1, QUEUE));
     check(OTHER, &script, "AssertionError:");
+}
+
+#[test]
+fn pending_bytes_after_an_entry_do_not_prevent_the_other_checkout_from_starting() {
+    for first in [
+        &b"producer entered\n\xed\xa0"[..],
+        b"producer entered\n\xed\xbf",
+        b"producer entered\n\xed\x9f",
+        b"producer entered\n\xf0\x9f\x92",
+    ] {
+        let mut script = vec![
+            Make(MAIN, PROBE),
+            Line(0, first),
+            Make("other repository", PROBE),
+            Line(1, ENTRY),
+        ];
+        script.extend(finish(0));
+        script.extend(finish(1));
+        check(OTHER, &script, "OK\n");
+    }
+}
+
+#[test]
+fn status_precedes_final_decoding_of_the_failed_builds_pending_tail() {
+    let mut script = vec![
+        Bash,
+        Line(0, b"producer entered\n\xed\xa0"),
+        Make(MAIN, PROBE),
+        Line(1, QUEUE),
+        Write(0, b"23\n"),
+        Flush(0),
+        Wait(0, 1),
+    ];
+    check(FAILURE, &script, "AssertionError: 23 != 1");
+    *script.last_mut().unwrap() = Wait(0, 23);
+    for last in [&b""[..], b"\x80", b"X"] {
+        let mut tail = script.clone();
+        if !last.is_empty() {
+            tail.push(Line(0, last));
+        }
+        tail.push(Line(0, b""));
+        check(
+            FAILURE,
+            &tail,
+            "byte 0xed in position 0: invalid continuation byte",
+        );
+    }
+    script.push(ReadError(0, libc::EIO));
+    check(FAILURE, &script, "OSError: [Errno 5]");
+}
+
+#[test]
+fn the_first_bad_byte_or_read_failure_stops_before_a_second_launch() {
+    for (line, detail) in [
+        (
+            &b"producer entered\n\xed\xa0\x80"[..],
+            "byte 0xed in position 17: invalid continuation byte",
+        ),
+        (
+            b"producer entered\n\xed\xbf!",
+            "byte 0xed in position 17: invalid continuation byte",
+        ),
+        (
+            b"producer entered\n\xed\xc0",
+            "byte 0xed in position 17: invalid continuation byte",
+        ),
+        (
+            b"producer entered\n\xff\xed\xa0",
+            "byte 0xff in position 17: invalid start byte",
+        ),
+        (
+            b"producer entered\n\xe0\x80",
+            "byte 0xe0 in position 17: invalid continuation byte",
+        ),
+        (
+            b"producer entered\n\xf4\x90",
+            "byte 0xf4 in position 17: invalid continuation byte",
+        ),
+    ] {
+        check(FAILURE, &[Bash, Line(0, line)], detail);
+        check(OTHER, &[Make(MAIN, PROBE), Line(0, line)], detail);
+    }
+    check(
+        OTHER,
+        &[Make(MAIN, PROBE), ReadError(0, libc::EIO)],
+        "OSError: [Errno 5]",
+    );
+    check(
+        FAILURE,
+        &[
+            Bash,
+            Line(0, b"producer entered\xed"),
+            Line(0, b"\xa0"),
+            ReadError(0, libc::EIO),
+        ],
+        "OSError: [Errno 5]",
+    );
+}
+
+#[test]
+fn all_ed_second_bytes_have_the_original_incremental_and_final_boundaries() {
+    for second in 0..=u8::MAX {
+        let data = [ENTRY, &[0xed, second]].concat();
+        let group = Group {
+            trace: Trace::default(),
+            status: 0,
+            kill: Ok(()),
+            wait_error: false,
+        };
+        let mut session = Session::new(group, io::sink(), data.as_slice());
+        if (0x80..=0xbf).contains(&second) {
+            assert_eq!(session.line().unwrap().as_bytes(), ENTRY);
+            let error = session.line().unwrap_err().to_string();
+            let detail = if second < 0xa0 {
+                "bytes in position 0-1: unexpected end of data"
+            } else {
+                "byte 0xed in position 0: invalid continuation byte"
+            };
+            assert!(error.ends_with(detail), "{second:02x} {error}");
+        } else {
+            let error = session.line().unwrap_err().to_string();
+            assert!(
+                error.ends_with("byte 0xed in position 17: invalid continuation byte"),
+                "{second:02x} {error}"
+            );
+        }
+    }
+}
+
+#[test]
+fn split_reads_preserve_complete_lines_and_reject_the_pending_pair_at_the_next_byte() {
+    for suffix in [&b"\x80"[..], b"", b"X"] {
+        let group = Group {
+            trace: Trace::default(),
+            status: 0,
+            kill: Ok(()),
+            wait_error: false,
+        };
+        let input = (&b"first\nsecond\n\xed"[..])
+            .chain(&b"\xa0"[..])
+            .chain(suffix);
+        let mut session = Session::new(group, io::sink(), input);
+        assert_eq!(session.line().unwrap(), "first\n");
+        assert_eq!(session.line().unwrap(), "second\n");
+        assert!(
+            session
+                .line()
+                .unwrap_err()
+                .to_string()
+                .ends_with("byte 0xed in position 0: invalid continuation byte")
+        );
+    }
+    let group = Group {
+        trace: Trace::default(),
+        status: 0,
+        kill: Ok(()),
+        wait_error: false,
+    };
+    let input = (&b"first\n\xed"[..])
+        .chain(&b"\x9f"[..])
+        .chain(&b"\xbf\n"[..]);
+    let mut session = Session::new(group, io::sink(), input);
+    assert_eq!(session.line().unwrap(), "first\n");
+    assert_eq!(session.line().unwrap(), "\u{d7ff}\n");
 }
 
 #[test]

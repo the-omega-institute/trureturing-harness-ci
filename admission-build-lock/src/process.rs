@@ -222,7 +222,13 @@ impl<L: Leader, I: Write, O: Read> Session<L, I, O> {
             self.partial.extend_from_slice(&buf[..n]);
             let valid = match std::str::from_utf8(&self.partial) {
                 Ok(all) => all,
-                Err(error) if n != 0 && error.error_len().is_none() => {
+                Err(error)
+                    if policy::defer_utf8_error(
+                        n == 0,
+                        error.error_len().is_none(),
+                        &self.partial[error.valid_up_to()..],
+                    ) =>
+                {
                     std::str::from_utf8(&self.partial[..error.valid_up_to()]).expect("valid prefix")
                 }
                 Err(error) => return Err(decode_error(&self.partial, error)),

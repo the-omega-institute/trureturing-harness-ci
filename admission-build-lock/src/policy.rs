@@ -67,6 +67,16 @@ pub fn judge(status: i32, output: &[u8], marker: &[u8]) -> (result: Assertion)
     Assertion::Passed
 }
 
+// CPython 3.14 waits for a third byte after ED A0..BF. Rust already
+// rejects that pair. Neither decoder accepts a surrogate at EOF.
+pub fn defer_utf8_error(eof: bool, incomplete: bool, suffix: &[u8]) -> (defer: bool)
+    ensures defer == (!eof && (incomplete ||
+        (suffix.len() == 2 && suffix@[0] == 237 && 160 <= suffix@[1] <= 191))),
+{
+    !eof && (incomplete || (suffix.len() == 2 && suffix[0] == 0xed &&
+        suffix[1] >= 0xa0 && suffix[1] <= 0xbf))
+}
+
 // A prefix without the line terminator never acknowledges a phase.
 pub fn exact_line(expected: &[u8], actual: &[u8]) -> (ok: bool)
     ensures ok == (actual.len() == expected.len() && at(actual@, expected@, 0)),

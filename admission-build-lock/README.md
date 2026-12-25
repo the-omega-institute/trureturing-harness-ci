@@ -38,6 +38,12 @@ invocation creates new checkouts. The [interactive cases](src/builds.rs)
 observe combined stdout and stderr, register cleanup immediately after
 each launch and keep the caller's order of operations.
 
+Each interactive read decodes the entire chunk before returning a line.
+An incomplete UTF-8 suffix, including the two bytes ED A0 through ED BF,
+stays buffered until more bytes arrive or the stream ends. A complete
+invalid sequence in the same read fails even after a newline. The failed
+build checks the leader status before reading the remaining output.
+
 | Case | Required observations |
 | --- | --- |
 | All phases | The main checkout, first linked tree and second linked tree run four, two and one phases respectively. Check contention before every reply and acquire the lock after the last exit. |
@@ -118,7 +124,8 @@ Run the registered admission-build-lock-tests unit. Its Rust tests substitute
 Git, Make, launcher I/O, waits and group signals at their boundaries. The pinned
 Verus check in the [workflow](../.github/workflows/admission-build-lock.yml)
 verifies the production byte search, assertion priority, group error policy,
-option precedence, exec error retention, exact line comparisons, phase
+option precedence, exec error retention, deferral at the first UTF-8
+error given the decoder facts and EOF, exact line comparisons, phase
 counts, leader status checks, lock probe decisions and final exit decisions in
 [policy.rs](src/policy.rs). File operations, flock, PATH construction, execve,
 Git, session creation, OS signals, stream transport, option name lookup,
