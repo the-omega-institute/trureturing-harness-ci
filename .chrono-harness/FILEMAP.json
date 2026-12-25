@@ -1099,7 +1099,10 @@
       "surface": "membership",
       "cost": "unmeasured",
       "edges": [],
-      "verification": {"role": "data", "roots": []}
+      "verification": {
+        "role": "data",
+        "roots": []
+      }
     },
     {
       "path": ".chrono-harness/FILEMAP.json",
@@ -1107,7 +1110,10 @@
       "surface": "judge-policy",
       "cost": "unmeasured",
       "edges": [],
-      "verification": {"role": "data", "roots": []}
+      "verification": {
+        "role": "data",
+        "roots": []
+      }
     },
     {
       "path": ".chrono-harness/USAGE.md",
@@ -1115,7 +1121,10 @@
       "surface": "documentation",
       "cost": "unmeasured",
       "edges": [],
-      "verification": {"role": "data", "roots": []}
+      "verification": {
+        "role": "data",
+        "roots": []
+      }
     },
     {
       "path": ".chrono-harness/ci/bootstrap.sh",
@@ -1130,7 +1139,10 @@
       "surface": "judge-policy",
       "cost": "unmeasured",
       "edges": [],
-      "verification": {"role": "data", "roots": []}
+      "verification": {
+        "role": "data",
+        "roots": []
+      }
     },
     {
       "path": ".chrono-harness/ci/github.json",
@@ -1138,7 +1150,10 @@
       "surface": "judge-policy",
       "cost": "unmeasured",
       "edges": [],
-      "verification": {"role": "data", "roots": []}
+      "verification": {
+        "role": "data",
+        "roots": []
+      }
     },
     {
       "path": ".chrono-harness/config.json",
@@ -1146,7 +1161,10 @@
       "surface": "judge-policy",
       "cost": "unmeasured",
       "edges": [],
-      "verification": {"role": "data", "roots": []}
+      "verification": {
+        "role": "data",
+        "roots": []
+      }
     },
     {
       "path": ".chrono-harness/install-tools.sh",
@@ -1161,7 +1179,10 @@
       "surface": "judge-policy",
       "cost": "unmeasured",
       "edges": [],
-      "verification": {"role": "data", "roots": []}
+      "verification": {
+        "role": "data",
+        "roots": []
+      }
     },
     {
       "path": ".chrono-harness/licenses/methodology-attribution.md",
@@ -1169,7 +1190,10 @@
       "surface": "documentation",
       "cost": "unmeasured",
       "edges": [],
-      "verification": {"role": "data", "roots": []}
+      "verification": {
+        "role": "data",
+        "roots": []
+      }
     },
     {
       "path": ".chrono-harness/licenses/trureturing-Apache-2.0.txt",
@@ -1177,7 +1201,10 @@
       "surface": "documentation",
       "cost": "unmeasured",
       "edges": [],
-      "verification": {"role": "data", "roots": []}
+      "verification": {
+        "role": "data",
+        "roots": []
+      }
     },
     {
       "path": ".chrono-harness/pr-policy.json",
@@ -1192,7 +1219,10 @@
       "surface": "judge-policy",
       "cost": "unmeasured",
       "edges": [],
-      "verification": {"role": "data", "roots": []}
+      "verification": {
+        "role": "data",
+        "roots": []
+      }
     },
     {
       "path": ".chrono-harness/rules.json",
@@ -1221,7 +1251,10 @@
       "surface": "documentation",
       "cost": "unmeasured",
       "edges": [],
-      "verification": {"role": "data", "roots": []}
+      "verification": {
+        "role": "data",
+        "roots": []
+      }
     },
     {
       "path": ".chrono-harness/workflow.json",
@@ -1229,7 +1262,10 @@
       "surface": "judge-policy",
       "cost": "unmeasured",
       "edges": [],
-      "verification": {"role": "data", "roots": []}
+      "verification": {
+        "role": "data",
+        "roots": []
+      }
     },
     {
       "path": ".chrono-harness/worktree.json",
@@ -1237,7 +1273,10 @@
       "surface": "judge-policy",
       "cost": "unmeasured",
       "edges": [],
-      "verification": {"role": "data", "roots": []}
+      "verification": {
+        "role": "data",
+        "roots": []
+      }
     },
     {
       "path": ".config/mise/conf.d/.gitignore",
@@ -1273,7 +1312,10 @@
       "surface": "documentation",
       "cost": "unmeasured",
       "edges": [],
-      "verification": {"role": "data", "roots": []}
+      "verification": {
+        "role": "data",
+        "roots": []
+      }
     },
     {
       "path": ".github/ISSUE_TEMPLATE/documentation.yml",
@@ -1281,7 +1323,10 @@
       "surface": "documentation",
       "cost": "unmeasured",
       "edges": [],
-      "verification": {"role": "data", "roots": []}
+      "verification": {
+        "role": "data",
+        "roots": []
+      }
     },
     {
       "path": ".github/ISSUE_TEMPLATE/enhancement.yml",
@@ -1289,7 +1334,10 @@
       "surface": "documentation",
       "cost": "unmeasured",
       "edges": [],
-      "verification": {"role": "data", "roots": []}
+      "verification": {
+        "role": "data",
+        "roots": []
+      }
     },
     {
       "path": ".github/ISSUE_TEMPLATE/question.yml",
@@ -1297,7 +1345,10 @@
       "surface": "documentation",
       "cost": "unmeasured",
       "edges": [],
-      "verification": {"role": "data", "roots": []}
+      "verification": {
+        "role": "data",
+        "roots": []
+      }
     },
     {
       "path": ".github/PULL_REQUEST_TEMPLATE.md",
@@ -1305,7 +1356,10 @@
       "surface": "documentation",
       "cost": "unmeasured",
       "edges": [],
-      "verification": {"role": "data", "roots": []}
+      "verification": {
+        "role": "data",
+        "roots": []
+      }
     },
     {
       "path": ".github/dependabot.yml",
@@ -1346,7 +1400,10 @@
       "surface": "membership",
       "cost": "unmeasured",
       "edges": [],
-      "verification": {"role": "data", "roots": []}
+      "verification": {
+        "role": "data",
+        "roots": []
+      }
     },
     {
       "path": ".github/workflows/issue-roadmap.yml",
@@ -1411,7 +1468,10 @@
       "surface": "documentation",
       "cost": "unmeasured",
       "edges": [],
-      "verification": {"role": "data", "roots": []}
+      "verification": {
+        "role": "data",
+        "roots": []
+      }
     },
     {
       "path": "ci-detect/.gitignore",
@@ -2422,7 +2482,10 @@
       "surface": "documentation",
       "cost": "unmeasured",
       "edges": [],
-      "verification": {"role": "data", "roots": []}
+      "verification": {
+        "role": "data",
+        "roots": []
+      }
     },
     {
       "path": ".github/workflows/admission-selftest.yml",
