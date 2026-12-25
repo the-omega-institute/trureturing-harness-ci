@@ -112,7 +112,9 @@ Run `trureturing-admission capacity-audit` from the checkout root to inspect the
 
 A closed pipe on either output stream preserves the check result and output on the other stream. Other errors writing the catalog or diagnostics exit 2.
 
-Verus checks argument forms, stage order and the decision to stop at the first failed step. Files, Git and process execution are trusted inputs. The native reader searches PATH for Git. It preserves the launch error for an inaccessible regular file named `git` in the checkout and does not implicitly run a checkout executable.
+Current, delta, source and capacity checks use the first executable regular `git` on the caller's trusted PATH. Empty entries are skipped. Relative entries use the child working directory, normally the checkout root. The protected `diff-tree` call runs in the absolute Git directory and retains the original checkout boundary. A program lookup through either directory, including an intermediate link, fails with a permission error. External links are supported. A rejected selection or a launch error ends the search.
+
+A file named `git` in the checkout remains repository data. Before reading the current index, the reader preserves the launch error for a regular checkout file denied execute access. Argument errors still take precedence. Verus checks argument forms, stage order, executable eligibility and the origin decision over directory identities. The caller supplies the checkout root and trusted external tools. Filesystem observations, link traversal, stable paths and mounts through launch, and process execution are trusted.
 
 An aggregate-free host selects released rule build inputs for the protected source prerequisite by declaring `Meta/ReportProducers/source-rule-build-inputs.json` in FILEMAP and supplying `{"schema":"source-rule-build-inputs-v1"}` at that path. The host installs admission through `Meta/current-admission/mise.toml`, whose pinned checksum authenticates the archive. The protected prerequisite requires this profile as a tracked regular file and validates the materials from the running installation.
 

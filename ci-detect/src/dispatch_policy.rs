@@ -5,6 +5,42 @@ use vstd::prelude::*;
 
 verus! {
 
+// The PATH iterator stops at the first eligible file, before origin checking.
+pub fn git_executable(regular: bool, execute: bool) -> (select: bool)
+    ensures select == (regular && execute),
+{
+    regular && execute
+}
+
+// Each pair identifies a directory by device and inode. The checkout and
+// the working directory for a bare diff can have different identities.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum GitOrigin { External, Repository }
+
+pub fn git_origin(root: (u64, u64), cwd: (u64, u64), parents: &[(u64, u64)]) -> (origin: GitOrigin)
+    ensures
+        (origin is External) == (forall|i: int| 0 <= i < parents.len() ==>
+            #[trigger] parents@[i] != root && parents@[i] != cwd),
+        (origin is Repository) == (exists|i: int| 0 <= i < parents.len() &&
+            (#[trigger] parents@[i] == root || parents@[i] == cwd)),
+{
+    let mut i = 0;
+    while i < parents.len()
+        invariant
+            i <= parents.len(),
+            forall|j: int| 0 <= j < i ==> #[trigger] parents@[j] != root && parents@[j] != cwd,
+        decreases parents.len() - i,
+    {
+        let (dev, ino) = parents[i];
+        if (dev == root.0 && ino == root.1) || (dev == cwd.0 && ino == cwd.1) {
+            assert(parents@[i as int] == root || parents@[i as int] == cwd);
+            return GitOrigin::Repository;
+        }
+        i += 1;
+    }
+    GitOrigin::External
+}
+
 // Only a non-executable entry can be skipped. Once a muxer is found,
 // validate its installation or stop, without searching for a second one.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
