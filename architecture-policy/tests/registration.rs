@@ -512,3 +512,137 @@ fn topology_uses_simple_ordinal_casing_for_ownership_and_duplicate_debt() {
         failure(&Fixture::new(&m).run()[2], FailureKind::Assertion);
     }
 }
+
+#[test]
+fn prefixed_empty_namespace_fails_project_load_before_compile_and_later_projects() {
+    let f = Fixture::new(&sample());
+    let first = &f.paths[1].1;
+    let second = &f.paths[2].1;
+    fs::write(second, "<broken").unwrap();
+    for xml in [
+        r#"<Project xmlns:q=""><Compile /></Project>"#,
+        r#"<Project xmlns:q=""><Compile q:Include="Blueprint"/></Project>"#,
+        r#"<Project xmlns:q=""><q:Compile Include="Blueprint"/></Project>"#,
+        r#"<Project><Compile Include="Blueprint"/><ItemGroup xmlns:q=""/></Project>"#,
+        r#"<Project xmlns:q="urn:p"><ItemGroup xmlns:q = ''/></Project>"#,
+    ] {
+        fs::write(first, xml).unwrap();
+        let rows = f.run();
+        let message = failure(&rows[0], FailureKind::UnsupportedSyntax);
+        assert!(
+            message.starts_with(&format!("{}:", first.display())),
+            "{message}"
+        );
+        assert!(
+            message.contains("Invalid namespace declaration"),
+            "{message}"
+        );
+        passes(&rows[1..]);
+    }
+    fs::write(first, r#"<Project xmlns=""><!-- xmlns:q="" --><Compile xmlns:q="urn:p" q:Include="Blueprint"/></Project>"#).unwrap();
+    assert!(
+        failure(&f.run()[0], FailureKind::UnsupportedSyntax)
+            .starts_with(&format!("{}:", second.display()))
+    );
+    fs::write(second, "<Project/>").unwrap();
+    passes(&f.run());
+}
+
+#[test]
+fn compile_diagnostics_keep_adjacent_cdata_text_and_character_references() {
+    let f = Fixture::new(&sample());
+    for (input, output) in [
+        ("<![CDATA[X]]>A", "<![CDATA[X]]>A"),
+        ("A<![CDATA[X]]>", "A<![CDATA[X]]>"),
+        (
+            "A&amp;&#x42;<![CDATA[<&]]>&lt;C",
+            "A&amp;B<![CDATA[<&]]>&lt;C",
+        ),
+        (
+            "<![CDATA[X]]><![CDATA[Y]]>A<![CDATA[Z]]>",
+            "<![CDATA[X]]><![CDATA[Y]]>A<![CDATA[Z]]>",
+        ),
+        ("<![CDATA[]]>A", "<![CDATA[]]>A"),
+        ("<![CDATA[x\r\ny]]>é&amp;🦀", "<![CDATA[x\ny]]>é&amp;🦀"),
+        (
+            r#"<Child xmlns="urn:child" name="X"/>"#,
+            "\n    <Child xmlns=\"urn:child\" name=\"X\" />\n  ",
+        ),
+        (
+            "<![CDATA[X]]>A<Child/>B<![CDATA[Y]]>",
+            "<![CDATA[X]]>A<Child />B<![CDATA[Y]]>",
+        ),
+    ] {
+        fs::write(
+            &f.paths[1].1,
+            format!(
+                r#"<Project><Compile Include="Blueprint"><Link>{input}</Link></Compile></Project>"#
+            ),
+        )
+        .unwrap();
+        assert_eq!(
+            failure(&f.run()[0], FailureKind::Assertion),
+            format!(
+                "Assert.DoesNotContain() Failure: Filter matched in collection\n             ↓ (pos 0)\nCollection: [<Compile Include=\"Blueprint\">\n  <Link>{output}</Link>\n</Compile>]"
+            )
+        );
+    }
+}
+
+#[test]
+fn compile_diagnostics_use_detached_element_prefixes_and_binding_order() {
+    let f = Fixture::new(&sample());
+    for (xml, rendered) in [
+        (
+            r#"<Project xmlns:q="urn:p" xmlns:p="urn:q"><Compile Include="Blueprint" q:y="a" p:x="b"/></Project>"#,
+            r#"<Compile Include="Blueprint" q:y="a" p:x="b" xmlns:p="urn:q" xmlns:q="urn:p" />"#,
+        ),
+        (
+            r#"<Project xmlns:q="urn:p" xmlns:p="urn:p"><Compile Include="Blueprint" q:y="a" p:x="b"/></Project>"#,
+            r#"<Compile Include="Blueprint" q:y="a" q:x="b" xmlns:q="urn:p" />"#,
+        ),
+        (
+            r#"<Project><Compile xmlns:p="urn:p" Include="Blueprint" p:y="a" xmlns:q="urn:p" p:x="b"/></Project>"#,
+            r#"<Compile xmlns:p="urn:p" Include="Blueprint" q:y="a" xmlns:q="urn:p" q:x="b" />"#,
+        ),
+    ] {
+        fs::write(&f.paths[1].1, xml).unwrap();
+        assert_eq!(
+            failure(&f.run()[0], FailureKind::Assertion),
+            format!(
+                "Assert.DoesNotContain() Failure: Filter matched in collection\n             ↓ (pos 0)\nCollection: [{rendered}]"
+            )
+        );
+    }
+}
+
+#[test]
+fn compile_reuses_the_project_readers_initial_probe_and_name_checks() {
+    let f = Fixture::new(&sample());
+    let p = &f.paths[1].1;
+    for (prefix, valid) in [
+        ("<?xmlא?>", false),
+        ("\u{feff}<?xmlא?>", true),
+        ("<?xml一?>", true),
+        ("<?a、?>", false),
+    ] {
+        for include in ["Good", "Blueprint"] {
+            fs::write(
+                p,
+                format!(r#"{prefix}<Project><Compile Include="{include}"/></Project>"#),
+            )
+            .unwrap();
+            let rows = f.run();
+            if !valid {
+                failure(&rows[0], FailureKind::UnsupportedSyntax);
+            } else if include == "Blueprint" {
+                failure(&rows[0], FailureKind::Assertion);
+            } else {
+                passes(&rows);
+            }
+            passes(&rows[1..]);
+        }
+    }
+    fs::write(p, "<Project/>").unwrap();
+    passes(&f.run());
+}

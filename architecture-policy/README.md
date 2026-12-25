@@ -69,6 +69,10 @@ Compile checks use the same document reader as the reference checks.
 An unqualified Compile element includes one in a reset default namespace.
 Include must be an unqualified attribute. Each document loads completely
 before inspecting its elements. Projects remain in original path order.
+The Compile failure renderer uses the source order of declarations and
+the [detached element namespace rules](https://github.com/dotnet/runtime/blob/dc5fd7a8dce8309e4add8fd4bd5d8718f221b15a/src/libraries/System.Private.Xml.Linq/src/System/Xml/Linq/XLinq.cs#L306-L347).
+It recovers adjacent CDATA and text boundaries from the source while
+taking decoded values from the parsed document.
 
 Verus covers the prefix and substring tests, empty namespace decision,
 eligible Compile name, proof ordering, cardinality,

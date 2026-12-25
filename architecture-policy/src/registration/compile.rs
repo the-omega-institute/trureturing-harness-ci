@@ -1,5 +1,5 @@
 //! XML semantics specific to RegisteredProgramCompileInputsExcludeBlueprintDefinitions.
-use super::{Check, fail, forbidden, policy};
+use super::{Check, fail, forbidden, policy, projects};
 use roxmltree::{Document, Node};
 
 const XML: &str = "http://www.w3.org/XML/1998/namespace";
@@ -48,81 +48,165 @@ fn attribute(out: &mut String, name: &str, value: &str) {
     out.push_str(&format!(" {name}=\"{text}\""));
 }
 
-// roxmltree omits xmlns declarations from attributes(). Read only the spelling
-// and order of names from the parsed start tag. Values come from the tree.
-fn start<'a>(n: Node<'a, '_>, out: &mut String, scope: &mut Vec<(&'a str, &'a str)>) -> &'a str {
-    let raw = &n.document().input_text()[n.range()];
-    let name = raw[1..]
-        .split(|c| SPACE.contains(&c) || matches!(c, '/' | '>'))
-        .next()
-        .unwrap_or_default();
-    out.push('<');
-    out.push_str(name);
-    let mut required = Vec::new();
-    if let Some(uri) = n.tag_name().namespace() {
-        required.push((name.split_once(':').map_or("", |p| p.0), uri));
+#[derive(Clone, Copy)]
+struct Binding<'a> {
+    prefix: &'a str,
+    uri: &'a str,
+    explicit: bool,
+}
+
+// XElement resolves names by URI. Declarations inside the printed subtree
+// take precedence in reverse declaration order. Outside it, the nearest
+// ancestor's first matching declaration wins. Attributes need a prefix.
+fn prefix<'a>(node: Node<'a, '_>, scope: &[Binding<'a>], uri: &str, element: bool) -> &'a str {
+    match uri {
+        "" => return "",
+        XML => return "xml",
+        _ => {}
     }
-    let mut attributes = n.attributes();
-    let mut tail = &raw[1 + name.len()..];
-    loop {
-        tail = tail.trim_start_matches(SPACE);
-        if tail.starts_with(['/', '>', '<']) || tail.is_empty() {
-            break;
+    let usable = |name: &str| element || !name.is_empty();
+    for b in scope.iter().rev() {
+        if b.explicit
+            && b.uri == uri
+            && usable(b.prefix)
+            && node.lookup_namespace_uri((!b.prefix.is_empty()).then_some(b.prefix)) == Some(uri)
+        {
+            return b.prefix;
         }
-        let Some((key, rest)) = tail.split_once('=') else {
-            break;
-        };
-        let key = key.trim_end_matches(SPACE);
-        let rest = rest.trim_start_matches(SPACE);
-        let Some(quote @ ('\'' | '"')) = rest.chars().next() else {
-            break;
-        };
-        let Some((_, remaining)) = rest[1..].split_once(quote) else {
-            break;
-        };
-        tail = remaining;
+    }
+    node.namespaces()
+        .find(|ns| ns.uri() == uri && (element || ns.name().is_some()))
+        .and_then(|ns| ns.name())
+        .unwrap_or_default()
+}
+
+fn qualified(prefix: &str, local: &str) -> String {
+    if prefix.is_empty() {
+        local.to_owned()
+    } else {
+        format!("{prefix}:{local}")
+    }
+}
+
+fn start<'a>(n: Node<'a, '_>, out: &mut String, scope: &mut Vec<Binding<'a>>) -> String {
+    let raw = &n.document().input_text()[n.range()];
+    let keys: Vec<_> = projects::fields(raw).map(|(key, _)| key).collect();
+    let mut declarations = Vec::new();
+    for &key in &keys {
         if key == "xmlns" || key.starts_with("xmlns:") {
-            let prefix = key.strip_prefix("xmlns:");
-            let uri = if prefix == Some("xml") {
+            let p = key.strip_prefix("xmlns:");
+            let uri = if p == Some("xml") {
                 XML
             } else {
-                n.lookup_namespace_uri(prefix).unwrap_or_default()
+                n.lookup_namespace_uri(p).unwrap_or_default()
             };
-            scope.push((prefix.unwrap_or_default(), uri));
-            attribute(out, key, uri);
-        } else if let Some(a) = attributes.next() {
-            if let Some((prefix, _)) = key.split_once(':')
-                && prefix != "xml"
-                && let Some(uri) = a.namespace()
-            {
-                required.push((prefix, uri));
-            }
-            attribute(out, key, a.value());
+            declarations.push(Binding {
+                prefix: p.unwrap_or_default(),
+                uri,
+                explicit: true,
+            });
         }
     }
-    // A detached XElement must also bind prefixes inherited from outside it.
-    for (prefix, uri) in required {
-        let current = scope
+    scope.extend_from_slice(&declarations);
+    let mut required = Vec::new();
+    let mut resolve = |uri: &'a str, local: &str, element: bool| {
+        // Unprefixed attributes never inherit the element's default namespace.
+        if !element && uri.is_empty() {
+            return local.to_owned();
+        }
+        let p = prefix(n, scope, uri, element);
+        let bound = scope
             .iter()
             .rev()
-            .find(|(p, _)| *p == prefix)
-            .map_or("", |v| v.1);
-        if current != uri {
-            let key = if prefix.is_empty() {
-                "xmlns".to_owned()
-            } else {
-                format!("xmlns:{prefix}")
-            };
-            attribute(out, &key, uri);
-            scope.push((prefix, uri));
+            .find(|b| b.prefix == p)
+            .map_or("", |b| b.uri);
+        if p != "xml" && bound != uri && !required.iter().any(|b: &Binding<'_>| b.prefix == p) {
+            required.push(Binding {
+                prefix: p,
+                uri,
+                explicit: false,
+            });
         }
+        qualified(p, local)
+    };
+    let tag = n.tag_name();
+    let name = resolve(tag.namespace().unwrap_or_default(), tag.name(), true);
+    out.push('<');
+    out.push_str(&name);
+    let mut declarations = declarations.into_iter();
+    let mut attributes = n.attributes();
+    for key in keys {
+        if key == "xmlns" || key.starts_with("xmlns:") {
+            if let Some(b) = declarations.next() {
+                attribute(out, key, b.uri);
+            }
+        } else if let Some(a) = attributes.next() {
+            let key = resolve(a.namespace().unwrap_or_default(), a.name(), false);
+            attribute(out, &key, a.value());
+        }
+    }
+    // XmlWriter flushes implicit bindings in reverse order of first use.
+    for b in required.into_iter().rev() {
+        let key = if b.prefix.is_empty() {
+            "xmlns".to_owned()
+        } else {
+            format!("xmlns:{}", b.prefix)
+        };
+        attribute(out, &key, b.uri);
+        scope.push(b);
     }
     name
 }
 
+// roxmltree merges adjacent text and CDATA, retaining only the first
+// token's source range. Recover boundaries from the source and consume
+// the corresponding scalars from the parser's normalized, decoded value.
+// DTDs are disabled. Every accepted entity denotes one scalar.
+fn write_text(n: Node<'_, '_>, preserve: bool, out: &mut String) -> bool {
+    let before = out.len();
+    let mut raw = &n.document().input_text()[n.range().start..];
+    let mut decoded = n.text().unwrap_or_default().chars();
+    loop {
+        let cdata = raw.starts_with("<![CDATA[");
+        let segment;
+        if let Some(rest) = raw.strip_prefix("<![CDATA[") {
+            let Some((body, tail)) = rest.split_once("]]>") else {
+                break;
+            };
+            segment = body;
+            raw = tail;
+        } else {
+            let Some(end) = raw.find('<') else { break };
+            if end == 0 {
+                break;
+            }
+            (segment, raw) = raw.split_at(end);
+        }
+        let mut source = segment.chars().peekable();
+        let start = decoded.as_str();
+        while let Some(c) = source.next() {
+            if !cdata && c == '&' {
+                source.find(|ch| *ch == ';');
+            } else if c == '\r' && source.peek() == Some(&'\n') {
+                source.next();
+            }
+            decoded.next();
+        }
+        let text = &start[..start.len() - decoded.as_str().len()];
+        if cdata {
+            out.push_str("<![CDATA[");
+            out.push_str(text);
+            out.push_str("]]>");
+        } else if preserve || !text.trim_matches(SPACE).is_empty() {
+            out.push_str(&escaped(text));
+        }
+    }
+    out.len() != before
+}
+
 fn compile_text(root: Node<'_, '_>) -> String {
-    struct Frame<'a> {
-        name: &'a str,
+    struct Frame {
+        name: String,
         scope: usize,
         preserve: bool,
         mixed: bool,
@@ -130,7 +214,7 @@ fn compile_text(root: Node<'_, '_>) -> String {
     }
     let mut out = String::new();
     let mut scope = Vec::new();
-    let mut open = Vec::<Frame<'_>>::new();
+    let mut open = Vec::<Frame>::new();
     let inherited = root
         .ancestors()
         .skip(1)
@@ -156,15 +240,7 @@ fn compile_text(root: Node<'_, '_>) -> String {
         if let Some(parent) = open.last_mut() {
             preserve = parent.preserve;
             if n.is_text() {
-                let text = n.text().unwrap_or_default();
-                if raw.starts_with("<![CDATA[") {
-                    out.push_str(raw);
-                } else if preserve || !text.trim_matches(SPACE).is_empty() {
-                    out.push_str(&escaped(text));
-                } else {
-                    continue;
-                }
-                parent.mixed = true;
+                parent.mixed |= write_text(n, preserve, &mut out);
                 continue;
             }
             mixed = parent.mixed;
