@@ -86,3 +86,33 @@ fn deep_filters_preserve_order_and_do_not_recurse() {
     assert_eq!(Plan::from_filter(Some(&long)).unwrap().cases(), CASES);
     assert!(Plan::from_filter(Some(&paired[1..])).is_err());
 }
+
+#[test]
+fn adapter_checks_fast_filter_after_reduction() {
+    for s in [
+        "|(FullyQualifiedName!=a)(DisplayName!=b)",
+        "( | (X!=1) (Y!=2) )",
+        "|(|(X!=a)(X!=b))(Z!=c)",
+        "|(X!=a)((Y!=b)|(Z!=c))",
+        "|(X!=a)(Y!=b)(Z!=c)|",
+    ] {
+        let err = Plan::from_filter(Some(s))
+            .err()
+            .expect("invalid fast filter");
+        assert_eq!(
+            err.to_string(),
+            "An error occurred while creating Fast filter."
+        );
+    }
+    assert!(matches!(
+        Plan::from_filter(Some("|(X!=a)")),
+        Err(FilterError::MissingOperand)
+    ));
+    assert_eq!(count("(X!=a)|(Y!=b)"), 53);
+    assert_eq!(count("(X!=a)(Y!=b)|"), 53);
+    assert_eq!(count("|(Worktree)(D5)"), 6);
+    assert_eq!(count("|(X!=a)(Y!=b)|worktree"), 53);
+    assert_eq!(count("|(X!=a)(Y!=b)&(Z!=c)"), 53);
+    assert_eq!(count("|(X!=a)(Y=b)"), 53);
+    assert_eq!(count("&(X!=a)(Y!=b)"), 53);
+}

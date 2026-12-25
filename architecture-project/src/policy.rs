@@ -305,6 +305,41 @@ pub(crate) enum Join {
     Or,
 }
 
+/// Track the only fast-filter constructor failure reachable after a
+/// successful reduction. Before its first condition the VSTest builder
+/// checks the first join against a default equality operation. A leading
+/// OR survives that check even if all later conditions use inequality.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(crate) enum FastFilter {
+    Start,
+    LeadingOr,
+    Other,
+}
+
+impl FastFilter {
+    pub(crate) fn join(self, op: Join) -> (next: Self)
+        ensures
+            next != Self::Start,
+            (next == Self::LeadingOr) == (op == Join::Or && self != Self::Other),
+    {
+        match (self, op) {
+            (Self::Start | Self::LeadingOr, Join::Or) => Self::LeadingOr,
+            _ => Self::Other,
+        }
+    }
+
+    pub(crate) fn condition(self, op: Comparison) -> (next: Self)
+        ensures
+            next != Self::Start,
+            (next == Self::LeadingOr) == (self == Self::LeadingOr && op == Comparison::NotEqual),
+    {
+        match (self, op) {
+            (Self::LeadingOr, Comparison::NotEqual) => Self::LeadingOr,
+            _ => Self::Other,
+        }
+    }
+}
+
 /// An open group is a barrier. Equal precedence is left associative.
 pub(crate) fn reduce_before(top: Option<Join>, incoming: Join) -> (reduce: bool)
     ensures reduce == (top == Some(Join::And) ||

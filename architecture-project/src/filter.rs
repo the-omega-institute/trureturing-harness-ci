@@ -1,10 +1,11 @@
 //! Row selection for the trait-free ArchitectureTests catalog.
 use crate::execution::{CASES, Plan};
-use crate::policy::{Comparison, Join, accepts, combine, reduce_before};
+use crate::policy::{Comparison, FastFilter, Join, accepts, combine, reduce_before};
 use std::fmt;
 
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub enum FilterError {
+    InvalidFastFilter,
     EmptyGroup,
     MissingOpen,
     MissingClose,
@@ -18,6 +19,7 @@ pub enum FilterError {
 impl fmt::Display for FilterError {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
         match self {
+            Self::InvalidFastFilter => f.write_str("An error occurred while creating Fast filter."),
             Self::EmptyGroup => f.write_str("Empty parenthesis ( )"),
             Self::MissingOpen => f.write_str("Missing '('"),
             Self::MissingClose => f.write_str("Missing ')'"),
@@ -93,7 +95,7 @@ fn value(text: &str) -> Result<String, FilterError> {
 
 type Rows = [bool; CASES.len()];
 
-fn condition(text: &str) -> Result<Rows, FilterError> {
+fn condition(text: &str) -> Result<(Rows, Comparison), FilterError> {
     let mut parts = Tokens {
         rest: text,
         delimiters: b"=!~",
@@ -119,9 +121,9 @@ fn condition(text: &str) -> Result<Rows, FilterError> {
     let method = property.eq_ignore_ascii_case("FullyQualifiedName");
     let display = property.eq_ignore_ascii_case("DisplayName");
     if !method && !display {
-        return Ok([accepts(op, None, needle.as_bytes()); CASES.len()]);
+        return Ok(([accepts(op, None, needle.as_bytes()); CASES.len()], op));
     }
-    Ok(CASES.map(|row| {
+    let rows = CASES.map(|row| {
         let mut field = if method {
             format!("{}.{}", row.class_name, row.method_name)
         } else {
@@ -129,7 +131,8 @@ fn condition(text: &str) -> Result<Rows, FilterError> {
         };
         field.make_ascii_lowercase();
         accepts(op, Some(field.as_bytes()), needle.as_bytes())
-    }))
+    });
+    Ok((rows, op))
 }
 
 #[derive(Default)]
@@ -161,6 +164,7 @@ impl Expression {
             rest: text,
             delimiters: b"()&|",
         };
+        let mut fast = FastFilter::Start;
         for token in tokens {
             match token {
                 "" => continue,
@@ -179,9 +183,14 @@ impl Expression {
                         self.operators.pop();
                         self.apply(top)?;
                     }
+                    fast = fast.join(op);
                     self.operators.push(Some(op));
                 }
-                _ => self.rows.push(condition(token)?),
+                _ => {
+                    let (rows, op) = condition(token)?;
+                    fast = fast.condition(op);
+                    self.rows.push(rows);
+                }
             }
         }
         while let Some(op) = self.operators.pop() {
@@ -190,7 +199,12 @@ impl Expression {
         if self.rows.len() > 1 {
             return Err(FilterError::MissingOperator);
         }
-        self.rows.pop().ok_or(FilterError::MissingOperand)
+        let rows = self.rows.pop().ok_or(FilterError::MissingOperand)?;
+        // A later comparison or conjunction can disable the shortcut.
+        if fast == FastFilter::LeadingOr {
+            return Err(FilterError::InvalidFastFilter);
+        }
+        Ok(rows)
     }
 }
 

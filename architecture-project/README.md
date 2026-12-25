@@ -35,7 +35,10 @@ and `!~` compare for equality or substring without case distinctions.
 The catalog uses ASCII and uncased middle dots. Backslash quotes a
 backslash or one of `()&|=!~`. Parentheses group expressions. Conjunction
 `&` binds more tightly than disjunction `|`. Evaluate groups on explicit
-stacks. A syntax error returns `FilterError`. A valid empty selection
+stacks. Once reduction succeeds, a leading disjunction with only
+`!=` comparisons and `|` joins fails VSTest fast-filter construction.
+A later conjunction or different comparison disables that shortcut.
+A syntax or construction error returns `FilterError`. A valid empty selection
 returns an empty plan.
 
 Call `Plan::select` for a custom predicate and `Plan::start` once
