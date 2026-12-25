@@ -32,6 +32,7 @@
       "architecture-inputs/target/",
       "admission-selftest/target/",
       "admission-check-fast/target/",
+      "architecture-project/target/",
       "admission-cache-contracts/target/"
     ],
     "required_inputs": [
@@ -127,6 +128,12 @@
           "test:admission-check-fast-tests"
         ],
         "report_path": ".chrono-harness/state/admission-check-fast-tests/check.json"
+      },
+      "architecture-project-tests": {
+        "tests": [
+          "test:architecture-project-tests"
+        ],
+        "report_path": ".chrono-harness/state/architecture-project-tests/check.json"
       },
       "admission-cache-contracts-tests": {
         "tests": [

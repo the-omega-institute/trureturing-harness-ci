@@ -301,6 +301,12 @@
       "tracked": false
     },
     {
+      "path": "architecture-project/target/",
+      "owner": "architecture-project",
+      "kind": "build-output",
+      "tracked": false
+    },
+    {
       "path": "admission-cache-contracts/target/",
       "owner": "admission-cache-contracts",
       "kind": "build-output",
