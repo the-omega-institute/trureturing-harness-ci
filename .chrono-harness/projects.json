@@ -27,6 +27,8 @@
     "research-amend-tests",
     "compile-proof",
     "compile-proof-tests",
+    "architecture-inputs",
+    "architecture-inputs-tests",
     "admission-selftest",
     "admission-selftest-tests",
     "admission-check-fast",
@@ -473,6 +475,43 @@
           "argv": [
             "-c",
             "cd research-amend && exec cargo test --locked"
+          ]
+        }
+      }
+    },
+    {
+      "id": "architecture-inputs",
+      "kind": "production",
+      "language": "rust",
+      "root": "architecture-inputs",
+      "test_project": "architecture-inputs-tests",
+      "actions": {
+        "build": {
+          "operation": "build.architecture-inputs",
+          "tool": "sh",
+          "argv": [
+            "-c",
+            "cd architecture-inputs && exec cargo build --release --locked -j2"
+          ]
+        }
+      }
+    },
+    {
+      "id": "architecture-inputs-tests",
+      "kind": "test",
+      "language": "rust",
+      "root": "architecture-inputs/tests",
+      "tests_for": "architecture-inputs",
+      "test_groups": {
+        "architecture-inputs-tests": "execute"
+      },
+      "actions": {
+        "execute": {
+          "operation": "test.architecture-inputs",
+          "tool": "sh",
+          "argv": [
+            "-c",
+            "cd architecture-inputs && exec cargo test --locked -j2"
           ]
         }
       }

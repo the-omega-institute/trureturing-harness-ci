@@ -1,0 +1,20 @@
+[package]
+name = "trureturing-architecture-inputs"
+version = "0.1.0-alpha.1"
+edition = "2024"
+publish = false
+license = "Apache-2.0"
+autotests = false
+
+[[bin]]
+name = "package-architecture-inputs"
+path = "src/main.rs"
+
+[dependencies]
+flate2 = "1"
+serde = { version = "1", features = ["derive"] }
+serde_json = "1"
+sha2 = "0.11"
+tar = "0.4"
+tempfile = "3"
+verus_builtin_macros = "=0.0.0-2026-11-22-0344"
