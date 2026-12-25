@@ -5,6 +5,20 @@ use verus_builtin_macros::verus;
 use vstd::prelude::*;
 
 verus! {
+/// Existing entries may fill the last slot. Reservations require one additional slot.
+pub fn header_capacity_allows(count: u64, limit: u64, reserve_one: bool) -> (allowed: bool)
+    ensures allowed == (if reserve_one { count < limit } else { count <= limit }),
+{
+    if reserve_one { count < limit } else { count <= limit }
+}
+
+/// An optional utility record is the sixth line of a seven-line header.
+pub fn header_extent_allows(end_line: usize, utility: bool) -> (allowed: bool)
+    ensures allowed == (end_line == 6 || (end_line == 7 && utility)),
+{
+    end_line == 6 || (end_line == 7 && utility)
+}
+
 // Commit a successful delivery only when the queue still has that exact record.
 pub fn review_queue_prefix(code: i32, current: &[u8], delivered: &[u8]) -> (advance: bool)
     ensures advance == (code == 0 && delivered.len() > 0 && current@ == delivered@),

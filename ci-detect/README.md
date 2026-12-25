@@ -57,3 +57,25 @@ input matches the [pinned directory rule](https://github.com/the-omega-institute
 Keep the limit aligned with the enforcement version used by the consumer.
 Verus checks the decision to admit one additional file to each count.
 Git, path and file metadata, parsing and output remain native operations.
+
+## Research header preflight
+
+The `trureturing-research-header` archive installs `trureturing-admission`
+for the research deposit operator. Run `trureturing-admission header-check FILE...`
+from the working tree. Use `header-check --dirs DIR...` to reserve one more
+file or `header-check --selftest` for the detached directory examples.
+The command exits 0 on acceptance, 1 on rejection and 2 on missing arguments.
+It does not stage files. A preflight result does not certify a deposit.
+
+The archive installs `header-limits` at
+`header-check/tools/StrataLint.Engine/Rules/RepositoryRules.Structure.cs`.
+This data file supplies the two [issued declarations](https://github.com/the-omega-institute/trureturing-tools/blob/bfcfe857c05f53e83ab9ae44bfef301f3e5f1ba9/tools/StrataLint.Engine/Rules/RepositoryRules.Structure.cs#L134-L138).
+Keep both aligned with enforcement. The line limit must occur exactly once.
+The file check reads the directory limit after locating the target's Git root.
+A directory may already have 96 entries and still accept an existing module.
+Reserving another entry requires fewer than 96.
+
+Verus checks the six- or seven-line header decision and the inclusive
+and exclusive bounds. Git, filesystem enumeration, source decoding, the
+import closure and diagnostics are native operations. The historical
+project test entry has its own release and fixtures.

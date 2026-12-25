@@ -173,3 +173,29 @@ jobs:
           name: trureturing-formalization-capacity-${{ matrix.platform }}
           path: ${{ runner.temp }}/trureturing-formalization-capacity-${{ matrix.platform }}.tar.gz
           if-no-files-found: error
+
+      - name: Package the installed research header checker
+        working-directory: ci-detect
+        run: |
+          archive="$RUNNER_TEMP/trureturing-research-header-${{ matrix.platform }}.tar.gz"
+          package=$(mktemp -d)
+          rules=header-check/tools/StrataLint.Engine/Rules/RepositoryRules.Structure.cs
+          mkdir -p "$package/$(dirname "$rules")"
+          install -m 755 target/release/trureturing-research-header "$package/trureturing-admission"
+          install -m 644 header-limits "$package/$rules"
+          export TZ=UTC COPYFILE_DISABLE=1
+          touch -t 197001010000 "$package/trureturing-admission" "$package/$rules"
+          pack_header() {
+            tar --format=ustar -cf - -C "$package" trureturing-admission "$rules" | gzip -n
+          }
+          pack_header > "$archive"
+          pack_header > "$package/repeat.tar.gz"
+          cmp "$archive" "$package/repeat.tar.gz"
+          install_dir=$(mktemp -d)
+          tar -xzf "$archive" -C "$install_dir"
+          HEADER_UNDER_TEST="$install_dir/trureturing-admission" cargo test --locked --test research_header
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9
+        with:
+          name: trureturing-research-header-${{ matrix.platform }}
+          path: ${{ runner.temp }}/trureturing-research-header-${{ matrix.platform }}.tar.gz
+          if-no-files-found: error
