@@ -241,16 +241,31 @@ fn main() {
     );
     assert!(run(&project, &[], 2).contains("invalid architecture source entry"));
     put(&catalog, json!(registered).to_string());
-    fs::remove_file(pointer).unwrap();
     let archive = sha(b"archive");
+    let development = "d".repeat(40);
+    let mut historical = registered.clone();
+    historical.insert("tools/StrataLint.sln".into(), json!("b".repeat(64)));
+    put(
+        install
+            .join("selftest-sources")
+            .join(&development)
+            .join("architecture.json"),
+        json!(historical).to_string(),
+    );
     put(
         host.join("Meta/tools-release.json"),
-        json!({"version":format!("v1.2.3-dev.g{version}"),"sha256":archive}).to_string(),
+        json!({"version":format!("v1.2.3-dev.g{development}"),"sha256":archive}).to_string(),
     );
     put(host.join("tools/Makefile"), []);
     let cache = host
         .join("build/tools-releases")
         .join(format!("{archive}.tar.gz"));
+    // A different development pin cannot override the selected inventory,
+    // even when its archive is present and authentic.
+    run(&project, &[], 0);
+    put(&cache, b"archive");
+    run(&project, &[], 0);
+    fs::remove_file(pointer).unwrap();
     put(&cache, b"wrong");
     assert!(run(&project, &[], 2).contains("archive digest mismatch"));
     put(cache, b"archive");
