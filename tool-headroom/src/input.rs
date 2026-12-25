@@ -222,14 +222,11 @@ fn from_descriptor(worktree: &Worktree, tree: &str, descriptor: &Descriptor) -> 
     let bytes = worktree
         .read_path(tree, &descriptor.path)?
         .ok_or_else(|| format!("missing declared survey input {}", descriptor.path))?;
-    if digest(&bytes) != descriptor.sha256 {
-        return Err("survey input digest mismatch".into());
-    }
-    // The first release wrote gzip. Historical Git revisions retain those bytes and digests.
-    let projection: Projection = if bytes.starts_with(&[0x1f, 0x8b]) {
-        serde_json::from_reader(MultiGzDecoder::new(bytes.as_slice()))?
-    } else {
-        serde_json::from_slice(&bytes)?
+    let projection: Projection = match policy::payload(&bytes, digest(&bytes) == descriptor.sha256)
+    {
+        policy::Payload::DigestMismatch => return Err("survey input digest mismatch".into()),
+        policy::Payload::Gzip => serde_json::from_reader(MultiGzDecoder::new(bytes.as_slice()))?,
+        policy::Payload::Json => serde_json::from_slice(&bytes)?,
     };
     projection.validate(&descriptor.source)?;
     Ok(Survey {
@@ -240,12 +237,10 @@ fn from_descriptor(worktree: &Worktree, tree: &str, descriptor: &Descriptor) -> 
 }
 
 pub fn load(worktree: &Worktree, tree: &str) -> Result<Survey> {
-    // A committed declaration is authoritative. A damaged one must never
-    // be masked by a tracked source tree or an installed package.
-    match worktree.read_path(tree, DESCRIPTOR)? {
-        Some(bytes) => from_descriptor(worktree, tree, &serde_json::from_slice(&bytes)?),
-        None => from_tree(worktree, tree, false),
-    }
+    let declared = worktree
+        .read_path(tree, DESCRIPTOR)?
+        .map(|bytes| from_descriptor(worktree, tree, &serde_json::from_slice(&bytes)?));
+    policy::select_input(declared, || from_tree(worktree, tree, false))
 }
 
 pub fn export_tree(source: &str, output: &Path) -> Result<()> {

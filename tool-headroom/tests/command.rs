@@ -247,6 +247,35 @@ fn tracked_tree_reports_strict_margin_signed_headroom_ties_and_lf_bytes() {
 }
 
 #[test]
+fn default_margin_includes_49_but_not_50() {
+    let repo = Repo::new();
+    repo.declare(SOURCE_A, &body(SOURCE_A, [52, 2], 3));
+    let head = repo.commit(&["Meta"]);
+    repo.put("snapshots/origin/dev", head);
+    let default = received(repo.run(&["HEAD"]));
+    assert_eq!(default, received(repo.run(&["HEAD", "50"])));
+    assert!(default.contains("余量  49     3 行  src/Example.cs"));
+    assert!(!default.contains("RepositoryRules.Structure.cs"));
+    assert_eq!(
+        received(repo.run(&[])),
+        default.replacen("HEAD", "origin/dev", 1)
+    );
+}
+
+#[test]
+fn unknown_revision_is_rejected_before_margin_and_head_recovers() {
+    let repo = Repo::new();
+    repo.put(RULE, RULE_BYTES);
+    repo.commit(&["tools"]);
+    let before = received(repo.run(&["HEAD"]));
+    let missing = "refs/heads/unknown-test-revision";
+    let reason = format!("cannot resolve Git revision {missing}");
+    rejected(repo.run(&[missing]), 2, &reason);
+    rejected(repo.run(&[missing, "abc"]), 2, &reason);
+    assert_eq!(received(repo.run(&["HEAD"])), before);
+}
+
+#[test]
 fn tracked_survey_and_export_select_a_while_head_stays_at_b() {
     let repo = Repo::new();
     repo.put("LICENSE", b"fixture");
@@ -356,16 +385,30 @@ fn declared_data_selects_revision_and_rolls_back_without_tools_or_cache() {
 }
 
 #[test]
+fn corrupt_gzip_is_rejected_after_digest_validation_even_with_tracked_sources() {
+    let repo = Repo::new();
+    repo.put(RULE, RULE_BYTES);
+    let (descriptor, mut bytes) = repo.declare(SOURCE_A, &body(SOURCE_A, [3, 2], 4));
+    // Change only the CRC32 in the gzip trailer, leaving the JSON intact.
+    let crc = bytes.len() - 8;
+    bytes[crc] ^= 1;
+    repo.put(PROJECTION, &bytes);
+    repo.commit(&["Meta", "tools"]);
+    rejected(repo.run(&["HEAD"]), 2, "survey input digest mismatch");
+
+    let mut binding: Value = serde_json::from_str(&descriptor).unwrap();
+    binding["sha256"] = json!(digest(&bytes));
+    repo.put(DESCRIPTOR, binding.to_string());
+    repo.commit(&["Meta", "tools"]);
+    rejected(repo.run(&["HEAD"]), 2, "corrupt gzip stream");
+}
+
+#[test]
 fn malformed_declaration_fails_closed_without_a_package() {
     let repo = Repo::new();
     repo.put(DESCRIPTOR, b"{");
     repo.commit(&["Meta"]);
     rejected(repo.run(&["HEAD"]), 2, "HEADROOM_LIMITS_UNREADABLE");
-
-    repo.declare(SOURCE_A, &body(SOURCE_A, [3, 2], 4));
-    repo.put(PROJECTION, b"replacement");
-    repo.commit(&["Meta"]);
-    rejected(repo.run(&["HEAD"]), 2, "survey input digest mismatch");
 
     repo.declare(SOURCE_A, &body(SOURCE_B, [3, 2], 4));
     repo.commit(&["Meta"]);
