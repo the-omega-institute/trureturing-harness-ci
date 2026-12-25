@@ -301,7 +301,7 @@ pub(super) fn run_for<T: Send>(
         Capture::Bounded(limit) => (false, limit),
         Capture::Streaming(limit) => (true, limit),
     };
-    let observations = Observations::new(streaming, input.is_empty());
+    let observations = Observations::new(streaming);
     let stdin = child.stdin.take();
     // The process owns both read ends until failure cleanup has finished.
     // Dropping a reader task must not break the writer's pipe before the
@@ -348,6 +348,11 @@ pub(super) fn run_for<T: Send>(
             let _ = signal.send(data.as_ref().err().cloned());
             data
         });
+        // BoundedProcessRunner starts both readers before reporting inherited
+        // stdin. A reader may already have observed bytes at this point.
+        if input.is_empty() {
+            observations.record("stdin", "not-redirected");
+        }
         let obs = observations.clone();
         let writer = scope.spawn(move || {
             if let Some(stream) = stdin {
@@ -612,6 +617,48 @@ mod tests {
             },
         );
         assert_eq!(result.err().as_deref(), Some("bad frame"));
+    }
+
+    #[test]
+    fn streaming_timeout_records_inherited_input_and_recovers() {
+        let current = thread::current();
+        let name = current.name().unwrap();
+        match std::env::args().next_back().as_deref() {
+            Some("fixture-stall") => {
+                eprintln!("pending response");
+                thread::sleep(Duration::from_secs(8));
+                std::process::exit(1);
+            }
+            Some("fixture-recover") => std::process::exit(0),
+            _ => {}
+        }
+
+        let cwd = tempfile::tempdir().unwrap();
+        let exe = std::env::current_exe().unwrap();
+        let invoke = |role: &str| {
+            run_detailed(
+                cwd.path(),
+                exe.to_str().unwrap(),
+                &["--exact", name, "--nocapture", role],
+                &[],
+                1,
+                Capture::Streaming(1024),
+                |r| bounded(r, 1024),
+            )
+        };
+        let message = invoke("fixture-stall").err().unwrap().detail;
+        assert!(message.contains("timed out after 1 seconds"));
+        assert!(message.contains("stdin=not-redirected#"));
+        assert!(message.contains("stdin.write=unknown"));
+        assert!(message.contains("stdout.bytes=unknown"));
+        assert!(message.contains("stderr.bytes.before-cancel=17#"));
+        assert!(message.contains("has-exited.before-cleanup=false("));
+        assert!(message.contains("exit-wait.complete=unknown;"));
+        let recovered = invoke("fixture-recover")
+            .map_err(|failure| failure.detail)
+            .unwrap();
+        assert_eq!(recovered.code, 0);
+        assert!(recovered.error.is_empty());
     }
 
     #[test]
