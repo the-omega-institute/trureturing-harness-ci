@@ -2781,6 +2781,135 @@
           "to": "test:admission-selftest-tests"
         }
       ]
+    },
+    {
+      "path": ".github/workflows/admission-check-fast.yml",
+      "owner": "host",
+      "surface": "product",
+      "cost": "unmeasured",
+      "edges": []
+    },
+    {
+      "path": "admission-check-fast/.gitignore",
+      "owner": "host",
+      "surface": "product",
+      "cost": "unmeasured",
+      "edges": []
+    },
+    {
+      "path": "admission-check-fast/Cargo.lock",
+      "owner": "admission-check-fast",
+      "surface": "product",
+      "cost": "unmeasured",
+      "edges": [
+        {
+          "kind": "test-execution",
+          "to": "test:admission-check-fast-tests"
+        }
+      ]
+    },
+    {
+      "path": "admission-check-fast/Cargo.toml",
+      "owner": "admission-check-fast",
+      "surface": "product",
+      "cost": "unmeasured",
+      "edges": [
+        {
+          "kind": "test-execution",
+          "to": "test:admission-check-fast-tests"
+        }
+      ]
+    },
+    {
+      "path": "admission-check-fast/README.md",
+      "owner": "host",
+      "surface": "documentation",
+      "cost": "unmeasured",
+      "edges": []
+    },
+    {
+      "path": "admission-check-fast/inputs.txt",
+      "owner": "admission-check-fast",
+      "surface": "product",
+      "cost": "unmeasured",
+      "edges": [
+        {
+          "kind": "test-execution",
+          "to": "test:admission-check-fast-tests"
+        }
+      ]
+    },
+    {
+      "path": "admission-check-fast/rust-toolchain.toml",
+      "owner": "admission-check-fast",
+      "surface": "product",
+      "cost": "unmeasured",
+      "edges": [
+        {
+          "kind": "test-execution",
+          "to": "test:admission-check-fast-tests"
+        }
+      ]
+    },
+    {
+      "path": "admission-check-fast/src/bin/package-check-fast.rs",
+      "owner": "admission-check-fast",
+      "surface": "product",
+      "cost": "unmeasured",
+      "edges": [
+        {
+          "kind": "test-execution",
+          "to": "test:admission-check-fast-tests"
+        }
+      ]
+    },
+    {
+      "path": "admission-check-fast/src/lib.rs",
+      "owner": "admission-check-fast",
+      "surface": "product",
+      "cost": "unmeasured",
+      "edges": [
+        {
+          "kind": "test-execution",
+          "to": "test:admission-check-fast-tests"
+        }
+      ]
+    },
+    {
+      "path": "admission-check-fast/src/main.rs",
+      "owner": "admission-check-fast",
+      "surface": "product",
+      "cost": "unmeasured",
+      "edges": [
+        {
+          "kind": "test-execution",
+          "to": "test:admission-check-fast-tests"
+        }
+      ]
+    },
+    {
+      "path": "admission-check-fast/src/policy.rs",
+      "owner": "admission-check-fast",
+      "surface": "product",
+      "cost": "unmeasured",
+      "edges": [
+        {
+          "kind": "test-execution",
+          "to": "test:admission-check-fast-tests"
+        }
+      ]
+    },
+    {
+      "path": "admission-check-fast/tests/installed.rs",
+      "owner": "admission-check-fast-tests",
+      "surface": "product",
+      "cost": "unmeasured",
+      "edges": [
+        {
+          "kind": "test-execution",
+          "to": "test:admission-check-fast-tests"
+        }
+      ]
     }
   ],
   "project_edges": [],
@@ -2868,6 +2997,13 @@
       ],
       "timeout_seconds": 600,
       "output_limit_bytes": 2097152
+    },
+    "test:admission-check-fast-tests": {
+      "operations": [
+        "test.admission-check-fast"
+      ],
+      "timeout_seconds": 600,
+      "output_limit_bytes": 2097152
     }
   },
   "cost_models": {
@@ -2926,6 +3062,10 @@
     },
     {
       "test": "admission-selftest-tests",
+      "cost": "unmeasured"
+    },
+    {
+      "test": "admission-check-fast-tests",
       "cost": "unmeasured"
     }
   ]

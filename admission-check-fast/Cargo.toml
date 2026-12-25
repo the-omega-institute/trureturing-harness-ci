@@ -1,0 +1,23 @@
+[package]
+name = "trureturing-check-fast"
+version = "0.1.0-alpha.1"
+edition = "2024"
+license = "Apache-2.0"
+publish = false
+
+[dependencies]
+flate2 = "1"
+serde_json = "1"
+sha2 = "0.11"
+tar = "0.4"
+tempfile = "3"
+verus_builtin_macros = "=0.0.0-2026-11-22-0344"
+
+[[bin]]
+name = "trureturing-admission"
+path = "src/main.rs"
+
+[[test]]
+name = "installed"
+path = "tests/installed.rs"
+harness = false

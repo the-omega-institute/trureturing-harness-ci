@@ -29,7 +29,8 @@
       "operator-transfer/target/",
       "research-deposit/target/",
       "research-amend/target/",
-      "admission-selftest/target/"
+      "admission-selftest/target/",
+      "admission-check-fast/target/"
     ],
     "required_inputs": [
       ".chrono-harness/ci/check.json",
@@ -112,6 +113,12 @@
           "test:admission-selftest-tests"
         ],
         "report_path": ".chrono-harness/state/admission-selftest-tests/check.json"
+      },
+      "admission-check-fast-tests": {
+        "tests": [
+          "test:admission-check-fast-tests"
+        ],
+        "report_path": ".chrono-harness/state/admission-check-fast-tests/check.json"
       }
     },
     "shared_operations": {}
