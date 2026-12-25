@@ -9,7 +9,7 @@ use std::{
     process::{Command, ExitCode},
 };
 
-use trureturing_ci_detect::policy::header::{self, Header};
+use trureturing_ci_detect::policy::header::{self, Header, Import};
 
 const HARD: &str = "artifact-hard-line-limit";
 const LIMIT: &str = "directory-admission-limit";
@@ -127,22 +127,30 @@ fn generality(line: &str, root: bool) -> String {
     }
 }
 
-fn imports(line: &str, queue: &mut VecDeque<String>) -> bool {
-    if let Some(rest) = line.strip_prefix("import")
-        && rest.starts_with(header::separator)
+fn imports(line: &[u8], queue: &mut VecDeque<String>) -> io::Result<bool> {
+    // Only the first UTF-8 chunk can contain the start of the module.
+    // Its error boundary is distinct from a decoded token terminator.
+    if let Some(rest) = line.strip_prefix(b"import")
+        && let Some(chunk) = rest.utf8_chunks().next()
+        && chunk.valid().starts_with(header::separator)
     {
-        let module = rest
-            .trim_start_matches(header::separator)
-            .split(|c: char| !(c.is_ascii_alphanumeric() || matches!(c, '_' | '.')))
-            .next()
-            .unwrap_or_default();
-        if module.starts_with("D5.") && module.len() > 3 {
-            queue.push_back(format!("{}.lean", module.replace('.', "/")));
+        let text = chunk.valid().trim_start_matches(header::separator);
+        match header::import_token(text.as_bytes(), !chunk.invalid().is_empty()) {
+            Import::Skip => {}
+            Import::Damaged => {
+                return Err(io::Error::new(
+                    io::ErrorKind::InvalidData,
+                    "invalid UTF-8 in root import",
+                ));
+            }
+            Import::Follow(end) => {
+                queue.push_back(format!("{}.lean", text[..end].replace('.', "/")));
+            }
         }
     }
-    !["theorem", "def", "namespace", "lemma", "structure"]
+    Ok(!["theorem", "def", "namespace", "lemma", "structure"]
         .iter()
-        .any(|s| line.starts_with(s))
+        .any(|s| line.starts_with(s.as_bytes())))
 }
 
 // Import discovery uses universal newlines, independently of the LF-only line budget.
@@ -156,7 +164,7 @@ fn scan<R: BufRead>(input: R, queue: &mut VecDeque<String>) -> io::Result<String
             if index == 1 {
                 layer = generality(part, false);
             }
-            importing = importing && imports(part, queue);
+            importing = importing && imports(part.as_bytes(), queue)?;
             if !importing && index >= 1 {
                 return Ok(layer);
             }
@@ -166,13 +174,24 @@ fn scan<R: BufRead>(input: R, queue: &mut VecDeque<String>) -> io::Result<String
     Ok(layer)
 }
 
-fn closure(repo: &Path, text: &str, general: bool) -> io::Result<Vec<String>> {
-    let mut queue = VecDeque::new();
-    let mut bad = Vec::new();
-    if !general {
-        return Ok(bad);
+// Unlike imported files, the root tolerates undecodable bytes outside imports.
+// Empty parts at CRLF boundaries do not affect import discovery.
+fn scan_root(data: &[u8], queue: &mut VecDeque<String>) -> io::Result<()> {
+    for line in data.split(|&b| matches!(b, b'\r' | b'\n')) {
+        if !imports(line, queue)? {
+            break;
+        }
     }
-    scan(text.as_bytes(), &mut queue)?;
+    Ok(())
+}
+
+fn closure(repo: &Path, data: &[u8], general: bool, bad: &mut Vec<String>) -> io::Result<()> {
+    if !general {
+        return Ok(());
+    }
+    let mut queue = VecDeque::new();
+    // Finish the earlier edges even if the next root token is damaged.
+    let root_result = scan_root(data, &mut queue);
     let mut seen = HashSet::new();
     while let Some(path) = queue.pop_front() {
         if !seen.insert(path.clone()) {
@@ -187,7 +206,7 @@ fn closure(repo: &Path, text: &str, general: bool) -> io::Result<Vec<String>> {
             bad.push(format!("      {path} (generality: {layer})"));
         }
     }
-    Ok(bad)
+    root_result
 }
 
 // Inspect the original LF-delimited bytes before lossy decoding. A suppressed
@@ -289,8 +308,13 @@ fn check_file(file: &Path, hard: usize) -> Result<(), String> {
         )));
     }
     let layer = generality(lines().nth(1).unwrap_or_default(), true);
-    let violations =
-        closure(&repo, &text, layer == "G").map_err(|e| fail(&format!("SL-010: {e}")))?;
+    let mut violations = Vec::new();
+    if let Err(error) = closure(&repo, &data, layer == "G", &mut violations) {
+        if violations.is_empty() {
+            return Err(fail(&format!("SL-010: {error}")));
+        }
+        violations.push(format!("      SL-010: {error}"));
+    }
     if !violations.is_empty() {
         return Err(fail(&format!(
             "SL-010 地层违规:G 工件的 import 闭包里有 I/E 事实:\n{}",
