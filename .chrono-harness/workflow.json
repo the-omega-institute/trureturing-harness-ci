@@ -32,7 +32,9 @@
       "architecture-inputs-tests",
       "admission-selftest-tests",
       "admission-check-fast-tests",
-      "architecture-project-tests"
+      "architecture-project-tests",
+      "admission-cache-contracts-tests",
+      "cache-build-lock-tests"
     ],
     "bind": [
       "base",

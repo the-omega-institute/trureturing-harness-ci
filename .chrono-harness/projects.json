@@ -32,7 +32,11 @@
     "admission-check-fast",
     "architecture-project",
     "admission-check-fast-tests",
-    "architecture-project-tests"
+    "architecture-project-tests",
+    "admission-cache-contracts",
+    "admission-cache-contracts-tests",
+    "cache-build-lock",
+    "cache-build-lock-tests"
   ],
   "projects": [
     {
@@ -589,7 +593,77 @@
           ]
         }
       }
+    },
+    {
+      "id": "admission-cache-contracts",
+      "kind": "production",
+      "language": "rust",
+      "root": "admission-cache-contracts",
+      "test_project": "admission-cache-contracts-tests",
+      "actions": {
+        "build": {
+          "operation": "build.admission-cache-contracts",
+          "tool": "sh",
+          "argv": [
+            "-c",
+            "cd admission-cache-contracts && exec cargo build --release --locked -j2"
+          ]
+        }
+      }
+    },
+    {
+      "id": "admission-cache-contracts-tests",
+      "kind": "test",
+      "language": "rust",
+      "root": "admission-cache-contracts/tests",
+      "tests_for": "admission-cache-contracts",
+      "test_groups": {
+        "admission-cache-contracts-tests": "execute"
+      },
+      "actions": {
+        "execute": {
+          "operation": "test.admission-cache-contracts",
+          "tool": "sh",
+          "argv": [
+            "-c",
+            "cd admission-cache-contracts && exec cargo test --locked -j2"
+          ]
+        }
+      }
     }
   ],
-  "scripts": []
+  "scripts": [
+    {
+      "id": "cache-build-lock",
+      "language": "python",
+      "path": "admission-cache-contracts/source/lib/lean_build_lock_contract.py",
+      "test_script": "cache-build-lock-tests",
+      "actions": {
+        "run": {
+          "operation": "run.cache-build-lock",
+          "tool": "sh",
+          "argv": [
+            "-c",
+            "exec admission-cache-contracts/source/bin/trureturing-cache-publish-contracts build-lock --repository \"${TRURETURING_LEAN_CACHE_SCRIPT_INPUTS:?}\""
+          ]
+        }
+      }
+    },
+    {
+      "id": "cache-build-lock-tests",
+      "language": "python",
+      "path": "admission-cache-contracts/tests/cleanup.py",
+      "tests_for": "cache-build-lock",
+      "actions": {
+        "execute": {
+          "operation": "test.cache-build-lock",
+          "tool": "sh",
+          "argv": [
+            "-c",
+            "cd admission-cache-contracts && exec python3 -IB tests/cleanup.py"
+          ]
+        }
+      }
+    }
+  ]
 }

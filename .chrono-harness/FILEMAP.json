@@ -3236,9 +3236,489 @@
           "to": "test:architecture-project-tests"
         }
       ]
+    },
+    {
+      "path": ".github/workflows/admission-cache-contracts.yml",
+      "owner": "host",
+      "surface": "product",
+      "cost": "unmeasured",
+      "edges": []
+    },
+    {
+      "path": "admission-cache-contracts/.gitignore",
+      "owner": "host",
+      "surface": "product",
+      "cost": "unmeasured",
+      "edges": []
+    },
+    {
+      "path": "admission-cache-contracts/Cargo.lock",
+      "owner": "admission-cache-contracts",
+      "surface": "product",
+      "cost": "unmeasured",
+      "edges": [
+        {
+          "kind": "test-execution",
+          "to": "test:admission-cache-contracts-tests"
+        },
+        {
+          "kind": "test-execution",
+          "to": "test:cache-build-lock-tests"
+        }
+      ]
+    },
+    {
+      "path": "admission-cache-contracts/Cargo.toml",
+      "owner": "admission-cache-contracts",
+      "surface": "product",
+      "cost": "unmeasured",
+      "edges": [
+        {
+          "kind": "test-execution",
+          "to": "test:admission-cache-contracts-tests"
+        },
+        {
+          "kind": "test-execution",
+          "to": "test:cache-build-lock-tests"
+        }
+      ]
+    },
+    {
+      "path": "admission-cache-contracts/README.md",
+      "owner": "host",
+      "surface": "product",
+      "cost": "unmeasured",
+      "edges": []
+    },
+    {
+      "path": "admission-cache-contracts/rust-toolchain.toml",
+      "owner": "admission-cache-contracts",
+      "surface": "product",
+      "cost": "unmeasured",
+      "edges": [
+        {
+          "kind": "test-execution",
+          "to": "test:admission-cache-contracts-tests"
+        },
+        {
+          "kind": "test-execution",
+          "to": "test:cache-build-lock-tests"
+        }
+      ]
+    },
+    {
+      "path": "admission-cache-contracts/source/LICENSE",
+      "owner": "admission-cache-contracts",
+      "surface": "product",
+      "cost": "unmeasured",
+      "edges": [
+        {
+          "kind": "test-execution",
+          "to": "test:admission-cache-contracts-tests"
+        },
+        {
+          "kind": "test-execution",
+          "to": "test:cache-build-lock-tests"
+        }
+      ]
+    },
+    {
+      "path": "admission-cache-contracts/source/bin/trureturing-cache-publish-contracts",
+      "owner": "admission-cache-contracts",
+      "surface": "product",
+      "cost": "unmeasured",
+      "edges": [
+        {
+          "kind": "test-execution",
+          "to": "test:admission-cache-contracts-tests"
+        },
+        {
+          "kind": "test-execution",
+          "to": "test:cache-build-lock-tests"
+        }
+      ]
+    },
+    {
+      "path": "admission-cache-contracts/source/lib/build_work_contract.py",
+      "owner": "admission-cache-contracts",
+      "surface": "product",
+      "cost": "unmeasured",
+      "edges": [
+        {
+          "kind": "test-execution",
+          "to": "test:admission-cache-contracts-tests"
+        },
+        {
+          "kind": "test-execution",
+          "to": "test:cache-build-lock-tests"
+        }
+      ]
+    },
+    {
+      "path": "admission-cache-contracts/source/lib/cache_fixture.py",
+      "owner": "admission-cache-contracts",
+      "surface": "product",
+      "cost": "unmeasured",
+      "edges": [
+        {
+          "kind": "test-execution",
+          "to": "test:admission-cache-contracts-tests"
+        },
+        {
+          "kind": "test-execution",
+          "to": "test:cache-build-lock-tests"
+        }
+      ]
+    },
+    {
+      "path": "admission-cache-contracts/source/lib/cache_material_contract.py",
+      "owner": "admission-cache-contracts",
+      "surface": "product",
+      "cost": "unmeasured",
+      "edges": [
+        {
+          "kind": "test-execution",
+          "to": "test:admission-cache-contracts-tests"
+        },
+        {
+          "kind": "test-execution",
+          "to": "test:cache-build-lock-tests"
+        }
+      ]
+    },
+    {
+      "path": "admission-cache-contracts/source/lib/cache_publication_contract.py",
+      "owner": "admission-cache-contracts",
+      "surface": "product",
+      "cost": "unmeasured",
+      "edges": [
+        {
+          "kind": "test-execution",
+          "to": "test:admission-cache-contracts-tests"
+        },
+        {
+          "kind": "test-execution",
+          "to": "test:cache-build-lock-tests"
+        }
+      ]
+    },
+    {
+      "path": "admission-cache-contracts/source/lib/cache_snapshot_contract.py",
+      "owner": "admission-cache-contracts",
+      "surface": "product",
+      "cost": "unmeasured",
+      "edges": [
+        {
+          "kind": "test-execution",
+          "to": "test:admission-cache-contracts-tests"
+        },
+        {
+          "kind": "test-execution",
+          "to": "test:cache-build-lock-tests"
+        }
+      ]
+    },
+    {
+      "path": "admission-cache-contracts/source/lib/judge_producer_contract.py",
+      "owner": "admission-cache-contracts",
+      "surface": "product",
+      "cost": "unmeasured",
+      "edges": [
+        {
+          "kind": "test-execution",
+          "to": "test:admission-cache-contracts-tests"
+        },
+        {
+          "kind": "test-execution",
+          "to": "test:cache-build-lock-tests"
+        }
+      ]
+    },
+    {
+      "path": "admission-cache-contracts/source/lib/lean_build_lock_contract.py",
+      "owner": "cache-build-lock",
+      "surface": "product",
+      "cost": "unmeasured",
+      "edges": [
+        {
+          "kind": "test-execution",
+          "to": "test:admission-cache-contracts-tests"
+        },
+        {
+          "kind": "test-execution",
+          "to": "test:cache-build-lock-tests"
+        }
+      ]
+    },
+    {
+      "path": "admission-cache-contracts/source/lib/lean_input_contract.py",
+      "owner": "admission-cache-contracts",
+      "surface": "product",
+      "cost": "unmeasured",
+      "edges": [
+        {
+          "kind": "test-execution",
+          "to": "test:admission-cache-contracts-tests"
+        },
+        {
+          "kind": "test-execution",
+          "to": "test:cache-build-lock-tests"
+        }
+      ]
+    },
+    {
+      "path": "admission-cache-contracts/source/lib/lean_release_legacy.py",
+      "owner": "admission-cache-contracts",
+      "surface": "product",
+      "cost": "unmeasured",
+      "edges": [
+        {
+          "kind": "test-execution",
+          "to": "test:admission-cache-contracts-tests"
+        },
+        {
+          "kind": "test-execution",
+          "to": "test:cache-build-lock-tests"
+        }
+      ]
+    },
+    {
+      "path": "admission-cache-contracts/source/lib/lean_release_verification.py",
+      "owner": "admission-cache-contracts",
+      "surface": "product",
+      "cost": "unmeasured",
+      "edges": [
+        {
+          "kind": "test-execution",
+          "to": "test:admission-cache-contracts-tests"
+        },
+        {
+          "kind": "test-execution",
+          "to": "test:cache-build-lock-tests"
+        }
+      ]
+    },
+    {
+      "path": "admission-cache-contracts/source/lib/lean_seed_contract.py",
+      "owner": "admission-cache-contracts",
+      "surface": "product",
+      "cost": "unmeasured",
+      "edges": [
+        {
+          "kind": "test-execution",
+          "to": "test:admission-cache-contracts-tests"
+        },
+        {
+          "kind": "test-execution",
+          "to": "test:cache-build-lock-tests"
+        }
+      ]
+    },
+    {
+      "path": "admission-cache-contracts/source/lib/lean_seed_support.py",
+      "owner": "admission-cache-contracts",
+      "surface": "product",
+      "cost": "unmeasured",
+      "edges": [
+        {
+          "kind": "test-execution",
+          "to": "test:admission-cache-contracts-tests"
+        },
+        {
+          "kind": "test-execution",
+          "to": "test:cache-build-lock-tests"
+        }
+      ]
+    },
+    {
+      "path": "admission-cache-contracts/source/lib/lean_seed_transport.py",
+      "owner": "admission-cache-contracts",
+      "surface": "product",
+      "cost": "unmeasured",
+      "edges": [
+        {
+          "kind": "test-execution",
+          "to": "test:admission-cache-contracts-tests"
+        },
+        {
+          "kind": "test-execution",
+          "to": "test:cache-build-lock-tests"
+        }
+      ]
+    },
+    {
+      "path": "admission-cache-contracts/source/lib/lean_seed_transport_fake.py",
+      "owner": "admission-cache-contracts",
+      "surface": "product",
+      "cost": "unmeasured",
+      "edges": [
+        {
+          "kind": "test-execution",
+          "to": "test:admission-cache-contracts-tests"
+        },
+        {
+          "kind": "test-execution",
+          "to": "test:cache-build-lock-tests"
+        }
+      ]
+    },
+    {
+      "path": "admission-cache-contracts/source/lib/pr_cache_contract.py",
+      "owner": "admission-cache-contracts",
+      "surface": "product",
+      "cost": "unmeasured",
+      "edges": [
+        {
+          "kind": "test-execution",
+          "to": "test:admission-cache-contracts-tests"
+        },
+        {
+          "kind": "test-execution",
+          "to": "test:cache-build-lock-tests"
+        }
+      ]
+    },
+    {
+      "path": "admission-cache-contracts/source/lib/runner_diagnostics_contract.py",
+      "owner": "admission-cache-contracts",
+      "surface": "product",
+      "cost": "unmeasured",
+      "edges": [
+        {
+          "kind": "test-execution",
+          "to": "test:admission-cache-contracts-tests"
+        },
+        {
+          "kind": "test-execution",
+          "to": "test:cache-build-lock-tests"
+        }
+      ]
+    },
+    {
+      "path": "admission-cache-contracts/src/lib.rs",
+      "owner": "admission-cache-contracts",
+      "surface": "product",
+      "cost": "unmeasured",
+      "edges": [
+        {
+          "kind": "test-execution",
+          "to": "test:admission-cache-contracts-tests"
+        },
+        {
+          "kind": "test-execution",
+          "to": "test:cache-build-lock-tests"
+        }
+      ]
+    },
+    {
+      "path": "admission-cache-contracts/src/main.rs",
+      "owner": "admission-cache-contracts",
+      "surface": "product",
+      "cost": "unmeasured",
+      "edges": [
+        {
+          "kind": "test-execution",
+          "to": "test:admission-cache-contracts-tests"
+        },
+        {
+          "kind": "test-execution",
+          "to": "test:cache-build-lock-tests"
+        }
+      ]
+    },
+    {
+      "path": "admission-cache-contracts/src/policy.rs",
+      "owner": "admission-cache-contracts",
+      "surface": "product",
+      "cost": "unmeasured",
+      "edges": [
+        {
+          "kind": "test-execution",
+          "to": "test:admission-cache-contracts-tests"
+        },
+        {
+          "kind": "test-execution",
+          "to": "test:cache-build-lock-tests"
+        }
+      ]
+    },
+    {
+      "path": "admission-cache-contracts/tests/archive.rs",
+      "owner": "admission-cache-contracts-tests",
+      "surface": "product",
+      "cost": "unmeasured",
+      "edges": [
+        {
+          "kind": "test-execution",
+          "to": "test:admission-cache-contracts-tests"
+        },
+        {
+          "kind": "test-execution",
+          "to": "test:cache-build-lock-tests"
+        }
+      ]
+    },
+    {
+      "path": "admission-cache-contracts/tests/cleanup.py",
+      "owner": "cache-build-lock-tests",
+      "surface": "product",
+      "cost": "unmeasured",
+      "edges": [
+        {
+          "kind": "test-execution",
+          "to": "test:admission-cache-contracts-tests"
+        },
+        {
+          "kind": "test-execution",
+          "to": "test:cache-build-lock-tests"
+        }
+      ]
+    },
+    {
+      "path": "admission-cache-contracts/tests/fixtures/build_lock_295.py",
+      "owner": "cache-build-lock-tests",
+      "surface": "product",
+      "cost": "unmeasured",
+      "edges": [
+        {
+          "kind": "test-execution",
+          "to": "test:admission-cache-contracts-tests"
+        },
+        {
+          "kind": "test-execution",
+          "to": "test:cache-build-lock-tests"
+        }
+      ]
+    },
+    {
+      "path": "admission-cache-contracts/tests/cli.rs",
+      "owner": "admission-cache-contracts-tests",
+      "surface": "product",
+      "cost": "unmeasured",
+      "edges": [
+        {
+          "kind": "test-execution",
+          "to": "test:admission-cache-contracts-tests"
+        },
+        {
+          "kind": "test-execution",
+          "to": "test:cache-build-lock-tests"
+        }
+      ]
     }
   ],
-  "project_edges": [],
+  "project_edges": [
+    {
+      "from": "script:cache-build-lock",
+      "kind": "test-execution",
+      "to": "test:cache-build-lock-tests"
+    },
+    {
+      "from": "script:cache-build-lock-tests",
+      "kind": "test-execution",
+      "to": "test:cache-build-lock-tests"
+    }
+  ],
   "execution_plans": {
     "test:readings-tests": {
       "operations": [
@@ -3344,6 +3824,20 @@
       ],
       "timeout_seconds": 600,
       "output_limit_bytes": 2097152
+    },
+    "test:admission-cache-contracts-tests": {
+      "operations": [
+        "test.admission-cache-contracts"
+      ],
+      "timeout_seconds": 600,
+      "output_limit_bytes": 2097152
+    },
+    "test:cache-build-lock-tests": {
+      "operations": [
+        "test.cache-build-lock"
+      ],
+      "timeout_seconds": 600,
+      "output_limit_bytes": 2097152
     }
   },
   "cost_models": {
@@ -3414,6 +3908,14 @@
     },
     {
       "test": "architecture-project-tests",
+      "cost": "unmeasured"
+    },
+    {
+      "test": "admission-cache-contracts-tests",
+      "cost": "unmeasured"
+    },
+    {
+      "test": "cache-build-lock-tests",
       "cost": "unmeasured"
     }
   ]
