@@ -668,42 +668,6 @@
       ]
     },
     {
-      "path": "tool-headroom/tests/command/outputs.json",
-      "owner": "tool-headroom-tests",
-      "surface": "product",
-      "cost": "unmeasured",
-      "edges": [
-        {
-          "kind": "test-execution",
-          "to": "test:tool-headroom-tests"
-        }
-      ]
-    },
-    {
-      "path": "tool-headroom/tests/command/replay.rs",
-      "owner": "tool-headroom-tests",
-      "surface": "product",
-      "cost": "unmeasured",
-      "edges": [
-        {
-          "kind": "test-execution",
-          "to": "test:tool-headroom-tests"
-        }
-      ]
-    },
-    {
-      "path": "tool-headroom/tests/command/survey.json",
-      "owner": "tool-headroom-tests",
-      "surface": "product",
-      "cost": "unmeasured",
-      "edges": [
-        {
-          "kind": "test-execution",
-          "to": "test:tool-headroom-tests"
-        }
-      ]
-    },
-    {
       "path": ".github/workflows/tool-headroom.yml",
       "owner": "host",
       "surface": "product",
