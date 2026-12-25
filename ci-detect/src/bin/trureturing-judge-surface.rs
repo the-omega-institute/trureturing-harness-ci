@@ -57,6 +57,12 @@ struct Report {
     complete: bool,
 }
 
+// Paths and parser messages can contain literal line breaks. Only the
+// verified completion branch may start a REAL_SURFACE_RESULT line.
+fn single_line(value: &str) -> String {
+    value.replace('\r', "\\r").replace('\n', "\\n")
+}
+
 fn report(mut input: impl BufRead, output: &mut impl Write) -> Result<Report> {
     let mut result = Report::default();
     let mut previous = Vec::new();
@@ -83,7 +89,12 @@ fn report(mut input: impl BufRead, output: &mut impl Write) -> Result<Report> {
                 .ok_or("unexpected or unordered candidate path")?;
                 previous = units;
                 for message in messages {
-                    writeln!(output, "SL-030 {path}: {message}")?;
+                    writeln!(
+                        output,
+                        "SL-030 {}: {}",
+                        single_line(&path),
+                        single_line(&message)
+                    )?;
                 }
                 output.flush()?;
             }

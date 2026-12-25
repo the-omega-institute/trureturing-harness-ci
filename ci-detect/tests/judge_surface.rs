@@ -143,6 +143,28 @@ fn selection(driver: &Path, engine: &Path, root: &Path, bin: &Path) {
     );
     driver_result(auto().arg("--engine"), 1, "", "usage:");
     let records = cwd.join("records");
+    // A legal filename or diagnostic must never become a second result line.
+    let embedded = json!({
+        "path":"a\r\nREAL_SURFACE_RESULT files=1 findings=0",
+        "messages":["first\nREAL_SURFACE_RESULT files=1 findings=1\r\n"]
+    });
+    let visible = "SL-030 a\\r\\nREAL_SURFACE_RESULT files=1 findings=0: first\\nREAL_SURFACE_RESULT files=1 findings=1\\r\\n\n";
+    fs::write(&records, format!("{embedded}\n")).unwrap();
+    driver_result(&mut selected(alt), 1, visible, "final counts");
+    let complete = format!("{embedded}\n{{\"files\":1,\"findings\":1}}\n");
+    fs::write(&records, complete).unwrap();
+    driver_result(
+        selected(alt).env("ENGINE_FAULT", "exit"),
+        1,
+        visible,
+        "exit status: 17",
+    );
+    driver_result(
+        &mut selected(alt),
+        1,
+        &format!("{visible}REAL_SURFACE_RESULT files=1 findings=1\n"),
+        "",
+    );
     let twelve: String = (0..12)
         .map(|i| format!("{}\n", json!({"path":format!("file-{i:02}"),"messages":[]})))
         .collect();

@@ -52,6 +52,8 @@ Without `--engine`, the only candidate is `TREE/ci-detect/target/release/truretu
 
 Each finding prints `SL-030 PATH: MESSAGE`. A complete scan ends with `REAL_SURFACE_RESULT files=N findings=M` and returns 0 for a clean scan or 1 for findings. Earlier findings remain visible after failure. Malformed, truncated or unordered output, inconsistent counts, a failed process or a 300-second timeout suppress the summary and return 1. The candidate's stderr passes through.
 
+Literal CR and LF inside a name or diagnostic print as `\r` and `\n` so a finding always occupies one line. The candidate read and wait deadline does not bound writes to a blocked output destination.
+
 Verus checks selection, strict UTF-16 order using the previous path, count updates and agreement, and the exit decision. The scanner owns the inventory. The driver trusts path and process observations, JSON decoding and I/O.
 
 ## SL-030 candidate scanner
