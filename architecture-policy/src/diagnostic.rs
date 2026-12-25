@@ -87,6 +87,15 @@ fn window(values: &[&str], other_len: usize, pos: usize, arrow: char) -> (String
 }
 
 pub fn ordered(expected: &[&str], actual: &[&str]) -> Check {
+    ordered_labels(expected, actual, "", "")
+}
+
+pub fn ordered_labels(
+    expected: &[&str],
+    actual: &[&str],
+    expected_label: &str,
+    actual_label: &str,
+) -> Check {
     fn bytes<'a>(items: &[&'a str]) -> Vec<&'a [u8]> {
         items.iter().map(|s| s.as_bytes()).collect()
     }
@@ -96,10 +105,19 @@ pub fn ordered(expected: &[&str], actual: &[&str]) -> Check {
     let (left, down) = window(expected, actual.len(), pos, '↓');
     let (right, up) = window(actual, expected.len(), pos, '↑');
     let mut lines = vec!["Assert.Equal() Failure: Collections differ".to_owned()];
-    lines.extend(down);
-    lines.push(format!("Expected: {left}"));
-    lines.push(format!("Actual:   {right}"));
-    lines.extend(up);
+    let width = expected_label.len().max(actual_label.len());
+    let label = |s: &str| {
+        if width == 0 {
+            String::new()
+        } else {
+            format!("{s:width$} ")
+        }
+    };
+    let pad = " ".repeat(label(expected_label).len());
+    lines.extend(down.map(|line| format!("{pad}{line}")));
+    lines.push(format!("Expected: {}{left}", label(expected_label)));
+    lines.push(format!("Actual:   {}{right}", label(actual_label)));
+    lines.extend(up.map(|line| format!("{pad}{line}")));
     fail(lines.join("\n"))
 }
 

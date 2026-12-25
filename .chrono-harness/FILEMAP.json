@@ -2658,6 +2658,54 @@
       ]
     },
     {
+      "path": "architecture-policy/src/registration.rs",
+      "owner": "architecture-policy",
+      "surface": "product",
+      "cost": "unmeasured",
+      "edges": [
+        {
+          "kind": "test-execution",
+          "to": "test:architecture-policy-tests"
+        }
+      ]
+    },
+    {
+      "path": "architecture-policy/src/registration/compile.rs",
+      "owner": "architecture-policy",
+      "surface": "product",
+      "cost": "unmeasured",
+      "edges": [
+        {
+          "kind": "test-execution",
+          "to": "test:architecture-policy-tests"
+        }
+      ]
+    },
+    {
+      "path": "architecture-policy/src/registration/schema.rs",
+      "owner": "architecture-policy",
+      "surface": "product",
+      "cost": "unmeasured",
+      "edges": [
+        {
+          "kind": "test-execution",
+          "to": "test:architecture-policy-tests"
+        }
+      ]
+    },
+    {
+      "path": "architecture-policy/src/registration/topology.rs",
+      "owner": "architecture-policy",
+      "surface": "product",
+      "cost": "unmeasured",
+      "edges": [
+        {
+          "kind": "test-execution",
+          "to": "test:architecture-policy-tests"
+        }
+      ]
+    },
+    {
       "path": "architecture-policy/src/scans.rs",
       "owner": "architecture-policy",
       "surface": "product",
@@ -2683,6 +2731,18 @@
     },
     {
       "path": "architecture-policy/tests/production.rs",
+      "owner": "architecture-policy-tests",
+      "surface": "product",
+      "cost": "unmeasured",
+      "edges": [
+        {
+          "kind": "test-execution",
+          "to": "test:architecture-policy-tests"
+        }
+      ]
+    },
+    {
+      "path": "architecture-policy/tests/registration.rs",
       "owner": "architecture-policy-tests",
       "surface": "product",
       "cost": "unmeasured",

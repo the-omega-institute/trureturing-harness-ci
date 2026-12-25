@@ -34,3 +34,9 @@ AUTHORS OR COPYRIGHT HOLDERS BE LIABLE FOR ANY CLAIM, DAMAGES OR OTHER
 LIABILITY, WHETHER IN AN ACTION OF CONTRACT, TORT OR OTHERWISE, ARISING FROM,
 OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE
 SOFTWARE.
+
+The registration module adapts the EngineeringProjectSchema, identity,
+registration, path validation and TestProjectTopologyPolicy contracts
+from StrataLint.Engineering and StrataLint.Engine at the same revision.
+The map-only JSON record visitor follows the repository's Apache-2.0
+admission-selftest/src/selftest_namespace/schema.rs implementation.

@@ -1,6 +1,6 @@
 # Architecture file policy
 
-The Rust library `architecture_policy` evaluates thirteen file-based methods of
+The Rust library `architecture_policy` evaluates thirteen file-based and three registration methods of
 `StrataLint.ArchitectureTests`. It has no command, process launcher, source
 archive, managed dependency, result writer or host configuration.
 
@@ -29,6 +29,68 @@ diagnostic, `InvalidOperation` reports a read failure and `UnsupportedSyntax`
 reports a decoding or XML error. Infrastructure diagnostics are native.
 `ArgumentOutOfRange` is reserved for compatibility with the other policy
 library. The caller owns timing, evidence, filtering and aggregate status.
+
+## Registration and topology
+
+Use `registration::METHODS` for three more individually timed calls. Each
+`method.execute(registration::Inputs { checkout, files, registered_sources })`
+returns the same `Observation` type as the file checks. Alternatively,
+`registration::evaluate` returns the three observations in order. Each
+call reads current inputs independently. Validate selection, identity
+coverage and outcomes directly in the caller. No report is needed.
+
+Supply the checkout root, the complete ordered candidate enumeration
+(`files`) and the separate ordered authenticated dictionary
+(`registered_sources`). Each entry in either slice is a `File`. Keep the
+original key, selected physical path and precedence. For the installed
+checkout, the complete enumeration already includes absent issued keys
+after local entries. Do not infer the dictionary from that enumeration.
+
+* The Compile check reads the manifest from the checkout when enumerated.
+  First check all registered patterns, then read each project in ordinal
+  path order, preferring the issued file over the checkout path. Only an
+  unqualified `Compile` with an unqualified `Include` participates.
+* Both topology checks append absent dictionary entries to the enumeration
+  and read the manifest and all case-sensitive `.cs` and `.csproj` entries
+  before binding. The script role precedes the sorted proof project list.
+  The debt calculation consumes declared references, including edges from
+  cross-cutting tests to other tests. The closed set of six debt kinds is
+  exhaustive. At least one local owned pair must avoid every debt endpoint.
+  External tests can fulfill product ownership but cannot witness that pair.
+
+The registration reader validates current and historical declarations, then
+binds current projects and visits declared references. It checks exact Compile
+members even if excluded. The original caller discards the expanded wildcard
+set, so only pattern validation and exact-input presence affect these facts.
+Invalid registration and XML return `UnsupportedSyntax`. Unreadable selected
+files return `InvalidOperation`. Parser diagnostics are native.
+
+Compile checks use the same document reader as the reference checks.
+An unqualified Compile element includes one in a reset default namespace.
+A qualified attribute such as `q:xmlns` leaves that namespace unchanged.
+The implicitly qualified `xml:Compile` and `xmlns:Compile` are excluded.
+Include must be an unqualified attribute. Each document loads completely
+before inspecting its elements. Projects remain in original path order.
+The Compile failure renderer uses the source order of declarations and
+the [detached element namespace rules](https://github.com/dotnet/runtime/blob/dc5fd7a8dce8309e4add8fd4bd5d8718f221b15a/src/libraries/System.Private.Xml.Linq/src/System/Xml/Linq/XLinq.cs#L306-L347).
+It recovers adjacent CDATA and text boundaries from the source while
+taking decoded values from the parsed document. A descendant in the
+`xmlns` namespace loads successfully but prevents serialization of that
+Compile item. The [xUnit formatter](https://github.com/xunit/assert.xunit/blob/3603bc6083cfd3cba20071b840bf04c4380eec33/Sdk/ArgumentFormatter.cs#L255-L275)
+reports a reflection failure in place of the whole item. This keeps the
+assertion failure and withholds the unprintable subtree's contents.
+
+Verus covers the prefix and substring tests, empty namespace decision,
+eligible Compile name, proof ordering, cardinality,
+ownership and edge debt decisions, normalized debt incidence and existence
+of an unaffected pair. Identity keys use one scalar per input scalar. The
+verified casing decision takes the Rust uppercase fallback and implements
+the simple Greek capitals and exceptions observed with .NET 10.0.3
+[OrdinalCasing](https://github.com/dotnet/runtime/blob/dc5fd7a8dce8309e4add8fd4bd5d8718f221b15a/src/libraries/System.Private.CoreLib/src/System/Globalization/OrdinalCasing.Icu.cs#L156-L185).
+Unicode tables, JSON object parsing, schema validation, reference traversal,
+group construction, input selection, XML parsing and diagnostic rendering
+remain trusted. Equivalence across every runtime or Unicode version and
+arbitrary XML subtree serialization has not been established.
 
 ## Scope and trust
 
@@ -109,6 +171,10 @@ under [Apache-2.0](LICENSE). See [NOTICE](NOTICE). The corresponding files
 are `Determinism/HangGuardRouting{,Tests}.cs`, `Runtime/BoundedProcessRunnerBudgetTests.cs`,
 `Runtime/ColdBuildBudgetReviewLineTests.cs`, `RepositoryIo/WorkflowTestProhibitionTests.cs`,
 `Dependencies/TestProjectTopologyPolicyTests.cs` and `Dependencies/DependencyDirectionTests.cs`.
+The registration checks also follow `RepositoryIo/EngineeringProjectRegistrationTests.cs`,
+`RepositoryLayout.cs`, and the fixed
+[engineering schema](https://github.com/the-omega-institute/trureturing-tools/tree/372fa6de8bc85967fceddb2be5e3226894c80fa1/tools/StrataLint.Engineering)
+and [registry and topology policies](https://github.com/the-omega-institute/trureturing-tools/tree/372fa6de8bc85967fceddb2be5e3226894c80fa1/tools/StrataLint.Engine/RepositoryIo).
 Test identities are from the
 [fixed Admission distribution](https://github.com/the-omega-institute/trureturing-harness-ci/releases/tag/current-admission-v0.1.0-alpha.92.pr.459).
 No old results are used at runtime.

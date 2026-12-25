@@ -518,4 +518,110 @@ pub fn xml_instruction(target: &[u8], suffix: &[u8], offset: usize, declared: bo
     }
     declared && offset == 0 && x == 120 && m == 109 && l == 108
 }
+
+/// The Compile XML assertion has different namespace and substring semantics
+/// from the project registration assertion.
+pub fn blueprint_pattern(pattern: &[u8], prefix: &[u8]) -> (hit: bool)
+    ensures hit == at(pattern, prefix, 0),
+{
+    matches_at(pattern, prefix, 0)
+}
+
+/// An empty default binding and the absence of a namespace both denote XNamespace.None.
+pub fn unqualified(namespace: Option<&[u8]>) -> (yes: bool)
+    ensures yes == match namespace { None => true, Some(ns) => ns@.len() == 0 },
+{
+    match namespace { None => true, Some(ns) => ns.is_empty() }
+}
+
+/// OrdinalCasing uses simple Greek capitals where Rust expands to two scalars.
+/// The pinned CLR does not fold the Unicode 17 Beria Erfe supplementary pairs.
+/// The supplied fallback is the single-scalar Rust uppercase or the input.
+pub fn ordinal_upper(c: u32, fallback: u32) -> (key: u32)
+    ensures
+        key == (if c == 0x131 || c == 0x17f || 0x16ebb <= c <= 0x16ed3 { c as int }
+            else if 0x1f80 <= c <= 0x1f87 || 0x1f90 <= c <= 0x1f97 || 0x1fa0 <= c <= 0x1fa7 { c + 8 }
+            else if c == 0x1fb3 || c == 0x1fc3 || c == 0x1ff3 { c + 9 }
+            else { fallback as int }),
+{
+    if c == 0x131 || c == 0x17f || matches!(c, 0x16ebb..=0x16ed3) { c }
+    else if matches!(c, 0x1f80..=0x1f87) || matches!(c, 0x1f90..=0x1f97)
+        || matches!(c, 0x1fa0..=0x1fa7) { c + 8 }
+    else if c == 0x1fb3 || c == 0x1fc3 || c == 0x1ff3 { c + 9 }
+    else { fallback }
+}
+
+pub fn forbidden_compile(unqualified: bool, name: &[u8], include: Option<&[u8]>, needle: &[u8]) -> (hit: bool)
+    ensures hit == (unqualified && name@ == "Compile".spec_bytes()
+        && match include {
+            Some(value) => exists|i: int| at(value, needle, i),
+            None => false,
+        }),
+{
+    if !unqualified || !equal(name, "Compile".as_bytes()) { return false; }
+    match include { None => false, Some(v) => contains_bytes(v, needle) }
+}
+
+fn contains_bytes(value: &[u8], needle: &[u8]) -> (found: bool)
+    ensures found == (exists|i: int| at(value, needle, i)),
+{
+    let mut i = 0;
+    loop
+        invariant
+            i <= value.len(),
+            forall|j: int| 0 <= j < i ==> !at(value, needle, j),
+        decreases value.len() - i,
+    {
+        if matches_at(value, needle, i) {
+            assert(at(value, needle, i as int));
+            return true;
+        }
+        if i == value.len() {
+            assert forall|j: int| !at(value, needle, j) by { if j >= i { assert(j == i || j > value.len()); } }
+            return false;
+        }
+        i += 1;
+    }
+}
+
+/// Membership in a group is by path. Test identity is case-insensitive.
+/// External records have already passed their per-product owner validation.
+pub fn production_debt(group: usize, local: usize, external: usize) -> (flags: (bool, bool))
+    ensures flags.0 == (group > 1), flags.1 == (local as int + external as int != 1),
+{
+    (group > 1, !((local == 1 && external == 0) || (local == 0 && external == 1)))
+}
+
+pub fn owner_debt(owner_matches: bool, references_owner: bool) -> (flags: (bool, bool))
+    ensures flags.0 == !owner_matches,
+        flags.1 == (owner_matches && !references_owner),
+{
+    (!owner_matches, owner_matches && !references_owner)
+}
+
+/// Check test-to-test edges for all test roles, including cross-cutting tests.
+pub fn edge_debt(owned: bool, test: bool, production_target: bool,
+    expected_target: bool, test_target: bool) -> (flags: (bool, bool))
+    ensures flags.0 == (owned && production_target && !expected_target),
+        flags.1 == (test && test_target),
+{
+    (owned && production_target && !expected_target, test && test_target)
+}
+
+/// Both endpoints of a debt are relevant to both members of the pair.
+/// The caller supplies the normalized (OrdinalIgnoreCase) identity keys.
+pub fn touches_pair(subject: &[u8], related: &[u8], test: &[u8], owner: &[u8]) -> (hit: bool)
+    ensures hit == (subject@ == test@ || subject@ == owner@
+        || related@ == test@ || related@ == owner@),
+{
+    equal(subject, test) || equal(subject, owner)
+        || equal(related, test) || equal(related, owner)
+}
+
+/// An empty enumeration or an enumeration with only affected pairs fails.
+pub fn has_clean_pair(affected: &[bool]) -> (found: bool)
+    ensures found == (exists|i: int| 0 <= i < affected.len() && !#[trigger] affected@[i]),
+{
+    first_failure(affected).is_some()
+}
 }
