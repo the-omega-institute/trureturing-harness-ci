@@ -61,6 +61,8 @@ fn main() -> Result<()> {
     verified_copy(Path::new(restore), &root.join("restore.tar.gz"), RESTORE)?;
     let src = root.join("source");
     fs::create_dir(&src)?;
+    // MSBuild reports the physical working directory even when TMPDIR is a link.
+    let src = src.canonicalize()?;
     // The CI pack is shallow. Materialize only the four Engine inputs and the proof files.
     let git = || {
         let mut cmd = Command::new("git");
