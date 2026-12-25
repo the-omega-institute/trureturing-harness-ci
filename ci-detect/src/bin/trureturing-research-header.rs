@@ -248,30 +248,70 @@ fn lean_entries(dir: &Path) -> u64 {
     count
 }
 
-// Match the shell's first-line slice without transcoding invalid input.
-// Each undecodable byte occupies one position in the character count.
+// GNU multibyte slicing accepts minimally encoded values above U+10FFFF.
+// This rule belongs only to preview length. Never use it to decode a module.
+fn preview_width(bytes: &[u8]) -> usize {
+    let width = bytes[0].leading_ones() as usize;
+    if !(2..=6).contains(&width) || width > bytes.len() {
+        return 1;
+    }
+    let unit = &bytes[..width];
+    if std::str::from_utf8(unit).is_ok() {
+        return width;
+    }
+    #[cfg(target_env = "gnu")]
+    if matches!(
+        unit,
+        [0xf4..=0xf7, ..]
+            | [0xf8, 0x88..=0xbf, ..]
+            | [0xf9..=0xfb, ..]
+            | [0xfc, 0x84..=0xbf, ..]
+            | [0xfd, ..]
+    ) && unit[1..].iter().all(|b| b & 0xc0 == 0x80)
+    {
+        return width;
+    }
+    1
+}
+
+// Count at most sixty positions without transcoding invalid input.
 fn preview(line: &[u8]) -> &[u8] {
     if byte_locale() {
         return &line[..line.len().min(60)];
     }
-    let mut remaining = 60;
     let mut end = 0;
-    for chunk in line.utf8_chunks() {
-        for ch in chunk.valid().chars() {
-            if remaining == 0 {
-                return &line[..end];
-            }
-            remaining -= 1;
-            end += ch.len_utf8();
-        }
-        let take = remaining.min(chunk.invalid().len());
-        remaining -= take;
-        end += take;
-        if remaining == 0 {
+    for _ in 0..60 {
+        if end == line.len() {
             break;
         }
+        end += preview_width(&line[end..]);
     }
     &line[..end]
+}
+
+// The installed first-line substitution drops NULs before both the
+// prefix check and the preview. Its source label is a compatibility string.
+fn first_line<'a>(data: &'a [u8], owner: &Path) -> std::borrow::Cow<'a, [u8]> {
+    let raw = data.split(|&b| b == b'\n').next().unwrap_or_default();
+    if !raw.contains(&0) {
+        return raw.into();
+    }
+    if cfg!(target_env = "gnu") {
+        let script = owner
+            .ancestors()
+            .nth(3)
+            .expect("installed tools directory")
+            .join("scripts/agent/header-check.sh");
+        eprintln!(
+            "{}: line 169: warning: command substitution: ignored null byte in input",
+            script.display()
+        );
+    }
+    raw.iter()
+        .copied()
+        .filter(|&b| b != 0)
+        .collect::<Vec<_>>()
+        .into()
 }
 
 fn file(
@@ -296,11 +336,10 @@ fn file(
     });
     let source = String::from_utf8_lossy(&data);
     let lines: Vec<_> = source.split_terminator('\n').collect();
-    let first = lines.first().copied().unwrap_or("");
-    if !first.starts_with("/- GID: ") {
+    let first = first_line(&data, owner);
+    if !first.starts_with(b"/- GID: ") {
         write!(out, "  ✗ {label}  <- 首行不是 '/- GID: …'，实为: ")?;
-        let raw = data.split(|&b| b == b'\n').next().unwrap_or_default();
-        out.write_all(preview(raw))?;
+        out.write_all(preview(&first))?;
         writeln!(out)?;
         return Ok(false);
     }
@@ -412,6 +451,39 @@ fn file(
     Ok(true)
 }
 
+// The published fixture reports the read error once and a range error
+// for each of the two loops. Preserve the GNU diagnostic format even though
+// both operations now run in process. Captured values contain digits only.
+fn fixture_limit(owner: &Path) -> u64 {
+    let values = directory_limits(owner).unwrap_or_else(|error| {
+        #[cfg(target_env = "gnu")]
+        {
+            let message = error.to_string();
+            let reason = message.split(" (os error").next().unwrap_or(&message);
+            eprintln!("grep: {}: {reason}", owner.display());
+        }
+        #[cfg(not(target_env = "gnu"))]
+        let _ = error;
+        Vec::new()
+    });
+    if let [limit] = values.as_slice() {
+        return limit.parse().unwrap_or_default();
+    }
+    #[cfg(target_env = "gnu")]
+    {
+        let argument = if values.is_empty() {
+            "''".to_string()
+        } else {
+            format!("$'{}'", values.join("\\n"))
+        };
+        for _ in 0..2 {
+            eprintln!("seq: invalid floating point argument: {argument}");
+            eprintln!("Try 'seq --help' for more information.");
+        }
+    }
+    0
+}
+
 fn selftest(owner: &Path, out: &mut impl Write) -> Result<i32> {
     let temp = tempfile::tempdir()?;
     let base = temp.path();
@@ -420,11 +492,7 @@ fn selftest(owner: &Path, out: &mut impl Write) -> Result<i32> {
         .args(["init", "-q"])
         .arg(base)
         .status()?;
-    let limits = directory_limits(owner).unwrap_or_default();
-    let limit = match limits.as_slice() {
-        [n] => n.parse::<u64>().unwrap_or_default(),
-        _ => 0,
-    };
+    let limit = fixture_limit(owner);
     for folder in ["Blueprint/X/sub", "Library/Y", "D5/S3/Z/sub", "Problems"] {
         fs::create_dir_all(base.join(folder))?;
     }

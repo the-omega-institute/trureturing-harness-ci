@@ -85,3 +85,10 @@ the published listing operations. An unreadable directory can therefore
 yield a zero count. The detached selftest decides its result from the five
 observations even if Git initialization returns a nonzero status. Neither
 case establishes repository integrity.
+
+On GNU Linux the first-line preview retains the installed byte and character
+boundaries. A NUL is omitted before the prefix check, with one warning per
+affected first line. The missing or ambiguous selftest declaration still
+fails both range expansions. The script location and utility names in
+these diagnostics are [legacy output labels](https://github.com/the-omega-institute/trureturing-tools/blob/bfcfe857c05f53e83ab9ae44bfef301f3e5f1ba9/tools/scripts/agent/header-check.sh#L169).
+The Rust command performs the reads, formatting and range checks itself.

@@ -140,10 +140,8 @@ fn main() {
     );
     // A first-line preview counts bytes in C and characters in a UTF-8 locale.
     // Retain the original bytes even when a character cannot be decoded.
-    let mut line = vec![b'x'; 57];
-    line.extend_from_slice(b"\xe2\x82\xac\xffaz");
-    for (locale, end) in [("C", 60), ("C.UTF-8", 62)] {
-        fs::write(&m, &line).unwrap();
+    let preview = |locale: &str, bytes: &[u8], shown: &[u8], warning: &[u8]| {
+        fs::write(&m, bytes).unwrap();
         let result = Command::new(&binary)
             .current_dir(root)
             .env("PATH", root)
@@ -153,12 +151,35 @@ fn main() {
             .output()
             .unwrap();
         assert_eq!(result.status.code(), Some(1));
-        assert!(result.stderr.is_empty());
+        assert_eq!(result.stderr, warning);
         assert!(
             result
                 .stdout
-                .ends_with(&[&line[..end], b"\n", BAD.as_bytes()].concat())
+                .ends_with(&[shown, b"\n", BAD.as_bytes()].concat())
         );
+    };
+    let line = [&[b'x'; 57][..], b"\xe2\x82\xac\xffaz"].concat();
+    preview("C", &line, &line[..60], b"");
+    preview("C.UTF-8", &line, &line[..62], b"");
+    #[cfg(target_env = "gnu")]
+    {
+        for (token, width) in [
+            (&b"\xf4\x90\x80\x80"[..], 4),
+            (b"\xf8\x88\x80\x80\x80", 5),
+            (b"\xfc\x84\x80\x80\x80\x80", 6),
+            (b"\xf8\x87\xbf\xbf\xbf", 1),
+            (b"\xed\xa0\x80", 1),
+            (b"\xe2\x82", 1),
+        ] {
+            let raw = [&[b'x'; 59][..], token, b"yz\n"].concat();
+            preview("C.UTF-8", &raw, &raw[..59 + width], b"");
+        }
+        let script = install.join("header-check/tools/scripts/agent/header-check.sh");
+        let warning = format!(
+            "{}: line 169: warning: command substitution: ignored null byte in input\n",
+            script.display()
+        );
+        preview("C", b"a\0b\0cd\n", b"abcd", warning.as_bytes());
     }
     fs::write(&m, HEADER).unwrap();
     expect(&[MODULE], 0, &accept(6, 1));
@@ -312,6 +333,39 @@ fn main() {
                 .ends_with("header-check --selftest: 全部通过\n".as_bytes())
         );
         assert_eq!(test.stdout.iter().filter(|&&b| b == b'\n').count(), 6);
+        assert_eq!(fs::read_dir(root.join("tmp")).unwrap().count(), 0);
+    }
+    // The detached fixture has two independent limit-sized ranges. Preserve
+    // their diagnostics when the installed numeric declaration is unavailable.
+    #[cfg(target_env = "gnu")]
+    for (values, argument) in [
+        (None, "''"),
+        (Some(String::new()), "''"),
+        (Some(LIMITS.repeat(2)), "$'96\\n96'"),
+    ] {
+        let mut expected = String::new();
+        if let Some(value) = values {
+            fs::write(&owner, value).unwrap();
+        } else {
+            fs::remove_file(&owner).unwrap();
+            expected.push_str(&format!(
+                "grep: {}: No such file or directory\n",
+                owner.display()
+            ));
+        }
+        expected.push_str(&format!("seq: invalid floating point argument: {argument}\nTry 'seq --help' for more information.\n").repeat(2));
+        let result = Command::new(&binary)
+            .current_dir(root)
+            .env("PATH", root)
+            .env("LC_ALL", "C")
+            .env("TMPDIR", root.join("tmp"))
+            .env("HEADER_ROOT", root)
+            .args(["header-check", "--selftest"])
+            .output()
+            .unwrap();
+        assert_eq!(result.status.code(), Some(1));
+        assert_eq!(result.stderr, expected.as_bytes());
+        assert_eq!(result.stdout.iter().filter(|&&b| b == b'\n').count(), 6);
         assert_eq!(fs::read_dir(root.join("tmp")).unwrap().count(), 0);
     }
 }
