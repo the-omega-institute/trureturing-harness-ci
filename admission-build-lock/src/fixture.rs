@@ -151,7 +151,7 @@ fn scenario(
     symlink(env::current_exe()?, bin.join("dotnet"))?;
     let mut path = bin.into_os_string();
     path.push(":");
-    path.push(env::var_os("PATH").ok_or_else(|| io::Error::other("PATH"))?);
+    path.push(env::var_os("PATH").ok_or_else(|| io::Error::other("KeyError: 'PATH'"))?);
     let mut cmd = Command::new("bash");
     cmd.env("FULL_BUILD", "1")
         .env("PATH", path)

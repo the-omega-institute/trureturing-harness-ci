@@ -1081,3 +1081,42 @@ fn a_readable_non_fifo_is_copied_before_git() {
     assert!(text.contains("FileNotFoundError: [Errno 2]"), "{text}");
     assert!(text.contains(": 'git'\n"), "{text}");
 }
+
+#[test]
+fn missing_path_is_reported_after_git_setup_before_launch() {
+    if env::var_os("PATH").is_some() {
+        // Isolate the absent variable from the concurrent tests.
+        let _guard = FORK_GUARD.lock().unwrap();
+        let child = Command::new(env::current_exe().unwrap())
+            .args([
+                "--exact",
+                "tests::missing_path_is_reported_after_git_setup_before_launch",
+            ])
+            .env_remove("PATH")
+            .output()
+            .unwrap();
+        let stdout = String::from_utf8_lossy(&child.stdout);
+        assert!(child.status.success(), "{stdout}");
+        assert!(stdout.contains("KeyError: 'PATH'"), "{stdout}");
+
+        let repo = checkout(false);
+        let mut restored = Double::default();
+        assert_eq!(
+            run(args(repo.path(), CASE), &mut restored, &mut io::sink()),
+            0
+        );
+        assert_eq!(restored.git.len(), 5);
+        assert!(!restored.dir.exists());
+        return;
+    }
+    let repo = checkout(false);
+    let mut fake = Double::default();
+    let mut err = Vec::new();
+    assert_eq!(run(args(repo.path(), CASE), &mut fake, &mut err), 1);
+    assert_eq!(fake.git.len(), 5);
+    assert!(fake.trace.borrow().is_empty());
+    assert!(!fake.dir.exists());
+    let text = String::from_utf8(err).unwrap();
+    assert!(text.contains("\nKeyError: 'PATH'\n"), "{text}");
+    io::stdout().write_all(text.as_bytes()).unwrap();
+}
