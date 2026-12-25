@@ -2,10 +2,10 @@
 use crate::{FailureKind, assertion, policy};
 
 pub fn quoted(text: &str) -> String {
-    quoted_limit(text, 50, true)
+    quoted_limit(text, 50)
 }
 
-fn quoted_limit(text: &str, limit: usize, escape_quotes: bool) -> String {
+fn quoted_limit(text: &str, limit: usize) -> String {
     // Collection formatting escapes the value before clipping the UTF-16
     // display. A split surrogate is replaced when the message is encoded.
     let mut escaped = String::new();
@@ -22,7 +22,7 @@ fn quoted_limit(text: &str, limit: usize, escape_quotes: bool) -> String {
             '\x0c' => escaped.push_str("\\f"),
             '\r' => escaped.push_str("\\r"),
             c if c < ' ' => escaped.push_str(&format!("\\x{:02x}", c as u32)),
-            '"' if escape_quotes => escaped.push_str("\\\""),
+            '"' => escaped.push_str("\\\""),
             '\\' => escaped.push_str("\\\\"),
             _ => escaped.push(ch),
         }
@@ -101,33 +101,41 @@ pub fn strings(expected: &str, actual: &str) -> String {
         .zip(actual.encode_utf16())
         .take_while(|(a, b)| a == b)
         .count();
-    // The comparison window is 41 UTF-16 units, centered when possible.
-    let shorter = expected
-        .encode_utf16()
-        .count()
-        .min(actual.encode_utf16().count());
-    let start = pos.saturating_sub(20).min(shorter.saturating_sub(41));
+    // Each side gets its own 41-unit raw UTF-16 window. String differences
+    // preserve Unicode in the console. TRX encoding belongs to the writer.
     let render = |s: &str| {
+        let length = s.encode_utf16().count();
+        let start = policy::string_start(pos, length);
         let mut input = s.encode_utf16().skip(start);
-        let units = input.by_ref().take(41).collect::<Vec<_>>();
-        let suffix = if input.next().is_some() { "···" } else { "" };
-        let prefix = if start > 0 { "···" } else { "" };
-        format!(
-            "{prefix}{}{suffix}",
-            quoted_limit(&String::from_utf16_lossy(&units), 41 * 4, false)
-        )
+        let mut shown = if start > 0 {
+            String::from("···\"")
+        } else {
+            String::from("\"")
+        };
+        for ch in String::from_utf16_lossy(&input.by_ref().take(41).collect::<Vec<_>>()).chars() {
+            match ch {
+                '\r' => shown.push_str("\\r"),
+                '\n' => shown.push_str("\\n"),
+                '\t' => shown.push_str("\\t"),
+                '\\' => shown.push_str("\\\\"),
+                _ => shown.push(ch),
+            }
+        }
+        shown.push('"');
+        if input.next().is_some() {
+            shown.push_str("···");
+        }
+        let pad = " ".repeat(11 + pos - start + if start > 0 { 3 } else { 0 });
+        (shown, (pos < length).then_some(pad))
     };
-    let pad = " ".repeat(11 + pos - start + if start > 0 { 3 } else { 0 });
+    let (expected, down) = render(expected);
+    let (actual, up) = render(actual);
     let mut msg = String::from("Assert.Equal() Failure: Strings differ");
-    if pos < expected.encode_utf16().count() {
+    if let Some(pad) = down {
         msg.push_str(&format!("\n{pad}↓ (pos {pos})"));
     }
-    msg.push_str(&format!(
-        "\nExpected: {}\nActual:   {}",
-        render(expected),
-        render(actual)
-    ));
-    if pos < actual.encode_utf16().count() {
+    msg.push_str(&format!("\nExpected: {expected}\nActual:   {actual}"));
+    if let Some(pad) = up {
         msg.push_str(&format!("\n{pad}↑ (pos {pos})"));
     }
     msg

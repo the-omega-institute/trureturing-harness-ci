@@ -470,3 +470,117 @@ fn all_csharp_line_terminators_preserve_directive_boundaries() {
         }
     }
 }
+
+#[test]
+fn directive_whitespace_and_nested_disabled_comments_keep_live_methods() {
+    for prefix in ["\u{feff}#", "\u{1a}#", "#\u{feff}", "#\u{1a}"] {
+        let conditional = format!(
+            "#if false\n// ignored\n{prefix}else\nbool Other(string path) => System.IO.File.Exists(path);\n#endif\n"
+        );
+        let source = WRAPPERS.replace("void Delete", &format!("{conditional}void Delete"));
+        assert!(
+            failed(&wrapper(&source), FailureKind::Assertion).ends_with(".IdentifierNameSyntax)")
+        );
+    }
+    let nested = "#if true\n#if false\n/*\n#endif\nbool Other(string path) => System.IO.File.Exists(path);\n#endif\n";
+    let source = WRAPPERS.replace("void Delete", &format!("{nested}void Delete"));
+    assert!(failed(&wrapper(&source), FailureKind::Assertion).ends_with(".IdentifierNameSyntax)"));
+}
+
+#[test]
+fn string_diff_positions_are_independent_for_each_side() {
+    let common = "p".repeat(28);
+    let expected = format!("{common}a");
+    let actual = format!("{common}b{}", "p".repeat(64));
+    let source = WRAPPERS
+        .replace("string path", &format!("string {expected}"))
+        .replace("TemporaryPath(path)", &format!("TemporaryPath({actual})"));
+    let row = wrapper(&source);
+    let message = failed(&row, FailureKind::Assertion);
+    assert!(message.contains(&format!(
+        "Expected: \"{expected}\"\nActual:   ···\"{}b{}\"···",
+        "p".repeat(20),
+        "p".repeat(20)
+    )));
+    assert!(message.ends_with(&format!("\n{}↑ (pos 28)", " ".repeat(34))));
+    let source = WRAPPERS.replace("TemporaryPath(path)", "TemporaryPath(path + \"🪄\")");
+    assert!(failed(&wrapper(&source), FailureKind::Assertion).contains(r#""🪄""#));
+}
+
+#[test]
+fn directive_spacing_applies_to_definitions_and_both_conditional_arms() {
+    let guarded = "System.IO.File.Exists(EnsureTemporaryPath(path))";
+    let unguarded = "System.IO.File.Exists(path)";
+    let method = |arg| format!("bool Other(string path) => {arg};");
+    for w in ["\u{1a}", "\u{feff}", "\u{a0}", "\t"] {
+        for name in [format!("{w}ON"), format!("ON{w}")] {
+            for (definitions, condition) in [
+                (format!("#define {name}"), "ON"),
+                (format!("#define ON\n#undef {name}"), "!ON"),
+            ] {
+                let body = format!(
+                    "#if {condition}\n{}\n#else\n{}\n#endif\n",
+                    method(unguarded),
+                    method(guarded)
+                );
+                let source = format!(
+                    "{definitions}\n{}",
+                    WRAPPERS.replace("void Delete", &format!("{body}void Delete"))
+                );
+                assert!(
+                    failed(&wrapper(&source), FailureKind::Assertion)
+                        .ends_with(".IdentifierNameSyntax)")
+                );
+            }
+        }
+        for arm in ["else", "elif tr\\u0075e"] {
+            for (test, first, second) in
+                [("false", guarded, unguarded), ("true", unguarded, guarded)]
+            {
+                let body = format!(
+                    "{w}#{w}if {test}\r{}\u{85}{w}#{w}{arm}{w}\u{2028}{}\u{2029}#{w}endif\r\n",
+                    method(first),
+                    method(second)
+                );
+                let source = WRAPPERS.replace("void Delete", &format!("{body}void Delete"));
+                assert!(
+                    failed(&wrapper(&source), FailureKind::Assertion)
+                        .ends_with(".IdentifierNameSyntax)")
+                );
+                assert_eq!(
+                    wrapper(&source.replace(unguarded, guarded)).outcome,
+                    Outcome::Passed
+                );
+            }
+        }
+    }
+}
+
+#[test]
+fn string_diff_repositions_only_the_long_side_at_the_window_boundary() {
+    for common in [20, 21, 23, 24, 28, 40, 56] {
+        let prefix = "p".repeat(common);
+        let short = format!("{prefix}a");
+        let long = format!("{prefix}b{}", "y".repeat(52));
+        let short_pad = if common > 40 { 54 } else { 11 + common };
+        let long_pad = if common > 20 { 34 } else { 11 + common };
+        for (left, right, down, up) in [
+            (&short, &long, short_pad, long_pad),
+            (&long, &short, long_pad, short_pad),
+        ] {
+            let source = WRAPPERS
+                .replace("string path", &format!("string {left}"))
+                .replace("TemporaryPath(path)", &format!("TemporaryPath({right})"));
+            let row = wrapper(&source);
+            let text = failed(&row, FailureKind::Assertion);
+            assert_eq!(
+                text.lines().nth(1).unwrap(),
+                format!("{}↓ (pos {common})", " ".repeat(down))
+            );
+            assert_eq!(
+                text.lines().last().unwrap(),
+                format!("{}↑ (pos {common})", " ".repeat(up))
+            );
+        }
+    }
+}

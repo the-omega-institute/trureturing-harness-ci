@@ -279,19 +279,6 @@ pub fn matching_end(events: &[bool]) -> (end: Option<usize>)
     None
 }
 
-pub enum Branch { First, Alternative, ElseIf, Disabled }
-pub fn select_branch(enabled: bool, alternative: bool, elif: bool) -> (choice: Branch)
-    ensures
-        (choice is First) == enabled,
-        (choice is Alternative) == (!enabled && alternative && !elif),
-        (choice is ElseIf) == (!enabled && alternative && elif),
-        (choice is Disabled) == (!enabled && !alternative),
-{
-    if enabled { Branch::First }
-    else if !alternative { Branch::Disabled }
-    else if elif { Branch::ElseIf }
-    else { Branch::Alternative }
-}
 
 pub fn window_start(index: usize, length: usize) -> (start: usize)
     ensures start == if index <= 2 || length <= 5 { 0int }
@@ -301,12 +288,6 @@ pub fn window_start(index: usize, length: usize) -> (start: usize)
     else if index - 2 < length - 5 { index - 2 } else { length - 5 }
 }
 
-pub fn outer_arm(events: &[bool]) -> (outer: bool)
-    ensures outer == (2 * count(events@) == events.len() + 1),
-{
-    let opens = count_marked(events);
-    opens > 0 && opens - 1 == events.len() - opens
-}
 
 pub fn symbol(name: Vec<u8>, yes:&[u8], no:&[u8]) -> (expression: Condition)
     ensures
@@ -376,5 +357,203 @@ pub fn line_view(s:&[u8]) -> (out:Vec<u8>)
         i+=1;
     }
     out
+}
+pub fn string_start(index: usize, length: usize) -> (start: usize)
+    ensures start <= index, start <= length,
+        start == if index <= 20 || length <= 41 { 0int }
+        else if index - 20 < length - 41 { index - 20 } else { length - 41 },
+{
+    if index <= 20 || length <= 41 { 0 }
+    else if index - 20 < length - 41 { index - 20 } else { length - 41 }
+}
+
+pub fn directive_space(c:u32) -> (accepted:bool)
+    ensures accepted == space(c),
+{
+    matches!(c, 9..=13 | 26 | 32 | 133 | 160 | 5760 | 8192..=8202 | 8232 | 8233 | 8239 | 8287 | 12288 | 65279)
+}
+
+pub enum Directive { Open, Close, Alternative, ElseIf, Other }
+
+// The line view has already exposed all C# line boundaries. A directive
+// requires # at the first non-whitespace character on its own line.
+pub fn first_token(line:&[u32]) -> (start:usize)
+    ensures
+        start<=line.len(),
+        forall|j:int| 0<=j<start ==> #[trigger] space(line@[j]),
+        start<line.len() ==> !space(line@[start as int]),
+{
+    let mut i=0;
+    while i<line.len()
+        invariant i<=line.len(), forall|j:int| 0<=j<i ==> #[trigger] space(line@[j]),
+        decreases line.len()-i,
+    {
+        if !directive_space(line[i]){return i;}
+        i+=1;
+    }
+    i
+}
+
+pub open spec fn space(c:u32) -> bool {
+    9 <= c <= 13 || c == 26 || c == 32 || c == 133 || c == 160
+        || c == 5760 || 8192 <= c <= 8202 || c == 8232 || c == 8233 || c == 8239
+        || c == 8287 || c == 12288 || c == 65279
+}
+
+pub fn directive(word:&[u8]) -> (kind:Directive)
+    ensures
+        (kind is Open) == (word@ == seq![105u8,102u8]),
+        (kind is Close) == (word@ == seq![101u8,110u8,100u8,105u8,102u8]),
+        (kind is Alternative) == (word@ == seq![101u8,108u8,115u8,101u8]),
+        (kind is ElseIf) == (word@ == seq![101u8,108u8,105u8,102u8]),
+        (kind is Other) == (!(kind is Open) && !(kind is Close) && !(kind is Alternative) && !(kind is ElseIf)),
+{
+    if same_bytes(word,&[105,102]) {Directive::Open}
+    else if same_bytes(word,&[101,110,100,105,102]) {Directive::Close}
+    else if same_bytes(word,&[101,108,115,101]) {Directive::Alternative}
+    else if same_bytes(word,&[101,108,105,102]) {Directive::ElseIf}
+    else {Directive::Other}
+}
+
+pub fn selected_span(open:usize,body:usize,alternative:Option<usize>,close:usize,after:usize,len:usize)
+    -> (span:Option<(usize,usize,usize,usize)>)
+    ensures
+        span.is_some() == (open < body && body <= close && close < after && after <= len
+            && (alternative.is_none() || body <= alternative.unwrap() <= close)),
+        span.is_some() ==> span.unwrap() == (open,body,
+            if alternative.is_some(){alternative.unwrap()}else{close},after),
+{
+    let boundary=match alternative {Some(position)=>position,None=>close};
+    if open<body && body<=boundary && boundary<=close && close<after && after<=len{
+        Some((open,body,boundary,after))
+    }else{None}
+}
+
+pub fn directive_line(line:&[u32]) -> (found:bool)
+    ensures found == (exists|i:int| 0<=i<line.len() && line@[i]==35
+        && forall|j:int| 0<=j<i ==> #[trigger] space(line@[j])),
+{
+    let start=first_token(line);
+    let yes=start<line.len() && line[start]==35;
+    proof {
+        if yes {
+            assert(line@[start as int]==35);
+            assert(forall|j:int| 0<=j<start ==> #[trigger] space(line@[j]));
+        } else {
+            assert forall|i:int| 0<=i<line.len() && line@[i]==35 implies
+                !(forall|j:int| 0<=j<i ==> #[trigger] space(line@[j])) by {
+                if i<start {assert(space(line@[i]));}
+                else if i>start {assert(!space(line@[start as int]));}
+            }
+        }
+    }
+    yes
+}
+
+pub fn directive_padding(c:u32) -> (pad:bool)
+    ensures pad == (space(c) && c!=10 && c!=13),
+{
+    c!=10 && c!=13 && directive_space(c)
+}
+
+// The projection has replaced all directive padding with ASCII spaces.
+pub fn skip_padding(line:&[u8], from:usize) -> (i:usize)
+    requires from <= line.len(),
+    ensures
+        from<=i<=line.len(), i<line.len() ==> line@[i as int]!=32,
+        forall|j:int| from<=j<i ==> #[trigger] line@[j]==32,
+{
+    let mut i=from;
+    while i<line.len() && line[i]==32
+        invariant from<=i<=line.len(), forall|j:int| from<=j<i ==> #[trigger] line@[j]==32,
+        decreases line.len()-i,
+    {i+=1;}
+    i
+}
+
+pub open spec fn word_char(c:u8) -> bool {
+    65<=c<=90 || 97<=c<=122 || 48<=c<=57 || c==95
+}
+
+pub fn directive_event(line:&[u8]) -> (event:(usize,usize,usize,Directive))
+    ensures
+        event.0<=event.1<=line.len(),
+        forall|i:int| 0<=i<event.0 ==> #[trigger] line@[i]==32,
+        event.0<line.len() ==> line@[event.0 as int]!=32,
+        event.0==line.len() || line@[event.0 as int]!=35 ==> event.3 is Other,
+        event.0<line.len() && line@[event.0 as int]==35 ==> (
+            event.0<event.1 && (event.1<line.len() ==> line@[event.1 as int]!=32)
+            && forall|i:int| event.0<i<event.1 ==> #[trigger] line@[i]==32),
+        event.1<=event.2<=line.len(),
+        forall|i:int| event.1<=i<event.2 ==> word_char(#[trigger] line@[i]),
+        event.0<event.1 && event.2<line.len() ==> !word_char(line@[event.2 as int]),
+        (event.3 is Open) == (line@.subrange(event.1 as int,event.2 as int)==seq![105u8,102u8]),
+        (event.3 is Close) == (line@.subrange(event.1 as int,event.2 as int)==seq![101u8,110u8,100u8,105u8,102u8]),
+        (event.3 is Alternative) == (line@.subrange(event.1 as int,event.2 as int)==seq![101u8,108u8,115u8,101u8]),
+        (event.3 is ElseIf) == (line@.subrange(event.1 as int,event.2 as int)==seq![101u8,108u8,105u8,102u8]),
+        event.3 is ElseIf ==> event.1+4<=line.len()
+            && line@.subrange(event.1 as int,event.1+4)==seq![101u8,108u8,105u8,102u8],
+{
+    let at=skip_padding(line,0);
+    if at==line.len() || line[at]!=35 {
+        assert(line@.subrange(at as int,at as int).len()==0);
+        return (at,at,at,Directive::Other);
+    }
+    let first=skip_padding(line,at+1);
+    let mut end=first;
+    while end<line.len()
+        invariant first<=end<=line.len(),
+            forall|i:int| first<=i<end ==> word_char(#[trigger] line@[i]),
+        ensures first<=end<=line.len(), end<line.len() ==> !word_char(line@[end as int]),
+            forall|i:int| first<=i<end ==> word_char(#[trigger] line@[i]),
+        decreases line.len()-end,
+    {
+        let c=line[end];
+        if !matches!(c, 65..=90 | 97..=122 | 48..=57 | 95) {
+            assert(!word_char(line@[end as int]));
+            break;
+        }
+        end+=1;
+    }
+    let token=&line[first..end];
+    let kind=directive(token);
+    proof {
+        assert(token@ =~= line@.subrange(first as int,end as int));
+        if kind is ElseIf {assert(end==first+4);}
+    }
+    (at, first, end, kind)
+}
+
+// Depth counts nested conditionals below the currently disabled arm.
+// Only a sibling alternative or the matching close terminates the mask.
+pub enum Step { Continue(usize), Close(usize), Alternative(usize), ElseIf(usize,usize), Invalid }
+
+pub fn disabled_step(depth:usize,kind:Directive,open:usize,at:usize,word:usize,stop:usize,len:usize)
+    -> (result:Step)
+    ensures
+        (result is Invalid) == (open>=at || at>word || word>stop || stop>len
+            || (kind is Open && depth==usize::MAX)
+            || (kind is Alternative && depth==0 && open+8>stop)
+            || (kind is ElseIf && depth==0 && word+4>stop)),
+        !(result is Invalid) ==> (
+            ((result is Close) == (depth==0 && kind is Close))
+            && ((result is Alternative) == (depth==0 && kind is Alternative))
+            && ((result is ElseIf) == (depth==0 && kind is ElseIf))),
+        result is Continue ==> result->Continue_0 ==
+            (if kind is Open {depth+1} else if kind is Close {depth-1} else {depth as int}),
+        result is Close ==> result->Close_0==stop,
+        result is Alternative ==> result->Alternative_0==stop && open+8<=stop,
+        result is ElseIf ==> result->ElseIf_0==at && result->ElseIf_1==word && word+4<=stop,
+{
+    if open>=at || at>word || word>stop || stop>len {return Step::Invalid;}
+    match kind {
+        Directive::Open => if depth==usize::MAX {Step::Invalid} else {Step::Continue(depth+1)},
+        Directive::Close => if depth==0 {Step::Close(stop)} else {Step::Continue(depth-1)},
+        Directive::Alternative if depth==0 =>
+            if stop-open<8 {Step::Invalid} else {Step::Alternative(stop)},
+        Directive::ElseIf if depth==0 =>
+            if stop-word<4 {Step::Invalid} else {Step::ElseIf(at,word)},
+        _ => Step::Continue(depth),
+    }
 }
 }

@@ -263,37 +263,47 @@ fn active_source(source: &str, root: Node<'_>) -> Result<Option<String>, (Failur
     let mut changes = descendants(root, "preproc_define");
     changes.extend(descendants(root, "preproc_undef"));
     changes.sort_by_key(Node::start_byte);
-    let mut history = Vec::new();
-    for change in changes
-        .into_iter()
-        .take_while(|n| n.start_byte() < condition.start_byte())
-    {
-        let arg = change
-            .named_child(0)
-            .ok_or_else(|| unsupported("missing preprocessor symbol"))?;
-        let name = text(source, arg)
-            .split("//")
-            .next()
-            .unwrap_or_default()
-            .trim();
-        history.push((identifier_value(name), change.kind() == "preproc_define"));
+    for &condition in &events {
+        let mut history = Vec::new();
+        for change in changes
+            .iter()
+            .take_while(|n| n.start_byte() < condition.start_byte())
+        {
+            let arg = change
+                .named_child(0)
+                .ok_or_else(|| unsupported("missing preprocessor symbol"))?;
+            let name = text(source, arg)
+                .split("//")
+                .next()
+                .unwrap_or_default()
+                .trim_matches(|c: char| policy::directive_space(c as u32));
+            history.push((identifier_value(name), change.kind() == "preproc_define"));
+        }
+        let history = history
+            .iter()
+            .map(|(s, defined)| (s.as_bytes(), *defined))
+            .collect::<Vec<_>>();
+        let ast = condition
+            .child_by_field_name("condition")
+            .and_then(|test| condition_ast(source, test, 128))
+            .ok_or_else(|| unsupported("unsupported C# preprocessor condition"))?;
+        let open = source[..condition.start_byte()]
+            .rfind('#')
+            .ok_or_else(|| unsupported("missing #if"))?;
+        let enabled = policy::evaluate(&ast, &history);
+        if !enabled {
+            return disabled(source, open, condition.end_byte()).map(Some);
+        }
     }
-    let history = history
-        .iter()
-        .map(|(s, defined)| (s.as_bytes(), *defined))
-        .collect::<Vec<_>>();
-    let ast = condition
-        .child_by_field_name("condition")
-        .and_then(|test| condition_ast(source, test, 128))
-        .ok_or_else(|| unsupported("unsupported C# preprocessor condition"))?;
     let open = source[..condition.start_byte()]
         .rfind('#')
         .ok_or_else(|| unsupported("missing #if"))?;
-    let enabled = policy::evaluate(&ast, &history);
-    if !enabled {
-        return disabled(source, open, condition.end_byte()).map(Some);
-    }
     events.extend(descendants(root, "preproc_endif"));
+    events.extend(
+        descendants(root, "preproc_invalid")
+            .into_iter()
+            .filter(|n| identifier_value(text(source, *n).trim()) == "endif"),
+    );
     events.sort_by_key(Node::start_byte);
     let opens = events
         .iter()
@@ -313,11 +323,17 @@ fn active_source(source: &str, root: Node<'_>) -> Result<Option<String>, (Failur
         .into_iter()
         .find(|n| n.start_byte() >= last_nested && n.start_byte() < close);
     let mut active = source.to_owned();
-    mask(&mut active, open..condition.end_byte());
-    mask(
-        &mut active,
-        alt.map_or(close, |a| a.start_byte())..end.end_byte(),
-    );
+    let (begin, body, boundary, after) = policy::selected_span(
+        open,
+        condition.end_byte(),
+        alt.map(|a| a.start_byte()),
+        close,
+        end.end_byte(),
+        source.len(),
+    )
+    .ok_or_else(|| unsupported("invalid conditional span"))?;
+    mask(&mut active, begin..body);
+    mask(&mut active, boundary..after);
     Ok(Some(active))
 }
 
@@ -329,74 +345,68 @@ fn mask(source: &mut String, range: std::ops::Range<usize>) {
     source.replace_range(range, std::str::from_utf8(&blank).expect("ASCII padding"));
 }
 
-fn directive(line: &str) -> Option<&str> {
-    let rest = line.trim_start().strip_prefix('#')?.trim_start();
-    rest.split(|ch: char| !ch.is_alphanumeric() && ch != '_')
-        .next()
+// Tree-sitter sees the same directive spacing for every C# whitespace
+// character. The original text remains the source of every display span.
+fn directive_view(source: &str) -> String {
+    let mut view = String::with_capacity(source.len());
+    for line in source.split_inclusive('\n') {
+        let units = line.chars().map(u32::from).collect::<Vec<_>>();
+        if !policy::directive_line(&units) {
+            view.push_str(line);
+            continue;
+        }
+        for ch in line.chars() {
+            if policy::directive_padding(ch as u32) {
+                view.extend(std::iter::repeat_n(' ', ch.len_utf8()));
+            } else {
+                view.push(ch);
+            }
+        }
+    }
+    view
 }
 
 // Disabled text does not have C# lexical structure. Even an open comment
-// or string before #else is inert. Read directive lines without relying on
-// nodes in the disabled arm. Enabled text still uses the parsed syntax.
+// or string before #else is inert. Enabled text still uses the parsed syntax.
 fn disabled(source: &str, open: usize, body: usize) -> Result<String, (FailureKind, String)> {
-    let mut events = vec![true];
-    let mut first_alt = None;
-    let mut ends = vec![None];
+    use policy::Step;
+    let mut depth = 0;
     let mut active = source.to_owned();
     let mut start = body;
     for line in source[body..].split_inclusive('\n') {
         let stop = start + line.len();
-        let at = start + (line.len() - line.trim_start().len());
-        match directive(line) {
-            Some("if") => {
-                events.push(true);
-                ends.push(None);
+        let (at, word, _, event) = policy::directive_event(line.as_bytes());
+        match policy::disabled_step(
+            depth,
+            event,
+            open,
+            start + at,
+            start + word,
+            stop,
+            source.len(),
+        ) {
+            Step::Continue(next) => depth = next,
+            Step::ElseIf(at, word) => {
+                mask(&mut active, open..at);
+                active.replace_range(word..word + 4, "if  ");
+                return Ok(active);
             }
-            Some("endif") => {
-                events.push(false);
-                ends.push(Some((at, stop)));
-                if policy::matching_end(&events).is_some() {
-                    break;
-                }
+            Step::Alternative(after) => {
+                mask(&mut active, open..after);
+                // Reparse the live arm before locating its terminator. A raw
+                // string in this arm may contain a line that spells #endif.
+                active.replace_range(open..open + 8, "#if true");
+                return Ok(active);
             }
-            Some(kind @ ("else" | "elif")) if first_alt.is_none() && policy::outer_arm(&events) => {
-                first_alt = Some((kind, at, stop));
-                break;
+            Step::Close(after) => {
+                mask(&mut active, open..after);
+                return Ok(active);
             }
-            _ => {}
+            Step::Invalid => return Err(unsupported("invalid disabled span")),
         }
         start = stop;
     }
-    let alt = first_alt;
-    match policy::select_branch(
-        false,
-        alt.is_some(),
-        alt.is_some_and(|(kind, _, _)| kind == "elif"),
-    ) {
-        policy::Branch::ElseIf => {
-            let (_, at, stop) = alt.ok_or_else(|| unsupported("missing #elif"))?;
-            let name = source[at..stop]
-                .find("elif")
-                .ok_or_else(|| unsupported("missing #elif"))?;
-            mask(&mut active, open..at);
-            active.replace_range(at + name..at + name + 4, "if  ");
-        }
-        policy::Branch::Alternative => {
-            let (_, _, start) = alt.ok_or_else(|| unsupported("missing #else"))?;
-            mask(&mut active, open..start);
-            // Reparse the live arm before locating its terminator. A raw
-            // string in this arm may contain a line that spells #endif.
-            active.replace_range(open..open + 8, "#if true");
-        }
-        policy::Branch::Disabled => {
-            let (_, after) = policy::matching_end(&events)
-                .and_then(|i| ends[i])
-                .ok_or_else(|| unsupported("unmatched #if"))?;
-            mask(&mut active, open..after);
-        }
-        policy::Branch::First => return Err(unsupported("inconsistent conditional branch")),
-    }
-    Ok(active)
+    Err(unsupported("unmatched #if"))
 }
 
 pub fn wrappers(source: &str) -> Check {
@@ -409,8 +419,9 @@ pub fn wrappers(source: &str) -> Check {
             .parse(text, None)
             .ok_or_else(|| unsupported("C# parsing did not complete"))
     };
-    let mut active = String::from_utf8(policy::line_view(source.as_bytes()))
+    let lines = String::from_utf8(policy::line_view(source.as_bytes()))
         .map_err(|_| unsupported("invalid C# line view"))?;
+    let mut active = directive_view(&lines);
     let mut tree = parse(&active)?;
     while let Some(next) = active_source(&active, tree.root_node())? {
         active = next;
