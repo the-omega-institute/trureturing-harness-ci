@@ -1474,6 +1474,18 @@
       ]
     },
     {
+      "path": "ci-detect/artifact-hard-line-limit",
+      "owner": "ci-detect",
+      "surface": "product",
+      "cost": "unmeasured",
+      "edges": [
+        {
+          "kind": "test-execution",
+          "to": "test:ci-detect-tests"
+        }
+      ]
+    },
+    {
       "path": "ci-detect/directory-admission-limit",
       "owner": "ci-detect",
       "surface": "product",
@@ -1558,6 +1570,18 @@
       ]
     },
     {
+      "path": "ci-detect/src/bin/trureturing-research-header-check.rs",
+      "owner": "ci-detect",
+      "surface": "product",
+      "cost": "unmeasured",
+      "edges": [
+        {
+          "kind": "test-execution",
+          "to": "test:ci-detect-tests"
+        }
+      ]
+    },
+    {
       "path": "ci-detect/src/bin/trureturing-research-search.rs",
       "owner": "ci-detect",
       "surface": "product",
@@ -1619,6 +1643,18 @@
     },
     {
       "path": "ci-detect/src/lane_dispatch.rs",
+      "owner": "ci-detect",
+      "surface": "product",
+      "cost": "unmeasured",
+      "edges": [
+        {
+          "kind": "test-execution",
+          "to": "test:ci-detect-tests"
+        }
+      ]
+    },
+    {
+      "path": "ci-detect/src/header_policy.rs",
       "owner": "ci-detect",
       "surface": "product",
       "cost": "unmeasured",
@@ -1727,6 +1763,18 @@
     },
     {
       "path": "ci-detect/tests/prepare.rs",
+      "owner": "ci-detect-tests",
+      "surface": "product",
+      "cost": "unmeasured",
+      "edges": [
+        {
+          "kind": "test-execution",
+          "to": "test:ci-detect-tests"
+        }
+      ]
+    },
+    {
+      "path": "ci-detect/tests/research_header_check.rs",
       "owner": "ci-detect-tests",
       "surface": "product",
       "cost": "unmeasured",

@@ -173,3 +173,28 @@ jobs:
           name: trureturing-formalization-capacity-${{ matrix.platform }}
           path: ${{ runner.temp }}/trureturing-formalization-capacity-${{ matrix.platform }}.tar.gz
           if-no-files-found: error
+
+      - name: Package and exercise the research header check
+        working-directory: ci-detect
+        run: |
+          archive="$RUNNER_TEMP/trureturing-research-header-check-${{ matrix.platform }}.tar.gz"
+          package=$(mktemp -d "$RUNNER_TEMP/header-package.XXXXXXXX")
+          install -m 755 target/release/trureturing-research-header-check "$package/trureturing-admission"
+          install -m 644 directory-admission-limit artifact-hard-line-limit "$package/"
+          export TZ=UTC COPYFILE_DISABLE=1
+          members=(trureturing-admission directory-admission-limit artifact-hard-line-limit)
+          (cd "$package" && touch -t 197001010000 "${members[@]}")
+          pack_header() {
+            tar --format=ustar -cf - -C "$package" "${members[@]}" | gzip -n
+          }
+          pack_header > "$archive"
+          pack_header > "$package/repeat.tar.gz"
+          cmp "$archive" "$package/repeat.tar.gz"
+          install_dir=$(mktemp -d "$RUNNER_TEMP/header-installed.XXXXXXXX")
+          tar -xzf "$archive" -C "$install_dir"
+          HEADER_CHECK_UNDER_TEST="$install_dir/trureturing-admission" cargo test --locked --test research_header_check
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9
+        with:
+          name: trureturing-research-header-check-${{ matrix.platform }}
+          path: ${{ runner.temp }}/trureturing-research-header-check-${{ matrix.platform }}.tar.gz
+          if-no-files-found: error

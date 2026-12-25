@@ -4,6 +4,9 @@ use verus_builtin_macros::verus;
 #[cfg(verus_keep_ghost)]
 use vstd::prelude::*;
 
+#[path = "header_policy.rs"]
+pub mod header;
+
 verus! {
 // Commit a successful delivery only when the queue still has that exact record.
 pub fn review_queue_prefix(code: i32, current: &[u8], delivered: &[u8]) -> (advance: bool)
