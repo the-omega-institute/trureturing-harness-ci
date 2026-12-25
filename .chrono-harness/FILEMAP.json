@@ -668,42 +668,6 @@
       ]
     },
     {
-      "path": "tool-headroom/tests/command/outputs.json",
-      "owner": "tool-headroom-tests",
-      "surface": "product",
-      "cost": "unmeasured",
-      "edges": [
-        {
-          "kind": "test-execution",
-          "to": "test:tool-headroom-tests"
-        }
-      ]
-    },
-    {
-      "path": "tool-headroom/tests/command/replay.rs",
-      "owner": "tool-headroom-tests",
-      "surface": "product",
-      "cost": "unmeasured",
-      "edges": [
-        {
-          "kind": "test-execution",
-          "to": "test:tool-headroom-tests"
-        }
-      ]
-    },
-    {
-      "path": "tool-headroom/tests/command/survey.json",
-      "owner": "tool-headroom-tests",
-      "surface": "product",
-      "cost": "unmeasured",
-      "edges": [
-        {
-          "kind": "test-execution",
-          "to": "test:tool-headroom-tests"
-        }
-      ]
-    },
-    {
       "path": ".github/workflows/tool-headroom.yml",
       "owner": "host",
       "surface": "product",
@@ -723,7 +687,10 @@
       "surface": "product",
       "cost": "unmeasured",
       "edges": [],
-      "verification": {"role": "data", "roots": []}
+      "verification": {
+        "role": "data",
+        "roots": []
+      }
     },
     {
       "path": "solution-filemap/.gitignore",
@@ -889,12 +856,113 @@
       ]
     },
     {
+      "path": ".github/workflows/restore-inputs.yml",
+      "owner": "host",
+      "surface": "product",
+      "cost": "unmeasured",
+      "edges": []
+    },
+    {
+      "path": "restore-inputs/.gitignore",
+      "owner": "host",
+      "surface": "product",
+      "cost": "unmeasured",
+      "edges": []
+    },
+    {
+      "path": "restore-inputs/Cargo.lock",
+      "owner": "restore-inputs",
+      "surface": "product",
+      "cost": "unmeasured",
+      "edges": [
+        {
+          "kind": "test-execution",
+          "to": "test:restore-inputs-tests"
+        }
+      ]
+    },
+    {
+      "path": "restore-inputs/Cargo.toml",
+      "owner": "restore-inputs",
+      "surface": "product",
+      "cost": "unmeasured",
+      "edges": [
+        {
+          "kind": "test-execution",
+          "to": "test:restore-inputs-tests"
+        }
+      ]
+    },
+    {
+      "path": "restore-inputs/rust-toolchain.toml",
+      "owner": "restore-inputs",
+      "surface": "product",
+      "cost": "unmeasured",
+      "edges": [
+        {
+          "kind": "test-execution",
+          "to": "test:restore-inputs-tests"
+        }
+      ]
+    },
+    {
+      "path": "restore-inputs/src/main.rs",
+      "owner": "restore-inputs",
+      "surface": "product",
+      "cost": "unmeasured",
+      "edges": [
+        {
+          "kind": "test-execution",
+          "to": "test:restore-inputs-tests"
+        }
+      ]
+    },
+    {
+      "path": "restore-inputs/src/archive.rs",
+      "owner": "restore-inputs",
+      "surface": "product",
+      "cost": "unmeasured",
+      "edges": [
+        {
+          "kind": "test-execution",
+          "to": "test:restore-inputs-tests"
+        }
+      ]
+    },
+    {
+      "path": "restore-inputs/src/policy.rs",
+      "owner": "restore-inputs",
+      "surface": "product",
+      "cost": "unmeasured",
+      "edges": [
+        {
+          "kind": "test-execution",
+          "to": "test:restore-inputs-tests"
+        }
+      ]
+    },
+    {
+      "path": "restore-inputs/tests/package.rs",
+      "owner": "restore-inputs-tests",
+      "surface": "product",
+      "cost": "unmeasured",
+      "edges": [
+        {
+          "kind": "test-execution",
+          "to": "test:restore-inputs-tests"
+        }
+      ]
+    },
+    {
       "path": "restore-inputs/README.md",
       "owner": "host",
       "surface": "documentation",
       "cost": "unmeasured",
       "edges": [],
-      "verification": {"role": "data", "roots": []}
+      "verification": {
+        "role": "data",
+        "roots": []
+      }
     },
     {
       "path": "solution-source/README.md",
@@ -902,7 +970,10 @@
       "surface": "documentation",
       "cost": "unmeasured",
       "edges": [],
-      "verification": {"role": "data", "roots": []}
+      "verification": {
+        "role": "data",
+        "roots": []
+      }
     },
     {
       "path": "solution-source/fixtures.patch",
@@ -910,7 +981,10 @@
       "surface": "product",
       "cost": "unmeasured",
       "edges": [],
-      "verification": {"role": "data", "roots": []}
+      "verification": {
+        "role": "data",
+        "roots": []
+      }
     },
     {
       "path": "solution-source/lean-build-lock.patch",
@@ -918,7 +992,10 @@
       "surface": "product",
       "cost": "unmeasured",
       "edges": [],
-      "verification": {"role": "data", "roots": []}
+      "verification": {
+        "role": "data",
+        "roots": []
+      }
     },
     {
       "path": "solution-source/lean-contributor.patch",
@@ -926,7 +1003,10 @@
       "surface": "product",
       "cost": "unmeasured",
       "edges": [],
-      "verification": {"role": "data", "roots": []}
+      "verification": {
+        "role": "data",
+        "roots": []
+      }
     },
     {
       "path": "solution-source/registry.patch",
@@ -934,7 +1014,10 @@
       "surface": "product",
       "cost": "unmeasured",
       "edges": [],
-      "verification": {"role": "data", "roots": []}
+      "verification": {
+        "role": "data",
+        "roots": []
+      }
     },
     {
       "path": "solution-source/workflow-dispatch.patch",
@@ -942,7 +1025,10 @@
       "surface": "product",
       "cost": "unmeasured",
       "edges": [],
-      "verification": {"role": "data", "roots": []}
+      "verification": {
+        "role": "data",
+        "roots": []
+      }
     },
     {
       "path": "solution-source/worktree-deposit.patch",
@@ -950,7 +1036,10 @@
       "surface": "product",
       "cost": "unmeasured",
       "edges": [],
-      "verification": {"role": "data", "roots": []}
+      "verification": {
+        "role": "data",
+        "roots": []
+      }
     },
     {
       "path": "tools-help/LICENSE",
@@ -958,7 +1047,10 @@
       "surface": "documentation",
       "cost": "unmeasured",
       "edges": [],
-      "verification": {"role": "data", "roots": []}
+      "verification": {
+        "role": "data",
+        "roots": []
+      }
     },
     {
       "path": "tools-help/README.md",
@@ -966,7 +1058,10 @@
       "surface": "documentation",
       "cost": "unmeasured",
       "edges": [],
-      "verification": {"role": "data", "roots": []}
+      "verification": {
+        "role": "data",
+        "roots": []
+      }
     },
     {
       "path": "tools-help/trureturing-tools-help.txt",
@@ -974,7 +1069,10 @@
       "surface": "documentation",
       "cost": "unmeasured",
       "edges": [],
-      "verification": {"role": "data", "roots": []}
+      "verification": {
+        "role": "data",
+        "roots": []
+      }
     },
     {
       "path": ".chrono-harness/.gitignore",
@@ -1054,7 +1152,12 @@
       "owner": "host",
       "surface": "product",
       "cost": "unmeasured",
-      "edges": []
+      "edges": [
+        {
+          "kind": "runtime-input",
+          "to": "file:.chrono-harness/ci/bootstrap.sh"
+        }
+      ]
     },
     {
       "path": ".chrono-harness/judges.json",
@@ -1407,6 +1510,18 @@
       ]
     },
     {
+      "path": "ci-detect/artifact-hard-line-limit",
+      "owner": "ci-detect",
+      "surface": "product",
+      "cost": "unmeasured",
+      "edges": [
+        {
+          "kind": "test-execution",
+          "to": "test:ci-detect-tests"
+        }
+      ]
+    },
+    {
       "path": "ci-detect/directory-admission-limit",
       "owner": "ci-detect",
       "surface": "product",
@@ -1491,6 +1606,18 @@
       ]
     },
     {
+      "path": "ci-detect/src/bin/trureturing-research-header-check.rs",
+      "owner": "ci-detect",
+      "surface": "product",
+      "cost": "unmeasured",
+      "edges": [
+        {
+          "kind": "test-execution",
+          "to": "test:ci-detect-tests"
+        }
+      ]
+    },
+    {
       "path": "ci-detect/src/bin/trureturing-research-search.rs",
       "owner": "ci-detect",
       "surface": "product",
@@ -1552,6 +1679,30 @@
     },
     {
       "path": "ci-detect/src/lane_dispatch.rs",
+      "owner": "ci-detect",
+      "surface": "product",
+      "cost": "unmeasured",
+      "edges": [
+        {
+          "kind": "test-execution",
+          "to": "test:ci-detect-tests"
+        }
+      ]
+    },
+    {
+      "path": "ci-detect/src/header_policy.rs",
+      "owner": "ci-detect",
+      "surface": "product",
+      "cost": "unmeasured",
+      "edges": [
+        {
+          "kind": "test-execution",
+          "to": "test:ci-detect-tests"
+        }
+      ]
+    },
+    {
+      "path": "ci-detect/src/package_policy.rs",
       "owner": "ci-detect",
       "surface": "product",
       "cost": "unmeasured",
@@ -1660,6 +1811,18 @@
     },
     {
       "path": "ci-detect/tests/prepare.rs",
+      "owner": "ci-detect-tests",
+      "surface": "product",
+      "cost": "unmeasured",
+      "edges": [
+        {
+          "kind": "test-execution",
+          "to": "test:ci-detect-tests"
+        }
+      ]
+    },
+    {
+      "path": "ci-detect/tests/research_header_check.rs",
       "owner": "ci-detect-tests",
       "surface": "product",
       "cost": "unmeasured",
@@ -2378,6 +2541,127 @@
       "edges": []
     },
     {
+      "path": "trx-writer/.gitignore",
+      "owner": "host",
+      "surface": "product",
+      "cost": "unmeasured",
+      "edges": []
+    },
+    {
+      "path": "trx-writer/Cargo.lock",
+      "owner": "trx-writer",
+      "surface": "product",
+      "cost": "unmeasured",
+      "edges": [
+        {
+          "kind": "test-execution",
+          "to": "test:trx-writer-tests"
+        }
+      ]
+    },
+    {
+      "path": "trx-writer/Cargo.toml",
+      "owner": "trx-writer",
+      "surface": "product",
+      "cost": "unmeasured",
+      "edges": [
+        {
+          "kind": "test-execution",
+          "to": "test:trx-writer-tests"
+        },
+        {
+          "kind": "test-execution",
+          "to": "test:admission-check-fast-tests"
+        }
+      ]
+    },
+    {
+      "path": "trx-writer/LICENSE",
+      "owner": "host",
+      "surface": "documentation",
+      "cost": "unmeasured",
+      "edges": []
+    },
+    {
+      "path": "trx-writer/README.md",
+      "owner": "host",
+      "surface": "documentation",
+      "cost": "unmeasured",
+      "edges": []
+    },
+    {
+      "path": "trx-writer/rust-toolchain.toml",
+      "owner": "trx-writer",
+      "surface": "product",
+      "cost": "unmeasured",
+      "edges": [
+        {
+          "kind": "test-execution",
+          "to": "test:trx-writer-tests"
+        }
+      ]
+    },
+    {
+      "path": "trx-writer/src/lib.rs",
+      "owner": "trx-writer",
+      "surface": "product",
+      "cost": "unmeasured",
+      "edges": [
+        {
+          "kind": "test-execution",
+          "to": "test:trx-writer-tests"
+        },
+        {
+          "kind": "test-execution",
+          "to": "test:admission-check-fast-tests"
+        }
+      ]
+    },
+    {
+      "path": "trx-writer/src/policy.rs",
+      "owner": "trx-writer",
+      "surface": "product",
+      "cost": "unmeasured",
+      "edges": [
+        {
+          "kind": "test-execution",
+          "to": "test:trx-writer-tests"
+        },
+        {
+          "kind": "test-execution",
+          "to": "test:admission-check-fast-tests"
+        }
+      ]
+    },
+    {
+      "path": "trx-writer/src/xml.rs",
+      "owner": "trx-writer",
+      "surface": "product",
+      "cost": "unmeasured",
+      "edges": [
+        {
+          "kind": "test-execution",
+          "to": "test:trx-writer-tests"
+        },
+        {
+          "kind": "test-execution",
+          "to": "test:admission-check-fast-tests"
+        }
+      ]
+    },
+    {
+      "path": "trx-writer/tests/observations.rs",
+      "owner": "trx-writer-tests",
+      "surface": "product",
+      "cost": "unmeasured",
+      "edges": [
+        {
+          "kind": "test-execution",
+          "to": "test:trx-writer-tests"
+        }
+      ]
+    },
+    {
       "path": "architecture-inputs/.gitignore",
       "owner": "host",
       "surface": "product",
@@ -2505,6 +2789,251 @@
       "surface": "product",
       "cost": "unmeasured",
       "edges": []
+    },
+    {
+      "path": "check-fast-capacity/.gitignore",
+      "owner": "host",
+      "surface": "product",
+      "cost": "unmeasured",
+      "edges": []
+    },
+    {
+      "path": "check-fast-capacity/Cargo.lock",
+      "owner": "check-fast-capacity",
+      "surface": "product",
+      "cost": "unmeasured",
+      "edges": [
+        {
+          "kind": "test-execution",
+          "to": "test:check-fast-capacity-tests"
+        }
+      ]
+    },
+    {
+      "path": "check-fast-capacity/Cargo.toml",
+      "owner": "check-fast-capacity",
+      "surface": "product",
+      "cost": "unmeasured",
+      "edges": [
+        {
+          "kind": "test-execution",
+          "to": "test:check-fast-capacity-tests"
+        },
+        {
+          "kind": "test-execution",
+          "to": "test:admission-check-fast-tests"
+        }
+      ]
+    },
+    {
+      "path": "check-fast-capacity/LICENSE",
+      "owner": "host",
+      "surface": "documentation",
+      "cost": "unmeasured",
+      "edges": []
+    },
+    {
+      "path": "check-fast-capacity/README.md",
+      "owner": "host",
+      "surface": "documentation",
+      "cost": "unmeasured",
+      "edges": []
+    },
+    {
+      "path": "check-fast-capacity/rust-toolchain.toml",
+      "owner": "check-fast-capacity",
+      "surface": "product",
+      "cost": "unmeasured",
+      "edges": [
+        {
+          "kind": "test-execution",
+          "to": "test:check-fast-capacity-tests"
+        }
+      ]
+    },
+    {
+      "path": "check-fast-capacity/src/audit.rs",
+      "owner": "check-fast-capacity",
+      "surface": "product",
+      "cost": "unmeasured",
+      "edges": [
+        {
+          "kind": "test-execution",
+          "to": "test:check-fast-capacity-tests"
+        },
+        {
+          "kind": "test-execution",
+          "to": "test:admission-check-fast-tests"
+        }
+      ]
+    },
+    {
+      "path": "check-fast-capacity/src/cases.rs",
+      "owner": "check-fast-capacity",
+      "surface": "product",
+      "cost": "unmeasured",
+      "edges": [
+        {
+          "kind": "test-execution",
+          "to": "test:check-fast-capacity-tests"
+        },
+        {
+          "kind": "test-execution",
+          "to": "test:admission-check-fast-tests"
+        }
+      ]
+    },
+    {
+      "path": "check-fast-capacity/src/diagnostics.rs",
+      "owner": "check-fast-capacity",
+      "surface": "product",
+      "cost": "unmeasured",
+      "edges": [
+        {
+          "kind": "test-execution",
+          "to": "test:check-fast-capacity-tests"
+        },
+        {
+          "kind": "test-execution",
+          "to": "test:admission-check-fast-tests"
+        }
+      ]
+    },
+    {
+      "path": "check-fast-capacity/src/fixtures.rs",
+      "owner": "check-fast-capacity",
+      "surface": "product",
+      "cost": "unmeasured",
+      "edges": [
+        {
+          "kind": "test-execution",
+          "to": "test:check-fast-capacity-tests"
+        },
+        {
+          "kind": "test-execution",
+          "to": "test:admission-check-fast-tests"
+        }
+      ]
+    },
+    {
+      "path": "check-fast-capacity/src/index.rs",
+      "owner": "check-fast-capacity",
+      "surface": "product",
+      "cost": "unmeasured",
+      "edges": [
+        {
+          "kind": "test-execution",
+          "to": "test:check-fast-capacity-tests"
+        },
+        {
+          "kind": "test-execution",
+          "to": "test:admission-check-fast-tests"
+        }
+      ]
+    },
+    {
+      "path": "check-fast-capacity/src/lib.rs",
+      "owner": "check-fast-capacity",
+      "surface": "product",
+      "cost": "unmeasured",
+      "edges": [
+        {
+          "kind": "test-execution",
+          "to": "test:check-fast-capacity-tests"
+        },
+        {
+          "kind": "test-execution",
+          "to": "test:admission-check-fast-tests"
+        }
+      ]
+    },
+    {
+      "path": "check-fast-capacity/src/policy.rs",
+      "owner": "check-fast-capacity",
+      "surface": "product",
+      "cost": "unmeasured",
+      "edges": [
+        {
+          "kind": "test-execution",
+          "to": "test:check-fast-capacity-tests"
+        },
+        {
+          "kind": "test-execution",
+          "to": "test:admission-check-fast-tests"
+        }
+      ]
+    },
+    {
+      "path": "check-fast-capacity/src/process/observations.rs",
+      "owner": "check-fast-capacity",
+      "surface": "product",
+      "cost": "unmeasured",
+      "edges": [
+        {
+          "kind": "test-execution",
+          "to": "test:check-fast-capacity-tests"
+        },
+        {
+          "kind": "test-execution",
+          "to": "test:admission-check-fast-tests"
+        }
+      ]
+    },
+    {
+      "path": "check-fast-capacity/src/process/tree.rs",
+      "owner": "check-fast-capacity",
+      "surface": "product",
+      "cost": "unmeasured",
+      "edges": [
+        {
+          "kind": "test-execution",
+          "to": "test:check-fast-capacity-tests"
+        },
+        {
+          "kind": "test-execution",
+          "to": "test:admission-check-fast-tests"
+        }
+      ]
+    },
+    {
+      "path": "check-fast-capacity/src/process.rs",
+      "owner": "check-fast-capacity",
+      "surface": "product",
+      "cost": "unmeasured",
+      "edges": [
+        {
+          "kind": "test-execution",
+          "to": "test:check-fast-capacity-tests"
+        },
+        {
+          "kind": "test-execution",
+          "to": "test:admission-check-fast-tests"
+        }
+      ]
+    },
+    {
+      "path": "check-fast-capacity/tests/data/identities.tsv",
+      "owner": "check-fast-capacity-tests",
+      "surface": "product",
+      "cost": "unmeasured",
+      "edges": [
+        {
+          "kind": "test-execution",
+          "to": "test:check-fast-capacity-tests"
+        }
+      ]
+    },
+    {
+      "path": "check-fast-capacity/tests/unit/observations.rs",
+      "owner": "check-fast-capacity-tests",
+      "surface": "product",
+      "cost": "unmeasured",
+      "edges": [
+        {
+          "kind": "test-execution",
+          "to": "test:check-fast-capacity-tests"
+        }
+      ]
     },
     {
       "path": "admission-selftest/.gitignore",
@@ -2913,6 +3442,42 @@
       ]
     },
     {
+      "path": "admission-selftest/tests/fixtures/namespaces.txt",
+      "owner": "admission-selftest-tests",
+      "surface": "product",
+      "cost": "unmeasured",
+      "edges": [
+        {
+          "kind": "test-execution",
+          "to": "test:admission-selftest-tests"
+        }
+      ]
+    },
+    {
+      "path": "admission-selftest/tests/fixtures/pass.txt",
+      "owner": "admission-selftest-tests",
+      "surface": "product",
+      "cost": "unmeasured",
+      "edges": [
+        {
+          "kind": "test-execution",
+          "to": "test:admission-selftest-tests"
+        }
+      ]
+    },
+    {
+      "path": "admission-selftest/tests/packaged/mod.rs",
+      "owner": "admission-selftest-tests",
+      "surface": "product",
+      "cost": "unmeasured",
+      "edges": [
+        {
+          "kind": "test-execution",
+          "to": "test:admission-selftest-tests"
+        }
+      ]
+    },
+    {
       "path": "admission-selftest/tests/installed.rs",
       "owner": "admission-selftest-tests",
       "surface": "product",
@@ -2930,6 +3495,223 @@
       "surface": "product",
       "cost": "unmeasured",
       "edges": []
+    },
+    {
+      "path": "check-fast-policy/.gitignore",
+      "owner": "host",
+      "surface": "product",
+      "cost": "unmeasured",
+      "edges": []
+    },
+    {
+      "path": "check-fast-policy/Cargo.lock",
+      "owner": "check-fast-policy",
+      "surface": "product",
+      "cost": "unmeasured",
+      "edges": [
+        {
+          "kind": "test-execution",
+          "to": "test:check-fast-policy-tests"
+        }
+      ]
+    },
+    {
+      "path": "check-fast-policy/Cargo.toml",
+      "owner": "check-fast-policy",
+      "surface": "product",
+      "cost": "unmeasured",
+      "edges": [
+        {
+          "kind": "test-execution",
+          "to": "test:check-fast-policy-tests"
+        },
+        {
+          "kind": "test-execution",
+          "to": "test:admission-check-fast-tests"
+        }
+      ]
+    },
+    {
+      "path": "check-fast-policy/LICENSE",
+      "owner": "host",
+      "surface": "documentation",
+      "cost": "unmeasured",
+      "edges": []
+    },
+    {
+      "path": "check-fast-policy/README.md",
+      "owner": "host",
+      "surface": "documentation",
+      "cost": "unmeasured",
+      "edges": []
+    },
+    {
+      "path": "check-fast-policy/rust-toolchain.toml",
+      "owner": "check-fast-policy",
+      "surface": "product",
+      "cost": "unmeasured",
+      "edges": [
+        {
+          "kind": "test-execution",
+          "to": "test:check-fast-policy-tests"
+        }
+      ]
+    },
+    {
+      "path": "check-fast-policy/src/banned.rs",
+      "owner": "check-fast-policy",
+      "surface": "product",
+      "cost": "unmeasured",
+      "edges": [
+        {
+          "kind": "test-execution",
+          "to": "test:check-fast-policy-tests"
+        },
+        {
+          "kind": "test-execution",
+          "to": "test:admission-check-fast-tests"
+        }
+      ]
+    },
+    {
+      "path": "check-fast-policy/src/csharp.rs",
+      "owner": "check-fast-policy",
+      "surface": "product",
+      "cost": "unmeasured",
+      "edges": [
+        {
+          "kind": "test-execution",
+          "to": "test:check-fast-policy-tests"
+        },
+        {
+          "kind": "test-execution",
+          "to": "test:admission-check-fast-tests"
+        }
+      ]
+    },
+    {
+      "path": "check-fast-policy/src/diagnostics.rs",
+      "owner": "check-fast-policy",
+      "surface": "product",
+      "cost": "unmeasured",
+      "edges": [
+        {
+          "kind": "test-execution",
+          "to": "test:check-fast-policy-tests"
+        },
+        {
+          "kind": "test-execution",
+          "to": "test:admission-check-fast-tests"
+        }
+      ]
+    },
+    {
+      "path": "check-fast-policy/src/lib.rs",
+      "owner": "check-fast-policy",
+      "surface": "product",
+      "cost": "unmeasured",
+      "edges": [
+        {
+          "kind": "test-execution",
+          "to": "test:check-fast-policy-tests"
+        },
+        {
+          "kind": "test-execution",
+          "to": "test:admission-check-fast-tests"
+        }
+      ]
+    },
+    {
+      "path": "check-fast-policy/src/make.rs",
+      "owner": "check-fast-policy",
+      "surface": "product",
+      "cost": "unmeasured",
+      "edges": [
+        {
+          "kind": "test-execution",
+          "to": "test:check-fast-policy-tests"
+        },
+        {
+          "kind": "test-execution",
+          "to": "test:admission-check-fast-tests"
+        }
+      ]
+    },
+    {
+      "path": "check-fast-policy/src/policy.rs",
+      "owner": "check-fast-policy",
+      "surface": "product",
+      "cost": "unmeasured",
+      "edges": [
+        {
+          "kind": "test-execution",
+          "to": "test:check-fast-policy-tests"
+        },
+        {
+          "kind": "test-execution",
+          "to": "test:admission-check-fast-tests"
+        }
+      ]
+    },
+    {
+      "path": "check-fast-policy/tests/data/identities.tsv",
+      "owner": "check-fast-policy-tests",
+      "surface": "product",
+      "cost": "unmeasured",
+      "edges": [
+        {
+          "kind": "test-execution",
+          "to": "test:check-fast-policy-tests"
+        }
+      ]
+    },
+    {
+      "path": "check-fast-policy/tests/data/selection.txt",
+      "owner": "check-fast-policy-tests",
+      "surface": "product",
+      "cost": "unmeasured",
+      "edges": [
+        {
+          "kind": "test-execution",
+          "to": "test:check-fast-policy-tests"
+        }
+      ]
+    },
+    {
+      "path": "check-fast-policy/tests/data/symbols.txt",
+      "owner": "check-fast-policy-tests",
+      "surface": "product",
+      "cost": "unmeasured",
+      "edges": [
+        {
+          "kind": "test-execution",
+          "to": "test:check-fast-policy-tests"
+        }
+      ]
+    },
+    {
+      "path": "check-fast-policy/tests/data/wrappers.txt",
+      "owner": "check-fast-policy-tests",
+      "surface": "product",
+      "cost": "unmeasured",
+      "edges": [
+        {
+          "kind": "test-execution",
+          "to": "test:check-fast-policy-tests"
+        }
+      ]
+    },
+    {
+      "path": "check-fast-policy/tests/observations.rs",
+      "owner": "check-fast-policy-tests",
+      "surface": "product",
+      "cost": "unmeasured",
+      "edges": [
+        {
+          "kind": "test-execution",
+          "to": "test:check-fast-policy-tests"
+        }
+      ]
     },
     {
       "path": "admission-check-fast/.gitignore",
@@ -3042,7 +3824,7 @@
       ]
     },
     {
-      "path": "admission-check-fast/tests/installed.rs",
+      "path": "admission-check-fast/tests/unit/installed.rs",
       "owner": "admission-check-fast-tests",
       "surface": "product",
       "cost": "unmeasured",
@@ -3234,6 +4016,3306 @@
         {
           "kind": "test-execution",
           "to": "test:architecture-project-tests"
+        }
+      ]
+    },
+    {
+      "path": ".github/workflows/current-admission.yml",
+      "owner": "host",
+      "surface": "judge-policy",
+      "cost": "unmeasured",
+      "edges": [
+        {
+          "kind": "test-execution",
+          "to": "test:ci-detect-tests"
+        }
+      ]
+    },
+    {
+      "path": "ci-detect/admission-source.json",
+      "owner": "ci-detect",
+      "surface": "product",
+      "cost": "unmeasured",
+      "edges": [
+        {
+          "kind": "test-execution",
+          "to": "test:ci-detect-tests"
+        }
+      ]
+    },
+    {
+      "path": "ci-detect/examples/native_source.rs",
+      "owner": "ci-detect",
+      "surface": "product",
+      "cost": "unmeasured",
+      "edges": [
+        {
+          "kind": "test-execution",
+          "to": "test:ci-detect-tests"
+        }
+      ]
+    },
+    {
+      "path": "ci-detect/historical-delta-sources.json",
+      "owner": "ci-detect",
+      "surface": "product",
+      "cost": "unmeasured",
+      "edges": [
+        {
+          "kind": "test-execution",
+          "to": "test:ci-detect-tests"
+        }
+      ]
+    },
+    {
+      "path": "ci-detect/rule-build-materials.json",
+      "owner": "ci-detect",
+      "surface": "product",
+      "cost": "unmeasured",
+      "edges": [
+        {
+          "kind": "test-execution",
+          "to": "test:ci-detect-tests"
+        }
+      ]
+    },
+    {
+      "path": "ci-detect/src/address_policy.rs",
+      "owner": "ci-detect",
+      "surface": "product",
+      "cost": "unmeasured",
+      "edges": [
+        {
+          "kind": "test-execution",
+          "to": "test:ci-detect-tests"
+        }
+      ]
+    },
+    {
+      "path": "ci-detect/src/admission_plane.rs",
+      "owner": "ci-detect",
+      "surface": "product",
+      "cost": "unmeasured",
+      "edges": [
+        {
+          "kind": "test-execution",
+          "to": "test:ci-detect-tests"
+        }
+      ]
+    },
+    {
+      "path": "ci-detect/src/admission_plane/manifest.rs",
+      "owner": "ci-detect",
+      "surface": "product",
+      "cost": "unmeasured",
+      "edges": [
+        {
+          "kind": "test-execution",
+          "to": "test:ci-detect-tests"
+        }
+      ]
+    },
+    {
+      "path": "ci-detect/src/anchor_policy.rs",
+      "owner": "ci-detect",
+      "surface": "product",
+      "cost": "unmeasured",
+      "edges": [
+        {
+          "kind": "test-execution",
+          "to": "test:ci-detect-tests"
+        }
+      ]
+    },
+    {
+      "path": "ci-detect/src/bin/admission-materials.rs",
+      "owner": "ci-detect",
+      "surface": "product",
+      "cost": "unmeasured",
+      "edges": [
+        {
+          "kind": "test-execution",
+          "to": "test:ci-detect-tests"
+        }
+      ]
+    },
+    {
+      "path": "ci-detect/src/bin/admission_materials/package.rs",
+      "owner": "ci-detect",
+      "surface": "product",
+      "cost": "unmeasured",
+      "edges": [
+        {
+          "kind": "test-execution",
+          "to": "test:ci-detect-tests"
+        }
+      ]
+    },
+    {
+      "path": "ci-detect/src/bin/admission_materials/tests.rs",
+      "owner": "ci-detect",
+      "surface": "product",
+      "cost": "unmeasured",
+      "edges": [
+        {
+          "kind": "test-execution",
+          "to": "test:ci-detect-tests"
+        }
+      ]
+    },
+    {
+      "path": "ci-detect/src/bin/trureturing-admission.rs",
+      "owner": "ci-detect",
+      "surface": "product",
+      "cost": "unmeasured",
+      "edges": [
+        {
+          "kind": "test-execution",
+          "to": "test:ci-detect-tests"
+        }
+      ]
+    },
+    {
+      "path": "ci-detect/src/blueprint_policy.rs",
+      "owner": "ci-detect",
+      "surface": "product",
+      "cost": "unmeasured",
+      "edges": [
+        {
+          "kind": "test-execution",
+          "to": "test:ci-detect-tests"
+        }
+      ]
+    },
+    {
+      "path": "ci-detect/src/bootstrap_policy.rs",
+      "owner": "ci-detect",
+      "surface": "product",
+      "cost": "unmeasured",
+      "edges": [
+        {
+          "kind": "test-execution",
+          "to": "test:ci-detect-tests"
+        }
+      ]
+    },
+    {
+      "path": "ci-detect/src/canonical_headers.rs",
+      "owner": "ci-detect",
+      "surface": "product",
+      "cost": "unmeasured",
+      "edges": [
+        {
+          "kind": "test-execution",
+          "to": "test:ci-detect-tests"
+        }
+      ]
+    },
+    {
+      "path": "ci-detect/src/canonical_headers_policy.rs",
+      "owner": "ci-detect",
+      "surface": "product",
+      "cost": "unmeasured",
+      "edges": [
+        {
+          "kind": "test-execution",
+          "to": "test:ci-detect-tests"
+        }
+      ]
+    },
+    {
+      "path": "ci-detect/src/capacity_facts.rs",
+      "owner": "ci-detect",
+      "surface": "product",
+      "cost": "unmeasured",
+      "edges": [
+        {
+          "kind": "test-execution",
+          "to": "test:ci-detect-tests"
+        }
+      ]
+    },
+    {
+      "path": "ci-detect/src/constructor_budget_policy.rs",
+      "owner": "ci-detect",
+      "surface": "product",
+      "cost": "unmeasured",
+      "edges": [
+        {
+          "kind": "test-execution",
+          "to": "test:ci-detect-tests"
+        }
+      ]
+    },
+    {
+      "path": "ci-detect/src/coordinates.rs",
+      "owner": "ci-detect",
+      "surface": "product",
+      "cost": "unmeasured",
+      "edges": [
+        {
+          "kind": "test-execution",
+          "to": "test:ci-detect-tests"
+        }
+      ]
+    },
+    {
+      "path": "ci-detect/src/current_capacity.rs",
+      "owner": "ci-detect",
+      "surface": "product",
+      "cost": "unmeasured",
+      "edges": [
+        {
+          "kind": "test-execution",
+          "to": "test:ci-detect-tests"
+        }
+      ]
+    },
+    {
+      "path": "ci-detect/src/current_capacity/snapshot.rs",
+      "owner": "ci-detect",
+      "surface": "product",
+      "cost": "unmeasured",
+      "edges": [
+        {
+          "kind": "test-execution",
+          "to": "test:ci-detect-tests"
+        }
+      ]
+    },
+    {
+      "path": "ci-detect/src/dispatch_policy.rs",
+      "owner": "ci-detect",
+      "surface": "product",
+      "cost": "unmeasured",
+      "edges": [
+        {
+          "kind": "test-execution",
+          "to": "test:ci-detect-tests"
+        }
+      ]
+    },
+    {
+      "path": "ci-detect/src/duplicate_advisory.rs",
+      "owner": "ci-detect",
+      "surface": "product",
+      "cost": "unmeasured",
+      "edges": [
+        {
+          "kind": "test-execution",
+          "to": "test:ci-detect-tests"
+        }
+      ]
+    },
+    {
+      "path": "ci-detect/src/duplicate_advisory/scoped.rs",
+      "owner": "ci-detect",
+      "surface": "product",
+      "cost": "unmeasured",
+      "edges": [
+        {
+          "kind": "test-execution",
+          "to": "test:ci-detect-tests"
+        }
+      ]
+    },
+    {
+      "path": "ci-detect/src/duplicate_policy.rs",
+      "owner": "ci-detect",
+      "surface": "product",
+      "cost": "unmeasured",
+      "edges": [
+        {
+          "kind": "test-execution",
+          "to": "test:ci-detect-tests"
+        }
+      ]
+    },
+    {
+      "path": "ci-detect/src/engineering.rs",
+      "owner": "ci-detect",
+      "surface": "product",
+      "cost": "unmeasured",
+      "edges": [
+        {
+          "kind": "test-execution",
+          "to": "test:ci-detect-tests"
+        }
+      ]
+    },
+    {
+      "path": "ci-detect/src/finding_order.rs",
+      "owner": "ci-detect",
+      "surface": "product",
+      "cost": "unmeasured",
+      "edges": [
+        {
+          "kind": "test-execution",
+          "to": "test:ci-detect-tests"
+        }
+      ]
+    },
+    {
+      "path": "ci-detect/src/finding_order/anchor_references.rs",
+      "owner": "ci-detect",
+      "surface": "product",
+      "cost": "unmeasured",
+      "edges": [
+        {
+          "kind": "test-execution",
+          "to": "test:ci-detect-tests"
+        }
+      ]
+    },
+    {
+      "path": "ci-detect/src/finding_order/blueprint_stems.rs",
+      "owner": "ci-detect",
+      "surface": "product",
+      "cost": "unmeasured",
+      "edges": [
+        {
+          "kind": "test-execution",
+          "to": "test:ci-detect-tests"
+        }
+      ]
+    },
+    {
+      "path": "ci-detect/src/finding_order/blueprint_stems/narrative.rs",
+      "owner": "ci-detect",
+      "surface": "product",
+      "cost": "unmeasured",
+      "edges": [
+        {
+          "kind": "test-execution",
+          "to": "test:ci-detect-tests"
+        }
+      ]
+    },
+    {
+      "path": "ci-detect/src/finding_order/constructor_budget.rs",
+      "owner": "ci-detect",
+      "surface": "product",
+      "cost": "unmeasured",
+      "edges": [
+        {
+          "kind": "test-execution",
+          "to": "test:ci-detect-tests"
+        }
+      ]
+    },
+    {
+      "path": "ci-detect/src/finding_order/domains.rs",
+      "owner": "ci-detect",
+      "surface": "product",
+      "cost": "unmeasured",
+      "edges": [
+        {
+          "kind": "test-execution",
+          "to": "test:ci-detect-tests"
+        }
+      ]
+    },
+    {
+      "path": "ci-detect/src/finding_order/frozen.rs",
+      "owner": "ci-detect",
+      "surface": "product",
+      "cost": "unmeasured",
+      "edges": [
+        {
+          "kind": "test-execution",
+          "to": "test:ci-detect-tests"
+        }
+      ]
+    },
+    {
+      "path": "ci-detect/src/finding_order/hearts_delta.rs",
+      "owner": "ci-detect",
+      "surface": "product",
+      "cost": "unmeasured",
+      "edges": [
+        {
+          "kind": "test-execution",
+          "to": "test:ci-detect-tests"
+        }
+      ]
+    },
+    {
+      "path": "ci-detect/src/finding_order/instantiation.rs",
+      "owner": "ci-detect",
+      "surface": "product",
+      "cost": "unmeasured",
+      "edges": [
+        {
+          "kind": "test-execution",
+          "to": "test:ci-detect-tests"
+        }
+      ]
+    },
+    {
+      "path": "ci-detect/src/finding_order/judge_inputs.rs",
+      "owner": "ci-detect",
+      "surface": "product",
+      "cost": "unmeasured",
+      "edges": [
+        {
+          "kind": "test-execution",
+          "to": "test:ci-detect-tests"
+        }
+      ]
+    },
+    {
+      "path": "ci-detect/src/finding_order/ledger_scan.rs",
+      "owner": "ci-detect",
+      "surface": "product",
+      "cost": "unmeasured",
+      "edges": [
+        {
+          "kind": "test-execution",
+          "to": "test:ci-detect-tests"
+        }
+      ]
+    },
+    {
+      "path": "ci-detect/src/finding_order/module_state.rs",
+      "owner": "ci-detect",
+      "surface": "product",
+      "cost": "unmeasured",
+      "edges": [
+        {
+          "kind": "test-execution",
+          "to": "test:ci-detect-tests"
+        }
+      ]
+    },
+    {
+      "path": "ci-detect/src/finding_order/stratum_imports.rs",
+      "owner": "ci-detect",
+      "surface": "product",
+      "cost": "unmeasured",
+      "edges": [
+        {
+          "kind": "test-execution",
+          "to": "test:ci-detect-tests"
+        }
+      ]
+    },
+    {
+      "path": "ci-detect/src/finding_order/utility_selection.rs",
+      "owner": "ci-detect",
+      "surface": "product",
+      "cost": "unmeasured",
+      "edges": [
+        {
+          "kind": "test-execution",
+          "to": "test:ci-detect-tests"
+        }
+      ]
+    },
+    {
+      "path": "ci-detect/src/finding_policy.rs",
+      "owner": "ci-detect",
+      "surface": "product",
+      "cost": "unmeasured",
+      "edges": [
+        {
+          "kind": "test-execution",
+          "to": "test:ci-detect-tests"
+        }
+      ]
+    },
+    {
+      "path": "ci-detect/src/formula_policy.rs",
+      "owner": "ci-detect",
+      "surface": "product",
+      "cost": "unmeasured",
+      "edges": [
+        {
+          "kind": "test-execution",
+          "to": "test:ci-detect-tests"
+        }
+      ]
+    },
+    {
+      "path": "ci-detect/src/frozen_policy.rs",
+      "owner": "ci-detect",
+      "surface": "product",
+      "cost": "unmeasured",
+      "edges": [
+        {
+          "kind": "test-execution",
+          "to": "test:ci-detect-tests"
+        }
+      ]
+    },
+    {
+      "path": "ci-detect/src/gate_authority.rs",
+      "owner": "ci-detect",
+      "surface": "product",
+      "cost": "unmeasured",
+      "edges": [
+        {
+          "kind": "test-execution",
+          "to": "test:ci-detect-tests"
+        }
+      ]
+    },
+    {
+      "path": "ci-detect/src/generality_policy.rs",
+      "owner": "ci-detect",
+      "surface": "product",
+      "cost": "unmeasured",
+      "edges": [
+        {
+          "kind": "test-execution",
+          "to": "test:ci-detect-tests"
+        }
+      ]
+    },
+    {
+      "path": "ci-detect/src/gid.rs",
+      "owner": "ci-detect",
+      "surface": "product",
+      "cost": "unmeasured",
+      "edges": [
+        {
+          "kind": "test-execution",
+          "to": "test:ci-detect-tests"
+        }
+      ]
+    },
+    {
+      "path": "ci-detect/src/git_batch.rs",
+      "owner": "ci-detect",
+      "surface": "product",
+      "cost": "unmeasured",
+      "edges": [
+        {
+          "kind": "test-execution",
+          "to": "test:ci-detect-tests"
+        }
+      ]
+    },
+    {
+      "path": "ci-detect/src/git_inventory.rs",
+      "owner": "ci-detect",
+      "surface": "product",
+      "cost": "unmeasured",
+      "edges": [
+        {
+          "kind": "test-execution",
+          "to": "test:ci-detect-tests"
+        }
+      ]
+    },
+    {
+      "path": "ci-detect/src/git_projection.rs",
+      "owner": "ci-detect",
+      "surface": "product",
+      "cost": "unmeasured",
+      "edges": [
+        {
+          "kind": "test-execution",
+          "to": "test:ci-detect-tests"
+        }
+      ]
+    },
+    {
+      "path": "ci-detect/src/git_records.rs",
+      "owner": "ci-detect",
+      "surface": "product",
+      "cost": "unmeasured",
+      "edges": [
+        {
+          "kind": "test-execution",
+          "to": "test:ci-detect-tests"
+        }
+      ]
+    },
+    {
+      "path": "ci-detect/src/git_release.rs",
+      "owner": "ci-detect",
+      "surface": "product",
+      "cost": "unmeasured",
+      "edges": [
+        {
+          "kind": "test-execution",
+          "to": "test:ci-detect-tests"
+        }
+      ]
+    },
+    {
+      "path": "ci-detect/src/hearts_delta_policy.rs",
+      "owner": "ci-detect",
+      "surface": "product",
+      "cost": "unmeasured",
+      "edges": [
+        {
+          "kind": "test-execution",
+          "to": "test:ci-detect-tests"
+        }
+      ]
+    },
+    {
+      "path": "ci-detect/src/historical_delta.rs",
+      "owner": "ci-detect",
+      "surface": "product",
+      "cost": "unmeasured",
+      "edges": [
+        {
+          "kind": "test-execution",
+          "to": "test:ci-detect-tests"
+        }
+      ]
+    },
+    {
+      "path": "ci-detect/src/inspector.rs",
+      "owner": "ci-detect",
+      "surface": "product",
+      "cost": "unmeasured",
+      "edges": [
+        {
+          "kind": "test-execution",
+          "to": "test:ci-detect-tests"
+        }
+      ]
+    },
+    {
+      "path": "ci-detect/src/judge_inputs_policy.rs",
+      "owner": "ci-detect",
+      "surface": "product",
+      "cost": "unmeasured",
+      "edges": [
+        {
+          "kind": "test-execution",
+          "to": "test:ci-detect-tests"
+        }
+      ]
+    },
+    {
+      "path": "ci-detect/src/lean_closure.rs",
+      "owner": "ci-detect",
+      "surface": "product",
+      "cost": "unmeasured",
+      "edges": [
+        {
+          "kind": "test-execution",
+          "to": "test:ci-detect-tests"
+        }
+      ]
+    },
+    {
+      "path": "ci-detect/src/lean_closure/findings.rs",
+      "owner": "ci-detect",
+      "surface": "product",
+      "cost": "unmeasured",
+      "edges": [
+        {
+          "kind": "test-execution",
+          "to": "test:ci-detect-tests"
+        }
+      ]
+    },
+    {
+      "path": "ci-detect/src/lean_closure/findings/scoped.rs",
+      "owner": "ci-detect",
+      "surface": "product",
+      "cost": "unmeasured",
+      "edges": [
+        {
+          "kind": "test-execution",
+          "to": "test:ci-detect-tests"
+        }
+      ]
+    },
+    {
+      "path": "ci-detect/src/lean_closure/generality.rs",
+      "owner": "ci-detect",
+      "surface": "product",
+      "cost": "unmeasured",
+      "edges": [
+        {
+          "kind": "test-execution",
+          "to": "test:ci-detect-tests"
+        }
+      ]
+    },
+    {
+      "path": "ci-detect/src/lean_closure/registration.rs",
+      "owner": "ci-detect",
+      "surface": "product",
+      "cost": "unmeasured",
+      "edges": [
+        {
+          "kind": "test-execution",
+          "to": "test:ci-detect-tests"
+        }
+      ]
+    },
+    {
+      "path": "ci-detect/src/lean_closure_policy.rs",
+      "owner": "ci-detect",
+      "surface": "product",
+      "cost": "unmeasured",
+      "edges": [
+        {
+          "kind": "test-execution",
+          "to": "test:ci-detect-tests"
+        }
+      ]
+    },
+    {
+      "path": "ci-detect/src/lean_consumers_policy.rs",
+      "owner": "ci-detect",
+      "surface": "product",
+      "cost": "unmeasured",
+      "edges": [
+        {
+          "kind": "test-execution",
+          "to": "test:ci-detect-tests"
+        }
+      ]
+    },
+    {
+      "path": "ci-detect/src/lean_plan_policy.rs",
+      "owner": "ci-detect",
+      "surface": "product",
+      "cost": "unmeasured",
+      "edges": [
+        {
+          "kind": "test-execution",
+          "to": "test:ci-detect-tests"
+        }
+      ]
+    },
+    {
+      "path": "ci-detect/src/lean_report_policy.rs",
+      "owner": "ci-detect",
+      "surface": "product",
+      "cost": "unmeasured",
+      "edges": [
+        {
+          "kind": "test-execution",
+          "to": "test:ci-detect-tests"
+        }
+      ]
+    },
+    {
+      "path": "ci-detect/src/ledger.rs",
+      "owner": "ci-detect",
+      "surface": "product",
+      "cost": "unmeasured",
+      "edges": [
+        {
+          "kind": "test-execution",
+          "to": "test:ci-detect-tests"
+        }
+      ]
+    },
+    {
+      "path": "ci-detect/src/ledger/slots.rs",
+      "owner": "ci-detect",
+      "surface": "product",
+      "cost": "unmeasured",
+      "edges": [
+        {
+          "kind": "test-execution",
+          "to": "test:ci-detect-tests"
+        }
+      ]
+    },
+    {
+      "path": "ci-detect/src/ledger_anomaly.rs",
+      "owner": "ci-detect",
+      "surface": "product",
+      "cost": "unmeasured",
+      "edges": [
+        {
+          "kind": "test-execution",
+          "to": "test:ci-detect-tests"
+        }
+      ]
+    },
+    {
+      "path": "ci-detect/src/ledger_policy.rs",
+      "owner": "ci-detect",
+      "surface": "product",
+      "cost": "unmeasured",
+      "edges": [
+        {
+          "kind": "test-execution",
+          "to": "test:ci-detect-tests"
+        }
+      ]
+    },
+    {
+      "path": "ci-detect/src/ledger_scan_policy.rs",
+      "owner": "ci-detect",
+      "surface": "product",
+      "cost": "unmeasured",
+      "edges": [
+        {
+          "kind": "test-execution",
+          "to": "test:ci-detect-tests"
+        }
+      ]
+    },
+    {
+      "path": "ci-detect/src/literature.rs",
+      "owner": "ci-detect",
+      "surface": "product",
+      "cost": "unmeasured",
+      "edges": [
+        {
+          "kind": "test-execution",
+          "to": "test:ci-detect-tests"
+        }
+      ]
+    },
+    {
+      "path": "ci-detect/src/literature_policy.rs",
+      "owner": "ci-detect",
+      "surface": "product",
+      "cost": "unmeasured",
+      "edges": [
+        {
+          "kind": "test-execution",
+          "to": "test:ci-detect-tests"
+        }
+      ]
+    },
+    {
+      "path": "ci-detect/src/mirror_checks.rs",
+      "owner": "ci-detect",
+      "surface": "product",
+      "cost": "unmeasured",
+      "edges": [
+        {
+          "kind": "test-execution",
+          "to": "test:ci-detect-tests"
+        }
+      ]
+    },
+    {
+      "path": "ci-detect/src/mirror_policy.rs",
+      "owner": "ci-detect",
+      "surface": "product",
+      "cost": "unmeasured",
+      "edges": [
+        {
+          "kind": "test-execution",
+          "to": "test:ci-detect-tests"
+        }
+      ]
+    },
+    {
+      "path": "ci-detect/src/module_state_policy.rs",
+      "owner": "ci-detect",
+      "surface": "product",
+      "cost": "unmeasured",
+      "edges": [
+        {
+          "kind": "test-execution",
+          "to": "test:ci-detect-tests"
+        }
+      ]
+    },
+    {
+      "path": "ci-detect/src/reg_path.rs",
+      "owner": "ci-detect",
+      "surface": "product",
+      "cost": "unmeasured",
+      "edges": [
+        {
+          "kind": "test-execution",
+          "to": "test:ci-detect-tests"
+        }
+      ]
+    },
+    {
+      "path": "ci-detect/src/reg_policy.rs",
+      "owner": "ci-detect",
+      "surface": "product",
+      "cost": "unmeasured",
+      "edges": [
+        {
+          "kind": "test-execution",
+          "to": "test:ci-detect-tests"
+        }
+      ]
+    },
+    {
+      "path": "ci-detect/src/registration_policy.rs",
+      "owner": "ci-detect",
+      "surface": "product",
+      "cost": "unmeasured",
+      "edges": [
+        {
+          "kind": "test-execution",
+          "to": "test:ci-detect-tests"
+        }
+      ]
+    },
+    {
+      "path": "ci-detect/src/report_agreement.rs",
+      "owner": "ci-detect",
+      "surface": "product",
+      "cost": "unmeasured",
+      "edges": [
+        {
+          "kind": "test-execution",
+          "to": "test:ci-detect-tests"
+        }
+      ]
+    },
+    {
+      "path": "ci-detect/src/report_sources.rs",
+      "owner": "ci-detect",
+      "surface": "product",
+      "cost": "unmeasured",
+      "edges": [
+        {
+          "kind": "test-execution",
+          "to": "test:ci-detect-tests"
+        }
+      ]
+    },
+    {
+      "path": "ci-detect/src/rule_build_inputs.rs",
+      "owner": "ci-detect",
+      "surface": "product",
+      "cost": "unmeasured",
+      "edges": [
+        {
+          "kind": "test-execution",
+          "to": "test:ci-detect-tests"
+        }
+      ]
+    },
+    {
+      "path": "ci-detect/src/rule_dispatch.rs",
+      "owner": "ci-detect",
+      "surface": "product",
+      "cost": "unmeasured",
+      "edges": [
+        {
+          "kind": "test-execution",
+          "to": "test:ci-detect-tests"
+        }
+      ]
+    },
+    {
+      "path": "ci-detect/src/semantic_path.rs",
+      "owner": "ci-detect",
+      "surface": "product",
+      "cost": "unmeasured",
+      "edges": [
+        {
+          "kind": "test-execution",
+          "to": "test:ci-detect-tests"
+        }
+      ]
+    },
+    {
+      "path": "ci-detect/src/semantic_policy.rs",
+      "owner": "ci-detect",
+      "surface": "product",
+      "cost": "unmeasured",
+      "edges": [
+        {
+          "kind": "test-execution",
+          "to": "test:ci-detect-tests"
+        }
+      ]
+    },
+    {
+      "path": "ci-detect/src/snapshot_policy.rs",
+      "owner": "ci-detect",
+      "surface": "product",
+      "cost": "unmeasured",
+      "edges": [
+        {
+          "kind": "test-execution",
+          "to": "test:ci-detect-tests"
+        }
+      ]
+    },
+    {
+      "path": "ci-detect/src/source_catalog.rs",
+      "owner": "ci-detect",
+      "surface": "product",
+      "cost": "unmeasured",
+      "edges": [
+        {
+          "kind": "test-execution",
+          "to": "test:ci-detect-tests"
+        }
+      ]
+    },
+    {
+      "path": "ci-detect/src/source_catalog_policy.rs",
+      "owner": "ci-detect",
+      "surface": "product",
+      "cost": "unmeasured",
+      "edges": [
+        {
+          "kind": "test-execution",
+          "to": "test:ci-detect-tests"
+        }
+      ]
+    },
+    {
+      "path": "ci-detect/src/source_entry.rs",
+      "owner": "ci-detect",
+      "surface": "product",
+      "cost": "unmeasured",
+      "edges": [
+        {
+          "kind": "test-execution",
+          "to": "test:ci-detect-tests"
+        }
+      ]
+    },
+    {
+      "path": "ci-detect/src/source_entry/archive.rs",
+      "owner": "ci-detect",
+      "surface": "product",
+      "cost": "unmeasured",
+      "edges": [
+        {
+          "kind": "test-execution",
+          "to": "test:ci-detect-tests"
+        }
+      ]
+    },
+    {
+      "path": "ci-detect/src/source_entry/archive/tests.rs",
+      "owner": "ci-detect",
+      "surface": "product",
+      "cost": "unmeasured",
+      "edges": [
+        {
+          "kind": "test-execution",
+          "to": "test:ci-detect-tests"
+        }
+      ]
+    },
+    {
+      "path": "ci-detect/src/source_entry/capacity_audit.rs",
+      "owner": "ci-detect",
+      "surface": "product",
+      "cost": "unmeasured",
+      "edges": [
+        {
+          "kind": "test-execution",
+          "to": "test:ci-detect-tests"
+        }
+      ]
+    },
+    {
+      "path": "ci-detect/src/source_entry/capacity_audit/tests.rs",
+      "owner": "ci-detect",
+      "surface": "product",
+      "cost": "unmeasured",
+      "edges": [
+        {
+          "kind": "test-execution",
+          "to": "test:ci-detect-tests"
+        }
+      ]
+    },
+    {
+      "path": "ci-detect/src/source_entry/changed.rs",
+      "owner": "ci-detect",
+      "surface": "product",
+      "cost": "unmeasured",
+      "edges": [
+        {
+          "kind": "test-execution",
+          "to": "test:ci-detect-tests"
+        }
+      ]
+    },
+    {
+      "path": "ci-detect/src/source_entry/delta.rs",
+      "owner": "ci-detect",
+      "surface": "product",
+      "cost": "unmeasured",
+      "edges": [
+        {
+          "kind": "test-execution",
+          "to": "test:ci-detect-tests"
+        }
+      ]
+    },
+    {
+      "path": "ci-detect/src/source_entry/dependencies.rs",
+      "owner": "ci-detect",
+      "surface": "product",
+      "cost": "unmeasured",
+      "edges": [
+        {
+          "kind": "test-execution",
+          "to": "test:ci-detect-tests"
+        }
+      ]
+    },
+    {
+      "path": "ci-detect/src/source_entry/dependencies/tests.rs",
+      "owner": "ci-detect",
+      "surface": "product",
+      "cost": "unmeasured",
+      "edges": [
+        {
+          "kind": "test-execution",
+          "to": "test:ci-detect-tests"
+        }
+      ]
+    },
+    {
+      "path": "ci-detect/src/source_entry/frozen_record.rs",
+      "owner": "ci-detect",
+      "surface": "product",
+      "cost": "unmeasured",
+      "edges": [
+        {
+          "kind": "test-execution",
+          "to": "test:ci-detect-tests"
+        }
+      ]
+    },
+    {
+      "path": "ci-detect/src/source_entry/frozen_record/current.rs",
+      "owner": "ci-detect",
+      "surface": "product",
+      "cost": "unmeasured",
+      "edges": [
+        {
+          "kind": "test-execution",
+          "to": "test:ci-detect-tests"
+        }
+      ]
+    },
+    {
+      "path": "ci-detect/src/source_entry/frozen_record/read.rs",
+      "owner": "ci-detect",
+      "surface": "product",
+      "cost": "unmeasured",
+      "edges": [
+        {
+          "kind": "test-execution",
+          "to": "test:ci-detect-tests"
+        }
+      ]
+    },
+    {
+      "path": "ci-detect/src/source_entry/frozen_record/tests.rs",
+      "owner": "ci-detect",
+      "surface": "product",
+      "cost": "unmeasured",
+      "edges": [
+        {
+          "kind": "test-execution",
+          "to": "test:ci-detect-tests"
+        }
+      ]
+    },
+    {
+      "path": "ci-detect/src/source_entry/git.rs",
+      "owner": "ci-detect",
+      "surface": "product",
+      "cost": "unmeasured",
+      "edges": [
+        {
+          "kind": "test-execution",
+          "to": "test:ci-detect-tests"
+        }
+      ]
+    },
+    {
+      "path": "ci-detect/src/source_entry/managed_json.rs",
+      "owner": "ci-detect",
+      "surface": "product",
+      "cost": "unmeasured",
+      "edges": [
+        {
+          "kind": "test-execution",
+          "to": "test:ci-detect-tests"
+        }
+      ]
+    },
+    {
+      "path": "ci-detect/src/source_entry/manifest.rs",
+      "owner": "ci-detect",
+      "surface": "product",
+      "cost": "unmeasured",
+      "edges": [
+        {
+          "kind": "test-execution",
+          "to": "test:ci-detect-tests"
+        }
+      ]
+    },
+    {
+      "path": "ci-detect/src/source_entry/manifest/canonical.rs",
+      "owner": "ci-detect",
+      "surface": "product",
+      "cost": "unmeasured",
+      "edges": [
+        {
+          "kind": "test-execution",
+          "to": "test:ci-detect-tests"
+        }
+      ]
+    },
+    {
+      "path": "ci-detect/src/source_entry/manifest/decisions.rs",
+      "owner": "ci-detect",
+      "surface": "product",
+      "cost": "unmeasured",
+      "edges": [
+        {
+          "kind": "test-execution",
+          "to": "test:ci-detect-tests"
+        }
+      ]
+    },
+    {
+      "path": "ci-detect/src/source_entry/manifest/documents.rs",
+      "owner": "ci-detect",
+      "surface": "product",
+      "cost": "unmeasured",
+      "edges": [
+        {
+          "kind": "test-execution",
+          "to": "test:ci-detect-tests"
+        }
+      ]
+    },
+    {
+      "path": "ci-detect/src/source_entry/manifest/documents/duplicates.rs",
+      "owner": "ci-detect",
+      "surface": "product",
+      "cost": "unmeasured",
+      "edges": [
+        {
+          "kind": "test-execution",
+          "to": "test:ci-detect-tests"
+        }
+      ]
+    },
+    {
+      "path": "ci-detect/src/source_entry/manifest/domains.rs",
+      "owner": "ci-detect",
+      "surface": "product",
+      "cost": "unmeasured",
+      "edges": [
+        {
+          "kind": "test-execution",
+          "to": "test:ci-detect-tests"
+        }
+      ]
+    },
+    {
+      "path": "ci-detect/src/source_entry/manifest/entries.rs",
+      "owner": "ci-detect",
+      "surface": "product",
+      "cost": "unmeasured",
+      "edges": [
+        {
+          "kind": "test-execution",
+          "to": "test:ci-detect-tests"
+        }
+      ]
+    },
+    {
+      "path": "ci-detect/src/source_entry/manifest/snapshot.rs",
+      "owner": "ci-detect",
+      "surface": "product",
+      "cost": "unmeasured",
+      "edges": [
+        {
+          "kind": "test-execution",
+          "to": "test:ci-detect-tests"
+        }
+      ]
+    },
+    {
+      "path": "ci-detect/src/source_entry/manifest/yaml.rs",
+      "owner": "ci-detect",
+      "surface": "product",
+      "cost": "unmeasured",
+      "edges": [
+        {
+          "kind": "test-execution",
+          "to": "test:ci-detect-tests"
+        }
+      ]
+    },
+    {
+      "path": "ci-detect/src/source_entry/manifest/yaml/actions.rs",
+      "owner": "ci-detect",
+      "surface": "product",
+      "cost": "unmeasured",
+      "edges": [
+        {
+          "kind": "test-execution",
+          "to": "test:ci-detect-tests"
+        }
+      ]
+    },
+    {
+      "path": "ci-detect/src/source_entry/materials.rs",
+      "owner": "ci-detect",
+      "surface": "product",
+      "cost": "unmeasured",
+      "edges": [
+        {
+          "kind": "test-execution",
+          "to": "test:ci-detect-tests"
+        }
+      ]
+    },
+    {
+      "path": "ci-detect/src/source_entry/materials/document.rs",
+      "owner": "ci-detect",
+      "surface": "product",
+      "cost": "unmeasured",
+      "edges": [
+        {
+          "kind": "test-execution",
+          "to": "test:ci-detect-tests"
+        }
+      ]
+    },
+    {
+      "path": "ci-detect/src/source_entry/materials/formula.rs",
+      "owner": "ci-detect",
+      "surface": "product",
+      "cost": "unmeasured",
+      "edges": [
+        {
+          "kind": "test-execution",
+          "to": "test:ci-detect-tests"
+        }
+      ]
+    },
+    {
+      "path": "ci-detect/src/source_entry/materials/string_records.rs",
+      "owner": "ci-detect",
+      "surface": "product",
+      "cost": "unmeasured",
+      "edges": [
+        {
+          "kind": "test-execution",
+          "to": "test:ci-detect-tests"
+        }
+      ]
+    },
+    {
+      "path": "ci-detect/src/source_entry/materials/tower.rs",
+      "owner": "ci-detect",
+      "surface": "product",
+      "cost": "unmeasured",
+      "edges": [
+        {
+          "kind": "test-execution",
+          "to": "test:ci-detect-tests"
+        }
+      ]
+    },
+    {
+      "path": "ci-detect/src/source_entry/process.rs",
+      "owner": "ci-detect",
+      "surface": "product",
+      "cost": "unmeasured",
+      "edges": [
+        {
+          "kind": "test-execution",
+          "to": "test:ci-detect-tests"
+        }
+      ]
+    },
+    {
+      "path": "ci-detect/src/source_entry/process/observations.rs",
+      "owner": "ci-detect",
+      "surface": "product",
+      "cost": "unmeasured",
+      "edges": [
+        {
+          "kind": "test-execution",
+          "to": "test:ci-detect-tests"
+        }
+      ]
+    },
+    {
+      "path": "ci-detect/src/source_entry/process/tree.rs",
+      "owner": "ci-detect",
+      "surface": "product",
+      "cost": "unmeasured",
+      "edges": [
+        {
+          "kind": "test-execution",
+          "to": "test:ci-detect-tests"
+        }
+      ]
+    },
+    {
+      "path": "ci-detect/src/source_entry/reg.rs",
+      "owner": "ci-detect",
+      "surface": "product",
+      "cost": "unmeasured",
+      "edges": [
+        {
+          "kind": "test-execution",
+          "to": "test:ci-detect-tests"
+        }
+      ]
+    },
+    {
+      "path": "ci-detect/src/source_entry/reg/boundary.rs",
+      "owner": "ci-detect",
+      "surface": "product",
+      "cost": "unmeasured",
+      "edges": [
+        {
+          "kind": "test-execution",
+          "to": "test:ci-detect-tests"
+        }
+      ]
+    },
+    {
+      "path": "ci-detect/src/source_entry/reg/imports.rs",
+      "owner": "ci-detect",
+      "surface": "product",
+      "cost": "unmeasured",
+      "edges": [
+        {
+          "kind": "test-execution",
+          "to": "test:ci-detect-tests"
+        }
+      ]
+    },
+    {
+      "path": "ci-detect/src/source_entry/reg/interface.rs",
+      "owner": "ci-detect",
+      "surface": "product",
+      "cost": "unmeasured",
+      "edges": [
+        {
+          "kind": "test-execution",
+          "to": "test:ci-detect-tests"
+        }
+      ]
+    },
+    {
+      "path": "ci-detect/src/source_entry/reg/syntax.rs",
+      "owner": "ci-detect",
+      "surface": "product",
+      "cost": "unmeasured",
+      "edges": [
+        {
+          "kind": "test-execution",
+          "to": "test:ci-detect-tests"
+        }
+      ]
+    },
+    {
+      "path": "ci-detect/src/source_entry/registration.rs",
+      "owner": "ci-detect",
+      "surface": "product",
+      "cost": "unmeasured",
+      "edges": [
+        {
+          "kind": "test-execution",
+          "to": "test:ci-detect-tests"
+        }
+      ]
+    },
+    {
+      "path": "ci-detect/src/source_entry/render.rs",
+      "owner": "ci-detect",
+      "surface": "product",
+      "cost": "unmeasured",
+      "edges": [
+        {
+          "kind": "test-execution",
+          "to": "test:ci-detect-tests"
+        }
+      ]
+    },
+    {
+      "path": "ci-detect/src/source_entry/retired.rs",
+      "owner": "ci-detect",
+      "surface": "product",
+      "cost": "unmeasured",
+      "edges": [
+        {
+          "kind": "test-execution",
+          "to": "test:ci-detect-tests"
+        }
+      ]
+    },
+    {
+      "path": "ci-detect/src/source_entry/retired/releases.rs",
+      "owner": "ci-detect",
+      "surface": "product",
+      "cost": "unmeasured",
+      "edges": [
+        {
+          "kind": "test-execution",
+          "to": "test:ci-detect-tests"
+        }
+      ]
+    },
+    {
+      "path": "ci-detect/src/source_entry/rules.rs",
+      "owner": "ci-detect",
+      "surface": "product",
+      "cost": "unmeasured",
+      "edges": [
+        {
+          "kind": "test-execution",
+          "to": "test:ci-detect-tests"
+        }
+      ]
+    },
+    {
+      "path": "ci-detect/src/source_entry/scoped.rs",
+      "owner": "ci-detect",
+      "surface": "product",
+      "cost": "unmeasured",
+      "edges": [
+        {
+          "kind": "test-execution",
+          "to": "test:ci-detect-tests"
+        }
+      ]
+    },
+    {
+      "path": "ci-detect/src/source_entry/scoped/bootstrap.rs",
+      "owner": "ci-detect",
+      "surface": "product",
+      "cost": "unmeasured",
+      "edges": [
+        {
+          "kind": "test-execution",
+          "to": "test:ci-detect-tests"
+        }
+      ]
+    },
+    {
+      "path": "ci-detect/src/source_entry/scoped/bootstrap/tests.rs",
+      "owner": "ci-detect",
+      "surface": "product",
+      "cost": "unmeasured",
+      "edges": [
+        {
+          "kind": "test-execution",
+          "to": "test:ci-detect-tests"
+        }
+      ]
+    },
+    {
+      "path": "ci-detect/src/source_entry/scoped/closure.rs",
+      "owner": "ci-detect",
+      "surface": "product",
+      "cost": "unmeasured",
+      "edges": [
+        {
+          "kind": "test-execution",
+          "to": "test:ci-detect-tests"
+        }
+      ]
+    },
+    {
+      "path": "ci-detect/src/source_entry/scoped/closure/catalog.rs",
+      "owner": "ci-detect",
+      "surface": "product",
+      "cost": "unmeasured",
+      "edges": [
+        {
+          "kind": "test-execution",
+          "to": "test:ci-detect-tests"
+        }
+      ]
+    },
+    {
+      "path": "ci-detect/src/source_entry/scoped/closure/catalog/stage.rs",
+      "owner": "ci-detect",
+      "surface": "product",
+      "cost": "unmeasured",
+      "edges": [
+        {
+          "kind": "test-execution",
+          "to": "test:ci-detect-tests"
+        }
+      ]
+    },
+    {
+      "path": "ci-detect/src/source_entry/scoped/closure/catalog/tests.rs",
+      "owner": "ci-detect",
+      "surface": "product",
+      "cost": "unmeasured",
+      "edges": [
+        {
+          "kind": "test-execution",
+          "to": "test:ci-detect-tests"
+        }
+      ]
+    },
+    {
+      "path": "ci-detect/src/source_entry/scoped/closure/catalog/timing.rs",
+      "owner": "ci-detect",
+      "surface": "product",
+      "cost": "unmeasured",
+      "edges": [
+        {
+          "kind": "test-execution",
+          "to": "test:ci-detect-tests"
+        }
+      ]
+    },
+    {
+      "path": "ci-detect/src/source_entry/scoped/closure/catalog/verification.rs",
+      "owner": "ci-detect",
+      "surface": "product",
+      "cost": "unmeasured",
+      "edges": [
+        {
+          "kind": "test-execution",
+          "to": "test:ci-detect-tests"
+        }
+      ]
+    },
+    {
+      "path": "ci-detect/src/source_entry/scoped/closure/context.rs",
+      "owner": "ci-detect",
+      "surface": "product",
+      "cost": "unmeasured",
+      "edges": [
+        {
+          "kind": "test-execution",
+          "to": "test:ci-detect-tests"
+        }
+      ]
+    },
+    {
+      "path": "ci-detect/src/source_entry/scoped/closure/context/affected.rs",
+      "owner": "ci-detect",
+      "surface": "product",
+      "cost": "unmeasured",
+      "edges": [
+        {
+          "kind": "test-execution",
+          "to": "test:ci-detect-tests"
+        }
+      ]
+    },
+    {
+      "path": "ci-detect/src/source_entry/scoped/closure/context/anchors.rs",
+      "owner": "ci-detect",
+      "surface": "product",
+      "cost": "unmeasured",
+      "edges": [
+        {
+          "kind": "test-execution",
+          "to": "test:ci-detect-tests"
+        }
+      ]
+    },
+    {
+      "path": "ci-detect/src/source_entry/scoped/closure/context/anchors/tests.rs",
+      "owner": "ci-detect",
+      "surface": "product",
+      "cost": "unmeasured",
+      "edges": [
+        {
+          "kind": "test-execution",
+          "to": "test:ci-detect-tests"
+        }
+      ]
+    },
+    {
+      "path": "ci-detect/src/source_entry/scoped/closure/context/badges.rs",
+      "owner": "ci-detect",
+      "surface": "product",
+      "cost": "unmeasured",
+      "edges": [
+        {
+          "kind": "test-execution",
+          "to": "test:ci-detect-tests"
+        }
+      ]
+    },
+    {
+      "path": "ci-detect/src/source_entry/scoped/closure/context/blueprint.rs",
+      "owner": "ci-detect",
+      "surface": "product",
+      "cost": "unmeasured",
+      "edges": [
+        {
+          "kind": "test-execution",
+          "to": "test:ci-detect-tests"
+        }
+      ]
+    },
+    {
+      "path": "ci-detect/src/source_entry/scoped/closure/context/blueprint/tests.rs",
+      "owner": "ci-detect",
+      "surface": "product",
+      "cost": "unmeasured",
+      "edges": [
+        {
+          "kind": "test-execution",
+          "to": "test:ci-detect-tests"
+        }
+      ]
+    },
+    {
+      "path": "ci-detect/src/source_entry/scoped/closure/context/content.rs",
+      "owner": "ci-detect",
+      "surface": "product",
+      "cost": "unmeasured",
+      "edges": [
+        {
+          "kind": "test-execution",
+          "to": "test:ci-detect-tests"
+        }
+      ]
+    },
+    {
+      "path": "ci-detect/src/source_entry/scoped/closure/context/duplicate_tests.rs",
+      "owner": "ci-detect",
+      "surface": "product",
+      "cost": "unmeasured",
+      "edges": [
+        {
+          "kind": "test-execution",
+          "to": "test:ci-detect-tests"
+        }
+      ]
+    },
+    {
+      "path": "ci-detect/src/source_entry/scoped/closure/context/hearts.rs",
+      "owner": "ci-detect",
+      "surface": "product",
+      "cost": "unmeasured",
+      "edges": [
+        {
+          "kind": "test-execution",
+          "to": "test:ci-detect-tests"
+        }
+      ]
+    },
+    {
+      "path": "ci-detect/src/source_entry/scoped/closure/context/hearts/authorization.rs",
+      "owner": "ci-detect",
+      "surface": "product",
+      "cost": "unmeasured",
+      "edges": [
+        {
+          "kind": "test-execution",
+          "to": "test:ci-detect-tests"
+        }
+      ]
+    },
+    {
+      "path": "ci-detect/src/source_entry/scoped/closure/context/hearts/tests.rs",
+      "owner": "ci-detect",
+      "surface": "product",
+      "cost": "unmeasured",
+      "edges": [
+        {
+          "kind": "test-execution",
+          "to": "test:ci-detect-tests"
+        }
+      ]
+    },
+    {
+      "path": "ci-detect/src/source_entry/scoped/closure/context/hearts_delta.rs",
+      "owner": "ci-detect",
+      "surface": "product",
+      "cost": "unmeasured",
+      "edges": [
+        {
+          "kind": "test-execution",
+          "to": "test:ci-detect-tests"
+        }
+      ]
+    },
+    {
+      "path": "ci-detect/src/source_entry/scoped/closure/context/judge.rs",
+      "owner": "ci-detect",
+      "surface": "product",
+      "cost": "unmeasured",
+      "edges": [
+        {
+          "kind": "test-execution",
+          "to": "test:ci-detect-tests"
+        }
+      ]
+    },
+    {
+      "path": "ci-detect/src/source_entry/scoped/closure/context/judge/arguments.rs",
+      "owner": "ci-detect",
+      "surface": "product",
+      "cost": "unmeasured",
+      "edges": [
+        {
+          "kind": "test-execution",
+          "to": "test:ci-detect-tests"
+        }
+      ]
+    },
+    {
+      "path": "ci-detect/src/source_entry/scoped/closure/context/judge/arguments/tables.rs",
+      "owner": "ci-detect",
+      "surface": "product",
+      "cost": "unmeasured",
+      "edges": [
+        {
+          "kind": "test-execution",
+          "to": "test:ci-detect-tests"
+        }
+      ]
+    },
+    {
+      "path": "ci-detect/src/source_entry/scoped/closure/context/judge/shell.rs",
+      "owner": "ci-detect",
+      "surface": "product",
+      "cost": "unmeasured",
+      "edges": [
+        {
+          "kind": "test-execution",
+          "to": "test:ci-detect-tests"
+        }
+      ]
+    },
+    {
+      "path": "ci-detect/src/source_entry/scoped/closure/context/judge/tests.rs",
+      "owner": "ci-detect",
+      "surface": "product",
+      "cost": "unmeasured",
+      "edges": [
+        {
+          "kind": "test-execution",
+          "to": "test:ci-detect-tests"
+        }
+      ]
+    },
+    {
+      "path": "ci-detect/src/source_entry/scoped/closure/context/judge/yaml.rs",
+      "owner": "ci-detect",
+      "surface": "product",
+      "cost": "unmeasured",
+      "edges": [
+        {
+          "kind": "test-execution",
+          "to": "test:ci-detect-tests"
+        }
+      ]
+    },
+    {
+      "path": "ci-detect/src/source_entry/scoped/closure/context/literature.rs",
+      "owner": "ci-detect",
+      "surface": "product",
+      "cost": "unmeasured",
+      "edges": [
+        {
+          "kind": "test-execution",
+          "to": "test:ci-detect-tests"
+        }
+      ]
+    },
+    {
+      "path": "ci-detect/src/source_entry/scoped/closure/context/manifests.rs",
+      "owner": "ci-detect",
+      "surface": "product",
+      "cost": "unmeasured",
+      "edges": [
+        {
+          "kind": "test-execution",
+          "to": "test:ci-detect-tests"
+        }
+      ]
+    },
+    {
+      "path": "ci-detect/src/source_entry/scoped/closure/context/manifests/package.rs",
+      "owner": "ci-detect",
+      "surface": "product",
+      "cost": "unmeasured",
+      "edges": [
+        {
+          "kind": "test-execution",
+          "to": "test:ci-detect-tests"
+        }
+      ]
+    },
+    {
+      "path": "ci-detect/src/source_entry/scoped/closure/context/manifests/release.rs",
+      "owner": "ci-detect",
+      "surface": "product",
+      "cost": "unmeasured",
+      "edges": [
+        {
+          "kind": "test-execution",
+          "to": "test:ci-detect-tests"
+        }
+      ]
+    },
+    {
+      "path": "ci-detect/src/source_entry/scoped/closure/context/manifests/release/profile.rs",
+      "owner": "ci-detect",
+      "surface": "product",
+      "cost": "unmeasured",
+      "edges": [
+        {
+          "kind": "test-execution",
+          "to": "test:ci-detect-tests"
+        }
+      ]
+    },
+    {
+      "path": "ci-detect/src/source_entry/scoped/closure/context/manifests/release/profile/numbers.rs",
+      "owner": "ci-detect",
+      "surface": "product",
+      "cost": "unmeasured",
+      "edges": [
+        {
+          "kind": "test-execution",
+          "to": "test:ci-detect-tests"
+        }
+      ]
+    },
+    {
+      "path": "ci-detect/src/source_entry/scoped/closure/context/manifests/release/profile/syntax.rs",
+      "owner": "ci-detect",
+      "surface": "product",
+      "cost": "unmeasured",
+      "edges": [
+        {
+          "kind": "test-execution",
+          "to": "test:ci-detect-tests"
+        }
+      ]
+    },
+    {
+      "path": "ci-detect/src/source_entry/scoped/closure/context/manifests/tests.rs",
+      "owner": "ci-detect",
+      "surface": "product",
+      "cost": "unmeasured",
+      "edges": [
+        {
+          "kind": "test-execution",
+          "to": "test:ci-detect-tests"
+        }
+      ]
+    },
+    {
+      "path": "ci-detect/src/source_entry/scoped/closure/context/module_state.rs",
+      "owner": "ci-detect",
+      "surface": "product",
+      "cost": "unmeasured",
+      "edges": [
+        {
+          "kind": "test-execution",
+          "to": "test:ci-detect-tests"
+        }
+      ]
+    },
+    {
+      "path": "ci-detect/src/source_entry/scoped/closure/context/narrative.rs",
+      "owner": "ci-detect",
+      "surface": "product",
+      "cost": "unmeasured",
+      "edges": [
+        {
+          "kind": "test-execution",
+          "to": "test:ci-detect-tests"
+        }
+      ]
+    },
+    {
+      "path": "ci-detect/src/source_entry/scoped/closure/context/utility.rs",
+      "owner": "ci-detect",
+      "surface": "product",
+      "cost": "unmeasured",
+      "edges": [
+        {
+          "kind": "test-execution",
+          "to": "test:ci-detect-tests"
+        }
+      ]
+    },
+    {
+      "path": "ci-detect/src/source_entry/scoped/closure/context/utility/admission.rs",
+      "owner": "ci-detect",
+      "surface": "product",
+      "cost": "unmeasured",
+      "edges": [
+        {
+          "kind": "test-execution",
+          "to": "test:ci-detect-tests"
+        }
+      ]
+    },
+    {
+      "path": "ci-detect/src/source_entry/scoped/closure/context/utility/classification.rs",
+      "owner": "ci-detect",
+      "surface": "product",
+      "cost": "unmeasured",
+      "edges": [
+        {
+          "kind": "test-execution",
+          "to": "test:ci-detect-tests"
+        }
+      ]
+    },
+    {
+      "path": "ci-detect/src/source_entry/scoped/closure/context/utility/freeze.rs",
+      "owner": "ci-detect",
+      "surface": "product",
+      "cost": "unmeasured",
+      "edges": [
+        {
+          "kind": "test-execution",
+          "to": "test:ci-detect-tests"
+        }
+      ]
+    },
+    {
+      "path": "ci-detect/src/source_entry/scoped/closure/context/utility/templates.rs",
+      "owner": "ci-detect",
+      "surface": "product",
+      "cost": "unmeasured",
+      "edges": [
+        {
+          "kind": "test-execution",
+          "to": "test:ci-detect-tests"
+        }
+      ]
+    },
+    {
+      "path": "ci-detect/src/source_entry/scoped/closure/context/utility/templates/collect.rs",
+      "owner": "ci-detect",
+      "surface": "product",
+      "cost": "unmeasured",
+      "edges": [
+        {
+          "kind": "test-execution",
+          "to": "test:ci-detect-tests"
+        }
+      ]
+    },
+    {
+      "path": "ci-detect/src/source_entry/scoped/closure/context/utility/templates/definition.rs",
+      "owner": "ci-detect",
+      "surface": "product",
+      "cost": "unmeasured",
+      "edges": [
+        {
+          "kind": "test-execution",
+          "to": "test:ci-detect-tests"
+        }
+      ]
+    },
+    {
+      "path": "ci-detect/src/source_entry/scoped/closure/context/utility/templates/names.rs",
+      "owner": "ci-detect",
+      "surface": "product",
+      "cost": "unmeasured",
+      "edges": [
+        {
+          "kind": "test-execution",
+          "to": "test:ci-detect-tests"
+        }
+      ]
+    },
+    {
+      "path": "ci-detect/src/source_entry/scoped/closure/context/utility/templates/record.rs",
+      "owner": "ci-detect",
+      "surface": "product",
+      "cost": "unmeasured",
+      "edges": [
+        {
+          "kind": "test-execution",
+          "to": "test:ci-detect-tests"
+        }
+      ]
+    },
+    {
+      "path": "ci-detect/src/source_entry/scoped/closure/context/utility/templates/source.rs",
+      "owner": "ci-detect",
+      "surface": "product",
+      "cost": "unmeasured",
+      "edges": [
+        {
+          "kind": "test-execution",
+          "to": "test:ci-detect-tests"
+        }
+      ]
+    },
+    {
+      "path": "ci-detect/src/source_entry/scoped/closure/context/utility/templates/tests.rs",
+      "owner": "ci-detect",
+      "surface": "product",
+      "cost": "unmeasured",
+      "edges": [
+        {
+          "kind": "test-execution",
+          "to": "test:ci-detect-tests"
+        }
+      ]
+    },
+    {
+      "path": "ci-detect/src/source_entry/scoped/closure/context/utility/templates/wire.rs",
+      "owner": "ci-detect",
+      "surface": "product",
+      "cost": "unmeasured",
+      "edges": [
+        {
+          "kind": "test-execution",
+          "to": "test:ci-detect-tests"
+        }
+      ]
+    },
+    {
+      "path": "ci-detect/src/source_entry/scoped/closure/context/utility/tests.rs",
+      "owner": "ci-detect",
+      "surface": "product",
+      "cost": "unmeasured",
+      "edges": [
+        {
+          "kind": "test-execution",
+          "to": "test:ci-detect-tests"
+        }
+      ]
+    },
+    {
+      "path": "ci-detect/src/source_entry/scoped/closure/context/utility/validation.rs",
+      "owner": "ci-detect",
+      "surface": "product",
+      "cost": "unmeasured",
+      "edges": [
+        {
+          "kind": "test-execution",
+          "to": "test:ci-detect-tests"
+        }
+      ]
+    },
+    {
+      "path": "ci-detect/src/source_entry/scoped/closure/formula.rs",
+      "owner": "ci-detect",
+      "surface": "product",
+      "cost": "unmeasured",
+      "edges": [
+        {
+          "kind": "test-execution",
+          "to": "test:ci-detect-tests"
+        }
+      ]
+    },
+    {
+      "path": "ci-detect/src/source_entry/scoped/closure/formula/tests.rs",
+      "owner": "ci-detect",
+      "surface": "product",
+      "cost": "unmeasured",
+      "edges": [
+        {
+          "kind": "test-execution",
+          "to": "test:ci-detect-tests"
+        }
+      ]
+    },
+    {
+      "path": "ci-detect/src/source_entry/scoped/closure/ledger.rs",
+      "owner": "ci-detect",
+      "surface": "product",
+      "cost": "unmeasured",
+      "edges": [
+        {
+          "kind": "test-execution",
+          "to": "test:ci-detect-tests"
+        }
+      ]
+    },
+    {
+      "path": "ci-detect/src/source_entry/scoped/closure/ledger/record.rs",
+      "owner": "ci-detect",
+      "surface": "product",
+      "cost": "unmeasured",
+      "edges": [
+        {
+          "kind": "test-execution",
+          "to": "test:ci-detect-tests"
+        }
+      ]
+    },
+    {
+      "path": "ci-detect/src/source_entry/scoped/closure/ledger/scalar.rs",
+      "owner": "ci-detect",
+      "surface": "product",
+      "cost": "unmeasured",
+      "edges": [
+        {
+          "kind": "test-execution",
+          "to": "test:ci-detect-tests"
+        }
+      ]
+    },
+    {
+      "path": "ci-detect/src/source_entry/scoped/closure/ledger/scan.rs",
+      "owner": "ci-detect",
+      "surface": "product",
+      "cost": "unmeasured",
+      "edges": [
+        {
+          "kind": "test-execution",
+          "to": "test:ci-detect-tests"
+        }
+      ]
+    },
+    {
+      "path": "ci-detect/src/source_entry/scoped/closure/ledger/tests.rs",
+      "owner": "ci-detect",
+      "surface": "product",
+      "cost": "unmeasured",
+      "edges": [
+        {
+          "kind": "test-execution",
+          "to": "test:ci-detect-tests"
+        }
+      ]
+    },
+    {
+      "path": "ci-detect/src/source_entry/scoped/closure/structured.rs",
+      "owner": "ci-detect",
+      "surface": "product",
+      "cost": "unmeasured",
+      "edges": [
+        {
+          "kind": "test-execution",
+          "to": "test:ci-detect-tests"
+        }
+      ]
+    },
+    {
+      "path": "ci-detect/src/source_entry/scoped/closure/structured/yaml.rs",
+      "owner": "ci-detect",
+      "surface": "product",
+      "cost": "unmeasured",
+      "edges": [
+        {
+          "kind": "test-execution",
+          "to": "test:ci-detect-tests"
+        }
+      ]
+    },
+    {
+      "path": "ci-detect/src/source_entry/scoped/closure/tests.rs",
+      "owner": "ci-detect",
+      "surface": "product",
+      "cost": "unmeasured",
+      "edges": [
+        {
+          "kind": "test-execution",
+          "to": "test:ci-detect-tests"
+        }
+      ]
+    },
+    {
+      "path": "ci-detect/src/source_entry/scoped/closure/tests/affected.rs",
+      "owner": "ci-detect",
+      "surface": "product",
+      "cost": "unmeasured",
+      "edges": [
+        {
+          "kind": "test-execution",
+          "to": "test:ci-detect-tests"
+        }
+      ]
+    },
+    {
+      "path": "ci-detect/src/source_entry/scoped/closure/tests/capacity.rs",
+      "owner": "ci-detect",
+      "surface": "product",
+      "cost": "unmeasured",
+      "edges": [
+        {
+          "kind": "test-execution",
+          "to": "test:ci-detect-tests"
+        }
+      ]
+    },
+    {
+      "path": "ci-detect/src/source_entry/scoped/closure/tests/constructor_budget.rs",
+      "owner": "ci-detect",
+      "surface": "product",
+      "cost": "unmeasured",
+      "edges": [
+        {
+          "kind": "test-execution",
+          "to": "test:ci-detect-tests"
+        }
+      ]
+    },
+    {
+      "path": "ci-detect/src/source_entry/scoped/closure/tests/headers.rs",
+      "owner": "ci-detect",
+      "surface": "product",
+      "cost": "unmeasured",
+      "edges": [
+        {
+          "kind": "test-execution",
+          "to": "test:ci-detect-tests"
+        }
+      ]
+    },
+    {
+      "path": "ci-detect/src/source_entry/scoped/closure/tests/mirrors.rs",
+      "owner": "ci-detect",
+      "surface": "product",
+      "cost": "unmeasured",
+      "edges": [
+        {
+          "kind": "test-execution",
+          "to": "test:ci-detect-tests"
+        }
+      ]
+    },
+    {
+      "path": "ci-detect/src/source_entry/scoped/closure/tests/narrative.rs",
+      "owner": "ci-detect",
+      "surface": "product",
+      "cost": "unmeasured",
+      "edges": [
+        {
+          "kind": "test-execution",
+          "to": "test:ci-detect-tests"
+        }
+      ]
+    },
+    {
+      "path": "ci-detect/src/source_entry/scoped/closure/tests/proof_findings.rs",
+      "owner": "ci-detect",
+      "surface": "product",
+      "cost": "unmeasured",
+      "edges": [
+        {
+          "kind": "test-execution",
+          "to": "test:ci-detect-tests"
+        }
+      ]
+    },
+    {
+      "path": "ci-detect/src/source_entry/scoped/closure/tests/structured.rs",
+      "owner": "ci-detect",
+      "surface": "product",
+      "cost": "unmeasured",
+      "edges": [
+        {
+          "kind": "test-execution",
+          "to": "test:ci-detect-tests"
+        }
+      ]
+    },
+    {
+      "path": "ci-detect/src/source_entry/scoped/consumers.rs",
+      "owner": "ci-detect",
+      "surface": "product",
+      "cost": "unmeasured",
+      "edges": [
+        {
+          "kind": "test-execution",
+          "to": "test:ci-detect-tests"
+        }
+      ]
+    },
+    {
+      "path": "ci-detect/src/source_entry/scoped/consumers/tests.rs",
+      "owner": "ci-detect",
+      "surface": "product",
+      "cost": "unmeasured",
+      "edges": [
+        {
+          "kind": "test-execution",
+          "to": "test:ci-detect-tests"
+        }
+      ]
+    },
+    {
+      "path": "ci-detect/src/source_entry/scoped/describe.rs",
+      "owner": "ci-detect",
+      "surface": "product",
+      "cost": "unmeasured",
+      "edges": [
+        {
+          "kind": "test-execution",
+          "to": "test:ci-detect-tests"
+        }
+      ]
+    },
+    {
+      "path": "ci-detect/src/source_entry/scoped/describe/tests.rs",
+      "owner": "ci-detect",
+      "surface": "product",
+      "cost": "unmeasured",
+      "edges": [
+        {
+          "kind": "test-execution",
+          "to": "test:ci-detect-tests"
+        }
+      ]
+    },
+    {
+      "path": "ci-detect/src/source_entry/scoped/projection.rs",
+      "owner": "ci-detect",
+      "surface": "product",
+      "cost": "unmeasured",
+      "edges": [
+        {
+          "kind": "test-execution",
+          "to": "test:ci-detect-tests"
+        }
+      ]
+    },
+    {
+      "path": "ci-detect/src/source_entry/scoped/reports.rs",
+      "owner": "ci-detect",
+      "surface": "product",
+      "cost": "unmeasured",
+      "edges": [
+        {
+          "kind": "test-execution",
+          "to": "test:ci-detect-tests"
+        }
+      ]
+    },
+    {
+      "path": "ci-detect/src/source_entry/scoped/reports/body.rs",
+      "owner": "ci-detect",
+      "surface": "product",
+      "cost": "unmeasured",
+      "edges": [
+        {
+          "kind": "test-execution",
+          "to": "test:ci-detect-tests"
+        }
+      ]
+    },
+    {
+      "path": "ci-detect/src/source_entry/scoped/reports/body/archive.rs",
+      "owner": "ci-detect",
+      "surface": "product",
+      "cost": "unmeasured",
+      "edges": [
+        {
+          "kind": "test-execution",
+          "to": "test:ci-detect-tests"
+        }
+      ]
+    },
+    {
+      "path": "ci-detect/src/source_entry/scoped/reports/body/archive/identity.rs",
+      "owner": "ci-detect",
+      "surface": "product",
+      "cost": "unmeasured",
+      "edges": [
+        {
+          "kind": "test-execution",
+          "to": "test:ci-detect-tests"
+        }
+      ]
+    },
+    {
+      "path": "ci-detect/src/source_entry/scoped/reports/body/archive/tests.rs",
+      "owner": "ci-detect",
+      "surface": "product",
+      "cost": "unmeasured",
+      "edges": [
+        {
+          "kind": "test-execution",
+          "to": "test:ci-detect-tests"
+        }
+      ]
+    },
+    {
+      "path": "ci-detect/src/source_entry/scoped/reports/body/archive/zip.rs",
+      "owner": "ci-detect",
+      "surface": "product",
+      "cost": "unmeasured",
+      "edges": [
+        {
+          "kind": "test-execution",
+          "to": "test:ci-detect-tests"
+        }
+      ]
+    },
+    {
+      "path": "ci-detect/src/source_entry/scoped/reports/body/archive/zip/deflate.rs",
+      "owner": "ci-detect",
+      "surface": "product",
+      "cost": "unmeasured",
+      "edges": [
+        {
+          "kind": "test-execution",
+          "to": "test:ci-detect-tests"
+        }
+      ]
+    },
+    {
+      "path": "ci-detect/src/source_entry/scoped/reports/body/archive/zip/tests.rs",
+      "owner": "ci-detect",
+      "surface": "product",
+      "cost": "unmeasured",
+      "edges": [
+        {
+          "kind": "test-execution",
+          "to": "test:ci-detect-tests"
+        }
+      ]
+    },
+    {
+      "path": "ci-detect/src/source_entry/scoped/reports/body/canonical.rs",
+      "owner": "ci-detect",
+      "surface": "product",
+      "cost": "unmeasured",
+      "edges": [
+        {
+          "kind": "test-execution",
+          "to": "test:ci-detect-tests"
+        }
+      ]
+    },
+    {
+      "path": "ci-detect/src/source_entry/scoped/reports/body/canonical/number.rs",
+      "owner": "ci-detect",
+      "surface": "product",
+      "cost": "unmeasured",
+      "edges": [
+        {
+          "kind": "test-execution",
+          "to": "test:ci-detect-tests"
+        }
+      ]
+    },
+    {
+      "path": "ci-detect/src/source_entry/scoped/reports/body/canonical/number/tests.rs",
+      "owner": "ci-detect",
+      "surface": "product",
+      "cost": "unmeasured",
+      "edges": [
+        {
+          "kind": "test-execution",
+          "to": "test:ci-detect-tests"
+        }
+      ]
+    },
+    {
+      "path": "ci-detect/src/source_entry/scoped/reports/body/rows.rs",
+      "owner": "ci-detect",
+      "surface": "product",
+      "cost": "unmeasured",
+      "edges": [
+        {
+          "kind": "test-execution",
+          "to": "test:ci-detect-tests"
+        }
+      ]
+    },
+    {
+      "path": "ci-detect/src/source_entry/scoped/reports/body/rows/declarations.rs",
+      "owner": "ci-detect",
+      "surface": "product",
+      "cost": "unmeasured",
+      "edges": [
+        {
+          "kind": "test-execution",
+          "to": "test:ci-detect-tests"
+        }
+      ]
+    },
+    {
+      "path": "ci-detect/src/source_entry/scoped/reports/body/rows/tests.rs",
+      "owner": "ci-detect",
+      "surface": "product",
+      "cost": "unmeasured",
+      "edges": [
+        {
+          "kind": "test-execution",
+          "to": "test:ci-detect-tests"
+        }
+      ]
+    },
+    {
+      "path": "ci-detect/src/source_entry/scoped/reports/body/tests.rs",
+      "owner": "ci-detect",
+      "surface": "product",
+      "cost": "unmeasured",
+      "edges": [
+        {
+          "kind": "test-execution",
+          "to": "test:ci-detect-tests"
+        }
+      ]
+    },
+    {
+      "path": "ci-detect/src/source_entry/scoped/reports/capture.rs",
+      "owner": "ci-detect",
+      "surface": "product",
+      "cost": "unmeasured",
+      "edges": [
+        {
+          "kind": "test-execution",
+          "to": "test:ci-detect-tests"
+        }
+      ]
+    },
+    {
+      "path": "ci-detect/src/source_entry/scoped/reports/capture/tests.rs",
+      "owner": "ci-detect",
+      "surface": "product",
+      "cost": "unmeasured",
+      "edges": [
+        {
+          "kind": "test-execution",
+          "to": "test:ci-detect-tests"
+        }
+      ]
+    },
+    {
+      "path": "ci-detect/src/source_entry/scoped/reports/provenance.rs",
+      "owner": "ci-detect",
+      "surface": "product",
+      "cost": "unmeasured",
+      "edges": [
+        {
+          "kind": "test-execution",
+          "to": "test:ci-detect-tests"
+        }
+      ]
+    },
+    {
+      "path": "ci-detect/src/source_entry/scoped/reports/registration.rs",
+      "owner": "ci-detect",
+      "surface": "product",
+      "cost": "unmeasured",
+      "edges": [
+        {
+          "kind": "test-execution",
+          "to": "test:ci-detect-tests"
+        }
+      ]
+    },
+    {
+      "path": "ci-detect/src/source_entry/scoped/reports/registration/tests.rs",
+      "owner": "ci-detect",
+      "surface": "product",
+      "cost": "unmeasured",
+      "edges": [
+        {
+          "kind": "test-execution",
+          "to": "test:ci-detect-tests"
+        }
+      ]
+    },
+    {
+      "path": "ci-detect/src/source_entry/scoped/reports/scope.rs",
+      "owner": "ci-detect",
+      "surface": "product",
+      "cost": "unmeasured",
+      "edges": [
+        {
+          "kind": "test-execution",
+          "to": "test:ci-detect-tests"
+        }
+      ]
+    },
+    {
+      "path": "ci-detect/src/source_entry/scoped/reports/scope/tests.rs",
+      "owner": "ci-detect",
+      "surface": "product",
+      "cost": "unmeasured",
+      "edges": [
+        {
+          "kind": "test-execution",
+          "to": "test:ci-detect-tests"
+        }
+      ]
+    },
+    {
+      "path": "ci-detect/src/source_entry/scoped/reports/tests.rs",
+      "owner": "ci-detect",
+      "surface": "product",
+      "cost": "unmeasured",
+      "edges": [
+        {
+          "kind": "test-execution",
+          "to": "test:ci-detect-tests"
+        }
+      ]
+    },
+    {
+      "path": "ci-detect/src/source_entry/scoped/reports/verified.rs",
+      "owner": "ci-detect",
+      "surface": "product",
+      "cost": "unmeasured",
+      "edges": [
+        {
+          "kind": "test-execution",
+          "to": "test:ci-detect-tests"
+        }
+      ]
+    },
+    {
+      "path": "ci-detect/src/source_entry/scoped/reports/verified/tests.rs",
+      "owner": "ci-detect",
+      "surface": "product",
+      "cost": "unmeasured",
+      "edges": [
+        {
+          "kind": "test-execution",
+          "to": "test:ci-detect-tests"
+        }
+      ]
+    },
+    {
+      "path": "ci-detect/src/source_entry/scoped/seeds.rs",
+      "owner": "ci-detect",
+      "surface": "product",
+      "cost": "unmeasured",
+      "edges": [
+        {
+          "kind": "test-execution",
+          "to": "test:ci-detect-tests"
+        }
+      ]
+    },
+    {
+      "path": "ci-detect/src/source_entry/scoped/topology.rs",
+      "owner": "ci-detect",
+      "surface": "product",
+      "cost": "unmeasured",
+      "edges": [
+        {
+          "kind": "test-execution",
+          "to": "test:ci-detect-tests"
+        }
+      ]
+    },
+    {
+      "path": "ci-detect/src/source_entry/scoped/topology/registry.rs",
+      "owner": "ci-detect",
+      "surface": "product",
+      "cost": "unmeasured",
+      "edges": [
+        {
+          "kind": "test-execution",
+          "to": "test:ci-detect-tests"
+        }
+      ]
+    },
+    {
+      "path": "ci-detect/src/source_entry/scoped/topology/tests.rs",
+      "owner": "ci-detect",
+      "surface": "product",
+      "cost": "unmeasured",
+      "edges": [
+        {
+          "kind": "test-execution",
+          "to": "test:ci-detect-tests"
+        }
+      ]
+    },
+    {
+      "path": "ci-detect/src/source_entry/scoped/utility.rs",
+      "owner": "ci-detect",
+      "surface": "product",
+      "cost": "unmeasured",
+      "edges": [
+        {
+          "kind": "test-execution",
+          "to": "test:ci-detect-tests"
+        }
+      ]
+    },
+    {
+      "path": "ci-detect/src/source_entry/scribe_syntax.rs",
+      "owner": "ci-detect",
+      "surface": "product",
+      "cost": "unmeasured",
+      "edges": [
+        {
+          "kind": "test-execution",
+          "to": "test:ci-detect-tests"
+        }
+      ]
+    },
+    {
+      "path": "ci-detect/src/source_entry/scribe_syntax/host.rs",
+      "owner": "ci-detect",
+      "surface": "product",
+      "cost": "unmeasured",
+      "edges": [
+        {
+          "kind": "test-execution",
+          "to": "test:ci-detect-tests"
+        }
+      ]
+    },
+    {
+      "path": "ci-detect/src/source_entry/scribe_syntax/host/locator.rs",
+      "owner": "ci-detect",
+      "surface": "product",
+      "cost": "unmeasured",
+      "edges": [
+        {
+          "kind": "test-execution",
+          "to": "test:ci-detect-tests"
+        }
+      ]
+    },
+    {
+      "path": "ci-detect/src/source_entry/scribe_syntax/host/locator/tests.rs",
+      "owner": "ci-detect",
+      "surface": "product",
+      "cost": "unmeasured",
+      "edges": [
+        {
+          "kind": "test-execution",
+          "to": "test:ci-detect-tests"
+        }
+      ]
+    },
+    {
+      "path": "ci-detect/src/source_entry/scribe_syntax/session.rs",
+      "owner": "ci-detect",
+      "surface": "product",
+      "cost": "unmeasured",
+      "edges": [
+        {
+          "kind": "test-execution",
+          "to": "test:ci-detect-tests"
+        }
+      ]
+    },
+    {
+      "path": "ci-detect/src/source_entry/scribe_syntax/session/report.rs",
+      "owner": "ci-detect",
+      "surface": "product",
+      "cost": "unmeasured",
+      "edges": [
+        {
+          "kind": "test-execution",
+          "to": "test:ci-detect-tests"
+        }
+      ]
+    },
+    {
+      "path": "ci-detect/src/source_entry/scribe_syntax/session/tests.rs",
+      "owner": "ci-detect",
+      "surface": "product",
+      "cost": "unmeasured",
+      "edges": [
+        {
+          "kind": "test-execution",
+          "to": "test:ci-detect-tests"
+        }
+      ]
+    },
+    {
+      "path": "ci-detect/src/source_entry/scribe_syntax/tests.rs",
+      "owner": "ci-detect",
+      "surface": "product",
+      "cost": "unmeasured",
+      "edges": [
+        {
+          "kind": "test-execution",
+          "to": "test:ci-detect-tests"
+        }
+      ]
+    },
+    {
+      "path": "ci-detect/src/source_entry/snapshot.rs",
+      "owner": "ci-detect",
+      "surface": "product",
+      "cost": "unmeasured",
+      "edges": [
+        {
+          "kind": "test-execution",
+          "to": "test:ci-detect-tests"
+        }
+      ]
+    },
+    {
+      "path": "ci-detect/src/stage.rs",
+      "owner": "ci-detect",
+      "surface": "product",
+      "cost": "unmeasured",
+      "edges": [
+        {
+          "kind": "test-execution",
+          "to": "test:ci-detect-tests"
+        }
+      ]
+    },
+    {
+      "path": "ci-detect/src/stage_json.rs",
+      "owner": "ci-detect",
+      "surface": "product",
+      "cost": "unmeasured",
+      "edges": [
+        {
+          "kind": "test-execution",
+          "to": "test:ci-detect-tests"
+        }
+      ]
+    },
+    {
+      "path": "ci-detect/src/stage_json_policy.rs",
+      "owner": "ci-detect",
+      "surface": "product",
+      "cost": "unmeasured",
+      "edges": [
+        {
+          "kind": "test-execution",
+          "to": "test:ci-detect-tests"
+        }
+      ]
+    },
+    {
+      "path": "ci-detect/src/stage_policy.rs",
+      "owner": "ci-detect",
+      "surface": "product",
+      "cost": "unmeasured",
+      "edges": [
+        {
+          "kind": "test-execution",
+          "to": "test:ci-detect-tests"
+        }
+      ]
+    },
+    {
+      "path": "ci-detect/src/status.rs",
+      "owner": "ci-detect",
+      "surface": "product",
+      "cost": "unmeasured",
+      "edges": [
+        {
+          "kind": "test-execution",
+          "to": "test:ci-detect-tests"
+        }
+      ]
+    },
+    {
+      "path": "ci-detect/src/status_policy.rs",
+      "owner": "ci-detect",
+      "surface": "product",
+      "cost": "unmeasured",
+      "edges": [
+        {
+          "kind": "test-execution",
+          "to": "test:ci-detect-tests"
+        }
+      ]
+    },
+    {
+      "path": "ci-detect/src/target_policy.rs",
+      "owner": "ci-detect",
+      "surface": "product",
+      "cost": "unmeasured",
+      "edges": [
+        {
+          "kind": "test-execution",
+          "to": "test:ci-detect-tests"
+        }
+      ]
+    },
+    {
+      "path": "ci-detect/src/template_binding_policy.rs",
+      "owner": "ci-detect",
+      "surface": "product",
+      "cost": "unmeasured",
+      "edges": [
+        {
+          "kind": "test-execution",
+          "to": "test:ci-detect-tests"
+        }
+      ]
+    },
+    {
+      "path": "ci-detect/src/topology_debt.rs",
+      "owner": "ci-detect",
+      "surface": "product",
+      "cost": "unmeasured",
+      "edges": [
+        {
+          "kind": "test-execution",
+          "to": "test:ci-detect-tests"
+        }
+      ]
+    },
+    {
+      "path": "ci-detect/src/topology_policy.rs",
+      "owner": "ci-detect",
+      "surface": "product",
+      "cost": "unmeasured",
+      "edges": [
+        {
+          "kind": "test-execution",
+          "to": "test:ci-detect-tests"
+        }
+      ]
+    },
+    {
+      "path": "ci-detect/src/topology_projects.rs",
+      "owner": "ci-detect",
+      "surface": "product",
+      "cost": "unmeasured",
+      "edges": [
+        {
+          "kind": "test-execution",
+          "to": "test:ci-detect-tests"
+        }
+      ]
+    },
+    {
+      "path": "ci-detect/src/tower.rs",
+      "owner": "ci-detect",
+      "surface": "product",
+      "cost": "unmeasured",
+      "edges": [
+        {
+          "kind": "test-execution",
+          "to": "test:ci-detect-tests"
+        }
+      ]
+    },
+    {
+      "path": "ci-detect/src/tower/yaml.rs",
+      "owner": "ci-detect",
+      "surface": "product",
+      "cost": "unmeasured",
+      "edges": [
+        {
+          "kind": "test-execution",
+          "to": "test:ci-detect-tests"
+        }
+      ]
+    },
+    {
+      "path": "ci-detect/src/utility_admission_policy.rs",
+      "owner": "ci-detect",
+      "surface": "product",
+      "cost": "unmeasured",
+      "edges": [
+        {
+          "kind": "test-execution",
+          "to": "test:ci-detect-tests"
+        }
+      ]
+    },
+    {
+      "path": "ci-detect/src/utility_classification_policy.rs",
+      "owner": "ci-detect",
+      "surface": "product",
+      "cost": "unmeasured",
+      "edges": [
+        {
+          "kind": "test-execution",
+          "to": "test:ci-detect-tests"
+        }
+      ]
+    },
+    {
+      "path": "ci-detect/src/utility_selection_policy.rs",
+      "owner": "ci-detect",
+      "surface": "product",
+      "cost": "unmeasured",
+      "edges": [
+        {
+          "kind": "test-execution",
+          "to": "test:ci-detect-tests"
+        }
+      ]
+    },
+    {
+      "path": "ci-detect/tests/fixtures/ci-checks.json",
+      "owner": "ci-detect-tests",
+      "surface": "product",
+      "cost": "unmeasured",
+      "edges": [
+        {
+          "kind": "test-execution",
+          "to": "test:ci-detect-tests"
+        }
+      ]
+    },
+    {
+      "path": "ci-detect/tests/fixtures/first_freeze.json",
+      "owner": "ci-detect-tests",
+      "surface": "product",
+      "cost": "unmeasured",
+      "edges": [
+        {
+          "kind": "test-execution",
+          "to": "test:ci-detect-tests"
+        }
+      ]
+    },
+    {
+      "path": "ci-detect/tests/fixtures/first_freeze.rs",
+      "owner": "ci-detect-tests",
+      "surface": "product",
+      "cost": "unmeasured",
+      "edges": [
+        {
+          "kind": "test-execution",
+          "to": "test:ci-detect-tests"
+        }
+      ]
+    },
+    {
+      "path": "ci-detect/tests/fixtures/git_gateway.rs",
+      "owner": "ci-detect-tests",
+      "surface": "product",
+      "cost": "unmeasured",
+      "edges": [
+        {
+          "kind": "test-execution",
+          "to": "test:ci-detect-tests"
+        }
+      ]
+    },
+    {
+      "path": "ci-detect/tests/fixtures/git_inventory.rs",
+      "owner": "ci-detect-tests",
+      "surface": "product",
+      "cost": "unmeasured",
+      "edges": [
+        {
+          "kind": "test-execution",
+          "to": "test:ci-detect-tests"
+        }
+      ]
+    },
+    {
+      "path": "ci-detect/tests/fixtures/inspector-manifests.json",
+      "owner": "ci-detect-tests",
+      "surface": "product",
+      "cost": "unmeasured",
+      "edges": [
+        {
+          "kind": "test-execution",
+          "to": "test:ci-detect-tests"
+        }
+      ]
+    },
+    {
+      "path": "ci-detect/tests/fixtures/managed-analyzer-inputs.json",
+      "owner": "ci-detect-tests",
+      "surface": "product",
+      "cost": "unmeasured",
+      "edges": [
+        {
+          "kind": "test-execution",
+          "to": "test:ci-detect-tests"
+        }
+      ]
+    },
+    {
+      "path": "ci-detect/tests/fixtures/registered_selector.rs",
+      "owner": "ci-detect-tests",
+      "surface": "product",
+      "cost": "unmeasured",
+      "edges": [
+        {
+          "kind": "test-execution",
+          "to": "test:ci-detect-tests"
+        }
+      ]
+    },
+    {
+      "path": "ci-detect/tests/fixtures/scoped_workspace.rs",
+      "owner": "ci-detect-tests",
+      "surface": "product",
+      "cost": "unmeasured",
+      "edges": [
+        {
+          "kind": "test-execution",
+          "to": "test:ci-detect-tests"
+        }
+      ]
+    },
+    {
+      "path": "ci-detect/tests/fixtures/selector-paths.json",
+      "owner": "ci-detect-tests",
+      "surface": "product",
+      "cost": "unmeasured",
+      "edges": [
+        {
+          "kind": "test-execution",
+          "to": "test:ci-detect-tests"
+        }
+      ]
+    },
+    {
+      "path": "ci-detect/tests/fixtures/selector.sha256",
+      "owner": "ci-detect-tests",
+      "surface": "product",
+      "cost": "unmeasured",
+      "edges": [
+        {
+          "kind": "test-execution",
+          "to": "test:ci-detect-tests"
+        }
+      ]
+    },
+    {
+      "path": "ci-detect/tests/fixtures/snapshot_links.json",
+      "owner": "ci-detect-tests",
+      "surface": "product",
+      "cost": "unmeasured",
+      "edges": [
+        {
+          "kind": "test-execution",
+          "to": "test:ci-detect-tests"
+        }
+      ]
+    },
+    {
+      "path": "ci-detect/tests/fixtures/snapshot_links.rs",
+      "owner": "ci-detect-tests",
+      "surface": "product",
+      "cost": "unmeasured",
+      "edges": [
+        {
+          "kind": "test-execution",
+          "to": "test:ci-detect-tests"
+        }
+      ]
+    },
+    {
+      "path": "ci-detect/tests/protected-delta.json",
+      "owner": "ci-detect-tests",
+      "surface": "product",
+      "cost": "unmeasured",
+      "edges": [
+        {
+          "kind": "test-execution",
+          "to": "test:ci-detect-tests"
+        }
+      ]
+    },
+    {
+      "path": "ci-detect/tests/protected_delta.rs",
+      "owner": "ci-detect-tests",
+      "surface": "product",
+      "cost": "unmeasured",
+      "edges": [
+        {
+          "kind": "test-execution",
+          "to": "test:ci-detect-tests"
         }
       ]
     },
@@ -3459,6 +7541,13 @@
       "timeout_seconds": 600,
       "output_limit_bytes": 2097152
     },
+    "test:restore-inputs-tests": {
+      "operations": [
+        "test.restore-inputs"
+      ],
+      "timeout_seconds": 600,
+      "output_limit_bytes": 2097152
+    },
     "test:solution-filemap-tests": {
       "operations": [
         "test.solution-filemap"
@@ -3501,6 +7590,13 @@
       "timeout_seconds": 600,
       "output_limit_bytes": 2097152
     },
+    "test:trx-writer-tests": {
+      "operations": [
+        "test.trx-writer"
+      ],
+      "timeout_seconds": 600,
+      "output_limit_bytes": 2097152
+    },
     "test:architecture-inputs-tests": {
       "operations": [
         "test.architecture-inputs"
@@ -3508,9 +7604,23 @@
       "timeout_seconds": 600,
       "output_limit_bytes": 2097152
     },
+    "test:check-fast-capacity-tests": {
+      "operations": [
+        "test.check-fast-capacity"
+      ],
+      "timeout_seconds": 600,
+      "output_limit_bytes": 2097152
+    },
     "test:admission-selftest-tests": {
       "operations": [
         "test.admission-selftest"
+      ],
+      "timeout_seconds": 600,
+      "output_limit_bytes": 2097152
+    },
+    "test:check-fast-policy-tests": {
+      "operations": [
+        "test.check-fast-policy"
       ],
       "timeout_seconds": 600,
       "output_limit_bytes": 2097152
@@ -3560,6 +7670,10 @@
       "cost": "unmeasured"
     },
     {
+      "test": "restore-inputs-tests",
+      "cost": "unmeasured"
+    },
+    {
       "test": "solution-filemap-tests",
       "cost": "unmeasured"
     },
@@ -3592,11 +7706,23 @@
       "cost": "unmeasured"
     },
     {
+      "test": "trx-writer-tests",
+      "cost": "unmeasured"
+    },
+    {
       "test": "architecture-inputs-tests",
       "cost": "unmeasured"
     },
     {
+      "test": "check-fast-capacity-tests",
+      "cost": "unmeasured"
+    },
+    {
       "test": "admission-selftest-tests",
+      "cost": "unmeasured"
+    },
+    {
+      "test": "check-fast-policy-tests",
       "cost": "unmeasured"
     },
     {

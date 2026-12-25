@@ -1,5 +1,4 @@
-//! Rust substitutes for Git and the historical cache installer. Only the
-//! forms requested by src/git.rs and src/input.rs may read this snapshot.
+//! Git substitute for the selected snapshot. Unexpected commands and paths fail.
 use std::{
     env, fs,
     io::{self, Read, Write},
@@ -24,22 +23,6 @@ fn main() {
     let args: Vec<_> = args.collect();
     let a: Vec<_> = args.iter().map(String::as_str).collect();
     assert_eq!(env::var("GIT_NO_REPLACE_OBJECTS").as_deref(), Ok("1"));
-
-    if Path::new(&program).ends_with("python3") {
-        assert_eq!(cwd, root);
-        assert!(stdin.is_empty());
-        let script = root.join(".github/scripts/install-tools.py");
-        let binding = fs::read_to_string(&script).unwrap();
-        let (tree, digest) = binding.split_once('\n').unwrap();
-        assert_eq!(tree, fs::read_to_string(&selected).unwrap());
-        assert!(trees.join(tree).is_file());
-        assert_eq!(a, [script.to_str().unwrap(), "--cache-revision", tree]);
-        assert!(digest.len() == 64 && digest.bytes().all(|b| b.is_ascii_hexdigit()));
-        let cached = root.join(format!("build/tools-releases/{digest}.tar.gz"));
-        assert!(!cached.exists());
-        fs::copy(root.join("provided.tar.gz"), cached).unwrap();
-        return;
-    }
 
     assert!(Path::new(&program).ends_with("git"));
     assert_eq!(a[0], "--literal-pathspecs");
@@ -97,7 +80,6 @@ fn main() {
                 "Meta/headroom-input.json"
                     | "Meta/headroom-input.json.gz"
                     | "Meta/headroom-input.rows.json"
-                    | "Meta/tools-release.json"
                     | "LICENSE"
                     | "tools"
             ));

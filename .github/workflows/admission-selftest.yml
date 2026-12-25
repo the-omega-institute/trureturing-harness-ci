@@ -60,6 +60,7 @@ jobs:
           target/release/package-selftest "$archive"
           target/release/package-selftest "$RUNNER_TEMP/repeat.tar.gz"
           cmp "$archive" "$RUNNER_TEMP/repeat.tar.gz"
+          cargo test --release --locked -j2 --test installed -- --archive "$archive"
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9
         with:
           name: trureturing-admission-${{ matrix.platform }}

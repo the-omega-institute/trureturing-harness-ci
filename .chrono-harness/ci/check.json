@@ -21,6 +21,7 @@
       "oeis-readings/target/",
       "ci-detect/target/",
       "operator-await/target/",
+      "restore-inputs/target/",
       "solution-filemap/target/",
       "tool-headroom/target/",
       "transcript-selfaudit/target/",
@@ -29,8 +30,11 @@
       "operator-transfer/target/",
       "research-deposit/target/",
       "research-amend/target/",
+      "trx-writer/target/",
       "architecture-inputs/target/",
+      "check-fast-capacity/target/",
       "admission-selftest/target/",
+      "check-fast-policy/target/",
       "admission-check-fast/target/",
       "architecture-project/target/",
       "admission-build-lock/target/"
@@ -75,6 +79,12 @@
         ],
         "report_path": ".chrono-harness/state/transcript-selfaudit-tests/check.json"
       },
+      "restore-inputs-tests": {
+        "tests": [
+          "test:restore-inputs-tests"
+        ],
+        "report_path": ".chrono-harness/state/restore-inputs-tests/check.json"
+      },
       "solution-filemap-tests": {
         "tests": [
           "test:solution-filemap-tests"
@@ -111,17 +121,35 @@
         ],
         "report_path": ".chrono-harness/state/research-amend-tests/check.json"
       },
+      "trx-writer-tests": {
+        "tests": [
+          "test:trx-writer-tests"
+        ],
+        "report_path": ".chrono-harness/state/trx-writer-tests/check.json"
+      },
       "architecture-inputs-tests": {
         "tests": [
           "test:architecture-inputs-tests"
         ],
         "report_path": ".chrono-harness/state/architecture-inputs-tests/check.json"
       },
+      "check-fast-capacity-tests": {
+        "tests": [
+          "test:check-fast-capacity-tests"
+        ],
+        "report_path": ".chrono-harness/state/check-fast-capacity-tests/check.json"
+      },
       "admission-selftest-tests": {
         "tests": [
           "test:admission-selftest-tests"
         ],
         "report_path": ".chrono-harness/state/admission-selftest-tests/check.json"
+      },
+      "check-fast-policy-tests": {
+        "tests": [
+          "test:check-fast-policy-tests"
+        ],
+        "report_path": ".chrono-harness/state/check-fast-policy-tests/check.json"
       },
       "admission-check-fast-tests": {
         "tests": [

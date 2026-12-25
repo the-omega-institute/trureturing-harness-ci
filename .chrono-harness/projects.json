@@ -8,6 +8,8 @@
     "ci-detect",
     "ci-detect-tests",
     "operator-await",
+    "restore-inputs",
+    "restore-inputs-tests",
     "solution-filemap",
     "solution-filemap-tests",
     "tool-headroom",
@@ -25,10 +27,16 @@
     "research-deposit-tests",
     "research-amend",
     "research-amend-tests",
+    "trx-writer",
+    "trx-writer-tests",
     "architecture-inputs",
     "architecture-inputs-tests",
+    "check-fast-capacity",
+    "check-fast-capacity-tests",
     "admission-selftest",
     "admission-selftest-tests",
+    "check-fast-policy",
+    "check-fast-policy-tests",
     "admission-check-fast",
     "architecture-project",
     "admission-check-fast-tests",
@@ -218,6 +226,43 @@
           "argv": [
             "-c",
             "cd transcript-selfaudit && exec cargo test --locked"
+          ]
+        }
+      }
+    },
+    {
+      "id": "restore-inputs",
+      "kind": "production",
+      "language": "rust",
+      "root": "restore-inputs",
+      "test_project": "restore-inputs-tests",
+      "actions": {
+        "build": {
+          "operation": "build.restore-inputs",
+          "tool": "sh",
+          "argv": [
+            "-c",
+            "cd restore-inputs && exec cargo build --release --locked"
+          ]
+        }
+      }
+    },
+    {
+      "id": "restore-inputs-tests",
+      "kind": "test",
+      "language": "rust",
+      "root": "restore-inputs/tests",
+      "tests_for": "restore-inputs",
+      "test_groups": {
+        "restore-inputs-tests": "execute"
+      },
+      "actions": {
+        "execute": {
+          "operation": "test.restore-inputs",
+          "tool": "sh",
+          "argv": [
+            "-c",
+            "cd restore-inputs && exec cargo test --locked"
           ]
         }
       }
@@ -445,6 +490,43 @@
       }
     },
     {
+      "id": "trx-writer",
+      "kind": "production",
+      "language": "rust",
+      "root": "trx-writer",
+      "test_project": "trx-writer-tests",
+      "actions": {
+        "build": {
+          "operation": "build.trx-writer",
+          "tool": "sh",
+          "argv": [
+            "-c",
+            "cd trx-writer && exec cargo build --release --locked -j2"
+          ]
+        }
+      }
+    },
+    {
+      "id": "trx-writer-tests",
+      "kind": "test",
+      "language": "rust",
+      "root": "trx-writer/tests",
+      "tests_for": "trx-writer",
+      "test_groups": {
+        "trx-writer-tests": "execute"
+      },
+      "actions": {
+        "execute": {
+          "operation": "test.trx-writer",
+          "tool": "sh",
+          "argv": [
+            "-c",
+            "cd trx-writer && cargo test --locked -j2 && mkdir -p target && exec verus --crate-type=lib --no-cheating --no-external-by-default src/policy.rs -o target/libtrx_writer_proof.rlib"
+          ]
+        }
+      }
+    },
+    {
       "id": "architecture-inputs",
       "kind": "production",
       "language": "rust",
@@ -482,6 +564,43 @@
       }
     },
     {
+      "id": "check-fast-capacity",
+      "kind": "production",
+      "language": "rust",
+      "root": "check-fast-capacity",
+      "test_project": "check-fast-capacity-tests",
+      "actions": {
+        "build": {
+          "operation": "build.check-fast-capacity",
+          "tool": "sh",
+          "argv": [
+            "-c",
+            "cd check-fast-capacity && exec cargo build --release --locked -j2"
+          ]
+        }
+      }
+    },
+    {
+      "id": "check-fast-capacity-tests",
+      "kind": "test",
+      "language": "rust",
+      "root": "check-fast-capacity/tests",
+      "tests_for": "check-fast-capacity",
+      "test_groups": {
+        "check-fast-capacity-tests": "execute"
+      },
+      "actions": {
+        "execute": {
+          "operation": "test.check-fast-capacity",
+          "tool": "sh",
+          "argv": [
+            "-c",
+            "cd check-fast-capacity && cargo test --locked -j2 && mkdir -p target && exec verus --crate-type=lib --no-cheating --no-external-by-default src/policy.rs -o target/libcheck_fast_capacity_proof.rlib"
+          ]
+        }
+      }
+    },
+    {
       "id": "admission-selftest",
       "kind": "production",
       "language": "rust",
@@ -514,6 +633,43 @@
           "argv": [
             "-c",
             "cd admission-selftest && exec cargo test --locked -j2"
+          ]
+        }
+      }
+    },
+    {
+      "id": "check-fast-policy",
+      "kind": "production",
+      "language": "rust",
+      "root": "check-fast-policy",
+      "test_project": "check-fast-policy-tests",
+      "actions": {
+        "build": {
+          "operation": "build.check-fast-policy",
+          "tool": "sh",
+          "argv": [
+            "-c",
+            "cd check-fast-policy && exec cargo build --release --locked -j2"
+          ]
+        }
+      }
+    },
+    {
+      "id": "check-fast-policy-tests",
+      "kind": "test",
+      "language": "rust",
+      "root": "check-fast-policy/tests",
+      "tests_for": "check-fast-policy",
+      "test_groups": {
+        "check-fast-policy-tests": "execute"
+      },
+      "actions": {
+        "execute": {
+          "operation": "test.check-fast-policy",
+          "tool": "sh",
+          "argv": [
+            "-c",
+            "cd check-fast-policy && cargo test --locked -j2 && mkdir -p target && exec verus --crate-type=lib --no-cheating --no-external-by-default src/policy.rs -o target/libcheck_fast_policy_proof.rlib"
           ]
         }
       }
@@ -567,7 +723,7 @@
           "tool": "sh",
           "argv": [
             "-c",
-            "cd admission-check-fast && exec cargo test --locked -j2"
+            "cd admission-check-fast && cargo test --locked -j2 && mkdir -p target && exec verus --crate-type=lib --no-cheating --no-external-by-default src/policy.rs -o target/libcheck_fast_suite_proof.rlib"
           ]
         }
       }

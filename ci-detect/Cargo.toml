@@ -6,16 +6,27 @@ license = "Apache-2.0"
 publish = false
 
 [dependencies]
+base64 = "0.22.1"
 dec_from_char = "=0.2.1"
+flate2 = "1.1.11"
+getrandom = "=0.4.3"
+indexmap = { version = "2", features = ["serde"] }
 libc = "0.2"
+regex = "1"
 regex-lite = "0.1.8"
+rustix = { version = "1", features = ["process", "event", "fs"] }
 serde = { version = "1", features = ["derive"] }
 serde_json = { version = "1", features = ["raw_value", "preserve_order"] }
+sha1 = "0.11"
 sha2 = "0.11"
 shlex = "1"
 signal-hook = "0.3"
+tar = { version = "0.4.47", default-features = false }
 tempfile = "3"
+toml_edit = { version = "0.25", default-features = false, features = ["parse"] }
+unicode-general-category = "1"
 verus_builtin_macros = "=0.0.0-2026-11-22-0344"
+zlib-rs = "=0.6.10"
 
 [[test]]
 name = "prepare"
@@ -25,4 +36,9 @@ harness = false
 [[test]]
 name = "formalization_capacity"
 path = "tests/formalization_capacity.rs"
+harness = false
+
+[[test]]
+name = "research_header_check"
+path = "tests/research_header_check.rs"
 harness = false

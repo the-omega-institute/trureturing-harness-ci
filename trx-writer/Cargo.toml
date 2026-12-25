@@ -1,0 +1,16 @@
+[package]
+name = "trx-writer"
+version = "0.1.0-alpha.1"
+edition = "2024"
+license = "Apache-2.0"
+publish = false
+
+[dependencies]
+chrono = { version = "0.4", default-features = false, features = ["std", "clock"] }
+hostname = "0.4"
+tempfile = "3"
+uuid = { version = "1", features = ["v4"] }
+verus_builtin_macros = "=0.0.0-2026-11-22-0344"
+
+[dev-dependencies]
+roxmltree = "=0.21.2"

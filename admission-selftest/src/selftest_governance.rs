@@ -3,10 +3,8 @@ pub mod package;
 use crate::{Result, selftest_governance_policy, selftest_namespace};
 use selftest_governance_policy::decode as source_text;
 use serde::{Deserialize, Serialize};
-use sha2::{Digest, Sha256};
 use std::collections::{BTreeMap, BTreeSet};
 use std::fs;
-use std::io::Read;
 use std::path::Path;
 use std::process::Command;
 
@@ -67,76 +65,42 @@ impl HistoricalPin {
     }
 }
 
-fn has_matching_installation(host: &Path, source: &str) -> Result<bool> {
+fn reject_retired_installation(host: &Path, selected: &str) -> Result<()> {
     let path = host.join("Meta/tools-release.json");
-    if !host.join("tools").is_dir() || !path.is_file() {
-        return Ok(false);
-    }
-    let pin: HistoricalPin = serde_json::from_slice(&fs::read(path)?)?;
-    if !hexadecimal(&pin.sha256, 64) {
-        return Err("invalid historical archive digest".into());
-    }
-    if !crate::policy::selftest_bytes_equal(pin.source()?.as_bytes(), source.as_bytes()) {
-        return Ok(false);
-    }
-    let cache = host
-        .join("build/tools-releases")
-        .join(format!("{}.tar.gz", pin.sha256));
-    let mut file = fs::File::open(cache)?;
-    let mut hash = Sha256::new();
-    let mut buffer = [0u8; 65536];
-    loop {
-        let count = file.read(&mut buffer)?;
-        if count == 0 {
-            break;
+    let pin = if host.join("tools").is_dir() && path.is_file() {
+        let pin: HistoricalPin = serde_json::from_slice(&fs::read(path)?)?;
+        if !hexadecimal(&pin.sha256, 64) {
+            return Err("invalid historical archive digest".into());
         }
-        hash.update(&buffer[..count]);
+        Some(pin)
+    } else {
+        None
+    };
+    let source = pin.as_ref().map(HistoricalPin::source).transpose()?;
+    if crate::policy::selftest_pin_conflict(selected.as_bytes(), source.map(str::as_bytes)) {
+        return Err("matching historical tools installation is no longer supported".into());
     }
-    if hash
-        .finalize()
-        .iter()
-        .map(|byte| format!("{byte:02x}"))
-        .collect::<String>()
-        != pin.sha256
-    {
-        return Err("historical tools archive digest mismatch".into());
-    }
-    Ok(true)
+    Ok(())
 }
 
 #[test]
-fn development_pin_requires_a_full_tag_and_authenticates_matching_archive() {
-    let host = tempfile::tempdir().unwrap();
-    let root = host.path();
-    fs::create_dir(root.join("tools")).unwrap();
-    fs::create_dir(root.join("Meta")).unwrap();
-    fs::create_dir_all(root.join("build/tools-releases")).unwrap();
+fn development_tag_must_supply_the_only_source() {
+    use serde_json::json;
+
     let source = "865a9dbfa61b368ce78cde0dca1eda9e8f088400";
     let version = format!("v0.1.1-dev.g{source}");
-    let hash = digest(b"archive");
-    let pin = root.join("Meta/tools-release.json");
-    let write = |value: serde_json::Value| fs::write(&pin, value.to_string()).unwrap();
-    let row = serde_json::json!({"version": version, "sha256":hash});
-    write(row.clone());
-    assert!(!has_matching_installation(root, &"1".repeat(40)).unwrap());
-    let archive = root.join(format!("build/tools-releases/{hash}.tar.gz"));
-    fs::write(&archive, b"wrong").unwrap();
-    assert!(has_matching_installation(root, source).is_err());
-    fs::write(&archive, b"archive").unwrap();
-    assert!(has_matching_installation(root, source).unwrap());
-    for invalid in [
-        "v0.1.1-dev.g865a9dbfa61b",
-        "v0.1.1-pr.299.487.gd4e6415ca18a",
-        "v0.1.1",
-        &format!("bad-dev.g{source}"),
-    ] {
-        write(serde_json::json!({"version": invalid, "sha256":hash}));
-        assert!(has_matching_installation(root, source).is_err());
+    let mut pin = json!({"version":version, "sha256":"a".repeat(64)});
+    let parse = |value| serde_json::from_value::<HistoricalPin>(value);
+    assert_eq!(parse(pin.clone()).unwrap().source().unwrap(), source);
+    for invalid in ["v0.1.1-dev.g865a9dbfa61b", &format!("bad-dev.g{source}")] {
+        pin["version"] = json!(invalid);
+        assert!(parse(pin.clone()).unwrap().source().is_err());
     }
-    for value in [serde_json::json!(source), serde_json::json!(null)] {
-        write(serde_json::json!({"version":version, "source_sha":value, "sha256":hash}));
-        assert!(has_matching_installation(root, source).is_err());
-    }
+    pin["version"] = json!(version);
+    pin["source_sha"] = json!(source);
+    assert!(parse(pin.clone()).unwrap().source().is_err());
+    pin["source_sha"] = json!(null);
+    assert!(parse(pin).is_err());
 }
 
 #[derive(Deserialize, Serialize)]
@@ -213,13 +177,13 @@ pub fn inspect(
     if inventory.source != selected.source || inventory.policy.len() != POLICY_FILES.len() {
         return Err("selftest source inventory disagrees with its selection".into());
     }
-    let mut tracked = tracked_paths(host)?;
-    let historical = has_matching_installation(host, &selected.source)?;
+    let tracked = tracked_paths(host)?;
+    reject_retired_installation(host, &selected.source)?;
     let policy_bytes = |name: &str| -> Result<Vec<u8>> {
         if !POLICY_FILES.contains(&name) {
             return Err(format!("unregistered selftest policy input: {name}").into());
         }
-        if historical || tracked.contains(name) {
+        if tracked.contains(name) {
             return Ok(fs::read(host.join(name))?);
         }
         let bytes = fs::read(directory.join(name))?;
@@ -229,10 +193,6 @@ pub fn inspect(
         Ok(bytes)
     };
     let mut findings = selftest_governance_policy::inspect_policy(host, policy_bytes)?;
-    if historical {
-        tracked.extend(inventory.projects.iter().cloned());
-        tracked.extend(inventory.sources.keys().cloned());
-    }
     let mut projects: BTreeSet<String> = inventory
         .projects
         .into_iter()

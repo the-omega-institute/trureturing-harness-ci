@@ -1,0 +1,67 @@
+name: Locked contributor restore inputs
+on:
+  pull_request:
+    paths:
+      - restore-inputs/**
+      - .github/workflows/restore-inputs.yml
+  push:
+    branches: [dev]
+    paths:
+      - restore-inputs/**
+      - .github/workflows/restore-inputs.yml
+permissions:
+  contents: read
+jobs:
+  command:
+    name: Restore inputs on ${{ matrix.platform }}
+    runs-on: ${{ matrix.runner }}
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - platform: linux-x86_64
+            runner: ubuntu-24.04
+            verus: x86-linux
+            verus_sha256: c955d5958877f4f907cce80aa996d4239a481984829d82e325938c7bf242b0db
+          - platform: linux-aarch64
+            runner: ubuntu-24.04-arm
+          - platform: macos-aarch64
+            runner: macos-15
+            verus: arm64-macos
+            verus_sha256: 8efd216b6d104bfa4fe946373fe7d260ad0db613c2c71d074744f1c91eda1e4d
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+        with:
+          ref: ${{ github.event.pull_request.head.sha || github.sha }}
+          persist-credentials: false
+      - name: Build and test the restore packager
+        working-directory: restore-inputs
+        run: |
+          cargo fmt --check
+          cargo test --locked
+          cargo test --release --locked
+          cargo build --release --locked
+      - name: Verify production selection and refusals
+        if: matrix.verus != ''
+        env:
+          VERUS_PLATFORM: ${{ matrix.verus }}
+          VERUS_SHA256: ${{ matrix.verus_sha256 }}
+        run: |
+          version=0.2026.11.22.1ce6a59
+          rustup toolchain install 1.100.0 --profile minimal
+          release="https://github.com/verus-lang/verus/releases/download/release/$version"
+          archive="$RUNNER_TEMP/verus.zip"
+          curl -fsSL "$release/verus-$version-$VERUS_PLATFORM.zip" -o "$archive"
+          printf '%s  %s\n' "$VERUS_SHA256" "$archive" | shasum -a 256 -c -
+          unzip -q "$archive" -d "$RUNNER_TEMP"
+          "$RUNNER_TEMP/verus-$VERUS_PLATFORM/verus" --crate-type=lib --no-cheating --no-external-by-default restore-inputs/src/policy.rs -o "$RUNNER_TEMP/restore-policy.rlib"
+      - name: Build the pinned 52-project archive and verify its release digest
+        working-directory: restore-inputs
+        run: |
+          release=https://github.com/the-omega-institute/trureturing-harness-ci/releases/download
+          pack="$RUNNER_TEMP/tools-226.pack"
+          curl -fsSL "$release/solution-source-v0.1.0-alpha.3.pr.896/tools-226.pack" -o "$pack"
+          target/release/package-restore-inputs "$pack" "$RUNNER_TEMP/restore"
+          cd "$RUNNER_TEMP/restore"
+          printf '%s  %s\n' 5140e1a1fb4d1aeb33ef4afef64d96118b6b88869e3637fbcca2e026be3447af \
+            stratalint-restore-inputs.tar.gz | shasum -a 256 -c -

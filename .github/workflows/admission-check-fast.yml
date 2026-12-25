@@ -3,12 +3,24 @@ on:
   pull_request:
     paths:
       - 'admission-check-fast/**'
+      - 'check-fast-capacity/Cargo.toml'
+      - 'check-fast-capacity/src/**'
+      - 'check-fast-policy/Cargo.toml'
+      - 'check-fast-policy/src/**'
+      - 'trx-writer/Cargo.toml'
+      - 'trx-writer/src/**'
       - '.github/workflows/admission-check-fast.yml'
       - '.config/mise/conf.d/chrono-harness.toml'
   push:
     branches: [dev]
     paths:
       - 'admission-check-fast/**'
+      - 'check-fast-capacity/Cargo.toml'
+      - 'check-fast-capacity/src/**'
+      - 'check-fast-policy/Cargo.toml'
+      - 'check-fast-policy/src/**'
+      - 'trx-writer/Cargo.toml'
+      - 'trx-writer/src/**'
       - '.github/workflows/admission-check-fast.yml'
       - '.config/mise/conf.d/chrono-harness.toml'
 permissions:
@@ -35,18 +47,13 @@ jobs:
           version: 2026.11.12
           install: false
           cache: false
-      - uses: actions/setup-dotnet@26b0ec14cb23fa6904739307f278c14f94c95bf1
-        env:
-          DOTNET_INSTALL_DIR: ${{ runner.temp }}/fast-dotnet
-        with:
-          dotnet-version: '10.0.103'
       - name: Build and test the standalone command
         working-directory: admission-check-fast
         run: |
           cargo fmt --check
           cargo test --locked -j2
           cargo build --release --locked -j2
-      - name: Verify filter equality and the VSTest exit decision
+      - name: Verify selection, ordered outcomes and native exit status
         if: matrix.platform != 'linux-aarch64'
         run: |
           rustup toolchain install 1.95.0 --profile minimal
@@ -54,7 +61,7 @@ jobs:
           mise install http:verus
           "$(mise which verus)" --crate-type=lib --no-cheating --no-external-by-default \
             admission-check-fast/src/policy.rs -o "$RUNNER_TEMP/admission-check-fast-policy.rlib"
-      - name: Rebuild all three test assemblies and their TRX verifier twice
+      - name: Package the native executable and the verified source inputs twice
         working-directory: admission-check-fast
         run: |
           release=https://github.com/the-omega-institute/trureturing-harness-ci/releases/download
