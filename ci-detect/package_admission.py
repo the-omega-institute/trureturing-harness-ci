@@ -8,7 +8,7 @@ import tarfile
 from pathlib import Path
 
 
-PROJECT_TEST_OWNERS = ("StrataLint.TestEvidence.Tests", "StrataLint.Engineering.Tests")
+PROJECT_TEST_OWNERS = ("StrataLint.TestEvidence.Tests", "StrataLint.Engineering.Tests", "StrataLint.Configuration.Tests")
 
 
 def package(command, managed, source, runtime, output, check_fast, project_tests):
