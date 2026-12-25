@@ -728,3 +728,80 @@ fn valid_processing_instructions_allow_long_targets_and_xml_whitespace() -> io::
     assert_eq!(METHODS[12].execute(empty(p)).outcome, Outcome::Passed);
     Ok(())
 }
+
+#[test]
+fn declaration_values_are_checked_before_version_prefix_and_project_references() -> io::Result<()> {
+    let tmp = tempfile::NamedTempFile::new()?;
+    let p = tmp.path();
+    for (method, good) in METHODS[10..].iter().zip(reference_projects()) {
+        let check = || method.execute(empty(p));
+        let bad = good.replacen("Include=\"../../", "Include=\"Bogus/", 1);
+        for body in [&good, &bad] {
+            for suffix in [
+                "&amp;", "&", "\t", "\n", "\r", "\"", "<", ">", "&#9;", "\0", "\x1f", "\u{fffe}",
+                "\u{ffff}", "🙂",
+            ] {
+                for space in [" ", "\t"] {
+                    fs::write(p, format!("<?xml{space}version='1.0{suffix}'?>{body}"))?;
+                    failure(&check(), FailureKind::UnsupportedSyntax);
+                }
+            }
+            for declaration in [
+                "<?xml version=\"1.0'\"?>",
+                "<?xml version='1.0' encoding='utf-8&amp;'?>",
+                "<?xml\tversion='1.0' standalone='yes&amp;'?>",
+            ] {
+                fs::write(p, format!("{declaration}{body}"))?;
+                failure(&check(), FailureKind::UnsupportedSyntax);
+            }
+        }
+        for suffix in [
+            "x",
+            "0",
+            " ",
+            "中文",
+            "\u{7f}\u{a0}",
+            "\u{d7ff}\u{e000}\u{fffd}",
+            "?]=",
+        ] {
+            fs::write(p, format!("\u{feff}<?xml version='1.0{suffix}'?>{good}"))?;
+            assert_eq!(check().outcome, Outcome::Passed, "{suffix:?}");
+        }
+        fs::write(p, format!("<?xml version='1.0x'?>{bad}"))?;
+        assert!(assertion(&check()).contains("Bogus"));
+    }
+    Ok(())
+}
+
+#[test]
+fn unmarked_xml_repositions_after_the_initial_byte_decoder() -> io::Result<()> {
+    let tmp = tempfile::NamedTempFile::new()?;
+    let p = tmp.path();
+    let good = project(&["Scribe"], &["Registration", ""]);
+    let check = || METHODS[12].execute(empty(p));
+    for (suffix, extra) in [("中", 3), ("\u{a0}", 2), ("🙂", 4)] {
+        let declaration = format!("<?xml version='1.0{suffix}'?>");
+        for n in 0..=extra + 1 {
+            fs::write(p, format!("{declaration}{}{good}", " ".repeat(n)))?;
+            if n < extra {
+                failure(&check(), FailureKind::UnsupportedSyntax);
+            } else {
+                assert_eq!(check().outcome, Outcome::Passed);
+            }
+        }
+        let marked = format!("\u{feff}{declaration}{good}");
+        for bytes in [
+            marked.as_bytes().to_vec(),
+            marked.encode_utf16().flat_map(u16::to_le_bytes).collect(),
+            marked.encode_utf16().flat_map(u16::to_be_bytes).collect(),
+        ] {
+            fs::write(p, bytes)?;
+            if extra == 4 {
+                failure(&check(), FailureKind::UnsupportedSyntax);
+            } else {
+                assert_eq!(check().outcome, Outcome::Passed);
+            }
+        }
+    }
+    Ok(())
+}

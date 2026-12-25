@@ -285,6 +285,47 @@ pub fn clean(count: usize) -> (pass: bool)
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Encoding { Utf8, Utf16Le, Utf16Be, Utf32Le, Utf32Be }
 
+/// XmlCharType.AttrValue on a single UTF-16 code unit. Declaration fields
+/// are scanned literally: references and the other quote are not data.
+pub fn xml_attribute_unit(u: u16) -> (ok: bool)
+    ensures ok == ((0x20 <= u && u <= 0x21) || (0x23 <= u && u <= 0x25)
+        || (0x28 <= u && u <= 0x3b) || u == 0x3d || (0x3f <= u && u <= 0xd7ff)
+        || (0xe000 <= u && u <= 0xfffd)),
+{
+    if u < 32 || matches!(u, 34 | 38 | 39 | 60 | 62) { return false; }
+    if u < 0xd800 { return true; }
+    if u <= 0xdfff { return false; }
+    u <= 0xfffd
+}
+
+/// The temporary stream decoder promotes each byte to one code unit.
+/// Its UTF-8 byte count adds one byte per non-ASCII unit on resumption.
+pub open spec fn promoted_extra(header: &[u8], n: nat) -> nat
+    decreases n,
+{
+    if n == 0 { 0 } else {
+        promoted_extra(header, (n - 1) as nat)
+            + (if header@[n - 1] >= 128 { 1nat } else { 0nat })
+    }
+}
+
+pub fn xml_resume_extra(header: &[u8]) -> (extra: usize)
+    ensures extra == promoted_extra(header, header.len() as nat), extra <= header.len(),
+{
+    let mut i = 0;
+    let mut n = 0;
+    while i < header.len()
+        invariant
+            i <= header.len(), n <= i,
+            n == promoted_extra(header, i as nat),
+        decreases header.len() - i,
+    {
+        if header[i] >= 128 { n += 1; }
+        i += 1;
+    }
+    n
+}
+
 /// The reader has identified the actual byte order and normalized the label.
 #[derive(Clone, Copy, Debug)]
 pub enum Declaration { Detected, Utf16, Exact(Encoding), Ascii, Unsupported }

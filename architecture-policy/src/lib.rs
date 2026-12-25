@@ -79,13 +79,37 @@ fn read_text(path: &Path, xml: bool) -> Result<(Encoding, String), (FailureKind,
         )
     })?;
     let (encoding, body) = detect(&raw, xml);
-    let text = decode(body, encoding, xml).ok_or_else(|| {
+    let text = if xml && encoding == Encoding::Utf8 && raw.len() == body.len() {
+        decode_unmarked_xml(body)
+    } else {
+        decode(body, encoding, xml)
+    };
+    let text = text.ok_or_else(|| {
         (
             FailureKind::UnsupportedSyntax,
             format!("{}: invalid XML character encoding", path.display()),
         )
     })?;
     Ok((encoding, text))
+}
+
+// Before detecting a stream encoding, XmlTextReader reads one code unit
+// per byte through the declaration. Switching to UTF-8 repositions the
+// stream using the UTF-8 byte count of those units. A BOM avoids this step.
+fn decode_unmarked_xml(body: &[u8]) -> Option<String> {
+    if body.starts_with(b"<?xml")
+        && matches!(body.get(5), Some(b' ' | b'\t' | b'\r' | b'\n'))
+        && let Some(end) = body.windows(2).position(|w| w == b"?>")
+    {
+        let (header, rest) = body.split_at(end + 2);
+        let extra = policy::xml_resume_extra(header);
+        if extra != 0 {
+            let mut text: String = header.iter().copied().map(char::from).collect();
+            text.push_str(std::str::from_utf8(rest.get(extra..)?).ok()?);
+            return Some(text);
+        }
+    }
+    decode(body, Encoding::Utf8, true)
 }
 
 // Only XML readers infer a byte order from the opening markup without a BOM.

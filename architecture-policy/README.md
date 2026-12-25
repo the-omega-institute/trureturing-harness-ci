@@ -42,7 +42,8 @@ Verus checks the production functions in `src/policy.rs`. They cover scan
 eligibility, non-overlapping byte counts, argument boundaries, occurrence
 parity, membership and cardinality decisions, first failed predicates,
 the first difference of ordered byte lists, XML declaration compatibility,
-the residual BOM check and processing instruction decisions given the
+the declaration code-unit check, stream restart byte count, residual BOM
+check and processing instruction decisions given the
 target, raw suffix, offset and declaration status. The proof trusts
 enumeration, path and token recognition, the file system, encoding
 detection, decoding, declaration parsing, label normalization, XML parsing,
@@ -52,7 +53,13 @@ Plain text uses UTF-8 or BOM-marked UTF-16/32. Project XML can also signal
 byte order in its opening markup. Before comparing references the reader
 checks the declaration against the observed bytes and applies the
 [.NET 10 version prefix and standalone rules](https://github.com/dotnet/runtime/blob/v10.0.3/src/libraries/System.Private.Xml/src/System/Xml/Core/XmlTextReaderImpl.cs#L3784-L3828).
-The version must start with `1.0`. A second leading BOM is invalid. The
+Declaration fields accept only the reader's
+[attribute value code units](https://github.com/dotnet/runtime/blob/dc5fd7a8dce8309e4add8fd4bd5d8718f221b15a/src/libraries/System.Private.Xml/src/System/Xml/XmlCharType.cs#L94-L96)
+before the version prefix `1.0` is checked. Without an encoding marker
+the [temporary decoder](https://github.com/dotnet/runtime/blob/dc5fd7a8dce8309e4add8fd4bd5d8718f221b15a/src/libraries/System.Private.Xml/src/System/Xml/Core/XmlTextReaderImpl.cs#L3165-L3178)
+promotes bytes through the declaration and
+[resumes](https://github.com/dotnet/runtime/blob/dc5fd7a8dce8309e4add8fd4bd5d8718f221b15a/src/libraries/System.Private.Xml/src/System/Xml/Core/XmlTextReaderImpl.cs#L3312-L3319)
+at their re-encoded length. A second leading BOM is invalid. The
 case-insensitive target `xml` is reserved for the lowercase declaration at
 offset zero. Every processing instruction requires an unqualified target
 followed by XML whitespace or an immediate `?>`. Longer names such as

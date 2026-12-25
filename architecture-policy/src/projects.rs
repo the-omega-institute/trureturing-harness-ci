@@ -50,6 +50,9 @@ fn attribute<'a>(input: &mut &'a str, name: &str) -> Option<&'a str> {
         .trim_start_matches(xml_space);
     let quote = rest.chars().next().filter(|c| matches!(c, '\'' | '"'))?;
     let (value, tail) = rest[1..].split_once(quote)?;
+    if !value.encode_utf16().all(policy::xml_attribute_unit) {
+        return None;
+    }
     *input = tail;
     Some(value)
 }
