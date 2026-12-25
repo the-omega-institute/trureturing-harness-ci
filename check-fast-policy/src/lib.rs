@@ -47,35 +47,93 @@ fn assertion(message: impl Into<String>) -> (FailureKind, String) {
     (FailureKind::Assertion, message.into())
 }
 
-fn observe(
+/// The exact published selection accepted by the native suite. The Make
+/// assertion still checks its own declaration, including empty segments.
+pub fn required_filter() -> String {
+    make::REQUIRED.join("|")
+}
+
+#[derive(Clone, Copy)]
+pub struct Case {
     assembly: &'static str,
     class_name: &'static str,
     method_name: &'static str,
     test_id: &'static str,
-    result: Check,
-) -> Observation {
-    Observation {
-        assembly,
-        class_name,
-        method_name,
-        display_name: format!("{class_name}.{method_name}"),
-        test_id,
-        outcome: match result {
-            Ok(()) => Outcome::Passed,
-            Err((kind, message)) => Outcome::Failed { kind, message },
-        },
+    check: fn(&str) -> Check,
+}
+
+impl Case {
+    pub fn test_id(&self) -> &'static str {
+        self.test_id
+    }
+
+    /// Run only this assertion on its own selected text.
+    pub fn execute(&self, text: &str) -> Observation {
+        Observation {
+            assembly: self.assembly,
+            class_name: self.class_name,
+            method_name: self.method_name,
+            display_name: format!("{}.{}", self.class_name, self.method_name),
+            test_id: self.test_id,
+            outcome: match (self.check)(text) {
+                Ok(()) => Outcome::Passed,
+                Err((kind, message)) => Outcome::Failed { kind, message },
+            },
+        }
     }
 }
 
-/// Run all five assertions in call order, including those following a failure.
-/// IDs identify the original cases. The order of XML definitions is irrelevant.
+const ARCH: &str = "StrataLint.ArchitectureTests";
+const BANNED: &str = "StrataLint.ArchitectureTests.BannedApiCoverageTests";
+const IO: Case = Case {
+    assembly: ARCH,
+    class_name: "StrataLint.ArchitectureTests.RepositoryIoAccessPolicyTests",
+    method_name: "TemporaryFileSystemEveryPathBearingApiRoutesThroughEnsureTemporaryPath",
+    test_id: "ffe0a2f3-2814-3dd1-1105-164dabd6de25",
+    check: csharp::wrappers,
+};
+const PROOF: Case = Case {
+    assembly: ARCH,
+    class_name: BANNED,
+    method_name: "CompileProofComparesEveryMarkedLineWithAnRs0030Diagnostic",
+    test_id: "ca3e108a-8119-b1ed-39db-22a1bed5a3c3",
+    check: banned::exercise_validator,
+};
+const TIME: Case = Case {
+    assembly: ARCH,
+    class_name: BANNED,
+    method_name: "DeterminismBanNamesEveryWallClockAndDelaySymbol",
+    test_id: "15f516c4-6e59-d8c3-65cd-8915d4566b37",
+    check: banned::determinism,
+};
+const COUNT: Case = Case {
+    assembly: ARCH,
+    class_name: BANNED,
+    method_name: "CompileFailProofMarksEveryExpectedDiagnosticLine",
+    test_id: "e1e987d1-adef-4e50-6988-ad93e6496810",
+    check: banned::marker_count,
+};
+const MAKE: Case = Case {
+    assembly: "StrataLint.WorkflowScript.Tests",
+    class_name: "StrataLint.WorkflowScript.Tests.MakeWorkflowTests",
+    method_name: "CheckFastFilterIsNonEmptyAndPinsRequiredRepositoryChecks",
+    test_id: "5ecaa6c7-1e5c-be6e-c051-63b67ce1b7bc",
+    check: make::selection,
+};
+
+/// Pair each case with its source before the runner starts timing individual calls.
+pub fn selected(inputs: Inputs<'_>) -> [(Case, &str); 5] {
+    [
+        (IO, inputs.temporary_file_system),
+        (PROOF, inputs.banned_api_violations),
+        (TIME, inputs.banned_symbols),
+        (COUNT, inputs.banned_api_violations),
+        (MAKE, inputs.makefile),
+    ]
+}
+
 pub fn evaluate(inputs: Inputs<'_>) -> [Observation; 5] {
-    let [io, proof, time, count] = architecture(
-        inputs.temporary_file_system,
-        inputs.banned_symbols,
-        inputs.banned_api_violations,
-    );
-    [io, proof, time, count, make_filter(inputs.makefile)]
+    selected(inputs).map(|(case, text)| case.execute(text))
 }
 
 /// Run the four architecture cases without requiring a Make selection.
@@ -84,47 +142,14 @@ pub fn architecture(
     banned_symbols: &str,
     banned_api_violations: &str,
 ) -> [Observation; 4] {
-    const ARCH: &str = "StrataLint.ArchitectureTests";
-    const BANNED: &str = "StrataLint.ArchitectureTests.BannedApiCoverageTests";
     [
-        observe(
-            ARCH,
-            "StrataLint.ArchitectureTests.RepositoryIoAccessPolicyTests",
-            "TemporaryFileSystemEveryPathBearingApiRoutesThroughEnsureTemporaryPath",
-            "ffe0a2f3-2814-3dd1-1105-164dabd6de25",
-            csharp::wrappers(temporary_file_system),
-        ),
-        observe(
-            ARCH,
-            BANNED,
-            "CompileProofComparesEveryMarkedLineWithAnRs0030Diagnostic",
-            "ca3e108a-8119-b1ed-39db-22a1bed5a3c3",
-            banned::exercise_validator(banned_api_violations),
-        ),
-        observe(
-            ARCH,
-            BANNED,
-            "DeterminismBanNamesEveryWallClockAndDelaySymbol",
-            "15f516c4-6e59-d8c3-65cd-8915d4566b37",
-            banned::determinism(banned_symbols),
-        ),
-        observe(
-            ARCH,
-            BANNED,
-            "CompileFailProofMarksEveryExpectedDiagnosticLine",
-            "e1e987d1-adef-4e50-6988-ad93e6496810",
-            banned::marker_count(banned_api_violations),
-        ),
+        IO.execute(temporary_file_system),
+        PROOF.execute(banned_api_violations),
+        TIME.execute(banned_symbols),
+        COUNT.execute(banned_api_violations),
     ]
 }
 
-/// Check the Make declaration independently of the entry point's exact preflight.
 pub fn make_filter(makefile: &str) -> Observation {
-    observe(
-        "StrataLint.WorkflowScript.Tests",
-        "StrataLint.WorkflowScript.Tests.MakeWorkflowTests",
-        "CheckFastFilterIsNonEmptyAndPinsRequiredRepositoryChecks",
-        "5ecaa6c7-1e5c-be6e-c051-63b67ce1b7bc",
-        make::selection(makefile),
-    )
+    MAKE.execute(makefile)
 }
