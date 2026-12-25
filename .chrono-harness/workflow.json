@@ -32,6 +32,7 @@
       "research-amend-tests",
       "architecture-inputs-tests",
       "admission-selftest-tests",
+      "check-fast-policy-tests",
       "admission-check-fast-tests",
       "architecture-project-tests"
     ],

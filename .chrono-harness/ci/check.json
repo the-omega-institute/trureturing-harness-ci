@@ -32,6 +32,7 @@
       "research-amend/target/",
       "architecture-inputs/target/",
       "admission-selftest/target/",
+      "check-fast-policy/target/",
       "admission-check-fast/target/",
       "architecture-project/target/"
     ],
@@ -128,6 +129,12 @@
           "test:admission-selftest-tests"
         ],
         "report_path": ".chrono-harness/state/admission-selftest-tests/check.json"
+      },
+      "check-fast-policy-tests": {
+        "tests": [
+          "test:check-fast-policy-tests"
+        ],
+        "report_path": ".chrono-harness/state/check-fast-policy-tests/check.json"
       },
       "admission-check-fast-tests": {
         "tests": [
