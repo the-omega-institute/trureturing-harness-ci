@@ -28,7 +28,8 @@
       "tool-host-cleanup-tests",
       "operator-transfer-tests",
       "research-deposit-tests",
-      "research-amend-tests"
+      "research-amend-tests",
+      "admission-selftest-tests"
     ],
     "bind": [
       "base",

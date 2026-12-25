@@ -1,0 +1,72 @@
+// SPDX-License-Identifier: Apache-2.0
+
+use regex::Regex;
+
+#[derive(Debug)]
+pub struct FileMapGlob {
+    pattern: String,
+    wildcard: Option<(usize, Regex)>,
+}
+
+impl FileMapGlob {
+    pub fn compile(pattern: &str) -> Result<Self, String> {
+        if pattern.is_empty()
+            || pattern != pattern.trim()
+            || pattern.contains(['\\', '?'])
+            || !pattern.bytes().all(|byte| (b' '..=b'~').contains(&byte))
+            || pattern
+                .split('/')
+                .any(|part| matches!(part, "" | "." | ".."))
+        {
+            return Err(format!("unsafe FILEMAP pattern: {pattern}"));
+        }
+
+        let wildcard = if let Some(index) = pattern.find('*') {
+            let mut expression = String::from(r"\A");
+            let mut tail = &pattern[index..];
+            while !tail.is_empty() {
+                if let Some(rest) = tail.strip_prefix("**/") {
+                    expression.push_str("(?:.*/)?");
+                    tail = rest;
+                } else if let Some(rest) = tail.strip_prefix("**") {
+                    expression.push_str(".*");
+                    tail = rest;
+                } else if let Some(rest) = tail.strip_prefix('*') {
+                    expression.push_str("[^/]*");
+                    tail = rest;
+                } else {
+                    let end = tail.find('*').unwrap_or(tail.len());
+                    expression.push_str(&regex::escape(&tail[..end]));
+                    tail = &tail[end..];
+                }
+            }
+            expression.push_str(r"\z");
+            let regex = Regex::new(&expression)
+                .map_err(|error| format!("cannot compile FILEMAP pattern {pattern}: {error}"))?;
+            Some((index, regex))
+        } else {
+            None
+        };
+        Ok(Self {
+            pattern: pattern.to_owned(),
+            wildcard,
+        })
+    }
+
+    pub fn matches(&self, path: &str) -> bool {
+        match &self.wildcard {
+            None => path == self.pattern,
+            Some((index, regex)) => path
+                .strip_prefix(&self.pattern[..*index])
+                .is_some_and(|suffix| regex.is_match(suffix)),
+        }
+    }
+
+    pub(super) fn pattern(&self) -> &str {
+        &self.pattern
+    }
+
+    pub(super) fn exact(&self) -> Option<&str> {
+        self.wildcard.is_none().then_some(&self.pattern)
+    }
+}

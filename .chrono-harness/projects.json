@@ -24,7 +24,9 @@
     "research-deposit",
     "research-deposit-tests",
     "research-amend",
-    "research-amend-tests"
+    "research-amend-tests",
+    "admission-selftest",
+    "admission-selftest-tests"
   ],
   "projects": [
     {
@@ -430,6 +432,43 @@
           "argv": [
             "-c",
             "cd research-amend && exec cargo test --locked"
+          ]
+        }
+      }
+    },
+    {
+      "id": "admission-selftest",
+      "kind": "production",
+      "language": "rust",
+      "root": "admission-selftest",
+      "test_project": "admission-selftest-tests",
+      "actions": {
+        "build": {
+          "operation": "build.admission-selftest",
+          "tool": "sh",
+          "argv": [
+            "-c",
+            "cd admission-selftest && exec cargo build --release --locked -j2"
+          ]
+        }
+      }
+    },
+    {
+      "id": "admission-selftest-tests",
+      "kind": "test",
+      "language": "rust",
+      "root": "admission-selftest/tests",
+      "tests_for": "admission-selftest",
+      "test_groups": {
+        "admission-selftest-tests": "execute"
+      },
+      "actions": {
+        "execute": {
+          "operation": "test.admission-selftest",
+          "tool": "sh",
+          "argv": [
+            "-c",
+            "cd admission-selftest && exec cargo test --locked -j2"
           ]
         }
       }

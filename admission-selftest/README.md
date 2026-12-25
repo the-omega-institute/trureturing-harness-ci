@@ -1,0 +1,62 @@
+# Admission selftest
+
+The host runs `trureturing-admission selftest` from the repository root.
+Install the executable alongside `selftest-sources/`. Git must be on PATH.
+The host selects one inventory by full commit and SHA-256 in
+`Meta/admission-selftest/source.json`. Tracked inputs and authenticated
+historical installations take precedence over installed policy materials.
+The command reads the host twice and prints the success transcript only
+when both observations agree. A disagreement exits 1. Usage, input and
+governance errors exit 2 on stderr.
+
+## Build
+
+In this directory, with the pinned Rust toolchain and Git, run the same
+build and packaging steps as [the workflow](../.github/workflows/admission-selftest.yml).
+
+```sh
+cargo fmt --check
+cargo test --locked -j2
+cargo build --release --locked -j2
+target/release/package-selftest "$PWD/trureturing-admission-linux-x86_64.tar.gz"
+```
+
+Use the target platform in the filename. With a custom `CARGO_TARGET_DIR`,
+use its release directory for both binaries. The packager reads
+`governance.pack` in the current directory. It verifies the source digest,
+indexes those bytes in a temporary bare repository, rebuilds each inventory
+and checks [the four pins](sources.json) before replacing the output.
+Only the native command, four inventories and forty policy inputs ship.
+To roll back the host, restore the previous selftest mise profile and run
+`make selftest` again with the same source selection.
+
+## Source and verification boundary
+
+The runtime and inventory rules come from
+[the native command](https://github.com/the-omega-institute/trureturing-harness-ci/tree/13ecd64eef2a853f4ed757c2b334cf066fc5226a/ci-detect).
+The [original source pins](https://github.com/the-omega-institute/trureturing-harness-ci/blob/13ecd64eef2a853f4ed757c2b334cf066fc5226a/.github/workflows/current-admission.yml#L36-L63)
+identify four snapshots of [the source repository](https://github.com/the-omega-institute/trureturing-tools)
+under the [Apache 2.0 license](LICENSE). The pack contains unmodified Git
+objects. It can be inspected with `git index-pack --stdin` in an empty
+bare repository, then `git ls-tree -r REV -- tools` and
+`git cat-file blob REV:PATH`. It is a partial object set. For each pinned
+commit it includes the commit and root tree, every tree under `tools/`,
+all C# source blobs there and the ten policy blobs read by
+[the inventory builder](src/selftest_governance.rs). The other project
+files contribute names and modes through the trees. No parent traversal
+or checkout is needed. The union contains 1,103 distinct objects.
+For a source audit, sort the unique object IDs in byte order and compare
+them to the object IDs from `git verify-pack -v` on the indexed pack.
+Compression may vary with the Git version.
+
+All four trees share the registration and catalog blobs with the
+[managed reference](https://github.com/the-omega-institute/trureturing-tools/blob/a9d54b471af91f5dc590987346fc5523ecc4bd3e/tools/StrataLint.Engine/Rules/RepositoryRules.cs#L60-L201).
+The packager compares the native descriptor list with the registered
+numbers and deferred cases using that fixed source syntax. Any new syntax
+requires review. The installed reader still checks policy, XML, locks,
+namespace ownership and sorted diagnostics on the selected inputs.
+
+Verus checks the production predicates for FILEMAP bytes and names,
+formal routes, transcript equality, namespace membership and governance
+decisions. Git, parsing, hashing, source extraction, filesystem access,
+serialization and archive I/O remain outside the proof.
