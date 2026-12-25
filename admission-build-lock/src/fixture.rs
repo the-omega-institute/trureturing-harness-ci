@@ -5,6 +5,7 @@ use std::env;
 use std::fs;
 use std::io;
 use std::os::unix::fs::symlink;
+use std::os::unix::process::ExitStatusExt;
 use std::path::Path;
 use std::process::Command;
 
@@ -12,14 +13,18 @@ pub const WRAPPER: &str = "tools/scripts/worktree/lean-cache-run.sh";
 pub const ADAPTER: &str = "tools/scripts/worktree/lean-git/git";
 pub const PROFILE: &str = ".config/mise/conf.d/reg-interface.toml";
 
+fn path_error(error: io::Error, path: &Path) -> io::Error {
+    io::Error::other(format!(
+        "{}: {}",
+        super::diagnostic(&error),
+        super::quoted(&path.to_string_lossy())
+    ))
+}
+
 fn copy_input(source: &Path, dest: &Path) -> io::Result<()> {
-    let metadata = source.metadata().map_err(|error| {
-        io::Error::other(format!(
-            "{}: {}",
-            super::diagnostic(&error),
-            super::quoted(&source.to_string_lossy())
-        ))
-    })?;
+    let metadata = source
+        .metadata()
+        .map_err(|error| path_error(error, source))?;
     fs::copy(source, dest)?;
     let times = fs::FileTimes::new()
         .set_accessed(metadata.accessed()?)
@@ -53,9 +58,25 @@ fn scenario(
         if let Some(path) = checkout {
             cmd.arg(path).arg("HEAD");
         }
-        let status = commands.git(&mut cmd)?;
+        let status = commands
+            .git(&mut cmd)
+            .map_err(|e| path_error(e, Path::new(cmd.get_program())))?;
         if !status.success() {
-            return Err(io::Error::other(format!("{cmd:?}: {status}")));
+            let argv = std::iter::once(cmd.get_program())
+                .chain(cmd.get_args())
+                .map(|arg| super::quoted(&arg.to_string_lossy()))
+                .collect::<Vec<_>>()
+                .join(", ");
+            let reason = match status.signal() {
+                Some(signal) => format!("died with signal {signal}"),
+                None => format!(
+                    "returned non-zero exit status {}",
+                    status.code().expect("exit code")
+                ),
+            };
+            return Err(io::Error::other(format!(
+                "subprocess.CalledProcessError: Command '[{argv}]' {reason}."
+            )));
         }
         Ok(())
     };
@@ -123,7 +144,19 @@ fn scenario(
     copy_sources(repo, &other)?;
     cmd.current_dir(other)
         .args([WRAPPER, "--build", "D5.Probe"]);
-    commands.start(cmd)?.missing_identity(report);
+    commands
+        .start(cmd)
+        .map_err(|error| {
+            if matches!(
+                error.kind(),
+                io::ErrorKind::NotFound | io::ErrorKind::PermissionDenied
+            ) {
+                path_error(error, Path::new("bash"))
+            } else {
+                error
+            }
+        })?
+        .missing_identity(report);
     Ok(())
 }
 

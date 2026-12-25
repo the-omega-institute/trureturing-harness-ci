@@ -5,6 +5,26 @@ use std::io::{self, Read, Write};
 use std::os::unix::process::{CommandExt, ExitStatusExt};
 use std::process::{Child, ChildStdin, Command, ExitStatus, Stdio};
 
+fn decode_error(error: std::string::FromUtf8Error) -> io::Error {
+    let utf8 = error.utf8_error();
+    let start = utf8.valid_up_to();
+    let first = error.as_bytes()[start];
+    let (len, reason) = match utf8.error_len() {
+        None => (error.as_bytes().len() - start, "unexpected end of data"),
+        Some(n) if (0xc2..=0xf4).contains(&first) => (n, "invalid continuation byte"),
+        Some(n) => (n, "invalid start byte"),
+    };
+    let location = if len == 1 {
+        format!("byte 0x{first:02x} in position {start}")
+    } else {
+        format!("bytes in position {start}-{}", start + len - 1)
+    };
+    io::Error::new(
+        io::ErrorKind::InvalidData,
+        format!("UnicodeDecodeError: 'utf-8' codec can't decode {location}: {reason}"),
+    )
+}
+
 pub trait Commands {
     type Leader: Leader;
     type Input: Write;
@@ -109,7 +129,7 @@ impl<L: Leader, I: Write, O: Read> Session<L, I, O> {
             .read_to_end(&mut bytes)?;
         self.output.take();
         let status = self.leader.wait()?;
-        let text = String::from_utf8(bytes).map_err(io::Error::other)?;
+        let text = String::from_utf8(bytes).map_err(decode_error)?;
         Ok((status, text.replace("\r\n", "\n").replace('\r', "\n")))
     }
 

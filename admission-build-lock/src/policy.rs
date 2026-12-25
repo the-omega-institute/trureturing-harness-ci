@@ -84,4 +84,13 @@ pub fn exit_code(failure: bool, errors: usize) -> (code: u8)
 {
     if failure || errors > 0 { 1 } else { 0 }
 }
+
+// A diagnostic stream failure overrides every ordinary runner outcome.
+pub fn reported_exit(outcome: Option<u8>) -> (code: u8)
+    ensures
+        outcome.is_none() ==> code == 120,
+        outcome.is_some() ==> code == outcome.unwrap(),
+{
+    outcome.unwrap_or(120)
+}
 }

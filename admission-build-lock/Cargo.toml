@@ -9,4 +9,5 @@ autotests = false
 [dependencies]
 libc = "0.2"
 tempfile = "3"
+unicode-general-category = "=1.1.0"
 verus_builtin_macros = "=0.0.0-2026-11-22-0344"

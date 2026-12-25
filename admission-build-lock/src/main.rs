@@ -9,6 +9,7 @@ use std::os::unix::ffi::OsStrExt;
 use std::path::{Path, PathBuf};
 use std::process::ExitCode;
 use std::time::{Duration, Instant};
+use unicode_general_category::{GeneralCategory, get_general_category};
 
 const CASE: &str = "test_missing_git_identity_fails_before_producer";
 const MARKER: &str = "producer entered";
@@ -36,7 +37,18 @@ fn quoted(text: &str) -> String {
             '\r' => result.push_str("\\r"),
             '\\' => result.push_str("\\\\"),
             c if c == quote => result.extend(['\\', c]),
-            c if c.is_control() => result.push_str(&format!("\\x{:02x}", c as u32)),
+            ' ' => result.push(' '),
+            c if get_general_category(c)
+                .abbreviation()
+                .starts_with(['C', 'Z']) =>
+            {
+                let n = c as u32;
+                result.push_str(&match n {
+                    0..=0xff => format!("\\x{n:02x}"),
+                    0x100..=0xffff => format!("\\u{n:04x}"),
+                    _ => format!("\\U{n:08x}"),
+                });
+            }
             c => result.push(c),
         }
     }
@@ -77,53 +89,80 @@ fn producer(mut input: impl BufRead, mut output: impl Write) -> io::Result<u8> {
         .map_err(io::Error::other)
 }
 
+// A bare dash, negative number prefix or embedded space can be a value.
+// A following option must never satisfy an earlier option's arity.
+fn is_value(arg: &OsStr) -> bool {
+    let bytes = arg.as_bytes();
+    let Some(rest) = bytes.strip_prefix(b"-") else {
+        return true;
+    };
+    // Recognized assignments remain options even if the value has spaces.
+    if let Some((name, _)) = arg.to_str().and_then(|s| s.split_once('='))
+        && name.starts_with("--")
+        && name.len() > 2
+        && ["--repository", "--case", "--fixture", "--help"]
+            .iter()
+            .any(|s| s.starts_with(name))
+    {
+        return false;
+    }
+    if rest.is_empty() || bytes.contains(&b' ') {
+        return true;
+    }
+    let digits = rest.strip_prefix(b".").unwrap_or(rest);
+    str::from_utf8(digits)
+        .ok()
+        .and_then(|s| s.chars().next())
+        .is_some_and(|c| get_general_category(c) == GeneralCategory::DecimalNumber)
+}
+
 impl Report {
-    fn finish(&self, out: &mut impl Write, label: &str, elapsed: Duration) -> u8 {
+    fn finish(&self, out: &mut impl Write, label: &str, elapsed: Duration) -> io::Result<u8> {
         let mut counts = Vec::new();
         if self.failure.is_some() {
-            let _ = writeln!(out, "FAIL");
+            writeln!(out, "FAIL")?;
             counts.push("failures=1".to_owned());
         }
         for (i, _) in self.errors.iter().enumerate() {
             if i > 0 || self.failure.is_some() {
-                let _ = write!(out, "{label} ... ");
+                write!(out, "{label} ... ")?;
             }
-            let _ = writeln!(out, "ERROR");
+            writeln!(out, "ERROR")?;
         }
         if !self.errors.is_empty() {
             counts.push(format!("errors={}", self.errors.len()));
         }
         if counts.is_empty() {
-            let _ = writeln!(out, "ok");
+            writeln!(out, "ok")?;
         }
-        let _ = writeln!(out);
+        writeln!(out)?;
         for error in &self.errors {
             let error = diagnostic(error);
-            let _ = writeln!(out, "{RULE}\nERROR: {label}\n{DASH}\n{error}\n");
+            writeln!(out, "{RULE}\nERROR: {label}\n{DASH}\n{error}\n")?;
         }
         if let Some(message) = &self.failure {
-            let _ = writeln!(
+            writeln!(
                 out,
                 "{RULE}\nFAIL: {label}\n{DASH}\nAssertionError: {message}\n"
-            );
+            )?;
         }
-        let _ = writeln!(out, "{DASH}\nRan 1 test in {:.3}s\n", elapsed.as_secs_f64());
+        writeln!(out, "{DASH}\nRan 1 test in {:.3}s\n", elapsed.as_secs_f64())?;
         let code = policy::exit_code(self.failure.is_some(), self.errors.len());
         if code == 0 {
-            let _ = writeln!(out, "OK");
+            writeln!(out, "OK")?;
         } else {
-            let _ = writeln!(out, "FAILED ({})", counts.join(", "));
+            writeln!(out, "FAILED ({})", counts.join(", "))?;
         }
-        code
+        Ok(code)
     }
 }
 
-fn usage(out: &mut impl Write, message: &str) -> u8 {
-    let _ = writeln!(out, "usage: {NAME} [-h] --repository REPOSITORY
+fn usage(out: &mut impl Write, message: &str) -> io::Result<u8> {
+    writeln!(out, "usage: {NAME} [-h] --repository REPOSITORY
                                            [--case CASE] [--fixture FIXTURE]
                                            {{runner-diagnostics,build-lock,build-work,material,judge-producer,partition,pr,snapshot,release,prepare-release-report}}
-{NAME}: error: {message}");
-    2
+{NAME}: error: {message}")?;
+    Ok(2)
 }
 
 fn run(
@@ -131,6 +170,18 @@ fn run(
     commands: &mut impl process::Commands,
     out: &mut impl Write,
 ) -> u8 {
+    let outcome = try_run(args, commands, out).and_then(|code| {
+        out.flush()?;
+        Ok(code)
+    });
+    policy::reported_exit(outcome.ok())
+}
+
+fn try_run(
+    args: impl IntoIterator<Item = OsString>,
+    commands: &mut impl process::Commands,
+    out: &mut impl Write,
+) -> io::Result<u8> {
     let mut args = args.into_iter();
     let mut repo = None;
     let mut case = None;
@@ -142,15 +193,23 @@ fn run(
             repo = Some(PathBuf::from(OsStr::from_bytes(value)));
         } else if let Some(value) = arg.as_bytes().strip_prefix(b"--case=") {
             case = Some(OsStr::from_bytes(value).to_owned());
-        } else if arg == "--repository" {
-            repo = args.next().map(PathBuf::from);
-        } else if arg == "--case" {
-            case = args.next();
-        } else if arg == "--fixture" {
-            return usage(
-                out,
-                "--fixture is required for prepare-release-report and applies only to that command",
-            );
+        } else if arg == "--repository" || arg == "--case" || arg == "--fixture" {
+            let Some(value) = args.next().filter(|value| is_value(value)) else {
+                return usage(
+                    out,
+                    &format!("argument {}: expected one argument", arg.to_string_lossy()),
+                );
+            };
+            if arg == "--repository" {
+                repo = Some(PathBuf::from(value));
+            } else if arg == "--case" {
+                case = Some(value);
+            } else {
+                return usage(
+                    out,
+                    "--fixture is required for prepare-release-report and applies only to that command",
+                );
+            }
         } else {
             return usage(
                 out,
@@ -175,17 +234,17 @@ fn run(
         );
     }
     if case != CASE {
-        let _ = writeln!(
+        writeln!(
             out,
             "{NAME}: unimplemented build-lock case: {}",
             case.to_string_lossy()
-        );
-        return 1;
+        )?;
+        return Ok(1);
     }
     let label = format!("{CASE} (lean_build_lock_contract.LeanBuildLockTests.{CASE})");
     let start = Instant::now();
-    let _ = write!(out, "{label} ... ");
-    let _ = out.flush();
+    write!(out, "{label} ... ")?;
+    out.flush()?;
     let report = fixture::run(&repo, commands);
     report.finish(out, &label, start.elapsed())
 }

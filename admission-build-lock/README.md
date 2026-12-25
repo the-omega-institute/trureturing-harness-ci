@@ -41,6 +41,11 @@ behind. The caller retains its external hang guard.
 
 The selected case emits the test name and result on stderr, leaves stdout
 empty and exits 0 for success or 1 for failure or error. Usage errors exit 2.
+A failed diagnostic write or flush exits 120. An initial report failure
+prevents fixture setup. Early closure of the child's input is independent.
+Missing option values fail before a later occurrence can replace them.
+The assertion text uses Unicode 16 categories for the pinned runtime's
+nonprinting characters.
 Native error details identify the failing operation without synthesizing
 interpreter stack frames. For isolated comparison, select the unmodified
 historical executable at its original installation, then select this binary

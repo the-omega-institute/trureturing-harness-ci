@@ -81,6 +81,7 @@ struct Double {
     read_error: bool,
     wait_error: bool,
     setup_error: bool,
+    missing_git: bool,
     spawn_error: bool,
     git: Vec<Vec<OsString>>,
     dir: PathBuf,
@@ -97,6 +98,7 @@ impl Default for Double {
             read_error: false,
             wait_error: false,
             setup_error: false,
+            missing_git: false,
             spawn_error: false,
             git: Vec::new(),
             dir: PathBuf::new(),
@@ -132,6 +134,9 @@ impl Commands for Double {
 
     fn git(&mut self, command: &mut Command) -> io::Result<ExitStatus> {
         assert_eq!(command.get_program(), "git");
+        if self.missing_git {
+            return Err(io::Error::from_raw_os_error(libc::ENOENT));
+        }
         let args = command.get_args().collect::<Vec<_>>();
         assert_eq!(args[0], "-C");
         let main = Path::new(args[1]);
@@ -301,7 +306,9 @@ fn status_precedes_exact_substring_check_and_signal_counts_as_nonzero() {
         assert_eq!(report.failure.as_deref(), failure);
         assert!(report.errors.is_empty());
         assert_eq!(
-            report.finish(&mut io::sink(), CASE, Duration::ZERO),
+            report
+                .finish(&mut io::sink(), CASE, Duration::ZERO)
+                .unwrap(),
             u8::from(failure.is_some())
         );
     }
@@ -359,7 +366,7 @@ fn exited_leader_denial_is_still_an_error_without_a_group_probe() {
         ]
     );
     let mut err = Vec::new();
-    assert_eq!(report.finish(&mut err, CASE, Duration::ZERO), 1);
+    assert_eq!(report.finish(&mut err, CASE, Duration::ZERO).unwrap(), 1);
     assert!(err.ends_with(b"FAILED (errors=1)\n"));
 }
 
@@ -372,7 +379,7 @@ fn cleanup_does_not_mask_the_first_assertion() {
     }
     .result();
     let mut err = Vec::new();
-    assert_eq!(report.finish(&mut err, CASE, Duration::ZERO), 1);
+    assert_eq!(report.finish(&mut err, CASE, Duration::ZERO).unwrap(), 1);
     let err = String::from_utf8(err).unwrap();
     assert!(err.contains("AssertionError: 0 == 0"));
     assert!(err.ends_with("FAILED (failures=1, errors=1)\n"));
@@ -442,9 +449,7 @@ fn producer_flushes_the_original_marker_and_returns_phase_status() {
 }
 
 #[test]
-fn broken_diagnostics_never_change_exit_codes_or_enable_unsupported_cases() {
-    let mut fake = Double::default();
-    let repo = checkout(false);
+fn failed_initial_diagnostics_return_120_before_starting_the_fixture() {
     struct Closed;
     impl Write for Closed {
         fn write(&mut self, _: &[u8]) -> io::Result<usize> {
@@ -454,18 +459,129 @@ fn broken_diagnostics_never_change_exit_codes_or_enable_unsupported_cases() {
             Err(io::ErrorKind::BrokenPipe.into())
         }
     }
-    assert_eq!(run(args(repo.path(), "bad"), &mut fake, &mut Closed), 2);
-    assert_eq!(
-        run(args(repo.path(), "test_other"), &mut fake, &mut Closed),
-        1
-    );
-    assert!(fake.git.is_empty());
-    assert_eq!(run(args(repo.path(), CASE), &mut fake, &mut Closed), 0);
-    let mut denied = Double {
-        kill: Err(libc::EPERM),
-        ..Double::default()
-    };
-    assert_eq!(run(args(repo.path(), CASE), &mut denied, &mut Closed), 1);
+    let repo = checkout(false);
+    for case in [CASE, "bad", "test_other"] {
+        let mut fake = Double::default();
+        assert_eq!(run(args(repo.path(), case), &mut fake, &mut Closed), 120);
+        assert!(fake.git.is_empty());
+    }
+}
+
+#[test]
+fn a_broken_final_flush_overrides_the_verdict_after_cleanup() {
+    #[derive(Default)]
+    struct BrokenAfterStart(bool);
+    impl Write for BrokenAfterStart {
+        fn write(&mut self, bytes: &[u8]) -> io::Result<usize> {
+            Ok(bytes.len())
+        }
+        fn flush(&mut self) -> io::Result<()> {
+            if std::mem::replace(&mut self.0, true) {
+                return Err(io::ErrorKind::BrokenPipe.into());
+            }
+            Ok(())
+        }
+    }
+    let repo = checkout(false);
+    for kill in [Err(libc::ESRCH), Err(libc::EPERM)] {
+        let mut fake = Double {
+            kill,
+            ..Double::default()
+        };
+        assert_eq!(
+            run(
+                args(repo.path(), CASE),
+                &mut fake,
+                &mut BrokenAfterStart::default()
+            ),
+            120
+        );
+        assert!(fake.trace.borrow().contains(&"killpg"));
+        assert!(!fake.dir.exists());
+    }
+}
+
+#[test]
+fn missing_option_values_fail_before_a_later_override_can_hide_them() {
+    let repo = checkout(false);
+    for option in ["--case", "--repository"] {
+        let input = args(repo.path(), CASE);
+        for unexpected in [
+            "--other",
+            "--fixture",
+            "--case",
+            "--repository",
+            "--repository=two words",
+            "-x",
+            "--",
+        ] {
+            let mut fake = Double::default();
+            let mut err = Vec::new();
+            let argv = ["build-lock".into(), option.into(), unexpected.into()]
+                .into_iter()
+                .chain(input[1..].iter().cloned());
+            assert_eq!(run(argv, &mut fake, &mut err), 2);
+            assert!(err.ends_with(
+                format!(": error: argument {option}: expected one argument\n").as_bytes()
+            ));
+            assert!(fake.git.is_empty());
+        }
+        let mut fake = Double::default();
+        let mut err = Vec::new();
+        assert_eq!(
+            run(
+                input.into_iter().chain([option.into()]),
+                &mut fake,
+                &mut err
+            ),
+            2
+        );
+        assert!(
+            err.ends_with(
+                format!(": error: argument {option}: expected one argument\n").as_bytes()
+            )
+        );
+        assert!(fake.git.is_empty());
+    }
+}
+
+#[test]
+fn command_errors_preserve_the_executable_or_the_failed_git_argv_and_status() {
+    let repo = checkout(false);
+    for (mut fake, detail) in [
+        (
+            Double {
+                missing_git: true,
+                ..Double::default()
+            },
+            ": 'git'\n",
+        ),
+        (
+            Double {
+                spawn_error: true,
+                ..Double::default()
+            },
+            ": 'bash'\n",
+        ),
+        (
+            Double {
+                setup_error: true,
+                ..Double::default()
+            },
+            "main checkout', 'init', '--quiet']' returned non-zero exit status 37.",
+        ),
+    ] {
+        let mut err = Vec::new();
+        assert_eq!(run(args(repo.path(), CASE), &mut fake, &mut err), 1);
+        let err = String::from_utf8(err).unwrap();
+        if fake.setup_error {
+            assert!(err.contains("subprocess.CalledProcessError: Command '['git', '-C', '"));
+        } else {
+            assert!(err.contains("FileNotFoundError: [Errno 2]"));
+        }
+        assert!(err.contains(detail), "{err}");
+        assert!(fake.trace.borrow().is_empty());
+    }
 }
 
 #[test]
@@ -558,4 +674,88 @@ fn missing_source_retains_exception_name_errno_and_file_before_summary() {
         diagnostic(&io::Error::from_raw_os_error(libc::EPERM))
             .starts_with("PermissionError: [Errno 1]")
     );
+}
+
+#[test]
+fn real_pipe_without_a_reader_rejects_before_git() {
+    let repo = checkout(false);
+    let mut fake = Double::default();
+    let (reader, mut writer) = io::pipe().unwrap();
+    drop(reader);
+    assert_eq!(run(args(repo.path(), CASE), &mut fake, &mut writer), 120);
+    assert!(fake.git.is_empty());
+}
+
+#[test]
+fn decoding_and_nonprinting_characters_retain_the_original_failure_text() {
+    for (output, expected) in [
+        (
+            &b"\xff\n"[..],
+            "UnicodeDecodeError: 'utf-8' codec can't decode byte 0xff in position 0: invalid start byte",
+        ),
+        (
+            b"a\xe2\x82\n",
+            "UnicodeDecodeError: 'utf-8' codec can't decode bytes in position 1-2: invalid continuation byte",
+        ),
+        (
+            b"b\xf0\x9f\x8d",
+            "UnicodeDecodeError: 'utf-8' codec can't decode bytes in position 1-3: unexpected end of data",
+        ),
+        (
+            "producer entered\u{a0}\u{200b}\u{e0001}\n".as_bytes(),
+            r"AssertionError: 'producer entered' unexpectedly found in 'producer entered\xa0\u200b\U000e0001\n'",
+        ),
+    ] {
+        let fake = Double {
+            status: 23,
+            output,
+            ..Double::default()
+        };
+        let mut err = Vec::new();
+        let report = fake.result();
+        assert_eq!(report.finish(&mut err, CASE, Duration::ZERO).unwrap(), 1);
+        assert!(
+            String::from_utf8(err)
+                .unwrap()
+                .lines()
+                .any(|line| line == expected)
+        );
+        assert!(fake.trace.borrow().ends_with(&["wait", "killpg", "wait"]));
+    }
+    assert_eq!(quoted("a\u{301} 'b'"), "\"a\u{301} 'b'\"");
+}
+
+#[test]
+fn a_real_reader_closing_after_the_start_line_fails_the_final_report() {
+    struct ReaderLeaves(io::PipeWriter, Option<io::PipeReader>);
+    impl Write for ReaderLeaves {
+        fn write(&mut self, buf: &[u8]) -> io::Result<usize> {
+            self.0.write(buf)
+        }
+        fn flush(&mut self) -> io::Result<()> {
+            self.0.flush()?;
+            self.1.take();
+            Ok(())
+        }
+    }
+    let (reader, writer) = io::pipe().unwrap();
+    let mut out = ReaderLeaves(writer, Some(reader));
+    let mut fake = Double::default();
+    let repo = checkout(true);
+    assert_eq!(run(args(repo.path(), CASE), &mut fake, &mut out), 120);
+    assert!(fake.trace.borrow().ends_with(&["wait", "killpg", "wait"]));
+    assert!(!fake.dir.exists());
+}
+
+#[test]
+fn a_supplied_value_can_still_be_replaced() {
+    let repo = checkout(false);
+    for first in ["-", "-1", "-.4", "-two words", "test_other"] {
+        let mut fake = Double::default();
+        let argv = ["build-lock".into(), "--case".into(), first.into()]
+            .into_iter()
+            .chain(args(repo.path(), CASE).into_iter().skip(1));
+        assert_eq!(run(argv, &mut fake, &mut io::sink()), 0);
+        assert_eq!(fake.git.len(), 5);
+    }
 }
