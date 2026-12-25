@@ -36,6 +36,10 @@ struct Launcher {
     first_exec: bool,
     #[cfg(target_os = "linux")]
     watching: bool,
+    #[cfg(target_os = "linux")]
+    forks: Vec<LaunchChild>,
+    #[cfg(target_os = "linux")]
+    waiting: bool,
 }
 
 // The native host uses these three settings when resolving runtimeconfig.
@@ -166,6 +170,11 @@ impl Forwarding {
 
     #[cfg(any(target_os = "linux", target_os = "macos"))]
     fn sample(pid: u32, pipes: [i32; 2], host: PathBuf) -> Self {
+        // A forwarder can run an unrelated inventory and ignore the request.
+        #[cfg(target_os = "linux")]
+        if !forwarded_probe(pid) {
+            return Self::default();
+        }
         Self {
             route: Self::output_route(pid, 1, pipes).unwrap_or(OutputRoute::Unknown),
             error_route: Self::output_route(pid, 2, pipes).unwrap_or(OutputRoute::Unknown),
@@ -341,8 +350,8 @@ fn reject_probe(output: &mut Output, route: OutputRoute, dir: Option<&Path>) {
     }
 }
 
-// An exec forwarder may clear the trace environment. Observe only our
-// unreaped direct child. Never take a library directory from its stdout.
+// An exec forwarder may clear the trace environment. Observe the launcher
+// and its traced children. Never take a library directory from stdout.
 #[cfg(target_os = "linux")]
 fn executable(pid: u32) -> Option<PathBuf> {
     std::fs::read_link(format!("/proc/{pid}/exe")).ok()
@@ -408,7 +417,130 @@ impl Launcher {
 }
 
 #[cfg(target_os = "linux")]
+fn probe_tag() -> String {
+    // A single trailing argument is ignored by the pinned .NET 10
+    // --list-runtimes parser. Bind a forwarded argv to this invocation
+    // without running another command or tagging restore/build.
+    format!("proof-{}", std::process::id())
+}
+
+#[cfg(target_os = "linux")]
+fn forwarded_probe(pid: u32) -> bool {
+    let expected = format!("--list-runtimes\0{}\0", probe_tag());
+    std::fs::read(format!("/proc/{pid}/cmdline"))
+        .is_ok_and(|args| args.splitn(2, |&b| b == 0).nth(1) == Some(expected.as_bytes()))
+}
+
+#[cfg(target_os = "linux")]
+#[derive(Default)]
+struct LaunchChild {
+    pid: i32,
+    started: bool,
+    done: bool,
+    succeeded: bool,
+    cwd: Option<PathBuf>,
+    forwarding: Forwarding,
+}
+
+#[cfg(target_os = "linux")]
+impl LaunchChild {
+    // Only PIDs delivered by a fork or vfork event on our own launcher
+    // enter this list. Keep the shell's normal wait status independent.
+    fn poll(&mut self, pipes: [i32; 2]) -> io::Result<()> {
+        if self.done {
+            return Ok(());
+        }
+        let mut status = 0;
+        // SAFETY: wait for this tracee only. The kernel initializes status
+        // on success. The tracee's parent gets its own final notification.
+        let result = unsafe { libc::waitpid(self.pid, &mut status, libc::WNOHANG | libc::__WALL) };
+        if result < 0 {
+            let error = io::Error::last_os_error();
+            if error.kind() == io::ErrorKind::Interrupted {
+                return Ok(());
+            }
+            if error.raw_os_error() == Some(libc::ECHILD) {
+                self.done = true;
+                return Ok(());
+            }
+            return Err(error);
+        }
+        if result == 0 {
+            return Ok(());
+        }
+        if !libc::WIFSTOPPED(status) {
+            self.done = true;
+            self.succeeded = libc::WIFEXITED(status) && libc::WEXITSTATUS(status) == 0;
+            return Ok(());
+        }
+        let mut signal = libc::WSTOPSIG(status);
+        if !self.started {
+            // SAFETY: the first stop is the kernel's automatic attach
+            // notification. Disable further fork tracing on this child.
+            if unsafe {
+                libc::ptrace(
+                    libc::PTRACE_SETOPTIONS,
+                    self.pid,
+                    0usize,
+                    libc::PTRACE_O_TRACEEXEC as usize,
+                )
+            } < 0
+            {
+                return Err(io::Error::last_os_error());
+            }
+            self.started = true;
+            if signal == libc::SIGSTOP {
+                signal = 0;
+            }
+        } else if status >> 16 == libc::PTRACE_EVENT_EXEC {
+            signal = 0;
+            self.forwarding = Forwarding::default();
+            self.cwd = None;
+            let pid = self.pid as u32;
+            if let Some(path) = executable(pid)
+                && path.file_name().is_some_and(|n| n == "dotnet")
+            {
+                self.cwd = std::fs::read_link(format!("/proc/{pid}/cwd")).ok();
+                self.forwarding = Forwarding::sample(pid, pipes, path);
+            }
+        }
+        // SAFETY: resume the same child, preserving application signals.
+        if unsafe { libc::ptrace(libc::PTRACE_CONT, self.pid, 0usize, signal) } < 0 {
+            return Err(io::Error::last_os_error());
+        }
+        Ok(())
+    }
+}
+
+#[cfg(target_os = "linux")]
 impl Launcher {
+    fn waiting_root(&mut self, cwd: &Path, trace_dir: Option<&Path>) -> Option<PathBuf> {
+        let single = self.forks.len() == 1;
+        let child = self.forks.last_mut()?;
+        let sample = &mut child.forwarding;
+        let host = sample.observed_host.as_ref()?;
+        let root = host.parent()?.to_owned();
+        let trace =
+            trace_dir.and_then(|dir| host_trace(&dir.join(format!("dotnet.{}.log", child.pid))));
+        let identified = child.cwd.as_ref() == Some(&cwd.canonicalize().ok()?)
+            && match trace {
+                Some(bytes) => observed_root(&bytes).as_ref() == Some(&root),
+                None => root.join("host/fxr").is_dir(),
+            };
+        if !crate::policy::waiting_muxer(
+            single,
+            identified,
+            child.succeeded,
+            sample.route,
+            sample.error_route,
+            sample.settings.is_some(),
+        ) {
+            return None;
+        }
+        self.forwarding = std::mem::take(sample);
+        Some(root)
+    }
+
     // A native forwarder or script can itself sit beside host/fxr. Observe
     // execs in the launch child through the last image, never in SDK stages.
     fn watch(&mut self, cmd: &mut Command) {
@@ -425,6 +557,9 @@ impl Launcher {
     }
 
     fn observe(&mut self, pipes: [i32; 2]) -> io::Result<()> {
+        for child in &mut self.forks {
+            child.poll(pipes)?;
+        }
         // SAFETY: wait for stops only, on our direct child. Do not consume
         // exit events: the pipe loop and group cleanup own the final wait.
         let mut info: libc::siginfo_t = unsafe { std::mem::zeroed() };
@@ -455,7 +590,28 @@ impl Launcher {
         let first = self.first_exec && status == libc::SIGTRAP;
         let exec = first || status == (libc::SIGTRAP | (libc::PTRACE_EVENT_EXEC << 8));
         let mut request = libc::PTRACE_CONT;
-        if exec {
+        let fork = matches!(
+            status >> 8,
+            libc::PTRACE_EVENT_FORK | libc::PTRACE_EVENT_VFORK
+        );
+        if fork {
+            let mut child: libc::c_ulong = 0;
+            // SAFETY: this stopped launcher just reported a fork. The
+            // event message writes the PID of its automatically stopped child.
+            if unsafe { libc::ptrace(libc::PTRACE_GETEVENTMSG, pid, 0usize, &mut child) } < 0 {
+                return Err(io::Error::last_os_error());
+            }
+            if child == 0 || child > i32::MAX as libc::c_ulong {
+                return Err(io::ErrorKind::InvalidData.into());
+            }
+            self.forks.push(LaunchChild {
+                pid: child as i32,
+                ..LaunchChild::default()
+            });
+            self.waiting = true;
+        } else if exec {
+            // A later exec wins over any preceding inventory helper.
+            self.waiting = false;
             self.first_exec = false;
             self.live = live_muxer(self.pid);
             self.forwarding = Forwarding::default();
@@ -476,7 +632,9 @@ impl Launcher {
                         libc::PTRACE_SETOPTIONS,
                         pid,
                         0usize,
-                        libc::PTRACE_O_TRACEEXEC as usize,
+                        (libc::PTRACE_O_TRACEEXEC
+                            | libc::PTRACE_O_TRACEFORK
+                            | libc::PTRACE_O_TRACEVFORK) as usize,
                     )
                 } < 0
                 {
@@ -484,7 +642,7 @@ impl Launcher {
                 }
             }
         }
-        let signal = if exec { 0 } else { status };
+        let signal = if exec || fork { 0 } else { status };
         if request == libc::PTRACE_DETACH {
             self.watching = false;
         }
@@ -511,6 +669,8 @@ pub fn launch(cwd: &Path, engine: &Path, interrupted: &AtomicUsize) -> Result<La
         .current_dir(cwd)
         .env("ProofEngineAssembly", engine)
         .arg("--list-runtimes");
+    #[cfg(target_os = "linux")]
+    command.arg(probe_tag());
     if let Some(dir) = &trace {
         command
             .env("DOTNET_HOST_TRACE", "1")
@@ -529,18 +689,27 @@ pub fn launch(cwd: &Path, engine: &Path, interrupted: &AtomicUsize) -> Result<La
     #[cfg(target_os = "linux")]
     launcher.watch(&mut command);
     let mut output = capture_process(&mut command, None, interrupted, Some(&mut launcher))?;
-    let mut forwarding = launcher.forwarding;
     if !output.status.success() {
         return Ok(Launch {
             output,
             root: None,
-            forwarding,
+            forwarding: launcher.forwarding,
         });
     }
     let trace_dir = trace.as_ref().map(|d| d.path());
     let direct =
         trace_dir.and_then(|d| host_trace(&d.join(format!("dotnet.{}.log", launcher.pid))));
+    #[cfg(target_os = "linux")]
+    let root = if launcher.waiting {
+        launcher.program = None;
+        launcher.forwarding = Forwarding::default();
+        launcher.waiting_root(cwd, trace_dir)
+    } else {
+        direct.as_deref().and_then(observed_root).or(launcher.live)
+    };
+    #[cfg(not(target_os = "linux"))]
     let root = direct.as_deref().and_then(observed_root).or(launcher.live);
+    let mut forwarding = launcher.forwarding;
     if let Some(dir) = &root {
         let settings_known = forwarding.bind(launcher.program.as_deref(), dir);
         if !crate::policy::launch_observed(forwarding.route, settings_known)

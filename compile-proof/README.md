@@ -57,9 +57,21 @@ identity. The command still performs its own launch. A Linux exec stop
 identifies the first successful executable, superseding the PATH
 prediction if an earlier candidate had a missing interpreter.
 
-On Linux, request exec notifications only in the launcher child. Follow
-successive images even if the forwarder itself is next to host/fxr.
-Restore and build run outside this observation. When exec stops are
+On Linux, observe execs of the launcher and its immediate fork or vfork
+children. A later launcher exec takes precedence over earlier helpers.
+A launcher that waits for one muxer can also supply the target. Require
+the child's successful exit, matching executable, working directory,
+both output routes and runtime settings. Check the child's PID-specific
+trace against the observed root. If no trace is available, require a
+host/fxr directory there. A trace alone cannot authorize this path.
+An extra argument keyed to the driver PID distinguishes a forwarded
+request from a fixed inventory command. The
+[pinned .NET 10 parser](https://github.com/dotnet/dotnet/blob/c2435c3e0f46de784341ac3ed62863ce77e117b4/src/runtime/src/native/corehost/fxr/fx_muxer.cpp#L1024-L1061)
+ignores a single trailing argument. This checks argument forwarding,
+without authenticating arbitrary wrapper behavior.
+
+Restore and build run outside this observation and receive their
+original arguments. When exec stops are
 unavailable, Linux and macOS can also sample the live child. Check that
 the executable path agrees before and after a sample, then bind the
 observation to the final installation. Never use stdout to select a
@@ -84,14 +96,14 @@ only. Compare the complete set of discovered framework names, versions
 and paths with whole inventories on the two pipes. When all probes agree
 and their count matches copies on just one compatible pipe, remove the
 last copy there. Keep surrounding diagnostic bytes, including non-UTF-8
-text. A trace from a separate child cannot select a library or authorize
-compilation. Failed launcher bytes pass through unchanged.
+text. Failed launcher bytes pass through unchanged.
 
 Missing, partial or conflicting evidence leaves the streams intact.
 They can then include an installation path. Trace data establishes a byte
 match only. It cannot identify the writer of an identical replacement.
-The identity check can reject a non-exec shell forwarder, a short-lived
-forwarder, a restricted process or a non-pipe macOS destination. Live
+The identity check can reject a waiting forwarder without Linux fork
+events, multiple child processes, a short-lived forwarder, a restricted
+process or a non-pipe macOS destination. Live
 sampling cannot guarantee observation of every intervening exec.
 For a confirmed redirect, keep the entire forwarder prefix and exclude
 hidden target output from the transcript. A hidden compiler observation
@@ -159,7 +171,8 @@ profile to roll back. There is no fallback to another installation.
 
 [Production Verus functions](src/policy.rs) check argument and byte
 equality, project selection, admission given output route and settings
-availability, pipe selection given identity comparisons, path entry
+availability, waiting-child selection given identity, count, exit and
+stream observations, pipe selection given identity comparisons, path entry
 inclusion given the search and emptiness,
 output denial given route and payload, prefix length given routing and inventory,
 the branches given launcher success and SDK location predicates, byte

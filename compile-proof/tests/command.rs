@@ -472,7 +472,7 @@ fn forwarded(cli: &Path, bin: &Path, host: &Path, scratch: &Path) {
         fs::write(&log, "").unwrap();
         let path = if case.ends_with(" cwd") {
             env::join_paths([Path::new(""), bin]).unwrap()
-        } else if case.starts_with("opaque") {
+        } else if case.starts_with("opaque") || case.contains("waiting") {
             opaque.clone().into_os_string()
         } else {
             proxy.clone().into_os_string()
@@ -532,6 +532,14 @@ fn forwarded(cli: &Path, bin: &Path, host: &Path, scratch: &Path) {
     unavailable(); // full project with a FIFO and no writer
     #[cfg(target_os = "linux")]
     run(
+        "no framework waiting",
+        74,
+        b"resolver stdout\xff",
+        b"proxy\nresolver stderr\xfe",
+        "",
+    );
+    #[cfg(target_os = "linux")]
+    run(
         "no framework merged",
         74,
         b"resolver stdout\xffresolver stderr\xfe",
@@ -560,6 +568,10 @@ fn forwarded(cli: &Path, bin: &Path, host: &Path, scratch: &Path) {
         run(case, 2, b"out\xff\x00tail", &diagnostics, "");
     }
     run("unobserved FIFO", 2, b"", unidentified, "");
+    #[cfg(target_os = "linux")]
+    run("waiting static", 2, b"", unidentified, "");
+    #[cfg(target_os = "linux")]
+    run("exec static", 2, b"", unknown, "");
     run("truncated", 2, b"", unidentified, "");
     let fifo = host.join(SOURCE).with_extension("fifo");
     fs::rename(host.join(SOURCE), &fifo).unwrap();
@@ -587,6 +599,21 @@ fn forwarded(cli: &Path, bin: &Path, host: &Path, scratch: &Path) {
             host.canonicalize().unwrap().join(SOURCE).display()
         );
         run("stderr to stdout", 2, missing.as_bytes(), b"proxy\n", "");
+        run(
+            "waiting missing",
+            2,
+            b"",
+            format!("proxy\n{missing}").as_bytes(),
+            "",
+        );
+        run("waiting merged", 2, missing.as_bytes(), b"proxy\n", "");
+        run(
+            "waiting stdout to stderr",
+            2,
+            b"",
+            format!("proxy\n{missing}").as_bytes(),
+            "",
+        );
         run(
             "stdout to stderr",
             2,
@@ -652,6 +679,19 @@ fn forwarded(cli: &Path, bin: &Path, host: &Path, scratch: &Path) {
     );
     put(host, SOURCE, "blank\ncall // banned-api-proof\n");
     run("unknown route", 2, b"", unknown, "");
+    #[cfg(target_os = "linux")]
+    {
+        run("waiting", 0, format!(
+            "{RESTORE}{BAN_ERROR}{BAN_ERROR}EXPECTED_DIAGNOSTIC {{\"proof\":\"{BAN}\",\"diagnostic\":\"RS0030\",\"status\":\"matched\",\"raw_exit\":1}}\n"
+        ).as_bytes(), b"", "restore\nbuild\n");
+        run(
+            "waiting hidden",
+            2,
+            b"",
+            b"INFRASTRUCTURE_FAILURE compile-proof: EOF while parsing a value at line 1 column 0\n",
+            "restore\nbuild\n",
+        );
+    }
     run(
         "restore",
         2,
@@ -1082,6 +1122,17 @@ fn check_roll_forward(case: &str) {
     }
 }
 
+fn probe_args(args: &[String]) -> &[String] {
+    #[cfg(target_os = "linux")]
+    if let [flag, tag] = args
+        && flag == "--list-runtimes"
+    {
+        assert!(tag.strip_prefix("proof-").unwrap().parse::<u32>().unwrap() > 0);
+        return &args[..1];
+    }
+    args
+}
+
 fn mock_compiler() -> ! {
     #[cfg(target_os = "linux")]
     use std::os::fd::AsFd;
@@ -1091,7 +1142,10 @@ fn mock_compiler() -> ! {
         let dir = exe.parent().unwrap();
         assert!(dir.join("host/fxr").is_dir());
         assert!(env::var_os("DOTNET_HOST_TRACEFILE").is_none());
-        assert_eq!(env::args().skip(1).collect::<Vec<_>>(), ["--list-runtimes"]);
+        assert_eq!(
+            probe_args(&env::args().skip(1).collect::<Vec<_>>()),
+            ["--list-runtimes"]
+        );
         print!("{}", inventory(dir.to_str().unwrap()));
         process::exit(0);
     }
@@ -1153,16 +1207,27 @@ fn mock_compiler() -> ! {
                 process::exit(0);
             }
             let mut target = Command::new(Path::new(&bin).join("dotnet"));
-            target.args(&args);
+            if matches!(case.as_str(), "waiting static" | "exec static") {
+                // An independent inventory command ignores the forwarded request.
+                target.arg("--list-runtimes");
+            } else {
+                target.args(&args);
+            }
             #[cfg(target_os = "linux")]
             if case == "clear environment" {
                 writeln!(log, "{}", args[0]).unwrap();
                 target.env_clear();
-            } else if case == "no framework merged" || case == "stderr to stdout" {
+            } else if matches!(
+                case.as_str(),
+                "no framework merged" | "stderr to stdout" | "waiting merged"
+            ) {
                 target.stderr(Stdio::from(
                     std::io::stdout().as_fd().try_clone_to_owned().unwrap(),
                 ));
-            } else if case == "stdout to stderr" {
+            } else if matches!(
+                case.as_str(),
+                "stdout to stderr" | "waiting stdout to stderr"
+            ) {
                 target.stdout(Stdio::from(
                     std::io::stderr().as_fd().try_clone_to_owned().unwrap(),
                 ));
@@ -1205,6 +1270,12 @@ fn mock_compiler() -> ! {
             if case == "noisy" {
                 println!("test");
             }
+            if case.contains("waiting") {
+                if case == "waiting hidden" {
+                    target.stdout(Stdio::null());
+                }
+                process::exit(target.status().unwrap().code().unwrap());
+            }
             if case == "no framework" || case == "missing source" {
                 std::io::stdout().write_all(b"outer\xff").unwrap();
                 std::io::stdout().flush().unwrap();
@@ -1213,7 +1284,7 @@ fn mock_compiler() -> ! {
         }
         writeln!(log, "{}", args[0]).unwrap();
     }
-    if args == ["--list-runtimes"] {
+    if probe_args(&args) == ["--list-runtimes"] {
         // The Darwin sampler needs a live target. Keep the double alive
         // across a poll interval, still within the five-second test bound.
         #[cfg(target_os = "macos")]

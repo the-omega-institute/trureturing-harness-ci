@@ -131,6 +131,17 @@ pub fn launch_observed(route: OutputRoute, settings: bool) -> (known: bool)
     settings && !matches!(route, OutputRoute::Unknown)
 }
 
+// The launcher may wait for one muxer. A log or inventory does not
+// establish the parent relationship or the child's successful exit.
+pub fn waiting_muxer(single: bool, identified: bool, succeeded: bool,
+    out: OutputRoute, err: OutputRoute, settings: bool) -> (accept: bool)
+    ensures accept == (single && identified && succeeded && settings
+        && !(out is Unknown) && !(err is Unknown)),
+{
+    single && identified && succeeded
+        && launch_observed(out, settings) && launch_observed(err, settings)
+}
+
 // A failed identity check cannot authorize a launch. Its private traces
 // can account for an inventory only on one compatible captured pipe.
 pub fn inventory_pipe(route: OutputRoute, probes: usize, out: usize, err: usize) -> (pipe: OutputRoute)
