@@ -137,6 +137,10 @@ pub const CASES: [Case; 21] = [
 ];
 
 impl Case {
+    pub fn test_id(&self) -> &'static str {
+        self.id
+    }
+
     pub fn execute(&self) -> Observation {
         self.execute_with(&mut Index)
     }

@@ -2520,6 +2520,10 @@
         {
           "kind": "test-execution",
           "to": "test:trx-writer-tests"
+        },
+        {
+          "kind": "test-execution",
+          "to": "test:admission-check-fast-tests"
         }
       ]
     },
@@ -2558,6 +2562,10 @@
         {
           "kind": "test-execution",
           "to": "test:trx-writer-tests"
+        },
+        {
+          "kind": "test-execution",
+          "to": "test:admission-check-fast-tests"
         }
       ]
     },
@@ -2570,6 +2578,10 @@
         {
           "kind": "test-execution",
           "to": "test:trx-writer-tests"
+        },
+        {
+          "kind": "test-execution",
+          "to": "test:admission-check-fast-tests"
         }
       ]
     },
@@ -2582,6 +2594,10 @@
         {
           "kind": "test-execution",
           "to": "test:trx-writer-tests"
+        },
+        {
+          "kind": "test-execution",
+          "to": "test:admission-check-fast-tests"
         }
       ]
     },
@@ -2754,6 +2770,10 @@
         {
           "kind": "test-execution",
           "to": "test:check-fast-capacity-tests"
+        },
+        {
+          "kind": "test-execution",
+          "to": "test:admission-check-fast-tests"
         }
       ]
     },
@@ -2792,6 +2812,10 @@
         {
           "kind": "test-execution",
           "to": "test:check-fast-capacity-tests"
+        },
+        {
+          "kind": "test-execution",
+          "to": "test:admission-check-fast-tests"
         }
       ]
     },
@@ -2804,6 +2828,10 @@
         {
           "kind": "test-execution",
           "to": "test:check-fast-capacity-tests"
+        },
+        {
+          "kind": "test-execution",
+          "to": "test:admission-check-fast-tests"
         }
       ]
     },
@@ -2816,6 +2844,10 @@
         {
           "kind": "test-execution",
           "to": "test:check-fast-capacity-tests"
+        },
+        {
+          "kind": "test-execution",
+          "to": "test:admission-check-fast-tests"
         }
       ]
     },
@@ -2828,6 +2860,10 @@
         {
           "kind": "test-execution",
           "to": "test:check-fast-capacity-tests"
+        },
+        {
+          "kind": "test-execution",
+          "to": "test:admission-check-fast-tests"
         }
       ]
     },
@@ -2840,6 +2876,10 @@
         {
           "kind": "test-execution",
           "to": "test:check-fast-capacity-tests"
+        },
+        {
+          "kind": "test-execution",
+          "to": "test:admission-check-fast-tests"
         }
       ]
     },
@@ -2852,6 +2892,10 @@
         {
           "kind": "test-execution",
           "to": "test:check-fast-capacity-tests"
+        },
+        {
+          "kind": "test-execution",
+          "to": "test:admission-check-fast-tests"
         }
       ]
     },
@@ -2864,6 +2908,10 @@
         {
           "kind": "test-execution",
           "to": "test:check-fast-capacity-tests"
+        },
+        {
+          "kind": "test-execution",
+          "to": "test:admission-check-fast-tests"
         }
       ]
     },
@@ -2876,6 +2924,10 @@
         {
           "kind": "test-execution",
           "to": "test:check-fast-capacity-tests"
+        },
+        {
+          "kind": "test-execution",
+          "to": "test:admission-check-fast-tests"
         }
       ]
     },
@@ -2888,6 +2940,10 @@
         {
           "kind": "test-execution",
           "to": "test:check-fast-capacity-tests"
+        },
+        {
+          "kind": "test-execution",
+          "to": "test:admission-check-fast-tests"
         }
       ]
     },
@@ -2900,6 +2956,10 @@
         {
           "kind": "test-execution",
           "to": "test:check-fast-capacity-tests"
+        },
+        {
+          "kind": "test-execution",
+          "to": "test:admission-check-fast-tests"
         }
       ]
     },
@@ -3416,6 +3476,10 @@
         {
           "kind": "test-execution",
           "to": "test:check-fast-policy-tests"
+        },
+        {
+          "kind": "test-execution",
+          "to": "test:admission-check-fast-tests"
         }
       ]
     },
@@ -3454,6 +3518,10 @@
         {
           "kind": "test-execution",
           "to": "test:check-fast-policy-tests"
+        },
+        {
+          "kind": "test-execution",
+          "to": "test:admission-check-fast-tests"
         }
       ]
     },
@@ -3466,6 +3534,10 @@
         {
           "kind": "test-execution",
           "to": "test:check-fast-policy-tests"
+        },
+        {
+          "kind": "test-execution",
+          "to": "test:admission-check-fast-tests"
         }
       ]
     },
@@ -3478,6 +3550,10 @@
         {
           "kind": "test-execution",
           "to": "test:check-fast-policy-tests"
+        },
+        {
+          "kind": "test-execution",
+          "to": "test:admission-check-fast-tests"
         }
       ]
     },
@@ -3490,6 +3566,10 @@
         {
           "kind": "test-execution",
           "to": "test:check-fast-policy-tests"
+        },
+        {
+          "kind": "test-execution",
+          "to": "test:admission-check-fast-tests"
         }
       ]
     },
@@ -3502,6 +3582,10 @@
         {
           "kind": "test-execution",
           "to": "test:check-fast-policy-tests"
+        },
+        {
+          "kind": "test-execution",
+          "to": "test:admission-check-fast-tests"
         }
       ]
     },
@@ -3514,6 +3598,10 @@
         {
           "kind": "test-execution",
           "to": "test:check-fast-policy-tests"
+        },
+        {
+          "kind": "test-execution",
+          "to": "test:admission-check-fast-tests"
         }
       ]
     },
@@ -3688,7 +3776,7 @@
       ]
     },
     {
-      "path": "admission-check-fast/tests/installed.rs",
+      "path": "admission-check-fast/tests/unit/installed.rs",
       "owner": "admission-check-fast-tests",
       "surface": "product",
       "cost": "unmeasured",

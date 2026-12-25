@@ -5,7 +5,7 @@ use crate::{
 };
 
 const PREFIX: &str = "CHECK_FAST_FILTER :=";
-const REQUIRED: [&str; 4] = [
+pub(crate) const REQUIRED: [&str; 4] = [
     "FullyQualifiedName~StrataLint.Tests.CapacityAuditCommandTests",
     "FullyQualifiedName~StrataLint.ArchitectureTests.RepositoryIoAccessPolicyTests",
     "FullyQualifiedName~StrataLint.ArchitectureTests.BannedApiCoverageTests",

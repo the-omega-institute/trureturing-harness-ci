@@ -200,14 +200,19 @@ fn parse_batch(
         let start = end + 1;
         let stop = policy::batch_body(expected, size, start, bytes)
             .ok_or_else(|| format!("git cat-file emitted truncated content for {path}"))?;
-        let text = text_units(&bytes[start..stop]);
-        files.push((path.clone(), String::from_utf16_lossy(&text)));
+        files.push((path.clone(), decode_text(&bytes[start..stop])));
         bytes = &bytes[stop + 1..];
     }
     if !bytes.is_empty() {
         return Err("git cat-file emitted unexpected trailing content".into());
     }
     Ok(())
+}
+
+/// Decode file text with the same BOM detection and replacement behavior
+/// for indexed blobs and the suite's staged policy inputs.
+pub fn decode_text(bytes: &[u8]) -> String {
+    String::from_utf16_lossy(&text_units(bytes))
 }
 
 // StreamReader detects UTF-8/16/32 BOMs and replaces malformed content.

@@ -721,7 +721,7 @@
           "tool": "sh",
           "argv": [
             "-c",
-            "cd admission-check-fast && exec cargo test --locked -j2"
+            "cd admission-check-fast && cargo test --locked -j2 && mkdir -p target && exec verus --crate-type=lib --no-cheating --no-external-by-default src/policy.rs -o target/libcheck_fast_suite_proof.rlib"
           ]
         }
       }
