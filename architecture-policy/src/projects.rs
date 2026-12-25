@@ -1,4 +1,6 @@
 use crate::{Check, FailureKind, diagnostic, fail, normalized, ordinal, policy, read};
+use std::borrow::Cow;
+use std::collections::HashSet;
 use std::path::Path;
 
 pub const FUNCTIONAL: &[&str] = &[
@@ -137,6 +139,79 @@ pub(super) fn fields(raw: &str) -> impl Iterator<Item = (&str, usize)> {
     })
 }
 
+// roxmltree 0.21.2 treats p:xmlns as a default namespace declaration
+// and resolves the implicit xml prefix only on attributes. Escape just
+// names in markup, including possible collisions, before namespace lookup.
+// Keep prefixes on attributes so the parser checks bindings and duplicate
+// expanded names even when the declaration follows the attribute.
+fn parser_input<'a>(
+    path: &Path,
+    text: &'a str,
+    start: usize,
+) -> Result<Cow<'a, str>, (FailureKind, String)> {
+    use xmlparser::{ElementEnd, Token, Tokenizer};
+    let mut out = String::new();
+    let mut copied = 0;
+    for token in Tokenizer::from_fragment(text, start..text.len()) {
+        let token = token.map_err(|e| {
+            (
+                FailureKind::UnsupportedSyntax,
+                format!("{}: {e}", path.display()),
+            )
+        })?;
+        let (begin, end, replacement) = match token {
+            Token::ElementStart { prefix, local, .. }
+            | Token::ElementEnd {
+                end: ElementEnd::Close(prefix, local),
+                ..
+            } => match prefix.as_str() {
+                "xml" => {
+                    if !ncname(local.as_str()) {
+                        return Err((
+                            FailureKind::UnsupportedSyntax,
+                            format!("{}: invalid XML element name", path.display()),
+                        ));
+                    }
+                    (prefix.start(), local.start(), "_xml_")
+                }
+                "" if local.starts_with('_') => (local.start(), local.start(), "_"),
+                _ => continue,
+            },
+            Token::Attribute { prefix, local, .. }
+                if policy::ordinary_xmlns(
+                    prefix.as_bytes(),
+                    local.trim_start_matches('_').as_bytes(),
+                ) =>
+            {
+                (local.start(), local.start(), "_")
+            }
+            _ => continue,
+        };
+        out.push_str(&text[copied..begin]);
+        out.push_str(replacement);
+        copied = end;
+    }
+    if copied == 0 {
+        return Ok(Cow::Borrowed(text));
+    }
+    out.push_str(&text[copied..]);
+    Ok(Cow::Owned(out))
+}
+
+pub(super) fn expanded_element<'a>(node: roxmltree::Node<'a, '_>) -> (&'a str, Option<&'a str>) {
+    let tag = node.tag_name();
+    let name = tag.name();
+    if name.starts_with('_')
+        && !element_name(&node.document().input_text()[node.range()]).contains(':')
+    {
+        if let Some(local) = name.strip_prefix("_xml_") {
+            return (local, Some(roxmltree::NS_XML_URI));
+        }
+        return (&name[1..], tag.namespace());
+    }
+    (name, tag.namespace())
+}
+
 fn validate_element(path: &Path, node: roxmltree::Node<'_, '_>) -> Check {
     let doc = node.document();
     let span = node.range();
@@ -151,12 +226,20 @@ fn validate_element(path: &Path, node: roxmltree::Node<'_, '_>) -> Check {
     if !qualified(element_name(raw)) {
         return Err(error(1, "invalid XML element name"));
     }
+    let mut declarations = HashSet::new();
     for (key, quote) in fields(raw) {
         if !qualified(key) {
             return Err(error(quote, "invalid XML attribute name"));
         }
         if key == "xmlns" || key.starts_with("xmlns:") {
             let prefix = key.strip_prefix("xmlns:");
+            if !policy::namespace_declaration(prefix.map(str::as_bytes), !declarations.insert(key))
+            {
+                return Err(error(
+                    quote,
+                    "duplicate or reserved XML namespace declaration",
+                ));
+            }
             // The parser validates the reserved xml prefix and omits its binding.
             if prefix != Some("xml")
                 && !policy::valid_namespace_binding(
@@ -201,6 +284,11 @@ pub(super) fn document(
             ),
         ));
     }
+    // The declaration was checked above with the stream reader's grammar.
+    let start = declaration
+        .and_then(|_| text.find("?>"))
+        .map_or(0, |pos| pos + 2);
+    let text = parser_input(path, &text, start)?;
     let doc = roxmltree::Document::parse(&text).map_err(|e| {
         (
             FailureKind::UnsupportedSyntax,
@@ -255,7 +343,7 @@ pub fn references(path: &Path, expected: &[&str]) -> Check {
             .filter_map(|node| {
                 policy::reference(
                     node.is_element(),
-                    node.tag_name().name().as_bytes(),
+                    expanded_element(node).0.as_bytes(),
                     b"ProjectReference",
                     node.attributes()
                         .find(|a| a.namespace().is_none() && a.name() == "Include")

@@ -9,11 +9,11 @@ pub(super) fn check(doc: &Document<'_>) -> Check {
     let mut nodes = Vec::new();
     let mut first = None;
     for n in doc.descendants().filter(Node::is_element) {
-        let tag = n.tag_name();
-        let unqualified = policy::unqualified(tag.namespace().map(str::as_bytes));
+        let (name, namespace) = projects::expanded_element(n);
+        let unqualified = policy::unqualified(namespace.map(str::as_bytes));
         if policy::forbidden_compile(
             unqualified,
-            tag.name().as_bytes(),
+            name.as_bytes(),
             n.attributes()
                 .find(|a| a.namespace().is_none() && a.name() == "Include")
                 .map(|a| a.value().as_bytes()),
@@ -21,7 +21,7 @@ pub(super) fn check(doc: &Document<'_>) -> Check {
         ) {
             first.get_or_insert(nodes.len());
         }
-        if unqualified && tag.name() == "Compile" {
+        if unqualified && name == "Compile" {
             nodes.push(n)
         }
     }
@@ -129,8 +129,8 @@ fn start<'a>(n: Node<'a, '_>, out: &mut String, scope: &mut Vec<Binding<'a>>) ->
         }
         qualified(p, local)
     };
-    let tag = n.tag_name();
-    let name = resolve(tag.namespace().unwrap_or_default(), tag.name(), true);
+    let (local, namespace) = projects::expanded_element(n);
+    let name = resolve(namespace.unwrap_or_default(), local, true);
     out.push('<');
     out.push_str(&name);
     let mut declarations = declarations.into_iter();
@@ -141,7 +141,19 @@ fn start<'a>(n: Node<'a, '_>, out: &mut String, scope: &mut Vec<Binding<'a>>) ->
                 attribute(out, key, b.uri);
             }
         } else if let Some(a) = attributes.next() {
-            let key = resolve(a.namespace().unwrap_or_default(), a.name(), false);
+            // Undo the shared reader's one escape on qualified xmlns names.
+            let local = match (key.split_once(':'), a.name().strip_prefix('_')) {
+                (Some((prefix, _)), Some(rest))
+                    if policy::ordinary_xmlns(
+                        prefix.as_bytes(),
+                        rest.trim_start_matches('_').as_bytes(),
+                    ) =>
+                {
+                    rest
+                }
+                _ => a.name(),
+            };
+            let key = resolve(a.namespace().unwrap_or_default(), local, false);
             attribute(out, &key, a.value());
         }
     }

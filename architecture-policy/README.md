@@ -67,6 +67,8 @@ files return `InvalidOperation`. Parser diagnostics are native.
 
 Compile checks use the same document reader as the reference checks.
 An unqualified Compile element includes one in a reset default namespace.
+A qualified attribute such as `q:xmlns` leaves that namespace unchanged.
+The implicit `xml:Compile` belongs to the XML namespace and is excluded.
 Include must be an unqualified attribute. Each document loads completely
 before inspecting its elements. Projects remain in original path order.
 The Compile failure renderer uses the source order of declarations and
@@ -100,7 +102,8 @@ parity, membership and cardinality decisions, first failed predicates,
 the first difference of ordered byte lists, XML declaration compatibility,
 the declaration code-unit check, stream restart byte count, residual BOM
 check, initial declaration probe, name-unit membership in supplied ranges,
-prefix binding and normalized `xml:space` checks, and processing instruction
+namespace declaration uniqueness given prior membership, reserved prefixes,
+qualified attribute classification, prefix binding and normalized `xml:space` checks, and processing instruction
 decisions given the target, raw suffix, offset and declaration status.
 Character range data and extraction are trusted. The proof also trusts
 enumeration, path and token recognition, the file system, encoding
@@ -137,6 +140,21 @@ project files and ASCII-only inputs with an ASCII label. Unknown encodings
 fail as `UnsupportedSyntax`. The document parser is `roxmltree` without DTD
 expansion. The library does not verify the compiler, Git index or other
 architecture methods.
+
+Namespace declarations are unique within each start tag, including the
+default namespace and the reserved `xml` binding. The prefix `xmlns` cannot
+be declared. An ordinary qualified attribute such as `q:xmlns` requires a
+bound prefix and leaves the default namespace unchanged. Elements in the
+implicit `xml` namespace retain their local name and namespace URI.
+
+The [tree parser](https://github.com/RazrFalcon/roxmltree/blob/b04f75f6a0d17c6248de3eb1b1013bf1bbac44ae/src/parse.rs#L779-L836)
+classifies attributes by local name and only supplies the implicit `xml`
+binding for attributes. The reader uses
+[xmlparser 0.13.6](https://github.com/RazrFalcon/xmlparser/tree/28ce4a6b52c6b4abba07dd7d6c7f8cc39cc842aa)
+under Apache-2.0 or MIT to locate names in markup for reversible escaping.
+The input file, values, comments and CDATA remain untouched. Tokenization,
+name escaping and restoration, scope lookup and duplicate tracking are
+outside the Verus proof. Parser diagnostics may use transformed positions.
 
 ## Source and license
 

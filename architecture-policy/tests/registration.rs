@@ -646,3 +646,67 @@ fn compile_reuses_the_project_readers_initial_probe_and_name_checks() {
     fs::write(p, "<Project/>").unwrap();
     passes(&f.run());
 }
+
+#[test]
+fn qualified_xmlns_never_hides_an_unqualified_compile() {
+    let f = Fixture::new(&sample());
+    let p = &f.paths[1].1;
+    let forbidden = r#"<ItemGroup><Compile Include="Blueprint/X.cs" /></ItemGroup>"#;
+    for attr in ["q:other", "q:xmlns", "q:other", "xml:xmlns"] {
+        fs::write(
+            p,
+            format!(r#"<Project xmlns:q="urn:q" {attr}="urn:value">{forbidden}</Project>"#),
+        )
+        .unwrap();
+        let rows = f.run();
+        assert!(failure(&rows[0], FailureKind::Assertion).contains("Blueprint/X.cs"));
+        passes(&rows[1..]);
+    }
+    for xml in [
+        r#"<Project xmlns="urn:default" xmlns:q="urn:q" q:xmlns=""><Compile Include="Blueprint/X.cs"/></Project>"#,
+        r#"<Project><xml:Compile Include="Blueprint/X.cs"/><_xml_Compile Include="Blueprint/X.cs"/></Project>"#,
+        r#"<Project><Compile xml:Include="Blueprint" q:xmlns="urn:value" xmlns:q="urn:q"/></Project>"#,
+    ] {
+        fs::write(p, xml).unwrap();
+        passes(&f.run());
+    }
+    fs::write(p, r#"<Project xmlns:q="urn:q"><Compile q:xmlns="v" q:_xmlns="w" Include="Blueprint"><xml:part/><_xml_part/></Compile></Project>"#).unwrap();
+    let rows = f.run();
+    let msg = failure(&rows[0], FailureKind::Assertion);
+    for item in [
+        r#"q:xmlns="v""#,
+        r#"q:_xmlns="w""#,
+        "<xml:part />",
+        "<_xml_part />",
+    ] {
+        assert!(msg.contains(item), "{msg}");
+    }
+    passes(&rows[1..]);
+    fs::write(p, "<Project/>").unwrap();
+    passes(&f.run());
+}
+
+#[test]
+fn invalid_namespaces_in_the_same_document_precede_forbidden_compile() {
+    let f = Fixture::new(&sample());
+    let p = &f.paths[1].1;
+    for attrs in [
+        r#"xmlns="" xmlns="""#,
+        r#"xmlns:xml="http://www.w3.org/XML/1998/namespace" xmlns:xml="http://www.w3.org/XML/1998/namespace""#,
+        r#"xmlns:xmlns="urn:invalid""#,
+        r#"q:xmlns="urn:value""#,
+    ] {
+        for include in ["Good", "Blueprint"] {
+            fs::write(
+                p,
+                format!(r#"<Project><Compile Include="{include}"/><x {attrs}/></Project>"#),
+            )
+            .unwrap();
+            let rows = f.run();
+            failure(&rows[0], FailureKind::UnsupportedSyntax);
+            passes(&rows[1..]);
+        }
+    }
+    fs::write(p, "<Project><xml:part/></Project>").unwrap();
+    passes(&f.run());
+}
