@@ -3260,6 +3260,10 @@
         {
           "kind": "test-execution",
           "to": "test:admission-cache-contracts-tests"
+        },
+        {
+          "kind": "test-execution",
+          "to": "test:cache-build-lock-tests"
         }
       ]
     },
@@ -3272,6 +3276,10 @@
         {
           "kind": "test-execution",
           "to": "test:admission-cache-contracts-tests"
+        },
+        {
+          "kind": "test-execution",
+          "to": "test:cache-build-lock-tests"
         }
       ]
     },
@@ -3291,6 +3299,10 @@
         {
           "kind": "test-execution",
           "to": "test:admission-cache-contracts-tests"
+        },
+        {
+          "kind": "test-execution",
+          "to": "test:cache-build-lock-tests"
         }
       ]
     },
@@ -3303,6 +3315,10 @@
         {
           "kind": "test-execution",
           "to": "test:admission-cache-contracts-tests"
+        },
+        {
+          "kind": "test-execution",
+          "to": "test:cache-build-lock-tests"
         }
       ]
     },
@@ -3315,6 +3331,10 @@
         {
           "kind": "test-execution",
           "to": "test:admission-cache-contracts-tests"
+        },
+        {
+          "kind": "test-execution",
+          "to": "test:cache-build-lock-tests"
         }
       ]
     },
@@ -3327,6 +3347,10 @@
         {
           "kind": "test-execution",
           "to": "test:admission-cache-contracts-tests"
+        },
+        {
+          "kind": "test-execution",
+          "to": "test:cache-build-lock-tests"
         }
       ]
     },
@@ -3339,6 +3363,10 @@
         {
           "kind": "test-execution",
           "to": "test:admission-cache-contracts-tests"
+        },
+        {
+          "kind": "test-execution",
+          "to": "test:cache-build-lock-tests"
         }
       ]
     },
@@ -3351,6 +3379,10 @@
         {
           "kind": "test-execution",
           "to": "test:admission-cache-contracts-tests"
+        },
+        {
+          "kind": "test-execution",
+          "to": "test:cache-build-lock-tests"
         }
       ]
     },
@@ -3363,6 +3395,10 @@
         {
           "kind": "test-execution",
           "to": "test:admission-cache-contracts-tests"
+        },
+        {
+          "kind": "test-execution",
+          "to": "test:cache-build-lock-tests"
         }
       ]
     },
@@ -3375,6 +3411,10 @@
         {
           "kind": "test-execution",
           "to": "test:admission-cache-contracts-tests"
+        },
+        {
+          "kind": "test-execution",
+          "to": "test:cache-build-lock-tests"
         }
       ]
     },
@@ -3387,18 +3427,26 @@
         {
           "kind": "test-execution",
           "to": "test:admission-cache-contracts-tests"
+        },
+        {
+          "kind": "test-execution",
+          "to": "test:cache-build-lock-tests"
         }
       ]
     },
     {
       "path": "admission-cache-contracts/source/lib/lean_build_lock_contract.py",
-      "owner": "admission-cache-contracts",
+      "owner": "cache-build-lock",
       "surface": "product",
       "cost": "unmeasured",
       "edges": [
         {
           "kind": "test-execution",
           "to": "test:admission-cache-contracts-tests"
+        },
+        {
+          "kind": "test-execution",
+          "to": "test:cache-build-lock-tests"
         }
       ]
     },
@@ -3411,6 +3459,10 @@
         {
           "kind": "test-execution",
           "to": "test:admission-cache-contracts-tests"
+        },
+        {
+          "kind": "test-execution",
+          "to": "test:cache-build-lock-tests"
         }
       ]
     },
@@ -3423,6 +3475,10 @@
         {
           "kind": "test-execution",
           "to": "test:admission-cache-contracts-tests"
+        },
+        {
+          "kind": "test-execution",
+          "to": "test:cache-build-lock-tests"
         }
       ]
     },
@@ -3435,6 +3491,10 @@
         {
           "kind": "test-execution",
           "to": "test:admission-cache-contracts-tests"
+        },
+        {
+          "kind": "test-execution",
+          "to": "test:cache-build-lock-tests"
         }
       ]
     },
@@ -3447,6 +3507,10 @@
         {
           "kind": "test-execution",
           "to": "test:admission-cache-contracts-tests"
+        },
+        {
+          "kind": "test-execution",
+          "to": "test:cache-build-lock-tests"
         }
       ]
     },
@@ -3459,6 +3523,10 @@
         {
           "kind": "test-execution",
           "to": "test:admission-cache-contracts-tests"
+        },
+        {
+          "kind": "test-execution",
+          "to": "test:cache-build-lock-tests"
         }
       ]
     },
@@ -3471,6 +3539,10 @@
         {
           "kind": "test-execution",
           "to": "test:admission-cache-contracts-tests"
+        },
+        {
+          "kind": "test-execution",
+          "to": "test:cache-build-lock-tests"
         }
       ]
     },
@@ -3483,6 +3555,10 @@
         {
           "kind": "test-execution",
           "to": "test:admission-cache-contracts-tests"
+        },
+        {
+          "kind": "test-execution",
+          "to": "test:cache-build-lock-tests"
         }
       ]
     },
@@ -3495,6 +3571,10 @@
         {
           "kind": "test-execution",
           "to": "test:admission-cache-contracts-tests"
+        },
+        {
+          "kind": "test-execution",
+          "to": "test:cache-build-lock-tests"
         }
       ]
     },
@@ -3507,6 +3587,10 @@
         {
           "kind": "test-execution",
           "to": "test:admission-cache-contracts-tests"
+        },
+        {
+          "kind": "test-execution",
+          "to": "test:cache-build-lock-tests"
         }
       ]
     },
@@ -3519,6 +3603,10 @@
         {
           "kind": "test-execution",
           "to": "test:admission-cache-contracts-tests"
+        },
+        {
+          "kind": "test-execution",
+          "to": "test:cache-build-lock-tests"
         }
       ]
     },
@@ -3531,6 +3619,10 @@
         {
           "kind": "test-execution",
           "to": "test:admission-cache-contracts-tests"
+        },
+        {
+          "kind": "test-execution",
+          "to": "test:cache-build-lock-tests"
         }
       ]
     },
@@ -3543,6 +3635,10 @@
         {
           "kind": "test-execution",
           "to": "test:admission-cache-contracts-tests"
+        },
+        {
+          "kind": "test-execution",
+          "to": "test:cache-build-lock-tests"
         }
       ]
     },
@@ -3555,23 +3651,47 @@
         {
           "kind": "test-execution",
           "to": "test:admission-cache-contracts-tests"
+        },
+        {
+          "kind": "test-execution",
+          "to": "test:cache-build-lock-tests"
         }
       ]
     },
     {
       "path": "admission-cache-contracts/tests/cleanup.py",
-      "owner": "admission-cache-contracts-tests",
+      "owner": "cache-build-lock-tests",
       "surface": "product",
       "cost": "unmeasured",
       "edges": [
         {
           "kind": "test-execution",
           "to": "test:admission-cache-contracts-tests"
+        },
+        {
+          "kind": "test-execution",
+          "to": "test:cache-build-lock-tests"
         }
       ]
     },
     {
       "path": "admission-cache-contracts/tests/fixtures/build_lock_295.py",
+      "owner": "cache-build-lock-tests",
+      "surface": "product",
+      "cost": "unmeasured",
+      "edges": [
+        {
+          "kind": "test-execution",
+          "to": "test:admission-cache-contracts-tests"
+        },
+        {
+          "kind": "test-execution",
+          "to": "test:cache-build-lock-tests"
+        }
+      ]
+    },
+    {
+      "path": "admission-cache-contracts/tests/cli.rs",
       "owner": "admission-cache-contracts-tests",
       "surface": "product",
       "cost": "unmeasured",
@@ -3579,11 +3699,26 @@
         {
           "kind": "test-execution",
           "to": "test:admission-cache-contracts-tests"
+        },
+        {
+          "kind": "test-execution",
+          "to": "test:cache-build-lock-tests"
         }
       ]
     }
   ],
-  "project_edges": [],
+  "project_edges": [
+    {
+      "from": "script:cache-build-lock",
+      "kind": "test-execution",
+      "to": "test:cache-build-lock-tests"
+    },
+    {
+      "from": "script:cache-build-lock-tests",
+      "kind": "test-execution",
+      "to": "test:cache-build-lock-tests"
+    }
+  ],
   "execution_plans": {
     "test:readings-tests": {
       "operations": [
@@ -3696,6 +3831,13 @@
       ],
       "timeout_seconds": 600,
       "output_limit_bytes": 2097152
+    },
+    "test:cache-build-lock-tests": {
+      "operations": [
+        "test.cache-build-lock"
+      ],
+      "timeout_seconds": 600,
+      "output_limit_bytes": 2097152
     }
   },
   "cost_models": {
@@ -3770,6 +3912,10 @@
     },
     {
       "test": "admission-cache-contracts-tests",
+      "cost": "unmeasured"
+    },
+    {
+      "test": "cache-build-lock-tests",
       "cost": "unmeasured"
     }
   ]

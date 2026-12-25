@@ -137,7 +137,8 @@
       },
       "admission-cache-contracts-tests": {
         "tests": [
-          "test:admission-cache-contracts-tests"
+          "test:admission-cache-contracts-tests",
+          "test:cache-build-lock-tests"
         ],
         "report_path": ".chrono-harness/state/admission-cache-contracts-tests/check.json"
       }

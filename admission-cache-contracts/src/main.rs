@@ -1,16 +1,29 @@
-use std::{env, path::Path, process::ExitCode};
+use std::{
+    env,
+    ffi::OsString,
+    io::{self, Write},
+    path::Path,
+    process::ExitCode,
+};
 
-fn main() -> ExitCode {
-    let mut args = env::args_os().skip(1);
+fn run(mut args: impl Iterator<Item = OsString>, mut diagnostics: impl Write) -> ExitCode {
     let (Some(output), None) = (args.next(), args.next()) else {
-        eprintln!("usage: package-cache-contracts OUTPUT");
+        let _ = writeln!(diagnostics, "usage: package-cache-contracts OUTPUT");
         return ExitCode::from(2);
     };
     match package_cache_contracts::build(Path::new(&output)) {
         Ok(()) => ExitCode::SUCCESS,
         Err(error) => {
-            eprintln!("package-cache-contracts: {error}");
+            let _ = writeln!(diagnostics, "package-cache-contracts: {error}");
             ExitCode::FAILURE
         }
     }
 }
+
+fn main() -> ExitCode {
+    run(env::args_os().skip(1), io::stderr().lock())
+}
+
+#[cfg(test)]
+#[path = "../tests/cli.rs"]
+mod tests;
