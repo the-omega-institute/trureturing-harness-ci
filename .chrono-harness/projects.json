@@ -42,7 +42,9 @@
     "admission-check-fast",
     "architecture-project",
     "admission-check-fast-tests",
-    "architecture-project-tests"
+    "architecture-project-tests",
+    "admission-judge-producer",
+    "admission-judge-producer-tests"
   ],
   "projects": [
     {
@@ -781,6 +783,43 @@
           "argv": [
             "-c",
             "cd architecture-project && exec cargo test --locked -j2"
+          ]
+        }
+      }
+    },
+    {
+      "id": "admission-judge-producer",
+      "kind": "production",
+      "language": "rust",
+      "root": "admission-judge-producer",
+      "test_project": "admission-judge-producer-tests",
+      "actions": {
+        "build": {
+          "operation": "build.admission-judge-producer",
+          "tool": "sh",
+          "argv": [
+            "-c",
+            "cd admission-judge-producer && exec cargo build --release --locked -j2"
+          ]
+        }
+      }
+    },
+    {
+      "id": "admission-judge-producer-tests",
+      "kind": "test",
+      "language": "rust",
+      "root": "admission-judge-producer/tests",
+      "tests_for": "admission-judge-producer",
+      "test_groups": {
+        "admission-judge-producer-tests": "execute"
+      },
+      "actions": {
+        "execute": {
+          "operation": "test.admission-judge-producer",
+          "tool": "sh",
+          "argv": [
+            "-c",
+            "cd admission-judge-producer && exec cargo test --locked -j2"
           ]
         }
       }
