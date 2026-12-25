@@ -57,56 +57,103 @@ fn line_difference(expected: &str, line: &str) -> String {
     if line.is_empty() {
         return format!("{header}\n- {expected}");
     }
-    if !line.ends_with('\n') {
-        return if expected.strip_suffix('\n') == Some(line) {
-            format!("{header}\n  {expected}- \n")
-        } else {
-            format!("{header}\n- {expected}- \n+ {line}\n")
-        };
-    }
-
-    let a = expected.chars().count();
-    let b = line.chars().count();
-    let diff = if a + b + 5 > 640 {
-        format!(
-            "\nDiff is {} characters long. Set self.maxDiff to None to see it.",
-            a + b + 5
-        )
+    let terminated = line.ends_with('\n');
+    let actual = if terminated {
+        line.to_owned()
     } else {
-        let prefix = expected
-            .chars()
-            .zip(line.chars())
-            .take_while(|(a, b)| a == b)
-            .count();
-        let suffix = expected
-            .chars()
-            .rev()
-            .zip(line.chars().rev())
-            .take(a.min(b) - prefix)
-            .take_while(|(a, b)| a == b)
-            .count();
-        let same = prefix + suffix;
-        let mut diff = format!("\n- {expected}");
-        if 8 * same >= 3 * (a + b) && a > same {
-            let mark = if b == same { "-" } else { "^" };
-            diff.push_str(&format!(
-                "? {}{}\n",
-                " ".repeat(prefix),
-                mark.repeat(a - same)
-            ));
-        }
-        diff.push_str(&format!("+ {line}"));
-        if 8 * same >= 3 * (a + b) && b > same {
-            let mark = if a == same { "+" } else { "^" };
-            diff.push_str(&format!(
-                "? {}{}\n",
-                " ".repeat(prefix),
-                mark.repeat(b - same)
-            ));
-        }
-        diff
+        format!("{line}\n")
     };
-    header + &diff
+    // With a missing terminator the comparison appends a newline to both
+    // strings, leaving an extra blank line on the expected side.
+    let mut diff = if actual == expected {
+        format!("\n  {expected}")
+    } else if let Some((minus, plus)) = line_marks(expected, &actual) {
+        format!("\n- {expected}{minus}+ {actual}{plus}")
+    } else if terminated {
+        format!("\n- {expected}+ {actual}")
+    } else {
+        format!("\n+ {actual}- {expected}")
+    };
+    if !terminated {
+        diff.push_str("- \n");
+    }
+    let size = diff.chars().count();
+    if size > 640 {
+        format!("{header}\nDiff is {size} characters long. Set self.maxDiff to None to see it.")
+    } else {
+        header + &diff
+    }
+}
+
+// Both protocol messages are short ASCII lines. Skip alignment if even a
+// complete match of the shorter line cannot reach 3/4 similarity.
+fn line_marks(expected: &str, actual: &str) -> Option<(String, String)> {
+    let a = expected.len();
+    let b = actual.chars().count();
+    if 8 * a.min(b) < 3 * (a + b) {
+        return None;
+    }
+    let mut left = vec![' '; a];
+    let mut right = vec![' '; b];
+    let matched = mark_changes(
+        &expected.chars().collect::<Vec<_>>(),
+        &actual.chars().collect::<Vec<_>>(),
+        &mut left,
+        &mut right,
+    );
+    if 8 * matched < 3 * (a + b) {
+        return None;
+    }
+    let render = |marks: Vec<char>| {
+        let marks: String = marks.into_iter().collect();
+        let marks = marks.trim_end();
+        if marks.is_empty() {
+            String::new()
+        } else {
+            format!("? {marks}\n")
+        }
+    };
+    Some((render(left), render(right)))
+}
+
+// Anchor on the longest contiguous equal run, breaking ties by the first
+// left then right position. Spaces may extend an anchor but cannot seed it.
+// The gaps on either side can have their own matches and different widths.
+fn mark_changes(a: &[char], b: &[char], left: &mut [char], right: &mut [char]) -> usize {
+    let (mut x, mut y, mut len) = (0, 0, 0);
+    for i in 0..a.len() {
+        for j in 0..b.len() {
+            let n = a[i..]
+                .iter()
+                .zip(&b[j..])
+                .take_while(|(c, d)| c == d && !matches!(c, ' ' | '\t'))
+                .count();
+            if n > len {
+                (x, y, len) = (i, j, n);
+            }
+        }
+    }
+    while x > 0 && y > 0 && a[x - 1] == ' ' && b[y - 1] == ' ' {
+        x -= 1;
+        y -= 1;
+        len += 1;
+    }
+    while a.get(x + len) == Some(&' ') && b.get(y + len) == Some(&' ') {
+        len += 1;
+    }
+    if len == 0 {
+        left.fill(if b.is_empty() { '-' } else { '^' });
+        right.fill(if a.is_empty() { '+' } else { '^' });
+        return 0;
+    }
+    let before = mark_changes(&a[..x], &b[..y], &mut left[..x], &mut right[..y]);
+    let after = mark_changes(
+        &a[x + len..],
+        &b[y + len..],
+        &mut left[x + len..],
+        &mut right[y + len..],
+    );
+    before + len + after
 }
 
 fn probe(lock: &Path, expect_held: bool) -> Check {

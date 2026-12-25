@@ -181,6 +181,7 @@ impl Leader for Child {
 pub struct Session<L, I, O> {
     leader: L,
     input: Option<I>,
+    pending_reply: &'static [u8],
     output: Option<O>,
     text: String,
     partial: Vec<u8>,
@@ -191,6 +192,7 @@ impl<L: Leader, I: Write, O: Read> Session<L, I, O> {
         Self {
             leader,
             input: Some(input),
+            pending_reply: &[],
             output: Some(output),
             text: String::new(),
             partial: Vec::new(),
@@ -233,12 +235,47 @@ impl<L: Leader, I: Write, O: Read> Session<L, I, O> {
         }
     }
 
+    // Keep only bytes the pipe has not accepted. A failed phase flush can
+    // leave them buffered until the leader is reaped and stdin is closed.
+    fn flush_reply(&mut self) -> io::Result<()> {
+        let input = self.input.as_mut().expect("open stdin");
+        while !self.pending_reply.is_empty() {
+            match input.write(self.pending_reply) {
+                Ok(0) => return Err(io::ErrorKind::WriteZero.into()),
+                Ok(n) => self.pending_reply = &self.pending_reply[n..],
+                Err(e) if e.kind() == io::ErrorKind::Interrupted => continue,
+                Err(e) => return Err(e),
+            }
+        }
+        input.flush()
+    }
+
     // Unlike communicate, finish_phase keeps stdin open and propagates EPIPE.
     pub fn finish_phase(&mut self) -> io::Result<i32> {
-        let input = self.input.as_mut().expect("open stdin");
-        input.write_all(b"0\n")?;
-        input.flush()?;
+        self.pending_reply = b"0\n";
+        self.flush_reply()?;
         self.leader.wait()
+    }
+
+    fn close_reply(&mut self) -> io::Result<()> {
+        if self.pending_reply.is_empty() {
+            return Ok(());
+        }
+        // Text close flushes first. The underlying buffered close still
+        // drains pending bytes on failure. Both belong to one cleanup error.
+        let Err(first) = self.flush_reply() else {
+            return Ok(());
+        };
+        if !self.pending_reply.is_empty()
+            && let Err(last) = self.flush_reply()
+        {
+            return Err(io::Error::other(format!(
+                "{}\n\nDuring handling of the above exception, another exception occurred:\n\n{}",
+                crate::diagnostic(&first),
+                crate::diagnostic(&last)
+            )));
+        }
+        Err(first)
     }
 
     pub(crate) fn communicate(&mut self) -> io::Result<(i32, String)> {
@@ -268,7 +305,9 @@ impl<L: Leader, I: Write, O: Read> Session<L, I, O> {
             return Err(io::Error::from_raw_os_error(error.expect("group failure")));
         }
         self.leader.wait()?;
+        let close = self.close_reply();
         self.input.take();
+        close?;
         self.output.take();
         Ok(())
     }

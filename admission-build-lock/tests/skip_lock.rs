@@ -39,13 +39,13 @@ impl Leader for Make {
     }
 }
 
-struct Reply(usize, Events, bool);
+struct Reply(usize, Events, Option<io::PipeWriter>);
 impl Write for Reply {
     fn write(&mut self, data: &[u8]) -> io::Result<usize> {
         assert_eq!(data, b"0\n");
         self.1.borrow_mut().push((self.0, "write"));
-        if self.2 {
-            return Err(io::Error::from_raw_os_error(libc::EPIPE));
+        if let Some(pipe) = &mut self.2 {
+            return pipe.write(data);
         }
         Ok(data.len())
     }
@@ -149,6 +149,13 @@ impl Commands for Builds {
         }
         self.count += 1;
         self.events.borrow_mut().push((i, "start"));
+        let closed = if self.closed == Some(i) {
+            let (reader, writer) = io::pipe()?;
+            drop(reader);
+            Some(writer)
+        } else {
+            None
+        };
         Ok(Session::new(
             Make {
                 index: i,
@@ -158,7 +165,7 @@ impl Commands for Builds {
                 kill: self.kills[i],
                 events: self.events.clone(),
             },
-            Reply(i, self.events.clone(), self.closed == Some(i)),
+            Reply(i, self.events.clone(), closed),
             Cursor::new(self.lines[i]),
         ))
     }
@@ -311,17 +318,124 @@ fn unexpected_lines_and_premature_eof_do_not_advance_the_protocol() {
 }
 
 #[test]
+fn each_broken_phase_pipe_reports_the_flush_and_the_chained_close_in_order() {
+    let _guard = FORK_GUARD.lock().unwrap();
+    for i in 0..3 {
+        let mut builds = Builds {
+            closed: Some(i),
+            ..Builds::default()
+        };
+        let text = builds.exercise(1);
+        let broken = "BrokenPipeError: [Errno 32] Broken pipe";
+        assert_eq!(text.matches(broken).count(), 3, "{text}");
+        assert!(text.contains(&format!(
+            "{broken}\n\nDuring handling of the above exception, another exception occurred:\n\n{broken}\n"
+        )));
+        assert_eq!(text.matches("\nERROR: ").count(), 2);
+        assert!(text.ends_with("FAILED (errors=2)\n"));
+        let events = builds.events.borrow();
+        let steps: Vec<_> = events.iter().filter(|e| e.0 == i).map(|e| e.1).collect();
+        assert_eq!(steps, ["start", "write", "kill", "wait", "write", "write"]);
+        assert_eq!(
+            events
+                .iter()
+                .filter(|e| e.1 == "kill")
+                .map(|e| e.0)
+                .collect::<Vec<_>>(),
+            [2, 1, 0]
+        );
+        assert_eq!(
+            events.iter().filter(|e| e.1 == "flush").count(),
+            [1, 0, 2][i]
+        );
+    }
+}
+
+#[test]
+fn a_denied_kill_prevents_the_close_attempt_for_that_session() {
+    let _guard = FORK_GUARD.lock().unwrap();
+    let mut builds = Builds {
+        closed: Some(1),
+        ..Builds::default()
+    };
+    builds.kills[1] = Err(libc::EPERM);
+    let text = builds.exercise(1);
+    assert!(text.ends_with("FAILED (errors=2)\n"));
+    assert_eq!(text.matches("BrokenPipeError:").count(), 1);
+    assert!(text.find("BrokenPipeError:").unwrap() < text.find("PermissionError:").unwrap());
+    assert_eq!(
+        builds
+            .events
+            .borrow()
+            .iter()
+            .filter(|e| **e == (1, "write"))
+            .count(),
+        1
+    );
+}
+
+#[test]
+fn close_only_retries_unsent_bytes_and_can_succeed() {
+    struct Partial(usize);
+    impl Write for Partial {
+        fn write(&mut self, bytes: &[u8]) -> io::Result<usize> {
+            self.0 += 1;
+            match self.0 {
+                1 => {
+                    assert_eq!(bytes, b"0\n");
+                    Ok(1)
+                }
+                2 => {
+                    assert_eq!(bytes, b"\n");
+                    Err(io::Error::from_raw_os_error(libc::EPIPE))
+                }
+                3 => {
+                    assert_eq!(bytes, b"\n");
+                    Ok(1)
+                }
+                _ => panic!("replayed a completed reply"),
+            }
+        }
+        fn flush(&mut self) -> io::Result<()> {
+            Ok(())
+        }
+    }
+    let mut writer = Partial(0);
+    let group = Group {
+        trace: Trace::default(),
+        status: 0,
+        kill: Ok(()),
+        wait_error: false,
+    };
+    let mut session = Session::new(group, &mut writer, io::empty());
+    assert_eq!(
+        session.finish_phase().unwrap_err().kind(),
+        io::ErrorKind::BrokenPipe
+    );
+    session.cleanup().unwrap();
+    drop(session);
+    assert_eq!(writer.0, 3);
+}
+
+#[test]
 fn interactive_broken_pipes_are_errors_and_cleanup_continues_after_denial() {
+    let _guard = FORK_GUARD.lock().unwrap();
     let mut b = Builds {
         closed: Some(1),
         ..Builds::default()
     };
     b.kills[2] = Err(libc::EPERM);
-    assert!(b.exercise(1).contains("BrokenPipeError: [Errno "));
+    let text = b.exercise(1);
+    assert!(text.ends_with("FAILED (errors=3)\n"));
+    let denied = text.find("PermissionError:").unwrap();
+    assert!(text.find("BrokenPipeError:").unwrap() < denied);
+    assert!(text.rfind("BrokenPipeError:").unwrap() > denied);
     assert!(b.events.borrow().ends_with(&[
         (2, "kill"),
         (1, "kill"),
         (1, "wait"),
+        (1, "write"),
+        (1, "write"),
         (0, "kill"),
         (0, "wait")
     ]));
@@ -348,6 +462,31 @@ fn a_malformed_or_short_acknowledgement_retains_the_line_difference() {
     for (line, difference) in [
         (b"producer entered" as &[u8], "\n  producer entered\n- \n"),
         (
+            b"Producer entereD\n",
+            "\n- producer entered\n? ^              ^\n+ Producer entereD\n? ^              ^\n",
+        ),
+        (
+            b"Producer entereD",
+            "\n- producer entered\n? ^              ^\n+ Producer entereD\n? ^              ^\n- \n",
+        ),
+        (b"bad", "\n+ bad\n- producer entered\n- \n"),
+        (
+            b"prod!ucer entred\n",
+            "\n- producer entered\n?             -\n+ prod!ucer entred\n?     +\n",
+        ),
+        (
+            b"prod\tucer enteRed\n",
+            "\n- producer entered\n?              ^\n+ prod\tucer enteRed\n?     +         ^\n",
+        ),
+        (
+            b"pRoduceR enTereD\n",
+            "\n- producer entered\n?  ^     ^   ^   ^\n+ pRoduceR enTereD\n?  ^     ^   ^   ^\n",
+        ),
+        (
+            b"pRoducER enTereD\n",
+            "\n- producer entered\n+ pRoducER enTereD\n",
+        ),
+        (
             b"producer entereD\n",
             "\n- producer entered\n?                ^\n+ producer entereD\n?                ^\n",
         ),
@@ -361,6 +500,19 @@ fn a_malformed_or_short_acknowledgement_retains_the_line_difference() {
         let text = builds.exercise(1);
         assert!(text.contains(difference), "{text}");
     }
+}
+
+#[test]
+fn the_waiting_line_marks_separate_changes_around_matching_words() {
+    let mut builds = Builds::default();
+    builds.lines[2] = b"lean-cache-run: Waiting for another Lean buIld to finisH\n";
+    let text = builds.exercise(1);
+    assert_eq!(
+        text.matches("\n?                 ^                          ^           ^\n")
+            .count(),
+        2,
+        "{text}"
+    );
 }
 
 #[test]

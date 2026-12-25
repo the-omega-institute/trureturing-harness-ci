@@ -46,7 +46,10 @@ exclusive nonblocking lock attempt on the main checkout's shared lock
 must encounter contention. After the holder exits successfully, the
 waiter must enter and exit successfully. The final probe must acquire the
 lock. Every failed check stops the protocol and cleanup runs in reverse
-launch order.
+launch order. If a phase flush leaves unsent bytes, closing stdin after
+reaping the leader retries those bytes. A failed close contributes one
+separate cleanup error, including any chained failures during the close.
+Mismatch reports mark separate changes within similar protocol lines.
 
 The [consumer Makefile](https://github.com/the-omega-institute/trureturing/blob/f51d8e916e780ca60d5fd2f03ae3823d01f6108e/Makefile#L325-L332)
 requires a compiler profile absent from the synthetic tree. Its first Make
