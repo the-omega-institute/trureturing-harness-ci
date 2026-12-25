@@ -396,9 +396,9 @@ mod tests {
     }
 
     #[test]
-    #[ignore = "requires the verified reference and freshly installed platform archives"]
+    #[ignore = "requires the freshly installed candidate library"]
     fn installed_filemap_contract() {
-        crate::engineering::installed::check_archives(|library| {
+        crate::engineering::installed::check_candidate(|library| {
             let open = library.symbol(c"trureturing_filemap_open_v1");
             let lookup = library.symbol(c"trureturing_filemap_match_v1");
             let close = library.symbol(c"trureturing_filemap_close_v1");

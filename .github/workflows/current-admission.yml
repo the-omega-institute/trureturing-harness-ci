@@ -279,7 +279,17 @@ jobs:
             "$RUNNER_TEMP/admission-input/$asset" "$RUNNER_TEMP/admission-sources"
           # admission-materials verifies the platform digest before extraction.
           mkdir "$RUNNER_TEMP/reference"
-          tar -xzf "$RUNNER_TEMP/admission-input/$asset" -C "$RUNNER_TEMP/reference"
+          # Only the comparison data is needed. Never unpack a reference executable.
+          tar -xzf "$RUNNER_TEMP/admission-input/$asset" -C "$RUNNER_TEMP/reference" \
+            managed/CheckMaterials/tools/StrataLint.Cli/packages.lock.json \
+            managed/CheckMaterials/tools/StrataLint.Engine/packages.lock.json \
+            managed/CheckMaterials/tools/StrataLint.Lean/packages.lock.json \
+            managed/CheckMaterials/tools/StrataLint.Scribe/packages.lock.json \
+            managed/CheckMaterials/tools/Trureturing.Truth/packages.lock.json \
+            managed/CheckMaterials/tools/TOWER.yaml \
+            managed/Scripting/BannedSymbols.txt \
+            managed/Scripting/BannedSymbols.Determinism.txt \
+            managed/Scripting/BannedSymbols.Guid.txt
           diff -r "$RUNNER_TEMP/admission-sources/CheckMaterials" "$RUNNER_TEMP/reference/managed/CheckMaterials"
           test ! -e "$RUNNER_TEMP/admission-managed/CheckMaterials"
           cp -R "$RUNNER_TEMP/admission-sources/CheckMaterials" "$RUNNER_TEMP/admission-managed/"

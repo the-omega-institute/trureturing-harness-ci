@@ -178,18 +178,16 @@ pub(crate) mod installed {
         }
     }
 
-    pub(crate) fn check_archives(check: impl Fn(&Library)) {
+    pub(crate) fn check_candidate(check: impl FnOnce(&Library)) {
         let root = PathBuf::from(env::var_os("RUNNER_TEMP").expect("archive directory"));
         assert!(root.is_absolute());
-        for package in ["reference", "installed"] {
-            let file = root.join(package).join("managed/trureturing-engineering");
-            assert!(file.symlink_metadata().unwrap().is_file());
-            let path = CString::new(file.as_os_str().as_bytes()).unwrap();
-            // SAFETY: the workflow verifies both archives before invoking this test.
-            let handle = unsafe { libc::dlopen(path.as_ptr(), libc::RTLD_NOW | libc::RTLD_LOCAL) };
-            assert!(!handle.is_null(), "cannot open {}", file.display());
-            check(&Library(handle));
-        }
+        let file = root.join("installed/managed/trureturing-engineering");
+        assert!(file.symlink_metadata().unwrap().is_file());
+        let path = CString::new(file.as_os_str().as_bytes()).unwrap();
+        // SAFETY: the workflow installs the candidate library built for this platform.
+        let handle = unsafe { libc::dlopen(path.as_ptr(), libc::RTLD_NOW | libc::RTLD_LOCAL) };
+        assert!(!handle.is_null(), "cannot open {}", file.display());
+        check(&Library(handle));
     }
 }
 
@@ -307,9 +305,9 @@ mod tests {
     }
 
     #[test]
-    #[ignore = "requires the verified reference and freshly installed platform archives"]
+    #[ignore = "requires the freshly installed candidate library"]
     fn installed_engineering_contract() {
-        installed::check_archives(|library| {
+        installed::check_candidate(|library| {
             let symbol = library.symbol(c"trureturing_engineering_v1");
             // SAFETY: this is the V1 signature. All calls finish before unload.
             let entry = unsafe { std::mem::transmute::<*mut libc::c_void, Evaluate>(symbol) };
