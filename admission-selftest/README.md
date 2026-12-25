@@ -3,11 +3,30 @@
 The host runs `trureturing-admission selftest` from the repository root.
 Install the executable alongside `selftest-sources/`. Git must be on PATH.
 The host selects one inventory by full commit and SHA-256 in
-`Meta/admission-selftest/source.json`. Tracked inputs and authenticated
-historical installations take precedence over installed policy materials.
+`Meta/admission-selftest/source.json`. Only paths in the host Git index can
+override packaged policy files, project membership or source declarations.
 The command reads the host twice and prints the success transcript only
 when both observations agree. A disagreement exits 1. Usage, input and
 governance errors exit 2 on stderr.
+
+## Historical installations
+
+After reading the index on each pass, the command checks the old pointer
+only when both the `tools/` directory and the `Meta/tools-release.json`
+file exist. The pointer must have a 64-character lowercase hexadecimal
+`sha256`. A development tag `vN.N.N-dev.g<commit>` must carry the full
+commit and omit `source_sha`. Other versions require `source_sha`.
+Both forms require 40 lowercase hexadecimal digits for the commit.
+
+A malformed pointer or a commit matching the selected inventory exits 2
+with empty stdout, even if a valid archive is cached. A different valid
+commit or either path alone leaves input selection unchanged. The reader
+never opens the old archive or grants priority to untracked files.
+
+Hosts requiring the old installation can stay on release
+`0.1.0-alpha.1.pr.928`. To roll back, restore only the host's
+`Meta/admission-selftest/mise.toml` for that release, including its platform
+checksums. Keep `source.json` unchanged and run `make selftest` again.
 
 ## Build
 
@@ -28,8 +47,6 @@ use its release directory for both binaries. The packager reads
 indexes those bytes in a temporary bare repository, rebuilds each inventory
 and checks [the four pins](sources.json) before replacing the output.
 Only the native command, four inventories and forty policy inputs ship.
-To roll back the host, restore the previous selftest mise profile and run
-`make selftest` again with the same source selection.
 
 ## Installed regression
 
@@ -37,8 +54,9 @@ The archive test runs the unpacked release executable against all four pins
 in [sources.json](sources.json). It checks the complete [success output](tests/fixtures/pass.txt)
 for the small FILEMAP and Carrier fixtures, including the 27 registered rules
 and four deferred cases. Only a Rust mock of the Git index is on PATH.
-The mock can switch the domain file after the first read. A changed second
-digest or a rejected second input must leave stdout empty.
+The mock can switch the domain file or introduce a conflicting pointer
+between observations. A changed second digest or a rejected second input
+must leave stdout empty.
 
 The [namespace fixture](tests/fixtures/namespaces.txt) lists the directory
 under `tools/`, expected root namespace and relative global exceptions from
@@ -47,9 +65,9 @@ The [53-project host](https://github.com/the-omega-institute/trureturing/blob/85
 omits PrScript. Both 52-project inventories also omit HeaderScript.
 The fixture uses one recursive C# include per directory, test-support roles
 and empty references. It tests ownership independently of inventory declarations.
-The host overrides use packaged policy files, a single namespace probe,
-project stubs and inert bytes for cache authentication. Each mutation checks
-the diagnostic and restores the input before requiring success again.
+The test compares tracked and untracked policy and namespace changes,
+checks a tracked project deletion and exercises both pointer formats.
+It verifies the diagnostic on rejection and checks recovery after repair.
 No source checkout, historical archive or managed runtime is needed.
 
 ## Source and verification boundary
@@ -80,5 +98,7 @@ namespace ownership and sorted diagnostics on the selected inputs.
 
 Verus checks the production predicates for FILEMAP bytes and names,
 formal routes, transcript equality, namespace membership and governance
-decisions. Git, parsing, hashing, source extraction, filesystem access,
-serialization and archive I/O remain outside the proof.
+decisions. The [conflict predicate](src/policy.rs) rejects exactly when
+a parsed historical source is present and its bytes equal the selected
+commit. Git, path checks, parsing, hashing, source extraction, filesystem
+access, serialization and archive I/O remain outside the proof.
