@@ -1,0 +1,16 @@
+[package]
+name = "architecture-entries"
+version = "0.1.0-alpha.1"
+edition = "2024"
+license = "Apache-2.0"
+publish = false
+
+[dependencies]
+tree-sitter = "=0.27.3"
+tree-sitter-c-sharp = "=0.25.1"
+regex = "1"
+architecture-policy = { package = "trureturing-architecture-policy", path = "../architecture-policy" }
+verus_builtin_macros = "=0.0.0-2026-11-22-0344"
+
+[dev-dependencies]
+tempfile = "3"
