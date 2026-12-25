@@ -1,4 +1,5 @@
 //! StrataLint.ArchitectureTests over caller-selected, ordered files.
+//! Production assembly references use [dependencies::Inputs].
 //! Project registration and topology use [registration::Inputs].
 //! See [Inputs] for the three independent enumerations and four direct lookups.
 #![forbid(unsafe_code)]
@@ -248,6 +249,7 @@ macro_rules! method {
     };
 }
 
+pub mod dependencies;
 pub mod registration;
 
 /// Execution order is independent of TRX serialization order.

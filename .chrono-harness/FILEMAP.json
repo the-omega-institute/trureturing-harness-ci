@@ -2646,6 +2646,18 @@
       ]
     },
     {
+      "path": "architecture-policy/src/dependencies.rs",
+      "owner": "architecture-policy",
+      "surface": "product",
+      "cost": "unmeasured",
+      "edges": [
+        {
+          "kind": "test-execution",
+          "to": "test:architecture-policy-tests"
+        }
+      ]
+    },
+    {
       "path": "architecture-policy/src/diagnostic.rs",
       "owner": "architecture-policy",
       "surface": "product",
@@ -2756,6 +2768,18 @@
     {
       "path": "architecture-policy/src/workflow.rs",
       "owner": "architecture-policy",
+      "surface": "product",
+      "cost": "unmeasured",
+      "edges": [
+        {
+          "kind": "test-execution",
+          "to": "test:architecture-policy-tests"
+        }
+      ]
+    },
+    {
+      "path": "architecture-policy/tests/dependencies.rs",
+      "owner": "architecture-policy-tests",
       "surface": "product",
       "cost": "unmeasured",
       "edges": [
