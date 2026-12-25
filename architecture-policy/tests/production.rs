@@ -779,7 +779,7 @@ fn unmarked_xml_repositions_after_the_initial_byte_decoder() -> io::Result<()> {
     let p = tmp.path();
     let good = project(&["Scribe"], &["Registration", ""]);
     let check = || METHODS[12].execute(empty(p));
-    for (suffix, extra) in [("中", 3), ("\u{a0}", 2), ("🙂", 4)] {
+    for (suffix, extra) in [("中", 3), ("一", 3), ("\u{a0}", 2), ("🙂", 4)] {
         let declaration = format!("<?xml version='1.0{suffix}'?>");
         for n in 0..=extra + 1 {
             fs::write(p, format!("{declaration}{}{good}", " ".repeat(n)))?;
