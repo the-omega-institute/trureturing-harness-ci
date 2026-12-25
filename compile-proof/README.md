@@ -96,7 +96,9 @@ only. Compare the complete set of discovered framework names, versions
 and paths with whole inventories on the two pipes. When all probes agree
 and their count matches copies on just one compatible pipe, remove the
 last copy there. Keep surrounding diagnostic bytes, including non-UTF-8
-text. Failed launcher bytes pass through unchanged.
+text. Preserve failed launcher bytes. If a shell fails after its one
+observed muxer succeeds, exclude only a complete trace-confirmed
+inventory occupying the muxer's entire output interval.
 
 Missing, partial or conflicting evidence leaves the streams intact.
 They can then include an installation path. Trace data establishes a byte
@@ -124,7 +126,10 @@ the actual device write error. Do not reopen a forwarder's arbitrary path.
 [The native resolver](src/bin/resolve-framework.rs) uses SDK nethost and
 that installation's hostfxr in separate child processes. Obtain one reference
 inventory via the native muxer entry point. For a visible muxer, remove
-exactly one matching suffix from stdout. An unmatched inventory cannot yield a
+exactly one matching suffix of the observed output. At a waiting child's
+exec and exit stops, count drained plus queued bytes on its output pipe.
+These offsets exclude the launcher's earlier and later writes from the
+comparison. An unmatched inventory cannot yield a
 proof. Initialize the target framework configuration without running an
 application. Forward the host's errors with the native driver's application
 path.
@@ -177,7 +182,7 @@ inclusion given the search and emptiness,
 output denial given route and payload, prefix length given routing and inventory,
 the branches given launcher success and SDK location predicates, byte
 order marks, stage status, row equality and the final conjunction.
-Execution order, target identification, trace parsing, descriptor and
+Execution order, target identification, trace parsing, pipe offsets, descriptor and
 environment observation and FFI remain outside the proofs. Trust the
 pinned inputs, SHA-256, archive and filesystem operations, process handling,
 text and XML decoding, regular expressions, sorting, SDK host, compiler and

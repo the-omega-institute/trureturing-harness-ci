@@ -571,6 +571,14 @@ fn forwarded(cli: &Path, bin: &Path, host: &Path, scratch: &Path) {
     #[cfg(target_os = "linux")]
     run("waiting static", 2, b"", unidentified, "");
     #[cfg(target_os = "linux")]
+    run(
+        "waiting failure tail",
+        37,
+        b"before\xffafter\0\xfe",
+        b"proxy\n",
+        "",
+    );
+    #[cfg(target_os = "linux")]
     run("exec static", 2, b"", unknown, "");
     run("truncated", 2, b"", unidentified, "");
     let fifo = host.join(SOURCE).with_extension("fifo");
@@ -607,6 +615,14 @@ fn forwarded(cli: &Path, bin: &Path, host: &Path, scratch: &Path) {
             "",
         );
         run("waiting merged", 2, missing.as_bytes(), b"proxy\n", "");
+        let surrounding = [b"before\xffafter\0\xfe".as_slice(), list.as_bytes()].concat();
+        run(
+            "waiting identical tail",
+            2,
+            &surrounding,
+            format!("proxy\n{missing}").as_bytes(),
+            "",
+        );
         run(
             "waiting stdout to stderr",
             2,
@@ -614,6 +630,23 @@ fn forwarded(cli: &Path, bin: &Path, host: &Path, scratch: &Path) {
             format!("proxy\n{missing}").as_bytes(),
             "",
         );
+        for (case, out, err) in [
+            (
+                "waiting tail",
+                b"before\xffafter\0\xfe".as_slice(),
+                b"".as_slice(),
+            ),
+            (
+                "waiting merged tail",
+                b"".as_slice(),
+                b"before\xffafter\0\xfe".as_slice(),
+            ),
+        ] {
+            let mut message = b"proxy\n".to_vec();
+            message.extend_from_slice(err);
+            message.extend_from_slice(missing.as_bytes());
+            run(case, 2, out, &message, "");
+        }
         run(
             "stdout to stderr",
             2,
@@ -1226,7 +1259,7 @@ fn mock_compiler() -> ! {
                 ));
             } else if matches!(
                 case.as_str(),
-                "stdout to stderr" | "waiting stdout to stderr"
+                "stdout to stderr" | "waiting stdout to stderr" | "waiting merged tail"
             ) {
                 target.stdout(Stdio::from(
                     std::io::stderr().as_fd().try_clone_to_owned().unwrap(),
@@ -1271,6 +1304,25 @@ fn mock_compiler() -> ! {
                 println!("test");
             }
             if case.contains("waiting") {
+                if case.ends_with(" tail") {
+                    let mut pipe: Box<dyn Write> = if case != "waiting merged tail" {
+                        Box::new(std::io::stdout())
+                    } else {
+                        Box::new(std::io::stderr())
+                    };
+                    pipe.write_all(b"before\xff").unwrap();
+                    pipe.flush().unwrap();
+                    let status = target.status().unwrap();
+                    pipe.write_all(b"after\0\xfe").unwrap();
+                    if case == "waiting identical tail" {
+                        pipe.write_all(inventory(&bin).as_bytes()).unwrap();
+                    }
+                    pipe.flush().unwrap();
+                    if case == "waiting failure tail" && status.success() {
+                        process::exit(37);
+                    }
+                    process::exit(status.code().unwrap());
+                }
                 if case == "waiting hidden" {
                     target.stdout(Stdio::null());
                 }

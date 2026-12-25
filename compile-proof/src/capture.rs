@@ -90,6 +90,7 @@ pub struct Forwarding {
     pub error_route: OutputRoute,
     settings: Option<RollForward>,
     observed_host: Option<PathBuf>,
+    probe_span: Option<std::ops::Range<usize>>,
 }
 
 impl Forwarding {
@@ -180,6 +181,7 @@ impl Forwarding {
             error_route: Self::output_route(pid, 2, pipes).unwrap_or(OutputRoute::Unknown),
             settings: Self::roll_forward(pid).ok(),
             observed_host: Some(host),
+            probe_span: None,
         }
     }
 
@@ -242,8 +244,8 @@ fn observed_root(trace: &[u8]) -> Option<PathBuf> {
     None
 }
 
-// A shell can wait for dotnet. Its child's trace can explain private
-// output. Only the direct PID is eligible to establish launch identity.
+// A trace can account for private output even if no observed process
+// establishes launch identity. This lookup never selects a library.
 fn probe_inventories(dir: &Path) -> Option<(usize, Vec<Vec<u8>>)> {
     let mut reference = None;
     let mut probes = 0;
@@ -438,15 +440,36 @@ struct LaunchChild {
     started: bool,
     done: bool,
     succeeded: bool,
+    start: Option<usize>,
     cwd: Option<PathBuf>,
     forwarding: Forwarding,
 }
 
 #[cfg(target_os = "linux")]
 impl LaunchChild {
+    // At exec the muxer has not written yet. At the exit stop its
+    // waiting parent has not resumed. Count both drained and queued
+    // bytes on the same pipe, without consuming the queued bytes.
+    fn position(&self, pipes: [i32; 2], output: &[Pipe; 2]) -> Option<usize> {
+        let index = match self.forwarding.route {
+            OutputRoute::Visible => 0,
+            OutputRoute::Stderr => 1,
+            _ => return None,
+        };
+        let mut pending: libc::c_int = 0;
+        // SAFETY: the pipe is live and FIONREAD writes one integer.
+        if unsafe { libc::ioctl(pipes[index], libc::FIONREAD, &mut pending) } < 0 {
+            return None;
+        }
+        output[index]
+            .bytes
+            .len()
+            .checked_add(pending.try_into().ok()?)
+    }
+
     // Only PIDs delivered by a fork or vfork event on our own launcher
     // enter this list. Keep the shell's normal wait status independent.
-    fn poll(&mut self, pipes: [i32; 2]) -> io::Result<()> {
+    fn poll(&mut self, pipes: [i32; 2], output: &[Pipe; 2]) -> io::Result<()> {
         if self.done {
             return Ok(());
         }
@@ -482,7 +505,7 @@ impl LaunchChild {
                     libc::PTRACE_SETOPTIONS,
                     self.pid,
                     0usize,
-                    libc::PTRACE_O_TRACEEXEC as usize,
+                    (libc::PTRACE_O_TRACEEXEC | libc::PTRACE_O_TRACEEXIT) as usize,
                 )
             } < 0
             {
@@ -503,6 +526,13 @@ impl LaunchChild {
                 self.cwd = std::fs::read_link(format!("/proc/{pid}/cwd")).ok();
                 self.forwarding = Forwarding::sample(pid, pipes, path);
             }
+            self.start = self.position(pipes, output);
+        } else if status >> 16 == libc::PTRACE_EVENT_EXIT {
+            signal = 0;
+            self.forwarding.probe_span = self
+                .start
+                .zip(self.position(pipes, output))
+                .map(|(start, end)| start..end);
         }
         // SAFETY: resume the same child, preserving application signals.
         if unsafe { libc::ptrace(libc::PTRACE_CONT, self.pid, 0usize, signal) } < 0 {
@@ -522,7 +552,9 @@ impl Launcher {
         let root = host.parent()?.to_owned();
         let trace =
             trace_dir.and_then(|dir| host_trace(&dir.join(format!("dotnet.{}.log", child.pid))));
-        let identified = child.cwd.as_ref() == Some(&cwd.canonicalize().ok()?)
+        let captured = matches!(sample.route, OutputRoute::Visible | OutputRoute::Stderr);
+        let identified = (!captured || sample.probe_span.is_some())
+            && child.cwd.as_ref() == Some(&cwd.canonicalize().ok()?)
             && match trace {
                 Some(bytes) => observed_root(&bytes).as_ref() == Some(&root),
                 None => root.join("host/fxr").is_dir(),
@@ -556,9 +588,9 @@ impl Launcher {
         }
     }
 
-    fn observe(&mut self, pipes: [i32; 2]) -> io::Result<()> {
+    fn observe(&mut self, pipes: [i32; 2], output: &[Pipe; 2]) -> io::Result<()> {
         for child in &mut self.forks {
-            child.poll(pipes)?;
+            child.poll(pipes, output)?;
         }
         // SAFETY: wait for stops only, on our direct child. Do not consume
         // exit events: the pipe loop and group cleanup own the final wait.
@@ -689,14 +721,32 @@ pub fn launch(cwd: &Path, engine: &Path, interrupted: &AtomicUsize) -> Result<La
     #[cfg(target_os = "linux")]
     launcher.watch(&mut command);
     let mut output = capture_process(&mut command, None, interrupted, Some(&mut launcher))?;
+    let trace_dir = trace.as_ref().map(|d| d.path());
     if !output.status.success() {
+        // A shell can fail after its muxer succeeded. Preserve its status
+        // and diagnostics. Never start a resolver after launcher failure.
+        #[cfg(target_os = "linux")]
+        if launcher.waiting
+            && launcher.waiting_root(cwd, trace_dir).is_some()
+            && let Some(span) = launcher.forwarding.probe_span.clone()
+            && let Some(pipe) = destination(
+                launcher.forwarding.route,
+                &mut output.stdout,
+                &mut output.stderr,
+            )
+            && let Some(bytes) = pipe.get(span.clone())
+            && let Some((1, rows)) = trace_dir.and_then(probe_inventories)
+            && matches!(inventory_spans(bytes, &rows, 1).as_slice(),
+                [found] if *found == (0..bytes.len()))
+        {
+            pipe.drain(span);
+        }
         return Ok(Launch {
             output,
             root: None,
             forwarding: launcher.forwarding,
         });
     }
-    let trace_dir = trace.as_ref().map(|d| d.path());
     let direct =
         trace_dir.and_then(|d| host_trace(&d.join(format!("dotnet.{}.log", launcher.pid))));
     #[cfg(target_os = "linux")]
@@ -743,18 +793,23 @@ pub fn launch(cwd: &Path, engine: &Path, interrupted: &AtomicUsize) -> Result<La
                 forwarding,
             });
         }
-        // Strip one whole inventory, never individual matching lines. A
-        // forwarder's preceding bytes survive later infrastructure errors.
-        let mut prefix = Some(output.stdout.len());
+        // A waiting launcher can write on either side of the child.
+        // Only the observed interval can contain the child's inventory.
+        let mut matched = true;
         if let Some(pipe) = destination(forwarding.route, &mut output.stdout, &mut output.stderr) {
-            prefix = crate::policy::visible_prefix(pipe, &inventory.stdout, false);
-            if let Some(n) = prefix {
-                pipe.truncate(n);
+            let span = forwarding.probe_span.clone().unwrap_or(0..pipe.len());
+            if let Some(n) = pipe
+                .get(span.clone())
+                .and_then(|bytes| crate::policy::visible_prefix(bytes, &inventory.stdout, false))
+            {
+                pipe.drain(span.start + n..span.end);
+            } else {
+                matched = false;
             }
         }
         let resolved = capture(&mut resolve(), None, interrupted)?;
         forwarding.append(&mut output, resolved);
-        if prefix.is_none() && output.status.success() {
+        if !matched && output.status.success() {
             return Ok(Launch {
                 output,
                 root: None,
@@ -1051,7 +1106,7 @@ fn capture_process(
             if let Some(slot) = launcher.as_deref_mut() {
                 #[cfg(target_os = "linux")]
                 {
-                    slot.observe(descriptors)?;
+                    slot.observe(descriptors, &output)?;
                     if !slot.watching {
                         launcher = None;
                     }
