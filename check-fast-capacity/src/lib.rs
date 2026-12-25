@@ -10,6 +10,7 @@ mod process;
 
 pub use audit::Output;
 pub use cases::{CASES, Case};
+pub use diagnostics::strings as string_difference;
 pub use index::decode_text;
 use std::path::Path;
 

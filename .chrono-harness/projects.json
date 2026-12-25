@@ -31,6 +31,8 @@
     "trx-writer-tests",
     "architecture-policy",
     "architecture-policy-tests",
+    "architecture-cold-build",
+    "architecture-cold-build-tests",
     "architecture-inputs",
     "architecture-inputs-tests",
     "check-fast-capacity",
@@ -544,6 +546,23 @@
       }
     },
     {
+      "id": "architecture-cold-build",
+      "kind": "production",
+      "language": "rust",
+      "root": "architecture-cold-build",
+      "test_project": "architecture-cold-build-tests",
+      "actions": {
+        "build": {
+          "operation": "build.architecture-cold-build",
+          "tool": "sh",
+          "argv": [
+            "-c",
+            "cd architecture-cold-build && exec cargo build --release --locked -j2"
+          ]
+        }
+      }
+    },
+    {
       "id": "architecture-policy-tests",
       "kind": "test",
       "language": "rust",
@@ -559,6 +578,26 @@
           "argv": [
             "-c",
             "cd architecture-policy && exec cargo test --locked -j2"
+          ]
+        }
+      }
+    },
+    {
+      "id": "architecture-cold-build-tests",
+      "kind": "test",
+      "language": "rust",
+      "root": "architecture-cold-build/tests",
+      "tests_for": "architecture-cold-build",
+      "test_groups": {
+        "architecture-cold-build-tests": "execute"
+      },
+      "actions": {
+        "execute": {
+          "operation": "test.architecture-cold-build",
+          "tool": "sh",
+          "argv": [
+            "-c",
+            "cd architecture-cold-build && cargo test --locked -j2 && mkdir -p target && exec verus --crate-type=lib --no-cheating --no-external-by-default src/policy.rs -o target/libarchitecture_cold_build_proof.rlib"
           ]
         }
       }

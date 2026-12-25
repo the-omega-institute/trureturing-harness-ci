@@ -478,6 +478,56 @@ fn records(mut input: impl BufRead, tree: bool) -> Result<Vec<Row>> {
     Ok(rows)
 }
 
+/// Enumerate a private, unpinned architecture fixture. Each call streams the
+/// complete index and reads untracked names, then probes current disk modes.
+/// The caller supplies a trusted Git command isolated from the parent index.
+pub fn fixture_files(
+    root: &Path,
+    git: impl Fn() -> std::process::Command,
+) -> std::result::Result<Vec<String>, super::FixtureError> {
+    let run = |args: &[&str]| {
+        let mut command = git();
+        command.args(args);
+        command
+    };
+    let timeout = std::time::Duration::from_secs(GIT_SECONDS);
+    let tracked = process::run_command(
+        root,
+        "git",
+        || Ok(run(&["ls-files", "--stage", "-z"])),
+        &[],
+        timeout,
+        process::Capture::Streaming(GIT_LIMIT),
+        |r| records(r, false),
+    )?
+    .success("git ls-files --stage failed")?;
+    let data = process::run_command(
+        root,
+        "git",
+        || Ok(run(OTHERS)),
+        &[],
+        timeout,
+        process::Capture::Bounded(GIT_LIMIT),
+        |r| process::bounded(r, GIT_LIMIT),
+    )?
+    .success("git command failed")?;
+    let untracked = git_inventory::untracked(&data)
+        .map_err(|code| inventory_error(code).to_owned())?
+        .into_iter()
+        .map(str::to_owned)
+        .collect();
+    let files = snapshot::project(root, None, |_| false, tracked, untracked, None)?.files;
+    if let Some((path, _)) = files.iter().find(|(_, f)| f.mode == "120000") {
+        return Err(format!(
+            "non-regular repository entry {path}: symlink target must exactly match its FILEMAP declaration"
+        ).into());
+    }
+    Ok(files
+        .into_keys()
+        .filter(|path| root.join(path).is_file())
+        .collect())
+}
+
 // Index-only clients must not enumerate the working tree.
 pub(super) fn tracked_entries(root: &Path, scope: &[String]) -> Result<Vec<Row>> {
     let mut args = vec!["ls-files", "--stage", "-z"];

@@ -28,7 +28,10 @@ fn arguments(tail: &str) -> &str {
     &tail[..policy::argument_end(tail.as_bytes())]
 }
 
-pub fn hang(files: &[File<'_>]) -> Check {
+/// Ordered findings shared by the repository assertion and the cold-build fixture.
+pub fn unrouted_hang_guard_calls(
+    files: &[File<'_>],
+) -> Result<Vec<String>, (crate::FailureKind, String)> {
     const CALL: &str = "BoundedProcessRunner.Run(";
     let mut offenders = Vec::new();
     for file in candidates(files, Scan::Hang) {
@@ -49,10 +52,15 @@ pub fn hang(files: &[File<'_>]) -> Check {
             }
         }
     }
+    offenders.sort_by(|a, b| ordinal(a, b));
+    Ok(offenders)
+}
+
+pub fn hang(files: &[File<'_>]) -> Check {
+    let offenders = unrouted_hang_guard_calls(files)?;
     if policy::clean(offenders.len()) {
         return Ok(());
     }
-    offenders.sort_by(|a, b| ordinal(a, b));
     fail(format!(
         concat!(
             "以下调用点把 hang-guard 预算传给了 BoundedProcessRunner.Run,超时会变成 TimeoutException ",

@@ -10,7 +10,10 @@ mod projects;
 mod scans;
 mod workflow;
 
+pub use diagnostic::{list as collection, ordered as assert_ordered, quoted};
 use policy::Encoding;
+pub use policy::equal;
+pub use scans::unrouted_hang_guard_calls;
 use std::path::Path;
 
 /// One candidate, with its repository identity and actual selected file.
@@ -69,7 +72,8 @@ fn fail(message: impl Into<String>) -> Check {
     Err((FailureKind::Assertion, message.into()))
 }
 
-fn read(path: &Path) -> Result<String, (FailureKind, String)> {
+/// Read a candidate with the same BOM and text decoding as the architecture scans.
+pub fn read(path: &Path) -> Result<String, (FailureKind, String)> {
     read_text(path, false).map(|(_, text)| text)
 }
 
