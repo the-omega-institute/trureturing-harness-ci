@@ -1,4 +1,5 @@
 //! Exercise the public CLI with the released rule files. Only Git is mocked.
+use std::io::Write;
 use std::os::unix::fs::symlink;
 use std::path::{Path, PathBuf};
 use std::process::{Command, exit};
@@ -38,14 +39,52 @@ fn mock_git() {
             root
         }
     };
-    let relative = cwd.strip_prefix(&root).unwrap();
     if root.join("outside").exists() {
         eprintln!("not a worktree");
         exit(128);
     }
+    // With a gitdir but no worktree, Git defaults to the process directory.
+    // A relative gitdir must also resolve in that same process directory.
+    let git = env::var_os("GIT_DIR");
+    let common = env::var_os("GIT_COMMON_DIR");
+    if git
+        .iter()
+        .chain(&common)
+        .any(|path| !Path::new(path).is_dir())
+    {
+        exit(128);
+    }
+    let top = env::var_os("GIT_WORK_TREE")
+        .map(|path| cwd.join(path))
+        .unwrap_or_else(|| {
+            if git.is_some() {
+                cwd.clone()
+            } else {
+                root.clone()
+            }
+        });
     match args.as_slice() {
-        ["rev-parse", "--show-toplevel"] => println!("{}", root.display()),
-        ["rev-parse", "--show-prefix"] => {
+        ["rev-parse", "--show-toplevel"] => {
+            std::io::stdout()
+                .write_all(top.as_os_str().as_encoded_bytes())
+                .unwrap();
+            println!();
+        }
+        ["rev-parse", "--is-inside-work-tree", "--show-prefix"] => {
+            let relative = cwd.strip_prefix(&top).unwrap();
+            assert_eq!(env::var("LC_ALL").as_deref(), Ok("C"));
+            if let Ok(bytes) = fs::read(root.join("prefix-reply")) {
+                std::io::stdout().write_all(&bytes).unwrap();
+                std::io::stdout().flush().unwrap();
+                if !root.join("prefix-fault").exists() {
+                    return;
+                }
+            }
+            if let Ok(message) = fs::read_to_string(root.join("prefix-fault")) {
+                eprintln!("{message}");
+                exit(128);
+            }
+            println!("true");
             if relative.as_os_str().is_empty() {
                 println!();
             } else {
@@ -69,15 +108,24 @@ impl Fixture {
     }
 
     fn run(&self, args: &[&str], code: i32, out: &str, err: &str) {
+        self.run_with(&[], args, code, out, err);
+    }
+
+    fn run_with(&self, vars: &[(&str, &Path)], args: &[&str], code: i32, out: &str, err: &str) {
         let result = Command::new(&self.bin)
             .current_dir(&self.root)
             .env_clear()
             .env("PATH", &self.root)
             .env("MOCK_ROOT", &self.root)
+            .envs(vars.iter().copied())
             .args(args)
             .output()
             .unwrap();
-        assert_eq!(result.status.code(), Some(code), "{args:?}: {result:?}");
+        assert_eq!(
+            result.status.code(),
+            Some(code),
+            "{vars:?} {args:?}: {result:?}"
+        );
         assert_eq!(String::from_utf8(result.stdout).unwrap(), out, "{args:?}");
         assert_eq!(String::from_utf8(result.stderr).unwrap(), err, "{args:?}");
     }
@@ -534,6 +582,181 @@ fn directories(f: &Fixture) {
     println!("directory prefixes, exclusions, direct files, batch order and 95/96/97 passed");
 }
 
+fn prefix_failures(f: &Fixture) {
+    let lean = "D5/F";
+    let blue = "Blueprint/D5/S3/Arith/Congruence";
+    for i in 1..=95 {
+        f.write(&format!("{lean}/{i}.lean"), "");
+    }
+    f.write("D5/F/lake-manifest.json", "{}");
+    for i in 1..=93 {
+        f.write(&format!("{blue}/{i}.scribe.cs"), "");
+        f.write(&format!("{blue}/{i}.md"), "");
+    }
+    let failed = |path: &str| format!("  ✗ {path}  <- git rev-parse --show-prefix failed\n");
+    let args = ["header-check", "--dirs", lean, blue, "new"];
+    let missing = "  · new  <- 目录不存在(新建桶),余量 96\n";
+    let error = format!("{}{}{missing}", failed(lean), failed(blue));
+    let healthy = format!(
+        "  ✗ {lean}  有 96 项,已达/超 SL-003 准入上限 96 —— **不要往这里加文件**\n      → 正解:改用有余量的已注册域,或按第 4.8 条 裂子桶\n        (但裂子桶要先验 FILEMAP 是否收:例如 Library 的 pattern 是\n         \"Library/*/*.md\" 恰两段,三段路径不匹配任何 pattern,该桶不能裂)\n  ✓ {blue}  93/96  余量 3\n{missing}"
+    );
+    f.run(&args, 1, &healthy, "");
+    let gitdir = f.root.join(".git");
+    fs::create_dir(&gitdir).unwrap();
+    f.write("D5/Mode/M.lean", &format!("{HEADER}import D5.Dep.B\n"));
+    f.write(
+        "D5/Dep/B.lean",
+        &HEADER.replace("generality: G", "generality: I"),
+    );
+    let file = ["header-check", "D5/Mode/M.lean"];
+    let blocked = format!(
+        "  ✗ D5/Mode/M.lean  <- SL-010 地层违规:G 工件的 import 闭包里有 I/E 事实:\n      D5/Dep/B.lean (generality: I)\n{BAD}"
+    );
+    let full = [
+        ("GIT_DIR", gitdir.as_path()),
+        ("GIT_WORK_TREE", f.root.as_path()),
+    ];
+    for vars in [
+        &full[..1],
+        &full[..],
+        &[("GIT_DIR", Path::new(".git"))],
+        &[("GIT_WORK_TREE", Path::new("."))],
+        &[("GIT_COMMON_DIR", Path::new(".git"))],
+        &[
+            ("GIT_DIR", Path::new(".git")),
+            ("GIT_WORK_TREE", Path::new(".")),
+        ],
+        &[],
+    ] {
+        f.run_with(vars, &args, 1, &healthy, "");
+        f.run_with(vars, &file, 1, &blocked, "");
+    }
+    f.run_with(&[("GIT_DIR", Path::new("missing"))], &args, 1, &error, "");
+    let unavailable = format!(
+        "  ✗ D5/Mode/M.lean  <- 该路径不在任何 git 工作树里(D5/Mode),目录容量判据无意义。\n      → 正解:在检出该分支的 worktree 里跑,别 `git show > /tmp/x.lean` 再喂进来。\n{BAD}"
+    );
+    for wrong in [Path::new("D5"), Path::new("..")] {
+        let vars = [full[0], ("GIT_WORK_TREE", wrong)];
+        f.run_with(&vars, &file, 1, &unavailable, "");
+        f.run_with(&vars, &args, 1, &error, "");
+    }
+    f.run_with(&full[..1], &args, 1, &healthy, "");
+    f.run_with(&full[..1], &file, 1, &blocked, "");
+    fs::remove_dir(gitdir).unwrap();
+    f.write(
+        "prefix-fault",
+        "fatal: cannot read private Git configuration",
+    );
+    f.run(&args, 1, &error, "");
+    for dir in [lean, blue] {
+        let absolute = f.root.join(dir);
+        let path = absolute.to_str().unwrap();
+        f.run(&["header-check", "--dirs", path], 1, &failed(path), "");
+    }
+    fs::remove_file(f.root.join("prefix-fault")).unwrap();
+    f.run(&args, 1, &healthy, "");
+    let git = f.root.join("git");
+    let hidden = f.root.join("hidden-git");
+    fs::rename(&git, &hidden).unwrap();
+    f.run(&args, 1, &error, "");
+    fs::rename(&hidden, &git).unwrap();
+    f.run(&args, 1, &healthy, "");
+    println!("directory prefix failures, batch order, missing Git and recovery passed");
+}
+
+fn caller_paths(f: &Fixture) {
+    let git = f.root.join("metadata");
+    fs::create_dir(&git).unwrap();
+    let vars = [
+        ("GIT_DIR", git.as_path()),
+        ("GIT_WORK_TREE", Path::new("work")),
+    ];
+    f.write("work/lake-manifest.json", "{}");
+    f.write("work/Blueprint/A/a.md", "");
+    f.write("work/Blueprint/A/b.scribe.cs", "");
+    f.write("work2/lake-manifest.json", "{}");
+    symlink("work/Blueprint/A", f.root.join("alias")).unwrap();
+    symlink("../work2", f.root.join("work/escape")).unwrap();
+    let args = [
+        "header-check",
+        "--dirs",
+        "work",
+        "work2",
+        "work/escape",
+        "alias",
+    ];
+    f.run_with(&vars, &args, 1,
+        "  ✓ work  0/96  余量 96\n  ✗ work2  <- git rev-parse --show-prefix failed\n  ✗ work/escape  <- git rev-parse --show-prefix failed\n  ✓ alias  1/96  余量 95\n", "");
+    f.run_with(
+        &vars,
+        &["header-check", "--dirs", "work/Blueprint/A"],
+        0,
+        "  ✓ work/Blueprint/A  1/96  余量 95\n",
+        "",
+    );
+    println!("explicit worktree, component boundary, symlinks and recovery passed");
+}
+
+fn prefix_protocol(f: &Fixture) {
+    const OUTSIDE: &str = "fatal: not a git repository (or any of the parent directories): .git";
+    let args = ["header-check", "--dirs", "leaf"];
+    let error = "  ✗ leaf  <- git rev-parse --show-prefix failed\n";
+    let root = "  ✓ leaf  1/96  余量 95\n";
+    let nested = "  ✓ leaf  2/96  余量 94\n";
+    f.write("leaf/lake-manifest.json", "{}");
+    f.write("leaf/other", "");
+    let reply = f.root.join("prefix-reply");
+    let fault = f.root.join("prefix-fault");
+    for raw in [
+        b"".as_slice(),
+        b"\n",
+        b"false\n\n",
+        b"true\n",
+        b"true\nD5/",
+        b"true\nD5\n",
+        b"true\n/abs/\n",
+        b"true\n./\n",
+        b"true\n../x/\n",
+        b"true\na//b/\n",
+        b"true\nx\0y/\n",
+    ] {
+        fs::write(&reply, raw).unwrap();
+        f.run(&args, 1, error, "");
+    }
+    for raw in [
+        b"true\nD5/a\nb/\n".as_slice(),
+        b"true\nD5/\xff/\n",
+        b"true\n.../\n",
+    ] {
+        fs::write(&reply, raw).unwrap();
+        f.run(&args, 0, nested, "");
+    }
+    fs::write(&reply, b"true\n\n").unwrap();
+    f.run(&args, 0, root, "");
+    // Even a plausible response is unusable after a nonzero exit.
+    fs::write(&fault, OUTSIDE).unwrap();
+    f.run(&args, 1, error, "");
+    fs::remove_file(&reply).unwrap();
+    let marker = f.root.join(".git");
+    fs::create_dir(&marker).unwrap();
+    f.run(&args, 1, error, "");
+    fs::remove_dir(&marker).unwrap();
+    fs::write(&marker, "gitdir: missing").unwrap();
+    f.run(&args, 1, error, "");
+    fs::remove_file(&marker).unwrap();
+    symlink("missing", &marker).unwrap();
+    f.run(&args, 1, error, "");
+    fs::remove_file(&marker).unwrap();
+    f.run(&args, 0, root, "");
+    fs::write(&fault, "fatal: not a git repository (or any parent up to mount point /mnt)\nStopping at filesystem boundary (GIT_DISCOVERY_ACROSS_FILESYSTEM not set).").unwrap();
+    f.run(&args, 0, root, "");
+    fs::write(&fault, "fatal: not a git repository: '/missing'").unwrap();
+    f.run(&args, 1, error, "");
+    fs::remove_file(&fault).unwrap();
+    f.run(&args, 0, nested, "");
+    println!("directory root, raw prefixes, malformed replies and confirmed outside counts passed");
+}
+
 fn invoke_selftest(f: &Fixture, scratch: &Path, code: i32) -> String {
     let mut command = Command::new(&f.bin);
     command
@@ -572,7 +795,7 @@ fn selftest(f: &Fixture) {
         assert!(dir.ends_with("Blueprint/X"));
         let (problems, summary) = if broken {
             (
-                "  FAIL Problems 期望含 [1/] 实得 [  ✗ Problems  有 97 项,已达/超 SL-003 准入上限 96 —— **不要往这里加文件**]",
+                "  FAIL Problems 期望含 [1/] 实得 [  ✗ Problems  <- git rev-parse --show-prefix failed]",
                 "有失败",
             )
         } else {
@@ -703,6 +926,9 @@ fn main() {
         ("decoding", decoding),
         ("files", file_limits),
         ("directories", directories),
+        ("prefix-failures", prefix_failures),
+        ("caller-paths", caller_paths),
+        ("prefix-protocol", prefix_protocol),
         ("selftest", selftest),
         ("rules", rules),
     ] {

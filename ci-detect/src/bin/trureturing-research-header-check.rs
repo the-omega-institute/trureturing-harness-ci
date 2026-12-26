@@ -36,18 +36,59 @@ fn limit(name: &str) -> Result<usize, String> {
     })
 }
 
-fn git_path(dir: &Path, query: &str) -> io::Result<PathBuf> {
-    let mut answer = Command::new("git")
+fn git_root(dir: &Path) -> Option<PathBuf> {
+    let answer = Command::new("git")
         .current_dir(dir)
-        .args(["rev-parse", query])
-        .output()?;
+        .args(["rev-parse", "--show-toplevel"])
+        .output()
+        .ok()?;
     if !answer.status.success() {
-        return Err(io::Error::other("git rev-parse failed"));
+        return None;
     }
-    if answer.stdout.last() == Some(&b'\n') {
-        answer.stdout.pop();
+    let root = Path::new(std::ffi::OsStr::from_bytes(
+        answer.stdout.strip_suffix(b"\n")?,
+    ));
+    root.is_absolute().then(|| root.to_owned())
+}
+
+fn explicit_checkout() -> bool {
+    ["GIT_DIR", "GIT_WORK_TREE", "GIT_COMMON_DIR"]
+        .iter()
+        .any(|name| env::var_os(name).is_some())
+}
+
+// A broken .git entry can also produce Git's ordinary discovery miss.
+// Only absence is conclusive. Keep symlinks and linked-worktree files visible.
+fn checkout_marker(dir: &Path) -> io::Result<Option<&Path>> {
+    for parent in dir.ancestors() {
+        match fs::symlink_metadata(parent.join(".git")) {
+            Ok(_) => return Ok(Some(parent)),
+            Err(e) if e.kind() == io::ErrorKind::NotFound => continue,
+            Err(e) => return Err(e),
+        }
     }
-    Ok(OsString::from_vec(answer.stdout).into())
+    Ok(None)
+}
+
+// GIT_DIR alone makes Git default to its current directory as the worktree.
+// Resolve all overrides in the caller's context before locating a target.
+fn caller_location(dir: &Path) -> Option<(PathBuf, PathBuf)> {
+    let root = git_root(Path::new("."))?.canonicalize().ok()?;
+    let target = dir.canonicalize().ok()?;
+    let marker = checkout_marker(&target)
+        .ok()?
+        .map(|path| path.as_os_str().as_bytes());
+    let raw = target.as_os_str().as_bytes();
+    let start = header::relative_start(root.as_os_str().as_bytes(), raw, marker)?;
+    Some((root, OsString::from_vec(raw[start..].to_vec()).into()))
+}
+
+fn worktree_root(dir: &Path) -> Option<PathBuf> {
+    if explicit_checkout() {
+        caller_location(dir).map(|(root, _)| root)
+    } else {
+        git_root(dir)
+    }
 }
 
 fn excluded(path: &Path) -> bool {
@@ -88,14 +129,64 @@ fn count_files(dir: &Path, prefix: Option<&Path>) -> io::Result<usize> {
     Ok(count)
 }
 
+fn outside_checkout(dir: &Path) -> bool {
+    dir.canonicalize()
+        .is_ok_and(|path| matches!(checkout_marker(&path), Ok(None)))
+}
+
+fn directory_prefix(dir: &Path) -> Option<PathBuf> {
+    use header::DirectoryPrefix;
+    if explicit_checkout() {
+        return caller_location(dir).map(|(_, prefix)| prefix);
+    }
+    let answer = Command::new("git")
+        .current_dir(dir)
+        .env("LC_ALL", "C")
+        .args(["rev-parse", "--is-inside-work-tree", "--show-prefix"])
+        .output()
+        .ok()?;
+    // Git emits a second LF even at the root. A prefix may itself contain
+    // newlines and non-UTF-8 bytes, so remove only the framing bytes.
+    let prefix = answer
+        .stdout
+        .strip_prefix(b"true\n")
+        .and_then(|raw| raw.strip_suffix(b"\n"))
+        .filter(|raw| {
+            raw.is_empty()
+                || raw
+                    .strip_suffix(b"/")
+                    .is_some_and(|path| path.split(|b| *b == b'/').all(header::prefix_component))
+        });
+    // Git distinguishes reaching the root from stopping at a mount point.
+    let outside = answer.stderr
+        == b"fatal: not a git repository (or any of the parent directories): .git\n"
+        || (answer
+            .stderr
+            .starts_with(b"fatal: not a git repository (or any parent up to mount point /")
+            && answer.stderr.ends_with(
+                b")\nStopping at filesystem boundary (GIT_DISCOVERY_ACROSS_FILESYSTEM not set).\n",
+            ));
+    match header::directory_prefix(
+        answer.status.code().unwrap_or(-1),
+        prefix.is_some(),
+        answer.stdout.is_empty(),
+        outside,
+        answer.stdout.is_empty() && outside_checkout(dir),
+    ) {
+        DirectoryPrefix::Worktree => Some(OsString::from_vec(prefix?.to_vec()).into()),
+        DirectoryPrefix::Outside => Some(PathBuf::new()),
+        DirectoryPrefix::Refuse => None,
+    }
+}
+
 fn check_directory(dir: &Path, max: usize) -> Result<(), String> {
     let d = dir.display();
     if !dir.is_dir() {
         println!("  · {d}  <- 目录不存在(新建桶),余量 {max}");
         return Ok(());
     }
-    // Outside Git, match the same exclusions against unprefixed file names.
-    let prefix = git_path(dir, "--show-prefix").unwrap_or_default();
+    let prefix = directory_prefix(dir)
+        .ok_or_else(|| format!("  ✗ {d}  <- git rev-parse --show-prefix failed"))?;
     let n = count_files(dir, Some(&prefix)).map_err(|e| format!("  ✗ {d}  <- {e}"))?;
     if header::exceeds(n, max, true) {
         return Err(format!(
@@ -292,9 +383,7 @@ fn check_file(file: &Path, hard: usize) -> Result<(), String> {
         .filter(|p| !p.as_os_str().is_empty())
         .unwrap_or(Path::new("."));
     let d = dir.display();
-    let repo = git_path(dir, "--show-toplevel")
-        .ok()
-        .filter(|p| p.is_absolute())
+    let repo = worktree_root(dir)
         .ok_or_else(|| {
             fail(&format!(
                 "该路径不在任何 git 工作树里({d}),目录容量判据无意义。\n      → 正解:在检出该分支的 worktree 里跑,别 `git show > /tmp/x.lean` 再喂进来。"

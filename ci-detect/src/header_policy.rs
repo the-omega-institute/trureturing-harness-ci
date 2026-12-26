@@ -194,6 +194,71 @@ pub fn artifact_lines(text: &[u8]) -> (count: usize)
     if i > 0 && text[i - 1] == 10 { lines } else { lines + 1 }
 }
 
+// For canonical absolute paths, strip only a whole root, including the
+// separator unless the root itself is "/". A checkout marker on the
+// target's path must agree with the root selected by the caller.
+pub fn relative_start(root: &[u8], target: &[u8], marker: Option<&[u8]>)
+    -> (start: Option<usize>)
+    ensures
+        start.is_some() == (0 < root.len() <= target.len() && root@[0] == 47
+            && (marker matches Some(path) ==> path@ == root@)
+            && (forall|i: int| 0 <= i < root.len() ==> root@[i] == target@[i])
+            && (root.len() == 1 || root.len() == target.len() || target@[root.len() as int] == 47)),
+        start matches Some(n) ==> n <= target.len()
+            && n == (if root.len() == 1 || root.len() == target.len() {
+                root.len() as int
+            } else { root.len() as int + 1 }),
+{
+    if root.is_empty() || root.len() > target.len() || root[0] != 47 {
+        return None;
+    }
+    match marker {
+        Some(path) if !super::report_bytes_equal(root, path) => return None,
+        _ => {}
+    }
+    let mut i = 0;
+    while i < root.len()
+        invariant i <= root.len(), root.len() <= target.len(),
+            forall|j: int| 0 <= j < i ==> root@[j] == target@[j],
+        decreases root.len() - i,
+    {
+        if root[i] != target[i] { return None; }
+        i += 1;
+    }
+    if i == 1 || i == target.len() { Some(i) }
+    else if target[i] == 47 { Some(i + 1) }
+    else { None }
+}
+
+// Git returns raw path components. Dots within a name and non-UTF-8 bytes are legal.
+pub fn prefix_component(part: &[u8]) -> (ok: bool)
+    ensures ok == (part.len() > 0 && part@ != seq![46u8] && part@ != seq![46u8, 46u8]
+        && forall|i: int| 0 <= i < part.len() ==> part@[i] != 0),
+{
+    let dot = [46u8];
+    let parent = [46u8, 46u8];
+    assert(dot@ =~= seq![46u8]);
+    assert(parent@ =~= seq![46u8, 46u8]);
+    !part.is_empty() && !super::report_bytes_equal(part, &dot)
+        && !super::report_bytes_equal(part, &parent) && first_nul(part).is_none()
+}
+
+pub enum DirectoryPrefix { Worktree, Outside, Refuse }
+
+// Only a confirmed discovery miss can turn a failed query into a rootless count.
+pub fn directory_prefix(status: i32, worktree: bool, empty: bool, outside: bool, clear: bool)
+    -> (decision: DirectoryPrefix)
+    ensures
+        (decision is Worktree) == (status == 0 && worktree && !empty),
+        (decision is Outside) == (status == 128 && empty && outside && clear),
+        (decision is Refuse) == (!(status == 0 && worktree && !empty)
+            && !(status == 128 && empty && outside && clear)),
+{
+    if status == 0 && worktree && !empty { DirectoryPrefix::Worktree }
+    else if status == 128 && empty && outside && clear { DirectoryPrefix::Outside }
+    else { DirectoryPrefix::Refuse }
+}
+
 // Only --dirs reserves a slot for a future addition.
 pub fn exceeds(used: usize, limit: usize, adding: bool) -> (blocked: bool)
     ensures blocked == (used as int + (if adding { 1int } else { 0int }) > limit as int),
