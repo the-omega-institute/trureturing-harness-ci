@@ -183,7 +183,7 @@ pub(super) fn parameters(
         .map(Some)
 }
 
-impl<'a> Compilation<'a> {
+impl<'a> Declarations<'a> {
     pub(super) fn record_member(
         &mut self,
         path: &'a str,
@@ -200,7 +200,7 @@ impl<'a> Compilation<'a> {
                 // identifier. Retain their locations without inventing one.
                 String::new()
             };
-            let def = &mut self.output.types[owner];
+            let def = &mut self.types[owner];
             let signature = if n.kind() == "extension_declaration" {
                 static_extensions::block(
                     source,
@@ -261,7 +261,7 @@ impl<'a> Compilation<'a> {
         for pending in std::mem::take(&mut self.extension_signatures) {
             let bound = pending.bind(self);
             if let Ok(Signature::Block(methods)) =
-                &mut self.output.types[pending.owner].members[pending.index].signature
+                &mut self.types[pending.owner].members[pending.index].signature
             {
                 methods[pending.method].signature = bound;
             }
@@ -275,7 +275,7 @@ impl<'a> Compilation<'a> {
                         .map(|s| s.target)
                 })
                 .collect::<Result<Vec<_>, _>>();
-            self.output.types[p.owner].members[p.index].signature =
+            self.types[p.owner].members[p.index].signature =
                 bound.map(Signature::Method).map_err(Unsupported::from);
         }
     }
@@ -326,5 +326,72 @@ impl Member<'_> {
             )),
             _ => Err("missing extension block".into()),
         }
+    }
+}
+
+impl<'a> Declarations<'a> {
+    /// Resolve an ordinary static method at this invocation. No method group
+    /// or extension fallback is inferred from an absent exact overload.
+    pub fn invocation(
+        &self,
+        source: Source<'_>,
+        node: Node<'_>,
+    ) -> Result<StaticBinding<'a>, String> {
+        if node.kind() != "invocation_expression" {
+            return Err("expected an invocation".into());
+        }
+        let function = field(node, "function")?;
+        if function.kind() != "member_access_expression" {
+            return Err("expected a qualified static call".into());
+        }
+        let label = field(function, "name")?;
+        let receiver = field(function, "expression")?;
+        if !token(function, ".") || label.kind() != "identifier" {
+            return Err("unsupported method or receiver".into());
+        }
+        let terminal = match receiver.kind() {
+            "identifier" => receiver,
+            "alias_qualified_name" | "member_access_expression" => field(receiver, "name")?,
+            _ => return Err("unsupported receiver expression".into()),
+        };
+        let owner = match self.simple_name(source, terminal)? {
+            NameBinding::Type(Target::Source(owner))
+            | NameBinding::Alias(Target::Source(owner)) => owner,
+            _ => return Err("expected an ordinary source receiver".into()),
+        };
+        let name = id(source, label)?;
+        let arguments = children(field(node, "arguments")?)
+            .map(|arg| {
+                if arg.kind() != "argument" {
+                    return Err("unsupported argument".into());
+                }
+                let value = children(arg).next().ok_or("missing argument")?;
+                if !policy::literal_value(
+                    arg.child_by_field_name("name").is_some(),
+                    ["in", "out", "ref"].iter().any(|kind| token(arg, kind)),
+                    token(value, "string_literal_encoding")
+                        || source.text(value).ends_with("u8")
+                        || source.text(value).ends_with("U8"),
+                ) {
+                    return Err("expected positional literal value".into());
+                }
+                let meta = match value.kind() {
+                    "string_literal" | "verbatim_string_literal" | "raw_string_literal" => {
+                        "System.String"
+                    }
+                    "boolean_literal" => "System.Boolean",
+                    "character_literal" => "System.Char",
+                    "integer_literal" if source.text(value).parse::<i32>().is_ok() => {
+                        "System.Int32"
+                    }
+                    _ => return Err(format!("unsupported argument ({})", value.kind())),
+                };
+                if !self.references.contains_key(meta) {
+                    return Err(format!("missing literal type {meta}"));
+                }
+                Ok(Target::Metadata(meta.into()))
+            })
+            .collect::<Result<Vec<_>, String>>()?;
+        self.types[owner as usize].exact_static_call(source.relative_path, &name, &arguments)
     }
 }

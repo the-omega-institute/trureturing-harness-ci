@@ -1,5 +1,5 @@
-//! Compilation-wide declaration binding. This projection cannot supply the
-//! simple-name and invocation traversals required by a reference census.
+//! Compilation-wide declaration binding and individual use-site queries.
+//! Traversal and the completeness of a census belong to the caller.
 mod entries;
 mod members;
 mod parse;
@@ -132,16 +132,6 @@ pub struct Main<'a> {
     pub first_is_string_array: bool,
 }
 
-#[derive(Debug, Default)]
-pub struct Declarations<'a> {
-    pub types: Vec<Definition<'a>>,
-    pub imports: Vec<Import<'a>>,
-    /// All ordinary methods named Main in source order, including nonstatic ones.
-    pub mains: Vec<Main<'a>>,
-    pub globals: Vec<Site<'a>>,
-    pub extensions: Vec<Extension<'a>>,
-}
-
 #[derive(Default)]
 struct Scope {
     source: usize,
@@ -159,6 +149,7 @@ struct Alias {
 
 #[derive(Clone)]
 struct Symbol {
+    via_alias: bool,
     key: String,
     display: String,
     target: Target,
@@ -219,8 +210,18 @@ struct Method<'a> {
 }
 
 #[derive(Default)]
-struct Compilation<'a> {
-    output: Declarations<'a>,
+pub struct Declarations<'a> {
+    pub types: Vec<Definition<'a>>,
+    pub imports: Vec<Import<'a>>,
+    /// All ordinary methods named Main in source order, including nonstatic ones.
+    pub mains: Vec<Main<'a>>,
+    pub globals: Vec<Site<'a>>,
+    pub extensions: Vec<Extension<'a>>,
+    files: HashMap<&'a str, FileScope<'a>>,
+    misplaced: Option<Site<'a>>,
+    // Primary constructor parameters can shadow a type in another part.
+    // None means a parameter list could not be classified.
+    primary: HashMap<usize, Option<HashSet<String>>>,
     entry_plan: Option<entries::Plan<'a>>,
     // Source class edges established by the entry projection.
     superclasses: HashMap<usize, usize>,
@@ -244,6 +245,27 @@ struct Compilation<'a> {
     directives: Vec<Directive<'a>>,
     methods: Vec<Method<'a>>,
     receivers: Vec<(Site<'a>, usize, usize, Receiver)>,
+}
+
+impl fmt::Debug for Declarations<'_> {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        f.debug_struct("Declarations")
+            .field("types", &self.types)
+            .field("imports", &self.imports)
+            .field("mains", &self.mains)
+            .field("globals", &self.globals)
+            .field("extensions", &self.extensions)
+            .finish_non_exhaustive()
+    }
+}
+
+/// Each part keeps its own import scope, including parts with the same owner.
+#[derive(Default)]
+struct FileScope<'a> {
+    text: &'a str,
+    parts: HashMap<usize, (usize, usize)>,
+    directives: HashMap<usize, usize>,
+    locals: std::sync::OnceLock<Result<HashSet<String>, String>>,
 }
 
 fn qualify(parent: &str, child: &str) -> String {
@@ -362,7 +384,7 @@ fn display(name: &str, parameters: &[String]) -> String {
     }
 }
 
-impl<'a> Compilation<'a> {
+impl<'a> Declarations<'a> {
     fn error(&mut self, site: Site<'a>, detail: impl Into<String>) {
         self.errors.0.push(Diagnostic {
             site,
@@ -384,6 +406,7 @@ impl<'a> Compilation<'a> {
                 break;
             }
             self.insert(Symbol {
+                via_alias: false,
                 key: path.into(),
                 display: display_path(path),
                 target: Target::Namespace(path.into()),
@@ -411,9 +434,9 @@ fn query<'a>(
     references: &[&str],
     entry_plan: Option<entries::Plan<'a>>,
 ) -> Result<Declarations<'a>, Diagnostics<'a>> {
-    let mut c = Compilation {
+    let mut c = Declarations {
         entry_plan,
-        ..Compilation::default()
+        ..Declarations::default()
     };
     let mut paths = HashMap::new();
     let meta = Site {
@@ -430,6 +453,7 @@ fn query<'a>(
         }
         c.references.insert(name.to_owned(), c.symbols.len());
         c.insert(Symbol {
+            via_alias: false,
             key: name.into(),
             display: display_path(name.split_once('`').map_or(name, |(p, _)| p)),
             target: Target::Metadata(name.into()),
@@ -455,6 +479,15 @@ fn query<'a>(
                 "duplicate, reserved or empty source path",
             );
         }
+        if c.entry_plan.is_none() {
+            c.files.insert(
+                source.relative_path,
+                FileScope {
+                    text: source.text,
+                    ..Default::default()
+                },
+            );
+        }
         c.parse(&mut parser, source.relative_path, source.text, false);
     }
     c.parse(&mut parser, "ImplicitUsings.g.cs", implicit_usings, true);
@@ -470,10 +503,8 @@ fn query<'a>(
         c.bind_member_signatures();
     }
     if c.errors.0.is_empty() {
-        c.output
-            .imports
-            .sort_by_key(|i| (paths[i.site.path], i.site.byte));
-        Ok(c.output)
+        c.imports.sort_by_key(|i| (paths[i.site.path], i.site.byte));
+        Ok(c)
     } else {
         c.errors.0.sort_by_key(|d| {
             (
@@ -493,4 +524,16 @@ pub struct Extension<'a> {
     pub site: Site<'a>,
     pub container: u64,
     pub receiver: Target,
+}
+
+/// An individual name query. Only a source target (possibly constructed)
+/// contributes an original definition to the census. A method and its
+/// qualifier are separate queries, including on an ambiguous invocation.
+#[derive(Debug, PartialEq, Eq)]
+pub enum NameBinding<'a> {
+    Declaration,
+    Namespace(String),
+    Type(Target),
+    Alias(Target),
+    Method(StaticBinding<'a>),
 }

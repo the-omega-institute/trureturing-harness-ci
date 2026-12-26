@@ -563,4 +563,35 @@ pub fn local_route(parents: &[usize], scope: usize) -> (out: Option<Vec<usize>>)
     Some(path)
 }
 
+/// Only a literal field token in property expression context is contextual.
+pub fn backing_field(property: bool, head: &[u8]) -> (backing: bool)
+    ensures backing == (property && head@ == seq![102u8,105,101,108,100]),
+{
+    let keyword = [102u8,105,101,108,100];
+    assert(keyword@ =~= seq![102u8,105,101,108,100]);
+    property && equal(head, &keyword)
+}
+
+/// Lookup has already considered the current type's parameters.
+pub fn skip_body(primary: bool, declaring: Option<usize>, current: usize) -> (skip: bool)
+    ensures skip == (primary && declaring == Some(current)),
+{
+    primary && match declaring {
+        Some(id) => id == current,
+        None => false,
+    }
+}
+
+pub fn receiver_clear(local: bool, members_clear: bool) -> (ok: bool)
+    ensures ok == (!local && members_clear),
+{
+    !local && members_clear
+}
+
+pub fn literal_value(named: bool, by_reference: bool, encoded: bool) -> (ok: bool)
+    ensures ok == (!named && !by_reference && !encoded),
+{
+    !(named || by_reference || encoded)
+}
+
 } // verus!

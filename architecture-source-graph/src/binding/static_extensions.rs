@@ -21,7 +21,7 @@ pub(super) struct Pending {
 }
 
 impl Pending {
-    pub fn bind(&self, c: &Compilation<'_>) -> Result<Vec<(Target, bool)>, Unsupported> {
+    pub fn bind(&self, c: &Declarations<'_>) -> Result<Vec<(Target, bool)>, Unsupported> {
         self.parameters
             .iter()
             .map(|p| {
