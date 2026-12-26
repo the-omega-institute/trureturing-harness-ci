@@ -27,28 +27,58 @@ impl From<io::Error> for Failure {
     }
 }
 
-fn files(dir: &Path, suffix: &str, found: &mut Vec<PathBuf>) -> io::Result<()> {
-    for item in fs::read_dir(dir)? {
-        let file = item?;
-        let kind = file.file_type()?;
-        if kind.is_dir() {
-            files(&file.path(), suffix, found)?;
-        } else if file
-            .file_name()
-            .as_encoded_bytes()
-            .ends_with(suffix.as_bytes())
-            && (kind.is_file() || (kind.is_symlink() && !file.path().is_dir()))
-        {
-            // Count names, including dangling links. Keep the entry path so
-            // each read follows it anew and setup removal unlinks only it.
-            found.push(file.path());
-        }
+// Compare physical locations only for containment and ancestor cycles.
+// Sibling aliases contribute independent logical paths to the assertion.
+fn inside(root: &Path, path: &Path) -> io::Result<PathBuf> {
+    let physical = path.canonicalize()?;
+    if !physical.starts_with(root) {
+        return Err(io::Error::other("Lake output leaves the fixture"));
     }
-    Ok(())
+    Ok(physical)
 }
 
-fn digest(path: &Path) -> io::Result<[u8; 32]> {
-    Ok(Sha256::digest(fs::read(path)?).into())
+fn files(root: &Path, dir: &str, suffix: &str) -> io::Result<Vec<PathBuf>> {
+    let mut found = Vec::new();
+    let mut pending = vec![(root.join(dir), Vec::new())];
+    while let Some((directory, mut ancestors)) = pending.pop() {
+        let physical = inside(root, &directory)?;
+        if ancestors.contains(&physical) {
+            return Err(io::Error::other("cycle in Lake output directories"));
+        }
+        ancestors.push(physical);
+        for item in fs::read_dir(directory)? {
+            let file = item?;
+            let kind = file.file_type()?;
+            let path = file.path();
+            let nested = if kind.is_symlink() {
+                match fs::metadata(&path) {
+                    Ok(target) => target.is_dir(),
+                    Err(e) if e.kind() == io::ErrorKind::NotFound => false,
+                    Err(e) => return Err(e),
+                }
+            } else {
+                kind.is_dir()
+            };
+            if nested {
+                pending.push((path, ancestors.clone()));
+            } else if (kind.is_file() || kind.is_symlink())
+                && file
+                    .file_name()
+                    .as_encoded_bytes()
+                    .ends_with(suffix.as_bytes())
+            {
+                // Include dangling links. Keep the entry path so each read
+                // follows it anew and setup removal unlinks only the entry.
+                found.push(path);
+            }
+        }
+    }
+    Ok(found)
+}
+
+fn digest(root: &Path, path: &Path) -> io::Result<[u8; 32]> {
+    let current = inside(root, path)?;
+    Ok(Sha256::digest(fs::read(current)?).into())
 }
 
 pub fn run(checkout: &Path) -> Result<(), Failure> {
@@ -73,18 +103,17 @@ pub fn run(checkout: &Path) -> Result<(), Failure> {
         "import Fixture.Dependency\ntheorem fixture_result : fixtureValue = 3 := rfl\n",
     )?;
     build(root, toolchain, false)?;
-    let mut modules = vec![];
-    files(&root.join(".lake/build/lib"), ".olean", &mut modules)?;
+    let fixture = root.canonicalize()?;
+    let modules = files(&fixture, ".lake/build/lib", ".olean")?;
     if modules.len() != 2 {
         return Err(Failure::Failed(format!(
             "expected 2 compiled modules, found {}",
             modules.len()
         )));
     }
-    let a = digest(&modules[0])?;
-    let b = digest(&modules[1])?;
-    let mut setup = vec![];
-    files(&root.join(".lake/build/ir"), ".setup.json", &mut setup)?;
+    let a = digest(&fixture, &modules[0])?;
+    let b = digest(&fixture, &modules[1])?;
+    let setup = files(&fixture, ".lake/build/ir", ".setup.json")?;
     if !policy::can_remove(modules.len(), setup.len()) {
         return Err(Failure::Failed(format!(
             "expected 2 setup files, found {}",
@@ -92,11 +121,16 @@ pub fn run(checkout: &Path) -> Result<(), Failure> {
         )));
     }
     for path in setup {
-        fs::remove_file(path)?;
+        // File.Delete also succeeds if a sibling alias already removed it.
+        if let Err(e) = fs::remove_file(path)
+            && e.kind() != io::ErrorKind::NotFound
+        {
+            return Err(e.into());
+        }
     }
     build(root, toolchain, true)?;
-    let now_a = digest(&modules[0])?;
-    let now_b = digest(&modules[1])?;
+    let now_a = digest(&fixture, &modules[0])?;
+    let now_b = digest(&fixture, &modules[1])?;
     if !policy::reused(&a, &now_a, &b, &now_b) {
         return Err(Failure::Failed(
             "compiled module changed during lake build --no-build".into(),

@@ -72,6 +72,25 @@ fn elan() {
         }
         fs::write(ir.join("keep.json"), b"keep").unwrap();
         match mode.as_str() {
+            "dirlib" => symlink("Fixture", lib.join("Other")).unwrap(),
+            "dirir" => symlink("Fixture", ir.join("Other")).unwrap(),
+            "shared-setup" => {
+                fs::remove_file(ir.join("Fixture.setup.json")).unwrap();
+                symlink("Fixture", ir.join("Other")).unwrap();
+            }
+            "dirpair" | "dirswap" => {
+                fs::rename(lib.join("Fixture"), ".lake/build/original").unwrap();
+                symlink("../../original", lib.join("Fixture")).unwrap();
+            }
+            "irpair" => {
+                fs::rename(ir.join("Fixture"), ".lake/build/setup").unwrap();
+                symlink("../setup", ir.join("Fixture")).unwrap();
+            }
+            "cycle" => symlink("..", lib.join("Fixture/loop")).unwrap(),
+            "outside" => {
+                fs::remove_dir_all(ir.join("Fixture")).unwrap();
+                symlink(env::var_os("SENTINEL").unwrap(), ir.join("Fixture")).unwrap();
+            }
             "alias" => symlink("Fixture.olean", lib.join("Third.olean")).unwrap(),
             "broken" => symlink("missing", lib.join("Third.olean")).unwrap(),
             "setup-alias" => symlink("Fixture.setup.json", ir.join("Third.setup.json")).unwrap(),
@@ -98,6 +117,12 @@ fn elan() {
             if mode == stem {
                 fs::write(file, b"changed").unwrap();
             }
+        }
+        if mode == "dirswap" {
+            fs::create_dir(lib.join("alternate")).unwrap();
+            fs::write(lib.join("alternate/Dependency.olean"), b"changed").unwrap();
+            fs::remove_file(lib.join("Fixture")).unwrap();
+            symlink("alternate", lib.join("Fixture")).unwrap();
         }
         if mode == "setup-pair" {
             assert!(ir.join("real").is_file());
@@ -131,6 +156,10 @@ fn main() {
     let pin = root.join("host/lean-toolchain");
     let log = root.join("log");
     let reports = root.join("out");
+    let outside = root.join("external");
+    fs::create_dir(&outside).unwrap();
+    let marker = outside.join("Dependency.setup.json");
+    fs::write(&marker, b"intact").unwrap();
     let invoke = |mode: &str, args: &[&str], code: i32, calls: usize, expected: Option<&str>| {
         fs::write(&log, []).unwrap();
         let prior = fs::read_dir(&reports)
@@ -142,6 +171,7 @@ fn main() {
             .env("PATH", root.join("bin"))
             .env("TMPDIR", root.join("scratch"))
             .env("MODE", mode)
+            .env("SENTINEL", &outside)
             .env("LOG", &log)
             .env(
                 "TRURETURING_NATIVE_CACHE_TEST_CHECKOUT",
@@ -287,6 +317,11 @@ fn main() {
         "alias",
         "broken",
         "setup-alias",
+        "dirlib",
+        "dirir",
+        "dirswap",
+        "cycle",
+        "outside",
         "retarget",
         "ir",
         "extra",
@@ -297,7 +332,15 @@ fn main() {
         "stdout",
         "stderr",
     ] {
-        let second = ["reuse", "Fixture", "Fixture/Dependency", "gone", "retarget"].contains(&mode);
+        let second = [
+            "reuse",
+            "Fixture",
+            "Fixture/Dependency",
+            "gone",
+            "retarget",
+            "dirswap",
+        ]
+        .contains(&mode);
         let report = invoke(mode, &project, 1, 1 + usize::from(second), Some("Failed"));
         if mode == "build" || mode == "reuse" {
             assert!(report.contains("lake outlake err"));
@@ -306,6 +349,10 @@ fn main() {
             assert!(report.contains("process output exceeded 1048576 bytes"));
         }
     }
+    assert_eq!(fs::read(marker).unwrap(), b"intact");
+    invoke("dirpair", &project, 0, 2, Some("Passed"));
+    invoke("shared-setup", &project, 0, 2, Some("Passed"));
+    invoke("irpair", &project, 0, 2, Some("Passed"));
     invoke("pair", &project, 0, 2, Some("Passed"));
     invoke("setup-pair", &project, 0, 2, Some("Passed"));
     invoke("limit", &project, 0, 2, Some("Passed"));
