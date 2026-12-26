@@ -216,7 +216,7 @@ fn condition(
     match node.kind() {
         "identifier" => Some(defined.contains(name(source, node).as_ref())),
         "boolean_literal" => Some(text(source, node) == "true"),
-        "parenthesized_expression" => eval(node.named_child(0)?),
+        "parenthesized_expression" if node.child(2)?.kind() == ")" => eval(node.named_child(0)?),
         "unary_expression" => Some(!eval(node.child_by_field_name("argument")?)?),
         "binary_expression" => {
             let left = eval(node.child_by_field_name("left")?)?;
@@ -233,27 +233,6 @@ fn condition(
     }
 }
 
-// The C# grammar parses the first branch and keeps alternative bodies as raw text.
-// Blank one inactive span at a time, preserving every physical line and byte offset.
-fn blank(s: &mut String, start: usize, end: usize) {
-    let padding = s.as_bytes()[start..end]
-        .iter()
-        .map(|&b| if b == b'\n' { '\n' } else { ' ' })
-        .collect::<String>();
-    s.replace_range(start..end, &padding);
-}
-
-// The grammar stores the text of all alternatives in one preproc_else node.
-// Read only the leading directive keyword. Keep the original offsets when an
-// elif becomes the next if, including any whitespace after the hash.
-fn keyword(line: &str) -> Option<&str> {
-    let rest = line.trim_start().strip_prefix('#')?.trim_start();
-    let end = rest
-        .find(|c: char| !c.is_alphanumeric() && c != '_')
-        .unwrap_or(rest.len());
-    Some(&rest[..end])
-}
-
 const UNEXPECTED: &str = "CS1028: Unexpected preprocessor directive";
 pub const UNCLOSED: &str = "CS1038: #endregion directive expected";
 
@@ -261,26 +240,186 @@ pub fn region(depth: usize, floor: usize, opening: bool) -> Result<usize, &'stat
     policy::region_depth(depth, floor, opening).ok_or(UNEXPECTED)
 }
 
-// Regions must balance inside each conditional arm, including disabled text.
-// Only inspect raw lines in branches the grammar has left inactive. Active
-// code may contain directive-shaped lines inside strings and comments.
-fn check_disabled(text: &str) -> Result<(), &'static str> {
-    let mut depth = 0;
-    let mut floors = vec![0];
-    for word in text.lines().filter_map(keyword) {
-        let floor = *floors.last().ok_or(UNEXPECTED)?;
-        match word {
-            "region" | "endregion" => depth = region(depth, floor, word == "region")?,
-            "if" => floors.push(depth),
-            "elif" | "else" | "endif" if depth != floor => return Err(UNCLOSED),
-            "endif" => {
-                floors.pop();
-            }
-            _ => {}
-        }
+fn parse_view(parser: &mut Parser, view: &str) -> Result<Tree, &'static str> {
+    parser
+        .parse(view, None)
+        .ok_or("C# parsing did not complete")
+}
+
+// Parse conditions separately. The grammar normally consumes the alternatives
+// as one raw node and can recover a partial expression without an error node.
+fn argument(
+    parser: &mut Parser,
+    arg: &str,
+    defined: &HashSet<String>,
+    symbol: bool,
+) -> Result<bool, &'static str> {
+    let source = format!("#if {arg}\n");
+    let tree = parse_view(parser, &source)?;
+    let root = tree.root_node();
+    let expr = root
+        .named_child(0)
+        .and_then(|n| n.child_by_field_name("condition"))
+        .ok_or(UNEXPECTED)?;
+    if !policy::valid_argument(
+        !root.has_error() && text(&source, expr) == arg && !arg.contains('@'),
+        symbol,
+        expr.kind() == "identifier",
+    ) {
+        return Err(UNEXPECTED);
     }
-    if depth != 0 {
-        return Err(UNCLOSED);
+    condition(&source, expr, defined, 128).ok_or(UNEXPECTED)
+}
+
+#[derive(Default)]
+struct Arm {
+    parent: bool,
+    taken: bool,
+    had_else: bool,
+    regions: usize,
+}
+
+#[derive(Default)]
+struct Directives {
+    stack: Vec<Arm>,
+    defined: HashSet<String>,
+}
+
+impl Directives {
+    // Retain live, non-conditional directives for the final syntax walk.
+    fn apply(
+        &mut self,
+        parser: &mut Parser,
+        word: &str,
+        rest: &str,
+        active: &mut bool,
+    ) -> Result<bool, &'static str> {
+        let arg = rest[..policy::before_comment(rest.as_bytes())].trim();
+        match word {
+            "if" => {
+                let test = argument(parser, arg, &self.defined, false)?;
+                let parent = *active;
+                *active = policy::select_arm(parent, false, test);
+                self.stack.push(Arm {
+                    parent,
+                    taken: *active,
+                    ..Arm::default()
+                });
+            }
+            "elif" | "else" | "endif" => {
+                let arm = self.stack.last_mut().ok_or(UNEXPECTED)?;
+                let alt = policy::alternative(word.as_bytes());
+                let closing = word == "endif";
+                let conditional = matches!(alt, Alternative::ElseIf);
+                if !policy::boundary(
+                    arm.regions,
+                    arm.had_else,
+                    closing,
+                    conditional,
+                    arg.is_empty(),
+                ) {
+                    return Err(if arm.regions != 0 {
+                        UNCLOSED
+                    } else {
+                        UNEXPECTED
+                    });
+                }
+                if closing {
+                    *active = arm.parent;
+                    self.stack.pop();
+                } else {
+                    let test = !conditional || argument(parser, arg, &self.defined, false)?;
+                    *active = policy::select_arm(arm.parent, arm.taken, test);
+                    arm.taken |= *active;
+                    arm.had_else = matches!(alt, Alternative::Else);
+                }
+            }
+            "region" | "endregion" => {
+                if let Some(arm) = self.stack.last_mut() {
+                    arm.regions = region(arm.regions, 0, word == "region")?;
+                }
+                return Ok(*active);
+            }
+            "define" | "undef" if *active => {
+                argument(parser, arg, &self.defined, true)?;
+                let symbol = identifier_value(arg);
+                if word == "define" {
+                    self.defined.insert(symbol.into_owned());
+                } else {
+                    self.defined.remove(symbol.as_ref());
+                }
+                return Ok(true);
+            }
+            _ => return Ok(*active),
+        }
+        Ok(false)
+    }
+}
+
+// A real directive starts a new lexical context on the next line. Between
+// directives only block comments, raw, verbatim or interpolated strings
+// can own a later line's hash. Check possible openers before asking the
+// C# lexer. Their presence alone never decides whether to ignore a line.
+fn may_span_lines(prefix: &str) -> bool {
+    ["/*", "@\"", "$\"", "\"\"\""]
+        .iter()
+        .any(|s| prefix.contains(s))
+}
+
+fn in_text(tree: &Tree, hash: usize) -> bool {
+    let mut owner = tree
+        .root_node()
+        .named_descendant_for_byte_range(hash, hash + 1);
+    while let Some(node) = owner {
+        if matches!(
+            node.kind(),
+            "comment"
+                | "verbatim_string_literal"
+                | "raw_string_literal"
+                | "interpolated_string_expression"
+        ) {
+            return true;
+        }
+        owner = node.parent();
+    }
+    false
+}
+
+fn active_view(parser: &mut Parser, source: &str, view: &mut String) -> Result<(), &'static str> {
+    let mut directives = Directives::default();
+    let mut active = true;
+    let mut start = 0;
+    let mut context = 0;
+    let mut lexical = None;
+    for line in source.split_inclusive('\n') {
+        let end = start + line.len();
+        let trimmed = line.trim_start_matches(|c: char| c.is_whitespace() || c == '\u{feff}');
+        let mut keep = active;
+        if let Some(tail) = trimmed.strip_prefix('#') {
+            let hash = end - trimmed.len();
+            if active && lexical.is_none() && may_span_lines(&source[context..start]) {
+                lexical = Some(parse_view(parser, view)?);
+            }
+            let shielded = lexical.as_ref().is_some_and(|tree| in_text(tree, hash));
+            if policy::directive_visible(active, shielded) {
+                let rest = tail.trim_start();
+                let len = rest
+                    .find(|c: char| !c.is_alphanumeric() && c != '_')
+                    .unwrap_or(rest.len());
+                keep = directives.apply(parser, &rest[..len], &rest[len..], &mut active)?;
+                context = end;
+            }
+        }
+        if !keep {
+            // The final tree indexes the original input. Keep all byte and line offsets.
+            let body = line.trim_end_matches('\n').len();
+            view.replace_range(start..start + body, &" ".repeat(body));
+            lexical = None;
+        }
+        start = end;
+    }
+    if !directives.stack.is_empty() {
+        return Err("CS1027: #endif directive expected");
     }
     Ok(())
 }
@@ -290,8 +429,6 @@ pub fn parse(source: &str) -> Result<Tree, String> {
     parser
         .set_language(&tree_sitter_c_sharp::LANGUAGE.into())
         .map_err(|e| e.to_string())?;
-    // The grammar does not admit embedded Unicode format characters in
-    // identifiers. Preserve byte spans and read literal values from the original.
     let mut view = FORMAT
         .replace_all(source, |m: &regex::Captures<'_>| {
             let ch = &m[0];
@@ -302,110 +439,15 @@ pub fn parse(source: &str) -> Result<Tree, String> {
             }
         })
         .into_owned();
-    loop {
-        let tree = parser
-            .parse(&view, None)
-            .ok_or("C# parsing did not complete")?;
-        let mut events = Vec::new();
-        walk(tree.root_node(), |n| {
-            if n.kind().starts_with("preproc_") {
-                events.push(n)
-            }
-        });
-        let Some(index) = events.iter().position(|n| n.kind() == "preproc_if") else {
-            if events.iter().any(|n| {
-                matches!(
-                    n.kind(),
-                    "preproc_else" | "preproc_endif" | "preproc_invalid"
-                )
-            }) {
-                return Err("Unexpected C# preprocessor directive".to_owned());
-            }
-            return Ok(tree);
-        };
-        let mut defined = HashSet::new();
-        for n in &events[..index] {
-            if matches!(n.kind(), "preproc_define" | "preproc_undef")
-                && let Some(arg) = n.named_child(0)
-            {
-                let arg = text(source, arg);
-                let end = policy::before_comment(arg.as_bytes());
-                let symbol = arg[..end].trim();
-                if symbol.is_empty() || symbol.chars().any(char::is_whitespace) {
-                    return Err("Invalid preprocessor symbol".to_owned());
-                }
-                let id = identifier_value(symbol);
-                if n.kind() == "preproc_define" {
-                    defined.insert(id.into_owned());
-                } else {
-                    defined.remove(id.as_ref());
-                }
-            }
-        }
-        let start = events[index];
-        let test = start
-            .child_by_field_name("condition")
-            .ok_or("Missing #if condition")?;
-        let enabled = condition(source, test, &defined, 128).ok_or("Invalid #if condition")?;
-        let mut alternative = None;
-        let mut floors = vec![0];
-        let mut regions = 0;
-        let mut end = None;
-        for n in &events[index + 1..] {
-            let floor = *floors.last().ok_or(UNEXPECTED)?;
-            match n.kind() {
-                "preproc_if" => floors.push(regions),
-                "preproc_region" | "preproc_endregion" => {
-                    regions = region(regions, floor, n.kind() == "preproc_region")?
-                }
-                "preproc_else" | "preproc_endif" if regions != floor => return Err(UNCLOSED.into()),
-                "preproc_else" if floors.len() == 1 => alternative = Some(*n),
-                "preproc_endif" => {
-                    floors.pop();
-                    if floors.is_empty() {
-                        end = Some(*n);
-                        break;
-                    }
-                }
-                _ => {}
-            }
-        }
-        let end = end.ok_or("Missing #endif")?;
-        let hash = |n: Node<'_>| view[..n.start_byte()].rfind('#').ok_or("Missing directive");
-        let open = hash(start)?;
-        let close = hash(end)?;
-        let alt = alternative.map(|node| node.start_byte()).unwrap_or(close);
-        if !(open < test.end_byte()
-            && test.end_byte() <= alt
-            && alt <= close
-            && close < end.end_byte())
-        {
-            return Err("Invalid #if span".to_owned());
-        }
-        if enabled {
-            check_disabled(&view[alt..close])?;
-            blank(&mut view, alt, end.end_byte());
-            blank(&mut view, open, test.end_byte());
-            continue;
-        }
-        if alternative.is_none() {
-            blank(&mut view, open, end.end_byte());
-            continue;
-        }
-        let line = view[alt..close].lines().next().ok_or(UNEXPECTED)?;
-        let word = keyword(line).ok_or(UNEXPECTED)?;
-        match policy::alternative(word.as_bytes()) {
-            Alternative::ElseIf => {
-                let begin = alt + line.find(word).ok_or(UNEXPECTED)?;
-                blank(&mut view, open, alt);
-                view.replace_range(begin..begin + 4, "if  ");
-            }
-            Alternative::Else => {
-                let after = alt + line.len();
-                blank(&mut view, close, end.end_byte());
-                blank(&mut view, open, after);
-            }
-            Alternative::Invalid => return Err(UNEXPECTED.into()),
-        }
+    if source.contains('#') {
+        active_view(&mut parser, source, &mut view)?;
     }
+    Ok(parse_view(&mut parser, &view)?)
+}
+
+// The grammar gives a directive a separate anonymous '#' child.
+pub fn first_token(root: Node<'_>) -> usize {
+    root.named_children(&mut root.walk())
+        .find(|n| n.kind() != "comment" && !n.kind().starts_with("preproc_"))
+        .map_or(root.end_byte(), |n| n.start_byte())
 }

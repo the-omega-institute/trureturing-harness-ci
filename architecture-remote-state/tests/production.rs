@@ -621,3 +621,183 @@ fn file_row_rechecks_each_directive_and_recovers_in_place() -> std::io::Result<(
     }
     Ok(())
 }
+
+#[test]
+fn disabled_text_cannot_hide_the_live_arm_or_its_terminator() {
+    for disabled in ["/*", "class D { string s = @\"unfinished", "var s = \"\"\""] {
+        for (boundary, end) in [
+            ("#else", "\n#endif"),
+            ("# elif true", "\n#endif"),
+            ("#endif", ""),
+        ] {
+            let source = format!("#if false\n{disabled}\n{boundary}\n{FETCH}{end}\n");
+            let hits = inspect(WORKTREE, &source);
+            assert_eq!(hits.len(), 1, "{source}: {hits:?}");
+            assert_eq!((hits[0].line, hits[0].operation.as_str()), (4, "git fetch"));
+        }
+    }
+    assert_eq!(
+        ops("#if false\n/*\n#else\n*/\n#endif")[0],
+        "unrecognized C#"
+    );
+}
+
+#[test]
+fn active_comments_and_literals_protect_directive_text_in_every_arm() {
+    for open in ["#if true", "#if false\n#else", "#if false\n#elif true"] {
+        for inert in [
+            "/*\n#endif\n#else\n#region R\n*/",
+            "class T { string s = \"\"\"\n#endif\n\"\"\"; }",
+            "class T { string s = @\"\n#else\n#endif\n\"; }",
+            "class T { string s = $@\"\n#define LIVE\n#endif\n\"; }",
+        ] {
+            let source = format!("{open}\n{inert}\n#endif\n");
+            assert!(inspect(WORKTREE, &source).is_empty(), "{source}");
+            let hits = inspect(WORKTREE, &format!("{source}{FETCH}"));
+            assert_eq!(hits.len(), 1, "{hits:?}");
+            assert_eq!(hits[0].operation, "git fetch");
+            assert_eq!(hits[0].line, source.lines().count() + 1);
+        }
+    }
+}
+
+#[test]
+fn regions_cannot_cross_an_alternative_or_consume_an_outer_region() {
+    for source in [
+        "#if false\n#else\n#region R\n#endif\n#endregion",
+        "#region R\n#if false\n#else\n#endregion\n#endif",
+        "#if false\n#else\n#region R\n#if true\n#endif\n#endif\n#endregion",
+        "#if false\n/*\n#region X\n*/\n#endif",
+        "#if true\n#else\n/*\n#region X\n*/\n#endif",
+    ] {
+        let hits = inspect(WORKTREE, source);
+        assert!(
+            hits.first()
+                .is_some_and(|hit| hit.operation == "unrecognized C#"),
+            "{source}"
+        );
+    }
+    for source in [
+        "#if false\n#else\n#region R\n#endregion\n#endif",
+        "#region R\n#if false\n#else\n#region S\n#if true\n#endif\n#endregion\n#endif\n#endregion",
+    ] {
+        assert!(inspect(WORKTREE, source).is_empty(), "{source}");
+    }
+}
+
+#[test]
+fn malformed_alternatives_and_trailing_tokens_fail_even_after_a_selected_arm() {
+    for source in [
+        "#if true\n#else\n#else\n#endif",
+        "#if false\n#else\n#elif true\n#endif",
+        "#if true\n# elif !!!\n#endif",
+        "#if false\n#else extra\n#endif",
+        "#if true junk\n#endif",
+        "#if false\n#endif extra",
+        "#if false\n#if true\n#else\n#else\n#endif\n#endif",
+    ] {
+        assert!(
+            inspect(WORKTREE, source)
+                .first()
+                .is_some_and(|h| h.operation == "unrecognized C#"),
+            "{source}"
+        );
+    }
+    assert!(
+        inspect(
+            WORKTREE,
+            "#if false\n# elif false // ok\n#else//ok\n#endif // ok"
+        )
+        .is_empty()
+    );
+}
+
+#[test]
+fn symbols_require_one_identifier_before_the_first_active_token() {
+    for source in [
+        "#define LIVE TOO\nclass T {}",
+        "#undef 12\n",
+        "#define true\n",
+        "#define\n",
+        "class T {}\n#define LIVE\n",
+        "class T {\n#undef LIVE\n}",
+        "#if true\nclass T {}\n#endif\n#define LIVE\n",
+    ] {
+        assert!(
+            inspect(WORKTREE, source)
+                .first()
+                .is_some_and(|h| h.operation == "unrecognized C#"),
+            "{source}"
+        );
+    }
+    let source = format!(
+        "// header\n#if false\nclass T {{}}\n#else\n#define LIVE//ok\n#endif\n#if LIVE\n{FETCH}\n#endif"
+    );
+    let hits = inspect(WORKTREE, &source);
+    assert_eq!(hits.len(), 1);
+    assert_eq!((hits[0].line, hits[0].operation.as_str()), (8, "git fetch"));
+}
+
+#[test]
+fn selected_file_distinguishes_active_and_disabled_text_and_recovers() -> std::io::Result<()> {
+    let dir = tempfile::tempdir()?;
+    let path = dir.path().join("WorktreeCommandTests.cs");
+    for (body, expected) in [
+        (
+            format!("#if false\n/*\n#else\n{FETCH}\n#endif"),
+            Some(":5: git fetch"),
+        ),
+        ("#if false\n#else\n/*\n#endif\n*/\n#endif".into(), None),
+        (
+            "#if false\n#else\n#region R\n#endif\n#endregion".into(),
+            Some("unrecognized C#"),
+        ),
+        ("#define LIVE".into(), Some("unrecognized C#")),
+        (
+            "#if false\n#else\n#region R\n#endregion\n#endif".into(),
+            None,
+        ),
+    ] {
+        let source = format!("class Existing {{}}\n{body}\n");
+        fs::write(&path, &source)?;
+        for row in evaluate(&path) {
+            if row.test_id == "f67f0615-6c77-bf42-d136-e4892be0764c"
+                && let Some(witness) = expected
+            {
+                assert!(
+                    matches!(&row.outcome, Outcome::Failed { kind: FailureKind::Assertion, message } if message.contains(WORKTREE) && message.contains(witness)),
+                    "{row:?}"
+                );
+            } else {
+                assert_eq!(row.outcome, Outcome::Passed);
+            }
+        }
+        assert_eq!(fs::read_to_string(&path)?, source);
+    }
+    Ok(())
+}
+
+#[test]
+fn incomplete_conditions_do_not_hide_behind_an_earlier_true_arm() {
+    for condition in ["(false", "((false)", "LIVE &&", "@LIVE", "true && (true"] {
+        let source = format!("#if true\nclass T {{}}\n#elif {condition}\n#endif");
+        assert!(
+            inspect(WORKTREE, &source)
+                .first()
+                .is_some_and(|h| h.operation == "unrecognized C#"),
+            "{source}"
+        );
+    }
+}
+
+#[test]
+fn nested_alternatives_never_enable_a_child_of_a_disabled_parent() {
+    for test in ["true", "false", "LIVE", "!LIVE"] {
+        let source = format!(
+            "#if false\n#if {test}\n{FETCH}\n#else\n{FETCH}\n#endif\n#else\nclass T {{}}\n#endif"
+        );
+        assert!(inspect(WORKTREE, &source).is_empty(), "{source}");
+    }
+    let source = format!("#if true\nclass T {{}}\n#elif true\n{FETCH}\n#else\n{FETCH}\n#endif");
+    assert!(inspect(WORKTREE, &source).is_empty());
+}

@@ -352,14 +352,34 @@ pub fn inspect(path: &str, source: &str) -> Vec<Finding> {
     let mut calls = Vec::new();
     let mut starts = Vec::new();
     let mut regions = 0;
+    let first = first_token(root);
     walk(root, |n| {
+        if matches!(n.kind(), "preproc_define" | "preproc_undef")
+            && !policy::symbol_position(n.start_byte(), first)
+        {
+            out.add(
+                n,
+                "unrecognized C#",
+                "CS1032: Cannot define or undefine preprocessor symbols after first token in file",
+            );
+        }
         if matches!(n.kind(), "preproc_region" | "preproc_endregion") {
             match region(regions, 0, n.kind() == "preproc_region") {
                 Ok(next) => regions = next,
                 Err(message) => out.add(n, "unrecognized C#", message),
             }
         }
-        if n.is_error() || n.is_missing() || n.kind() == "preproc_error" {
+        if n.is_error()
+            || n.is_missing()
+            || matches!(
+                n.kind(),
+                "preproc_error"
+                    | "preproc_if"
+                    | "preproc_else"
+                    | "preproc_endif"
+                    | "preproc_invalid"
+            )
+        {
             out.add(
                 n,
                 "unrecognized C#",

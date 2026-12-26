@@ -359,4 +359,43 @@ pub fn region_depth(depth: usize, floor: usize, opening: bool) -> (next: Option<
         if depth == usize::MAX { None } else { Some(depth + 1) }
     } else if depth <= floor { None } else { Some(depth - 1) }
 }
+
+/// Disabled text has no lexical shields. In a live arm a comment or
+/// literal can own the line-leading hash.
+pub fn directive_visible(active: bool, in_text: bool) -> (visible: bool)
+    ensures visible == (!active || !in_text),
+{
+    !(active && in_text)
+}
+
+/// Select at most one arm, and never activate a child of an inactive arm.
+pub fn select_arm(parent: bool, taken: bool, matches: bool) -> (active: bool)
+    ensures
+        active == (parent && !taken && matches),
+        taken ==> !active,
+        !parent ==> !active,
+{
+    if taken { false } else { parent && matches }
+}
+
+/// Each arm must balance its own regions. Only endif may follow a final else.
+pub fn boundary(regions: usize, had_else: bool, closing: bool, elif: bool, empty: bool) -> (ok: bool)
+    ensures ok == (regions == 0 && (closing || !had_else) && (elif || empty)),
+{
+    regions == 0 && (empty || elif) && !(had_else && !closing)
+}
+
+/// A definition or removal requires a single identifier. Conditional
+/// expressions may use the full expression grammar.
+pub fn valid_argument(complete: bool, symbol: bool, identifier: bool) -> (ok: bool)
+    ensures ok == (complete && (!symbol || identifier)),
+{
+    complete && (identifier || !symbol)
+}
+
+pub fn symbol_position(offset: usize, first_token: usize) -> (ok: bool)
+    ensures ok == (offset < first_token),
+{
+    offset < first_token
+}
 } // verus!
