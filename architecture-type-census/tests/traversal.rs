@@ -870,12 +870,15 @@ impl architecture_source_graph::binding::CensusReferences for Catalog {
     }
 }
 
-fn graph(rows: &[(&str, &str)]) -> architecture_type_census::Observation {
-    let catalog = Catalog {
+fn catalog() -> Catalog {
+    Catalog {
         public: REFS.iter().map(|s| s.to_string()).collect(),
         roots: ["System".into(), "Hidden".into()].into(),
-    };
-    selected(rows, &catalog)
+    }
+}
+
+fn graph(rows: &[(&str, &str)]) -> architecture_type_census::Observation {
+    selected(rows, &catalog())
 }
 
 fn selected(rows: &[(&str, &str)], catalog: &Catalog) -> architecture_type_census::Observation {
@@ -1128,15 +1131,97 @@ fn selected_fifo_never_waits_for_a_writer_or_supplies_an_empty_source() {
         full_path: &alias,
     }];
     assert_eq!(
-        METHOD
-            .execute_graph(
-                &files,
-                &Catalog {
-                    public: REFS.iter().map(|s| s.to_string()).collect(),
-                    roots: ["System".into(), "Hidden".into()].into()
-                }
-            )
-            .outcome,
+        METHOD.execute_graph(&files, &catalog()).outcome,
         Outcome::Passed
     );
+}
+
+#[test]
+fn acquire_the_complete_catalog_once_after_the_last_source_and_retry_fresh() {
+    let calls = std::cell::Cell::new(0);
+    let acquire = || -> Result<Catalog, String> {
+        calls.set(calls.get() + 1);
+        Err("bad catalog".into())
+    };
+    with_files(
+        &[
+            (PROD, "public class Kept {}"),
+            (USE, "class Use { Kept x; }"),
+        ],
+        |files| {
+            let path = files[1].full_path;
+            let before = METHOD.execute_graph(files, &catalog());
+            assert_eq!(before.outcome, Outcome::Passed);
+            fs::remove_file(path).unwrap();
+            let read = METHOD.execute_graph_with(files, acquire);
+            assert_eq!(calls.get(), 0);
+            assert!(
+                matches!(read.outcome,Outcome::Failed{kind: FailureKind::InvalidOperation,ref message} if message.contains(USE))
+            );
+            fs::write(path, "class Use { Kept x; }").unwrap();
+            let bad = METHOD.execute_graph_with(files, acquire);
+            assert_eq!(calls.get(), 1);
+            assert_eq!(
+                bad.outcome,
+                Outcome::Error {
+                    message: "bad catalog".into()
+                }
+            );
+            assert!(bad.census.is_empty());
+            for text in ["class Use {}", "class Use { Kept x; }"] {
+                fs::write(path, text).unwrap();
+                let direct = METHOD.execute_graph(files, &catalog());
+                let lazy = METHOD.execute_graph_with(files, || Ok(catalog()));
+                assert_eq!(lazy.outcome, direct.outcome);
+                assert_eq!(lazy.census, direct.census);
+                assert_eq!(lazy.test_id, METHOD.test_id);
+                assert_eq!(lazy.outcome == Outcome::Passed, text.contains("Kept"));
+            }
+        },
+    );
+}
+
+#[test]
+fn resolve_parents_before_following_aliases_when_reading_selected_sources() {
+    let temp = tempfile::tempdir().unwrap();
+    let root = temp.path().join("host");
+    let other = temp.path().join("other");
+    fs::create_dir(&root).unwrap();
+    fs::create_dir_all(other.join("sub")).unwrap();
+    std::os::unix::fs::symlink(other.join("sub"), root.join("via")).unwrap();
+    fs::write(root.join("owner"), "public class Kept {}").unwrap();
+    for (host, alternate, passed) in [
+        ("class D {}", "class D { Kept f; }", false),
+        ("class D { Kept f; }", "class D {}", true),
+    ] {
+        fs::write(root.join("input"), host).unwrap();
+        fs::write(other.join("input"), alternate).unwrap();
+        for path in ["via/../input", "absent/../input", "input"] {
+            let files = [
+                File {
+                    relative_path: PROD,
+                    full_path: &root.join("owner"),
+                },
+                File {
+                    relative_path: USE,
+                    full_path: &root.join(path),
+                },
+            ];
+            let result = METHOD.execute_graph(&files, &catalog());
+            if passed {
+                assert_eq!(result.outcome, Outcome::Passed, "{path}");
+            } else {
+                assert!(
+                    matches!(
+                        result.outcome,
+                        Outcome::Failed {
+                            kind: FailureKind::Assertion,
+                            ..
+                        }
+                    ),
+                    "{path}: {result:?}"
+                );
+            }
+        }
+    }
 }

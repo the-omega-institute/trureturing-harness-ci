@@ -1,12 +1,6 @@
 //! Read the selected logical files in the original enumeration order.
 use crate::policy;
-use std::{
-    collections::HashSet,
-    fs,
-    io::{self, Read},
-    os::unix::fs::OpenOptionsExt,
-    path::Path,
-};
+use std::{collections::HashSet, path::Path};
 
 /// One member of the complete authenticated enumeration. The physical path
 /// may be content-addressed and need not have the logical extension.
@@ -68,27 +62,6 @@ fn decode(raw: Vec<u8>) -> String {
     }
 }
 
-// A tracked name can designate a FIFO. Never block waiting for its writer,
-// even if the entry changes between the metadata check and open.
-fn read_source(path: &Path) -> io::Result<Vec<u8>> {
-    let regular = |m: fs::Metadata| {
-        if m.is_file() {
-            Ok(())
-        } else {
-            Err(io::Error::other("expected a regular source file"))
-        }
-    };
-    regular(fs::metadata(path)?)?;
-    let mut file = fs::OpenOptions::new()
-        .read(true)
-        .custom_flags(rustix::fs::OFlags::NONBLOCK.bits() as i32)
-        .open(path)?;
-    regular(file.metadata()?)?;
-    let mut bytes = Vec::new();
-    file.read_to_end(&mut bytes)?;
-    Ok(bytes)
-}
-
 pub(crate) fn read<'a>(files: &[File<'a>]) -> Result<Vec<Source<'a>>, String> {
     let mut sources = Vec::new();
     let mut seen = HashSet::new();
@@ -100,7 +73,7 @@ pub(crate) fn read<'a>(files: &[File<'a>]) -> Result<Vec<Source<'a>>, String> {
         if !seen.insert(path) {
             return Err(format!("duplicate selected source: {path}"));
         }
-        let bytes = read_source(file.full_path)
+        let bytes = architecture_checkout::read_input(file.full_path)
             .map_err(|error| format!("{path} ({}): {error}", file.full_path.display()))?;
         sources.push(Source {
             path,

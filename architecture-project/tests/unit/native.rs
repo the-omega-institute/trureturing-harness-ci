@@ -1673,7 +1673,7 @@ fn entry_selection_is_lazy_and_protects_missing_inputs() {
 }
 
 #[test]
-fn entry_export_preserves_each_missing_file_and_its_parent() {
+fn inventory_exports_preserve_each_missing_file_and_its_parent() {
     use crate::platform::Assembly;
     use std::os::unix::fs::symlink;
     let temp = tempfile::tempdir().unwrap();
@@ -1728,7 +1728,9 @@ fn entry_export_preserves_each_missing_file_and_its_parent() {
     };
     let pinned = |plan: &Plan, output: &Path| execute_pinned(plan, input, pins, Some(output));
     let parent = runtime.parent().unwrap();
+    let census = Plan::select(|id| id.test_id == census::METHOD.test_id);
     let sibling = parent.join("results");
+    assert!(pinned(&census, &sibling).is_err());
     assert!(run(&entry, &sibling).is_err());
     assert!(pinned(&entry, &sibling).is_err());
     assert!(!parent.exists());
@@ -1742,6 +1744,8 @@ fn entry_export_preserves_each_missing_file_and_its_parent() {
                 .join("out"),
         ] {
             for _ in 0..2 {
+                let blocked = pinned(&census, &output).unwrap_err();
+                assert!(blocked.to_string().contains("inventory input"), "{blocked}");
                 assert!(pinned(&entry, &output).is_err());
                 let err = run(&entry, &output).unwrap_err();
                 assert!(err.to_string().contains("inventory input"), "{err}");
@@ -1756,4 +1760,114 @@ fn entry_export_preserves_each_missing_file_and_its_parent() {
     assert_eq!(run(&entry, &safe).unwrap().summary.exit, 2);
     assert_eq!(pinned(&other, &runtime).unwrap().summary.exit, 0);
     assert_eq!(run(&other, &runtime).unwrap().summary.exit, 0);
+}
+
+#[test]
+fn census_requires_the_pinned_runner_and_keeps_independent_rows() {
+    use crate::platform::{PinnedReferences, ReferenceManifest};
+    let temp = tempfile::tempdir().unwrap();
+    let root = temp.path();
+    let input = ProjectInputs {
+        commands: invalid(root),
+        assemblies: root,
+        registered: &[],
+    };
+    let group = ReferenceManifest {
+        root,
+        sha256: [0; 32],
+        files: &[],
+    };
+    let pins = PinnedReferences {
+        framework: group,
+        application: group,
+    };
+    let plan = Plan::from_filter(Some("ProductionTypesAreNotReferencedOnlyByTests")).unwrap();
+    assert_eq!(plan.cases().len(), 1);
+    let id = plan.cases()[0].test_id;
+    let output = root.join("results");
+    assert!(execute_project(&plan, input, Some(&output)).is_err());
+    assert!(execute_referenced(&plan, input, &[], &[], Some(&output)).is_err());
+    assert!(!output.exists());
+    let git_error = || CaseResult::Error("expected an absolute Git executable".into());
+    let run = execute_pinned(&plan, input, pins, None).unwrap();
+    assert_eq!(
+        run.summary,
+        Summary {
+            executed: 0,
+            methods: 0,
+            exit: 2
+        }
+    );
+    assert_eq!(run.results, [git_error()]);
+    assert!(run.directory.is_none());
+    let other = graph::METHODS[0].test_id();
+    let pair = Plan::select(|x| x.test_id == id || x.test_id == other);
+    let run = execute_pinned(&pair, input, pins, Some(&output)).unwrap();
+    assert_eq!(
+        run.summary,
+        Summary {
+            executed: 1,
+            methods: 1,
+            exit: 2
+        }
+    );
+    for (case, result) in pair.cases().iter().zip(run.results) {
+        if case.test_id == id {
+            assert_eq!(result, git_error());
+        } else {
+            assert_eq!(result, CaseResult::Passed);
+        }
+    }
+    let report = fs::read_to_string(run.directory.unwrap().join("canonical.trx")).unwrap();
+    assert!(report.contains(id));
+    assert!(report.contains(other));
+    assert!(report.contains("expected an absolute Git executable"));
+}
+
+#[test]
+fn only_the_census_uses_the_full_pinned_projection() {
+    for id in crate::execution::CASES {
+        let selected = id.method_name == census::METHOD.method_name;
+        assert_eq!(selected, id.test_id == census::METHOD.test_id);
+        for pinned in [false, true] {
+            for route in [false, true] {
+                let expected = if selected { pinned && route } else { !route };
+                assert_eq!(
+                    policy::census_route(id.test_id.as_bytes(), route, pinned),
+                    expected
+                );
+            }
+        }
+    }
+    assert!(!policy::census_route(
+        &census::METHOD.test_id.as_bytes()[..35],
+        true,
+        true
+    ));
+}
+
+#[test]
+fn census_keeps_failures_distinct_from_unknown_bindings() {
+    use census::{FailureKind as Kind, Outcome as Event};
+    let failure = |kind| {
+        CaseResult::from(Event::Failed {
+            kind,
+            message: "detail".into(),
+        })
+    };
+    assert_eq!(
+        failure(Kind::Assertion),
+        CaseResult::Assertion("detail".into())
+    );
+    assert_eq!(
+        failure(Kind::InvalidOperation),
+        CaseResult::InvalidOperation("System.InvalidOperationException : detail".into())
+    );
+    assert_eq!(
+        CaseResult::from(Event::Error {
+            message: "unresolved".into()
+        }),
+        CaseResult::Error("unresolved".into())
+    );
+    assert_eq!(CaseResult::from(Event::Passed), CaseResult::Passed);
 }

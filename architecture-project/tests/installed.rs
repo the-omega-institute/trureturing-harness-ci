@@ -272,6 +272,43 @@ fn reference_order(host: &Path) {
         framework: missing,
         application: missing,
     };
+    let census = Plan::select(|id| id.test_id == architecture_type_census::METHOD.test_id);
+    assert_eq!(census.cases().len(), 1);
+    for present in [false, true, false] {
+        if present {
+            put(&source, "public class Kept {}");
+        }
+        let run = native::execute_pinned(&census, inputs, pins, Some(&report)).unwrap();
+        assert_eq!(fs::read(&visits).unwrap(), b"iu");
+        fs::remove_file(&visits).unwrap();
+        match (&run.results[..], present) {
+            ([CaseResult::InvalidOperation(message)], false) => {
+                assert!(message.contains("registered.cs"));
+                assert_eq!((run.summary.exit, run.summary.executed), (1, 1));
+            }
+            ([CaseResult::Error(message)], true) => {
+                assert!(message.contains("framework references"));
+                assert_eq!((run.summary.exit, run.summary.executed), (2, 0));
+                fs::remove_file(&source).unwrap();
+            }
+            other => panic!("{other:?}"),
+        }
+        let xml = fs::read_to_string(run.directory.unwrap().join("canonical.trx")).unwrap();
+        let doc = roxmltree::Document::parse(&xml).unwrap();
+        let mut results = doc
+            .descendants()
+            .filter(|n| n.has_tag_name("UnitTestResult"));
+        let row = results.next().unwrap();
+        assert_eq!(
+            row.attribute("testId"),
+            Some(architecture_type_census::METHOD.test_id)
+        );
+        assert_eq!(
+            row.attribute("outcome"),
+            Some(if present { "Error" } else { "Failed" })
+        );
+        assert!(results.next().is_none());
+    }
     for pinned in [false, true] {
         for root in [None, Some(Path::new("")), Some(report.as_path())] {
             for step in 0..4 {

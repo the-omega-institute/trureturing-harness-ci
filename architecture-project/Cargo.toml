@@ -9,6 +9,7 @@ publish = false
 architecture-entries = { path = "../architecture-entries" }
 architecture-remote-state = { path = "../architecture-remote-state" }
 architecture-source-graph = { path = "../architecture-source-graph" }
+trureturing-architecture-type-census = { path = "../architecture-type-census" }
 check-fast-policy = { path = "../check-fast-policy" }
 cildec = "=0.1.0"
 architecture-checkout = { path = "../architecture-checkout" }

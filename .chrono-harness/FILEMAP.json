@@ -5357,6 +5357,10 @@
         {
           "kind": "test-execution",
           "to": "test:instruction-contract-project-tests"
+        },
+        {
+          "kind": "test-execution",
+          "to": "test:architecture-type-census-tests"
         }
       ]
     },
@@ -5427,6 +5431,10 @@
         {
           "kind": "test-execution",
           "to": "test:instruction-contract-project-tests"
+        },
+        {
+          "kind": "test-execution",
+          "to": "test:architecture-type-census-tests"
         }
       ]
     },
@@ -5459,6 +5467,10 @@
         {
           "kind": "test-execution",
           "to": "test:instruction-contract-project-tests"
+        },
+        {
+          "kind": "test-execution",
+          "to": "test:architecture-type-census-tests"
         }
       ]
     },
@@ -5491,6 +5503,10 @@
         {
           "kind": "test-execution",
           "to": "test:instruction-contract-project-tests"
+        },
+        {
+          "kind": "test-execution",
+          "to": "test:architecture-type-census-tests"
         }
       ]
     },
@@ -5523,6 +5539,10 @@
         {
           "kind": "test-execution",
           "to": "test:instruction-contract-project-tests"
+        },
+        {
+          "kind": "test-execution",
+          "to": "test:architecture-type-census-tests"
         }
       ]
     },
@@ -5555,6 +5575,10 @@
         {
           "kind": "test-execution",
           "to": "test:instruction-contract-project-tests"
+        },
+        {
+          "kind": "test-execution",
+          "to": "test:architecture-type-census-tests"
         }
       ]
     },
@@ -5587,6 +5611,10 @@
         {
           "kind": "test-execution",
           "to": "test:instruction-contract-project-tests"
+        },
+        {
+          "kind": "test-execution",
+          "to": "test:architecture-type-census-tests"
         }
       ]
     },
@@ -5637,6 +5665,10 @@
         {
           "kind": "test-execution",
           "to": "test:architecture-type-census-tests"
+        },
+        {
+          "kind": "test-execution",
+          "to": "test:architecture-project-tests"
         }
       ]
     },
@@ -5687,6 +5719,10 @@
         {
           "kind": "test-execution",
           "to": "test:architecture-type-census-tests"
+        },
+        {
+          "kind": "test-execution",
+          "to": "test:architecture-project-tests"
         }
       ]
     },
@@ -5699,6 +5735,10 @@
         {
           "kind": "test-execution",
           "to": "test:architecture-type-census-tests"
+        },
+        {
+          "kind": "test-execution",
+          "to": "test:architecture-project-tests"
         }
       ]
     },
@@ -5711,6 +5751,10 @@
         {
           "kind": "test-execution",
           "to": "test:architecture-type-census-tests"
+        },
+        {
+          "kind": "test-execution",
+          "to": "test:architecture-project-tests"
         }
       ]
     },
@@ -5723,6 +5767,10 @@
         {
           "kind": "test-execution",
           "to": "test:architecture-type-census-tests"
+        },
+        {
+          "kind": "test-execution",
+          "to": "test:architecture-project-tests"
         }
       ]
     },
@@ -5735,6 +5783,10 @@
         {
           "kind": "test-execution",
           "to": "test:architecture-type-census-tests"
+        },
+        {
+          "kind": "test-execution",
+          "to": "test:architecture-project-tests"
         }
       ]
     },
