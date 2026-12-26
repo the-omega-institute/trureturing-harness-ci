@@ -78,7 +78,7 @@ containing an unsupported case fail as a whole.
 Only [`native::execute_pinned`](src/native.rs) routes all 53 cases from 47
 methods. It runs [the type census](../architecture-type-census/README.md)
 on a fresh ordered file enumeration, including Blueprint. It reads the
-selected sources before acquiring both reference projections together.
+selected sources before acquiring the reference facts in one pass.
 Every selected case requires exactly one producer. A missing binding
 produces an Error even if the other 52 cases pass. The runner continues
 independent cases, returns exit 2, and counts only completed outcomes
@@ -112,8 +112,8 @@ row with LF, including the last.
 Reject empty fields, embedded NUL, tab, CR or LF, empty groups, duplicate
 assembly names or MVIDs and paths other than the exact immediate child.
 Verify both lists before reading either group's assemblies. Use regular
-files and reject leaf symlinks. Call `PinnedReferences::facts` for both
-census projections from the same invocation. Verus proves field encoding,
+files and reject leaf symlinks. Call `PinnedReferences::facts` for the
+census projections in one invocation. Verus proves field encoding,
 the ordered prefix of rows fed to the hash and the pin and cardinality
 decisions. The issuer, path and row extraction, distinct counts, hash
 implementation, filesystem and metadata reader remain trusted.
@@ -129,8 +129,14 @@ absence of namespaces, nonpublic types or forwarded types.
 
 For the census, the project passes a private adapter around the
 `ReferenceFacts` obtained by one call to `PinnedReferences::facts`.
-This keeps both projections in the same compilation. Its `public_types()`
-and `occupied_roots()` views share the same bytes and identity checks.
+The adapter consumes `public_types()` and `occupied_roots()`. The same
+object exposes `public_interfaces()`, the subset of public top-level
+definitions marked as interfaces. Names retain the exact namespace,
+case and CLR arity used in `public_types()`. A forwarded name alone
+does not identify an interface. Implementation relationships require
+separate evidence. All three views share one authenticated read of
+each assembly.
+
 Each top-level definition, including an inaccessible one, contributes
 its first namespace segment or its global type name without CLR arity.
 Names are case-sensitive. A forwarder occupies its declared root even
@@ -144,9 +150,9 @@ rejects empty root evidence, inconsistent exports, metadata deltas and
 additional metadata-bearing modules. The graph must still check source
 declarations, aliases and scope at the use site. The public-only
 `platform::references` API remains independent of those extra checks.
-Verus checks the supplied counts, root classification, byte boundaries
-and export parent decisions. The table walk and set construction remain
-outside the proof.
+Verus checks the supplied counts, public visibility and interface kind,
+root classification, byte boundaries and export parent decisions.
+The table walk and set construction remain outside the proof.
 
 Reference failures and incomplete binding produce an Error with exit 2
 and no executed case. Project and source failures take precedence and
