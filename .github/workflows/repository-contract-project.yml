@@ -1,0 +1,72 @@
+name: Repository contract project
+on:
+  pull_request:
+    paths:
+      - 'repository-contract-project/**'
+      - 'trx-writer/Cargo.toml'
+      - 'trx-writer/src/**'
+      - '.github/workflows/repository-contract-project.yml'
+      - '.config/mise/conf.d/chrono-harness.toml'
+  push:
+    branches: [dev]
+    paths:
+      - 'repository-contract-project/**'
+      - 'trx-writer/Cargo.toml'
+      - 'trx-writer/src/**'
+      - '.github/workflows/repository-contract-project.yml'
+      - '.config/mise/conf.d/chrono-harness.toml'
+permissions:
+  contents: read
+jobs:
+  command:
+    strategy:
+      matrix:
+        include:
+          - runner: ubuntu-24.04
+            platform: linux-x86_64
+          - runner: ubuntu-24.04-arm
+            platform: linux-aarch64
+          - runner: macos-15
+            platform: macos-aarch64
+    runs-on: ${{ matrix.runner }}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+        with:
+          persist-credentials: false
+      - uses: jdx/mise-action@138657d3802327733c2c415677eb495ff96a46ca
+        if: matrix.platform != 'linux-aarch64'
+        with:
+          version: 2026.11.12
+          install: false
+          cache: false
+      - name: Build and test the standalone command
+        working-directory: repository-contract-project
+        run: |
+          cargo fmt --check
+          cargo test --locked -j2
+          cargo build --release --locked -j2
+      - name: Verify selection, caller linkage and checksums and exit status
+        if: matrix.platform != 'linux-aarch64'
+        run: |
+          rustup toolchain install 1.95.0 --profile minimal
+          mise trust
+          mise install http:verus
+          "$(mise which verus)" --crate-type=lib --no-cheating --no-external-by-default \
+            repository-contract-project/src/policy.rs -o "$RUNNER_TEMP/repository-contract-policy.rlib"
+      - name: Package only the independent selector
+        working-directory: repository-contract-project
+        run: |
+          mkdir -p "$RUNNER_TEMP/selector"
+          source="$RUNNER_TEMP/source.tar.gz"
+          curl -fsSL https://github.com/the-omega-institute/trureturing-tools/archive/0fec2a109572746575deca258deb22cbe4aa9116.tar.gz -o "$source"
+          target/release/prepare-callers "$source" "$RUNNER_TEMP/selector/callers.json"
+          target/release/prepare-callers "$source" "$RUNNER_TEMP/repeated.json"
+          cmp "$RUNNER_TEMP/selector/callers.json" "$RUNNER_TEMP/repeated.json"
+          chmod 644 "$RUNNER_TEMP/selector/callers.json"
+          cp target/release/trureturing-admission LICENSE "$RUNNER_TEMP/selector/"
+          tar -czf "$RUNNER_TEMP/repository-contract-project-${{ matrix.platform }}.tar.gz" -C "$RUNNER_TEMP/selector" trureturing-admission LICENSE callers.json
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9
+        with:
+          name: repository-contract-project-${{ matrix.platform }}
+          path: ${{ runner.temp }}/repository-contract-project-${{ matrix.platform }}.tar.gz
+          if-no-files-found: error

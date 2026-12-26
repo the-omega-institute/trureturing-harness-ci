@@ -29,6 +29,8 @@
     "research-amend-tests",
     "compile-proof",
     "compile-proof-tests",
+    "repository-contract-project",
+    "repository-contract-project-tests",
     "native-cache-project",
     "native-cache-project-tests",
     "trx-writer",
@@ -100,6 +102,43 @@
           "argv": [
             "-c",
             "cd compile-proof && exec cargo test --locked -j2"
+          ]
+        }
+      }
+    },
+    {
+      "id": "repository-contract-project",
+      "kind": "production",
+      "language": "rust",
+      "root": "repository-contract-project",
+      "test_project": "repository-contract-project-tests",
+      "actions": {
+        "build": {
+          "operation": "build.repository-contract-project",
+          "tool": "sh",
+          "argv": [
+            "-c",
+            "cd repository-contract-project && exec cargo build --release --locked -j2"
+          ]
+        }
+      }
+    },
+    {
+      "id": "repository-contract-project-tests",
+      "kind": "test",
+      "language": "rust",
+      "root": "repository-contract-project/tests",
+      "tests_for": "repository-contract-project",
+      "test_groups": {
+        "repository-contract-project-tests": "execute"
+      },
+      "actions": {
+        "execute": {
+          "operation": "test.repository-contract-project",
+          "tool": "sh",
+          "argv": [
+            "-c",
+            "cd repository-contract-project && cargo test --locked -j2 && mkdir -p target && exec verus --crate-type=lib --no-cheating --no-external-by-default src/policy.rs -o target/librepository_contract_policy.rlib"
           ]
         }
       }
