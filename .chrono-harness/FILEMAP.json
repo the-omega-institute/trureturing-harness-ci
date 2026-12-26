@@ -3745,6 +3745,30 @@
       ]
     },
     {
+      "path": "architecture-policy/src/dependencies/metadata.rs",
+      "owner": "architecture-policy",
+      "surface": "product",
+      "cost": "unmeasured",
+      "edges": [
+        {
+          "kind": "test-execution",
+          "to": "test:architecture-cold-build-tests"
+        },
+        {
+          "kind": "test-execution",
+          "to": "test:architecture-policy-tests"
+        },
+        {
+          "kind": "test-execution",
+          "to": "test:architecture-project-tests"
+        },
+        {
+          "kind": "test-execution",
+          "to": "test:architecture-entries-tests"
+        }
+      ]
+    },
+    {
       "path": "architecture-policy/src/diagnostic.rs",
       "owner": "architecture-policy",
       "surface": "product",

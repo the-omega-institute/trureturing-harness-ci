@@ -95,7 +95,23 @@ release. A different build can preserve the display names while changing
 module IDs and file digests. Never infer the reference set from adjacent
 DLLs, test adapters or names mentioned in TypeRef records.
 
-Use [`native::execute_pinned`](src/native.rs) for presented lists. Supply
+[`native::execute_metadata`](src/native.rs) runs the plan on metadata tables.
+The issuer uses [the Rust extractor](../architecture-policy/src/dependencies/metadata.rs)
+on each authenticated input. Each `.ecma335` file contains the table stream
+and the strings, GUID and blob heaps. It excludes PE sections, executable
+method bodies, resources and the user string heap. The issuer must verify
+the provenance and redistribution terms for each input before release.
+
+Use the ordered manifests below with the new basenames and file digests.
+Supply the corresponding platform's Lean budget data in `lean_assembly`.
+The budget reader checks the three allowed table digests. The issuer binds
+the selected digest to the platform. The five dependency cases authenticate
+the lists and read only their selected application file. Both censuses use
+the full selection. A missing or invalid input cannot trigger PE lookup.
+Verus checks digest equality and the format discriminator on supplied bytes.
+The issuer, digest computation, extraction and table parsing remain trusted.
+
+Use [`native::execute_pinned`](src/native.rs) for PE files. For either route supply
 [`PinnedReferences`](src/platform.rs) with a separately authenticated
 absolute installation root and SHA-256 pin for each group. The application
 root must match `ProjectInputs.assemblies`. The caller selects both pins
@@ -107,7 +123,7 @@ or BOM. Separate the following fields by a single tab and terminate every
 row with LF, including the last.
 
 1. The exact scope, `framework` or `application`
-2. The DLL basename, including the extension
+2. The file basename including its `.dll` or `.ecma335` extension
 3. The assembly display identity with version, culture and public key token
 4. The lowercase hyphenated MVID
 5. The lowercase SHA-256 of the file

@@ -2,8 +2,9 @@
 mod extensions;
 pub use extensions::ExtensionFacts;
 
+use crate::policy::ReferenceForm;
 use crate::policy::{self, MetadataRoot, ReferenceStep};
-use architecture_policy::dependencies::assembly_metadata;
+use architecture_policy::dependencies::{assembly_metadata, metadata_only};
 use cildec::{
     Guid, Metadata, TableId,
     tables::{ExportedTypeRow, FileRow, NestedClassRow, TypeDefRow},
@@ -17,7 +18,8 @@ use std::{
 
 /// One selected file with expectations from the caller's authenticated inventory.
 /// Use an absolute path without parent components, named for the assembly
-/// (for example, `System.Runtime.dll`).
+/// (for example, `System.Runtime.dll` for a PE reference or
+/// `System.Runtime.ecma335` for the metadata-only entry).
 /// The full display identity includes version, culture and public key token.
 /// Supply a hyphenated MVID and a SHA-256 digest, both in lowercase hexadecimal.
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
@@ -45,10 +47,20 @@ pub struct PinnedReferences<'a> {
     pub application: ReferenceManifest<'a>,
 }
 
+impl ReferenceForm {
+    fn suffix(self) -> &'static str {
+        match self {
+            Self::Image => ".dll",
+            Self::Tables => ".ecma335",
+        }
+    }
+}
+
 impl ReferenceManifest<'_> {
     fn check(
         self,
         scope: &str,
+        form: ReferenceForm,
         owners: &mut HashSet<String>,
         modules: &mut HashSet<String>,
     ) -> Result<(), String> {
@@ -62,7 +74,7 @@ impl ReferenceManifest<'_> {
                 .path
                 .file_name()
                 .and_then(|name| name.to_str())
-                .filter(|name| name.len() > 4 && name.ends_with(".dll"))
+                .filter(|name| name.len() > form.suffix().len() && name.ends_with(form.suffix()))
                 .ok_or_else(|| format!("Invalid {scope} reference name."))?;
             let expected = self.root.join(name);
             if !policy::same_bytes(
@@ -99,15 +111,20 @@ impl ReferenceManifest<'_> {
 }
 
 impl PinnedReferences<'_> {
-    fn validate(self) -> Result<(), String> {
+    fn check_lists(self, form: ReferenceForm) -> Result<(), String> {
         // Finish checking both lists, including files with no visible types,
         // before consulting the filesystem for either one.
         let mut owners = HashSet::new();
         let mut modules = HashSet::new();
         self.framework
-            .check("framework", &mut owners, &mut modules)?;
+            .check("framework", form, &mut owners, &mut modules)?;
         self.application
-            .check("application", &mut owners, &mut modules)?;
+            .check("application", form, &mut owners, &mut modules)?;
+        Ok(())
+    }
+
+    fn validate(self, form: ReferenceForm) -> Result<(), String> {
+        self.check_lists(form)?;
         for file in self.framework.files.iter().chain(self.application.files) {
             let metadata = file
                 .path
@@ -125,8 +142,12 @@ impl PinnedReferences<'_> {
 
     /// Check both complete lists, then derive all views from the same images.
     pub fn facts(self) -> Result<ReferenceFacts, String> {
-        self.validate()?;
-        reference_facts(self.framework.files, self.application.files)
+        self.facts_as(ReferenceForm::Image)
+    }
+
+    pub(crate) fn facts_as(self, form: ReferenceForm) -> Result<ReferenceFacts, String> {
+        self.validate(form)?;
+        collect_facts(self.framework.files, self.application.files, form)
     }
 
     pub(crate) fn for_project(self, assemblies: &Path) -> Result<Self, String> {
@@ -139,9 +160,39 @@ impl PinnedReferences<'_> {
         Ok(self)
     }
 
-    pub(crate) fn public_types(self, assemblies: &Path) -> Result<Vec<String>, String> {
-        self.for_project(assemblies)?.validate()?;
-        references(self.framework.files, self.application.files)
+    pub(crate) fn public_types(
+        self,
+        assemblies: &Path,
+        form: ReferenceForm,
+    ) -> Result<Vec<String>, String> {
+        self.for_project(assemblies)?.validate(form)?;
+        read_selected(self.framework.files, self.application.files, form, None)
+    }
+
+    // An assembly dependency check reads just the designated application
+    // member. Check both manifests before opening it, even for a single row.
+    pub(crate) fn application_tables(self, root: &Path, owner: &str) -> Result<Vec<u8>, String> {
+        self.for_project(root)?.check_lists(ReferenceForm::Tables)?;
+        let name = format!("{owner}.ecma335");
+        let item = self
+            .application
+            .files
+            .iter()
+            .find(|item| item.path.file_name() == Some(name.as_ref()))
+            .ok_or_else(|| format!("Missing application reference {owner}."))?;
+        let entry = item
+            .path
+            .symlink_metadata()
+            .map_err(|e| format!("{}: {e}", item.path.display()))?;
+        if !entry.is_file() {
+            return Err(format!(
+                "Expected a regular reference file '{}'.",
+                item.path.display()
+            ));
+        }
+        let bytes = architecture_checkout::read_input(item.path).map_err(|e| e.to_string())?;
+        authenticated(*item, owner, &bytes, ReferenceForm::Tables)?;
+        Ok(bytes)
     }
 }
 
@@ -153,7 +204,7 @@ pub fn references(
     framework: &[Assembly<'_>],
     application: &[Assembly<'_>],
 ) -> Result<Vec<String>, String> {
-    read_selected(framework, application, None)
+    read_selected(framework, application, ReferenceForm::Image, None)
 }
 
 /// Views of one complete selection. Keep them together for each compilation.
@@ -201,8 +252,16 @@ pub fn reference_facts(
     framework: &[Assembly<'_>],
     application: &[Assembly<'_>],
 ) -> Result<ReferenceFacts, String> {
+    collect_facts(framework, application, ReferenceForm::Image)
+}
+
+fn collect_facts(
+    framework: &[Assembly<'_>],
+    application: &[Assembly<'_>],
+    form: ReferenceForm,
+) -> Result<ReferenceFacts, String> {
     let mut census = CensusFacts::default();
-    let public_types = read_selected(framework, application, Some(&mut census))?;
+    let public_types = read_selected(framework, application, form, Some(&mut census))?;
     Ok(ReferenceFacts {
         public_types,
         census,
@@ -212,6 +271,7 @@ pub fn reference_facts(
 fn read_selected(
     framework: &[Assembly<'_>],
     application: &[Assembly<'_>],
+    form: ReferenceForm,
     mut census: Option<&mut CensusFacts>,
 ) -> Result<Vec<String>, String> {
     if framework.is_empty() || application.is_empty() {
@@ -228,7 +288,11 @@ fn read_selected(
             // Check the raw suffix before the checkout reader normalizes
             // a trailing '/.' or cancels '..' across a symlink.
             if !item.path.is_absolute()
-                || !item.path.as_os_str().as_encoded_bytes().ends_with(b".dll")
+                || !item
+                    .path
+                    .as_os_str()
+                    .as_encoded_bytes()
+                    .ends_with(form.suffix().as_bytes())
                 || item.path.components().any(|c| c == Component::ParentDir)
             {
                 return Err(format!(
@@ -240,7 +304,7 @@ fn read_selected(
                 .path
                 .file_name()
                 .and_then(|s| s.to_str())
-                .and_then(|s| s.strip_suffix(".dll"))
+                .and_then(|s| s.strip_suffix(form.suffix()))
                 .filter(|name| !name.is_empty())
                 .ok_or_else(|| format!("Invalid assembly path '{}'.", item.path.display()))?;
             let repeat = paths
@@ -264,7 +328,7 @@ fn read_selected(
                 ReferenceStep::Read => {}
             }
             let bytes = architecture_checkout::read_input(item.path).map_err(|e| e.to_string())?;
-            authenticated(item, owner, &bytes)
+            authenticated(item, owner, &bytes, form)
                 .and_then(|metadata| {
                     let runtime = if scope == "framework" { framework } else { &[] };
                     add_types(&metadata, owner, &mut types, census.as_deref_mut(), runtime)
@@ -299,11 +363,20 @@ fn authenticated<'a>(
     item: Assembly<'_>,
     owner: &str,
     bytes: &'a [u8],
+    form: ReferenceForm,
 ) -> Result<Metadata<'a>, String> {
-    if !policy::same_bytes(digest(bytes).as_bytes(), item.sha256.as_bytes()) {
-        return Err("Assembly SHA-256 mismatch.".into());
+    if !policy::reference_allowed(
+        form,
+        bytes.get(..4).unwrap_or_default(),
+        digest(bytes).as_bytes(),
+        item.sha256.as_bytes(),
+    ) {
+        return Err("Assembly SHA-256 or representation mismatch.".into());
     }
-    let metadata = assembly_metadata(bytes, owner)?;
+    let metadata = match form {
+        ReferenceForm::Image => assembly_metadata(bytes, owner)?,
+        ReferenceForm::Tables => metadata_only(bytes, owner)?,
+    };
     let tables = metadata.tables();
     if tables.row_count(TableId::Module) != 1 {
         return Err("Expected one module definition.".into());
@@ -729,6 +802,120 @@ mod tests {
         }
     }
 
+    // Use the same synthetic declarations as the image reader. The data
+    // fixture has no executable header, resources or unreferenced sections.
+    fn tables_for(owner: &str, name: &str, tag: u8) -> Vec<u8> {
+        let pe = image(owner, name, tag);
+        let md = assembly_metadata(&pe, owner).unwrap();
+        let tables = md.tables();
+        let end = TableId::ALL
+            .iter()
+            .map(|id| {
+                let layout = tables.layout(*id);
+                layout.data_offset + layout.byte_size()
+            })
+            .max()
+            .unwrap()
+            .next_multiple_of(4);
+        let strings = md.strings().data();
+        let last = strings.iter().rposition(|byte| *byte != 0).unwrap();
+        let mut data = b"BSJB\x01\0\x01\0\0\0\0\0\x0c\0\0\0v4.0.30319\0\0\0\0\x04\0".to_vec();
+        let streams = [
+            ("#~", &tables.data()[..end]),
+            ("#Strings", &strings[..(last + 2).next_multiple_of(4)]),
+            ("#GUID", md.guids().data()),
+            ("#Blob", md.blobs().data()),
+        ];
+        let mut offset = data.len()
+            + streams
+                .iter()
+                .map(|(s, _)| 8 + (s.len() + 1).next_multiple_of(4))
+                .sum::<usize>();
+        for (stream, payload) in streams {
+            data.extend_from_slice(&(offset as u32).to_le_bytes());
+            data.extend_from_slice(&(payload.len() as u32).to_le_bytes());
+            data.extend_from_slice(stream.as_bytes());
+            data.resize((data.len() + 1).next_multiple_of(4), 0);
+            offset += payload.len();
+        }
+        for (_, payload) in streams {
+            data.extend_from_slice(payload);
+        }
+        data
+    }
+
+    #[test]
+    fn data_manifests_preserve_identity_and_never_fall_back_to_images() {
+        let dir = tempfile::tempdir().unwrap();
+        let f = tables_for("Fx", "Generic`1", 1);
+        let a = tables_for("App", "Entry", 2);
+        let fx = Assembly {
+            path: &dir.path().join("Fx.ecma335"),
+            identity: FX,
+            mvid: FX_ID,
+            sha256: &digest(&f),
+        };
+        let app = Assembly {
+            path: &dir.path().join("App.ecma335"),
+            identity: APP,
+            mvid: APP_ID,
+            sha256: &digest(&a),
+        };
+        fs::write(fx.path, &f).unwrap();
+        fs::write(app.path, &a).unwrap();
+        let framework = pin("framework", std::slice::from_ref(&fx));
+        let application = pin("application", std::slice::from_ref(&app));
+        let pins = PinnedReferences {
+            framework,
+            application,
+        };
+        let read = || pins.facts_as(ReferenceForm::Tables);
+        let check = || {
+            let got = read().unwrap();
+            with_files(|ff, aa| {
+                let expected = reference_facts(&[ff], &[aa]).unwrap();
+                assert_eq!(got.public_types(), expected.public_types());
+                assert_eq!(got.occupied_roots(), expected.occupied_roots());
+                assert_eq!(got.public_interfaces(), expected.public_interfaces());
+            });
+            assert_eq!(pins.application_tables(dir.path(), "App").unwrap(), a);
+        };
+        check();
+        assert!(pins.facts().is_err());
+        assert!(pins.application_tables(dir.path(), "Fx").is_err());
+        assert!(
+            pins.application_tables(&dir.path().join("other"), "App")
+                .is_err()
+        );
+        let bad = PinnedReferences {
+            framework: ReferenceManifest {
+                sha256: [0; 32],
+                ..framework
+            },
+            application,
+        };
+        assert!(bad.application_tables(dir.path(), "App").is_err());
+        fs::write(app.path, &f).unwrap();
+        assert!(read().is_err());
+        assert!(pins.application_tables(dir.path(), "App").is_err());
+        let binary = image("App", "Entry", 2);
+        fs::write(app.path, &binary).unwrap();
+        let reissued = Assembly {
+            sha256: &digest(&binary),
+            ..app
+        };
+        let updated = PinnedReferences {
+            framework,
+            application: pin("application", std::slice::from_ref(&reissued)),
+        };
+        assert!(updated.facts_as(ReferenceForm::Tables).is_err());
+        assert!(updated.application_tables(dir.path(), "App").is_err());
+        fs::remove_file(app.path).unwrap();
+        assert!(read().is_err());
+        fs::write(app.path, &a).unwrap();
+        check();
+    }
+
     #[test]
     fn complete_pins_precede_file_reads_and_bind_the_order_of_each_group() {
         with_files(|fx, app| {
@@ -856,7 +1043,7 @@ mod tests {
             let baseline = reference_facts(&[fx], &[app]).unwrap();
             let compare = || {
                 assert_eq!(
-                    selection.public_types(root).unwrap(),
+                    selection.public_types(root, ReferenceForm::Image).unwrap(),
                     baseline.public_types()
                 );
                 let current = selection.facts().unwrap();
@@ -867,7 +1054,11 @@ mod tests {
             compare();
             let alias = root.join("alias");
             fs::create_dir(&alias).unwrap();
-            assert!(selection.public_types(&alias).is_err());
+            assert!(
+                selection
+                    .public_types(&alias, ReferenceForm::Image)
+                    .is_err()
+            );
             let copy = alias.join("App.dll");
             fs::copy(app.path, &copy).unwrap();
             for path in [

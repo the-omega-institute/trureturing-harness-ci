@@ -35,6 +35,54 @@ pub fn equal(a: &[u8], b: &[u8]) -> (ok: bool)
     true
 }
 
+/// Only a PE reader may see the optional user string stream. All retained
+/// streams appear exactly once, in the same order in either input layout.
+pub(crate) fn metadata_stream(pe: bool, count: usize, slot: usize, name: &[u8])
+    -> (retain: Option<bool>)
+    ensures
+        retain == Some(true) <==> (
+            (count == 4 || (pe && count == 5)) && (
+                (slot == 0 && (name@ == "#~".spec_bytes() || name@ == "#-".spec_bytes()))
+                || (slot == 1 && name@ == "#Strings".spec_bytes())
+                || (slot + 2 == count && name@ == "#GUID".spec_bytes())
+                || (slot + 1 == count && name@ == "#Blob".spec_bytes())
+            )
+        ),
+        retain == Some(false) <==> (
+            pe && count == 5 && slot == 2 && name@ == "#US".spec_bytes()
+        ),
+{
+    if count != 4 && !(pe && count == 5) { return None; }
+    if slot == 2 && count == 5 {
+        return if equal(name, "#US".as_bytes()) { Some(false) } else { None };
+    }
+    let ok = if slot == 0 {
+        equal(name, "#~".as_bytes()) || equal(name, "#-".as_bytes())
+    } else if slot == 1 {
+        equal(name, "#Strings".as_bytes())
+    } else if slot == count - 2 {
+        equal(name, "#GUID".as_bytes())
+    } else {
+        slot == count - 1 && equal(name, "#Blob".as_bytes())
+    };
+    if ok { Some(true) } else { None }
+}
+
+/// Every stream immediately follows the preceding extent, including the
+/// directory. Reject overlap, gaps, incomplete words and lengths past EOF.
+pub(crate) fn metadata_end(next: usize, start: usize, size: usize, limit: usize)
+    -> (end: Option<usize>)
+    ensures
+        end.is_some() == (start == next && size > 0 && size % 4 == 0 && start + size <= limit),
+        end matches Some(n) ==> n == start + size && next < n <= limit,
+{
+    if start != next || size == 0 || !size.is_multiple_of(4) || start > limit || size > limit - start {
+        None
+    } else {
+        Some(start + size)
+    }
+}
+
 /// Only the exact shared framework names and the ordinal System. prefix are exempt.
 pub open spec fn non_platform_name(name: &str) -> bool {
     let bytes = name.spec_bytes();

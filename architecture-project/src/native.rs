@@ -1,5 +1,7 @@
 //! Native project execution. Resolve the whole plan before starting a case.
+use crate::platform::PinnedReferences;
 pub use crate::policy::CaseResult;
+use crate::policy::ReferenceForm;
 use crate::{
     execution::{Identity, Outcome, Plan, Summary},
     policy::{self, Counts},
@@ -47,7 +49,7 @@ enum References<'a> {
         framework: &'a [crate::platform::Assembly<'a>],
         application: &'a [crate::platform::Assembly<'a>],
     },
-    Pinned(crate::platform::PinnedReferences<'a>),
+    Pinned(PinnedReferences<'a>, ReferenceForm),
 }
 
 impl<'a> References<'a> {
@@ -57,7 +59,7 @@ impl<'a> References<'a> {
                 framework,
                 application,
             } => (framework, application),
-            Self::Pinned(pins) => (pins.framework.files, pins.application.files),
+            Self::Pinned(pins, _) => (pins.framework.files, pins.application.files),
         };
         framework
             .iter()
@@ -71,7 +73,7 @@ impl<'a> References<'a> {
                 framework,
                 application,
             } => crate::platform::references(framework, application),
-            Self::Pinned(pins) => pins.public_types(assemblies),
+            Self::Pinned(pins, form) => pins.public_types(assemblies, form),
         }
     }
 }
@@ -125,7 +127,7 @@ impl ProjectInputs<'_> {
         .map_err(Into::into)
     }
 
-    fn census(self, pins: crate::platform::PinnedReferences<'_>) -> Row {
+    fn census(self, pins: PinnedReferences<'_>, form: ReferenceForm) -> Row {
         let method = &census::METHOD;
         let result = self.inventory().map_or_else(
             |failure| failure,
@@ -140,7 +142,7 @@ impl ProjectInputs<'_> {
                 method
                     .decide_graph_with(&selected, || {
                         pins.for_project(self.assemblies)?
-                            .facts()
+                            .facts_as(form)
                             .map(CensusCatalog)
                     })
                     .into()
@@ -241,7 +243,7 @@ impl ProjectInputs<'_> {
         }
     }
 
-    fn invoke(self, method: dispatch::Producer) -> Row {
+    fn invoke(self, method: dispatch::Producer, tables: Option<PinnedReferences<'_>>) -> Row {
         if !policy::can_query(method.uses_inventory(), self.commands.git.is_absolute()) {
             return Row::project(
                 method,
@@ -266,23 +268,37 @@ impl ProjectInputs<'_> {
             assemblies: self.assemblies,
             registered: &registered,
         };
-        let result = method.invoke(
-            context,
-            |query| {
-                use dispatch::Query;
-                let files = match query {
-                    Query::Current => checkout.enumerate(),
-                    Query::DeclaredTests => checkout.enumerate_declared("tools/tests"),
-                    Query::DeclaredD5 => checkout.enumerate_declared("D5"),
-                    Query::Tracked => checkout.enumerate_tracked(),
-                }?;
-                Ok(files
-                    .into_iter()
-                    .map(|f| (f.relative_path, f.full_path))
-                    .collect())
-            },
-            |name| checkout::file_path(checkout.root, checkout.registered, name),
-        );
+        let result = if let (dispatch::Producer::Assembly(check), Some(pins)) = (method, tables) {
+            let bytes = match pins.application_tables(self.assemblies, check.owner()) {
+                Err(error) => return Row::project(method, CaseResult::Error(error)),
+                Ok(bytes) => bytes,
+            };
+            check.execute_metadata_with(&bytes, || {
+                checkout::file_path(
+                    checkout.root,
+                    checkout.registered,
+                    check.paired_project().expect("paired dependency lookup"),
+                )
+            })
+        } else {
+            method.invoke(
+                context,
+                |query| {
+                    use dispatch::Query;
+                    let files = match query {
+                        Query::Current => checkout.enumerate(),
+                        Query::DeclaredTests => checkout.enumerate_declared("tools/tests"),
+                        Query::DeclaredD5 => checkout.enumerate_declared("D5"),
+                        Query::Tracked => checkout.enumerate_tracked(),
+                    }?;
+                    Ok(files
+                        .into_iter()
+                        .map(|f| (f.relative_path, f.full_path))
+                        .collect())
+                },
+                |name| checkout::file_path(checkout.root, checkout.registered, name),
+            )
+        };
         match result {
             Ok(r) => Row {
                 assembly: r.assembly,
@@ -428,7 +444,7 @@ impl From<cold::TypedOutcome> for CaseResult {
 
 #[derive(Clone, Copy)]
 enum Case<'a> {
-    Census(ProjectInputs<'a>, crate::platform::PinnedReferences<'a>),
+    Census(ProjectInputs<'a>, PinnedReferences<'a>, ReferenceForm),
     Entries(entries::Method, ProjectInputs<'a>, References<'a>),
     Fast(fast::ArchitectureCase, ProjectInputs<'a>),
     Graph(graph::Method),
@@ -452,11 +468,11 @@ impl Case<'_> {
         }
     }
 
-    fn execute(self, inputs: Inputs<'_>) -> Row {
+    fn execute(self, inputs: Inputs<'_>, tables: Option<PinnedReferences<'_>>) -> Row {
         match self {
             Self::Fast(method, context) => context.fast(method),
             Self::Remote(method, context) => context.remote(method),
-            Self::Census(context, pins) => context.census(pins),
+            Self::Census(context, pins, form) => context.census(pins, form),
             Self::Entries(method, context, catalog) => context.entries(method, catalog),
             Self::Graph(method) => {
                 let r = method.execute();
@@ -469,7 +485,7 @@ impl Case<'_> {
                     result: r.outcome.into(),
                 }
             }
-            Self::Project(method, context) => context.invoke(method),
+            Self::Project(method, context) => context.invoke(method, tables),
             Self::Copy(case) => {
                 let r = case.execute(copy::Inputs {
                     checkout: inputs.checkout,
@@ -485,7 +501,13 @@ impl Case<'_> {
                 }
             }
             Self::Cold(case) => {
-                let r = case.execute_typed(inputs);
+                let r = if tables.is_some() && matches!(case, cold::Case::Budget) {
+                    let data =
+                        checkout::read_input(inputs.lean_assembly).map_err(|e| e.to_string());
+                    cold::budget_from_metadata(data.as_deref().map_err(String::as_str))
+                } else {
+                    case.execute_typed(inputs)
+                };
                 Row {
                     assembly: r.assembly,
                     class_name: r.class_name,
@@ -824,7 +846,13 @@ fn conflicts_with_file(output: &Path, input: &Path) -> io::Result<bool> {
     ))
 }
 
-fn guard_export(output: &Path, input: &Path, selected: &[Case<'_>]) -> io::Result<()> {
+fn guard_export(
+    output: &Path,
+    inputs: Inputs<'_>,
+    selected: &[Case<'_>],
+    tables: Option<PinnedReferences<'_>>,
+) -> io::Result<()> {
+    let input = inputs.checkout;
     if output.is_dir() {
         return Ok(());
     }
@@ -838,8 +866,29 @@ fn guard_export(output: &Path, input: &Path, selected: &[Case<'_>]) -> io::Resul
     });
     for case in selected {
         let inventory = match *case {
+            Case::Project(dispatch::Producer::Assembly(check), context) if tables.is_some() => {
+                // Direct lookup may fall back to an unregistered checkout file.
+                // Check the effective path before creating any report directories.
+                if let Some(name) = check.paired_project()
+                    && let Ok(path) = checkout::file_path(input, context.registered, name)
+                    && conflicts_with_file(output, &path)?
+                {
+                    return Err(io::Error::other(
+                        "report would create a paired project input path",
+                    ));
+                }
+                tables.map(|pins| (context, References::Pinned(pins, ReferenceForm::Tables)))
+            }
+            Case::Cold(cold::Case::Budget) if tables.is_some() => {
+                if conflicts_with_file(output, inputs.lean_assembly)? {
+                    return Err(io::Error::other(
+                        "report would create the budget input path",
+                    ));
+                }
+                None
+            }
             Case::Entries(_, context, catalog) => Some((context, catalog)),
-            Case::Census(context, pins) => Some((context, References::Pinned(pins))),
+            Case::Census(context, pins, form) => Some((context, References::Pinned(pins, form))),
             _ => None,
         };
         if let Some((context, catalog)) = inventory {
@@ -961,7 +1010,25 @@ pub fn execute_pinned(
         plan,
         inputs.commands,
         Some(inputs),
-        Some(References::Pinned(references)),
+        Some(References::Pinned(references, ReferenceForm::Image)),
+        export_root,
+    )
+}
+
+/// Run a plan on authenticated metadata without deploying any managed
+/// image. Supply the complete ordered tables manifests and the issued
+/// Lean budget tables in the command inputs. Each path ends in .ecma335.
+pub fn execute_metadata(
+    plan: &Plan,
+    inputs: ProjectInputs<'_>,
+    references: PinnedReferences<'_>,
+    export_root: Option<&Path>,
+) -> io::Result<Run> {
+    execute_plan(
+        plan,
+        inputs.commands,
+        Some(inputs),
+        Some(References::Pinned(references, ReferenceForm::Tables)),
         export_root,
     )
 }
@@ -983,8 +1050,8 @@ fn execute_plan(
         table.extend(fast::ARCHITECTURE.map(|method| Case::Fast(method, source)));
         table.extend(graph::METHODS.map(Case::Graph));
         if let Some(catalog) = references {
-            if let References::Pinned(pins) = catalog {
-                table.push(Case::Census(source, pins));
+            if let References::Pinned(pins, form) = catalog {
+                table.push(Case::Census(source, pins, form));
             }
             table.extend(entries::METHODS.map(|method| Case::Entries(method, source, catalog)));
         }
@@ -1019,7 +1086,7 @@ fn execute_plan(
         if !policy::census_route(
             id.test_id.as_bytes(),
             matches!(table[index], Case::Census(..)),
-            matches!(references, Some(References::Pinned(_))),
+            matches!(references, Some(References::Pinned(..))),
         ) {
             return Err(io::Error::other(
                 "unexpected production type census producer",
@@ -1027,14 +1094,18 @@ fn execute_plan(
         }
         selected.push(table[index]);
     }
+    let tables = match references {
+        Some(References::Pinned(pins, ReferenceForm::Tables)) => Some(pins),
+        _ => None,
+    };
     if let Some(root) = export_root.filter(|p| !p.as_os_str().is_empty()) {
-        guard_export(root, inputs.checkout, &selected)?;
+        guard_export(root, inputs, &selected, tables)?;
     }
     run(
         plan,
         selected
             .into_iter()
-            .map(|case| move || case.execute(inputs)),
+            .map(|case| move || case.execute(inputs, tables)),
         export_root,
     )
 }

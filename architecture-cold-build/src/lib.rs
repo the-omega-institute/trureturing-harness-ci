@@ -64,6 +64,17 @@ pub struct Observation<T = Outcome> {
     pub outcome: T,
 }
 
+/// Run only the budget observation on the issued ECMA-335 tables.
+/// Pass the result of reading the selected metadata inside the timed case.
+/// A read or authentication failure is an execution error. No DLL is opened.
+#[must_use]
+pub fn budget_from_metadata(data: Result<&[u8], &str>) -> TypedObservation {
+    let result = data.map_err(error).and_then(budget::from_metadata);
+    Case::Budget.observation(TypedOutcome::Standard(
+        result.err().unwrap_or(Outcome::Passed),
+    ))
+}
+
 impl Case {
     pub fn test_id(self) -> &'static str {
         match self {

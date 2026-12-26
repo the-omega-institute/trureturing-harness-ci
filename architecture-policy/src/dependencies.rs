@@ -7,6 +7,9 @@ use cildec::{
 };
 use std::path::Path;
 
+mod metadata;
+pub use metadata::{extract_metadata, metadata_only};
+
 #[derive(Clone, Copy, Debug)]
 pub struct Inputs<'a> {
     /// Directory containing the production DLLs used by the selected test assembly.
@@ -39,12 +42,44 @@ impl Method {
         row
     }
 
+    /// The simple assembly name used to select and authenticate this input.
+    #[must_use]
+    pub fn owner(&self) -> &'static str {
+        self.check.owner
+    }
+
+    /// Logical lookup for the project paired with this dependency check.
+    #[must_use]
+    pub fn paired_project(&self) -> Option<&'static str> {
+        self.check
+            .project
+            .map(|_| "tools/StrataLint.TestEvidence/StrataLint.TestEvidence.csproj")
+    }
+
+    /// Inspect only the authenticated metadata supplied for this method.
+    /// Lookup of the paired project stays lazy, after assembly equality.
+    pub fn execute_metadata_with<E>(
+        self,
+        bytes: &[u8],
+        project: impl FnOnce() -> Result<std::path::PathBuf, E>,
+    ) -> Result<Observation, E> {
+        let metadata = metadata_only(bytes, self.owner());
+        self.finish(self.check.compare(metadata, self.owner()), project)
+    }
+
     pub(super) fn execute_with<E>(
         self,
         assemblies: &Path,
         project: impl FnOnce() -> Result<std::path::PathBuf, E>,
     ) -> Result<Observation, E> {
-        let mut result = self.check.references(assemblies);
+        self.finish(self.check.references(assemblies), project)
+    }
+
+    fn finish<E>(
+        self,
+        mut result: Check,
+        project: impl FnOnce() -> Result<std::path::PathBuf, E>,
+    ) -> Result<Observation, E> {
         if policy::requires_project(result.is_ok(), self.check.project.is_some()) {
             let expected = self.check.project.expect("paired assertion");
             result = projects::references(&project()?, expected);
@@ -148,37 +183,48 @@ pub fn evaluate(inputs: Inputs<'_>) -> [Observation; 5] {
 
 impl AssemblyCheck {
     fn references(self, assemblies: &Path) -> Check {
-        let Self {
-            owner, expected, ..
-        } = self;
-        let path = assemblies.join(format!("{owner}.dll"));
+        let path = assemblies.join(format!("{}.dll", self.owner));
         let bytes = architecture_checkout::read_input(&path).map_err(|e| {
             (
                 FailureKind::InvalidOperation,
                 format!("{}: {e}", path.display()),
             )
         })?;
-        let names = references(&bytes, owner).map_err(|e| {
-            (
-                FailureKind::UnsupportedSyntax,
-                format!("{}: {e}", path.display()),
-            )
-        })?;
+        self.compare(assembly_metadata(&bytes, self.owner), path.display())
+    }
+
+    fn compare(
+        self,
+        metadata: Result<Metadata<'_>, String>,
+        label: impl std::fmt::Display,
+    ) -> Check {
+        let names = metadata
+            .and_then(references)
+            .map_err(|e| (FailureKind::UnsupportedSyntax, format!("{label}: {e}")))?;
         let mut actual = policy::non_platform(&names);
         actual.sort_unstable_by(|a, b| ordinal(a, b));
-        diagnostic::ordered(expected, &actual)
+        diagnostic::ordered(self.expected, &actual)
     }
 }
 
-// Read only metadata. Never load a DLL, execute a method or resolve a transitive reference.
+/// Inspect a managed PE only. Never load a DLL, execute a method or resolve a transitive reference.
 pub fn assembly_metadata<'a>(bytes: &'a [u8], owner: &str) -> Result<Metadata<'a>, String> {
+    parse_metadata(pe_region(bytes)?.0, owner)
+}
+
+fn pe_region(bytes: &[u8]) -> Result<(&[u8], cildec::CliHeader), String> {
     let image = PeImage::parse_with(bytes, Strictness::Strict).map_err(|e| e.to_string())?;
     // PeImage::metadata clips the directory size to the remaining section.
     // Require the full declared extent and one unambiguous table stream.
-    let directory = image.cli_header().map_err(|e| e.to_string())?.metadata;
+    let cli = image.cli_header().map_err(|e| e.to_string())?;
+    let directory = cli.metadata;
     let region = image
         .rva_slice(directory.rva, directory.size as usize)
         .map_err(|e| e.to_string())?;
+    Ok((region, cli))
+}
+
+fn parse_metadata<'a>(region: &'a [u8], owner: &str) -> Result<Metadata<'a>, String> {
     let metadata = Metadata::parse_with(region, Strictness::Strict).map_err(|e| e.to_string())?;
     if metadata.stream("#~").is_some() && metadata.stream("#-").is_some() {
         return Err("Multiple assembly table streams.".into());
@@ -198,8 +244,7 @@ pub fn assembly_metadata<'a>(bytes: &'a [u8], owner: &str) -> Result<Metadata<'a
     Ok(metadata)
 }
 
-fn references<'a>(bytes: &'a [u8], owner: &str) -> Result<Vec<&'a str>, String> {
-    let metadata = assembly_metadata(bytes, owner)?;
+fn references(metadata: Metadata<'_>) -> Result<Vec<&str>, String> {
     let strings = metadata.strings();
     metadata
         .tables()
