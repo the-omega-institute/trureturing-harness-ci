@@ -150,7 +150,12 @@ impl<'a> Input<'a, '_> {
     fn active_modifiers(&self, n: Node<'_>, subject: &str) -> Result<Vec<&str>, String> {
         let mut active = Vec::new();
         let mut guards = Vec::new();
-        for item in children(n) {
+        // In a struct header the grammar emits an anonymous ref token.
+        // Process it in order under the same guards as named modifiers.
+        for item in n.children(&mut n.walk()).filter(|item| {
+            (item.is_named() && !matches!(item.kind(), "comment" | "documentation_comment"))
+                || (n.kind() == "struct_declaration" && item.kind() == "ref")
+        }) {
             match item.kind() {
                 "preproc_if" => {
                     let condition = field(item, "condition")?;
@@ -164,7 +169,7 @@ impl<'a> Input<'a, '_> {
                         .pop()
                         .ok_or_else(|| format!("unmatched {subject} modifier guard"))?;
                 }
-                "modifier" => {
+                "modifier" | "ref" => {
                     if policy::active_modifier(&guards) {
                         active.push(self.source.text(item));
                     }
@@ -461,6 +466,7 @@ impl<'a> Compilation<'a> {
                         file_scope,
                         members: Vec::new(),
                         has_bases: false,
+                        ref_like: modifiers.contains(&"ref"),
                         parts: vec![site],
                     },
                 )?;

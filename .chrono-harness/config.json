@@ -274,6 +274,12 @@
       "tracked": false
     },
     {
+      "path": "repository-contract-project/target/",
+      "owner": "repository-contract-project",
+      "kind": "build-output",
+      "tracked": false
+    },
+    {
       "path": "native-cache-project/target/",
       "owner": "native-cache-project",
       "kind": "build-output",
@@ -294,6 +300,12 @@
     {
       "path": "architecture-policy/target/",
       "owner": "architecture-policy",
+      "kind": "build-output",
+      "tracked": false
+    },
+    {
+      "path": "architecture-remote-state/target/",
+      "owner": "architecture-remote-state",
       "kind": "build-output",
       "tracked": false
     },

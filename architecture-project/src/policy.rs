@@ -8,6 +8,74 @@ use vstd::string::StringSliceAdditionalSpecFns;
 
 verus! {
 
+/// An inventory must use the caller's trusted absolute Git command.
+/// A direct read does not require Git.
+pub(crate) fn can_query(inventory: bool, absolute_git: bool) -> (ok: bool)
+    ensures ok == (!inventory || absolute_git),
+{
+    !inventory || absolute_git
+}
+
+
+/// All checkout-dependent selections share the same protected roots.
+/// Running the independent assembly budget alone needs none of them.
+pub(crate) fn protect_roots(project: bool, copy: bool, cold: bool) -> (required: bool)
+    ensures
+        project ==> required,
+        copy ==> required,
+        cold ==> required,
+        required ==> project || copy || cold,
+{
+    project || copy || cold
+}
+
+/// Identical missing suffixes collide only under the same directory.
+pub(crate) fn same_parent(
+    input_device: u64, input_inode: u64, report_device: u64, report_inode: u64,
+) -> (same: bool)
+    ensures
+        same ==> input_device == report_device && input_inode == report_inode,
+        !same ==> input_device != report_device || input_inode != report_inode,
+{
+    input_device == report_device && input_inode == report_inode
+}
+
+pub(crate) enum DirectoryStep {
+    Protect,
+    Dangling,
+    Traverse,
+}
+
+/// Only the output spelling can request creation. Expanding a link may
+/// visit a directory supplied by a previous component of that spelling.
+pub(crate) fn directory_step(
+    collision: bool, may_create: bool, supplied: bool,
+) -> (step: DirectoryStep)
+    ensures
+        (step is Protect) == collision,
+        (step is Dangling) == (!collision && !may_create && !supplied),
+        (step is Traverse) == (!collision && (may_create || supplied)),
+{
+    if collision {
+        DirectoryStep::Protect
+    } else if may_create || supplied {
+        DirectoryStep::Traverse
+    } else {
+        DirectoryStep::Dangling
+    }
+}
+
+/// Export must preserve the roots for the next selection as well.
+pub(crate) fn export_allowed(
+    working: bool, lexical: bool, canonical: bool, scratch: bool,
+) -> (ok: bool)
+    ensures
+        ok ==> !working && !lexical && !canonical && !scratch,
+        !ok ==> working || lexical || canonical || scratch,
+{
+    !working && !lexical && !canonical && !scratch
+}
+
 /// Compare the complete observed byte slices without path normalization.
 pub fn same_bytes(left: &[u8], right: &[u8]) -> (equal: bool)
     ensures equal == (left@ == right@),
@@ -195,6 +263,15 @@ pub enum CaseResult {
     AssertTrueWithMessage(String),
     LaunchFailed(String),
     InventoryTimeout(String),
+    Argument(String),
+    DirectoryNotFound(String),
+    FileNotFound(String),
+    UnauthorizedAccess(String),
+    Io(String),
+    InvalidData(String),
+    Json(String),
+    KeyNotFound(String),
+    DecoderFallback(String),
     InvalidOperation(String),
     ArgumentOutOfRange(String),
     UnsupportedSyntax(String),
@@ -219,6 +296,10 @@ impl CaseResult {
             CaseResult::Assertion(_) | CaseResult::InvalidOperation(_) |
             CaseResult::AssertTrueWithMessage(_) | CaseResult::LaunchFailed(_) |
             CaseResult::InventoryTimeout(_) |
+            CaseResult::Argument(_) | CaseResult::DirectoryNotFound(_) |
+            CaseResult::FileNotFound(_) | CaseResult::UnauthorizedAccess(_) |
+            CaseResult::Io(_) | CaseResult::InvalidData(_) | CaseResult::Json(_) |
+            CaseResult::KeyNotFound(_) | CaseResult::DecoderFallback(_) |
             CaseResult::ArgumentOutOfRange(_) | CaseResult::UnsupportedSyntax(_) |
             CaseResult::HangGuard(_) => Outcome::Failed,
         }

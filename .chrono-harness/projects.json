@@ -29,6 +29,8 @@
     "research-amend-tests",
     "compile-proof",
     "compile-proof-tests",
+    "repository-contract-project",
+    "repository-contract-project-tests",
     "native-cache-project",
     "native-cache-project-tests",
     "trx-writer",
@@ -37,6 +39,8 @@
     "architecture-copy-policy-tests",
     "architecture-policy",
     "architecture-policy-tests",
+    "architecture-remote-state",
+    "architecture-remote-state-tests",
     "architecture-source-graph",
     "architecture-source-graph-tests",
     "architecture-entries",
@@ -102,6 +106,43 @@
           "argv": [
             "-c",
             "cd compile-proof && exec cargo test --locked -j2"
+          ]
+        }
+      }
+    },
+    {
+      "id": "repository-contract-project",
+      "kind": "production",
+      "language": "rust",
+      "root": "repository-contract-project",
+      "test_project": "repository-contract-project-tests",
+      "actions": {
+        "build": {
+          "operation": "build.repository-contract-project",
+          "tool": "sh",
+          "argv": [
+            "-c",
+            "cd repository-contract-project && exec cargo build --release --locked -j2"
+          ]
+        }
+      }
+    },
+    {
+      "id": "repository-contract-project-tests",
+      "kind": "test",
+      "language": "rust",
+      "root": "repository-contract-project/tests",
+      "tests_for": "repository-contract-project",
+      "test_groups": {
+        "repository-contract-project-tests": "execute"
+      },
+      "actions": {
+        "execute": {
+          "operation": "test.repository-contract-project",
+          "tool": "sh",
+          "argv": [
+            "-c",
+            "cd repository-contract-project && cargo test --locked -j2 && mkdir -p target && exec verus --crate-type=lib --no-cheating --no-external-by-default src/policy.rs -o target/librepository_contract_policy.rlib"
           ]
         }
       }
@@ -711,6 +752,43 @@
           "argv": [
             "-c",
             "cd architecture-policy && exec cargo test --locked -j2"
+          ]
+        }
+      }
+    },
+    {
+      "id": "architecture-remote-state",
+      "kind": "production",
+      "language": "rust",
+      "root": "architecture-remote-state",
+      "test_project": "architecture-remote-state-tests",
+      "actions": {
+        "build": {
+          "operation": "build.architecture-remote-state",
+          "tool": "sh",
+          "argv": [
+            "-c",
+            "cd architecture-remote-state && exec cargo build --release --locked -j2"
+          ]
+        }
+      }
+    },
+    {
+      "id": "architecture-remote-state-tests",
+      "kind": "test",
+      "language": "rust",
+      "root": "architecture-remote-state/tests",
+      "tests_for": "architecture-remote-state",
+      "test_groups": {
+        "architecture-remote-state-tests": "execute"
+      },
+      "actions": {
+        "execute": {
+          "operation": "test.architecture-remote-state",
+          "tool": "sh",
+          "argv": [
+            "-c",
+            "cd architecture-remote-state && exec cargo test --locked -j2"
           ]
         }
       }

@@ -1,5 +1,5 @@
 //! Preserve source occurrences, even when several have one signature.
-//! Method applicability here is deliberately limited to identity conversions.
+//! Ordinary method applicability here is deliberately limited to identity conversions.
 use super::parse::{children, field, id, name, token};
 use super::*;
 use std::borrow::Cow;
@@ -7,10 +7,11 @@ use tree_sitter::Node;
 
 #[derive(Debug)]
 enum Signature {
+    Block(Vec<static_extensions::Method>),
     Method(Vec<Target>),
     Property,
 }
-type Unsupported = Cow<'static, str>;
+pub(super) type Unsupported = Cow<'static, str>;
 
 #[derive(Debug)]
 pub struct Member<'a> {
@@ -108,7 +109,16 @@ impl<'a> Definition<'a> {
     }
 }
 
-fn parameters(s: Source<'_>, node: Node<'_>) -> Result<Option<Vec<Name>>, Unsupported> {
+pub(super) struct Parameter {
+    pub name: Name,
+    pub out: bool,
+}
+
+pub(super) fn parameters(
+    s: Source<'_>,
+    node: Node<'_>,
+    extension: bool,
+) -> Result<Option<Vec<Parameter>>, Unsupported> {
     if !matches!(node.kind(), "method_declaration" | "property_declaration") {
         return Err("non-callable member".into());
     }
@@ -150,11 +160,24 @@ fn parameters(s: Source<'_>, node: Node<'_>) -> Result<Option<Vec<Name>>, Unsupp
         .map(|p| {
             if p.kind() != "parameter"
                 || token(p, "=")
-                || children(p).any(|c| matches!(c.kind(), "modifier" | "attribute_list"))
+                || children(p)
+                    .any(|c| c.kind() == "attribute_list" || c.kind().starts_with("preproc_"))
             {
                 return Err("unsupported argument mode".into());
             }
-            name(s, field(p, "type")?).map_err(Unsupported::from)
+            let modes = children(p)
+                .filter(|c| c.kind() == "modifier")
+                .map(|c| s.text(c))
+                .collect::<Vec<_>>();
+            let out = match modes.as_slice() {
+                [] => false,
+                ["out"] if extension => true,
+                _ => return Err("unsupported argument mode".into()),
+            };
+            Ok(Parameter {
+                name: name(s, field(p, "type")?)?,
+                out,
+            })
         })
         .collect::<Result<Vec<_>, _>>()
         .map(Some)
@@ -178,19 +201,31 @@ impl<'a> Compilation<'a> {
                 String::new()
             };
             let def = &mut self.output.types[owner];
-            let signature = match parameters(source, n) {
-                Ok(None) => Ok(Signature::Property),
-                Ok(Some(parameters)) if parameters.is_empty() => Ok(Signature::Method(vec![])),
-                Ok(Some(parameters)) => {
-                    self.signatures.push(Pending {
-                        owner,
-                        index: def.members.len(),
-                        scope,
-                        parameters,
-                    });
-                    Err("unresolved parameter list".into())
+            let signature = if n.kind() == "extension_declaration" {
+                static_extensions::block(
+                    source,
+                    n,
+                    owner,
+                    scope,
+                    def.members.len(),
+                    &mut self.extension_signatures,
+                )
+                .map(Signature::Block)
+            } else {
+                match parameters(source, n, false) {
+                    Ok(None) => Ok(Signature::Property),
+                    Ok(Some(parameters)) if parameters.is_empty() => Ok(Signature::Method(vec![])),
+                    Ok(Some(parameters)) => {
+                        self.signatures.push(Pending {
+                            owner,
+                            index: def.members.len(),
+                            scope,
+                            parameters: parameters.into_iter().map(|p| p.name).collect(),
+                        });
+                        Err("unresolved parameter list".into())
+                    }
+                    Err(reason) => Err(reason),
                 }
-                Err(reason) => Err(reason),
             };
             let accessors = if n.kind() == "property_declaration" {
                 property_accessors(n, path, &simple)?
@@ -223,6 +258,14 @@ impl<'a> Compilation<'a> {
     }
 
     pub(super) fn bind_member_signatures(&mut self) {
+        for pending in std::mem::take(&mut self.extension_signatures) {
+            let bound = pending.bind(self);
+            if let Ok(Signature::Block(methods)) =
+                &mut self.output.types[pending.owner].members[pending.index].signature
+            {
+                methods[pending.method].signature = bound;
+            }
+        }
         for p in std::mem::take(&mut self.signatures) {
             let bound = p
                 .parameters
@@ -271,4 +314,17 @@ fn property_accessors<'a>(
         }
     }
     Ok(result)
+}
+
+impl Member<'_> {
+    pub(super) fn block(&self) -> Result<&[static_extensions::Method], String> {
+        match &self.signature {
+            Ok(Signature::Block(methods)) => Ok(methods),
+            Err(detail) => Err(format!(
+                "{}: byte {}: {detail}",
+                self.site.path, self.site.byte
+            )),
+            _ => Err("missing extension block".into()),
+        }
+    }
 }

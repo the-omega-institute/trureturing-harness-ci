@@ -31,10 +31,12 @@
       "research-deposit/target/",
       "research-amend/target/",
       "compile-proof/target/",
+      "repository-contract-project/target/",
       "native-cache-project/target/",
       "trx-writer/target/",
       "architecture-copy-policy/target/",
       "architecture-policy/target/",
+      "architecture-remote-state/target/",
       "architecture-source-graph/target/",
       "architecture-entries/target/",
       "architecture-cold-build/target/",
@@ -66,6 +68,12 @@
           "test:compile-proof-tests"
         ],
         "report_path": ".chrono-harness/state/compile-proof-tests/check.json"
+      },
+      "repository-contract-project-tests": {
+        "tests": [
+          "test:repository-contract-project-tests"
+        ],
+        "report_path": ".chrono-harness/state/repository-contract-project-tests/check.json"
       },
       "native-cache-project-tests": {
         "tests": [
@@ -162,6 +170,12 @@
           "test:architecture-policy-tests"
         ],
         "report_path": ".chrono-harness/state/architecture-policy-tests/check.json"
+      },
+      "architecture-remote-state-tests": {
+        "tests": [
+          "test:architecture-remote-state-tests"
+        ],
+        "report_path": ".chrono-harness/state/architecture-remote-state-tests/check.json"
       },
       "architecture-source-graph-tests": {
         "tests": [

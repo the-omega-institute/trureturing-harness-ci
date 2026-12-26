@@ -1,5 +1,12 @@
 # Architecture checkout
 
+Use [`Checkout`](src/lib.rs) for live inventories with a caller-selected
+absolute Git executable. Each method performs a new query. The standalone
+enumeration functions retain their existing Git lookup. Use `file_path`
+for direct registered lookup and `read_input` to open a selected file.
+The latter applies lexical parent cancellation before resolving symlinks
+and rejects special files. The original spelling remains the inventory key.
+
 Linux and macOS library for the architecture runner. The caller supplies the
 repository root for this call, the invoking checkout and a separate ordered,
 unique map of registered sources. Every row is a `File` with a `String`

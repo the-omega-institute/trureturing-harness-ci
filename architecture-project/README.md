@@ -61,6 +61,21 @@ plan. Empty plans or plans with any unsupported ID fail before any test
 or report creation. The runner resolves each ID to one producer, runs
 the selected cases in plan order and checks all five identity fields.
 
+[`native::execute_project`](src/native.rs) also accepts the 21 checks in
+[architecture-policy](../architecture-policy/README.md). Supply the
+authenticated assembly directory and the ordered map of registered sources
+alongside the command inputs. A complete supported selection has 28 cases
+from 25 methods. The installed command still requires its own source
+selection, remaining methods and integration.
+
+Each selected query reads the live checkout afresh. Inventory exceptions
+fail only the corresponding row. Preserve the original identity and record
+the specific exception type with its diagnostic. An invalid Git configuration
+prevents the dependent query from running. Direct file and assembly queries
+can still run. The cold-build producer distinguishes invalid UTF-8 from a
+valid diagnostic containing the same text. The runner forwards the complete
+decoder message and adds the exception name to ordinary inventory failures.
+
 Git launch exceptions, inventory timeouts and unhandled setup or copy
 guard exceptions fail the ordinary fact or theory. Only guard exceptions
 use the raw reason for the writer's SkipException prefix. Preserve the
@@ -70,8 +85,33 @@ as a relative Git executable can yield an error without executing a test.
 A missing or empty export path skips the writer. A nonempty path requests
 one new invocation directory. Each timed callback runs the same producer
 once. Create the directory only after validation of every observation.
-An export that would supply a missing checkout for a selected checkout
-or inventory check fails before directory creation. Choose an output
+An invocation that selects any checkout-dependent case protects the
+checkout and scratch parent across changes of filter. The assembly
+budget alone needs neither directory. Before creating a report, reject
+any destination that would create one of these roots. Check the working
+directory traversed by Git and the absolute file lookup path that cancels
+parent components before following links. Both copy and cold-build
+fixtures compare the canonical scratch parent with the physical checkout.
+Protect both paths using the same canonicalization as the fixtures. It can
+traverse a long string of separators even when a single metadata lookup
+cannot. An empty pathname stays unresolved regardless of directory
+creation. A report must also leave missing input directories before a parent
+component absent. For a destination containing `..`, check each directory
+that recursive creation would supply, including one left by the next
+parent component. Resume physical lookup when traversal returns to an
+existing directory. A later symlink may traverse a directory that the
+same export would already have created under that physical parent. Link
+targets cannot request additional directories. Bound expansion through
+these planned directories to 40 links to stop cycles before any writes.
+A dangling checkout link protects the missing target by its physical path.
+Report creation cannot make a file traversable as a directory, shorten
+the input spelling or resolve a link loop. The selected producer handles
+such lookup failures. For a missing input, follow dangling links a component
+at a time using directory descriptors. Compare the device and inode of
+each existing parent and the remaining path components. Compare the raw
+and lexical names byte for byte before reusing a lookup. The raw name
+or concatenated targets can exceed the system path limit independently.
+Unexpected I/O faults still fail preflight. Choose an output
 outside source paths searched by Git. Prior reports under those paths
 can become untracked inputs on the next invocation. Compare exported
 counts with the run before retaining the report.
@@ -79,8 +119,9 @@ The caller must treat an I/O error as an infrastructure failure.
 
 Verus checks each position and identity comparison, the distinct method
 count over the supplied identities, the executed-state predicate and
-the status reduction. It checks verdicts for typed case results and
-consistency of supplied export counts. It checks substring matching on folded bytes,
+the status reduction. It checks Git eligibility for a supplied request, verdicts for typed case results and
+the parent comparison given device and inode values, the output decision
+given four overlap flags and consistency of supplied export counts. It checks substring matching on folded bytes,
 comparisons for present and missing fields, operator precedence and
 pointwise composition of row sets. The catalog, lexical analysis, field
 projection and folding, stack management, method dispatch, observation

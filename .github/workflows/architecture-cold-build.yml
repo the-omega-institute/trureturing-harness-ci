@@ -3,6 +3,7 @@ on:
   pull_request:
     paths:
       - 'architecture-cold-build/**'
+      - 'architecture-checkout/**'
       - 'architecture-policy/**'
       - 'check-fast-capacity/**'
       - 'ci-detect/src/**'
@@ -15,6 +16,7 @@ on:
     branches: [dev]
     paths:
       - 'architecture-cold-build/**'
+      - 'architecture-checkout/**'
       - 'architecture-policy/**'
       - 'check-fast-capacity/**'
       - 'ci-detect/src/**'

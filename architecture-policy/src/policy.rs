@@ -9,6 +9,14 @@ use vstd::string::StringSliceAdditionalSpecFns;
 
 verus! {
 
+/// Project XML is a second assertion only after DLL reference equality.
+pub(crate) fn requires_project(references_match: bool, paired: bool) -> (read: bool)
+    ensures read == (references_match && paired),
+{
+    references_match && paired
+}
+
+
 pub fn equal(a: &[u8], b: &[u8]) -> (ok: bool)
     ensures ok == (a@ == b@),
 {

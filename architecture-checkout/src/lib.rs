@@ -86,9 +86,10 @@ impl Failure {
     }
 }
 
-// Path.GetFullPath removes parent components lexically. Resolving the
-// symlink or requiring a cancelled directory to exist would change roots.
-fn probe_root(root: &Path) -> Result<PathBuf> {
+/// Return the absolute lookup path used for the current checkout and file reads.
+/// Path.GetFullPath cancels parent components before following directory links.
+/// Git queries that require the original spelling still receive that spelling.
+pub fn probe_root(root: &Path) -> Result<PathBuf> {
     let absolute = std::path::absolute(root).map_err(|e| Failure::io(root, e))?;
     if !absolute
         .components()
@@ -147,9 +148,55 @@ pub fn file_path(checkout: &Path, registered: &[File], relative: &str) -> Result
     Ok(find_root(checkout)?.join(relative))
 }
 
+/// Execute one query at a time against the invoking checkout. The runner
+/// supplies the same resolved Git program as the copy and cold-build cases.
+#[derive(Clone, Copy)]
+pub struct Checkout<'a> {
+    pub root: &'a Path,
+    pub registered: &'a [File],
+    pub git: &'a Path,
+}
+
+impl Checkout<'_> {
+    fn inventory(&self) -> Result<git::System<'_>> {
+        find_root(self.root)?;
+        if !self.git.is_absolute() {
+            return Err(Failure::new(
+                FailureKind::Process,
+                "expected an absolute Git executable",
+            ));
+        }
+        Ok(git::System(self.git))
+    }
+
+    pub fn enumerate(&self) -> Result<Vec<File>> {
+        current(self.root, self.root, self.registered, &self.inventory()?)
+    }
+
+    pub fn enumerate_declared(&self, prefix: &str) -> Result<Vec<File>> {
+        declared(
+            self.root,
+            self.root,
+            self.registered,
+            prefix,
+            &self.inventory()?,
+        )
+    }
+
+    pub fn enumerate_tracked(&self) -> Result<Vec<File>> {
+        tracked(self.root, &self.inventory()?)
+    }
+}
+
+/// Read a selected file as a regular file at its lexical absolute path.
+/// The inventory keeps the original spelling for identity and diagnostics.
+pub fn read_input(path: &Path) -> Result<Vec<u8>> {
+    read_body(&probe_root(path)?)
+}
+
 /// Read the complete candidate and append missing registered keys in caller order.
 pub fn enumerate(root: &Path, checkout: &Path, registered: &[File]) -> Result<Vec<File>> {
-    current(root, checkout, registered, &git::System)
+    current(root, checkout, registered, &git::System(Path::new("git")))
 }
 
 /// Re-read the complete candidate before applying the literal prefix plus slash.
@@ -159,7 +206,13 @@ pub fn enumerate_declared(
     registered: &[File],
     prefix: &str,
 ) -> Result<Vec<File>> {
-    declared(root, checkout, registered, prefix, &git::System)
+    declared(
+        root,
+        checkout,
+        registered,
+        prefix,
+        &git::System(Path::new("git")),
+    )
 }
 
 fn declared(
@@ -176,7 +229,7 @@ fn declared(
 
 /// The engine's topology input. Registration appends its own missing sources later.
 pub fn enumerate_tracked(root: &Path) -> Result<Vec<File>> {
-    tracked(root, &git::System)
+    tracked(root, &git::System(Path::new("git")))
 }
 
 fn current(

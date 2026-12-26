@@ -988,6 +988,24 @@ fn implicit_xmlns_elements_participate_by_local_name_without_allowing_rebinding(
 }
 
 #[test]
+fn read_paths_cancel_parent_components_before_following_directory_links() {
+    let temp = tempfile::tempdir().unwrap();
+    let root = temp.path();
+    fs::create_dir_all(root.join("other/child")).unwrap();
+    std::os::unix::fs::symlink("other/child", root.join("via")).unwrap();
+    fs::write(root.join("subject.sln"), SLN).unwrap();
+    fs::write(root.join("other/subject.sln"), "wrong file").unwrap();
+    let method = METHODS
+        .iter()
+        .find(|m| m.method_name.starts_with("CanonicalSolution"))
+        .unwrap();
+    for prefix in ["via/..", "absent/.."] {
+        let path = root.join(prefix).join("subject.sln");
+        assert_eq!(method.execute(empty(&path)).outcome, Outcome::Passed);
+    }
+}
+
+#[test]
 fn only_xml_infers_byte_order_from_initial_markup() -> io::Result<()> {
     let temp = tempfile::NamedTempFile::new()?;
     let path = temp.path();

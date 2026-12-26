@@ -4,9 +4,11 @@ use crate::{
     execution::{Identity, Outcome, Plan, Summary},
     policy::{self, Counts},
 };
+use architecture_checkout as checkout;
 use architecture_cold_build as cold;
 use architecture_copy_policy as copy;
 use architecture_policy::dispatch::{self, Cardinality};
+use rustix::io::Errno;
 use std::{
     fs, io,
     path::{Path, PathBuf},
@@ -25,15 +27,146 @@ pub struct Run {
     pub directory: Option<PathBuf>,
 }
 
+/// The caller authenticates assemblies and supplies its ordered registered
+/// source map. These are distinct from Git's freshly enumerated files.
 #[derive(Clone, Copy)]
-enum Case {
+pub struct ProjectInputs<'a> {
+    pub commands: Inputs<'a>,
+    pub assemblies: &'a Path,
+    pub registered: &'a [checkout::File],
+}
+
+impl ProjectInputs<'_> {
+    fn invoke(self, method: dispatch::Producer) -> Row {
+        if !policy::can_query(method.uses_inventory(), self.commands.git.is_absolute()) {
+            return Row::project(
+                method,
+                CaseResult::Error("expected an absolute Git executable".into()),
+            );
+        }
+        let checkout = checkout::Checkout {
+            root: self.commands.checkout,
+            git: self.commands.git,
+            registered: self.registered,
+        };
+        let registered: Vec<_> = self
+            .registered
+            .iter()
+            .map(|f| architecture_policy::File {
+                relative_path: &f.relative_path,
+                full_path: &f.full_path,
+            })
+            .collect();
+        let context = dispatch::Context {
+            checkout: checkout.root,
+            assemblies: self.assemblies,
+            registered: &registered,
+        };
+        let result = method.invoke(
+            context,
+            |query| {
+                use dispatch::Query;
+                let files = match query {
+                    Query::Current => checkout.enumerate(),
+                    Query::DeclaredTests => checkout.enumerate_declared("tools/tests"),
+                    Query::DeclaredD5 => checkout.enumerate_declared("D5"),
+                    Query::Tracked => checkout.enumerate_tracked(),
+                }?;
+                Ok(files
+                    .into_iter()
+                    .map(|f| (f.relative_path, f.full_path))
+                    .collect())
+            },
+            |name| checkout::file_path(checkout.root, checkout.registered, name),
+        );
+        match result {
+            Ok(r) => Row {
+                assembly: r.assembly,
+                class_name: r.class_name,
+                method_name: r.method_name,
+                display_name: r.display_name,
+                test_id: r.test_id,
+                result: match r.outcome {
+                    architecture_policy::Outcome::Passed => CaseResult::Passed,
+                    architecture_policy::Outcome::Failed { kind, message } => {
+                        policy_failure(kind, message)
+                    }
+                },
+            },
+            Err(error) => Row::project(method, error.into()),
+        }
+    }
+}
+
+impl From<checkout::Failure> for CaseResult {
+    fn from(error: checkout::Failure) -> Self {
+        use checkout::FailureKind as Kind;
+        let detail = error.message;
+        match error.kind {
+            Kind::Argument => Self::Argument(format!("System.ArgumentException : {detail}")),
+            Kind::DirectoryNotFound => {
+                Self::DirectoryNotFound(format!("System.IO.DirectoryNotFoundException : {detail}"))
+            }
+            Kind::FileNotFound => {
+                Self::FileNotFound(format!("System.IO.FileNotFoundException : {detail}"))
+            }
+            Kind::UnauthorizedAccess => {
+                Self::UnauthorizedAccess(format!("System.UnauthorizedAccessException : {detail}"))
+            }
+            Kind::Io => Self::Io(format!("System.IO.IOException : {detail}")),
+            Kind::InvalidData => {
+                Self::InvalidData(format!("System.IO.InvalidDataException : {detail}"))
+            }
+            Kind::Json => Self::Json(format!("System.Text.Json.JsonReaderException : {detail}")),
+            Kind::KeyNotFound => Self::KeyNotFound(format!(
+                "System.Collections.Generic.KeyNotFoundException : {detail}"
+            )),
+            Kind::DecoderFallback => {
+                Self::DecoderFallback(format!("System.Text.DecoderFallbackException : {detail}"))
+            }
+            Kind::InvalidOperation => {
+                Self::InvalidOperation(format!("System.InvalidOperationException : {detail}"))
+            }
+            Kind::Timeout => Self::InventoryTimeout(format!("System.TimeoutException : {detail}")),
+            Kind::Process => {
+                Self::LaunchFailed(format!("System.ComponentModel.Win32Exception : {detail}"))
+            }
+        }
+    }
+}
+
+fn policy_failure(kind: architecture_policy::FailureKind, message: String) -> CaseResult {
+    use architecture_policy::FailureKind as Kind;
+    match kind {
+        Kind::Assertion => CaseResult::Assertion(message),
+        Kind::InvalidOperation => {
+            CaseResult::InvalidOperation(format!("System.InvalidOperationException : {message}"))
+        }
+        Kind::ArgumentOutOfRange => CaseResult::ArgumentOutOfRange(message),
+        Kind::UnsupportedSyntax => CaseResult::UnsupportedSyntax(message),
+    }
+}
+
+impl From<cold::TypedOutcome> for CaseResult {
+    fn from(outcome: cold::TypedOutcome) -> Self {
+        match outcome {
+            cold::TypedOutcome::Standard(value) => value.into(),
+            cold::TypedOutcome::DecoderFallback { message } => Self::DecoderFallback(message),
+        }
+    }
+}
+
+#[derive(Clone, Copy)]
+enum Case<'a> {
+    Project(dispatch::Producer, ProjectInputs<'a>),
     Copy(copy::Case),
     Cold(cold::Case),
 }
 
-impl Case {
+impl Case<'_> {
     fn id(self) -> &'static str {
         match self {
+            Self::Project(method, _) => method.identity().2,
             Self::Copy(c) => c.test_id(),
             Self::Cold(c) => c.test_id(),
         }
@@ -41,6 +174,7 @@ impl Case {
 
     fn execute(self, inputs: Inputs<'_>) -> Row {
         match self {
+            Self::Project(method, context) => context.invoke(method),
             Self::Copy(case) => {
                 let r = case.execute(copy::Inputs {
                     checkout: inputs.checkout,
@@ -56,7 +190,7 @@ impl Case {
                 }
             }
             Self::Cold(case) => {
-                let r = case.execute(inputs);
+                let r = case.execute_typed(inputs);
                 Row {
                     assembly: r.assembly,
                     class_name: r.class_name,
@@ -94,12 +228,7 @@ impl From<cold::Outcome> for CaseResult {
             cold::Outcome::LaunchFailed { message } => Self::LaunchFailed(message),
             cold::Outcome::InventoryTimeout { message } => Self::InventoryTimeout(message),
             cold::Outcome::Skipped { message } => Self::HangGuard(message),
-            cold::Outcome::Failed { kind, message } => match kind {
-                cold::FailureKind::Assertion => Self::Assertion(message),
-                cold::FailureKind::InvalidOperation => Self::InvalidOperation(message),
-                cold::FailureKind::ArgumentOutOfRange => Self::ArgumentOutOfRange(message),
-                cold::FailureKind::UnsupportedSyntax => Self::UnsupportedSyntax(message),
-            },
+            cold::Outcome::Failed { kind, message } => policy_failure(kind, message),
         }
     }
 }
@@ -117,6 +246,15 @@ impl CaseResult {
             Self::AssertTrueWithMessage(s) => (FailureKind::AssertTrueWithMessage, s),
             Self::LaunchFailed(s) => (FailureKind::Win32Exception, s),
             Self::InventoryTimeout(s) => (FailureKind::TimeoutException, s),
+            Self::Argument(s) => (FailureKind::Argument, s),
+            Self::DirectoryNotFound(s) => (FailureKind::DirectoryNotFound, s),
+            Self::FileNotFound(s) => (FailureKind::FileNotFound, s),
+            Self::UnauthorizedAccess(s) => (FailureKind::UnauthorizedAccess, s),
+            Self::Io(s) => (FailureKind::Io, s),
+            Self::InvalidData(s) => (FailureKind::InvalidData, s),
+            Self::Json(s) => (FailureKind::Json, s),
+            Self::KeyNotFound(s) => (FailureKind::KeyNotFound, s),
+            Self::DecoderFallback(s) => (FailureKind::DecoderFallback, s),
             Self::InvalidOperation(s) => (FailureKind::InvalidOperation, s),
             Self::ArgumentOutOfRange(s) => (FailureKind::ArgumentOutOfRange, s),
             Self::UnsupportedSyntax(s) => (FailureKind::UnsupportedSyntax, s),
@@ -139,6 +277,18 @@ struct Row {
 }
 
 impl Row {
+    fn project(method: dispatch::Producer, result: CaseResult) -> Self {
+        let (class_name, method_name, test_id) = method.identity();
+        Self {
+            assembly: architecture_policy::ASSEMBLY,
+            class_name,
+            method_name,
+            test_id,
+            display_name: format!("{class_name}.{method_name}"),
+            result,
+        }
+    }
+
     fn identity(&self) -> Identity<'_> {
         Identity {
             assembly: self.assembly,
@@ -162,34 +312,286 @@ impl Row {
     }
 }
 
-/// Resolve aliases in the existing prefix before comparing missing paths.
-/// A dangling link or `..` below a missing component has no stable target.
-fn prospective_path(path: &Path) -> io::Result<PathBuf> {
-    let absolute = std::path::absolute(path)?;
-    for ancestor in absolute.ancestors() {
-        match ancestor.canonicalize() {
-            Ok(mut prefix) => {
-                prefix.push(absolute.strip_prefix(ancestor).expect("path ancestor"));
-                return Ok(prefix);
+// Compare unresolved components relative to the same physical directory.
+// Expanding aliases into an absolute path can exceed the syscall limit even
+// though the kernel can still traverse the original checkout spelling.
+struct Missing {
+    parent: fs::Metadata,
+    tail: PathBuf,
+}
+
+fn directory_flags() -> rustix::fs::OFlags {
+    use rustix::fs::OFlags;
+
+    // Directory search must work without permission to list entries.
+    #[cfg(target_os = "linux")]
+    let search = OFlags::PATH;
+    #[cfg(target_os = "macos")]
+    let search = OFlags::from_bits_retain(libc::O_SEARCH as _);
+    #[cfg(not(any(target_os = "linux", target_os = "macos")))]
+    let search = OFlags::RDONLY;
+    search | OFlags::CLOEXEC | OFlags::DIRECTORY
+}
+
+fn first_missing(input: &Path) -> io::Result<Missing> {
+    use rustix::fs::{CWD, Mode, openat, readlinkat};
+    use std::os::unix::ffi::OsStringExt;
+    use std::path::Component;
+
+    let flags = directory_flags();
+    let mut parent = openat(CWD, "/", flags, Mode::empty())?;
+    let mut path = std::path::absolute(input)?;
+    'resolve: loop {
+        let mut parts = path.components();
+        while let Some(part) = parts.next() {
+            let name = part.as_os_str();
+            match openat(&parent, name, flags, Mode::empty()) {
+                Ok(dir) => {
+                    parent = dir;
+                    continue;
+                }
+                Err(Errno::NOENT) => {}
+                Err(err) => return Err(err.into()),
             }
-            Err(e)
-                if e.kind() == io::ErrorKind::NotFound
-                    && ancestor.file_name().is_some()
-                    && !ancestor.is_symlink() => {}
-            Err(e) => return Err(e),
+            match readlinkat(&parent, name, Vec::new()) {
+                Ok(target) => {
+                    // A dangling checkout link may point at the proposed
+                    // destination. A leading root resets the directory.
+                    let target = std::ffi::OsString::from_vec(target.into_bytes());
+                    path = PathBuf::from(target).join(parts.as_path());
+                    continue 'resolve;
+                }
+                Err(Errno::NOENT) => {}
+                Err(err) => return Err(err.into()),
+            }
+            let mut tail = PathBuf::from(name);
+            for part in parts {
+                if part == Component::ParentDir {
+                    // Git must reach this directory before traversing '..'.
+                    break;
+                }
+                tail.push(part);
+            }
+            return Ok(Missing {
+                parent: fs::File::from(parent).metadata()?,
+                tail,
+            });
+        }
+        return Err(io::Error::other("directory changed during report planning"));
+    }
+}
+
+// Only a missing directory can be supplied by creating the output tree.
+// A regular file before "..", for example, blocks OS traversal but does
+// not block lexical checkout lookup. Leave that failure to the producer.
+enum Lookup {
+    Direct,
+    Canonical,
+}
+
+fn missing_directory(input: &Path, lookup: Lookup) -> io::Result<Option<Missing>> {
+    // Creating a directory can never make an empty pathname resolve.
+    if input.as_os_str().is_empty() {
+        return Ok(None);
+    }
+    // Use the same operation as the producer. A direct stat can fail with
+    // ENAMETOOLONG even when canonicalize reaches a missing component.
+    let result = match lookup {
+        Lookup::Direct => fs::metadata(input).map(drop),
+        Lookup::Canonical => input.canonicalize().map(drop),
+    };
+    match result {
+        Ok(_) => return Ok(None),
+        Err(e) if e.kind() == io::ErrorKind::NotFound => {}
+        Err(e)
+            if matches!(
+                Errno::from_io_error(&e),
+                Some(
+                    Errno::NOTDIR | Errno::ACCESS | Errno::PERM | Errno::LOOP | Errno::NAMETOOLONG
+                )
+            ) || e.kind() == io::ErrorKind::InvalidInput =>
+        {
+            return Ok(None);
+        }
+        Err(e) => return Err(e),
+    }
+
+    first_missing(input).map(Some)
+}
+
+impl Missing {
+    fn under(&self, directory: &fs::Metadata) -> bool {
+        use std::os::unix::fs::MetadataExt;
+
+        policy::same_parent(
+            self.parent.dev(),
+            self.parent.ino(),
+            directory.dev(),
+            directory.ino(),
+        )
+    }
+}
+
+fn supplies_missing_directory(output: &Path, input: &Path, lookup: Lookup) -> io::Result<bool> {
+    use policy::DirectoryStep;
+    use rustix::fs::{CWD, Mode, openat, readlinkat};
+    use std::ffi::OsString;
+    use std::os::unix::ffi::OsStringExt;
+
+    let Some(source) = missing_directory(input, lookup)? else {
+        return Ok(false);
+    };
+    let flags = directory_flags();
+    let mut parent = fs::File::from(openat(CWD, "/", flags, Mode::empty())?);
+    let mut tail = PathBuf::new();
+    let mut planned: Vec<Missing> = Vec::new();
+    let mut pending: Vec<_> = std::path::absolute(output)?
+        .components()
+        .rev()
+        .map(|part| (part.as_os_str().to_owned(), true))
+        .collect();
+    let mut expansions = 0;
+
+    // Walk create_dir_all in order without touching the filesystem.
+    // A planned branch remains reachable even after '..' leaves it.
+    while let Some((name, may_create)) = pending.pop() {
+        if tail.as_os_str().is_empty() {
+            match openat(&parent, &name, flags, Mode::empty()) {
+                Ok(dir) => {
+                    parent = dir.into();
+                    continue;
+                }
+                Err(Errno::NOENT) => {}
+                Err(err) => return Err(err.into()),
+            }
+            match readlinkat(&parent, &name, Vec::new()) {
+                Err(Errno::NOENT) => {}
+                Err(err) => return Err(err.into()),
+                Ok(target) => {
+                    // The kernel cannot follow links through a directory
+                    // that only exists in the plan. Bound newly exposed cycles.
+                    expansions += 1;
+                    if expansions > 40 {
+                        return Err(Errno::LOOP.into());
+                    }
+                    let target = PathBuf::from(OsString::from_vec(target.into_bytes()));
+                    pending.extend(
+                        target
+                            .components()
+                            .rev()
+                            .map(|part| (part.as_os_str().to_owned(), false)),
+                    );
+                    continue;
+                }
+            }
+        } else if name == ".." {
+            tail.pop();
+            continue;
+        }
+
+        tail.push(name);
+        let directory = parent.metadata()?;
+        let collision = tail == source.tail && source.under(&directory);
+        let supplied = !may_create
+            && planned
+                .iter()
+                .any(|branch| branch.tail.starts_with(&tail) && branch.under(&directory));
+        match policy::directory_step(collision, may_create, supplied) {
+            DirectoryStep::Protect => return Ok(true),
+            DirectoryStep::Dangling => {
+                return Err(io::Error::other("dangling link in report destination"));
+            }
+            DirectoryStep::Traverse => {}
+        }
+        // An ascent is the only way out of the virtual suffix. Remember
+        // its deepest directory, which also accounts for every prefix.
+        if may_create && pending.last().is_some_and(|(next, _)| next == "..") {
+            planned.push(Missing {
+                parent: directory,
+                tail: tail.clone(),
+            });
         }
     }
-    Err(io::Error::other("cannot resolve report destination"))
+    Ok(false)
+}
+
+fn guard_export(output: &Path, input: &Path, selected: &[Case<'_>]) -> io::Result<()> {
+    if output.is_dir() {
+        return Ok(());
+    }
+    // Filters may change between attempts. A file-only invocation must not
+    // create a directory that a later copy or cold-build case requires.
+    let project = selected
+        .iter()
+        .any(|case| matches!(case, Case::Project(..)));
+    let copy = selected.iter().any(|case| matches!(case, Case::Copy(_)));
+    let cold = selected
+        .iter()
+        .any(|case| matches!(case, Case::Cold(cold::Case::Candidate)));
+    if !policy::protect_roots(project, copy, cold) {
+        return Ok(());
+    }
+    guard_roots(output, input, &std::env::temp_dir())
+}
+
+fn guard_roots(output: &Path, input: &Path, temp: &Path) -> io::Result<()> {
+    let working = supplies_missing_directory(output, input, Lookup::Direct)?;
+    let canonical = supplies_missing_directory(output, input, Lookup::Canonical)?;
+    let scratch = supplies_missing_directory(output, temp, Lookup::Canonical)?;
+    let lookup = if input.as_os_str().is_empty() {
+        // A registered file can be read without any checkout. There is
+        // no lexical path to protect, but the scratch check still applies.
+        false
+    } else {
+        let base = checkout::probe_root(input).map_err(io::Error::other)?;
+        // Path equality collapses repeated separators and dot components.
+        // The original lookup can be overlong while the lexical one fits.
+        base.as_os_str() != input.as_os_str()
+            && supplies_missing_directory(output, &base, Lookup::Direct)?
+    };
+    if !policy::export_allowed(working, lookup, canonical, scratch) {
+        let message = if scratch {
+            "report would create the missing fixture directory"
+        } else {
+            "report would create the missing checkout"
+        };
+        return Err(io::Error::other(message));
+    }
+    Ok(())
 }
 
 /// Run a complete selection of supported Git and cold-build cases. Calling
 /// with an empty or unsupported plan cannot run a partial suite. A nonempty
 /// export root requests a fresh invocation directory for this call alone.
 pub fn execute(plan: &Plan, inputs: Inputs<'_>, export_root: Option<&Path>) -> io::Result<Run> {
+    execute_plan(plan, inputs, None, export_root)
+}
+
+/// Run an arbitrary selection of supported file, copy, and cold-build rows.
+/// Resolve every UUID before opening a file, running Git or creating output.
+pub fn execute_project(
+    plan: &Plan,
+    inputs: ProjectInputs<'_>,
+    export_root: Option<&Path>,
+) -> io::Result<Run> {
+    execute_plan(plan, inputs.commands, Some(inputs), export_root)
+}
+
+fn execute_plan(
+    plan: &Plan,
+    inputs: Inputs<'_>,
+    project: Option<ProjectInputs<'_>>,
+    export_root: Option<&Path>,
+) -> io::Result<Run> {
     let table: Vec<_> = copy::CASES
         .into_iter()
         .map(Case::Copy)
         .chain(cold::CASES.into_iter().map(Case::Cold))
+        .chain(
+            project
+                .into_iter()
+                .flat_map(|source| dispatch::producers().map(move |m| Case::Project(m, source))),
+        )
         .collect();
     let keys: Vec<_> = table.iter().map(|case| case.id()).collect();
     let mut selected = Vec::with_capacity(plan.cases().len());
@@ -202,19 +604,8 @@ pub fn execute(plan: &Plan, inputs: Inputs<'_>, export_root: Option<&Path>) -> i
         };
         selected.push(table[index]);
     }
-    // Never leave a directory that can turn a missing checkout into a
-    // successful Git lookup on retry. The budget reads only metadata.
-    if let Some(root) = export_root.filter(|p| !p.as_os_str().is_empty())
-        && selected.iter().any(|case| {
-            matches!(
-                case,
-                Case::Copy(copy::Case::Checkout) | Case::Cold(cold::Case::Candidate)
-            )
-        })
-        && !inputs.checkout.try_exists()?
-        && prospective_path(root)?.starts_with(prospective_path(inputs.checkout)?)
-    {
-        return Err(io::Error::other("report would create the missing checkout"));
+    if let Some(root) = export_root.filter(|p| !p.as_os_str().is_empty()) {
+        guard_export(root, inputs.checkout, &selected)?;
     }
     run(
         plan,

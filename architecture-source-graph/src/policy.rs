@@ -299,6 +299,55 @@ pub fn exact_member(indices: &[usize], complete: bool) -> (resolution: Option<Op
     if !complete || indices.is_empty() { None } else { Some(unique(indices)) }
 }
 
+/// A source interface implementation can be used for conversion only
+/// when the definition is known and is not ref-like.
+pub fn source_interface(ref_like: Option<bool>) -> (eligible: bool)
+    ensures eligible == (ref_like == Some(false)),
+{
+    match ref_like {
+        Some(marked) => !marked,
+        None => false,
+    }
+}
+
+/// Interface membership requires separate evidence that conversion is
+/// allowed. Identity is independent of boxing, including for out arguments.
+pub fn extension_argument(
+    out: bool, argument_out: bool, identity: bool, interface: bool, eligible: bool,
+) -> (ok: bool)
+    ensures
+        ok == (out == argument_out && (identity || (!out && interface && eligible))),
+        !eligible && !identity ==> !ok,
+{
+    out == argument_out && (identity || (!out && interface && eligible))
+}
+
+/// All supplied positions must apply, including the last one.
+pub fn extension_signature(arity: usize, count: usize, applied: &[bool]) -> (ok: bool)
+    ensures ok == (arity == count && arity == applied.len() && forall|i: int| 0 <= i < applied.len() ==> applied@[i]),
+{
+    if arity != count || arity != applied.len() { return false; }
+    let mut i = 0;
+    while i < applied.len()
+        invariant i <= applied.len(), forall|j: int| 0 <= j < i ==> applied@[j],
+        decreases applied.len() - i,
+    {
+        if !applied[i] { return false; }
+        i += 1;
+    }
+    true
+}
+
+/// The supported overload tier has one signature. Keep every occurrence.
+pub fn extension_choice(count: usize, applicable: bool) -> (unique: Option<bool>)
+    ensures
+        unique.is_some() == (applicable && count > 0),
+        unique == Some(true) <==> applicable && count == 1,
+        unique == Some(false) <==> applicable && count > 1,
+{
+    if applicable && count > 0 { Some(count == 1) } else { None }
+}
+
 /// A global alias retains the resolved target. Opening a type with
 /// file-local components would import its members into other sources.
 pub fn reject_global_import(alias: bool, contains_local: bool) -> (reject: bool)
