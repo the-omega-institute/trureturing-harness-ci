@@ -758,3 +758,60 @@ fn reports_never_supply_a_missing_link_target() {
         assert!(!base.join("new").exists());
     }
 }
+
+// The kernel can walk a short checkout spelling even when concatenating
+// all of its relative link targets would exceed the syscall path limit.
+#[test]
+#[cfg(target_os = "linux")]
+fn temporary_expansion_length_cannot_hide_a_missing_target() {
+    use std::os::unix::fs::symlink;
+
+    let t = tempfile::tempdir().unwrap();
+    let base = t.path();
+    let segment = "a".repeat(153);
+    fs::create_dir(base.join(&segment)).unwrap();
+    symlink(
+        format!("{}new", format!("{segment}/../").repeat(26)),
+        base.join("single"),
+    )
+    .unwrap();
+    for i in 0..32 {
+        let next = if i < 31 {
+            format!("link{}", i + 1)
+        } else {
+            "new".into()
+        };
+        symlink(
+            format!("{segment}/../{next}"),
+            base.join(format!("link{i}")),
+        )
+        .unwrap();
+    }
+    let plan = Plan::select(|i| i.test_id.starts_with("5ef3592d"));
+    for link in ["single", "link0"] {
+        let root = base.join(link);
+        let mut commands = invalid(&root);
+        commands.git = Path::new("/absolute/unused/git");
+        let inputs = ProjectInputs {
+            commands,
+            assemblies: base,
+            registered: &[],
+        };
+        let direct = || execute_project(&plan, inputs, None).unwrap().results;
+        let control = direct();
+        assert!(matches!(&control[..], [CaseResult::DirectoryNotFound(_)]));
+        let outside = base.join(format!("outside-{link}"));
+        assert_eq!(
+            execute_project(&plan, inputs, Some(&outside))
+                .unwrap()
+                .results,
+            control
+        );
+        for _ in 0..2 {
+            let result = execute_project(&plan, inputs, Some(&base.join("new/reports")));
+            assert!(result.unwrap_err().to_string().contains("missing checkout"));
+            assert!(!base.join("new").exists());
+            assert_eq!(direct(), control);
+        }
+    }
+}

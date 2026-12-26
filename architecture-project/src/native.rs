@@ -336,33 +336,35 @@ fn prospective_path(path: &Path) -> io::Result<PathBuf> {
 // A regular file before "..", for example, blocks OS traversal but does
 // not block lexical checkout lookup. Leave that failure to the producer.
 fn missing_directory(input: &Path) -> io::Result<Option<PathBuf>> {
+    // Only the caller's spelling can establish a stable traversal failure.
+    // A kernel lookup can follow links whose concatenation exceeds PATH_MAX.
+    match fs::metadata(input) {
+        Ok(_) => return Ok(None),
+        Err(e) if e.kind() == io::ErrorKind::NotFound => {}
+        Err(e)
+            if matches!(
+                Errno::from_io_error(&e),
+                Some(
+                    Errno::NOTDIR | Errno::ACCESS | Errno::PERM | Errno::LOOP | Errno::NAMETOOLONG
+                )
+            ) || e.kind() == io::ErrorKind::InvalidInput =>
+        {
+            return Ok(None);
+        }
+        Err(e) => return Err(e),
+    }
+
+    let mut prefix = PathBuf::new();
     let mut path = std::path::absolute(input)?;
     'resolve: loop {
-        match fs::metadata(&path) {
-            Ok(_) => return Ok(None),
-            Err(e) if e.kind() == io::ErrorKind::NotFound => {}
-            // None of these traversal errors can be repaired by mkdir.
-            // Do not conflate an unrelated I/O fault with a stable blocker.
-            Err(e)
-                if matches!(
-                    Errno::from_io_error(&e),
-                    Some(
-                        Errno::NOTDIR
-                            | Errno::ACCESS
-                            | Errno::PERM
-                            | Errno::LOOP
-                            | Errno::NAMETOOLONG
-                    )
-                ) || e.kind() == io::ErrorKind::InvalidInput =>
-            {
-                return Ok(None);
-            }
-            Err(e) => return Err(e),
-        }
-        let mut prefix = PathBuf::new();
         let mut parts = path.components();
         while let Some(part) = parts.next() {
             prefix.push(part);
+            if part == std::path::Component::ParentDir {
+                // Collapse a traversed parent physically, including any links.
+                prefix = prefix.canonicalize()?;
+                continue;
+            }
             match fs::metadata(&prefix) {
                 Ok(_) => continue,
                 Err(e) if e.kind() == io::ErrorKind::NotFound => {}
@@ -374,7 +376,9 @@ fn missing_directory(input: &Path) -> io::Result<Option<PathBuf>> {
                 Ok(m) if m.is_symlink() => {
                     let target = prefix.read_link()?;
                     prefix.pop();
-                    path = prefix.join(target).join(parts.as_path());
+                    // Keep the traversed directory. An absolute target's
+                    // root component resets it on the next iteration.
+                    path = target.join(parts.as_path());
                     continue 'resolve;
                 }
                 Ok(_) => return Err(io::Error::other("checkout changed during report planning")),
