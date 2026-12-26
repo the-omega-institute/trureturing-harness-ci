@@ -714,6 +714,41 @@ fn parent_components_in_a_report_protect_only_the_directories_it_creates() {
 }
 
 #[test]
+fn empty_checkout_preserves_registered_inputs_and_independent_scratch_protection() {
+    let t = tempfile::tempdir().unwrap();
+    let base = t.path();
+    let root = Path::new("");
+    let temp = base.join("scratch");
+    let report = base.join("separate");
+    let issued = base.join("issued");
+    fs::write(&issued,r#"Project(x) = "Trureturing.Truth.Tests", "tests\Trureturing.Truth.Tests\Trureturing.Truth.Tests.csproj", y"#).unwrap();
+    let registered = [checkout::File {
+        relative_path: "tools/StrataLint.sln".into(),
+        full_path: issued,
+    }];
+    let plan = Plan::select(|i| i.test_id.starts_with("ffab3fc8"));
+    let inputs = ProjectInputs {
+        commands: invalid(root),
+        assemblies: base,
+        registered: &registered,
+    };
+    let control = execute_project(&plan, inputs, None).unwrap();
+    assert_eq!(control.results, [CaseResult::Passed]);
+    for _ in 0..2 {
+        let run = execute_project(&plan, inputs, Some(&report)).unwrap();
+        assert_eq!(run.results, control.results);
+        assert!(run.directory.unwrap().join("canonical.trx").is_file());
+    }
+    assert!(
+        guard_roots(&temp.join("report"), root, &temp)
+            .unwrap_err()
+            .to_string()
+            .contains("fixture directory")
+    );
+    assert!(!temp.exists());
+}
+
+#[test]
 fn later_report_links_can_reuse_only_previously_planned_directories() {
     use std::os::unix::fs::symlink;
 

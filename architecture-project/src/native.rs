@@ -538,11 +538,17 @@ fn guard_roots(output: &Path, input: &Path, temp: &Path) -> io::Result<()> {
     let working = supplies_missing_directory(output, input, Lookup::Direct)?;
     let canonical = supplies_missing_directory(output, input, Lookup::Canonical)?;
     let scratch = supplies_missing_directory(output, temp, Lookup::Canonical)?;
-    let base = checkout::probe_root(input).map_err(io::Error::other)?;
-    // Path equality collapses repeated separators and dot components.
-    // The original lookup can be overlong while the lexical one fits.
-    let lookup = base.as_os_str() != input.as_os_str()
-        && supplies_missing_directory(output, &base, Lookup::Direct)?;
+    let lookup = if input.as_os_str().is_empty() {
+        // A registered file can be read without any checkout. There is
+        // no lexical path to protect, but the scratch check still applies.
+        false
+    } else {
+        let base = checkout::probe_root(input).map_err(io::Error::other)?;
+        // Path equality collapses repeated separators and dot components.
+        // The original lookup can be overlong while the lexical one fits.
+        base.as_os_str() != input.as_os_str()
+            && supplies_missing_directory(output, &base, Lookup::Direct)?
+    };
     if !policy::export_allowed(working, lookup, canonical, scratch) {
         let message = if scratch {
             "report would create the missing fixture directory"
