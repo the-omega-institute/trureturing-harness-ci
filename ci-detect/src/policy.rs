@@ -933,6 +933,28 @@ pub fn gate_catalog_ordered(count: usize, ordered: &[bool]) -> (valid: bool)
     count > 0 && ordered.len() == count - 1 && first_missing_input(ordered).is_none()
 }
 
+// Decode stderr only for a nonzero exit. The runtime supplies strict UTF-8
+// decoding and trimming. Only successfully decoded blank text uses fallback.
+pub(crate) fn git_stderr_required(code: i32) -> (required: bool)
+    ensures required == (code != 0),
+{ code != 0 }
+
+pub(crate) fn git_failure_text<'a>(decoded: Result<&'a str, String>, fallback: &'a str)
+    -> (detail: Result<&'a str, String>)
+    ensures
+        match decoded {
+            Err(message) => detail == Result::<&str, String>::Err(message),
+            Ok(text) => detail == Result::<&str, String>::Ok(
+                if text@.len() == 0 { fallback } else { text }
+            ),
+        },
+{
+    match decoded {
+        Ok(text) => Ok(if text.is_empty() { fallback } else { text }),
+        Err(message) => Err(message),
+    }
+}
+
 pub fn git_entry_mode(regular: bool, executable: bool, link: bool, blob: bool, sized: bool)
     -> (accepted: bool)
     ensures accepted == ((regular || executable || link) && blob && sized),

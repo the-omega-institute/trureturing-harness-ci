@@ -98,11 +98,27 @@ pub(super) struct Output<T> {
 }
 impl<T> Output<T> {
     pub fn success(self, fallback: &str) -> Result<T> {
-        if self.code == 0 {
+        self.success_with(fallback, std::convert::identity)
+    }
+
+    pub(super) fn fixture_success(
+        self,
+        fallback: &str,
+    ) -> std::result::Result<T, super::FixtureInventoryError> {
+        self.success_with(fallback, super::FixtureInventoryError::DecoderFallback)
+    }
+
+    fn success_with<E: From<String>>(
+        self,
+        fallback: &str,
+        decode_failure: fn(String) -> E,
+    ) -> std::result::Result<T, E> {
+        if !crate::policy::git_stderr_required(self.code) {
             return Ok(self.data);
         }
-        let msg = strict(&self.error)?.trim();
-        Err(if msg.is_empty() { fallback } else { msg }.to_owned())
+        let decoded = strict(&self.error).map(str::trim);
+        let msg = crate::policy::git_failure_text(decoded, fallback).map_err(decode_failure)?;
+        Err(msg.to_owned().into())
     }
 }
 pub(super) fn bounded(input: impl Read, limit: usize) -> Result<Vec<u8>> {
@@ -552,6 +568,50 @@ pub(super) fn helper(
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn inventory_stderr_retains_decode_origin_only_on_failed_commands() {
+        use super::super::{FixtureError, FixtureInventoryError};
+        let output = |code, bytes: &[u8]| Output {
+            code,
+            data: 17,
+            error: bytes.to_vec(),
+        };
+        let text = "Unable to translate bytes [FF] at index 3 from specified code page to Unicode.";
+        for fallback in ["git ls-files --stage failed", "git command failed"] {
+            for (bytes, detail) in [
+                (&b"bad\xff"[..], text),
+                (
+                    b"bad\xe2\x82",
+                    "Unable to translate bytes [E2][82] at index 3 from specified code page to Unicode.",
+                ),
+                (
+                    b"\xff",
+                    "Unable to translate bytes [FF] at index 0 from specified code page to Unicode.",
+                ),
+            ] {
+                assert_eq!(output(0, bytes).fixture_success(fallback), Ok(17));
+                assert_eq!(
+                    output(88, bytes).fixture_success(fallback),
+                    Err(FixtureInventoryError::DecoderFallback(detail.into()))
+                );
+                assert_eq!(output(88, bytes).success(fallback), Err(detail.into()));
+            }
+            for (bytes, detail) in [
+                (text.as_bytes(), text),
+                (b" \t\n", fallback),
+                (b"  msg\r\n", "msg"),
+            ] {
+                assert_eq!(
+                    output(88, bytes).fixture_success(fallback),
+                    Err(FixtureInventoryError::Standard(FixtureError::Invalid(
+                        detail.into()
+                    )))
+                );
+                assert_eq!(output(88, bytes).success(fallback), Err(detail.into()));
+            }
+        }
+    }
 
     #[test]
     fn git_selection_checks_link_origins_and_the_effective_directory() {

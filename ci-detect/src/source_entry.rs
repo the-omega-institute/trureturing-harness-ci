@@ -28,7 +28,7 @@ type Result<T> = std::result::Result<T, String>;
 
 pub use capacity_audit::capacity_audit;
 pub use changed::read_changed_paths;
-pub use git::{Prepared, fixture_files};
+pub use git::{Prepared, fixture_files, fixture_files_typed};
 
 #[derive(Debug, PartialEq, Eq)]
 pub enum FixtureError {
@@ -52,6 +52,26 @@ impl From<process::Failure> for FixtureError {
 impl From<String> for FixtureError {
     fn from(message: String) -> Self {
         Self::Invalid(message)
+    }
+}
+
+/// Inventory failures retain strict stderr decode provenance until the caller
+/// chooses its reporting contract. The diagnostic has no exception prefix.
+#[derive(Debug, PartialEq, Eq)]
+pub enum FixtureInventoryError {
+    Standard(FixtureError),
+    DecoderFallback(String),
+}
+
+impl From<process::Failure> for FixtureInventoryError {
+    fn from(failure: process::Failure) -> Self {
+        Self::Standard(failure.into())
+    }
+}
+
+impl From<String> for FixtureInventoryError {
+    fn from(message: String) -> Self {
+        Self::Standard(FixtureError::Invalid(message))
     }
 }
 
