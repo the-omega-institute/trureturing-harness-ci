@@ -117,18 +117,53 @@ impl<'a> Input<'a, '_> {
         })
     }
 
+    // The grammar keeps modifiers inside inactive regions. Only interpret
+    // complete literal guards within the modifier list. In particular an
+    // alternative branch may have been swallowed by a single syntax node.
+    fn method_modifiers(&self, n: Node<'_>) -> Result<Vec<&str>, String> {
+        let mut active = Vec::new();
+        let mut guards = Vec::new();
+        for item in children(n) {
+            match item.kind() {
+                "preproc_if" => {
+                    let condition = field(item, "condition")?;
+                    if condition.kind() != "boolean_literal" {
+                        return Err("nonliteral Main modifier condition".into());
+                    }
+                    guards.push(self.source.text(condition) == "true");
+                }
+                "preproc_endif" => {
+                    guards.pop().ok_or("unmatched Main modifier guard")?;
+                }
+                "modifier" => {
+                    if policy::active_modifier(&guards) {
+                        active.push(self.source.text(item));
+                    }
+                }
+                kind if kind.starts_with("preproc_") || !guards.is_empty() => {
+                    return Err(format!("unsupported conditional Main syntax ({kind})"));
+                }
+                _ => {}
+            }
+        }
+        Ok(active)
+    }
+
     fn method(
         &self,
         n: Node<'_>,
         scope: usize,
         owner: usize,
+        interface: bool,
+        extension: Option<usize>,
     ) -> Result<Option<Method<'a>>, String> {
         if children(n).any(|x| x.kind() == "explicit_interface_specifier")
             || id(self.source, field(n, "name")?)? != "Main"
         {
             return Ok(None);
         }
-        if n.child_by_field_name("type_parameters").is_some() || self.modifier(n, "partial") {
+        let modifiers = self.method_modifiers(n)?;
+        if n.child_by_field_name("type_parameters").is_some() || modifiers.contains(&"partial") {
             return Err("generic or partial Main requires method normalization".into());
         }
         let parameters = children(field(n, "parameters")?)
@@ -143,8 +178,13 @@ impl<'a> Input<'a, '_> {
             site: self.site(n),
             scope,
             owner,
-            is_static: self.modifier(n, "static"),
-            is_public: self.modifier(n, "public"),
+            extension,
+            is_static: modifiers.contains(&"static"),
+            is_public: modifiers.contains(&"public")
+                || (interface
+                    && !modifiers
+                        .iter()
+                        .any(|m| matches!(*m, "private" | "protected" | "internal"))),
             result: name(self.source, field(n, "returns")?)?,
             parameters,
         }))
@@ -300,14 +340,8 @@ impl<'a> Compilation<'a> {
             }
             "method_declaration" => {
                 let owner = owner.ok_or("missing method owner")?;
-                if let Some(mut method) = input.method(n, scope, owner)? {
-                    if self.output.types[owner].kind == "interface_declaration"
-                        && !["private", "protected", "internal"]
-                            .iter()
-                            .any(|m| input.modifier(n, m))
-                    {
-                        method.is_public = true;
-                    }
+                let interface = self.output.types[owner].kind == "interface_declaration";
+                if let Some(method) = input.method(n, scope, owner, interface, None)? {
                     self.methods.push(method);
                 }
             }
@@ -320,16 +354,26 @@ impl<'a> Compilation<'a> {
                 if children(n).any(|c| c.kind() == "type_parameter_list") {
                     return Err("generic extension receiver".into());
                 }
+                let group = self.receivers.len();
                 self.receivers.push((site, scope, outer, ty));
                 let body = children(n)
                     .find(|c| c.kind() == "extension_body")
                     .ok_or("missing extension body")?;
                 // Groupings are synthesized, never source type candidates.
                 for member in children(body) {
-                    if member.kind() == "method_declaration"
-                        && id(s, field(member, "name")?)? == "Main"
-                    {
-                        return Err("Main in synthesized extension grouping".into());
+                    match member.kind() {
+                        "method_declaration" => {
+                            match input.method(member, scope, outer, false, Some(group)) {
+                                Ok(Some(method)) => self.methods.push(method),
+                                Ok(None) => {}
+                                Err(detail) => self.error(input.site(member), detail),
+                            }
+                        }
+                        "property_declaration" | "operator_declaration" => {}
+                        kind => self.error(
+                            input.site(member),
+                            format!("unsupported extension member ({kind})"),
+                        ),
                     }
                 }
             }

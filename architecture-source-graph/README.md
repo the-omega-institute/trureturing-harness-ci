@@ -93,11 +93,16 @@ back to a different first component.
   assertion. Keep every static member in `mains` belonging to that
   executable, including overloads. Use its normalized `display`. Keep
   every `globals` site in the selected project. Offsets are UTF-8 bytes.
+  Within a Main modifier list, balanced literal `#if true` and `#if false`
+  regions contribute only active modifiers. Unsupported guards and
+  alternative branches in that list fail the query.
 * #1028 can associate all Main facts with any part by `owner`. A nested
   source type and a framework type with the same simple name have distinct
   identities. Only a direct System.String array element satisfies the
-  string-array fact. Extension records identify the receiver and source
-  container, without adding synthesized grouping types as candidates.
+  string-array fact. A Main in an extension block has a grouping ID after
+  the source definitions. Find this ID in `extensions` to recover the
+  receiver, qualified grouping display and source container. Groupings
+  are local to individual blocks and never source type candidates.
 * On failure the result contains ordered diagnostics and no partial index.
   Keep the entire diagnostic text. The fixture graph and declaration query
   have different domains. Do not use one to recover a failed query on the
@@ -105,7 +110,7 @@ back to a different first component.
 
 The declaration query does not bind arbitrary member signatures, base
 classes, method bodies, simple-name uses or invocations. It rejects
-unsupported declaration contexts including conditional declarations,
+unsupported declaration contexts including conditional type declarations,
 file-local types, inherited name lookup, restricted nested targets,
 generic or partial Main methods and unsupported parameter modifiers.
 The declaration facts cannot populate complete `BoundFile` rows. Reproducing

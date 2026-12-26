@@ -251,4 +251,24 @@ pub fn string_array(framework_string: bool, array_layers: usize) -> (yes: bool)
     framework_string && array_layers == 1
 }
 
+/// A modifier is active only when every enclosing literal condition holds.
+pub fn active_modifier(conditions: &[bool]) -> (active: bool)
+    ensures active == (forall|i: int| 0 <= i < conditions.len() ==> #[trigger] conditions@[i]),
+{
+    let mut n = 0;
+    while n < conditions.len()
+        invariant
+            n <= conditions.len(),
+            forall|i: int| 0 <= i < n ==> #[trigger] conditions@[i],
+        decreases conditions.len() - n,
+    {
+        if !conditions[n] {
+            assert(!conditions@[n as int]);
+            return false;
+        }
+        n += 1;
+    }
+    true
+}
+
 } // verus!

@@ -272,3 +272,51 @@ fn only_resolved_interfaces_exclude_inherited_shadowing() {
     );
     assert!(declarations(&[a, b, base], "", &[]).is_err());
 }
+
+#[test]
+fn extension_main_has_a_distinct_grouping_and_uses_its_bound_receiver() {
+    let f = file(
+        "extensions.cs",
+        r#"using R = System.String;
+namespace N;
+public static class Extensions {
+    extension(R) { public static int Main(int x) => x; }
+    extension(string s) { public int Main(int x) => x; }
+    static void Main() {}
+}"#,
+    );
+    let d = declarations(&[f], "", REFS).unwrap();
+    assert_eq!(d.types.len(), 1);
+    assert_eq!(d.mains.len(), 3);
+    for (method, group) in d.mains.iter().zip(&d.extensions) {
+        assert_eq!(method.owner, group.id);
+        assert_ne!(method.owner, group.container);
+        assert_eq!(group.container, d.types[0].id);
+        assert_eq!(method.display, "N.Extensions.extension(string).Main(int)");
+    }
+    assert!(d.mains[0].is_static);
+    assert!(!d.mains[1].is_static);
+    assert_eq!(d.mains[2].owner, d.types[0].id);
+    assert_eq!(d.mains[2].display, "N.Extensions.Main()");
+}
+
+#[test]
+fn inactive_static_cannot_supply_an_entry() {
+    for (condition, expected) in [("false", false), ("true", true)] {
+        let text = format!(
+            "class P {{ public\r\n#if {condition}\r\nstatic\r\n#endif\r\nint Main(string[] args)=>0; }}"
+        );
+        let d = declarations(&[file("source", &text)], "", REFS).unwrap();
+        assert_eq!(d.mains.len(), 1);
+        assert_eq!(d.mains[0].is_static, expected);
+        assert!(d.mains[0].is_public);
+        assert_eq!(d.mains[0].site.byte, text.find("public").unwrap());
+    }
+    for guard in [
+        "#if UNKNOWN\nstatic\n#endif",
+        "#if false\nstatic\n#else\nstatic\n#endif",
+    ] {
+        let text = format!("class P {{ public\n{guard}\nint Main(string[] args)=>0; }}");
+        assert!(declarations(&[file("source", &text)], "", REFS).is_err());
+    }
+}

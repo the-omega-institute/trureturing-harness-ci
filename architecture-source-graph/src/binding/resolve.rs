@@ -292,7 +292,22 @@ impl<'a> Compilation<'a> {
             )
         });
         let displays: Vec<_> = parameters.iter().map(|p| p.display.as_str()).collect();
-        let owner = &self.output.types[m.owner];
+        let (owner, qualified_name) = match m.extension {
+            None => {
+                let t = &self.output.types[m.owner];
+                (t.id, &t.qualified_name)
+            }
+            Some(index) => {
+                let id = (self.output.types.len() + index) as u64;
+                let group = self
+                    .output
+                    .extensions
+                    .get(index)
+                    .filter(|g| g.id == id)
+                    .ok_or("unbound extension owner")?;
+                (group.id, &group.qualified_name)
+            }
+        };
         let return_name = if m.result.ranks.is_empty() {
             result
                 .key
@@ -306,12 +321,12 @@ impl<'a> Compilation<'a> {
             ""
         };
         Ok(Main {
-            owner: owner.id,
+            owner,
             site: m.site,
             name: "Main".into(),
             is_static: m.is_static,
             is_public: m.is_public,
-            display: format!("{}.Main({})", owner.qualified_name, displays.join(", ")),
+            display: format!("{qualified_name}.Main({})", displays.join(", ")),
             returns_void: metadata(&result, "System.Void") && m.result.ranks.is_empty(),
             returns_int32: metadata(&result, "System.Int32") && m.result.ranks.is_empty(),
             return_name: return_name.to_owned(),
@@ -329,20 +344,27 @@ impl<'a> Compilation<'a> {
                 self.error(site, detail)
             }
         }
-        for m in std::mem::take(&mut self.methods) {
-            let site = m.site;
-            match self.main_method(m) {
-                Ok(method) => self.output.mains.push(method),
-                Err(detail) => self.error(site, detail),
-            }
-        }
-        for (site, scope, outer, ty) in std::mem::take(&mut self.receivers) {
+        for (index, (site, scope, outer, ty)) in
+            std::mem::take(&mut self.receivers).into_iter().enumerate()
+        {
             match self.ty(&ty, scope, Some(outer), false) {
                 Ok(s) => self.output.extensions.push(Extension {
+                    id: (self.output.types.len() + index) as u64,
+                    qualified_name: format!(
+                        "{}.extension({})",
+                        self.output.types[outer].qualified_name, s.display
+                    ),
                     site,
                     container: outer as u64,
                     receiver: s.target,
                 }),
+                Err(detail) => self.error(site, detail),
+            }
+        }
+        for m in std::mem::take(&mut self.methods) {
+            let site = m.site;
+            match self.main_method(m) {
+                Ok(method) => self.output.mains.push(method),
                 Err(detail) => self.error(site, detail),
             }
         }

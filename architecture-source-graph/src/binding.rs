@@ -78,6 +78,7 @@ pub struct Definition<'a> {
 #[derive(Debug)]
 pub struct Main<'a> {
     pub site: Site<'a>,
+    /// A definition ID or the ID of a synthesized extension grouping.
     pub owner: u64,
     pub name: String,
     pub is_static: bool,
@@ -142,6 +143,7 @@ struct Base {
 struct Method<'a> {
     site: Site<'a>,
     owner: usize,
+    extension: Option<usize>,
     scope: usize,
     is_static: bool,
     is_public: bool,
@@ -335,6 +337,9 @@ pub fn declarations<'a>(
 
 #[derive(Debug)]
 pub struct Extension<'a> {
+    /// Grouping IDs occupy a separate range after the source definitions.
+    pub id: u64,
+    pub qualified_name: String,
     pub site: Site<'a>,
     pub container: u64,
     pub receiver: Target,
