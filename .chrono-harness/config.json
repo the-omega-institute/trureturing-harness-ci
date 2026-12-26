@@ -392,6 +392,12 @@
       "owner": "admission-build-work",
       "kind": "build-output",
       "tracked": false
+    },
+    {
+      "path": "admission-runner-diagnostics/target/",
+      "owner": "admission-runner-diagnostics",
+      "kind": "build-output",
+      "tracked": false
     }
   ]
 }

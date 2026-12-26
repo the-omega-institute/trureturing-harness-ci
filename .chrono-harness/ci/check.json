@@ -49,7 +49,8 @@
       "admission-partition/target/",
       "admission-build-lock/target/",
       "admission-judge-producer/target/",
-      "admission-build-work/target/"
+      "admission-build-work/target/",
+      "admission-runner-diagnostics/target/"
     ],
     "required_inputs": [
       ".chrono-harness/ci/check.json",
@@ -252,6 +253,12 @@
           "test:admission-build-work-tests"
         ],
         "report_path": ".chrono-harness/state/admission-build-work-tests/check.json"
+      },
+      "admission-runner-diagnostics-tests": {
+        "tests": [
+          "test:admission-runner-diagnostics-tests"
+        ],
+        "report_path": ".chrono-harness/state/admission-runner-diagnostics-tests/check.json"
       }
     },
     "shared_operations": {}
