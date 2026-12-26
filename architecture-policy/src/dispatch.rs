@@ -99,6 +99,13 @@ fn files(rows: &[(String, PathBuf)]) -> Vec<File<'_>> {
         .collect()
 }
 
+pub use policy::Cardinality;
+
+/// Resolve an exact test ID across a producer table before calling any row.
+pub fn resolve(keys: &[&str], id: &str) -> Cardinality {
+    policy::single(&policy::matching_ids(keys, id))
+}
+
 /// Return None only for IDs outside these three method tables. A read failure
 /// belongs to this invocation and must never be counted as a pass or zero hits.
 pub fn execute<E>(
@@ -123,7 +130,7 @@ pub fn execute<E>(
             Producer::Assembly(m) => m.test_id,
         })
         .collect();
-    let index = match policy::single(&policy::matching_ids(&keys, id)) {
+    let index = match resolve(&keys, id) {
         policy::Cardinality::Empty => return Ok(None),
         policy::Cardinality::Multiple => return Err(Error::DuplicateId),
         policy::Cardinality::One(index) => index,
