@@ -176,6 +176,77 @@ pub(crate) fn public_definition(flags: u32, nested: bool, name: &[u8]) -> (decis
     }
 }
 
+/// Every declaration must be accounted for by an inspected image or an
+/// identical repeat. An empty observation cannot authorize exclusion.
+pub(crate) fn complete_roots(
+    declared: usize, inspected: usize, repeated: usize, roots: usize,
+) -> (complete: bool)
+    ensures complete == (inspected > 0 && roots > 0 && inspected + repeated == declared),
+{
+    inspected > 0 && roots > 0 && inspected <= declared && repeated == declared - inspected
+}
+
+pub(crate) enum MetadataRoot { Skip, Namespace, GlobalType }
+
+/// Visibility is deliberately irrelevant to the occupied root.
+pub(crate) fn metadata_root(module: bool, nested: bool, namespaced: bool) -> (root: MetadataRoot)
+    ensures
+        (root is Skip) == (module || nested),
+        (root is Namespace) == (!module && !nested && namespaced),
+        (root is GlobalType) == (!module && !nested && !namespaced),
+{
+    if module || nested {
+        MetadataRoot::Skip
+    } else if namespaced {
+        MetadataRoot::Namespace
+    } else {
+        MetadataRoot::GlobalType
+    }
+}
+
+/// Select the first namespace segment or the global type before its CLR arity.
+pub(crate) fn root_end(text: &[u8], namespace: bool) -> (end: usize)
+    ensures
+        end <= text.len(),
+        end < text.len() ==> text@[end as int] == (if namespace { 46u8 } else { 96u8 }),
+        forall|i:int| 0 <= i < end ==> #[trigger] text@[i] != (if namespace { 46u8 } else { 96u8 }),
+{
+    let separator = if namespace { 46u8 } else { 96u8 };
+    let mut end = 0;
+    while end < text.len() && text[end] != separator
+        invariant
+            end <= text.len(),
+            forall|i:int| 0 <= i < end ==> #[trigger] text@[i] != separator,
+        decreases text.len() - end,
+    {
+        end += 1;
+    }
+    end
+}
+
+/// A forwarder contributes its own root. A nested export must point to
+/// another export. The reader checks the resulting chains for cycles.
+pub(crate) fn export_parent(
+    assembly: bool, flags: u32, hint: u32, target: u32, bound: u32,
+) -> (parent: Option<u32>)
+    ensures
+        (parent == Some(0u32)) <==> assembly && flags == 0x00200000
+            && hint == 0 && 0 < target <= bound,
+        (parent.is_some() && parent != Some(0u32)) <==> !assembly && flags == 0
+            && hint == 0 && 0 < target <= bound,
+        parent.is_some() && !assembly ==> parent == Some(target),
+{
+    if target == 0 || target > bound || hint != 0 {
+        None
+    } else if assembly && flags == 0x00200000 {
+        Some(0)
+    } else if !assembly && flags == 0 {
+        Some(target)
+    } else {
+        None
+    }
+}
+
 #[derive(Debug, PartialEq, Eq)]
 pub enum ArchitectureInput {
     Candidate,
