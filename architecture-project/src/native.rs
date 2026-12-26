@@ -312,30 +312,78 @@ impl Row {
     }
 }
 
-/// Resolve aliases in the existing prefix before comparing missing paths.
-/// A dangling link or `..` below a missing component has no stable target.
-fn prospective_path(path: &Path) -> io::Result<PathBuf> {
-    let absolute = std::path::absolute(path)?;
-    for ancestor in absolute.ancestors() {
-        match ancestor.canonicalize() {
-            Ok(mut prefix) => {
-                prefix.push(absolute.strip_prefix(ancestor).expect("path ancestor"));
-                return Ok(prefix);
+// Compare unresolved components relative to the same physical directory.
+// Expanding aliases into an absolute path can exceed the syscall limit even
+// though the kernel can still traverse the original checkout spelling.
+struct Missing {
+    parent: fs::Metadata,
+    tail: PathBuf,
+}
+
+fn first_missing(input: &Path, report: bool) -> io::Result<Missing> {
+    use rustix::fs::{CWD, Mode, OFlags, openat, readlinkat};
+    use std::os::unix::ffi::OsStringExt;
+    use std::path::Component;
+
+    // Directory search must work without permission to list entries.
+    #[cfg(target_os = "linux")]
+    let search = OFlags::PATH;
+    #[cfg(target_os = "macos")]
+    let search = OFlags::from_bits_retain(libc::O_SEARCH as _);
+    #[cfg(not(any(target_os = "linux", target_os = "macos")))]
+    let search = OFlags::RDONLY;
+    let flags = search | OFlags::CLOEXEC | OFlags::DIRECTORY;
+    let mut parent = openat(CWD, "/", flags, Mode::empty())?;
+    let mut path = std::path::absolute(input)?;
+    'resolve: loop {
+        let mut parts = path.components();
+        while let Some(part) = parts.next() {
+            let name = part.as_os_str();
+            match openat(&parent, name, flags, Mode::empty()) {
+                Ok(dir) => {
+                    parent = dir;
+                    continue;
+                }
+                Err(Errno::NOENT) => {}
+                Err(err) => return Err(err.into()),
             }
-            Err(e)
-                if e.kind() == io::ErrorKind::NotFound
-                    && ancestor.file_name().is_some()
-                    && !ancestor.is_symlink() => {}
-            Err(e) => return Err(e),
+            match readlinkat(&parent, name, Vec::new()) {
+                Ok(target) if !report => {
+                    // A dangling checkout link may point at the proposed
+                    // destination. A leading root resets the directory.
+                    let target = std::ffi::OsString::from_vec(target.into_bytes());
+                    path = PathBuf::from(target).join(parts.as_path());
+                    continue 'resolve;
+                }
+                Err(Errno::NOENT) => {}
+                Err(err) => return Err(err.into()),
+                Ok(_) => return Err(io::Error::other("dangling link in report destination")),
+            }
+            let mut tail = PathBuf::from(name);
+            for part in parts {
+                if part == Component::ParentDir {
+                    // Git must reach this directory before traversing '..'.
+                    // A report with a missing parent cannot be planned safely.
+                    if report {
+                        return Err(io::Error::other("unresolved parent in report destination"));
+                    }
+                    break;
+                }
+                tail.push(part);
+            }
+            return Ok(Missing {
+                parent: fs::File::from(parent).metadata()?,
+                tail,
+            });
         }
+        return Err(io::Error::other("directory changed during report planning"));
     }
-    Err(io::Error::other("cannot resolve report destination"))
 }
 
 // Only a missing directory can be supplied by creating the output tree.
 // A regular file before "..", for example, blocks OS traversal but does
 // not block lexical checkout lookup. Leave that failure to the producer.
-fn missing_directory(input: &Path) -> io::Result<Option<PathBuf>> {
+fn missing_directory(input: &Path) -> io::Result<Option<Missing>> {
     // Only the caller's spelling can establish a stable traversal failure.
     // A kernel lookup can follow links whose concatenation exceeds PATH_MAX.
     match fs::metadata(input) {
@@ -354,51 +402,18 @@ fn missing_directory(input: &Path) -> io::Result<Option<PathBuf>> {
         Err(e) => return Err(e),
     }
 
-    let mut prefix = PathBuf::new();
-    let mut path = std::path::absolute(input)?;
-    'resolve: loop {
-        let mut parts = path.components();
-        while let Some(part) = parts.next() {
-            prefix.push(part);
-            if part == std::path::Component::ParentDir {
-                // Collapse a traversed parent physically, including any links.
-                prefix = prefix.canonicalize()?;
-                continue;
-            }
-            match fs::metadata(&prefix) {
-                Ok(_) => continue,
-                Err(e) if e.kind() == io::ErrorKind::NotFound => {}
-                Err(e) => return Err(e),
-            }
-            // An absent link target can be supplied by its physical name.
-            // Expand the target relative to the link, retaining all parents.
-            match prefix.symlink_metadata() {
-                Ok(m) if m.is_symlink() => {
-                    let target = prefix.read_link()?;
-                    prefix.pop();
-                    // Keep the traversed directory. An absolute target's
-                    // root component resets it on the next iteration.
-                    path = target.join(parts.as_path());
-                    continue 'resolve;
-                }
-                Ok(_) => return Err(io::Error::other("checkout changed during report planning")),
-                Err(e) if e.kind() == io::ErrorKind::NotFound => {
-                    // Git has to traverse this prefix before it can use "..".
-                    prefix.extend(parts.take_while(|c| *c != std::path::Component::ParentDir));
-                    return prospective_path(&prefix).map(Some);
-                }
-                Err(e) => return Err(e),
-            }
-        }
-        return Err(io::Error::other("checkout changed during report planning"));
-    }
+    first_missing(input, false).map(Some)
 }
 
 fn supplies_missing_directory(output: &Path, input: &Path) -> io::Result<bool> {
-    match missing_directory(input)? {
-        Some(missing) => Ok(prospective_path(output)?.starts_with(missing)),
-        None => Ok(false),
-    }
+    use std::os::unix::fs::MetadataExt;
+    let Some(source) = missing_directory(input)? else {
+        return Ok(false);
+    };
+    let destination = first_missing(output, true)?;
+    Ok(source.parent.dev() == destination.parent.dev()
+        && source.parent.ino() == destination.parent.ino()
+        && destination.tail.starts_with(&source.tail))
 }
 
 fn guard_export(output: &Path, input: &Path, selected: &[Case<'_>]) -> io::Result<()> {
@@ -421,7 +436,9 @@ fn guard_export(output: &Path, input: &Path, selected: &[Case<'_>]) -> io::Resul
     let working = supplies_missing_directory(output, input)?;
     let lookup = if project {
         let base = checkout::probe_root(input).map_err(io::Error::other)?;
-        base != input && supplies_missing_directory(output, &base)?
+        // Path equality collapses repeated separators and dot components.
+        // The original lookup can be overlong while the lexical one fits.
+        base.as_os_str() != input.as_os_str() && supplies_missing_directory(output, &base)?
     } else {
         false
     };

@@ -94,8 +94,11 @@ A dangling checkout link protects the missing target by its physical path.
 Report creation cannot make a file traversable as a directory, shorten
 the input spelling or resolve a link loop. The selected producer handles
 such lookup failures. For a missing input, follow dangling links a component
-at a time. The concatenated targets can exceed the system path limit even
-when the original path is short. Unexpected I/O faults still fail preflight. Choose an output
+at a time using directory descriptors. Compare the device and inode of
+each existing parent and the remaining path components. Compare the raw
+and lexical names byte for byte before reusing a lookup. The raw name
+or concatenated targets can exceed the system path limit independently.
+Unexpected I/O faults still fail preflight. Choose an output
 outside source paths searched by Git. Prior reports under those paths
 can become untracked inputs on the next invocation. Compare exported
 counts with the run before retaining the report.

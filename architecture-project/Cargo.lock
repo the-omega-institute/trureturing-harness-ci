@@ -808,6 +808,7 @@ dependencies = [
  "architecture-checkout",
  "architecture-copy-policy",
  "flate2",
+ "libc",
  "regex",
  "roxmltree",
  "rustix",

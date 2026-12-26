@@ -815,3 +815,72 @@ fn temporary_expansion_length_cannot_hide_a_missing_target() {
         }
     }
 }
+
+#[cfg(target_os = "linux")]
+#[test]
+fn repeated_separators_do_not_hide_a_short_lexical_lookup() {
+    let t = tempfile::tempdir().unwrap();
+    let base = t.path();
+    let plan = Plan::select(|i| i.test_id.starts_with("5ef3592d"));
+    for pad in ["/", "./"] {
+        let mut spelling = base.as_os_str().to_owned();
+        spelling.push("/");
+        spelling.push(pad.repeat(4096));
+        spelling.push("new");
+        let root = Path::new(&spelling);
+        let mut commands = invalid(root);
+        commands.git = Path::new("/absolute/unused/git");
+        let inputs = ProjectInputs {
+            commands,
+            assemblies: base,
+            registered: &[],
+        };
+        let direct = || execute_project(&plan, inputs, None).unwrap().results;
+        let control = direct();
+        assert!(matches!(&control[..], [CaseResult::DirectoryNotFound(_)]));
+        for _ in 0..2 {
+            assert!(execute_project(&plan, inputs, Some(&base.join("new/report"))).is_err());
+            assert!(!base.join("new").exists());
+            assert_eq!(direct(), control);
+        }
+    }
+}
+
+#[cfg(target_os = "linux")]
+#[test]
+fn long_directory_aliases_preserve_the_actual_parent_of_a_missing_path() {
+    use std::os::unix::fs::symlink;
+    let t = tempfile::tempdir().unwrap();
+    let base = t.path();
+    for i in 0..20 {
+        fs::create_dir(base.join(i.to_string())).unwrap();
+    }
+    let segment = "x".repeat(220);
+    for i in 0..19 {
+        let dir = base.join(i.to_string());
+        symlink(format!("../{}", i + 1), dir.join(&segment)).unwrap();
+        let tail = if i == 18 { "new" } else { "p" };
+        symlink(format!("{segment}/{tail}"), dir.join("p")).unwrap();
+    }
+    let root = base.join("0/p");
+    let mut commands = invalid(&root);
+    commands.git = Path::new("/absolute/unused/git");
+    let inputs = ProjectInputs {
+        commands,
+        assemblies: base,
+        registered: &[],
+    };
+    let plan = Plan::select(|i| i.test_id.starts_with("5ef3592d"));
+    let direct = execute_project(&plan, inputs, None).unwrap().results;
+    assert!(matches!(&direct[..], [CaseResult::DirectoryNotFound(_)]));
+    let outside = base.join("0/new/reports");
+    for _ in 0..2 {
+        let exported = execute_project(&plan, inputs, Some(&outside)).unwrap();
+        assert_eq!(exported.results, direct);
+        assert!(exported.directory.unwrap().join("canonical.trx").is_file());
+        let inside = base.join("19/new/reports");
+        let err = execute_project(&plan, inputs, Some(&inside)).unwrap_err();
+        assert!(err.to_string().contains("missing checkout"));
+        assert!(!base.join("19/new").exists());
+    }
+}
