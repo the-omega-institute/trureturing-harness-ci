@@ -12,6 +12,7 @@ use std::collections::{HashMap, HashSet};
 use toml_edit::{Item, TableLike};
 mod canonical;
 mod documents;
+pub(super) mod project;
 mod snapshot;
 pub(super) use documents::syntax as toml_syntax;
 mod domains;

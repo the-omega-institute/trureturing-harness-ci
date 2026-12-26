@@ -29,6 +29,8 @@
     "research-amend-tests",
     "compile-proof",
     "compile-proof-tests",
+    "repository-configuration-project",
+    "repository-configuration-project-tests",
     "repository-contract-project",
     "repository-contract-project-tests",
     "native-cache-project",
@@ -102,6 +104,43 @@
           "argv": [
             "-c",
             "cd compile-proof && exec cargo test --locked -j2"
+          ]
+        }
+      }
+    },
+    {
+      "id": "repository-configuration-project",
+      "kind": "production",
+      "language": "rust",
+      "root": "repository-configuration-project",
+      "test_project": "repository-configuration-project-tests",
+      "actions": {
+        "build": {
+          "operation": "build.repository-configuration-project",
+          "tool": "sh",
+          "argv": [
+            "-c",
+            "cd repository-configuration-project && exec cargo build --release --locked -j2"
+          ]
+        }
+      }
+    },
+    {
+      "id": "repository-configuration-project-tests",
+      "kind": "test",
+      "language": "rust",
+      "root": "repository-configuration-project/tests",
+      "tests_for": "repository-configuration-project",
+      "test_groups": {
+        "repository-configuration-project-tests": "execute"
+      },
+      "actions": {
+        "execute": {
+          "operation": "test.repository-configuration-project",
+          "tool": "sh",
+          "argv": [
+            "-c",
+            "cd repository-configuration-project && cargo test --locked -j2 && mkdir -p target && exec verus --crate-type=lib --no-cheating --no-external-by-default src/policy.rs -o target/librepository_configuration_policy.rlib"
           ]
         }
       }
