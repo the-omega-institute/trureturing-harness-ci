@@ -82,6 +82,18 @@ fn main() {
     selection(root, "RouteTests", 41, 14);
     selection(root, "StrictSourcePathTests", 9, 2);
     selection(root, "TypeModelTests", 150, 30);
+    selection(
+        root,
+        "FullyQualifiedName~MakefileIsClosedWorldRegisteredAndBootstrapProtected",
+        1,
+        1,
+    );
+    selection(
+        root,
+        "FullyQualifiedName~BlueprintCompositionRootAllowsOnlyOneDirectProject",
+        1,
+        1,
+    );
     // Two distinct GID arguments truncate to the same VSTest display name.
     selection(root, "DisplayName~TokenDampedSweepC", 2, 1);
     for args in [

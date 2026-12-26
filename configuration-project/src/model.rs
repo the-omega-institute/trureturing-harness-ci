@@ -2,8 +2,8 @@
 use crate::{Check, fixture::Fixture, policy, require};
 use serde::Deserialize;
 use trureturing_ci_detect::{
-    policy::{self as native, blueprint, bootstrap},
-    source_entry::RepositoryConfiguration as Repository,
+    policy::{self as native, blueprint},
+    source_entry::{RepositoryConfiguration as Repository, scoped},
 };
 
 fn valid(path: &str) -> bool {
@@ -81,31 +81,28 @@ pub fn ordinal(_: &Fixture) -> Check {
     )
 }
 pub fn composition(ctx: &Fixture) -> Check {
-    let projects = ["Blueprint/One.csproj", "Blueprint/Two.csproj"];
-    for path in projects {
-        content(ctx, path)?;
-    }
-    let direct: Vec<_> = projects.into_iter().filter(|p| direct_project(p)).collect();
-    // The unfiltered snapshot includes both paths in scope.
-    let scoped = !direct.is_empty();
-    let findings = if blueprint::composition(direct.len(), usize::from(scoped), scoped) == 2 {
-        &direct[1..]
-    } else {
-        &[]
-    };
+    let findings = ctx.get()?.policy.path_findings(&[
+        ("Blueprint/One.csproj", "<Project />\n"),
+        ("Blueprint/Two.csproj", "<Project />\n"),
+    ])?;
+    let (rule, path, message) = findings.first().ok_or("missing composition diagnostic")?;
     require(
-        findings == ["Blueprint/Two.csproj"],
-        "expected only the second composition project to fail",
+        policy::single_path(findings.len(), path.as_bytes(), b"Blueprint/Two.csproj")
+            && *rule == 15
+            && message == "Blueprint composition root allows at most one direct .csproj",
+        "unexpected Blueprint composition diagnostic",
     )
 }
 
 pub fn protected(ctx: &Fixture, path: &str) -> Check {
     content(ctx, path)?;
-    // Only the exact and prefix registrations used by these three bootstrap cases.
-    let atoms = [("tools/", 1), ("Meta/FILEMAP.toml", 0), ("Makefile", 0)]
-        .map(|(key, kind)| (key.encode_utf16().collect(), kind, false));
-    let selected = bootstrap::registered(&path.encode_utf16().collect::<Vec<_>>(), &atoms);
-    require(ctx.get()?.policy.matches(path) == 1 && selected, path)
+    let selected = scoped::protected_change(path)?.ok_or_else(|| format!("unprotected: {path}"))?;
+    let first = selected.first().ok_or("empty protected change set")?;
+    require(
+        ctx.get()?.policy.matches(path) == 1
+            && policy::single_path(selected.len(), first.as_bytes(), path.as_bytes()),
+        path,
+    )
 }
 
 fn parse_rule(value: &str) -> Option<u16> {
@@ -161,4 +158,32 @@ pub fn profiles(ctx: &Fixture) -> Check {
         label == "structured-json",
         "wrong structured JSON validation profile",
     )
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn bootstrap_distinguishes_protected_changes_from_neighbors() {
+        assert_eq!(
+            scoped::protected_change("Makefile").unwrap(),
+            Some(vec![String::from("Makefile")])
+        );
+        assert_eq!(scoped::protected_change("Makefile.local").unwrap(), None);
+    }
+
+    #[test]
+    fn composition_requires_a_complete_inventory_and_uses_ordinal_order() {
+        let fixture = Fixture::default();
+        let policy = &fixture.get().unwrap().policy;
+        let one = ("Blueprint/One.csproj", "<Project />\n");
+        let two = ("Blueprint/Two.csproj", "<Project />\n");
+        assert!(policy.path_findings(&[two]).unwrap().is_empty());
+        assert!(policy.path_findings(&[one, one]).is_err());
+        let reversed = policy.path_findings(&[two, one]).unwrap();
+        assert_eq!(reversed.len(), 1);
+        assert_eq!(reversed[0].0, 15);
+        assert_eq!(reversed[0].1, two.0);
+    }
 }

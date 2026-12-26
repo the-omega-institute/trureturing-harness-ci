@@ -53,6 +53,12 @@ pub fn path_observation(rule: Option<i32>, resolved: bool, expected_rule: Option
     }
 }
 
+pub fn single_path(count: usize, first: &[u8], expected: &[u8]) -> (ok: bool)
+    ensures ok == (count == 1 && first@ == expected@)
+{
+    count == 1 && same_bytes(first, expected)
+}
+
 pub fn route_error(d5: bool, generality: bool) -> (rule: u8)
     ensures (rule == 21) == !d5,
         (rule == 15) == (d5 && !generality),

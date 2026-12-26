@@ -65,6 +65,27 @@ impl RepositoryConfiguration {
             .map(|issue| issue.rule))
     }
 
+    /// Decode a complete in-memory inventory before evaluating cross-file rules.
+    /// Return the rule number, repository path and message of each finding in order.
+    pub fn path_findings(&self, files: &[(&str, &str)]) -> Result<Vec<(i32, String, String)>> {
+        fn text(units: Option<Vec<u16>>) -> Result<String> {
+            String::from_utf16(&units.ok_or("missing diagnostic field")?).map_err(|e| e.to_string())
+        }
+
+        let mut snapshot = Snapshot::default();
+        for &(path, body) in files {
+            let file = entry(body.as_bytes().to_vec());
+            if snapshot.files.insert(path.to_owned(), file).is_some() {
+                return Err(format!("duplicate snapshot path: {path}"));
+            }
+        }
+        snapshot.decode()?;
+        rules::path_findings(&snapshot, &self.policy)?
+            .into_iter()
+            .map(|d| Ok((d.rule, text(d.path.0)?, text(d.message.0)?)))
+            .collect()
+    }
+
     pub fn resolves(&self, path: &str) -> Result<bool> {
         rules::resolved(path, &self.policy)
     }
