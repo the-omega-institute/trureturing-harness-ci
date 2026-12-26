@@ -2,8 +2,8 @@
 
 Run this Unix selector in the consumer checkout. The [registered project](https://github.com/the-omega-institute/trureturing/blob/31fce4e1080a33d074235c060d97c0cdb0a4079c/Meta/engineering-projects.json#L590-L610)
 has four [linkage assertions](https://github.com/the-omega-institute/trureturing-tools/blob/0fec2a109572746575deca258deb22cbe4aa9116/tools/tests/StrataLint.RepositoryContract.Tests/CliVerbLinkageTests.cs).
-Use a private installation for this project alone. Keep the host's shared
-Admission profile for other projects.
+Use the `trureturing-admission` executable and `callers.json` from the same
+package. Keep both files in the installation directory.
 
 ```sh
 project=StrataLint.RepositoryContract.Tests
