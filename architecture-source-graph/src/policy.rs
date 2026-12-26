@@ -512,6 +512,36 @@ pub fn nested_visible(a: NestedAccess, interface_owner: bool) -> (visible: bool)
     a.protected_internal || interface_owner
 }
 
+/// A restricted declaration requires its actual owner in the lexical chain.
+/// A primary constructor's parameter type precedes its own type body.
+pub fn nested_type_use(
+    explicit: bool, primary: bool, owner: Option<u64>, scopes: &[u64],
+) -> (allowed: bool)
+    ensures allowed == (explicit && (exists|i: int| 0 <= i < scopes.len()
+        && (!primary || i > 0) && owner == Some(#[trigger] scopes@[i]))),
+{
+    if !explicit { return false; }
+    let mut i = 0;
+    while i < scopes.len()
+        invariant
+            explicit,
+            i <= scopes.len(),
+            forall|j: int| 0 <= j < i && (!primary || j > 0)
+                ==> owner != Some(#[trigger] scopes@[j]),
+        decreases scopes.len() - i,
+    {
+        if (!primary || i > 0) && owner == Some(scopes[i]) {
+            assert(exists|j: int| 0 <= j < scopes.len()
+                && (!primary || j > 0) && owner == Some(#[trigger] scopes@[j])) by {
+                assert(owner == Some(scopes@[i as int]));
+            }
+            return true;
+        }
+        i += 1;
+    }
+    false
+}
+
 /// The entry query must immediately validate all compilation-wide imports.
 pub fn defer_import(synthetic: bool, global: bool) -> (defer: bool)
     ensures defer == !(synthetic || global),

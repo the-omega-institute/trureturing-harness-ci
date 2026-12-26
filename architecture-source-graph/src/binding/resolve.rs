@@ -7,7 +7,7 @@ use super::*;
 enum Lookup {
     Ordinary,
     Import,
-    PrimaryParameter,
+    Site { primary: bool, explicit: bool },
 }
 
 const SPECIAL: &[(&str, &str)] = &[
@@ -180,7 +180,11 @@ impl<'a> Declarations<'a> {
             }
             // A primary parameter sees its type parameters, then the
             // containing scope. Its own members and bases are not in scope.
-            if policy::skip_body(context == Lookup::PrimaryParameter, declaring, id) {
+            if policy::skip_body(
+                matches!(context, Lookup::Site { primary: true, .. }),
+                declaring,
+                id,
+            ) {
                 owner = t.enclosing.map(|i| i as usize);
                 continue;
             }
@@ -355,6 +359,25 @@ impl<'a> Declarations<'a> {
         }
     }
 
+    // Only a simple identifier in a type position can introduce this
+    // evidence. Imports, receivers and signatures have independent rules.
+    fn nested_access(&self, id: usize, owner: Option<usize>, context: Lookup) -> bool {
+        let Lookup::Site { primary, explicit } = context else {
+            return false;
+        };
+        let mut scopes = Vec::new();
+        let mut current = owner;
+        while let Some(index) = current {
+            let ty = &self.types[index];
+            if !ty.parameters.is_empty() {
+                return false;
+            }
+            scopes.push(ty.id);
+            current = ty.enclosing.map(|outer| outer as usize);
+        }
+        policy::nested_type_use(explicit, primary, self.types[id].enclosing, &scopes)
+    }
+
     fn resolve(
         &self,
         n: &Name,
@@ -371,7 +394,7 @@ impl<'a> Declarations<'a> {
             if let Target::Source(id) = s.target.original_definition() {
                 let mut current = Some(*id as usize);
                 while let Some(i) = current {
-                    if self.restricted.contains(&i) {
+                    if self.restricted.contains(&i) && !self.nested_access(i, owner, context) {
                         return Err(format!("restricted nested type {}", s.key));
                     }
                     current = self.types[i].enclosing.map(|i| i as usize);
@@ -697,6 +720,7 @@ impl<'a> Declarations<'a> {
         let mut root = node;
         let mut part = None;
         let mut in_bases = false;
+        let mut in_attribute = false;
         let mut primary = false;
         let mut property_expression = false;
         while let Some(parent) = root.parent() {
@@ -714,6 +738,9 @@ impl<'a> Declarations<'a> {
                 property_expression = true;
             }
             root = parent;
+            if root.kind() == "attribute_list" {
+                in_attribute = true;
+            }
             if root.kind() == "base_list" {
                 in_bases = true;
             }
@@ -758,8 +785,14 @@ impl<'a> Declarations<'a> {
         let receiver = matches!(kind, Use::Receiver(_));
         let context = match kind {
             Use::Import(_, _) => Lookup::Import,
-            _ if primary => Lookup::PrimaryParameter,
-            _ => Lookup::Ordinary,
+            _ => Lookup::Site {
+                primary,
+                explicit: matches!(kind, Use::Type(_))
+                    && segment.kind() == "identifier"
+                    && !in_bases
+                    && !in_attribute
+                    && recovery::check_identifier(source, segment).is_ok(),
+            },
         };
         let (scope, mut owner) = if let Use::Import(_, byte) = kind {
             (
