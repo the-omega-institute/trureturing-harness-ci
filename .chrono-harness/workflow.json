@@ -79,6 +79,12 @@
       "id": "setup",
       "replacement": null,
       "reason": "宿主通过 mise 使用发布方的安装脚本，模板源码由其发布方验证。"
+    },
+    {
+      "kind": "test",
+      "id": "solution-filemap-tests",
+      "replacement": null,
+      "reason": "The withdrawn C# suite was the only consumer of this solution wrapper. Host FILEMAP checks run independently."
     }
   ],
   "migrations": [],
