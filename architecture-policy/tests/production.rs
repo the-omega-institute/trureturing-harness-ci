@@ -986,3 +986,85 @@ fn implicit_xmlns_elements_participate_by_local_name_without_allowing_rebinding(
     }
     Ok(())
 }
+
+#[test]
+fn only_xml_infers_byte_order_from_initial_markup() -> io::Result<()> {
+    let temp = tempfile::NamedTempFile::new()?;
+    let path = temp.path();
+    let check = || METHODS[12].execute(empty(path));
+    let project = project(&["Scribe"], &["Registration", ""]);
+    for le in [true, false] {
+        let utf16 = |text: &str| {
+            text.encode_utf16()
+                .flat_map(|c| if le { c.to_le_bytes() } else { c.to_be_bytes() })
+                .collect::<Vec<_>>()
+        };
+        let utf32 = |text: &str| {
+            text.chars()
+                .map(u32::from)
+                .flat_map(|c| if le { c.to_le_bytes() } else { c.to_be_bytes() })
+                .collect::<Vec<_>>()
+        };
+        for prefix in ["", "<!-- λ -->", "<?p item?>", "<?xml version='1.0'?>"] {
+            let text = format!("{prefix}{project}");
+            for bytes in [utf16(&text), utf32(&text)] {
+                fs::write(path, &bytes)?;
+                assert_eq!(
+                    architecture_policy::read(path).unwrap(),
+                    String::from_utf8_lossy(&bytes)
+                );
+                assert_eq!(check().outcome, Outcome::Passed, "{prefix}, LE={le}");
+            }
+        }
+        let marked = format!("\u{feff}{project}");
+        for bytes in [utf16(&marked), utf32(&marked)] {
+            fs::write(path, bytes)?;
+            assert_eq!(architecture_policy::read(path).unwrap(), project);
+            assert_eq!(check().outcome, Outcome::Passed);
+        }
+        for text in ["<项目/>", "<Ā/>"] {
+            fs::write(path, utf16(text))?;
+            architecture_policy::document(path, |doc| {
+                assert_eq!(
+                    doc.root_element().tag_name().name(),
+                    &text[1..text.len() - 2]
+                );
+                Ok(())
+            })
+            .unwrap();
+        }
+        let mut malformed = utf16("<!--");
+        malformed.extend(if le {
+            0xd800u16.to_le_bytes()
+        } else {
+            0xd800u16.to_be_bytes()
+        });
+        malformed.extend(utf16(&format!("-->{project}")));
+        let mut odd_tail = utf16(&marked);
+        odd_tail.push(0x78);
+        let mut short = utf16(&project);
+        short.pop();
+        let mut invalid = utf32("<!--");
+        invalid.extend(if le {
+            0x110000u32.to_le_bytes()
+        } else {
+            0x110000u32.to_be_bytes()
+        });
+        invalid.extend(utf32(&format!("-->{project}")));
+        for bytes in [
+            short,
+            odd_tail,
+            utf16(&format!("{marked}\0")),
+            malformed,
+            invalid,
+            utf16(&format!(" {project}")),
+            utf16(&format!("<?xml version='1.0' encoding='utf-8'?>{project}")),
+        ] {
+            fs::write(path, bytes)?;
+            failure(&check(), FailureKind::UnsupportedSyntax);
+            fs::write(path, &project)?;
+            assert_eq!(check().outcome, Outcome::Passed);
+        }
+    }
+    Ok(())
+}

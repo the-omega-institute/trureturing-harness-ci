@@ -606,3 +606,26 @@ fn scoped_value_overloads_are_counted_only_for_their_executable_owner() {
     repo.put(cli, "");
     repo.pass();
 }
+
+#[test]
+fn unmarked_utf16_project_precedes_later_read_failures() {
+    let repo = Repository::new();
+    let path = |name: &str| &repo.files.iter().find(|(n, _)| n == name).unwrap().1;
+    let xml = path(CLI);
+    let main = path(MAIN);
+    let source = fs::read(main).unwrap();
+    let original = repo.run();
+    assert_eq!(original.outcome, Outcome::Passed);
+    for encode in [u16::to_le_bytes, u16::to_be_bytes] {
+        let bytes: Vec<u8> = APP.encode_utf16().flat_map(encode).collect();
+        fs::write(xml, &bytes).unwrap();
+        assert_eq!(repo.run(), original);
+        fs::remove_file(main).unwrap();
+        repo.fails(FailureKind::InvalidOperation, main.to_str().unwrap());
+        fs::write(xml, &bytes[..bytes.len() - 1]).unwrap();
+        repo.fails(FailureKind::UnsupportedSyntax, xml.to_str().unwrap());
+        fs::write(main, &source).unwrap();
+        fs::write(xml, APP).unwrap();
+        assert_eq!(repo.run(), original);
+    }
+}

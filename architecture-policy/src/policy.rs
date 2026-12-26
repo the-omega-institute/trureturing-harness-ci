@@ -357,6 +357,39 @@ pub fn clean(count: usize) -> (pass: bool)
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Encoding { Utf8, Utf16Le, Utf16Be, Utf32Le, Utf32Be }
 
+/// Return the physical encoding and the number of BOM bytes to skip.
+/// The UTF-32LE BOM and opening markup both overlap UTF-16LE prefixes.
+pub fn detect(raw: &[u8], xml: bool) -> (result: (Encoding, usize))
+    ensures
+        result.1 <= raw.len(),
+        result == (
+            if at(raw, &[0xff, 0xfe, 0, 0], 0) { (Encoding::Utf32Le, 4usize) }
+            else if at(raw, &[0, 0, 0xfe, 0xff], 0) { (Encoding::Utf32Be, 4usize) }
+            else if at(raw, &[0xff, 0xfe], 0) { (Encoding::Utf16Le, 2usize) }
+            else if at(raw, &[0xfe, 0xff], 0) { (Encoding::Utf16Be, 2usize) }
+            else if at(raw, &[0xef, 0xbb, 0xbf], 0) { (Encoding::Utf8, 3usize) }
+            else if xml && at(raw, &[0x3c, 0, 0, 0], 0) { (Encoding::Utf32Le, 0usize) }
+            else if xml && at(raw, &[0, 0, 0, 0x3c], 0) { (Encoding::Utf32Be, 0usize) }
+            else if xml && at(raw, &[0x3c, 0], 0) { (Encoding::Utf16Le, 0usize) }
+            else if xml && at(raw, &[0, 0x3c], 0) { (Encoding::Utf16Be, 0usize) }
+            else { (Encoding::Utf8, 0usize) }
+        ),
+{
+    if raw.len() < 2 { return (Encoding::Utf8, 0); }
+    match (raw[0], raw[1]) {
+        (0xff, 0xfe) if raw.len() >= 4 && raw[2] == 0 && raw[3] == 0 => (Encoding::Utf32Le, 4),
+        (0, 0) if raw.len() >= 4 && raw[2] == 0xfe && raw[3] == 0xff => (Encoding::Utf32Be, 4),
+        (0xff, 0xfe) => (Encoding::Utf16Le, 2),
+        (0xfe, 0xff) => (Encoding::Utf16Be, 2),
+        (0xef, 0xbb) if raw.len() >= 3 && raw[2] == 0xbf => (Encoding::Utf8, 3),
+        (0x3c, 0) if xml && raw.len() >= 4 && raw[2] == 0 && raw[3] == 0 => (Encoding::Utf32Le, 0),
+        (0, 0) if xml && raw.len() >= 4 && raw[2] == 0 && raw[3] == 0x3c => (Encoding::Utf32Be, 0),
+        (0x3c, 0) if xml => (Encoding::Utf16Le, 0),
+        (0, 0x3c) if xml => (Encoding::Utf16Be, 0),
+        _ => (Encoding::Utf8, 0),
+    }
+}
+
 /// XmlCharType.AttrValue on a single UTF-16 code unit. Declaration fields
 /// are scanned literally: references and the other quote are not data.
 pub fn xml_attribute_unit(u: u16) -> (ok: bool)
