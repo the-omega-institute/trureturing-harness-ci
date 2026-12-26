@@ -97,12 +97,22 @@ impl Target {
 }
 
 impl<'a> Compilation<'a> {
-    fn alias(&self, scope: usize, head: &str) -> Option<&Symbol> {
+    // Alias declarations still participate in conflicts even when the
+    // target is hidden from an ordinary lookup in a different source.
+    fn alias(&self, scope: usize, head: &str) -> Option<&Alias> {
         self.scopes[scope].aliases.get(head).or_else(|| {
             (self.scopes[scope].parent == Some(0))
                 .then(|| self.scopes[0].aliases.get(head))
                 .flatten()
         })
+    }
+
+    fn alias_visible(&self, scope: usize, alias: &Alias) -> bool {
+        // The named definition determines lookup. A file-local argument
+        // of an ordinary type remains bound to its original symbol.
+        let local = matches!(alias.symbol.target.original_definition(),
+            Target::Source(id) if self.output.types[*id as usize].file_scope.is_some());
+        policy::alias_visible(local, alias.source, self.scopes[scope].source)
     }
 
     // A simple class base is resolved in the part that declares it, even
@@ -192,7 +202,9 @@ impl<'a> Compilation<'a> {
                     if direct.is_some() {
                         return Err(format!("alias conflicts with {head}"));
                     }
-                    return Ok(alias.clone());
+                    if self.alias_visible(scope, alias) {
+                        return Ok(alias.symbol.clone());
+                    }
                 }
                 if let Some(found) = direct {
                     return Ok(found.clone());
@@ -308,11 +320,13 @@ impl<'a> Compilation<'a> {
                     Some(scope)
                 };
                 while let Some(i) = current {
-                    if let Some(prefix) = self.alias(i, alias) {
-                        if !matches!(prefix.target, Target::Namespace(_)) {
+                    if let Some(prefix) = self.alias(i, alias)
+                        && self.alias_visible(scope, prefix)
+                    {
+                        if !matches!(prefix.symbol.target, Target::Namespace(_)) {
                             return Err(format!("expected namespace alias {alias}"));
                         }
-                        return self.member(scope, prefix, &head);
+                        return self.member(scope, &prefix.symbol, &head);
                     }
                     current = self.scopes[i].parent;
                 }
@@ -430,7 +444,9 @@ impl<'a> Compilation<'a> {
         } else {
             self.resolve(&d.name, d.scope, None, true, None)?
         };
-        if d.global && self.contains_local(&symbol.target) {
+        if d.global
+            && policy::reject_global_import(d.alias.is_some(), self.contains_local(&symbol.target))
+        {
             return Err("file-local type in global import".into());
         }
         let ns = matches!(symbol.target, Target::Namespace(_));
@@ -443,13 +459,18 @@ impl<'a> Compilation<'a> {
                 return Err(format!("duplicate alias {alias}"));
             }
             if let Some(prior) = self.alias(destination, alias)
-                && prior.target != symbol.target
+                && prior.symbol.target != symbol.target
             {
                 return Err(format!("conflicting alias {alias}"));
             }
-            self.scopes[destination]
-                .aliases
-                .insert(alias.clone(), symbol.clone());
+            let source = self.scopes[d.scope].source;
+            self.scopes[destination].aliases.insert(
+                alias.clone(),
+                Alias {
+                    source,
+                    symbol: symbol.clone(),
+                },
+            );
         } else {
             let id = *self
                 .open_ids
