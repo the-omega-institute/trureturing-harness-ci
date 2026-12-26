@@ -1,9 +1,8 @@
 # Native Cache project
 
-This standalone Unix selector runs the [Native Cache fact](https://github.com/the-omega-institute/trureturing-tools/blob/0fec2a109572746575deca258deb22cbe4aa9116/tools/tests/StrataLint.Cache.Native.Tests/NativeCacheReuseTests.cs)
-for the [documented Make entry](https://github.com/the-omega-institute/trureturing/blob/e6e18d7e1a1abd7cbec084c4791bc4cbacfd6737/Makefile#L243-L254).
-It accepts only the exact project below. The shared Admission profile also serves
-other projects and cannot be replaced by this package alone.
+This standalone Unix selector runs the [Native Cache fact](https://github.com/the-omega-institute/trureturing-tools/blob/0fec2a109572746575deca258deb22cbe4aa9116/tools/tests/StrataLint.Cache.Native.Tests/NativeCacheReuseTests.cs).
+Use this package’s `trureturing-admission` executable. The path below is the
+only project identifier it accepts.
 
 ```sh
 project=tools/tests/StrataLint.Cache.Native.Tests/StrataLint.Cache.Native.Tests.csproj

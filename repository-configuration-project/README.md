@@ -1,12 +1,12 @@
 # Repository configuration project
 
-This standalone installation accepts the exact project path and VSTest
-filter from [the host Make entry](https://github.com/the-omega-institute/trureturing/blob/f171de37bb3b587c85edbe234ebfe88588360b35/Makefile#L243-L254).
-Use a private mise profile containing this package. Keep the public Admission
-profile for every other project.
+Run the standalone Rust selector from the checkout that supplies the policy files.
+Use the `trureturing-admission` executable from this package. The project
+path identifies the checks and does not need to exist on disk.
 
 ```sh
-make test-project TEST_PROJECT=tools/tests/StrataLint.RepositoryConfiguration.Tests/StrataLint.RepositoryConfiguration.Tests.csproj
+project=tools/tests/StrataLint.RepositoryConfiguration.Tests/StrataLint.RepositoryConfiguration.Tests.csproj
+trureturing-admission project-test "$project"
 ```
 
 The [snapshot fact](https://github.com/the-omega-institute/trureturing-tools/blob/0fec2a109572746575deca258deb22cbe4aa9116/tools/tests/StrataLint.RepositoryConfiguration.Tests/RepositoryPolicyTests.cs)
@@ -27,13 +27,13 @@ Each checks the GID inverse, absence of a policy match, SL-000, policy-aware
 rejection and both invalid manifest variants. The library interface consumes
 bytes and uses the existing parser, writer, coordinate and path rules.
 
-Set TEST_FILTER to select a method by FullyQualifiedName or a theory row by
-DisplayName. TEST_RESULTS_DIRECTORY retains a fresh invocation directory
+Pass `--filter FILTER` to select a method by `FullyQualifiedName` or a theory
+row by `DisplayName`. `TEST_RESULTS_DIRECTORY` retains a fresh invocation directory
 with canonical.trx. Without it, the temporary report is removed on return.
 A successful full run has four passed rows and two distinct methods in
 the evidence line. Exit 1 indicates failed assertions. Exit 2 covers usage,
 infrastructure and empty selection. Restore damaged checkout files before
-retrying. Roll back by restoring the previous profile.
+retrying. For rollback, restore the previous selector package.
 
 Run `cargo test --locked -j2` here. The integration executable invokes
 the actual Rust selector with private synthetic inputs. The registered

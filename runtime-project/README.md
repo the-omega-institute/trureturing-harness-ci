@@ -1,15 +1,15 @@
 # Runtime project
 
-This independent Unix installation accepts the [registered Runtime selector](https://github.com/the-omega-institute/trureturing/blob/9962824a0d73b0273f8be664843f74a896247458/Meta/engineering-projects.json#L1177-L1198)
-through the [host Make entry](https://github.com/the-omega-institute/trureturing/blob/9962824a0d73b0273f8be664843f74a896247458/Makefile#L244-L254).
-Use a private checksum-pinned profile for this package. Keep the ordinary
-Admission profile for other projects.
+Run the standalone Rust selector from the consumer checkout on Unix.
+Use the `trureturing-admission` executable from this package. The project
+path identifies the checks and does not need to exist on disk.
 
 ```sh
-make test-project TEST_PROJECT=tools/tests/StrataLint.Runtime.Tests/StrataLint.Runtime.Tests.csproj
+project=tools/tests/StrataLint.Runtime.Tests/StrataLint.Runtime.Tests.csproj
+trureturing-admission project-test "$project"
 ```
 
-`TEST_FILTER` selects methods by fully qualified name or individual rows
+Pass `--filter FILTER` to select methods by fully qualified name or rows
 by display name. `TEST_RESULTS_DIRECTORY` retains one invocation directory
 per call. The 35 [source cases](https://github.com/the-omega-institute/trureturing-tools/tree/0fec2a109572746575deca258deb22cbe4aa9116/tools/tests/StrataLint.Runtime.Tests)
 cover 22 methods. The evidence line counts distinct executed methods.
