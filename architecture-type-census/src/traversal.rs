@@ -1,5 +1,6 @@
 //! Own source traversal and lexical attribution. Only the semantic answers
 //! for an individual site come from the caller.
+use crate::policy::Role;
 use crate::{
     BoundFile, Declaration, DeclarationKind, File, Invocation, Main, Method, Name, Observation,
     Source, policy,
@@ -203,6 +204,7 @@ fn traverse(
         let mut enclosing = Vec::new();
         // A cursor bounds memory by lexical depth, including nested calls.
         let mut cursor = root.walk();
+        let mut parents = Vec::new();
         'walk: loop {
             let node = cursor.node();
             let key = (path, node.start_byte());
@@ -222,10 +224,12 @@ fn traverse(
                 declarations: d,
                 enclosing: &enclosing,
             };
-            if let Err(message) = visit(v, bindings, &mut row) {
+            let role = classify(v, parents.last().copied().unwrap_or(Role::Other));
+            if let Err(message) = visit(v, role, bindings, &mut row) {
                 failure.get_or_insert_with(|| format!("{path}: byte {}: {message}", key.1));
             }
             if cursor.goto_first_child() {
+                parents.push(role);
                 continue;
             }
             loop {
@@ -238,6 +242,7 @@ fn traverse(
                 if !cursor.goto_parent() {
                     break 'walk;
                 }
+                parents.pop();
             }
         }
         rows.push(row);
@@ -251,7 +256,12 @@ fn traverse(
     }
 }
 
-fn visit(v: Visit<'_>, bindings: &mut impl Bindings, row: &mut BoundFile) -> Result<(), String> {
+fn visit(
+    v: Visit<'_>,
+    role: Role,
+    bindings: &mut impl Bindings,
+    row: &mut BoundFile,
+) -> Result<(), String> {
     match v.node.kind() {
         "preproc_if" | "preproc_else" | "preproc_elif" | "preproc_define" | "preproc_undef" => {
             return Err("unsupported conditional reference scope".into());
@@ -263,7 +273,7 @@ fn visit(v: Visit<'_>, bindings: &mut impl Bindings, row: &mut BoundFile) -> Res
                 row.names.push(name);
             }
         }
-        "invocation_expression" if invocation_site(v) => {
+        _ if matches!(role, Role::Call) => {
             let call = bindings.invocation(v)?;
             row.invocations.push(v.attribute(call)?);
         }
@@ -272,23 +282,83 @@ fn visit(v: Visit<'_>, bindings: &mut impl Bindings, row: &mut BoundFile) -> Res
     Ok(())
 }
 
-// The C# grammar aliases Name(args) directly under a constant pattern
-// to an invocation. Only filter that node. Its descendants can still
-// contain name references and real calls, including nameof expressions.
-fn invocation_site(v: Visit<'_>) -> bool {
-    let Some(function) = v.node.child_by_field_name("function") else {
-        return true;
-    };
-    policy::invocation_site(
-        v.node
-            .parent()
-            .is_some_and(|p| p.kind() == "constant_pattern"),
-        matches!(
-            function.kind(),
-            "identifier" | "generic_name" | "qualified_name" | "alias_qualified_name"
+// The grammar can encode B(P(_)) as two invocations. Follow positional
+// slots through syntax wrappers. Never propagate a pattern into an
+// ordinary expression, a call argument or an adjacent sibling.
+fn classify(v: Visit<'_>, parent: Role) -> Role {
+    let n = v.node;
+    let in_pattern = matches!(parent, Role::Pattern);
+    match n.kind() {
+        "invocation_expression" => {
+            let Some(f) = n.child_by_field_name("function") else {
+                return Role::Call;
+            };
+            policy::invocation_role(
+                in_pattern,
+                type_name(f),
+                &v.source.as_bytes()[f.byte_range()],
+            )
+        }
+        // Conversely, nameof(_) can be parsed as a recursive pattern.
+        "recursive_pattern" => {
+            if let Some(t) = n.child_by_field_name("type")
+                && n.named_children(&mut n.walk())
+                    .any(|c| c.kind() == "positional_pattern_clause")
+            {
+                return policy::invocation_role(true, true, &v.source.as_bytes()[t.byte_range()]);
+            }
+            Role::Other
+        }
+        kind => policy::child_role(
+            parent,
+            kind == "constant_pattern",
+            in_pattern && pattern_wrapper(n),
         ),
-        &v.source.as_bytes()[function.byte_range()],
+    }
+}
+
+fn type_name(mut node: Node<'_>) -> bool {
+    while node.kind() == "member_access_expression" {
+        let Some(base) = node.child_by_field_name("expression") else {
+            return false;
+        };
+        node = base;
+    }
+    matches!(
+        node.kind(),
+        "identifier" | "generic_name" | "qualified_name" | "alias_qualified_name"
     )
+}
+
+fn pattern_wrapper(n: Node<'_>) -> bool {
+    match n.kind() {
+        "argument_list"
+        | "argument"
+        | "parenthesized_expression"
+        | "tuple_expression"
+        | "collection_expression"
+        | "collection_element"
+        | "expression_element"
+        | "spread_element" => true,
+        // A nested G<T>(...) in an argument can be parsed as (G < T) > (...).
+        "binary_expression" => {
+            let operator = |node: Node<'_>, op| {
+                node.child_by_field_name("operator")
+                    .is_some_and(|t| t.kind() == op)
+            };
+            operator(n, ">")
+                && n.child_by_field_name("left").is_some_and(|left| {
+                    operator(left, "<") && left.child_by_field_name("left").is_some_and(type_name)
+                })
+                && n.child_by_field_name("right").is_some_and(|right| {
+                    matches!(
+                        right.kind(),
+                        "parenthesized_expression" | "tuple_expression"
+                    )
+                })
+        }
+        _ => false,
+    }
 }
 
 // Tree-sitter token kinds do not determine what symbol Roslyn binds.

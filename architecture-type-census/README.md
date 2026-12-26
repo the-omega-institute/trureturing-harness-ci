@@ -45,9 +45,12 @@ class, method, display name and full test ID from the observation.
    type in this compilation or a confirmed null symbol. Never infer a type
    from spelling. The invocation callback distinguishes reduced calls,
    ordinary extensions, C# 14 groupings and calls without a source edge.
-   A positional pattern such as `input is P(1)` visits the name `P` without
-   requesting a call binding for the pattern. Expressions inside the pattern
-   still need their own answers, including `nameof(P)`.
+   A positional pattern such as `input is B(P(_))` visits both type names.
+   The pattern context follows nested arguments, parentheses, tuples and
+   lists. It ends at an expression boundary. In `Real(P(_))` both calls
+   require bindings. The unescaped `nameof` operator also requires an
+   invocation answer, even when the parser reports a recursive pattern.
+   Use the supplied site and byte range to classify that answer.
 
    After ordinary lookup, binding the receiver and arguments, and selecting
    one complete accessible tier, use `Visit::static_extension` for a simple
@@ -77,10 +80,10 @@ class, method, display name and full test ID from the observation.
 [Strict Verus](src/policy.rs) checks byte comparisons, source and root
 selection, declaration eligibility, alias and extension targets, lexical
 containment, the Main signature test, vacuous and nonempty reference
-classification, source ID bounds, positional modes, the call decision given the pattern
-context and name syntax, exact allowance and
-the final universal decision. Enumeration,
-file decoding, semantic facts, symbol interning, joins, witness sets, ordering
+classification, source ID bounds, positional modes, propagation of pattern
+roles and the call decision given the syntax facts, exact allowance and
+the final universal decision. Enumeration, file decoding, syntax extraction,
+semantic facts, symbol interning, joins, witness sets, ordering
 and rendering remain trusted. The lower-level `METHOD.execute(&files, resolve)`
 accepts complete bound rows and trusts their in-file coverage. The
 [traversal tests](tests/traversal.rs) use actual temporary files and typed

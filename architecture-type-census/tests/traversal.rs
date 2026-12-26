@@ -546,3 +546,105 @@ fn pattern_heads_are_not_calls_but_nested_expressions_and_guards_are() {
         }
     }
 }
+
+#[test]
+fn nested_patterns_and_identical_method_calls_keep_separate_roles() {
+    struct Sites {
+        missing: Option<usize>,
+        names: Vec<usize>,
+        calls: Vec<usize>,
+    }
+    impl Bindings for Sites {
+        fn name(&mut self, v: Visit<'_>) -> Result<Name, String> {
+            let pos = v.node.start_byte();
+            if v.path == USE && matches!(pos, 86 | 88 | 157) {
+                self.names.push(pos);
+                return Ok(Name::NamedType(id(v, v.text())));
+            }
+            if v.path == PROD && pos == 58 {
+                return Ok(Name::NamedType(id(v, "P")));
+            }
+            Ok(Name::Other)
+        }
+
+        fn invocation(&mut self, v: Visit<'_>) -> Result<Call, String> {
+            let pos = v.node.start_byte();
+            self.calls.push(pos);
+            if !matches!(pos, 97 | 102) {
+                Err("no invocation at this offset".into())
+            } else if self.missing == Some(pos) {
+                Err("real missing".into())
+            } else {
+                Ok(Call::Other)
+            }
+        }
+    }
+
+    let prod = (
+        PROD,
+        "public sealed record P(int Value);\npublic sealed record B(P Inner);\n",
+    );
+    let twin = "public static class Consumer {
+    public static bool Match(object input) => input is B(P(_)) && Real(P(_));
+    private const int _ = 1;
+    private static P P(int k) => new(k);
+    private static bool Real(object input) => true;
+}
+";
+    for source in [twin.to_owned(), twin.replace("B(P(_))", "B(P(1))")] {
+        for missing in [None, Some(97), Some(102), None] {
+            let mut sites = Sites {
+                missing,
+                names: vec![],
+                calls: vec![],
+            };
+            let result = run(&[prod, (USE, &source)], &mut sites);
+            assert_eq!(sites.names, [86, 88, 157]);
+            assert_eq!(sites.calls, [97, 102]);
+            assert!(result.census.is_empty());
+            if let Some(pos) = missing {
+                assert_eq!(
+                    result.outcome,
+                    Outcome::Error {
+                        message: format!("{USE}: byte {pos}: real missing")
+                    }
+                );
+            } else {
+                assert_eq!(result.outcome, Outcome::Passed);
+            }
+        }
+    }
+}
+
+#[test]
+fn patterns_propagate_through_wrappers_and_stop_at_expression_boundaries() {
+    let source = r#"namespace N {
+        record P(int V);
+        record G<T>(T V);
+        class C {
+            const int _ = 1;
+            bool F(object x) => x is G<G<P>>(N.G<N.P>(N.P(_)))
+                || x is G<P>(V: ((P(_))))
+                || x is G<(P,P)>((P(_), P(_)))
+                || x is G<P[]>([.. [P(_)]])
+                || x is G<string>(nameof(_))
+                || x is nameof(_)
+                || Real([P(_), P(1)]);
+            P P(int k) => new(k);
+            bool Real(P[] ps) => true;
+        }
+    }"#;
+    let mut probe = Probe::default();
+    let result = run(&[(USE, source)], &mut probe);
+    assert_eq!(result.outcome, Outcome::Passed);
+    assert_eq!(
+        probe.calls.iter().map(|c| c.0.as_str()).collect::<Vec<_>>(),
+        [
+            "nameof(_)",
+            "nameof(_)",
+            "Real([P(_), P(1)])",
+            "P(_)",
+            "P(1)"
+        ]
+    );
+}
