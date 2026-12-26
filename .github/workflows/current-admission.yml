@@ -457,13 +457,24 @@ jobs:
           "$RUNNER_TEMP/installed/managed/tools-release-members" dda12fabcfe9bc904e47489f87f98cc5d9f4c30ac4a7fe6473b1991ed7fdb2df empty > "$RUNNER_TEMP/members-after-agent-retirement"
           "$RUNNER_TEMP/admission-target/release/admission-materials" history 1166 238632f63217604b093889ee476a37559e9987c8266505ecb4d4e110b60517eb "$RUNNER_TEMP/members-after-agent-retirement"
       - name: Read the pinned consumer registrations for the Inspector comparison
+        env:
+          GH_TOKEN: ${{ github.token }}
         run: |
+          set -euo pipefail
           consumer=03c07a48d736451a2474a1ae0331e975c8845ea9
           registrations="$RUNNER_TEMP/inspector-registrations"
           for file in .config/mise/conf.d/compiled-judge-runtime.toml Meta/ReportProducers/lean-managed-project.json \
               Meta/ReportProducers/inspector-planning-sources.json lean-report-inputs.json; do
-            curl --fail --silent --show-error --retry 3 --create-dirs -o "$registrations/$file" \
-              "https://raw.githubusercontent.com/the-omega-institute/trureturing/$consumer/$file"
+            target="$registrations/$file"
+            mkdir -p "$(dirname "$target")"
+            if ! curl --fail --silent --show-error --retry 3 -o "$target.part" \
+                "https://raw.githubusercontent.com/the-omega-institute/trureturing/$consumer/$file"; then
+              echo "Reading $file at $consumer through the contents API" >&2
+              gh api -H 'Accept: application/vnd.github.raw+json' \
+                "repos/the-omega-institute/trureturing/contents/$file?ref=$consumer" > "$target.part"
+            fi
+            test -s "$target.part"
+            mv "$target.part" "$target"
           done
       - name: Check installed protected delta inputs against the recorded archive contents
         working-directory: ci-detect
