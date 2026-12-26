@@ -30,6 +30,7 @@
       "operator-transfer/target/",
       "research-deposit/target/",
       "research-amend/target/",
+      "compile-proof/target/",
       "trx-writer/target/",
       "architecture-copy-policy/target/",
       "architecture-policy/target/",
@@ -42,7 +43,8 @@
       "check-fast-policy/target/",
       "admission-check-fast/target/",
       "architecture-project/target/",
-      "admission-partition/target/"
+      "admission-partition/target/",
+      "admission-build-lock/target/"
     ],
     "required_inputs": [
       ".chrono-harness/ci/check.json",
@@ -54,6 +56,12 @@
     "registration_config": ".chrono-harness/config.json",
     "facts_config": ".chrono-harness/config.json",
     "units": {
+      "compile-proof-tests": {
+        "tests": [
+          "test:compile-proof-tests"
+        ],
+        "report_path": ".chrono-harness/state/compile-proof-tests/check.json"
+      },
       "readings-tests": {
         "tests": [
           "test:readings-tests"
@@ -203,6 +211,12 @@
           "test:admission-partition-tests"
         ],
         "report_path": ".chrono-harness/state/admission-partition-tests/check.json"
+      },
+      "admission-build-lock-tests": {
+        "tests": [
+          "test:admission-build-lock-tests"
+        ],
+        "report_path": ".chrono-harness/state/admission-build-lock-tests/check.json"
       }
     },
     "shared_operations": {}

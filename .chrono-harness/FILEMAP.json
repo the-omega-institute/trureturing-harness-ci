@@ -10,6 +10,159 @@
       "edges": []
     },
     {
+      "path": ".github/workflows/compile-proof.yml",
+      "owner": "host",
+      "surface": "product",
+      "cost": "unmeasured",
+      "edges": []
+    },
+    {
+      "path": "compile-proof/.gitignore",
+      "owner": "host",
+      "surface": "product",
+      "cost": "unmeasured",
+      "edges": []
+    },
+    {
+      "path": "compile-proof/Cargo.lock",
+      "owner": "compile-proof",
+      "surface": "product",
+      "cost": "unmeasured",
+      "edges": [
+        {
+          "kind": "test-execution",
+          "to": "test:compile-proof-tests"
+        }
+      ]
+    },
+    {
+      "path": "compile-proof/Cargo.toml",
+      "owner": "compile-proof",
+      "surface": "product",
+      "cost": "unmeasured",
+      "edges": [
+        {
+          "kind": "test-execution",
+          "to": "test:compile-proof-tests"
+        }
+      ]
+    },
+    {
+      "path": "compile-proof/README.md",
+      "owner": "host",
+      "surface": "documentation",
+      "cost": "unmeasured",
+      "edges": []
+    },
+    {
+      "path": "compile-proof/rust-toolchain.toml",
+      "owner": "compile-proof",
+      "surface": "product",
+      "cost": "unmeasured",
+      "edges": [
+        {
+          "kind": "test-execution",
+          "to": "test:compile-proof-tests"
+        }
+      ]
+    },
+    {
+      "path": "compile-proof/src/bin/package-compile-proof.rs",
+      "owner": "compile-proof",
+      "surface": "product",
+      "cost": "unmeasured",
+      "edges": [
+        {
+          "kind": "test-execution",
+          "to": "test:compile-proof-tests"
+        }
+      ]
+    },
+    {
+      "path": "compile-proof/src/bin/resolve-framework.rs",
+      "owner": "compile-proof",
+      "surface": "product",
+      "cost": "unmeasured",
+      "edges": [
+        {
+          "kind": "test-execution",
+          "to": "test:compile-proof-tests"
+        }
+      ]
+    },
+    {
+      "path": "compile-proof/src/capture.rs",
+      "owner": "compile-proof",
+      "surface": "product",
+      "cost": "unmeasured",
+      "edges": [
+        {
+          "kind": "test-execution",
+          "to": "test:compile-proof-tests"
+        }
+      ]
+    },
+    {
+      "path": "compile-proof/src/darwin.rs",
+      "owner": "compile-proof",
+      "surface": "product",
+      "cost": "unmeasured",
+      "edges": [
+        {
+          "kind": "test-execution",
+          "to": "test:compile-proof-tests"
+        }
+      ]
+    },
+    {
+      "path": "compile-proof/src/inputs.rs",
+      "owner": "compile-proof",
+      "surface": "product",
+      "cost": "unmeasured",
+      "edges": [
+        {
+          "kind": "test-execution",
+          "to": "test:compile-proof-tests"
+        }
+      ]
+    },
+    {
+      "path": "compile-proof/src/main.rs",
+      "owner": "compile-proof",
+      "surface": "product",
+      "cost": "unmeasured",
+      "edges": [
+        {
+          "kind": "test-execution",
+          "to": "test:compile-proof-tests"
+        }
+      ]
+    },
+    {
+      "path": "compile-proof/src/policy.rs",
+      "owner": "compile-proof",
+      "surface": "product",
+      "cost": "unmeasured",
+      "edges": [
+        {
+          "kind": "test-execution",
+          "to": "test:compile-proof-tests"
+        }
+      ]
+    },
+    {
+      "path": "compile-proof/tests/command.rs",
+      "owner": "compile-proof-tests",
+      "surface": "product",
+      "cost": "unmeasured",
+      "edges": [
+        {
+          "kind": "test-execution",
+          "to": "test:compile-proof-tests"
+        }
+      ]
+    },
+    {
       "path": "transcript-selfaudit/.gitignore",
       "owner": "host",
       "surface": "product",
@@ -3466,6 +3619,42 @@
       ]
     },
     {
+      "path": "architecture-source-graph/src/binding.rs",
+      "owner": "architecture-source-graph",
+      "surface": "product",
+      "cost": "unmeasured",
+      "edges": [
+        {
+          "kind": "test-execution",
+          "to": "test:architecture-source-graph-tests"
+        }
+      ]
+    },
+    {
+      "path": "architecture-source-graph/src/binding/parse.rs",
+      "owner": "architecture-source-graph",
+      "surface": "product",
+      "cost": "unmeasured",
+      "edges": [
+        {
+          "kind": "test-execution",
+          "to": "test:architecture-source-graph-tests"
+        }
+      ]
+    },
+    {
+      "path": "architecture-source-graph/src/binding/resolve.rs",
+      "owner": "architecture-source-graph",
+      "surface": "product",
+      "cost": "unmeasured",
+      "edges": [
+        {
+          "kind": "test-execution",
+          "to": "test:architecture-source-graph-tests"
+        }
+      ]
+    },
+    {
       "path": "architecture-source-graph/src/graph.rs",
       "owner": "architecture-source-graph",
       "surface": "product",
@@ -3528,6 +3717,18 @@
     {
       "path": "architecture-source-graph/fixtures/TargetType.cs.txt",
       "owner": "architecture-source-graph",
+      "surface": "product",
+      "cost": "unmeasured",
+      "edges": [
+        {
+          "kind": "test-execution",
+          "to": "test:architecture-source-graph-tests"
+        }
+      ]
+    },
+    {
+      "path": "architecture-source-graph/tests/binding.rs",
+      "owner": "architecture-source-graph-tests",
       "surface": "product",
       "cost": "unmeasured",
       "edges": [
@@ -10503,10 +10704,201 @@
           "to": "test:admission-partition-tests"
         }
       ]
+    },
+    {
+      "path": ".github/workflows/admission-build-lock.yml",
+      "owner": "host",
+      "surface": "product",
+      "cost": "unmeasured",
+      "edges": []
+    },
+    {
+      "path": "admission-build-lock/.gitignore",
+      "owner": "host",
+      "surface": "product",
+      "cost": "unmeasured",
+      "edges": []
+    },
+    {
+      "path": "admission-build-lock/Cargo.lock",
+      "owner": "admission-build-lock",
+      "surface": "product",
+      "cost": "unmeasured",
+      "edges": [
+        {
+          "kind": "test-execution",
+          "to": "test:admission-build-lock-tests"
+        }
+      ]
+    },
+    {
+      "path": "admission-build-lock/Cargo.toml",
+      "owner": "admission-build-lock",
+      "surface": "product",
+      "cost": "unmeasured",
+      "edges": [
+        {
+          "kind": "test-execution",
+          "to": "test:admission-build-lock-tests"
+        }
+      ]
+    },
+    {
+      "path": "admission-build-lock/LICENSE",
+      "owner": "host",
+      "surface": "documentation",
+      "cost": "unmeasured",
+      "edges": []
+    },
+    {
+      "path": "admission-build-lock/README.md",
+      "owner": "host",
+      "surface": "documentation",
+      "cost": "unmeasured",
+      "edges": []
+    },
+    {
+      "path": "admission-build-lock/rust-toolchain.toml",
+      "owner": "admission-build-lock",
+      "surface": "product",
+      "cost": "unmeasured",
+      "edges": [
+        {
+          "kind": "test-execution",
+          "to": "test:admission-build-lock-tests"
+        }
+      ]
+    },
+    {
+      "path": "admission-build-lock/src/fixture.rs",
+      "owner": "admission-build-lock",
+      "surface": "product",
+      "cost": "unmeasured",
+      "edges": [
+        {
+          "kind": "test-execution",
+          "to": "test:admission-build-lock-tests"
+        }
+      ]
+    },
+    {
+      "path": "admission-build-lock/src/main.rs",
+      "owner": "admission-build-lock",
+      "surface": "product",
+      "cost": "unmeasured",
+      "edges": [
+        {
+          "kind": "test-execution",
+          "to": "test:admission-build-lock-tests"
+        }
+      ]
+    },
+    {
+      "path": "admission-build-lock/src/policy.rs",
+      "owner": "admission-build-lock",
+      "surface": "product",
+      "cost": "unmeasured",
+      "edges": [
+        {
+          "kind": "test-execution",
+          "to": "test:admission-build-lock-tests"
+        }
+      ]
+    },
+    {
+      "path": "admission-build-lock/src/process.rs",
+      "owner": "admission-build-lock",
+      "surface": "product",
+      "cost": "unmeasured",
+      "edges": [
+        {
+          "kind": "test-execution",
+          "to": "test:admission-build-lock-tests"
+        }
+      ]
+    },
+    {
+      "path": "admission-build-lock/src/builds.rs",
+      "owner": "admission-build-lock",
+      "surface": "product",
+      "cost": "unmeasured",
+      "edges": [
+        {
+          "kind": "test-execution",
+          "to": "test:admission-build-lock-tests"
+        }
+      ]
+    },
+    {
+      "path": "admission-build-lock/src/reader.rs",
+      "owner": "admission-build-lock",
+      "surface": "product",
+      "cost": "unmeasured",
+      "edges": [
+        {
+          "kind": "test-execution",
+          "to": "test:admission-build-lock-tests"
+        }
+      ]
+    },
+    {
+      "path": "admission-build-lock/tests/build_lock.rs",
+      "owner": "admission-build-lock-tests",
+      "surface": "product",
+      "cost": "unmeasured",
+      "edges": [
+        {
+          "kind": "test-execution",
+          "to": "test:admission-build-lock-tests"
+        }
+      ]
+    },
+    {
+      "path": "admission-build-lock/tests/named.rs",
+      "owner": "admission-build-lock-tests",
+      "surface": "product",
+      "cost": "unmeasured",
+      "edges": [
+        {
+          "kind": "test-execution",
+          "to": "test:admission-build-lock-tests"
+        }
+      ]
+    },
+    {
+      "path": "admission-build-lock/tests/suite.rs",
+      "owner": "admission-build-lock-tests",
+      "surface": "product",
+      "cost": "unmeasured",
+      "edges": [
+        {
+          "kind": "test-execution",
+          "to": "test:admission-build-lock-tests"
+        }
+      ]
+    },
+    {
+      "path": "admission-build-lock/tests/skip_lock.rs",
+      "owner": "admission-build-lock-tests",
+      "surface": "product",
+      "cost": "unmeasured",
+      "edges": [
+        {
+          "kind": "test-execution",
+          "to": "test:admission-build-lock-tests"
+        }
+      ]
     }
   ],
   "project_edges": [],
   "execution_plans": {
+    "test:compile-proof-tests": {
+      "operations": [
+        "test.compile-proof"
+      ],
+      "timeout_seconds": 600,
+      "output_limit_bytes": 2097152
+    },
     "test:readings-tests": {
       "operations": [
         "test.readings"
@@ -10681,6 +11073,13 @@
       ],
       "timeout_seconds": 600,
       "output_limit_bytes": 2097152
+    },
+    "test:admission-build-lock-tests": {
+      "operations": [
+        "test.admission-build-lock"
+      ],
+      "timeout_seconds": 600,
+      "output_limit_bytes": 2097152
     }
   },
   "cost_models": {
@@ -10742,6 +11141,10 @@
       "cost": "unmeasured"
     },
     {
+      "test": "compile-proof-tests",
+      "cost": "unmeasured"
+    },
+    {
       "test": "trx-writer-tests",
       "cost": "unmeasured"
     },
@@ -10791,6 +11194,10 @@
     },
     {
       "test": "admission-partition-tests",
+      "cost": "unmeasured"
+    },
+    {
+      "test": "admission-build-lock-tests",
       "cost": "unmeasured"
     }
   ]

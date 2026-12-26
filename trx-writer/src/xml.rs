@@ -16,16 +16,17 @@ const UNIT: &str = "13cdc9d9-ddb5-4fa4-a97d-d965ccfc6d4b";
 enum Xml<'a> {
     Attribute(&'a str),
     Diagnostic(&'a str),
+    // Use literal tabs, line feeds and quotes in VSTest diagnostic elements.
+    VstestText(&'a str),
 }
 
 impl fmt::Display for Xml<'_> {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
-        let (text, diagnostic) = match self {
-            Self::Attribute(s) => (s, false),
-            Self::Diagnostic(s) => (s, true),
+        let text = match self {
+            Self::Attribute(s) | Self::Diagnostic(s) | Self::VstestText(s) => s,
         };
         for c in text.chars() {
-            if diagnostic {
+            if !matches!(self, Self::Attribute(_)) {
                 if let Some(unit) = policy::diagnostic_unit(c as u32) {
                     write!(f, "\\u{unit:04x}")?;
                     continue;
@@ -39,6 +40,8 @@ impl fmt::Display for Xml<'_> {
                 '&' => f.write_str("&amp;")?,
                 '<' => f.write_str("&lt;")?,
                 '>' => f.write_str("&gt;")?,
+                '\r' if matches!(self, Self::VstestText(_)) => f.write_str("&#xD;")?,
+                _ if matches!(self, Self::VstestText(_)) => f.write_char(c)?,
                 '"' => f.write_str("&quot;")?,
                 '\'' => f.write_str("&apos;")?,
                 '\r' => f.write_str("&#13;")?,
@@ -91,12 +94,13 @@ fn result(out: &mut impl Write, row: &Row<'_>, computer: &Xml<'_>) -> io::Result
         timestamp(row.end)
     )?;
     let output = &case.output;
-    let message = match &case.outcome {
-        Outcome::Passed => None,
-        Outcome::Failed { message, .. } | Outcome::Error { message } => Some(message),
-    };
-    if message.is_none() && output.stdout.is_empty() && output.stderr.is_empty() {
-        return writeln!(out, " />");
+    let message = case.outcome.message();
+    let error_info = message.is_some() || !output.stack_trace.is_empty();
+    if !error_info && output.stdout.is_empty() && output.stderr.is_empty() {
+        if matches!(case.outcome, Outcome::Passed) {
+            return writeln!(out, " />");
+        }
+        return writeln!(out, ">\n      <Output></Output>\n    </UnitTestResult>");
     }
     writeln!(out, ">\n      <Output>")?;
     if !output.stdout.is_empty() {
@@ -113,18 +117,26 @@ fn result(out: &mut impl Write, row: &Row<'_>, computer: &Xml<'_>) -> io::Result
             Xml::Diagnostic(&output.stderr)
         )?;
     }
-    if let Some(text) = message {
-        writeln!(
-            out,
-            "        <ErrorInfo>\n          <Message>{}{}</Message>",
-            case.outcome.message_prefix(),
-            Xml::Diagnostic(text)
-        )?;
+    if error_info {
+        let diagnostic = if case.outcome.vstest_text() {
+            Xml::VstestText
+        } else {
+            Xml::Diagnostic
+        };
+        writeln!(out, "        <ErrorInfo>")?;
+        if let Some(text) = message {
+            writeln!(
+                out,
+                "          <Message>{}{}</Message>",
+                case.outcome.message_prefix(),
+                diagnostic(text)
+            )?;
+        }
         if !output.stack_trace.is_empty() {
             writeln!(
                 out,
                 "          <StackTrace>{}</StackTrace>",
-                Xml::Diagnostic(&output.stack_trace)
+                diagnostic(&output.stack_trace)
             )?;
         }
         writeln!(out, "        </ErrorInfo>")?;

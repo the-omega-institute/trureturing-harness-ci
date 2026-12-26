@@ -15,6 +15,7 @@ dependencies = [
 name = "architecture-source-graph"
 version = "0.1.0-alpha.1"
 dependencies = [
+ "regex",
  "tree-sitter",
  "tree-sitter-c-sharp",
  "verus_builtin_macros",

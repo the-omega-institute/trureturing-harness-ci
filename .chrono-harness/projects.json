@@ -27,6 +27,8 @@
     "research-deposit-tests",
     "research-amend",
     "research-amend-tests",
+    "compile-proof",
+    "compile-proof-tests",
     "trx-writer",
     "trx-writer-tests",
     "architecture-copy-policy",
@@ -52,9 +54,48 @@
     "admission-check-fast-tests",
     "architecture-project-tests",
     "admission-partition",
-    "admission-partition-tests"
+    "admission-partition-tests",
+    "admission-build-lock",
+    "admission-build-lock-tests"
   ],
   "projects": [
+    {
+      "id": "compile-proof",
+      "kind": "production",
+      "language": "rust",
+      "root": "compile-proof",
+      "test_project": "compile-proof-tests",
+      "actions": {
+        "build": {
+          "operation": "build.compile-proof",
+          "tool": "sh",
+          "argv": [
+            "-c",
+            "cd compile-proof && exec cargo build --release --locked -j2"
+          ]
+        }
+      }
+    },
+    {
+      "id": "compile-proof-tests",
+      "kind": "test",
+      "language": "rust",
+      "root": "compile-proof/tests",
+      "tests_for": "compile-proof",
+      "test_groups": {
+        "compile-proof-tests": "execute"
+      },
+      "actions": {
+        "execute": {
+          "operation": "test.compile-proof",
+          "tool": "sh",
+          "argv": [
+            "-c",
+            "cd compile-proof && exec cargo test --locked -j2"
+          ]
+        }
+      }
+    },
     {
       "id": "readings",
       "kind": "production",
@@ -976,6 +1017,43 @@
           "argv": [
             "-c",
             "cd admission-partition && exec cargo test --locked -j2"
+          ]
+        }
+      }
+    },
+    {
+      "id": "admission-build-lock",
+      "kind": "production",
+      "language": "rust",
+      "root": "admission-build-lock",
+      "test_project": "admission-build-lock-tests",
+      "actions": {
+        "build": {
+          "operation": "build.admission-build-lock",
+          "tool": "sh",
+          "argv": [
+            "-c",
+            "cd admission-build-lock && exec cargo build --release --locked -j2"
+          ]
+        }
+      }
+    },
+    {
+      "id": "admission-build-lock-tests",
+      "kind": "test",
+      "language": "rust",
+      "root": "admission-build-lock/tests",
+      "tests_for": "admission-build-lock",
+      "test_groups": {
+        "admission-build-lock-tests": "execute"
+      },
+      "actions": {
+        "execute": {
+          "operation": "test.admission-build-lock",
+          "tool": "sh",
+          "argv": [
+            "-c",
+            "cd admission-build-lock && exec cargo test --locked -j2"
           ]
         }
       }

@@ -30,6 +30,7 @@
       "operator-transfer-tests",
       "research-deposit-tests",
       "research-amend-tests",
+      "compile-proof-tests",
       "trx-writer-tests",
       "architecture-copy-policy-tests",
       "architecture-policy-tests",
@@ -41,7 +42,8 @@
       "admission-selftest-tests",
       "check-fast-policy-tests",
       "admission-check-fast-tests",
-      "architecture-project-tests"
+      "architecture-project-tests",
+      "admission-build-lock-tests"
     ],
     "bind": [
       "base",

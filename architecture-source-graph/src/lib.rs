@@ -9,6 +9,7 @@
 //! ```
 #![forbid(unsafe_code)]
 
+pub mod binding;
 mod diagnostic;
 mod graph;
 mod policy;

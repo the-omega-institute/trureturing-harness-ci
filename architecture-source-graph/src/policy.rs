@@ -203,4 +203,81 @@ pub fn failed(paths: &[&[u8]], wanted: &[u8], positive: bool) -> (failure: bool)
     positive
 }
 
+/// Two parts may share an original definition only when both explicitly
+/// declare compatible partial types. The caller keys by owner, name and arity.
+pub fn merge_parts(a: bool, b: bool, kind: &[u8], other: &[u8], parameters_match: bool)
+    -> (merge: bool)
+    ensures merge == (a && b && kind@ == other@ && parameters_match),
+{
+    a && b && equal(kind, other) && parameters_match
+}
+
+pub fn import_target(alias: bool, is_static: bool, namespace: bool) -> (ok: bool)
+    ensures ok == (if alias { !is_static } else { is_static != namespace }),
+{
+    if alias { !is_static } else { namespace != is_static }
+}
+
+/// At one lookup level, repeated imports of one symbol are harmless.
+/// No choice is permitted between distinct identities.
+pub fn one_symbol(candidates: &[usize]) -> (out: Option<usize>)
+    ensures
+        out.is_some() == (candidates.len() > 0 &&
+            forall|j: int| 0 <= j < candidates.len() ==> #[trigger] candidates@[j] == candidates@[0]),
+        out.is_some() ==> out.unwrap() == candidates@[0],
+{
+    if candidates.is_empty() { return None; }
+    let first = candidates[0];
+    let mut i = 1;
+    while i < candidates.len()
+        invariant
+            1 <= i <= candidates.len(), first == candidates@[0],
+            forall|j: int| 0 <= j < i ==> #[trigger] candidates@[j] == first,
+        decreases candidates.len() - i,
+    {
+        if candidates[i] != first {
+            assert(candidates@[i as int] != candidates@[0]);
+            return None;
+        }
+        i += 1;
+    }
+    Some(first)
+}
+
+/// The census inspects the direct element type, independently of array rank.
+pub fn string_array(framework_string: bool, array_layers: usize) -> (yes: bool)
+    ensures yes == (framework_string && array_layers == 1),
+{
+    framework_string && array_layers == 1
+}
+
+/// A modifier is active only when every enclosing literal condition holds.
+pub fn active_modifier(conditions: &[bool]) -> (active: bool)
+    ensures active == (forall|i: int| 0 <= i < conditions.len() ==> #[trigger] conditions@[i]),
+{
+    let mut n = 0;
+    while n < conditions.len()
+        invariant
+            n <= conditions.len(),
+            forall|i: int| 0 <= i < n ==> #[trigger] conditions@[i],
+        decreases conditions.len() - n,
+    {
+        if !conditions[n] {
+            assert(!conditions@[n as int]);
+            return false;
+        }
+        n += 1;
+    }
+    true
+}
+
+/// Only the exact unescaped contextual keyword designates the root.
+pub fn global_root(token: &[u8]) -> (root: bool)
+    ensures root == (token@ == seq![103u8,108,111,98,97,108]),
+{
+    let keyword = [103u8,108,111,98,97,108];
+    assert(keyword@ =~= seq![103u8,108,111,98,97,108]);
+    equal(token, &keyword)
+}
+
 } // verus!

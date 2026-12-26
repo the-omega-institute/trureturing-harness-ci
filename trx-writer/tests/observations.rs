@@ -635,3 +635,195 @@ fn diagnostics_escape_xml_forbidden_units_and_preserve_xunit_text() {
         Some(THEORY)
     );
 }
+
+fn supplied(text: &str) -> Observation<'static> {
+    example(
+        A,
+        "Example.Cases.Check",
+        Outcome::Failed {
+            kind: FailureKind::AssertTrueWithMessage,
+            message: text.into(),
+        },
+    )
+}
+
+#[test]
+fn only_explicit_assert_true_text_may_be_blank() {
+    for text in ["", " ", "\t\r\n", "\u{00a0}\u{3000}"] {
+        for kind in [
+            Some(FailureKind::Assertion),
+            Some(FailureKind::InvalidOperation),
+            Some(FailureKind::ArgumentOutOfRange),
+            Some(FailureKind::UnsupportedSyntax),
+            Some(FailureKind::DecoderFallback),
+            Some(FailureKind::SkipException),
+            Some(FailureKind::Win32Exception),
+            Some(FailureKind::TimeoutException),
+            None,
+        ] {
+            let dir = tempdir().unwrap();
+            let mut run = Run::start(1).unwrap();
+            let mut case = supplied(text);
+            case.output.stack_trace = "trace".into();
+            case.outcome = match kind {
+                Some(kind) => Outcome::Failed {
+                    kind,
+                    message: text.into(),
+                },
+                None => Outcome::Error {
+                    message: text.into(),
+                },
+            };
+            let error = run.execute(|| case).unwrap_err();
+            assert_eq!(error.kind(), ErrorKind::InvalidData);
+            assert_eq!(error.to_string(), "missing TRX failure message");
+            assert!(run.finish(dir.path()).is_err());
+            assert_eq!(dir.path().read_dir().unwrap().count(), 0);
+        }
+    }
+}
+
+#[test]
+fn explicit_assert_true_messages_match_vstest_element_bytes() {
+    for (text, expected) in [
+        ("", ""),
+        (" ", " "),
+        ("   ", "   "),
+        ("\t \t", "\t \t"),
+        (" \t\r\n  ", " \t&#xD;\n  "),
+        ("\u{00a0}\u{3000}", "\u{00a0}\u{3000}"),
+        (
+            "  工具/µ.py:1: cp -c café  \n",
+            "  工具/µ.py:1: cp -c café  \n",
+        ),
+        (
+            "\t<&>'\"\r\n  >]]> & \u{1a} \0 🪄 \\u0000  ",
+            "\t&lt;&amp;&gt;'\"&#xD;\n  &gt;]]&gt; &amp; \\u001a \\u0000 \\ud83e\\ude84 \\u0000  ",
+        ),
+    ] {
+        let dir = tempdir().unwrap();
+        let mut run = Run::start(1).unwrap();
+        run.execute(|| supplied(text)).unwrap();
+        let summary = run.finish(dir.path()).unwrap();
+        assert!(!summary.is_success());
+        assert_eq!(
+            (summary.total, summary.passed, summary.failed, summary.error),
+            (1, 0, 1, 0)
+        );
+        let xml = fs::read_to_string(dir.path().join("canonical.trx")).unwrap();
+        let doc = Document::parse(&xml).unwrap();
+        assert_eq!(
+            nodes(&doc, "UnitTestResult")[0].attribute("outcome"),
+            Some("Failed")
+        );
+        assert_eq!(
+            nodes(&doc, "ResultSummary")[0].attribute("outcome"),
+            Some("Failed")
+        );
+        let counts = nodes(&doc, "Counters")[0];
+        for name in ["total", "executed", "failed"] {
+            assert_eq!(counts.attribute(name), Some("1"));
+        }
+        assert!(nodes(&doc, "StackTrace").is_empty());
+        if text.is_empty() {
+            assert!(xml.contains("<Output></Output>"));
+            assert!(nodes(&doc, "ErrorInfo").is_empty());
+            assert!(nodes(&doc, "Message").is_empty());
+        } else {
+            let messages = nodes(&doc, "Message");
+            assert_eq!(messages.len(), 1);
+            assert_eq!(
+                &xml[messages[0].range()],
+                format!("<Message>{expected}</Message>")
+            );
+        }
+    }
+}
+
+#[test]
+fn empty_assert_true_keeps_actual_output_and_later_rows() {
+    let dir = tempdir().unwrap();
+    let mut run = Run::start(3).unwrap();
+    run.execute(|| Observation {
+        output: Output {
+            stack_trace: "stack <one>\r\n  at A('x')".into(),
+            ..Output::default()
+        },
+        ..supplied("")
+    })
+    .unwrap();
+    run.execute(|| Observation {
+        test_id: B,
+        output: Output {
+            stdout: "out".into(),
+            stderr: "err".into(),
+            ..Output::default()
+        },
+        ..supplied("")
+    })
+    .unwrap();
+    run.execute(|| check(C, 1)).unwrap();
+    let summary = run.finish(dir.path()).unwrap();
+    assert!(!summary.is_success());
+    assert_eq!(
+        (summary.total, summary.passed, summary.failed, summary.error),
+        (3, 1, 2, 0)
+    );
+    let xml = fs::read_to_string(dir.path().join("canonical.trx")).unwrap();
+    let doc = Document::parse(&xml).unwrap();
+    let rows = nodes(&doc, "UnitTestResult");
+    assert_eq!(rows[2].attribute("outcome"), Some("Passed"));
+    assert!(nodes(&doc, "Message").is_empty());
+    assert_eq!(nodes(&doc, "ErrorInfo").len(), 1);
+    assert!(xml[rows[0].range()].contains(
+        "<ErrorInfo>\n          <StackTrace>stack &lt;one&gt;&#xD;\n  at A('x')</StackTrace>"
+    ));
+    assert!(xml[rows[1].range()].contains("<StdOut>out</StdOut>"));
+    assert!(xml[rows[1].range()].contains("<StdErr>err</StdErr>"));
+    assert!(!xml[rows[1].range()].contains("ErrorInfo"));
+}
+
+#[test]
+fn ordinary_process_exceptions_keep_the_complete_adapter_message_once() {
+    let dir = tempdir().unwrap();
+    let mut run = Run::start(2).unwrap();
+    let cases = [
+        (
+            A,
+            FailureKind::Win32Exception,
+            "System.ComponentModel.Win32Exception : Could not start git <&>",
+        ),
+        (
+            B,
+            FailureKind::TimeoutException,
+            "System.TimeoutException : git timed out after 120 seconds",
+        ),
+    ];
+    for (id, kind, message) in cases {
+        run.execute(|| {
+            example(
+                id,
+                THEORY,
+                Outcome::Failed {
+                    kind,
+                    message: message.into(),
+                },
+            )
+        })
+        .unwrap();
+    }
+    let summary = run.finish(dir.path()).unwrap();
+    assert_eq!((summary.failed, summary.error), (2, 0));
+    assert!(!summary.is_success());
+    let xml = fs::read_to_string(dir.path().join("canonical.trx")).unwrap();
+    let doc = Document::parse(&xml).unwrap();
+    let messages = nodes(&doc, "Message");
+    assert_eq!(messages.len(), 2);
+    for (node, (_, _, message)) in messages.iter().zip(cases) {
+        assert_eq!(node.text(), Some(message));
+    }
+    let counters = nodes(&doc, "Counters")[0];
+    assert_eq!(counters.attribute("executed"), Some("2"));
+    assert_eq!(counters.attribute("timeout"), Some("0"));
+    assert_eq!(counters.attribute("notExecuted"), Some("0"));
+}
