@@ -15,6 +15,9 @@ per call. The 35 [source cases](https://github.com/the-omega-institute/trureturi
 cover 22 methods. The evidence line counts distinct executed methods.
 The CLI returns 0 for complete success, 1 for failed assertions and 2 for
 bad selection, missing evidence, reporting errors or unresolved guards.
+A failed assertion takes precedence over an unresolved guard. A diagnostic
+write failure leaves the verdict and the other rows intact. Failed delivery
+of the acceptance line returns 2 and retains the completed report.
 An empty selection writes zero rows. A classified guard retains its
 `NotExecuted` row alongside the completed results.
 

@@ -10,8 +10,8 @@ use vstd::string::StringSliceAdditionalSpecFns;
 #[allow(dead_code)]
 #[path = "../../repository-contract-project/src/policy.rs"]
 mod expressions;
+use expressions::same_bytes;
 pub(crate) use expressions::{Comparison, FastFilter, Join, accepts, combine, reduce_before};
-pub use expressions::{same_bytes, verdict};
 
 verus! {
 
@@ -25,6 +25,23 @@ pub fn installed(path: &[u8], count: usize, flag: &[u8], filter: bool) -> (ok: b
 {
     same_bytes(path, PROJECT.as_bytes()) &&
         (count == 1 || (count == 3 && same_bytes(flag, "--filter".as_bytes()) && filter))
+}
+
+/// A failed execution wins over evidence verification. Guarded rows count
+/// toward selection but never toward executed tests or accepted evidence.
+pub fn verdict(selected: usize, total: usize, passed: usize, failed: usize, guarded: usize) -> (code: u8)
+    ensures
+        (code == 0) == (selected > 0 && total == selected && passed == total
+            && failed == 0 && guarded == 0),
+        (code == 1) == (total == selected && failed > 0 && passed + failed + guarded == total),
+        code <= 2,
+{
+    if selected != total || guarded > total {
+        return 2;
+    }
+    let executed = total - guarded;
+    let result = expressions::verdict(executed, executed, passed, failed);
+    if result == 0 && guarded > 0 { 2 } else { result }
 }
 
 /// Bound each channel before publishing even part of an oversized read.

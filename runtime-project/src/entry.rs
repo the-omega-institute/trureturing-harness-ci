@@ -99,7 +99,9 @@ fn execute() -> Result<u8, Box<dyn std::error::Error>> {
                 }
                 Err(e) => {
                     let message = e.message.to_string();
-                    eprintln!("Failed {name}\n{message}");
+                    // A broken diagnostic sink must not truncate the invocation.
+                    // Each assertion and its message are also retained in the TRX.
+                    let _ = writeln!(io::stderr().lock(), "Failed {name}\n{message}");
                     Outcome::Failed {
                         kind: FailureKind::AssertTrueWithMessage,
                         message,
@@ -117,31 +119,40 @@ fn execute() -> Result<u8, Box<dyn std::error::Error>> {
             }
         })?;
     }
-    if !guards.is_empty() {
-        report::interrupted(run, &directory, &guards)?;
-        return Err(format!(
-            "TEST_EVIDENCE_FAILED INFRASTRUCTURE_UNRESOLVED count={} tests={}",
-            guards.len(),
-            guards
-                .iter()
-                .map(|(_, n, e)| format!("{n}: {e}"))
-                .collect::<Vec<_>>()
-                .join(", ")
-        )
-        .into());
-    }
-    let summary = run.finish(&directory)?;
+    let summary = if guards.is_empty() {
+        run.finish(&directory)?
+    } else {
+        report::interrupted(run, &directory, &guards)?
+    };
     let code = policy::verdict(
         selected.len(),
         summary.total,
         summary.passed,
         summary.failed,
+        summary.error,
     );
     match code {
-        0 => println!(
-            "TEST_ASSEMBLY_EVIDENCE_ACCEPTED assembly={ASSEMBLY} evidence=trx executed={methods}"
-        ),
+        0 => {
+            let mut output = io::stdout().lock();
+            writeln!(
+                output,
+                "TEST_ASSEMBLY_EVIDENCE_ACCEPTED assembly={ASSEMBLY} evidence=trx executed={methods}"
+            )?;
+            output.flush()?;
+        }
         1 => (),
+        _ if !guards.is_empty() => {
+            return Err(format!(
+                "TEST_EVIDENCE_FAILED INFRASTRUCTURE_UNRESOLVED count={} tests={}",
+                guards.len(),
+                guards
+                    .iter()
+                    .map(|(_, n, e)| format!("{n}: {e}"))
+                    .collect::<Vec<_>>()
+                    .join(", ")
+            )
+            .into());
+        }
         _ => return Err("TEST_EVIDENCE_FAILED unexpected result counts".into()),
     }
     Ok(code)
@@ -153,7 +164,7 @@ pub fn run() -> std::process::ExitCode {
     match result {
         Ok(code) => code.into(),
         Err(error) => {
-            eprintln!("{error}");
+            let _ = writeln!(io::stderr().lock(), "{error}");
             2.into()
         }
     }

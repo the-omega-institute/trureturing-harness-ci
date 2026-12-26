@@ -1,7 +1,5 @@
 //! Exercise production code with Rust peers at the Command boundary.
 #![forbid(unsafe_code)]
-#[path = "../src/cases.rs"]
-mod cases;
 #[path = "../src/entry.rs"]
 mod entry;
 #[path = "../../repository-configuration-project/src/filter.rs"]
@@ -12,6 +10,8 @@ mod policy;
 mod report;
 #[path = "../src/runner.rs"]
 mod runner;
+#[path = "../src/cases.rs"]
+mod source_cases;
 use sha2::{Digest, Sha256};
 use std::{
     env,
@@ -163,10 +163,156 @@ fn check_cancellation() {
     );
 }
 
+// Exercise the same selection, report and CLI exit as the installed command.
+// A zero deadline in this test-only case keeps the combination test bounded.
+mod cases {
+    use crate::{runner, source_cases};
+    pub fn cases() -> Vec<source_cases::Case> {
+        let mut rows = source_cases::cases();
+        if std::env::var_os("GUARD_CASE").is_some() {
+            rows.insert(
+                0,
+                source_cases::Case {
+                    class: "StrataLint.Runtime.Tests.GuardFixture",
+                    method: "TimedOut",
+                    arguments: String::new(),
+                    check: Box::new(|| {
+                        let mut request =
+                            runner::Request::new("/bin/sh", &["-c", "while :; do :; done"]);
+                        request.budget = std::time::Duration::ZERO;
+                        runner::classify(
+                            request.buffered(&mut runner::launch).map(|_| ()),
+                            request.command,
+                        )
+                    }),
+                },
+            );
+        }
+        rows
+    }
+}
+
+fn closed_sink() -> Stdio {
+    let (writer, reader) = std::os::unix::net::UnixStream::pair().unwrap();
+    drop(reader);
+    std::os::fd::OwnedFd::from(writer).into()
+}
+
+fn exit_combinations(dir: &Path) {
+    const NORMAL: &str = "HangDetectionBudgetIsFiniteAndPositive";
+    const GUARD: &str = "TimedOut";
+    const FAILED: &str = "ForwardedStreams";
+    for (filter, broken, code, counts) in [
+        (format!("{NORMAL}|{GUARD}"), "", 2, [1, 0, 1]),
+        (
+            format!("{NORMAL}|{GUARD}|({FAILED}&DisplayName~stderr: True&DisplayName~bytes: 17)"),
+            "",
+            1,
+            [1, 1, 1],
+        ),
+        (format!("{NORMAL}|{GUARD}|{FAILED}"), "", 1, [1, 4, 1]),
+        (format!("{GUARD}|{FAILED}"), "err", 1, [0, 4, 1]),
+        (GUARD.into(), "err", 2, [0, 0, 1]),
+        (FAILED.into(), "err", 1, [0, 4, 0]),
+        (NORMAL.into(), "out", 2, [1, 0, 0]),
+        (NORMAL.into(), "both", 2, [1, 0, 0]),
+        (NORMAL.into(), "", 0, [1, 0, 0]),
+    ] {
+        let results = tempfile::tempdir_in(dir).unwrap();
+        let mut cmd = Command::new(env::current_exe().unwrap());
+        cmd.current_dir(dir)
+            .env_clear()
+            .env("GUARD_CASE", "1")
+            .env("EMPTY_HEAD", "1")
+            .env("TMPDIR", dir)
+            .env("TEST_RESULTS_DIRECTORY", results.path())
+            .args(["project-test", PROJECT, "--filter", &filter])
+            .stdout(Stdio::piped())
+            .stderr(Stdio::piped());
+        if matches!(broken, "err" | "both") {
+            cmd.stderr(closed_sink());
+        }
+        if matches!(broken, "out" | "both") {
+            cmd.stdout(closed_sink());
+        }
+        let mut child = cmd.spawn().unwrap();
+        if child
+            .wait_timeout(Duration::from_secs(10))
+            .unwrap()
+            .is_none()
+        {
+            let _ = child.kill();
+            child.wait().unwrap();
+            panic!("guard case stalled");
+        }
+        let out = child.wait_with_output().unwrap();
+        let errors = String::from_utf8(out.stderr).unwrap();
+        assert_eq!(out.status.code(), Some(code), "{filter} {broken}: {errors}");
+        assert_eq!(out.stdout.is_empty(), code != 0);
+        if !matches!(broken, "err" | "both") {
+            assert_eq!(
+                errors.contains("INFRASTRUCTURE_UNRESOLVED"),
+                code == 2 && counts[2] > 0
+            );
+            assert_eq!(errors.matches("Failed StrataLint.").count(), counts[1]);
+            assert_eq!(errors.is_empty(), code == 0);
+        }
+        let mut dirs = fs::read_dir(results.path()).unwrap();
+        let report = dirs.next().unwrap().unwrap().path().join("canonical.trx");
+        assert!(dirs.next().is_none());
+        let text = fs::read_to_string(report).unwrap();
+        let doc = roxmltree::Document::parse(&text).unwrap();
+        let element = |name: &str| doc.descendants().find(|n| n.has_tag_name(name)).unwrap();
+        let counters = element("Counters");
+        let [passed, failed, skipped] = counts;
+        for (key, count) in [
+            ("total", passed + failed + skipped),
+            ("executed", passed + failed),
+            ("passed", passed),
+            ("failed", failed),
+            ("notExecuted", skipped),
+        ] {
+            assert_eq!(
+                counters.attribute(key).unwrap().parse::<usize>().unwrap(),
+                count
+            );
+        }
+        for (outcome, count) in [
+            ("Passed", passed),
+            ("Failed", failed),
+            ("NotExecuted", skipped),
+        ] {
+            assert_eq!(
+                doc.descendants()
+                    .filter(|n| n.has_tag_name("UnitTestResult")
+                        && n.attribute("outcome") == Some(outcome))
+                    .count(),
+                count
+            );
+        }
+        for row in doc.descendants().filter(|n| {
+            n.has_tag_name("UnitTestResult") && n.attribute("outcome") == Some("Failed")
+        }) {
+            assert!(row.descendants().any(|n| n.has_tag_name("Message")
+                && n.text().is_some_and(|s| s.contains("assertion failed:"))));
+        }
+        if failed > 0 {
+            assert_eq!(
+                element("ResultSummary").attribute("outcome"),
+                Some("Failed")
+            );
+        }
+        if skipped > 0 {
+            assert!(text.contains("infrastructure-hang-guard expired for /bin/sh"));
+        }
+    }
+}
+
 fn suite() {
     check_cancellation();
     let tmp = tempfile::tempdir().unwrap();
     let dir = tmp.path();
+    exit_combinations(dir);
     let kept = dir.join("retained results");
     fs::create_dir(&kept).unwrap();
     fs::write(kept.join("old.trx"), "untouched").unwrap();

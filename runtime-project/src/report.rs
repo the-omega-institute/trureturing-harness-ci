@@ -5,13 +5,13 @@ use std::{
     path::Path,
     sync::Arc,
 };
-use trx_writer::Run;
+use trx_writer::{Run, Summary};
 
 pub fn interrupted(
     run: Run<'_>,
     directory: &Path,
     guards: &[(&str, &str, Arc<str>)],
-) -> io::Result<()> {
+) -> io::Result<Summary> {
     let stage = tempfile::tempdir_in(directory)?;
     let summary = run.finish(stage.path())?;
     let mut xml = std::fs::read_to_string(stage.path().join("canonical.trx"))?;
@@ -23,7 +23,9 @@ pub fn interrupted(
         let row = xml
             .find(&key)
             .ok_or_else(|| io::Error::other("missing guard"))?;
-        let header = xml[row..].split_once('>').unwrap().0;
+        let (header, _) = xml[row..]
+            .split_once('>')
+            .ok_or_else(|| io::Error::other("incomplete guard result"))?;
         let state = row
             + header
                 .find("outcome=\"Error\"")
@@ -56,5 +58,5 @@ pub fn interrupted(
     report
         .persist_noclobber(directory.join("canonical.trx"))
         .map_err(|e| e.error)?;
-    Ok(())
+    Ok(summary)
 }
