@@ -167,7 +167,7 @@ fn hexadecimal(value: &str, length: usize) -> bool {
             .all(|byte| byte.is_ascii_digit() || (b'a'..=b'f').contains(&byte))
 }
 
-fn digest(bytes: &[u8]) -> String {
+pub(super) fn digest(bytes: &[u8]) -> String {
     Sha256::digest(bytes)
         .iter()
         .map(|b| format!("{b:02x}"))
@@ -367,22 +367,4 @@ fn select(host: &Path, install: &Path, git: &Path) -> Result<Option<Vec<File>>> 
         });
     }
     Ok(Some(sources))
-}
-
-/// Only the assembly consumer requires a temporary map. Preserve the
-/// distinction between no selector and an explicit empty selection.
-pub(crate) fn architecture_sources(
-    host: &Path,
-    install: &Path,
-) -> Result<Option<tempfile::NamedTempFile>> {
-    let Some(files) = select(host, install, Path::new("git"))? else {
-        return Ok(None);
-    };
-    let sources: BTreeMap<_, _> = files
-        .into_iter()
-        .map(|f| (f.relative_path, f.full_path))
-        .collect();
-    let file = tempfile::NamedTempFile::new()?;
-    serde_json::to_writer(file.as_file(), &sources)?;
-    Ok(Some(file))
 }

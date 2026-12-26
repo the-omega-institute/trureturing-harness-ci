@@ -502,8 +502,9 @@ impl Case<'_> {
             }
             Self::Cold(case) => {
                 let r = if tables.is_some() && matches!(case, cold::Case::Budget) {
-                    let data =
-                        checkout::read_input(inputs.lean_assembly).map_err(|e| e.to_string());
+                    let data = checkout::read_input(inputs.lean_assembly)
+                        .map_err(|e| e.to_string())
+                        .and_then(crate::installed::verify_budget);
                     cold::budget_from_metadata(data.as_deref().map_err(String::as_str))
                 } else {
                     case.execute_typed(inputs)
@@ -834,7 +835,7 @@ fn supplies_missing_directory(output: &Path, input: &Path, lookup: Lookup) -> io
 
 // Protect the path the regular-file reader actually uses. An empty
 // spelling stays unresolved, regardless of what the export creates.
-fn conflicts_with_file(output: &Path, input: &Path) -> io::Result<bool> {
+pub(crate) fn conflicts_with_file(output: &Path, input: &Path) -> io::Result<bool> {
     if input.as_os_str().is_empty() {
         return Ok(false);
     }

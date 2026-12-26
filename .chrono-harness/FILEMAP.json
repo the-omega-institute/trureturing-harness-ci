@@ -7283,6 +7283,18 @@
       ]
     },
     {
+      "path": "architecture-project/src/installed.rs",
+      "owner": "architecture-project",
+      "surface": "product",
+      "cost": "unmeasured",
+      "edges": [
+        {
+          "kind": "test-execution",
+          "to": "test:architecture-project-tests"
+        }
+      ]
+    },
+    {
       "path": "architecture-project/src/lib.rs",
       "owner": "architecture-project",
       "surface": "product",

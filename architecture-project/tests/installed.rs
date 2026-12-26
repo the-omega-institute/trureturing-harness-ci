@@ -1,4 +1,4 @@
-//! Exercise the installed command with native process doubles for Git and the SDK.
+//! Run the installed command with a minimal installation and a Rust Git double.
 use serde_json::json;
 use sha2::{Digest, Sha256};
 use std::{
@@ -32,12 +32,15 @@ fn git(args: &[String]) {
     assert_eq!(args[0], "-C");
     assert_eq!(Path::new(&args[1]), host);
     let request = args[2..].join(" ");
-    let paths = match request.as_str() {
-        "ls-files --cached -z -- tools" => b"tools/tracked\0".as_slice(),
-        "diff --cached --no-renames --diff-filter=D --name-only -z -- tools" => b"tools/deleted\0",
-        "ls-files --others --exclude-standard -z -- tools" => {
-            b"tools/local\0tools/deleted\0tools/local\0"
+    let (paths, listing) = match request.as_str() {
+        "ls-files --cached -z -- tools" => (b"tools/tracked\0".as_slice(), "cached"),
+        "diff --cached --no-renames --diff-filter=D --name-only -z -- tools" => {
+            (b"tools/deleted\0".as_slice(), "deleted")
         }
+        "ls-files --others --exclude-standard -z -- tools" => (
+            b"tools/local\0tools/deleted\0tools/local\0".as_slice(),
+            "untracked",
+        ),
         other => panic!("unexpected Git request {other}"),
     };
     writeln!(
@@ -56,79 +59,10 @@ fn git(args: &[String]) {
         eprintln!("index unavailable");
         exit(22);
     }
-    std::io::stdout().write_all(paths).unwrap();
-}
-
-fn sdk(args: &[String]) {
-    let host = env::current_dir().unwrap();
-    let install = host.join("release");
-    for name in ["CI_DOTNET_PREPARED", "CI_DOTNET_EVIDENCE_PREPARED"] {
-        assert!(env::var_os(name).is_none());
-    }
-    if args[0] == "vstest" {
-        assert_eq!(
-            PathBuf::from(env::var_os("TRURETURING_ARCHITECTURE_TEST_CHECKOUT").unwrap()),
-            host
-        );
-        let map = env::var_os("TRURETURING_ARCHITECTURE_TEST_SOURCES");
-        if env::var_os("NO_SELECTOR").is_some() {
-            assert!(map.is_none());
-        } else {
-            let file = PathBuf::from(map.unwrap());
-            let actual: serde_json::Value =
-                serde_json::from_slice(&fs::read(&file).unwrap()).unwrap();
-            let solution = if env::var_os("HISTORICAL").is_some() {
-                host.join("tools/StrataLint.sln")
-            } else {
-                install.join("architecture-sources").join("a".repeat(64))
-            };
-            assert_eq!(
-                actual,
-                json!({"tools/local":host.join("tools/local"),"tools/StrataLint.sln":solution})
-            );
-            put(host.join("map-path"), file.as_os_str().as_encoded_bytes());
-        }
-        let mut i = 2;
-        let target = if env::var_os("PREPARED").is_some() {
-            host.join("ready")
-        } else {
-            install.join("project-tests/assemblies")
-        };
-        assert_eq!(Path::new(&args[1]), target.join(ARCHITECTURE_DLL));
-        if let Ok(filter) = env::var("EXPECT_FILTER") {
-            assert_eq!(args[i], format!("--TestCaseFilter:{filter}"));
-            i += 1;
-        }
-        assert_eq!(args[i], "--logger:console;verbosity=normal");
-        assert_eq!(args[i + 1], "--logger:trx;LogFileName=canonical.trx");
-        let out = Path::new(args[i + 2].strip_prefix("--ResultsDirectory:").unwrap());
-        assert!(out.is_dir());
-        assert_eq!(args.len(), i + 3);
-        put(out.join("canonical.trx"), b"generated");
-        println!("test output");
-        eprintln!("test diagnostic");
-        if env::var_os("FAIL_SUITE").is_some() {
-            exit(17);
-        }
-    } else {
-        assert_eq!(
-            Path::new(&args[0]),
-            install.join("managed/StrataLint.TestEvidence.dll")
-        );
-        assert_eq!(args.len(), 6);
-        assert_eq!(&args[1..3], ["verify-trx", "--results-directory"]);
-        assert_eq!(
-            &args[4..],
-            ["--required-assembly", "StrataLint.ArchitectureTests"]
-        );
-        assert_eq!(
-            fs::read(Path::new(&args[3]).join("canonical.trx")).unwrap(),
-            b"generated"
-        );
-        println!("evidence output");
-        if env::var_os("FAIL_VERIFIER").is_some() {
-            exit(23);
-        }
+    let mut output = std::io::stdout().lock();
+    output.write_all(paths).unwrap();
+    if host.join(format!("solution-{listing}")).is_file() {
+        write!(output, "{SOLUTION}\0").unwrap();
     }
 }
 
@@ -359,10 +293,171 @@ fn reference_order(host: &Path) {
     }
 }
 
+const SOLUTION: &str = "tools/StrataLint.sln";
+const GOOD: &str = r#"Project(x) = "Trureturing.Truth.Tests", "tests\Trureturing.Truth.Tests\Trureturing.Truth.Tests.csproj", y"#;
+const FILTER: &str = concat!(
+    "FullyQualifiedName=StrataLint.ArchitectureTests.TestProjectTopologyPolicyTests.",
+    "CanonicalSolutionIncludesTruthOwnedTestProjectExactlyOnce"
+);
+const SELECTED: [&str; 3] = [ARCHITECTURE_PROJECT, "--filter", FILTER];
+const EMPTY: [&str; 3] = [
+    ARCHITECTURE_PROJECT,
+    "--filter",
+    "FullyQualifiedName=Documented.Missing.Scenario",
+];
+const EXPORT: &str = "TEST_RESULTS_DIRECTORY";
+
+fn check_report(root: &Path, outcome: Option<&str>) {
+    let mut entries = fs::read_dir(root).unwrap();
+    let dir = entries.next().unwrap().unwrap();
+    assert!(dir.file_name().to_str().unwrap().starts_with("invocation."));
+    assert!(entries.next().is_none());
+    let xml = fs::read_to_string(dir.path().join("canonical.trx")).unwrap();
+    let doc = roxmltree::Document::parse(&xml).unwrap();
+    let mut rows = doc
+        .descendants()
+        .filter(|n| n.has_tag_name("UnitTestResult"));
+    if let Some(state) = outcome {
+        let row = rows.next().unwrap();
+        assert_eq!(
+            row.attribute("testId"),
+            Some("ffab3fc8-c00f-df72-953e-dcc68031a305")
+        );
+        assert_eq!(row.attribute("outcome"), Some(state));
+    }
+    assert!(rows.next().is_none());
+    let counts = doc
+        .descendants()
+        .find(|n| n.has_tag_name("Counters"))
+        .unwrap();
+    for (field, one) in [
+        ("total", outcome.is_some()),
+        ("executed", outcome.is_some()),
+        ("passed", outcome == Some("Passed")),
+        ("failed", outcome == Some("Failed")),
+    ] {
+        assert_eq!(
+            counts.attribute(field),
+            Some(if one { "1" } else { "0" }),
+            "{field}"
+        );
+    }
+}
+
+fn run_installed(
+    binary: &Path,
+    host: &Path,
+    args: &[&str],
+    vars: &[(&str, &str)],
+    expected: i32,
+) -> String {
+    let result = Command::new(binary)
+        .current_dir(host)
+        .env_clear()
+        .env("PATH", host)
+        .env("TMPDIR", host.join("scratch"))
+        .env("TRURETURING_ARCHITECTURE_TEST_CHECKOUT", "wrong")
+        .env("TRURETURING_ARCHITECTURE_TEST_SOURCES", "wrong")
+        .envs(vars.iter().copied())
+        .arg("project-test")
+        .args(args)
+        .output()
+        .unwrap();
+    assert_eq!(
+        result.status.code(),
+        Some(expected),
+        "{args:?} {vars:?} {result:?}"
+    );
+    let stdout = String::from_utf8(result.stdout).unwrap();
+    let stderr = String::from_utf8(result.stderr).unwrap();
+    let accepted: Vec<_> = stdout
+        .lines()
+        .filter(|line| line.starts_with("TEST_ASSEMBLY_EVIDENCE_ACCEPTED"))
+        .collect();
+    if expected == 0 {
+        let exported = vars
+            .iter()
+            .any(|&(name, value)| name == EXPORT && !value.is_empty());
+        let evidence = if exported { "trx" } else { "native" };
+        assert_eq!(
+            accepted,
+            [format!(
+                "TEST_ASSEMBLY_EVIDENCE_ACCEPTED assembly=StrataLint.ArchitectureTests evidence={evidence} executed=1 cases=1"
+            )]
+        );
+    } else {
+        assert!(accepted.is_empty(), "{stdout}");
+        assert!(!stderr.is_empty() || !stdout.is_empty(), "{args:?}");
+    }
+    assert_eq!(fs::read_dir(host.join("scratch")).unwrap().count(), 0);
+    stderr
+}
+
+// The installed executable is the only release file. The selected row reads
+// the solution directly, so any eager requirement for reference data fails.
+fn bare_installation(host: &Path, binary: &Path) {
+    let run =
+        |args: &[&str], vars: &[(&str, &str)], code| run_installed(binary, host, args, vars, code);
+    let solution = host.join(SOLUTION);
+    put(&solution, GOOD);
+    for vars in [&[][..], &[(EXPORT, "")]] {
+        run(&SELECTED, vars, 0);
+        assert!(run(&EMPTY, vars, 2).contains("TEST_EVIDENCE_FAILED"));
+    }
+    for entry in fs::read_dir(host).unwrap() {
+        let name = entry.unwrap().file_name();
+        assert!(!name.to_str().unwrap().starts_with("invocation."));
+        assert_ne!(name, "canonical.trx");
+        assert_ne!(name, "TestResults");
+    }
+    assert!(run(&EMPTY, &[(EXPORT, "../zero")], 2).contains("TEST_EVIDENCE_FAILED"));
+    check_report(&host.join("../zero"), None);
+
+    put(&solution, "broken");
+    run(&SELECTED, &[(EXPORT, "../failed")], 1);
+    check_report(&host.join("../failed"), Some("Failed"));
+    fs::remove_file(&solution).unwrap();
+    run(&SELECTED, &[], 1);
+    put(&solution, GOOD);
+    run(&SELECTED, &[], 0);
+
+    let reports = host.join("../reports");
+    put(&reports, "keep");
+    run(&SELECTED, &[(EXPORT, "../reports")], 2);
+    assert_eq!(fs::read(&reports).unwrap(), b"keep");
+    fs::remove_file(&reports).unwrap();
+    run(&SELECTED, &[(EXPORT, "../reports")], 0);
+    check_report(&reports, Some("Passed"));
+
+    let prepared = host.join("ready").join(ARCHITECTURE_DLL);
+    for ext in ["dll", "deps.json", "runtimeconfig.json"] {
+        put(prepared.with_extension(ext), "forged");
+    }
+    for args in [
+        &[][..],
+        &["../wrong"],
+        &[ARCHITECTURE_PROJECT, "--filter"],
+        &[ARCHITECTURE_PROJECT, "--filter", "  "],
+        &[ARCHITECTURE_PROJECT, "--filter", "worktree|"],
+        &[ARCHITECTURE_PROJECT, "filter", "value"],
+        &[ARCHITECTURE_PROJECT, "--filter", FILTER, "--filter", FILTER],
+        &["--built-assembly", "wrong.dll"],
+        &[
+            "--built-assembly",
+            prepared.to_str().unwrap(),
+            "--filter",
+            FILTER,
+        ],
+    ] {
+        run(args, &[(EXPORT, "../invalid")], 2);
+        assert!(!host.join("../invalid").exists());
+    }
+    run(&SELECTED, &[], 0);
+}
+
 fn main() {
     let args: Vec<_> = env::args().collect();
     match Path::new(&args[0]).file_name().unwrap().to_str().unwrap() {
-        "dotnet" => return sdk(&args[1..]),
         "git" => return git(&args[1..]),
         "entries-git" => return entries_git(&args[1..]),
         name @ ("stage-raw" | "stage-literal" | "others-raw" | "others-literal") => {
@@ -370,28 +465,22 @@ fn main() {
         }
         _ => {}
     }
-    let temp = tempfile::tempdir().unwrap();
-    let host = temp.path().canonicalize().unwrap();
     let inventory = tempfile::tempdir().unwrap();
     typed_inventory(&inventory.path().canonicalize().unwrap());
     reference_order(&inventory.path().canonicalize().unwrap());
-    let install = host.join("release");
+    let temp = tempfile::tempdir().unwrap();
+    let root = temp.path().canonicalize().unwrap();
+    let host = root.join("checkout");
+    let install = root.join("release");
     let binary = install.join("trureturing-admission");
     fs::create_dir(&install).unwrap();
-    fs::create_dir(host.join("scratch")).unwrap();
+    fs::create_dir_all(host.join("scratch")).unwrap();
     fs::copy(env!("CARGO_BIN_EXE_trureturing-admission"), &binary).unwrap();
-    for name in ["dotnet", "git"] {
-        symlink(env::current_exe().unwrap(), host.join(name)).unwrap();
-    }
-    let verifier = install.join("managed/StrataLint.TestEvidence.dll");
-    put(&verifier, []);
-    put(verifier.with_extension("runtimeconfig.json"), []);
-    for dir in [install.join("project-tests/assemblies"), host.join("ready")] {
-        let assembly = dir.join(ARCHITECTURE_DLL);
-        for ext in ["dll", "deps.json", "runtimeconfig.json"] {
-            put(assembly.with_extension(ext), []);
-        }
-    }
+    // Keep the executable name even when the command resolves Git through realpath.
+    fs::copy(env::current_exe().unwrap(), host.join("git")).unwrap();
+    bare_installation(&host, &binary);
+
+    fs::create_dir(install.join("project-tests")).unwrap();
     let version = "e".repeat(40);
     let directory = install.join("selftest-sources").join(&version);
     let inventory = json!({
@@ -404,57 +493,13 @@ fn main() {
     let inventory_path = directory.join("inventory.json");
     put(&inventory_path, &inventory);
     let catalog = directory.join("architecture.json");
-    let identities = [
-        "tools/tracked",
-        "tools/deleted",
-        "tools/local",
-        "tools/StrataLint.sln",
-    ];
+    let identities = ["tools/tracked", "tools/deleted", "tools/local", SOLUTION];
+    let digest = sha(GOOD.as_bytes());
     let registered = identities
         .iter()
-        .map(|s| (s.to_string(), json!("a".repeat(64))))
+        .map(|s| (s.to_string(), json!(digest)))
         .collect::<serde_json::Map<_, _>>();
     put(&catalog, json!(registered).to_string());
-    let run = |args: &[&str], vars: &[(&str, &str)], expected: i32| {
-        let result = Command::new(&binary)
-            .current_dir(&host)
-            .env_clear()
-            .env("PATH", &host)
-            .env("TMPDIR", host.join("scratch"))
-            .env("TRURETURING_ARCHITECTURE_TEST_CHECKOUT", "wrong")
-            .env("TRURETURING_ARCHITECTURE_TEST_SOURCES", "wrong")
-            .env("CI_DOTNET_PREPARED", "1")
-            .env("CI_DOTNET_EVIDENCE_PREPARED", "1")
-            .envs(vars.iter().copied())
-            .arg("project-test")
-            .args(args)
-            .output()
-            .unwrap();
-        assert_eq!(result.status.code(), Some(expected), "{args:?} {result:?}");
-        if expected == 2 {
-            assert!(result.stdout.is_empty());
-            assert!(
-                result
-                    .stderr
-                    .starts_with(b"INFRASTRUCTURE_FAILURE project-test: "),
-                "{result:?}"
-            );
-        } else {
-            let expected = if expected == 17 {
-                "test output\n"
-            } else {
-                "test output\nevidence output\n"
-            };
-            assert_eq!(result.stdout, expected.as_bytes());
-            assert_eq!(result.stderr, b"test diagnostic\n");
-        }
-        if let Ok(name) = fs::read_to_string(host.join("map-path")) {
-            assert!(!Path::new(&name).exists());
-        }
-        assert_eq!(fs::read_dir(host.join("scratch")).unwrap().count(), 0);
-        String::from_utf8(result.stderr).unwrap()
-    };
-    let project = [ARCHITECTURE_PROJECT];
     let git = host.join("git");
     let sources = || trureturing_architecture_project::registered_sources(&host, &install, &git);
     assert!(sources().unwrap().is_empty());
@@ -464,16 +509,6 @@ fn main() {
     );
     let requests = host.join("git-requests");
     assert!(!requests.exists());
-    for args in [
-        &[][..],
-        &["../wrong"],
-        &[ARCHITECTURE_PROJECT, "--filter", "  "],
-        &[ARCHITECTURE_PROJECT, "filter", "value"],
-        &["--built-assembly", "wrong.dll"],
-    ] {
-        run(args, &[], 2);
-    }
-    run(&project, &[("NO_SELECTOR", "1")], 0);
     put(
         &pointer,
         json!({"source":version,"inventory_sha256":sha(inventory.as_bytes())}).to_string(),
@@ -481,7 +516,7 @@ fn main() {
     let expected = |solution| {
         vec![
             architecture_checkout::File {
-                relative_path: "tools/StrataLint.sln".into(),
+                relative_path: SOLUTION.into(),
                 full_path: solution,
             },
             architecture_checkout::File {
@@ -490,7 +525,7 @@ fn main() {
             },
         ]
     };
-    let issued = expected(install.join("architecture-sources").join("a".repeat(64)));
+    let issued = expected(install.join("architecture-sources").join(&digest));
     put(host.join("tools/deleted"), b"recreated");
     assert!(
         trureturing_architecture_project::registered_sources(&host, &install, Path::new("git"))
@@ -515,7 +550,7 @@ fn main() {
     let indirect = via.join("..");
     let through_parent =
         || trureturing_architecture_project::registered_sources(&host, &indirect, &git).unwrap();
-    let leaf = Path::new("architecture-sources").join("a".repeat(64));
+    let leaf = Path::new("architecture-sources").join(&digest);
     assert_eq!(&*through_parent(), issued.as_slice());
     put(install.join(&leaf), b"issued");
     put(host.join(&leaf), b"other");
@@ -588,23 +623,30 @@ fn main() {
     assert!(sources().is_err());
     fs::remove_file(host.join("bad-path")).unwrap();
     assert_eq!(&*sources().unwrap(), issued.as_slice());
-    run(&project, &[], 0);
-    let retained = ("TEST_RESULTS_DIRECTORY", "results");
-    run(&project, &[retained, ("FAIL_SUITE", "yes")], 17);
-    run(&project, &[retained, ("FAIL_VERIFIER", "yes")], 23);
-    assert_eq!(fs::read_dir(host.join("results")).unwrap().count(), 2);
-    let filter = "Name=one | Name=two";
-    run(
-        &[
-            "--built-assembly",
-            "ready/StrataLint.ArchitectureTests.dll",
-            "--filter",
-            filter,
-        ],
-        &[("PREPARED", "1"), ("EXPECT_FILTER", filter)],
-        0,
-    );
-    assert!(run(&project, &[("FAIL_GIT", "yes")], 2).contains("index unavailable"));
+    let selected =
+        |vars: &[(&str, &str)], code| run_installed(&binary, &host, &SELECTED, vars, code);
+    let solution = host.join(SOLUTION);
+    put(install.join(&leaf), GOOD);
+    for listing in ["cached", "deleted", "untracked"] {
+        let marker = host.join(format!("solution-{listing}"));
+        put(&marker, []);
+        put(&solution, "broken");
+        selected(&[], 1);
+        put(&solution, GOOD);
+        selected(&[], 0);
+        fs::remove_file(&solution).unwrap();
+        if listing != "untracked" {
+            // A missing tracked file must not fall back to the catalog.
+            selected(&[], 1);
+        }
+        fs::remove_file(&marker).unwrap();
+        selected(&[], 0);
+    }
+
+    // Losing the index or Git itself cannot silently select the issued file.
+    selected(&[("FAIL_GIT", "1")], 2);
+    selected(&[("PATH", host.join("scratch").to_str().unwrap())], 2);
+    selected(&[], 0);
     put(&inventory_path, "damaged");
     put(&requests, []);
     assert!(
@@ -614,18 +656,18 @@ fn main() {
             .contains("inventory differs")
     );
     assert!(fs::read(&requests).unwrap().is_empty());
-    assert!(run(&project, &[], 2).contains("installed selftest inventory differs"));
+    assert!(selected(&[], 2).contains("installed selftest inventory differs"));
     put(&inventory_path, &inventory);
     put(
         &catalog,
         json!({"tools/../file":"a".repeat(64)}).to_string(),
     );
-    assert!(run(&project, &[], 2).contains("invalid architecture source entry"));
+    assert!(selected(&[], 2).contains("invalid architecture source entry"));
     put(&catalog, json!(registered).to_string());
     let archive = sha(b"archive");
     let development = "d".repeat(40);
     let mut historical = registered.clone();
-    historical.insert("tools/StrataLint.sln".into(), json!("b".repeat(64)));
+    historical.insert(SOLUTION.into(), json!("b".repeat(64)));
     put(
         install
             .join("selftest-sources")
@@ -643,13 +685,13 @@ fn main() {
         .join(format!("{archive}.tar.gz"));
     // A different development pin cannot override the selected inventory,
     // even when its archive is present and authentic.
-    run(&project, &[], 0);
+    selected(&[], 0);
     put(&cache, b"archive");
     assert_eq!(&*sources().unwrap(), issued.as_slice());
-    run(&project, &[], 0);
+    selected(&[], 0);
     fs::remove_file(pointer).unwrap();
     put(&cache, b"wrong");
-    assert!(run(&project, &[], 2).contains("archive digest mismatch"));
+    assert!(selected(&[], 2).contains("archive digest mismatch"));
     assert!(
         sources()
             .unwrap_err()
@@ -659,7 +701,7 @@ fn main() {
     put(&cache, b"archive");
     assert_eq!(
         &*sources().unwrap(),
-        expected(host.join("tools/StrataLint.sln")).as_slice()
+        expected(host.join(SOLUTION)).as_slice()
     );
     fs::remove_file(&cache).unwrap();
     // A non-regular target must fail before a read.
@@ -667,7 +709,9 @@ fn main() {
     assert!(sources().unwrap_err().to_string().contains("non-regular"));
     fs::remove_file(&cache).unwrap();
     put(&cache, b"archive");
-    run(&project, &[("HISTORICAL", "1")], 0);
-    fs::remove_file(&verifier).unwrap();
-    assert!(run(&project, &[], 2).contains("missing installed project-test file"));
+    // The matching installation selects the checkout file even when Git omits it.
+    put(&solution, "broken");
+    selected(&[], 1);
+    put(&solution, GOOD);
+    selected(&[], 0);
 }

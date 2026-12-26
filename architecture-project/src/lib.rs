@@ -1,6 +1,7 @@
-//! Installed ArchitectureTests project and its TRX evidence reader.
+//! Installed native ArchitectureTests command and optional report export.
 pub mod execution;
 pub mod filter;
+mod installed;
 pub mod native;
 pub mod platform;
 pub mod policy;
@@ -13,13 +14,10 @@ use std::{
     env,
     ffi::{OsStr, OsString},
     fs,
+    io::{self, Read, Write},
     path::{Path, PathBuf},
-    process::Command,
 };
 
-const ISSUED_ASSEMBLIES: &str = "project-tests/assemblies";
-const VERIFIER: &str = "managed/StrataLint.TestEvidence.dll";
-const TRX: &str = "canonical.trx";
 fn filter_value(value: &OsStr) -> Option<&str> {
     value.to_str().filter(|value| !value.trim().is_empty())
 }
@@ -36,68 +34,89 @@ fn select<'a>(project: &[u8], options: &'a [OsString]) -> Result<(&'static str, 
     Ok((assembly, filter))
 }
 
-fn installed_file(path: &Path) -> Result<()> {
-    if !fs::symlink_metadata(path).is_ok_and(|entry| entry.is_file()) {
-        return Err(format!("missing installed project-test file: {}", path.display()).into());
+fn verify_prepared(path: &Path) -> Result<()> {
+    use rustix::fs::{Mode, OFlags, open, openat};
+
+    // Pin the directory once. Never follow a substituted leaf, wait for
+    // a pipe, load the file as code or consult an adjacent manifest for trust.
+    let parent = open(
+        path.parent().ok_or("missing assembly directory")?,
+        native::directory_flags(),
+        Mode::empty(),
+    )?;
+    let digest = |ext: &str, size: u64| -> Result<String> {
+        let name = Path::new(policy::ARCHITECTURE_DLL).with_extension(ext);
+        let file = fs::File::from(openat(
+            &parent,
+            &name,
+            OFlags::RDONLY | OFlags::NOFOLLOW | OFlags::NONBLOCK | OFlags::CLOEXEC,
+            Mode::empty(),
+        )?);
+        let meta = file.metadata()?;
+        if !meta.is_file() || meta.len() != size {
+            return Err(format!("invalid prepared input {}", name.display()).into());
+        }
+        let mut bytes = Vec::new();
+        if file.take(size + 1).read_to_end(&mut bytes)? as u64 != size {
+            return Err("prepared input changed during read".into());
+        }
+        Ok(sources::digest(&bytes))
+    };
+    let dll = digest("dll", 122_880)?;
+    let deps = digest("deps.json", 24_246)?;
+    let config = digest("runtimeconfig.json", 377)?;
+    if !policy::prepared_identity(dll.as_bytes(), deps.as_bytes(), config.as_bytes()) {
+        return Err("unsupported prepared ArchitectureTests producer".into());
     }
     Ok(())
 }
 
-fn test_assembly_files(assembly: &Path) -> Result<()> {
-    installed_file(assembly)?;
-    installed_file(&assembly.with_extension("deps.json"))?;
-    installed_file(&assembly.with_extension("runtimeconfig.json"))
+fn git_path(host: &Path) -> Result<PathBuf> {
+    use rustix::fs::{Access, access};
+    let path = env::var_os("PATH").ok_or("missing PATH for Git")?;
+    env::split_paths(&path)
+        .map(|dir| host.join(dir).join("git"))
+        .find(|file| file.is_file() && access(file, Access::EXEC_OK).is_ok())
+        .ok_or_else(|| "no executable Git on PATH".into())
 }
 
-fn dotnet(consumer: &Path) -> Command {
-    // The outer CI unit's restore flags describe only the projects it prepared.
-    let mut command = Command::new("dotnet");
-    command
-        .current_dir(consumer)
-        .env_remove("CI_DOTNET_PREPARED")
-        .env_remove("CI_DOTNET_EVIDENCE_PREPARED");
-    command
+// No cases ran. Publish the requested empty result without constructing
+// a nonempty execution or accepting it as evidence of a successful run.
+fn empty_report(output: &Path) -> io::Result<()> {
+    fs::create_dir_all(output)?;
+    let dir = tempfile::Builder::new()
+        .prefix("invocation.")
+        .tempdir_in(output)?;
+    let mut tmp = tempfile::NamedTempFile::new_in(dir.path())?;
+    writeln!(
+        tmp,
+        r#"<TestRun id="{}" xmlns="http://microsoft.com/schemas/VisualStudio/TeamTest/2010">
+<ResultSummary outcome="Completed"><Counters total="0" executed="0" passed="0" failed="0" error="0" timeout="0" aborted="0" notExecuted="0"/></ResultSummary></TestRun>"#,
+        uuid::Uuid::new_v4()
+    )?;
+    tmp.as_file().sync_all()?;
+    tmp.persist_noclobber(dir.path().join("canonical.trx"))
+        .map_err(|e| e.error)?;
+    let _ = dir.keep();
+    Ok(())
 }
 
-fn vstest(
-    consumer: &Path,
-    assemblies: &[PathBuf],
-    results: &Path,
-    filter: Option<&str>,
-) -> Command {
-    let mut results_option = OsString::from("--ResultsDirectory:");
-    results_option.push(results);
-    let mut tests = dotnet(consumer);
-    tests.arg("vstest").args(assemblies);
-    if let Some(filter) = filter {
-        tests.arg(format!("--TestCaseFilter:{filter}"));
+fn accept(methods: usize, cases: usize, exported: bool) -> io::Result<()> {
+    let evidence = if exported { "trx" } else { "native" };
+    let message = format!(
+        "TEST_ASSEMBLY_EVIDENCE_ACCEPTED assembly=StrataLint.ArchitectureTests evidence={evidence} executed={methods} cases={cases}\n"
+    );
+    let out = io::stdout().lock();
+    let mut remaining = message.as_bytes();
+    while !remaining.is_empty() {
+        match rustix::io::write(&out, remaining) {
+            Ok(0) => return Err(io::ErrorKind::WriteZero.into()),
+            Ok(n) => remaining = &remaining[n..],
+            Err(rustix::io::Errno::INTR) => continue,
+            Err(error) => return Err(error.into()),
+        }
     }
-    tests
-        .arg("--logger:console;verbosity=normal")
-        .arg(format!("--logger:trx;LogFileName={TRX}"))
-        .arg(results_option);
-    tests
-}
-
-fn verifier_command(
-    consumer: &Path,
-    verifier: &Path,
-    results: &Path,
-    required: &[PathBuf],
-) -> Result<Command> {
-    let mut command = dotnet(consumer);
-    command
-        .arg(verifier)
-        .args(["verify-trx", "--results-directory"])
-        .arg(results);
-    for assembly in required {
-        command.arg("--required-assembly").arg(
-            assembly
-                .file_stem()
-                .ok_or("installed test assembly has no filename stem")?,
-        );
-    }
-    Ok(command)
+    Ok(())
 }
 
 pub fn run(options: &[OsString]) -> Result<i32> {
@@ -109,57 +128,63 @@ pub fn run(options: &[OsString]) -> Result<i32> {
         .first()
         .ok_or("USAGE: trureturing-admission project-test PROJECT or --built-assembly DLL")?;
     let logical = if prepared {
-        let filename = Path::new(input)
-            .file_name()
-            .ok_or("missing prepared test assembly filename")?;
-        prepared_project_path(filename.as_encoded_bytes())
+        let filename = input
+            .as_encoded_bytes()
+            .rsplit(|&b| b == b'/')
+            .next()
+            .unwrap_or_default();
+        prepared_project_path(filename)
             .ok_or("unsupported prepared project test assembly")?
             .as_bytes()
     } else {
         input.as_encoded_bytes()
     };
-    let (filename, filter) = select(logical, options)?;
-    let consumer = env::current_dir()?;
+    let (_, filter) = select(logical, options)?;
+    let plan = execution::Plan::from_filter(filter)?;
+    let host = env::current_dir()?;
+    if prepared {
+        verify_prepared(&host.join(input))?;
+    }
+    let output = env::var_os("TEST_RESULTS_DIRECTORY")
+        .filter(|p| !p.is_empty())
+        .map(|p| host.join(p));
+    if plan.cases().is_empty() {
+        if let Some(root) = &output {
+            empty_report(root)?;
+        }
+        return Err("TEST_EVIDENCE_FAILED project-test executed zero tests".into());
+    }
     let executable = env::current_exe()?;
     let install = executable
         .parent()
         .ok_or("missing admission installation")?;
-    let assembly = if prepared {
-        consumer.join(input)
+    let git = git_path(&host)?;
+    let run = installed::run_plan(install, &host, &git, &plan, output.as_deref())?;
+    let summary = &run.summary;
+    let code = policy::command_status(
+        plan.cases().len(),
+        summary.executed,
+        summary.methods,
+        summary.exit,
+        output.is_some(),
+        run.directory.is_some(),
+    );
+    if code == 0 {
+        accept(summary.methods, summary.executed, run.directory.is_some())?;
     } else {
-        install.join(ISSUED_ASSEMBLIES).join(filename)
-    };
-    let verifier = install.join(VERIFIER);
-    test_assembly_files(&assembly)?;
-    installed_file(&verifier)?;
-    installed_file(&verifier.with_extension("runtimeconfig.json"))?;
-
-    let scratch;
-    let results =
-        if let Some(directory) = env::var_os("TEST_RESULTS_DIRECTORY").filter(|p| !p.is_empty()) {
-            let directory = consumer.join(directory);
-            fs::create_dir_all(&directory)?;
-            tempfile::Builder::new()
-                .prefix("invocation.")
-                .tempdir_in(directory)?
-                .keep()
-        } else {
-            scratch = tempfile::tempdir()?;
-            scratch.path().to_owned()
-        };
-    let assemblies = [assembly];
-    let mut command = vstest(&consumer, &assemblies, &results, filter);
-
-    command
-        .env("TRURETURING_ARCHITECTURE_TEST_CHECKOUT", &consumer)
-        .env_remove("TRURETURING_ARCHITECTURE_TEST_SOURCES");
-    let sources = sources::architecture_sources(&consumer, install)?;
-    if let Some(ref file) = sources {
-        command.env("TRURETURING_ARCHITECTURE_TEST_SOURCES", file.path());
+        let mut err = io::stderr().lock();
+        for (id, result) in plan.cases().iter().zip(&run.results) {
+            if !matches!(result, policy::CaseResult::Passed) {
+                let _ = writeln!(err, "{}: {result:?}", id.display_name);
+            }
+        }
+        let _ = writeln!(
+            err,
+            "TEST_EVIDENCE_FAILED selected={} executed={} methods={} exit={code}",
+            plan.cases().len(),
+            summary.executed,
+            summary.methods
+        );
     }
-    if let Some(code) = policy::test_failure(command.status()?.code()) {
-        return Ok(code);
-    }
-    let verified = verifier_command(&consumer, &verifier, &results, &assemblies)?.status()?;
-    Ok(verified.code().unwrap_or(2))
+    Ok(code)
 }

@@ -549,17 +549,38 @@ pub fn prepared_project_path(name: &[u8]) -> (project: Option<RegisteredName>)
     }
 }
 
-/// A failed VSTest process supplies the final status. Only success admits the TRX reader.
-pub fn test_failure(code: Option<i32>) -> (failure: Option<i32>)
-    ensures
-        failure.is_none() == (code == Some(0i32)),
-        code.is_none() ==> failure == Some(2i32),
-        code.is_some() && code != Some(0i32) ==> failure == code,
+/// Compare digests of the three original #459 files. The command only
+/// reads their bytes. Source judgments always run against the live checkout.
+pub(crate) fn prepared_identity(dll: &[u8], deps: &[u8], config: &[u8]) -> (ok: bool)
+    ensures ok == (
+        dll@ == "79d8f626df66b67e976aee4576e79185b5f228310d027457e1db5f77088c836f".spec_bytes()
+        && deps@ == "2645e951535a151cdca17ee713ed5f823bdb38aa736481e5ac055b7c474d519c".spec_bytes()
+        && config@ == "0443d3d0ff16be6ca053c0b2601beab25dd91c2c12e6865d289d6a272207081a".spec_bytes()),
 {
-    match code {
-        Some(0) => None,
-        Some(status) => Some(status),
-        None => Some(2),
+    same_bytes(dll, "79d8f626df66b67e976aee4576e79185b5f228310d027457e1db5f77088c836f".as_bytes())
+        && same_bytes(deps, "2645e951535a151cdca17ee713ed5f823bdb38aa736481e5ac055b7c474d519c".as_bytes())
+        && same_bytes(config, "0443d3d0ff16be6ca053c0b2601beab25dd91c2c12e6865d289d6a272207081a".as_bytes())
+}
+
+/// Only publish success after complete execution and any requested export.
+pub(crate) fn command_status(
+    selected: usize, executed: usize, methods: usize, status: i32, requested: bool, published: bool,
+) -> (code: i32)
+    ensures
+        (code == 0) == (status == 0 && selected == executed && methods > 0 &&
+            methods <= executed && requested == published),
+        (code == 1) == (status == 1 && requested == published && methods > 0 &&
+            methods <= executed <= selected),
+        code == 0 || code == 1 || code == 2,
+{
+    if requested != published || methods == 0 || methods > executed || executed > selected {
+        2
+    } else if status == 0 && selected == executed {
+        0
+    } else if status == 1 {
+        1
+    } else {
+        2
     }
 }
 
@@ -571,6 +592,70 @@ pub struct Identity<'a> {
     pub method_name: &'a str,
     pub display_name: &'a str,
     pub test_id: &'a str,
+}
+
+/// The installed profile has one fixed source of reference names. The
+/// consumer IDs come from the same producers used to resolve the plan.
+spec fn consumes(id: &str, consumers: &[&str]) -> bool {
+    exists|j: int| 0 <= j < consumers.len() &&
+        (#[trigger] consumers@[j]).spec_bytes() == id.spec_bytes()
+}
+
+fn consumes_references(id: &str, consumers: &[&str]) -> (needed: bool)
+    ensures needed == consumes(id, consumers),
+{
+    let mut i = 0;
+    while i < consumers.len()
+        invariant i <= consumers.len(),
+            forall|j: int| 0 <= j < i ==>
+                (#[trigger] consumers@[j]).spec_bytes() != id.spec_bytes(),
+        decreases consumers.len() - i,
+    {
+        if same_bytes(id.as_bytes(), consumers[i].as_bytes()) { return true; }
+        i += 1;
+    }
+    false
+}
+
+pub(crate) fn needs_manifests(plan: &[Identity], consumers: &[&str]) -> (needed: bool)
+    ensures needed == (exists|i: int| 0 <= i < plan.len() &&
+        consumes((#[trigger] plan@[i]).test_id, consumers)),
+{
+    let mut i = 0;
+    while i < plan.len()
+        invariant i <= plan.len(),
+            forall|j: int| 0 <= j < i ==> !consumes((#[trigger] plan@[j]).test_id, consumers),
+        decreases plan.len() - i,
+    {
+        if consumes_references(plan[i].test_id, consumers) { return true; }
+        i += 1;
+    }
+    false
+}
+
+type BudgetDigest = &'static str;
+const LINUX_X64: BudgetDigest = "8f8d137fdbf3540ed3409521977fba5d5f436bcd9c0cf01d5822646217b2f98c";
+const LINUX_ARM64: BudgetDigest = "218ceb65a87d813fcfb93d4ce958c7fdd427a8f34aaeee6b1fd33f142053e2d6";
+const MACOS_ARM64: BudgetDigest = "4ac22288a2e5513c1b99e29b7025999a983f653f3d3fc826fee6dea64126a246";
+
+/// Match the issued budget to the installed target.
+pub(crate) fn installed_budget(os: &str, arch: &str, digest: &str) -> (ok: bool)
+    ensures ok == (
+        (os.spec_bytes() == "linux".spec_bytes() && arch.spec_bytes() == "x86_64".spec_bytes()
+            && digest.spec_bytes() == LINUX_X64.spec_bytes())
+        || (os.spec_bytes() == "linux".spec_bytes() && arch.spec_bytes() == "aarch64".spec_bytes()
+            && digest.spec_bytes() == LINUX_ARM64.spec_bytes())
+        || (os.spec_bytes() == "macos".spec_bytes() && arch.spec_bytes() == "aarch64".spec_bytes()
+            && digest.spec_bytes() == MACOS_ARM64.spec_bytes())
+    ),
+{
+    let arm = same_bytes(arch.as_bytes(), "aarch64".as_bytes());
+    let linux = same_bytes(os.as_bytes(), "linux".as_bytes());
+    (linux && same_bytes(arch.as_bytes(), "x86_64".as_bytes())
+        && same_bytes(digest.as_bytes(), LINUX_X64.as_bytes()))
+    || (linux && arm && same_bytes(digest.as_bytes(), LINUX_ARM64.as_bytes()))
+    || (same_bytes(os.as_bytes(), "macos".as_bytes()) && arm
+        && same_bytes(digest.as_bytes(), MACOS_ARM64.as_bytes()))
 }
 
 pub open spec fn same_method(a: Identity, b: Identity) -> bool {

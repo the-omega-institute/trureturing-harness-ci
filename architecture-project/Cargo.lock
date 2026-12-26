@@ -1081,6 +1081,7 @@ dependencies = [
  "trureturing-architecture-policy",
  "trureturing-architecture-type-census",
  "trx-writer",
+ "uuid",
  "verus_builtin_macros",
 ]
 
