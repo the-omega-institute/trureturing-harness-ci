@@ -485,6 +485,19 @@ pub fn fixture_files(
     root: &Path,
     git: impl Fn() -> std::process::Command,
 ) -> std::result::Result<Vec<String>, super::FixtureError> {
+    fixture_files_typed(root, git).map_err(|error| match error {
+        super::FixtureInventoryError::Standard(error) => error,
+        super::FixtureInventoryError::DecoderFallback(detail) => {
+            super::FixtureError::Invalid(detail)
+        }
+    })
+}
+
+/// As `fixture_files`, preserving strict decoding errors on failed Git stderr.
+pub fn fixture_files_typed(
+    root: &Path,
+    git: impl Fn() -> std::process::Command,
+) -> std::result::Result<Vec<String>, super::FixtureInventoryError> {
     let run = |args: &[&str]| {
         let mut command = git();
         command.args(args);
@@ -500,7 +513,7 @@ pub fn fixture_files(
         process::Capture::Streaming(GIT_LIMIT),
         |r| records(r, false),
     )?
-    .success("git ls-files --stage failed")?;
+    .fixture_success("git ls-files --stage failed")?;
     let data = process::run_command(
         root,
         "git",
@@ -510,7 +523,7 @@ pub fn fixture_files(
         process::Capture::Bounded(GIT_LIMIT),
         |r| process::bounded(r, GIT_LIMIT),
     )?
-    .success("git command failed")?;
+    .fixture_success("git command failed")?;
     let untracked = git_inventory::untracked(&data)
         .map_err(|code| inventory_error(code).to_owned())?
         .into_iter()

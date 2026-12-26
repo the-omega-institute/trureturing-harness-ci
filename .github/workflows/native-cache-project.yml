@@ -1,0 +1,66 @@
+name: Native Cache project
+on:
+  pull_request:
+    paths:
+      - 'native-cache-project/**'
+      - 'trx-writer/Cargo.toml'
+      - 'trx-writer/src/**'
+      - '.github/workflows/native-cache-project.yml'
+      - '.config/mise/conf.d/chrono-harness.toml'
+  push:
+    branches: [dev]
+    paths:
+      - 'native-cache-project/**'
+      - 'trx-writer/Cargo.toml'
+      - 'trx-writer/src/**'
+      - '.github/workflows/native-cache-project.yml'
+      - '.config/mise/conf.d/chrono-harness.toml'
+permissions:
+  contents: read
+jobs:
+  command:
+    strategy:
+      matrix:
+        include:
+          - runner: ubuntu-24.04
+            platform: linux-x86_64
+          - runner: ubuntu-24.04-arm
+            platform: linux-aarch64
+          - runner: macos-15
+            platform: macos-aarch64
+    runs-on: ${{ matrix.runner }}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+        with:
+          persist-credentials: false
+      - uses: jdx/mise-action@138657d3802327733c2c415677eb495ff96a46ca
+        if: matrix.platform != 'linux-aarch64'
+        with:
+          version: 2026.11.12
+          install: false
+          cache: false
+      - name: Build and test the standalone command
+        working-directory: native-cache-project
+        run: |
+          cargo fmt --check
+          cargo test --locked -j2
+          cargo build --release --locked -j2
+      - name: Verify selection, artifact comparison and exit status
+        if: matrix.platform != 'linux-aarch64'
+        run: |
+          rustup toolchain install 1.95.0 --profile minimal
+          mise trust
+          mise install http:verus
+          "$(mise which verus)" --crate-type=lib --no-cheating --no-external-by-default \
+            native-cache-project/src/policy.rs -o "$RUNNER_TEMP/native-cache-policy.rlib"
+      - name: Package only the independent selector
+        working-directory: native-cache-project
+        run: |
+          mkdir -p "$RUNNER_TEMP/selector"
+          cp target/release/trureturing-admission LICENSE "$RUNNER_TEMP/selector/"
+          tar -czf "$RUNNER_TEMP/native-cache-project-${{ matrix.platform }}.tar.gz" -C "$RUNNER_TEMP/selector" trureturing-admission LICENSE
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9
+        with:
+          name: native-cache-project-${{ matrix.platform }}
+          path: ${{ runner.temp }}/native-cache-project-${{ matrix.platform }}.tar.gz
+          if-no-files-found: error

@@ -109,6 +109,7 @@ struct Input<'a, 's> {
     path: &'a str,
     source: Source<'s>,
     synthetic: bool,
+    entries_only: bool,
 }
 
 impl<'a> Input<'a, '_> {
@@ -180,6 +181,68 @@ impl<'a> Input<'a, '_> {
         Ok(active)
     }
 
+    fn parameter_prefix(&self, p: Node<'_>, first_ordinary: bool) -> Result<String, String> {
+        let mut modes: Vec<_> = children(p)
+            .filter(|n| n.kind() == "modifier")
+            .map(|n| self.source.text(n))
+            .collect();
+        // A traditional receiver occupies the first parameter. Preserve
+        // passing-mode tokens in order on either side of the keyword.
+        let count = modes.iter().filter(|&&m| m == "this").count();
+        if count != 0 {
+            if !policy::entry_receiver(
+                self.entries_only,
+                first_ordinary,
+                count,
+                modes.contains(&"out"),
+            ) {
+                return Err("unsupported Main parameter modifier".into());
+            }
+            modes.retain(|&m| m != "this");
+        }
+        match modes.as_slice() {
+            [] => Ok(String::new()),
+            [mode @ ("ref" | "in")] => Ok(format!("{mode} ")),
+            ["out"] if p.kind() == "parameter" => Ok("out ".into()),
+            ["scoped", "ref" | "in"] | ["ref", "readonly"] | ["scoped", "ref", "readonly"]
+                if self.entries_only =>
+            {
+                Ok(format!("{} ", modes.join(" ")))
+            }
+            _ => Err("unsupported Main parameter modifier".into()),
+        }
+    }
+
+    fn parameter(&self, p: Node<'_>, first_ordinary: bool) -> Result<(String, Name), String> {
+        let prefix = if self.entries_only || p.kind() == "parameter" {
+            self.parameter_prefix(p, first_ordinary)?
+        } else {
+            String::new()
+        };
+        let ty = field(p, "type")?;
+        // The grammar wraps a scoped value's type. A scoped reference
+        // instead carries both tokens in the parameter modifier list.
+        if policy::scoped_value(
+            self.entries_only,
+            ty.kind() == "scoped_type",
+            !prefix.is_empty(),
+        ) {
+            return Ok(("scoped ".into(), name(self.source, field(ty, "type")?)?));
+        }
+        Ok((prefix, name(self.source, ty)?))
+    }
+
+    fn receiver(&self, n: Node<'_>) -> Result<Receiver, String> {
+        let receiver = children(n)
+            .find(|c| c.kind() == "receiver_parameter")
+            .ok_or("missing extension receiver")?;
+        let (prefix, ty) = self.parameter(receiver, false)?;
+        if children(n).any(|c| c.kind() == "type_parameter_list") {
+            return Err("generic extension receiver".into());
+        }
+        Ok(Receiver { prefix, ty })
+    }
+
     fn method(
         &self,
         n: Node<'_>,
@@ -194,24 +257,19 @@ impl<'a> Input<'a, '_> {
             return Ok(None);
         }
         let modifiers = self.active_modifiers(n, "Main")?;
+        if !policy::collect_main(self.entries_only, modifiers.contains(&"static")) {
+            return Ok(None);
+        }
         if n.child_by_field_name("type_parameters").is_some() || modifiers.contains(&"partial") {
             return Err("generic or partial Main requires method normalization".into());
         }
         let parameters = children(field(n, "parameters")?)
-            .map(|p| {
-                let modifiers: Vec<_> = children(p)
-                    .filter(|n| n.kind() == "modifier")
-                    .map(|n| self.source.text(n))
-                    .collect();
+            .enumerate()
+            .map(|(position, p)| {
                 if p.kind() != "parameter" {
                     return Err("unsupported Main parameter".into());
                 }
-                let prefix = match modifiers.as_slice() {
-                    [] => String::new(),
-                    [mode @ ("ref" | "in" | "out")] => format!("{mode} "),
-                    _ => return Err("unsupported Main parameter modifier".into()),
-                };
-                Ok((prefix, name(self.source, field(p, "type")?)?))
+                self.parameter(p, position == 0 && extension.is_none())
             })
             .collect::<Result<_, String>>()?;
         Ok(Some(Method {
@@ -246,6 +304,7 @@ impl<'a> Compilation<'a> {
                 text,
             },
             synthetic,
+            entries_only: self.entry_plan.is_some(),
         };
         let Some(tree) = parser.parse(text, None) else {
             self.error(Site { path, byte: 0 }, "C# parser stopped");
@@ -276,7 +335,8 @@ impl<'a> Compilation<'a> {
             if body.child_by_field_name("name") == Some(n) {
                 continue;
             }
-            if let Some(id) = owner
+            if self.entry_plan.is_none()
+                && let Some(id) = owner
                 && !n.kind().starts_with("preproc_")
                 && let Err(detail) = self.record_member(input.path, input.source, id, scope, n)
             {
@@ -302,6 +362,15 @@ impl<'a> Compilation<'a> {
         }
         match n.kind() {
             "using_directive" => {
+                if let Some(plan) = &mut self.entry_plan
+                    && policy::defer_import(input.synthetic, token(n, "global"))
+                {
+                    let local = input
+                        .directive(scope, n)
+                        .map_err(|detail| Diagnostic { site, detail });
+                    plan.locals.entry(scope).or_default().push(local);
+                    return Ok(());
+                }
                 let d = input.directive(scope, n)?;
                 if d.global && self.scopes[scope].parent != Some(0) {
                     return Err("global using inside namespace".into());
@@ -395,21 +464,44 @@ impl<'a> Compilation<'a> {
                         parts: vec![site],
                     },
                 )?;
+                if let Some(plan) = &mut self.entry_plan {
+                    plan.parts.entry(index).or_default().push(scope);
+                }
                 if let Some(list) = children(n).find(|c| c.kind() == "base_list") {
                     self.output.types[index].has_bases = true;
-                    let bases = self.bases.entry(index).or_default();
                     for base in children(list) {
-                        bases.push(Base {
-                            scope,
-                            name: id(s, base),
-                        });
+                        if let Some(plan) = &mut self.entry_plan {
+                            plan.bases.entry(index).or_default().push(entries::Parent {
+                                scope,
+                                site: input.site(base),
+                                name: name(s, base),
+                            });
+                        } else {
+                            self.bases.entry(index).or_default().push(Base {
+                                scope,
+                                name: id(s, base),
+                            });
+                        }
                     }
                 }
-                if owner.is_some()
-                    && !modifiers.contains(&"public")
-                    && (!modifiers.contains(&"internal") || modifiers.contains(&"private"))
-                {
-                    self.restricted.insert(index);
+                if let Some(outer) = owner {
+                    let public = modifiers.contains(&"public");
+                    let internal = modifiers.contains(&"internal");
+                    let private = modifiers.contains(&"private");
+                    if let Some(plan) = &mut self.entry_plan {
+                        let access = plan.access.entry(index).or_default();
+                        access.interface_owner =
+                            self.output.types[outer].kind == "interface_declaration";
+                        access.parts = policy::add_access(
+                            access.parts,
+                            public,
+                            internal,
+                            modifiers.contains(&"protected"),
+                            private,
+                        );
+                    } else if !public && (!internal || private) {
+                        self.restricted.insert(index);
+                    }
                 }
                 if let Some(body) = n.child_by_field_name("body") {
                     self.visit(input, body, scope, Some(index));
@@ -424,15 +516,11 @@ impl<'a> Compilation<'a> {
             }
             "extension_declaration" => {
                 let outer = owner.ok_or("extension without a container")?;
-                let receiver = children(n)
-                    .find(|c| c.kind() == "receiver_parameter")
-                    .ok_or("missing extension receiver")?;
-                let ty = name(s, field(receiver, "type")?)?;
-                if children(n).any(|c| c.kind() == "type_parameter_list") {
-                    return Err("generic extension receiver".into());
-                }
+                let strict_receiver = (!input.entries_only)
+                    .then(|| input.receiver(n))
+                    .transpose()?;
+                let first_method = self.methods.len();
                 let group = self.receivers.len();
-                self.receivers.push((site, scope, outer, ty));
                 let body = children(n)
                     .find(|c| c.kind() == "extension_body")
                     .ok_or("missing extension body")?;
@@ -453,8 +541,22 @@ impl<'a> Compilation<'a> {
                         ),
                     }
                 }
+                if let Some(ty) = strict_receiver {
+                    self.receivers.push((site, scope, outer, ty));
+                } else if self.methods.len() != first_method {
+                    let receiver = input.receiver(n);
+                    if receiver.is_err() {
+                        self.methods.truncate(first_method);
+                    }
+                    self.receivers.push((site, scope, outer, receiver?));
+                }
             }
-            "global_statement" => self.output.globals.push(site),
+            "global_statement" => {
+                self.output.globals.push(site);
+                if let Some(plan) = &mut self.entry_plan {
+                    plan.statements.push(scope);
+                }
+            }
             "preproc_if" | "preproc_define" | "preproc_undef" | "extern_alias_directive" => {
                 return Err(format!("unsupported active scope ({})", n.kind()));
             }

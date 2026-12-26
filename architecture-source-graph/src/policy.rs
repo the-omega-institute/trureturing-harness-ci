@@ -334,6 +334,21 @@ pub fn extension_choice(count: usize, applicable: bool) -> (unique: Option<bool>
     if applicable && count > 0 { Some(count == 1) } else { None }
 }
 
+/// A global alias retains the resolved target. Opening a type with
+/// file-local components would import its members into other sources.
+pub fn reject_global_import(alias: bool, contains_local: bool) -> (reject: bool)
+    ensures reject == (contains_local && !alias),
+{
+    !alias && contains_local
+}
+
+/// Compare syntax tree identities only for a file-local named target.
+pub fn alias_visible(local: bool, origin: usize, caller: usize) -> (visible: bool)
+    ensures visible == (!local || origin == caller),
+{
+    if local { origin == caller } else { true }
+}
+
 pub fn import_target(alias: bool, is_static: bool, namespace: bool) -> (ok: bool)
     ensures ok == (if alias { !is_static } else { is_static != namespace }),
 {
@@ -413,6 +428,125 @@ pub fn global_root(token: &[u8]) -> (root: bool)
     let keyword = [103u8,108,111,98,97,108];
     assert(keyword@ =~= seq![103u8,108,111,98,97,108]);
     equal(token, &keyword)
+}
+
+/// The declaration query retains instance methods too.
+pub fn collect_main(entries_only: bool, is_static: bool) -> (keep: bool)
+    ensures keep == (!entries_only || is_static),
+{
+    !entries_only || is_static
+}
+
+/// Only the first parameter of a selected ordinary static method can
+/// introduce a traditional receiver in the entry projection.
+pub fn entry_receiver(entries_only: bool, first_ordinary: bool, count: usize, out: bool) -> (allow: bool)
+    ensures allow == (entries_only && first_ordinary && count == 1 && !out),
+{
+    entries_only && first_ordinary && count == 1 && !out
+}
+
+/// Only entry parameters with no other passing mode may unwrap a scoped value.
+pub fn scoped_value(entries_only: bool, wrapped: bool, has_mode: bool) -> (unwrap: bool)
+    ensures unwrap == (entries_only && wrapped && !has_mode),
+{
+    entries_only && wrapped && !has_mode
+}
+
+/// Distinguish an omitted modifier from each accessible declaration form.
+/// An inaccessible or conflicting part cannot be cleared by a later part.
+#[derive(Clone, Copy, Default)]
+pub struct NestedAccess {
+    pub public: bool,
+    pub internal: bool,
+    pub protected_internal: bool,
+    pub restricted: bool,
+}
+
+pub fn add_access(previous: NestedAccess, public: bool, internal: bool, protected: bool, private: bool)
+    -> (next: NestedAccess)
+    ensures
+        next.public == (previous.public || public),
+        next.internal == (previous.internal || (internal && !protected)),
+        next.protected_internal == (previous.protected_internal || (internal && protected)),
+        next.restricted == (previous.restricted || private || (protected && !internal)),
+        !public && !internal && !protected && !private ==> next == previous,
+{
+    NestedAccess {
+        public: previous.public || public,
+        internal: previous.internal || (internal && !protected),
+        protected_internal: previous.protected_internal || (internal && protected),
+        restricted: previous.restricted || private || (protected && !internal),
+    }
+}
+
+/// Interface members default to public only without explicit access.
+pub fn nested_visible(a: NestedAccess, interface_owner: bool) -> (visible: bool)
+    ensures
+        a.restricted ==> !visible,
+        a.public && (a.internal || a.protected_internal) ==> !visible,
+        a.internal && a.protected_internal ==> !visible,
+        !a.restricted ==> visible == (
+            (a.public && !a.internal && !a.protected_internal) ||
+            (!a.public && a.internal && !a.protected_internal) ||
+            (!a.public && !a.internal && a.protected_internal) ||
+            (!a.public && !a.internal && !a.protected_internal && interface_owner)
+        ),
+{
+    if a.restricted { return false; }
+    if a.public { return !a.internal && !a.protected_internal; }
+    if a.internal { return !a.protected_internal; }
+    a.protected_internal || interface_owner
+}
+
+/// The entry query must immediately validate all compilation-wide imports.
+pub fn defer_import(synthetic: bool, global: bool) -> (defer: bool)
+    ensures defer == !(synthetic || global),
+{
+    !synthetic && !global
+}
+
+/// Scope zero holds the compilation-wide imports. The local route starts
+/// at the declaration and reaches zero by following every parent edge.
+pub fn local_route(parents: &[usize], scope: usize) -> (out: Option<Vec<usize>>)
+    ensures
+        out.is_some() ==> ({
+            let path = out.unwrap()@;
+            &&& (path.len() == 0 <==> scope == 0)
+            &&& path.len() > 0 ==> path[0] == scope
+            &&& forall|k: int| 0 <= k < path.len() ==> {
+                let node = #[trigger] path[k];
+                &&& 0 < node < parents.len()
+                &&& parents@[node as int] < node
+                &&& parents@[node as int] == if k+1 < path.len() { path[k+1] } else { 0usize }
+            }
+        }),
+        out.is_none() ==> scope >= parents.len() ||
+            exists|k: int| 0 < k < parents.len() && #[trigger] parents@[k] >= k,
+{
+    let mut path: Vec<usize> = Vec::new();
+    let mut i = scope;
+    while i > 0
+        invariant
+            i <= scope,
+            path.len() == 0 ==> i == scope,
+            path.len() > 0 ==> path@[0] == scope && scope > 0,
+            forall|k: int| 0 <= k < path.len() ==> {
+                let node = #[trigger] path@[k];
+                &&& 0 < node < parents.len()
+                &&& parents@[node as int] < node
+                &&& parents@[node as int] == if k+1 < path.len() { path@[k+1] } else { i }
+            },
+        decreases i,
+    {
+        if i >= parents.len() { return None; }
+        if parents[i] >= i {
+            assert(parents@[i as int] >= i);
+            return None;
+        }
+        path.push(i);
+        i = parents[i];
+    }
+    Some(path)
 }
 
 } // verus!

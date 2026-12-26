@@ -32,21 +32,23 @@ pub enum Step {
 pub enum Next { Run(Step), Pass, Exit, Single, Nonempty }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub enum GitFault { Launch, Timeout, Invalid }
+pub enum GitFault { Launch, Timeout, Invalid, Decoder }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub enum GitResult { LaunchFailed, InventoryTimeout, SetupTimeout, InvalidOperation }
+pub enum GitResult { LaunchFailed, InventoryTimeout, SetupTimeout, InvalidOperation, DecoderFallback }
 
 pub fn git_result(step: Step, fault: GitFault) -> (result: GitResult)
     ensures
         result is LaunchFailed <==> fault is Launch,
         result is InvalidOperation <==> fault is Invalid,
+        result is DecoderFallback <==> fault is Decoder,
         result is SetupTimeout <==> fault is Timeout && (step is Init || step is Add),
         result is InventoryTimeout <==> fault is Timeout && !(step is Init || step is Add),
 {
     match fault {
         GitFault::Launch => GitResult::LaunchFailed,
         GitFault::Invalid => GitResult::InvalidOperation,
+        GitFault::Decoder => GitResult::DecoderFallback,
         GitFault::Timeout => match step {
             Step::Init | Step::Add => GitResult::SetupTimeout,
             _ => GitResult::InventoryTimeout,

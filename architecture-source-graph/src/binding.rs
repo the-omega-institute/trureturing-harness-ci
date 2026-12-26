@@ -1,11 +1,13 @@
 //! Compilation-wide declaration binding. This projection cannot supply the
 //! simple-name and invocation traversals required by a reference census.
+mod entries;
 mod members;
 mod parse;
 mod recovery;
 mod resolve;
 mod static_extensions;
 
+pub use entries::{EntryMethod, EntrySites, entry_sites};
 pub use members::{Member, StaticBinding};
 pub use static_extensions::{Argument, ExtensionBinding, ExtensionSite};
 
@@ -144,9 +146,14 @@ struct Scope {
     source: usize,
     prefix: String,
     parent: Option<usize>,
-    aliases: HashMap<String, Symbol>,
+    aliases: HashMap<String, Alias>,
     opens: Vec<usize>,
     declared_aliases: HashSet<String>,
+}
+
+struct Alias {
+    source: usize,
+    symbol: Symbol,
 }
 
 #[derive(Clone)]
@@ -194,6 +201,11 @@ struct Base {
     name: Result<String, String>,
 }
 
+struct Receiver {
+    prefix: String,
+    ty: Name,
+}
+
 struct Method<'a> {
     site: Site<'a>,
     owner: usize,
@@ -208,6 +220,10 @@ struct Method<'a> {
 #[derive(Default)]
 struct Compilation<'a> {
     output: Declarations<'a>,
+    entry_plan: Option<entries::Plan<'a>>,
+    // Source class edges established by the entry projection.
+    superclasses: HashMap<usize, usize>,
+    entry_base_errors: HashMap<usize, Vec<String>>,
     errors: Diagnostics<'a>,
     scopes: Vec<Scope>,
     symbols: Vec<Symbol>,
@@ -226,7 +242,7 @@ struct Compilation<'a> {
     restricted: HashSet<usize>,
     directives: Vec<Directive<'a>>,
     methods: Vec<Method<'a>>,
-    receivers: Vec<(Site<'a>, usize, usize, Name)>,
+    receivers: Vec<(Site<'a>, usize, usize, Receiver)>,
 }
 
 fn qualify(parent: &str, child: &str) -> String {
@@ -385,7 +401,19 @@ pub fn declarations<'a>(
     implicit_usings: &str,
     references: &[&str],
 ) -> Result<Declarations<'a>, Diagnostics<'a>> {
-    let mut c = Compilation::default();
+    query(sources, implicit_usings, references, None)
+}
+
+fn query<'a>(
+    sources: &[Source<'a>],
+    implicit_usings: &str,
+    references: &[&str],
+    entry_plan: Option<entries::Plan<'a>>,
+) -> Result<Declarations<'a>, Diagnostics<'a>> {
+    let mut c = Compilation {
+        entry_plan,
+        ..Compilation::default()
+    };
     let mut paths = HashMap::new();
     let meta = Site {
         path: "<references>",
@@ -430,8 +458,16 @@ pub fn declarations<'a>(
     }
     c.parse(&mut parser, "ImplicitUsings.g.cs", implicit_usings, true);
     c.finish_visibility();
-    c.bind();
-    c.bind_member_signatures();
+    if let Some(plan) = &c.entry_plan {
+        plan.finish_access(&mut c.restricted);
+    }
+    let pending = c.bind_imports();
+    if let Some(plan) = c.entry_plan.take() {
+        plan.bind(&mut c, pending);
+    } else {
+        c.bind_members(|_| {});
+        c.bind_member_signatures();
+    }
     if c.errors.0.is_empty() {
         c.output
             .imports

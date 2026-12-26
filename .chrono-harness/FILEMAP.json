@@ -163,6 +163,142 @@
       ]
     },
     {
+      "path": ".github/workflows/native-cache-project.yml",
+      "owner": "host",
+      "surface": "product",
+      "cost": "unmeasured",
+      "edges": []
+    },
+    {
+      "path": "native-cache-project/.gitignore",
+      "owner": "host",
+      "surface": "product",
+      "cost": "unmeasured",
+      "edges": []
+    },
+    {
+      "path": "native-cache-project/Cargo.toml",
+      "owner": "native-cache-project",
+      "surface": "product",
+      "cost": "unmeasured",
+      "edges": [
+        {
+          "kind": "test-execution",
+          "to": "test:native-cache-project-tests"
+        }
+      ]
+    },
+    {
+      "path": "native-cache-project/Cargo.lock",
+      "owner": "native-cache-project",
+      "surface": "product",
+      "cost": "unmeasured",
+      "edges": [
+        {
+          "kind": "test-execution",
+          "to": "test:native-cache-project-tests"
+        }
+      ]
+    },
+    {
+      "path": "native-cache-project/LICENSE",
+      "owner": "host",
+      "surface": "documentation",
+      "cost": "unmeasured",
+      "edges": []
+    },
+    {
+      "path": "native-cache-project/README.md",
+      "owner": "host",
+      "surface": "documentation",
+      "cost": "unmeasured",
+      "edges": []
+    },
+    {
+      "path": "native-cache-project/rust-toolchain.toml",
+      "owner": "native-cache-project",
+      "surface": "product",
+      "cost": "unmeasured",
+      "edges": [
+        {
+          "kind": "test-execution",
+          "to": "test:native-cache-project-tests"
+        }
+      ]
+    },
+    {
+      "path": "native-cache-project/src/main.rs",
+      "owner": "native-cache-project",
+      "surface": "product",
+      "cost": "unmeasured",
+      "edges": [
+        {
+          "kind": "test-execution",
+          "to": "test:native-cache-project-tests"
+        }
+      ]
+    },
+    {
+      "path": "native-cache-project/src/policy.rs",
+      "owner": "native-cache-project",
+      "surface": "product",
+      "cost": "unmeasured",
+      "edges": [
+        {
+          "kind": "test-execution",
+          "to": "test:native-cache-project-tests"
+        }
+      ]
+    },
+    {
+      "path": "native-cache-project/src/filter.rs",
+      "owner": "native-cache-project",
+      "surface": "product",
+      "cost": "unmeasured",
+      "edges": [
+        {
+          "kind": "test-execution",
+          "to": "test:native-cache-project-tests"
+        }
+      ]
+    },
+    {
+      "path": "native-cache-project/src/lake.rs",
+      "owner": "native-cache-project",
+      "surface": "product",
+      "cost": "unmeasured",
+      "edges": [
+        {
+          "kind": "test-execution",
+          "to": "test:native-cache-project-tests"
+        }
+      ]
+    },
+    {
+      "path": "native-cache-project/src/report.rs",
+      "owner": "native-cache-project",
+      "surface": "product",
+      "cost": "unmeasured",
+      "edges": [
+        {
+          "kind": "test-execution",
+          "to": "test:native-cache-project-tests"
+        }
+      ]
+    },
+    {
+      "path": "native-cache-project/tests/command.rs",
+      "owner": "native-cache-project-tests",
+      "surface": "product",
+      "cost": "unmeasured",
+      "edges": [
+        {
+          "kind": "test-execution",
+          "to": "test:native-cache-project-tests"
+        }
+      ]
+    },
+    {
       "path": "transcript-selfaudit/.gitignore",
       "owner": "host",
       "surface": "product",
@@ -3607,6 +3743,18 @@
       ]
     },
     {
+      "path": "architecture-source-graph/src/binding/entries.rs",
+      "owner": "architecture-source-graph",
+      "surface": "product",
+      "cost": "unmeasured",
+      "edges": [
+        {
+          "kind": "test-execution",
+          "to": "test:architecture-source-graph-tests"
+        }
+      ]
+    },
+    {
       "path": "architecture-source-graph/src/binding/members.rs",
       "owner": "architecture-source-graph",
       "surface": "product",
@@ -3775,6 +3923,18 @@
       ]
     },
     {
+      "path": "architecture-source-graph/tests/entry_sites.rs",
+      "owner": "architecture-source-graph-tests",
+      "surface": "product",
+      "cost": "unmeasured",
+      "edges": [
+        {
+          "kind": "test-execution",
+          "to": "test:architecture-source-graph-tests"
+        }
+      ]
+    },
+    {
       "path": "architecture-source-graph/tests/graph.rs",
       "owner": "architecture-source-graph-tests",
       "surface": "product",
@@ -3829,6 +3989,10 @@
         {
           "kind": "test-execution",
           "to": "test:architecture-project-tests"
+        },
+        {
+          "kind": "test-execution",
+          "to": "test:native-cache-project-tests"
         }
       ]
     },
@@ -3875,6 +4039,10 @@
         {
           "kind": "test-execution",
           "to": "test:architecture-project-tests"
+        },
+        {
+          "kind": "test-execution",
+          "to": "test:native-cache-project-tests"
         }
       ]
     },
@@ -3895,6 +4063,10 @@
         {
           "kind": "test-execution",
           "to": "test:architecture-project-tests"
+        },
+        {
+          "kind": "test-execution",
+          "to": "test:native-cache-project-tests"
         }
       ]
     },
@@ -3915,6 +4087,10 @@
         {
           "kind": "test-execution",
           "to": "test:architecture-project-tests"
+        },
+        {
+          "kind": "test-execution",
+          "to": "test:native-cache-project-tests"
         }
       ]
     },
@@ -11200,6 +11376,147 @@
           "to": "test:admission-judge-producer-tests"
         }
       ]
+    },
+    {
+      "path": "admission-build-work/.gitignore",
+      "owner": "host",
+      "surface": "product",
+      "cost": "unmeasured",
+      "edges": []
+    },
+    {
+      "path": "admission-build-work/Cargo.lock",
+      "owner": "admission-build-work",
+      "surface": "product",
+      "cost": "unmeasured",
+      "edges": [
+        {
+          "kind": "test-execution",
+          "to": "test:admission-build-work-tests"
+        }
+      ]
+    },
+    {
+      "path": "admission-build-work/Cargo.toml",
+      "owner": "admission-build-work",
+      "surface": "product",
+      "cost": "unmeasured",
+      "edges": [
+        {
+          "kind": "test-execution",
+          "to": "test:admission-build-work-tests"
+        }
+      ]
+    },
+    {
+      "path": "admission-build-work/LICENSE",
+      "owner": "host",
+      "surface": "documentation",
+      "cost": "unmeasured",
+      "edges": []
+    },
+    {
+      "path": "admission-build-work/README.md",
+      "owner": "host",
+      "surface": "documentation",
+      "cost": "unmeasured",
+      "edges": []
+    },
+    {
+      "path": "admission-build-work/build.rs",
+      "owner": "admission-build-work",
+      "surface": "product",
+      "cost": "unmeasured",
+      "edges": [
+        {
+          "kind": "test-execution",
+          "to": "test:admission-build-work-tests"
+        }
+      ]
+    },
+    {
+      "path": "admission-build-work/rust-toolchain.toml",
+      "owner": "admission-build-work",
+      "surface": "product",
+      "cost": "unmeasured",
+      "edges": [
+        {
+          "kind": "test-execution",
+          "to": "test:admission-build-work-tests"
+        }
+      ]
+    },
+    {
+      "path": "admission-build-work/src/fixture.rs",
+      "owner": "admission-build-work",
+      "surface": "product",
+      "cost": "unmeasured",
+      "edges": [
+        {
+          "kind": "test-execution",
+          "to": "test:admission-build-work-tests"
+        }
+      ]
+    },
+    {
+      "path": "admission-build-work/src/main.rs",
+      "owner": "admission-build-work",
+      "surface": "product",
+      "cost": "unmeasured",
+      "edges": [
+        {
+          "kind": "test-execution",
+          "to": "test:admission-build-work-tests"
+        }
+      ]
+    },
+    {
+      "path": "admission-build-work/src/policy.rs",
+      "owner": "admission-build-work",
+      "surface": "product",
+      "cost": "unmeasured",
+      "edges": [
+        {
+          "kind": "test-execution",
+          "to": "test:admission-build-work-tests"
+        }
+      ]
+    },
+    {
+      "path": "admission-build-work/src/process.rs",
+      "owner": "admission-build-work",
+      "surface": "product",
+      "cost": "unmeasured",
+      "edges": [
+        {
+          "kind": "test-execution",
+          "to": "test:admission-build-work-tests"
+        }
+      ]
+    },
+    {
+      "path": "admission-build-work/src/recorder.rs",
+      "owner": "admission-build-work",
+      "surface": "product",
+      "cost": "unmeasured",
+      "edges": [
+        {
+          "kind": "test-execution",
+          "to": "test:admission-build-work-tests"
+        }
+      ]
+    },
+    {
+      "path": "admission-build-work/tests/suite.rs",
+      "owner": "admission-build-work-tests",
+      "surface": "product",
+      "cost": "unmeasured",
+      "edges": [
+        {
+          "kind": "test-execution",
+          "to": "test:admission-build-work-tests"
+        }
+      ]
     }
   ],
   "project_edges": [],
@@ -11207,6 +11524,13 @@
     "test:compile-proof-tests": {
       "operations": [
         "test.compile-proof"
+      ],
+      "timeout_seconds": 600,
+      "output_limit_bytes": 2097152
+    },
+    "test:native-cache-project-tests": {
+      "operations": [
+        "test.native-cache-project"
       ],
       "timeout_seconds": 600,
       "output_limit_bytes": 2097152
@@ -11406,6 +11730,13 @@
       ],
       "timeout_seconds": 600,
       "output_limit_bytes": 2097152
+    },
+    "test:admission-build-work-tests": {
+      "operations": [
+        "test.admission-build-work"
+      ],
+      "timeout_seconds": 600,
+      "output_limit_bytes": 2097152
     }
   },
   "cost_models": {
@@ -11471,6 +11802,10 @@
       "cost": "unmeasured"
     },
     {
+      "test": "native-cache-project-tests",
+      "cost": "unmeasured"
+    },
+    {
       "test": "trx-writer-tests",
       "cost": "unmeasured"
     },
@@ -11532,6 +11867,10 @@
     },
     {
       "test": "admission-judge-producer-tests",
+      "cost": "unmeasured"
+    },
+    {
+      "test": "admission-build-work-tests",
       "cost": "unmeasured"
     }
   ]

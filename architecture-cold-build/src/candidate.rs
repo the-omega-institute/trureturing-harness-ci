@@ -1,13 +1,15 @@
 //! A disposable repository, with a fresh current projection at each assertion.
 use crate::{
-    Check, FailureKind, Outcome, assertion, difference, error,
+    FailureKind, Outcome, TypedOutcome, assertion, difference, error,
     policy::{self, Next, Step},
 };
 use architecture_policy::{
     File, assert_ordered, collection, equal, quoted, read, unrouted_hang_guard_calls,
 };
 use std::{fs, path::Path, process::Command, time::Duration};
-use trureturing_ci_detect::source_entry::{FixtureError, fixture_files, fixture_setup};
+use trureturing_ci_detect::source_entry::{
+    FixtureError, FixtureInventoryError, fixture_files_typed, fixture_setup,
+};
 
 const CANDIDATE: &str = "tools/tests/Candidate.cs";
 const VIOLATION: &str =
@@ -63,14 +65,48 @@ fn inventory_timeout(detail: &str) -> String {
     message
 }
 
-fn git_error(failure: FixtureError, step: Step) -> Outcome {
+// Retain the original detail until the caller selects a reporting contract.
+pub(super) enum RawOutcome {
+    Standard(Outcome),
+    Decoder(String),
+}
+
+impl<T: Into<Outcome>> From<T> for RawOutcome {
+    fn from(value: T) -> Self {
+        Self::Standard(value.into())
+    }
+}
+
+impl RawOutcome {
+    pub(super) fn legacy(self) -> Outcome {
+        match self {
+            Self::Standard(outcome) => outcome,
+            Self::Decoder(detail) => invalid(detail),
+        }
+    }
+
+    pub(super) fn typed(self) -> TypedOutcome {
+        match self {
+            Self::Standard(outcome) => TypedOutcome::Standard(outcome),
+            Self::Decoder(detail) => TypedOutcome::DecoderFallback {
+                message: format!("System.Text.DecoderFallbackException : {detail}"),
+            },
+        }
+    }
+}
+
+fn git_error(failure: FixtureInventoryError, step: Step) -> RawOutcome {
     use policy::{GitFault, GitResult};
     let (fault, detail) = match failure {
-        FixtureError::Launch(message) => (GitFault::Launch, message),
-        FixtureError::Timeout(message) => (GitFault::Timeout, message),
-        FixtureError::Invalid(message) => (GitFault::Invalid, message),
+        FixtureInventoryError::DecoderFallback(message) => (GitFault::Decoder, message),
+        FixtureInventoryError::Standard(error) => match error {
+            FixtureError::Launch(message) => (GitFault::Launch, message),
+            FixtureError::Timeout(message) => (GitFault::Timeout, message),
+            FixtureError::Invalid(message) => (GitFault::Invalid, message),
+        },
     };
-    match policy::git_result(step, fault) {
+    let outcome = match policy::git_result(step, fault) {
+        GitResult::DecoderFallback => return RawOutcome::Decoder(detail),
         GitResult::LaunchFailed => Outcome::LaunchFailed {
             message: format!("System.ComponentModel.Win32Exception : {detail}"),
         },
@@ -81,16 +117,17 @@ fn git_error(failure: FixtureError, step: Step) -> Outcome {
             message: format!("infrastructure-hang-guard expired for git: {detail}"),
         },
         GitResult::InvalidOperation => invalid(detail),
-    }
+    };
+    outcome.into()
 }
 
-pub(super) fn execute(checkout: &Path, git: &Path) -> Check {
+pub(super) fn execute(checkout: &Path, git: &Path) -> Result<(), RawOutcome> {
     if !git.is_absolute() {
-        return Err(error("expected an absolute trusted Git executable"));
+        return Err(error("expected an absolute trusted Git executable").into());
     }
     let parent = std::env::temp_dir().canonicalize()?;
     if parent.starts_with(checkout.canonicalize()?) {
-        return Err(error("temporary directory is inside the invoking checkout"));
+        return Err(error("temporary directory is inside the invoking checkout").into());
     }
     fixture(
         &parent,
@@ -99,21 +136,21 @@ pub(super) fn execute(checkout: &Path, git: &Path) -> Check {
             cmd.args(args);
             fixture_setup(root, cmd, timeout, limit)
         },
-        |root| fixture_files(root, || command(git)),
+        |root| fixture_files_typed(root, || command(git)),
     )
 }
 
 fn fixture(
     parent: &Path,
     mut setup: impl FnMut(&Path, &[&str], Duration, usize) -> Result<i32, FixtureError>,
-    mut enumerate: impl FnMut(&Path) -> Result<Vec<String>, FixtureError>,
-) -> Check {
+    mut enumerate: impl FnMut(&Path) -> Result<Vec<String>, FixtureInventoryError>,
+) -> Result<(), RawOutcome> {
     let tmp = tempfile::Builder::new()
         .prefix("architecture-cold-")
         .tempdir_in(parent)?;
     let root = tmp.path();
     let file = root.join(CANDIDATE);
-    let mut run = || -> Check {
+    let mut run = || -> Result<(), RawOutcome> {
         let mut step = Step::Init;
         loop {
             let mut exit = 0;
@@ -126,7 +163,7 @@ fn fixture(
                         ["add", "."]
                     };
                     exit = setup(root, &args, HANG_GUARD, OUTPUT_LIMIT)
-                        .map_err(|e| git_error(e, step))?;
+                        .map_err(|e| git_error(FixtureInventoryError::Standard(e), step))?;
                 }
                 Step::Write => {
                     fs::create_dir_all(root.join("tools/tests"))?;
@@ -167,13 +204,14 @@ fn fixture(
                         if !equal(VIOLATION.as_bytes(), actual.as_bytes()) {
                             return Err(assertion(check_fast_capacity::string_difference(
                                 VIOLATION, &actual,
-                            )));
+                            ))
+                            .into());
                         }
                     }
                     step = next;
                 }
-                Next::Exit => return Err(difference(0, exit)),
-                Next::Single | Next::Nonempty => return Err(cardinality(step, root, &items)),
+                Next::Exit => return Err(difference(0, exit).into()),
+                Next::Single | Next::Nonempty => return Err(cardinality(step, root, &items).into()),
                 Next::Pass => return Ok(()),
             }
         }
