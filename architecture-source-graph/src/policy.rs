@@ -582,6 +582,55 @@ pub fn skip_body(primary: bool, declaring: Option<usize>, current: usize) -> (sk
     }
 }
 
+/// The caller authenticates the inventories. Both projections must be
+/// present and the occupied roots must cover every positive public name.
+pub fn reference_coverage(names: usize, roots: usize, well_formed: bool, covered: bool) -> (ok: bool)
+    ensures ok == (names > 0 && roots > 0 && well_formed && covered),
+{
+    names != 0 && roots != 0 && well_formed && covered
+}
+
+/// In decoded UTF-8 only supplementary scalars contain a byte >= 0xf0.
+/// Syntax supplies the keyword classification of the original token.
+pub fn census_identifier(decoded: &[u8], keyword: bool) -> (accepted: bool)
+    ensures accepted == (!keyword && (forall|i: int| 0 <= i < decoded.len() ==> #[trigger] decoded@[i] < 0xf0)),
+{
+    if keyword { return false; }
+    let mut i = 0;
+    while i < decoded.len()
+        invariant
+            i <= decoded.len(),
+            forall|j: int| 0 <= j < i ==> #[trigger] decoded@[j] < 0xf0,
+        decreases decoded.len() - i,
+    {
+        if decoded[i] >= 0xf0 {
+            assert(decoded@[i as int] >= 0xf0);
+            return false;
+        }
+        i += 1;
+    }
+    true
+}
+
+/// Only a plain file-level namespace import can use a negative lookup.
+pub fn missing_import(
+    file_level: bool, global: bool, is_static: bool, alias: bool,
+    plain: bool, source: bool, metadata: bool,
+) -> (absent: bool)
+    ensures absent == (file_level && !global && !is_static && !alias && plain && !source && !metadata),
+{
+    file_level && plain && !(global || is_static || alias || source || metadata)
+}
+
+/// Path and identifier start have already selected a candidate record.
+pub fn exact_segment(
+    directive: usize, actual: usize, end: usize, actual_end: usize,
+) -> (matches: bool)
+    ensures matches == (directive == actual && end == actual_end),
+{
+    directive == actual && end == actual_end
+}
+
 pub fn receiver_clear(local: bool, members_clear: bool) -> (ok: bool)
     ensures ok == (!local && members_clear),
 {
