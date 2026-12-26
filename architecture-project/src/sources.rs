@@ -194,41 +194,128 @@ fn selected_inventory(
     Ok((directory, inventory))
 }
 
+#[cfg(target_os = "linux")]
+type DirectoryAlias = std::fs::File;
+#[cfg(not(target_os = "linux"))]
+type DirectoryAlias = tempfile::TempDir;
+
+/// Own the selected paths for the duration of the native plan. A short
+/// installation alias, if needed, has exactly the same lifetime.
+#[derive(Debug)]
+pub struct RegisteredSources {
+    paths: Vec<File>,
+    _alias: Option<DirectoryAlias>,
+}
+
+impl std::ops::Deref for RegisteredSources {
+    type Target = [File];
+
+    fn deref(&self) -> &[File] {
+        &self.paths
+    }
+}
+
+// Linux can hold a short name without creating a temporary filesystem entry.
+#[cfg(target_os = "linux")]
+fn short_root(install: &Path) -> Result<(std::path::PathBuf, DirectoryAlias)> {
+    use std::os::fd::AsRawFd;
+    let handle = std::fs::File::from(rustix::fs::open(
+        install,
+        crate::native::directory_flags(),
+        rustix::fs::Mode::empty(),
+    )?);
+    Ok((
+        format!("/proc/self/fd/{}", handle.as_raw_fd()).into(),
+        handle,
+    ))
+}
+
+#[cfg(not(target_os = "linux"))]
+fn short_root(install: &Path) -> Result<(std::path::PathBuf, DirectoryAlias)> {
+    let dir = tempfile::tempdir()?;
+    let link = dir.path().canonicalize()?.join("root");
+    std::os::unix::fs::symlink(install, &link)?;
+    Ok((link, dir))
+}
+
+#[test]
+fn short_alias_preserves_live_reads_and_releases_the_root() {
+    let temp = tempfile::tempdir().unwrap();
+    let install = temp.path().canonicalize().unwrap();
+    let (link, owner) = short_root(&install).unwrap();
+    let body = link.join("body");
+    fs::write(install.join("body"), b"first").unwrap();
+    assert_eq!(architecture_checkout::read_input(&body).unwrap(), b"first");
+    fs::write(install.join("body"), b"second").unwrap();
+    assert_eq!(architecture_checkout::read_input(&body).unwrap(), b"second");
+    drop(owner);
+    // Other concurrent tests may already have reused a closed descriptor.
+    #[cfg(not(target_os = "linux"))]
+    assert!(!link.try_exists().unwrap());
+    assert_eq!(fs::read(install.join("body")).unwrap(), b"second");
+    for limit in [1024, 4096] {
+        assert!(policy::fits_installation(limit - 87, limit));
+        assert!(!policy::fits_installation(limit - 86, limit));
+    }
+}
+
+fn installation(install: &Path) -> Result<(std::path::PathBuf, Option<DirectoryAlias>)> {
+    use std::os::unix::fs::MetadataExt;
+    if !install
+        .components()
+        .any(|c| c == std::path::Component::ParentDir)
+    {
+        return Ok((install.to_owned(), None));
+    }
+
+    let actual = install.metadata()?;
+    let reaches_root = |path: &Path| {
+        path.metadata()
+            .is_ok_and(|m| policy::same_parent(actual.dev(), actual.ino(), m.dev(), m.ino()))
+    };
+
+    // read_input cancels '..' before following links. The selector
+    // follows links first. Use the lexical path only on agreement.
+    let lexical = architecture_checkout::probe_root(install)?;
+    if reaches_root(&lexical) {
+        return Ok((lexical, None));
+    }
+
+    #[cfg(target_os = "macos")]
+    let limit = libc::PATH_MAX as usize;
+    #[cfg(not(target_os = "macos"))]
+    let limit = 4096;
+    let fits = |root: &Path| policy::fits_installation(root.as_os_str().len(), limit);
+    match install.canonicalize() {
+        Ok(path) if fits(&path) => return Ok((path, None)),
+        Err(e) if e.raw_os_error() != Some(rustix::io::Errno::NAMETOOLONG.raw_os_error()) => {
+            return Err(e.into());
+        }
+        _ => {}
+    }
+
+    // A short symlink can reach a root whose physical spelling leaves
+    // no room for a body. Keep one private alias without copying any files.
+    let (link, dir) = short_root(install)?;
+    if !fits(&link) || !reaches_root(&link) {
+        return Err("cannot retain a short path to the selected installation".into());
+    }
+    Ok((link, Some(dir)))
+}
+
 /// Resolve the invoking checkout's catalog before dispatch. The caller
-/// authenticates the installation. Resolve parent components in its root
-/// before joining catalog and payload names. Read the paths lazily in
-/// the selected cases. An absent catalog leaves all discovery to Git.
-pub fn registered_sources(host: &Path, install: &Path, git: &Path) -> Result<Vec<File>> {
+/// authenticates the installation. Read bodies lazily in the selected
+/// cases. An absent catalog leaves all discovery to Git.
+pub fn registered_sources(host: &Path, install: &Path, git: &Path) -> Result<RegisteredSources> {
     if !host.is_absolute() || !install.is_absolute() || !git.is_absolute() {
         return Err("expected absolute checkout, installation and Git paths".into());
     }
     architecture_checkout::find_root(host)?;
-    // open_regular resolves '..' in the kernel. The native consumers
-    // implement Path.GetFullPath before opening any registered file.
-    // Resolve the installation once when those operations can disagree.
-    let resolved;
-    let install = if install
-        .components()
-        .any(|c| c == std::path::Component::ParentDir)
-    {
-        use std::os::unix::fs::MetadataExt;
-        let actual = install.metadata()?;
-        let lexical = architecture_checkout::probe_root(install)?;
-        // A symlink can be the only spelling short enough to open the
-        // body. Keep it if lexical normalization reached the same root.
-        resolved = if lexical
-            .metadata()
-            .is_ok_and(|m| policy::same_parent(actual.dev(), actual.ino(), m.dev(), m.ino()))
-        {
-            lexical
-        } else {
-            install.canonicalize()?
-        };
-        &resolved
-    } else {
-        install
-    };
-    Ok(select(host, install, git)?.unwrap_or_default())
+    let (root, alias) = installation(install)?;
+    Ok(RegisteredSources {
+        paths: select(host, &root, git)?.unwrap_or_default(),
+        _alias: alias,
+    })
 }
 
 fn select(host: &Path, install: &Path, git: &Path) -> Result<Option<Vec<File>>> {

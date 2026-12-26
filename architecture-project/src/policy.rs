@@ -61,6 +61,14 @@ pub(crate) fn protect_roots(project: bool, copy: bool, cold: bool) -> (required:
     project || copy || cold
 }
 
+/// The longest installation suffix is /architecture-sources/ and
+/// a 64-byte hash. Leave space for the kernel's final NUL byte.
+pub(crate) fn fits_installation(bytes: usize, limit: usize) -> (fits: bool)
+    ensures fits == (bytes as int + 86 < limit as int),
+{
+    limit > 86 && bytes < limit - 86
+}
+
 /// Identical missing suffixes collide only under the same directory.
 pub(crate) fn same_parent(
     input_device: u64, input_inode: u64, report_device: u64, report_inode: u64,

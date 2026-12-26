@@ -196,10 +196,16 @@ both catalog and bodies. The checkout passed to Git keeps its spelling.
 Historical replay requires the actual HEAD commit and index to reproduce
 staged deletions.
 
-Pass the resulting slice to `native::ProjectInputs::registered`.
-An empty slice leaves all
-lookups to the checkout. The selector returns file locations in catalog
-key order. It reads neither the source bodies nor a test assembly. Only
+Keep the returned `RegisteredSources` alive throughout execution and
+borrow its slice as `native::ProjectInputs::registered`. When expansion
+would exceed the pathname limit, a private alias keeps the selected
+installation reachable. Linux uses an open directory under
+`/proc/self/fd`. macOS uses a temporary directory link. Both require
+the same directory identity as the supplied installation. These paths
+are valid only in the selecting process while it owns the result.
+
+An empty slice leaves all lookups to the checkout. The selector returns
+file locations in catalog key order. It reads neither the source bodies nor a test assembly. Only
 the installed assembly consumer needs a temporary JSON map.
 
 The three Git queries list cached paths, staged deletions and untracked

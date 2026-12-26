@@ -492,7 +492,7 @@ struct Missing {
     tail: PathBuf,
 }
 
-fn directory_flags() -> rustix::fs::OFlags {
+pub(crate) fn directory_flags() -> rustix::fs::OFlags {
     use rustix::fs::OFlags;
 
     // Directory search must work without permission to list entries.

@@ -447,7 +447,7 @@ fn main() {
             .is_err()
     );
     assert!(!requests.exists());
-    assert_eq!(sources().unwrap(), issued);
+    assert_eq!(&*sources().unwrap(), issued.as_slice());
     let ordered = concat!(
         "ls-files --cached -z -- tools\n",
         "diff --cached --no-renames --diff-filter=D --name-only -z -- tools\n",
@@ -462,7 +462,7 @@ fn main() {
     let through_parent =
         || trureturing_architecture_project::registered_sources(&host, &indirect, &git).unwrap();
     let leaf = Path::new("architecture-sources").join("a".repeat(64));
-    assert_eq!(through_parent(), issued);
+    assert_eq!(&*through_parent(), issued.as_slice());
     put(install.join(&leaf), b"issued");
     put(host.join(&leaf), b"other");
     let aliased = through_parent();
@@ -473,12 +473,12 @@ fn main() {
     let plain = host.join("plain");
     symlink(&install, &plain).unwrap();
     let linked = trureturing_architecture_project::registered_sources(&host, &plain, &git).unwrap();
-    assert_eq!(linked, expected(plain.join(&leaf)));
+    assert_eq!(&*linked, expected(plain.join(&leaf)).as_slice());
     // Expanding a short, valid link can push the body past PATH_MAX.
     let back = plain.join("project-tests/..");
     assert_eq!(
-        trureturing_architecture_project::registered_sources(&host, &back, &git).unwrap(),
-        linked
+        &*trureturing_architecture_project::registered_sources(&host, &back, &git).unwrap(),
+        &*linked
     );
     assert_eq!(
         architecture_checkout::read_input(&linked[0].full_path).unwrap(),
@@ -488,7 +488,40 @@ fn main() {
     fs::remove_file(host.join(&leaf)).unwrap();
     fs::remove_file(&via).unwrap();
     assert!(trureturing_architecture_project::registered_sources(&host, &indirect, &git).is_err());
-    assert_eq!(sources().unwrap(), issued);
+    // Same installation, distinct lexical parent, and a physical
+    // body name that will not fit in a single pathname argument.
+    #[cfg(target_os = "linux")]
+    {
+        let mut deep = host.join("deep");
+        while deep.join(&leaf).as_os_str().len() + 230 < 4096 {
+            deep.push("x".repeat(210));
+        }
+        fs::create_dir_all(&deep).unwrap();
+        let n = 4096 - deep.join(&leaf).as_os_str().len() - 1;
+        let moved = deep.join("y".repeat(n));
+        assert_eq!(moved.join(&leaf).as_os_str().len(), 4096);
+        fs::rename(&install, &moved).unwrap();
+        let short = host.join("short");
+        symlink(&moved, &short).unwrap();
+        symlink(short.join("project-tests"), &via).unwrap();
+        put(short.join(&leaf), b"issued");
+        let selected = through_parent();
+        let body = selected[0].full_path.clone();
+        assert_eq!(architecture_checkout::read_input(&body).unwrap(), b"issued");
+        put(short.join(&leaf), b"changed");
+        assert_eq!(
+            architecture_checkout::read_input(&body).unwrap(),
+            b"changed"
+        );
+        let alias = body.parent().unwrap().parent().unwrap().to_owned();
+        drop(selected);
+        assert!(!alias.try_exists().unwrap());
+        assert_eq!(fs::read(short.join(&leaf)).unwrap(), b"changed");
+        fs::remove_file(&via).unwrap();
+        fs::remove_file(short.join(&leaf)).unwrap();
+        fs::rename(&moved, &install).unwrap();
+    }
+    assert_eq!(&*sources().unwrap(), issued.as_slice());
     put(&requests, []);
     put(host.join("fail-diff"), []);
     assert_eq!(sources().unwrap_err().to_string(), "index unavailable\n");
@@ -500,7 +533,7 @@ fn main() {
     put(host.join("bad-path"), []);
     assert!(sources().is_err());
     fs::remove_file(host.join("bad-path")).unwrap();
-    assert_eq!(sources().unwrap(), issued);
+    assert_eq!(&*sources().unwrap(), issued.as_slice());
     run(&project, &[], 0);
     let retained = ("TEST_RESULTS_DIRECTORY", "results");
     run(&project, &[retained, ("FAIL_SUITE", "yes")], 17);
@@ -558,7 +591,7 @@ fn main() {
     // even when its archive is present and authentic.
     run(&project, &[], 0);
     put(&cache, b"archive");
-    assert_eq!(sources().unwrap(), issued);
+    assert_eq!(&*sources().unwrap(), issued.as_slice());
     run(&project, &[], 0);
     fs::remove_file(pointer).unwrap();
     put(&cache, b"wrong");
@@ -571,8 +604,8 @@ fn main() {
     );
     put(&cache, b"archive");
     assert_eq!(
-        sources().unwrap(),
-        expected(host.join("tools/StrataLint.sln"))
+        &*sources().unwrap(),
+        expected(host.join("tools/StrataLint.sln")).as_slice()
     );
     fs::remove_file(&cache).unwrap();
     // A non-regular target must fail before a read.
