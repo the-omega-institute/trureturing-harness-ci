@@ -139,13 +139,17 @@ pub fn same_bytes(left: &[u8], right: &[u8]) -> (equal: bool)
     true
 }
 
+spec fn valid_field(field: &[u8]) -> bool {
+    field.len() > 0 &&
+        forall|i: int| 0 <= i < field.len() ==>
+            #[trigger] field@[i] != 0 && field@[i] != 9 && field@[i] != 10 && field@[i] != 13
+}
+
 /// Fields are nonempty. The wire form has one tab between fields
 /// and one LF after every row. Reject ambiguous input before appending.
 fn manifest_field(out: &mut Vec<u8>, field: &[u8], last: bool) -> (ok: bool)
     ensures
-        ok == (field.len() > 0 &&
-            forall|i:int| 0 <= i < field.len() ==>
-                #[trigger] field@[i] != 0 && field@[i] != 9 && field@[i] != 10 && field@[i] != 13),
+        ok == valid_field(field),
         !ok ==> out@ == old(out)@,
         ok ==> out@ == (old(out)@ + field@).push(if last { 10u8 } else { 9u8 }),
 {
@@ -177,6 +181,11 @@ pub(crate) struct ManifestRow<'a> {
     pub digest: &'a [u8],
 }
 
+spec fn valid_row(scope: &[u8], row: ManifestRow) -> bool {
+    valid_field(scope) && valid_field(row.name) && valid_field(row.identity)
+        && valid_field(row.mvid) && valid_field(row.digest)
+}
+
 spec fn manifest_prefix(scope: Seq<u8>, rows: Seq<ManifestRow>, n: nat) -> Seq<u8>
     recommends n <= rows.len()
     decreases n,
@@ -191,12 +200,12 @@ spec fn manifest_prefix(scope: Seq<u8>, rows: Seq<ManifestRow>, n: nat) -> Seq<u
     }
 }
 
-/// On success the digest input includes every row in its original position.
+/// Encode all valid rows in order. A malformed field rejects the entire group.
 pub(crate) fn manifest_bytes(scope: &[u8], rows: &[ManifestRow]) -> (bytes: Option<Vec<u8>>)
-    ensures match bytes {
-        Some(wire) => wire@ == manifest_prefix(scope@, rows@, rows@.len()),
-        None => true,
-    },
+    ensures
+        (bytes is Some) == (forall|j: int| 0 <= j < rows.len() ==>
+            valid_row(scope, #[trigger] rows@[j])),
+        bytes matches Some(wire) ==> wire@ == manifest_prefix(scope@, rows@, rows@.len()),
 {
     let mut out = Vec::new();
     let mut i = 0;
@@ -204,6 +213,7 @@ pub(crate) fn manifest_bytes(scope: &[u8], rows: &[ManifestRow]) -> (bytes: Opti
         invariant
             i <= rows.len(),
             out@ == manifest_prefix(scope@, rows@, i as nat),
+            forall|j: int| 0 <= j < i ==> valid_row(scope, #[trigger] rows@[j]),
         decreases rows.len() - i,
     {
         let row = &rows[i];
@@ -213,6 +223,7 @@ pub(crate) fn manifest_bytes(scope: &[u8], rows: &[ManifestRow]) -> (bytes: Opti
             || !manifest_field(&mut out, row.mvid, false)
             || !manifest_field(&mut out, row.digest, true)
         {
+            assert(!valid_row(scope, rows@[i as int]));
             return None;
         }
         i += 1;
