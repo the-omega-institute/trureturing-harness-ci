@@ -214,6 +214,38 @@ fn main() {
         call(dir, "", 1, 4, 4);
         call(dir, ROUTE, 1, 3, 3);
     }
+    // A single successful route must not conceal a policy load failure.
+    for (source, valid) in [
+        (flow("-"), false),
+        (flow("-, "), false),
+        (flow("-- text"), true),
+        (flow("-value"), true),
+        (flow("?"), true),
+        (flow("?, "), true),
+        (flow("first # comment\n  second"), false),
+        (flow("first # comment\n  "), true),
+        (flow("first\u{2028}second"), false),
+        (flow("first\u{2028}  second"), true),
+        (DOMAINS.replace("text", "\"hello\n    world\""), false),
+        (DOMAINS.replace("text", "\"hello\u{2028}    world\""), false),
+        (
+            DOMAINS.replace("text", "\"hello\u{2028}      world\""),
+            true,
+        ),
+        (DOMAINS.replace("text", "'hello\u{2028}    world'"), true),
+    ] {
+        write(domains, &source);
+        call(dir, "", 1, 4, if valid { 1 } else { 4 });
+        for (filter, rows) in [(ROUTE, 3), ("DisplayName~manifest.sha256", 1)] {
+            call(
+                dir,
+                filter,
+                i32::from(!valid),
+                rows,
+                if valid { 0 } else { rows },
+            );
+        }
+    }
     write(domains, DOMAINS);
     let meta = dir.join("Meta");
     let original = fs::metadata(&meta).unwrap().permissions();

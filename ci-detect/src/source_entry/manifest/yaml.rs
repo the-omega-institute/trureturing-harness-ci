@@ -115,6 +115,7 @@ struct Lines<'a> {
     separators: Vec<char>,
     input: Peekable<SplitInclusive<'a, char>>,
     number: usize,
+    width: usize,
 }
 impl<'a> Lines<'a> {
     fn new(s: &'a str, separators: Vec<char>) -> Self {
@@ -122,11 +123,13 @@ impl<'a> Lines<'a> {
             separators,
             input: s.trim_end_matches('\0').split_inclusive('\n').peekable(),
             number: 0,
+            width: 0,
         }
     }
     fn next(&mut self) -> Option<&'a str> {
         let line = self.input.next()?;
         self.number += 1;
+        self.width = line.trim_end_matches(['\n', '\0']).len();
         Some(line)
     }
     fn peek(&mut self) -> Option<&&'a str> {
@@ -551,7 +554,11 @@ impl<'a> Reader<'a> {
         if part(s).len() != s.len() {
             return Ok(result);
         }
-        if self.actions.is_some() && parent.is_none() {
+        // A simple key ends at the colon. Blank lines after it belong to the value.
+        if parent.is_none()
+            && (self.actions.is_some()
+                || self.doc.syntax == VocabularySyntax::RepositoryConfiguration)
+        {
             return Ok(result);
         }
         let mut blanks = 0;
@@ -694,11 +701,14 @@ impl<'a> Reader<'a> {
                     let raw = line.trim_end_matches('\n');
                     rest = white(raw);
                     if !rest.is_empty() {
-                        if let Some(a) = &mut self.actions
-                            && quote == b'"'
+                        if quote == b'"'
+                            && (self.actions.is_some()
+                                || self.doc.syntax == VocabularySyntax::RepositoryConfiguration)
                             && parent.is_some_and(|indent| raw.len() - rest.len() <= indent)
                         {
-                            a.error_line = Some(start);
+                            if let Some(a) = &mut self.actions {
+                                a.error_line = Some(start);
+                            }
                             return Err("While scanning a multi-line double-quoted scalar, found wrong indentation.".into());
                         }
                         break;
@@ -746,6 +756,14 @@ impl<'a> Reader<'a> {
     fn spacing(&mut self, mut s: &'a str, parent: Option<usize>, plain: bool) -> Result<&'a str> {
         s = white(s);
         while empty(s) {
+            // A comment ends a plain token. The enclosing flow state will
+            // consume it and require a separator before any further value.
+            if plain
+                && self.doc.syntax == VocabularySyntax::RepositoryConfiguration
+                && s.starts_with('#')
+            {
+                break;
+            }
             let Some(line) = self.lines.next() else {
                 return Ok("");
             };
@@ -798,6 +816,12 @@ impl<'a> Reader<'a> {
                     let Some(first) = s.as_bytes().first() else {
                         return Err(NODE.into());
                     };
+                    if project
+                        && s.strip_prefix('-')
+                            .is_some_and(|after| after.starts_with([',', '[', ']', '{', '}']))
+                    {
+                        return Err("Invalid key indicator format.".into());
+                    }
                     if ((self.actions.is_some() || project) && marker(s, "-"))
                         || (project && marker(s, "?"))
                     {
@@ -839,6 +863,16 @@ impl<'a> Reader<'a> {
                                         _ => false,
                                     })
                                     .map_or(s.len(), |p| p.0);
+                                // Check column only when consuming scalar content.
+                                // A delimiter can close a collection at the outer indentation.
+                                if project
+                                    && end != 0
+                                    && indent.is_some_and(|depth| {
+                                        self.lines.width.saturating_sub(s.len()) <= depth
+                                    })
+                                {
+                                    return Err("Operation is not valid due to the current state of the object.".into());
+                                }
                                 value.push_str(s[..end].trim_end_matches([' ', '\t']));
                                 s = &s[end..];
                                 if !empty(s) {
@@ -850,7 +884,7 @@ impl<'a> Reader<'a> {
                                 {
                                     break;
                                 }
-                                if s.is_empty() || s.starts_with([',', '}', ']', ':']) {
+                                if empty(s) || s.starts_with([',', '}', ']', ':']) {
                                     break;
                                 }
                                 if self.actions.is_some() || project {
@@ -994,6 +1028,63 @@ mod tests {
                 assert!(has(&actions.nodes, &expected));
                 let admission = Document::parse(&source, VocabularySyntax::Admission).unwrap();
                 assert!(has(&admission.nodes, &format!("first{line}  second")));
+            }
+        }
+    }
+
+    #[test]
+    fn configuration_continuations_follow_the_containing_block() {
+        use super::{Document, VocabularySyntax};
+        for br in ["\n", "\r\n", "\u{85}", "\u{2028}", "\u{2029}"] {
+            for (depth, prefix, suffix) in
+                [(4, "    definition: ", ""), (2, "  A: {definition: ", "}")]
+            {
+                for indent in [0, depth, depth + 1] {
+                    for quote in ["", "'", "\""] {
+                        let spaces = " ".repeat(indent);
+                        let head = if depth == 4 {
+                            "domains:\n  A:\n"
+                        } else {
+                            "domains:\n"
+                        };
+                        let source =
+                            format!("{head}{prefix}{quote}first{br}{spaces}second{quote}{suffix}");
+                        let doc =
+                            Document::parse(&source, VocabularySyntax::RepositoryConfiguration);
+                        assert_eq!(doc.is_ok(), quote == "'" || indent > depth, "{source:?}");
+                    }
+                }
+            }
+        }
+    }
+
+    #[test]
+    fn configuration_flow_tokens_preserve_breaks_and_end_at_comments() {
+        use super::{Document, Node, VocabularySyntax};
+        for (input, expected) in [
+            ("one\n\ntwo", None),
+            ("one\n\n  two", Some("one\ntwo")),
+            ("one\u{2028}\n  two", Some("one\u{2028}\ntwo")),
+            ("one\n  # comment\n  two", None),
+            ("one\n  # comment\n  ", Some("one")),
+            ("one # comment\n  two", None),
+            ("one # comment\n  ", Some("one")),
+            ("one\n  - two", Some("one - two")),
+            ("one\n  ? two", Some("one ? two")),
+            ("one#two", Some("one#two")),
+        ] {
+            let text = format!("root: {{key: {input}}}");
+            let doc = Document::parse(&text, VocabularySyntax::RepositoryConfiguration);
+            if let Some(value) = expected {
+                assert!(
+                    doc.unwrap()
+                        .nodes
+                        .iter()
+                        .any(|n| matches!(n, Node::Scalar(s) if s == value)),
+                    "{text:?}"
+                );
+            } else {
+                assert!(doc.is_err(), "{text:?}");
             }
         }
     }
