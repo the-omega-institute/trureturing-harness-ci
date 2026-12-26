@@ -4,8 +4,10 @@ mod members;
 mod parse;
 mod recovery;
 mod resolve;
+mod static_extensions;
 
 pub use members::{Member, StaticBinding};
+pub use static_extensions::{Argument, ExtensionBinding, ExtensionSite};
 
 use crate::{Source, policy, syntax};
 use std::collections::{HashMap, HashSet};
@@ -219,6 +221,7 @@ struct Compilation<'a> {
     local: HashMap<usize, HashMap<String, usize>>,
     nested: HashMap<u64, HashMap<String, usize>>,
     signatures: Vec<members::Pending>,
+    extension_signatures: Vec<static_extensions::Pending>,
     bases: HashMap<usize, Vec<Base>>,
     restricted: HashSet<usize>,
     directives: Vec<Directive<'a>>,

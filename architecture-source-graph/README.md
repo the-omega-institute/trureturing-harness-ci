@@ -150,6 +150,28 @@ escape reserved identifiers and render multidimensional ranks as in
   have different domains. Do not use one to recover a failed query on the
   other.
 
+### Static extension calls in a bound scope
+
+Use `Declarations::static_extension_call` for C# 14 static methods after
+ordinary member lookup. Supply a bound receiver, the complete tier of
+accessible extension containers, a decoded method name and positional
+arguments in source order. These inputs must belong to the same compilation.
+The caller establishes static dispatch, scope, receiver identity and
+argument types. For each value argument, supply its closed implemented
+interfaces for boxing and implicit reference conversions. An `out`
+argument needs the identical type. Verus checks mode and conversion
+eligibility on these facts, both arities, every position and occurrence
+count. The parser, type identities, supplied interface relations and
+candidate collection remain trusted.
+
+A supported tier has one parameter signature for the given name, arity
+and argument modes. The result retains the source site, extension group
+and enclosing class. The type census needs the enclosing class ID and
+the caller's lexical chain to distinguish external uses from self-calls.
+Equal candidates yield an ambiguous result with all sites. Missing
+matches, unsupported same-name members and overloads requiring ranking
+return errors. An unrelated unsupported method does not block a query.
+
 ### Member queries on a bound receiver
 
 `Definition.members` retains source occurrences in input order, including
@@ -180,7 +202,7 @@ implicit generic owners of nested types, unbound type arguments, array
 aliases, generic or partial Main methods and unsupported parameter
 modifiers.
 The declaration facts cannot populate complete `BoundFile` rows. General
-overload resolution, binding extension calls and determining lexical
+overload resolution, discovering extension scopes and determining lexical
 containment remain open under #1044. Until
 the full traversal is available the #1028 resolver must return an error.
 Keep that message on the observation that supplies the identity and status.

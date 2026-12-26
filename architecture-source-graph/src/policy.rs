@@ -299,6 +299,41 @@ pub fn exact_member(indices: &[usize], complete: bool) -> (resolution: Option<Op
     if !complete || indices.is_empty() { None } else { Some(unique(indices)) }
 }
 
+/// Only value arguments can use an implicit conversion to an interface.
+/// An out argument requires an identity conversion in the supported subset.
+pub fn extension_argument(out: bool, argument_out: bool, identity: bool, interface: bool)
+    -> (ok: bool)
+    ensures ok == (out == argument_out && (identity || (!out && interface))),
+{
+    out == argument_out && (identity || (!out && interface))
+}
+
+/// All supplied positions must apply, including the last one.
+pub fn extension_signature(arity: usize, count: usize, applied: &[bool]) -> (ok: bool)
+    ensures ok == (arity == count && arity == applied.len() && forall|i: int| 0 <= i < applied.len() ==> applied@[i]),
+{
+    if arity != count || arity != applied.len() { return false; }
+    let mut i = 0;
+    while i < applied.len()
+        invariant i <= applied.len(), forall|j: int| 0 <= j < i ==> applied@[j],
+        decreases applied.len() - i,
+    {
+        if !applied[i] { return false; }
+        i += 1;
+    }
+    true
+}
+
+/// The supported overload tier has one signature. Keep every occurrence.
+pub fn extension_choice(count: usize, applicable: bool) -> (unique: Option<bool>)
+    ensures
+        unique.is_some() == (applicable && count > 0),
+        unique == Some(true) <==> applicable && count == 1,
+        unique == Some(false) <==> applicable && count > 1,
+{
+    if applicable && count > 0 { Some(count == 1) } else { None }
+}
+
 pub fn import_target(alias: bool, is_static: bool, namespace: bool) -> (ok: bool)
     ensures ok == (if alias { !is_static } else { is_static != namespace }),
 {
