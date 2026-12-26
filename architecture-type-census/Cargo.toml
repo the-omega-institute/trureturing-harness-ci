@@ -10,6 +10,7 @@ name = "architecture_type_census"
 
 [dependencies]
 architecture-source-graph = { path = "../architecture-source-graph" }
+rustix = { version = "1", features = ["fs"] }
 tree-sitter = "=0.27.3"
 tree-sitter-c-sharp = "=0.25.1"
 verus_builtin_macros = "=0.0.0-2026-11-22-0344"

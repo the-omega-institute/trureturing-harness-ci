@@ -1,5 +1,5 @@
-//! Own source traversal and lexical attribution. Only the semantic answers
-//! for an individual site come from the caller.
+//! Own source traversal and lexical attribution. Resolve sites in the
+//! selected graph or obtain their semantic answers from a provider.
 use crate::policy::Role;
 use crate::{
     BoundFile, Declaration, DeclarationKind, File, Invocation, Main, Method, Name, Observation,
@@ -7,7 +7,9 @@ use crate::{
 };
 use architecture_source_graph::{
     Source as Input,
-    binding::{self, Argument, Declarations, ExtensionBinding, Import, Target},
+    binding::{
+        self, Argument, Declarations, ExtensionBinding, Import, NameBinding, StaticBinding, Target,
+    },
 };
 use std::collections::HashMap;
 use tree_sitter::{Node, Parser};
@@ -44,6 +46,13 @@ pub enum Call {
 }
 
 impl<'a> Visit<'a> {
+    fn input(self) -> Input<'a> {
+        Input {
+            relative_path: self.path,
+            text: self.source,
+        }
+    }
+
     pub fn text(self) -> &'a str {
         &self.source[self.node.byte_range()]
     }
@@ -141,7 +150,57 @@ impl<'a> Visit<'a> {
     }
 }
 
+// Ordinary static dispatch never credits an extension container. Its
+// receiver is a separate name query, even on an exact overload collision.
+struct Graph;
+
+impl Bindings for Graph {
+    fn name(&mut self, v: Visit<'_>) -> Result<Name, String> {
+        let bound = v.declarations.simple_name(v.input(), v.node)?;
+        let alias = matches!(bound, NameBinding::Alias(_));
+        let source = match bound {
+            NameBinding::Type(t) | NameBinding::Alias(t) => match t.original_definition() {
+                Target::Source(id) => Some(*id),
+                Target::Metadata(_) | Target::Parameter { .. } | Target::Array { .. } => None,
+                Target::Namespace(_) | Target::Constructed { .. } => {
+                    return Err("invalid original type".into());
+                }
+            },
+            NameBinding::Declaration
+            | NameBinding::Namespace(_)
+            | NameBinding::Method(StaticBinding::Bound(_) | StaticBinding::Ambiguous(_)) => None,
+        };
+        Ok(policy::graph_name(alias, source))
+    }
+
+    fn invocation(&mut self, v: Visit<'_>) -> Result<Call, String> {
+        match v.declarations.invocation(v.input(), v.node)? {
+            StaticBinding::Bound(_) | StaticBinding::Ambiguous(_) => Ok(Call::Other),
+        }
+    }
+}
+
 impl Method {
+    /// Ask the graph about each site in the same compilation. A public
+    /// type list alone never authorizes an absent name.
+    #[must_use]
+    pub fn execute_graph(
+        &self,
+        files: &[File<'_>],
+        references: &impl binding::CensusReferences,
+    ) -> Observation {
+        self.execute(files, |sources, implicit| {
+            let index = binding::census_declarations(&inputs(sources), implicit, references)
+                .map_err(|e| e.to_string())?;
+            traverse(
+                sources,
+                index.declarations(),
+                &mut Graph,
+                Imports::Census(&index),
+            )
+        })
+    }
+
     /// Read and bind the selected compilation once. The binding provider
     /// supplies per-site answers, never the census rows or their file coverage.
     #[must_use]
@@ -151,7 +210,7 @@ impl Method {
         references: &[&str],
         bindings: &mut impl Bindings,
     ) -> Observation {
-        self.execute_sites(files, references, bindings, false)
+        self.execute_sites(files, references, bindings, Imports::None)
     }
 
     /// Reuse the strict graph for terminal source names in static and alias
@@ -164,7 +223,7 @@ impl Method {
         references: &[&str],
         bindings: &mut impl Bindings,
     ) -> Observation {
-        self.execute_sites(files, references, bindings, true)
+        self.execute_sites(files, references, bindings, Imports::Source)
     }
 
     fn execute_sites(
@@ -172,31 +231,45 @@ impl Method {
         files: &[File<'_>],
         references: &[&str],
         bindings: &mut impl Bindings,
-        reuse_imports: bool,
+        imports: Imports<'_>,
     ) -> Observation {
         self.execute(files, |sources, implicit| {
-            let inputs: Vec<_> = sources
-                .iter()
-                .map(|s| Input {
-                    relative_path: s.path,
-                    text: &s.text,
-                })
-                .collect();
-            let d =
-                binding::declarations(&inputs, implicit, references).map_err(|e| e.to_string())?;
-            traverse(sources, &d, bindings, reuse_imports)
+            let d = binding::declarations(&inputs(sources), implicit, references)
+                .map_err(|e| e.to_string())?;
+            traverse(sources, &d, bindings, imports)
         })
     }
+}
+
+fn inputs<'a>(sources: &'a [Source<'_>]) -> Vec<Input<'a>> {
+    sources
+        .iter()
+        .map(|s| Input {
+            relative_path: s.path,
+            text: &s.text,
+        })
+        .collect()
+}
+
+enum Imports<'a> {
+    None,
+    Source,
+    Census(&'a binding::CensusDeclarations<'a>),
 }
 
 fn traverse(
     sources: &[Source<'_>],
     d: &Declarations<'_>,
     bindings: &mut impl Bindings,
-    reuse_imports: bool,
+    mode: Imports<'_>,
 ) -> Result<Vec<BoundFile>, String> {
-    // The strict graph sorts actual directives by input order and byte.
-    let mut imports = reuse_imports.then(|| d.imports.iter());
+    // Both streams follow the selected file order, then the original byte.
+    let mut imports = (!matches!(mode, Imports::None)).then(|| d.imports.iter());
+    let graph = match mode {
+        Imports::Census(index) => Some(index),
+        _ => None,
+    };
+    let mut missing = graph.map_or(&[][..], |g| g.no_symbols());
     let mut parts = HashMap::new();
     for ty in &d.types {
         for site in &ty.parts {
@@ -229,6 +302,7 @@ fn traverse(
         };
         let mut enclosing = Vec::new();
         let mut terminal = None;
+        let mut unbound = None;
         // A cursor bounds memory by lexical depth, including nested calls.
         let mut cursor = root.walk();
         let mut parents = Vec::new();
@@ -255,12 +329,24 @@ fn traverse(
             let result = if let Some(imports) = &mut imports
                 && node.kind() == "using_directive"
             {
-                imports
-                    .next()
-                    .filter(|i| (i.site.path, i.site.byte) == key)
-                    .ok_or_else(|| "missing bound import".to_owned())
-                    .and_then(|i| import_terminal(node, i))
-                    .map(|target| terminal = target)
+                if missing
+                    .first()
+                    .is_some_and(|s| (s.directive.path, s.directive.byte) == key)
+                {
+                    unbound = Some(node);
+                    check_placement(node)
+                } else {
+                    imports
+                        .next()
+                        .filter(|i| (i.site.path, i.site.byte) == key)
+                        .ok_or_else(|| "missing bound import".to_owned())
+                        .and_then(|i| import_terminal(node, i, graph.is_some()))
+                        .map(|target| terminal = target)
+                }
+            } else if let (Some(directive), Some(index)) = (unbound, graph)
+                && name_site(v)
+            {
+                consume_segment(index, v, directive, &mut missing)
             } else {
                 visit(v, role, bindings, &mut row, &mut terminal)
             };
@@ -272,6 +358,9 @@ fn traverse(
                 continue;
             }
             loop {
+                if unbound == Some(cursor.node()) {
+                    unbound = None;
+                }
                 if is_type(cursor.node()) {
                     enclosing.remove(0);
                 }
@@ -285,9 +374,15 @@ fn traverse(
             }
         }
         if terminal.is_some() {
-            return Err(format!("{path}: unvisited import target"));
+            failure.get_or_insert_with(|| format!("{path}: unvisited import target"));
         }
         rows.push(row);
+    }
+    if let Some(message) = failure {
+        return Err(message);
+    }
+    if !missing.is_empty() {
+        return Err("unvisited unbound import segment".into());
     }
     if imports.is_some_and(|mut i| i.next().is_some()) {
         return Err("unvisited bound import".into());
@@ -295,18 +390,39 @@ fn traverse(
     if !parts.is_empty() {
         return Err("unvisited declaration site".into());
     }
-    match failure {
-        Some(message) => Err(message),
-        None => Ok(rows),
-    }
+    Ok(rows)
 }
 
-// Match the terminal syntax node itself. A qualifier or a type argument
-// can denote a different original definition, even under the same spelling.
-fn import_terminal<'t>(
-    directive: Node<'t>,
-    import: &Import<'_>,
-) -> Result<Option<(Node<'t>, Name)>, String> {
+fn consume_segment(
+    index: &binding::CensusDeclarations<'_>,
+    v: Visit<'_>,
+    directive: Node<'_>,
+    pending: &mut &[binding::NoSymbol<'_>],
+) -> Result<(), String> {
+    let answer = index
+        .no_symbol(v.input(), v.node)?
+        .ok_or("missing segment evidence")?;
+    let (expected, rest) = pending.split_first().ok_or("unexpected unbound segment")?;
+    if v.node.kind() != "identifier"
+        || !matches!(answer.reason, binding::NoSymbolReason::MissingRoot)
+        || !policy::same_segment(
+            expected == &answer,
+            v.path == answer.site.path && v.path == answer.directive.path,
+            (
+                directive.start_byte(),
+                v.node.start_byte(),
+                v.node.end_byte(),
+            ),
+            (answer.directive.byte, answer.site.byte, answer.end_byte),
+        )
+    {
+        return Err("mismatched unbound import segment".into());
+    }
+    *pending = rest;
+    Ok(())
+}
+
+fn check_placement(directive: Node<'_>) -> Result<(), String> {
     // Tree-sitter also accepts using directives after declarations.
     // Roslyn discards these during error recovery. Earlier directives
     // have already passed this check in traversal order.
@@ -329,13 +445,33 @@ fn import_terminal<'t>(
             _ => return Err("misplaced using directive".into()),
         }
     }
+    Ok(())
+}
+
+// Match the terminal syntax node itself. A qualifier or a type argument
+// can denote a different original definition, even under the same spelling.
+fn import_terminal<'t>(
+    directive: Node<'t>,
+    import: &Import<'_>,
+    graph: bool,
+) -> Result<Option<(Node<'t>, Name)>, String> {
+    check_placement(directive)?;
     let original = match import.target.original_definition() {
         Target::Source(id) => Some(*id),
         _ => None,
     };
-    let Some(name) = policy::import_reference(import.is_static, import.alias.is_some(), original)
-    else {
-        return Ok(None);
+    let name = match policy::import_reference(import.is_static, import.alias.is_some(), original) {
+        Some(name) => name,
+        None if graph
+            && (import.is_static || import.alias.is_some())
+            && matches!(
+                import.target.original_definition(),
+                Target::Namespace(_) | Target::Metadata(_)
+            ) =>
+        {
+            Name::Other
+        }
+        None => return Ok(None),
     };
     let rhs = directive
         .named_children(&mut directive.walk())
@@ -344,6 +480,9 @@ fn import_terminal<'t>(
         .ok_or("missing using target")?;
     let terminal = match rhs.kind() {
         "qualified_name" | "alias_qualified_name" => rhs.child_by_field_name("name"),
+        // A predefined keyword has no ordinary simple-name visit.
+        // Contextual nint/nuint still go to the graph independently.
+        "predefined_type" if graph && name == Name::Other => return Ok(None),
         _ => Some(rhs),
     }
     .filter(|n| matches!(n.kind(), "identifier" | "generic_name"))

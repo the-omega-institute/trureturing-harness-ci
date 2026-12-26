@@ -1,5 +1,5 @@
-//! Site answers are typed fixtures. Syntax, declaration identities, grouping,
-//! traversal, query application and assertions run on the actual files.
+//! Callback tests use typed site fixtures. Graph tests use the native
+//! resolver with a bounded reference catalog and real selected files.
 use architecture_source_graph::binding::{Argument, Target};
 use architecture_type_census::{Bindings, Call, FailureKind, File, METHOD, Name, Outcome, Visit};
 use std::fs;
@@ -37,6 +37,16 @@ fn run_sites(
     resolver: &mut impl Bindings,
     imports: bool,
 ) -> architecture_type_census::Observation {
+    with_files(rows, |paths| {
+        if imports {
+            METHOD.execute_with_imports(paths, REFS, resolver)
+        } else {
+            METHOD.execute_bound(paths, REFS, resolver)
+        }
+    })
+}
+
+fn with_files<T>(rows: &[(&str, &str)], run: impl FnOnce(&[File<'_>]) -> T) -> T {
     let root = tempfile::tempdir().unwrap();
     let files: Vec<_> = rows
         .iter()
@@ -55,11 +65,7 @@ fn run_sites(
             full_path,
         })
         .collect();
-    if imports {
-        METHOD.execute_with_imports(&paths, REFS, resolver)
-    } else {
-        METHOD.execute_bound(&paths, REFS, resolver)
-    }
+    run(&paths)
 }
 
 #[derive(Default)]
@@ -846,4 +852,291 @@ fn same_spelling_keeps_the_alias_identifier_and_its_use_distinct() {
             assert_eq!(result.outcome, Outcome::Passed);
         }
     }
+}
+
+// The unit compilation has only the public System types in REFS and the
+// explicitly named occupied roots. The graph still resolves every site.
+struct Catalog {
+    public: Vec<String>,
+    roots: std::collections::BTreeSet<String>,
+}
+
+impl architecture_source_graph::binding::CensusReferences for Catalog {
+    fn public_types(&self) -> &[String] {
+        &self.public
+    }
+    fn occupied_roots(&self) -> &std::collections::BTreeSet<String> {
+        &self.roots
+    }
+}
+
+fn graph(rows: &[(&str, &str)]) -> architecture_type_census::Observation {
+    let catalog = Catalog {
+        public: REFS.iter().map(|s| s.to_string()).collect(),
+        roots: ["System".into(), "Hidden".into()].into(),
+    };
+    selected(rows, &catalog)
+}
+
+fn selected(rows: &[(&str, &str)], catalog: &Catalog) -> architecture_type_census::Observation {
+    with_files(rows, |files| METHOD.execute_graph(files, catalog))
+}
+
+#[test]
+fn graph_uses_original_source_ids_for_qualifiers_and_arguments() {
+    let types = "namespace N { public class K {} public class Box<T> {} } namespace M { public class K {} }";
+    let uses = "using A = N.K; using System.IO; class App { N.Box<A> f; File g; }";
+    let result = graph(&[(USE, uses), (PROD, types)]);
+    assert!(
+        matches!(
+            result.outcome,
+            Outcome::Failed {
+                kind: FailureKind::Assertion,
+                ..
+            }
+        ),
+        "{result:?}"
+    );
+    assert_eq!(result.census.len(), 1);
+    assert_eq!(result.census[0].qualified_name, "M.K");
+    assert!(result.census[0].reference_paths.is_empty());
+    let recovered = graph(&[(USE, "class App { N.Box<N.K> f; M.K g; }"), (PROD, types)]);
+    assert_eq!(recovered.outcome, Outcome::Passed);
+}
+
+#[test]
+fn graph_does_not_infer_an_import_argument_from_its_resolved_outer_type() {
+    let types = "namespace N { public class K {} public class Box<T> {} }";
+    let uses = "using A = N.Box<N.K>; class App { A f; }";
+    let result = graph(&[(USE, uses), (PROD, types)]);
+    assert!(
+        matches!(result.outcome, Outcome::Error { message } if message.starts_with(&format!("{USE}: byte 16:")))
+    );
+    assert!(result.census.is_empty());
+}
+
+#[test]
+fn graph_queries_static_calls_and_receivers_even_on_exact_collisions() {
+    let owner = "namespace N { public static class C { public static int F(int n) => 1; } }";
+    let call = "class Use { int Run() => N.C.F(1); }";
+    for duplicate in ["", owner] {
+        let result = graph(&[(USE, call), (PROD, owner), ("other.cs", duplicate)]);
+        assert_eq!(result.outcome, Outcome::Passed);
+        let test = graph(&[
+            ("tools/tests/T.cs", call),
+            (PROD, owner),
+            ("other.cs", duplicate),
+        ]);
+        assert_eq!(test.census.len(), 1, "{test:?}");
+        assert_eq!(test.census[0].reference_paths, ["tools/tests/T.cs"]);
+    }
+}
+
+#[test]
+fn graph_propagates_unknown_invocations_without_inventing_an_ordinary_call() {
+    let owner = "public static class C { public static int F(int n) => 1; }";
+    let bad = "class D { int Run(int x) => C.F(x); Missing late; }";
+    let result = graph(&[(PROD, owner), (USE, bad)]);
+    let first = format!("{USE}: byte {}:", bad.find("C.F").unwrap());
+    assert!(
+        matches!(&result.outcome,Outcome::Error{message} if message.starts_with(&first) && message.contains("argument")),
+        "{result:?}"
+    );
+    assert!(result.census.is_empty());
+    let retry = graph(&[
+        (PROD, owner),
+        (USE, "class D { int Run(int x) => C.F(1); }"),
+    ]);
+    assert_eq!(retry.test_id, result.test_id);
+    assert_eq!(retry.outcome, Outcome::Passed);
+}
+
+#[test]
+fn graph_merges_unbound_segments_and_bound_imports_in_file_order() {
+    let decl = (
+        PROD,
+        "namespace N { public class K {} public static class Lib {} }",
+    );
+    let source = "/* α */ using Lost.Δ.One; using A = N.K; using Lost.Δ.One;
+        using static N.Lib; using File = System.IO.File; using Lost.End;
+        class App { A f; File g; }";
+    let another = (
+        "A.cs",
+        "/* α */ using Lost.Δ.One; using System.IO; class Later { File f; }",
+    );
+    for rows in [
+        [(USE, source), another, decl],
+        [another, decl, (USE, source)],
+    ] {
+        let obs = graph(&rows);
+        assert_eq!(obs.outcome, Outcome::Passed);
+        let strict = imported(&rows, &mut Probe::default());
+        assert!(matches!(strict.outcome,Outcome::Error{ref message} if message.contains("Lost")));
+        assert_eq!(obs.test_id, strict.test_id);
+        assert_eq!(obs.display_name, strict.display_name);
+    }
+}
+
+#[test]
+fn graph_does_not_drop_the_file_or_a_later_use_with_the_same_spelling() {
+    let dead = (PROD, "public class K {}");
+    let test = (
+        "tools/tests/T.cs",
+        "using Absent.K; class Test { K field; }",
+    );
+    let obs = graph(&[test, dead]);
+    assert!(
+        matches!(
+            obs.outcome,
+            Outcome::Failed {
+                kind: FailureKind::Assertion,
+                ..
+            }
+        ),
+        "{obs:?}"
+    );
+    assert_eq!(obs.census[0].reference_paths, [test.0]);
+    let unused = graph(&[(USE, "using Absent.K; class D {}"), dead]);
+    assert!(unused.census[0].reference_paths.is_empty());
+    assert_eq!(graph(&[(USE, test.1), dead]).outcome, Outcome::Passed);
+
+    let bad = "using Absent.K; class D { Absent.K first; Other second; }";
+    let failure = graph(&[(USE, bad), dead]);
+    let first = format!("{USE}: byte {}:", bad.rfind("Absent").unwrap());
+    assert!(
+        matches!(&failure.outcome,Outcome::Error{message} if message.starts_with(&first)),
+        "{failure:?}"
+    );
+    assert!(failure.census.is_empty());
+    assert_eq!(graph(&[(USE, test.1), dead]).outcome, Outcome::Passed);
+}
+
+#[test]
+fn graph_requires_complete_evidence_and_excludes_uncertain_imports() {
+    let rows = [(USE, "using Missing.Root; class D {}")];
+    let incomplete = Catalog {
+        public: REFS.iter().map(|s| s.to_string()).collect(),
+        roots: ["Elsewhere".into()].into(),
+    };
+    let obs = selected(&rows, &incomplete);
+    assert!(matches!(obs.outcome,Outcome::Error{message} if message.contains("<references>")));
+    assert!(obs.census.is_empty());
+    for input in [
+        "using Hidden.Type;",
+        "using System.Unknown;",
+        "using A = Lost.Name;",
+        "using static Lost.Name;",
+        "global using Lost.Name;",
+        "namespace NS { using Lost.Name; }",
+        "using Q.Child; class Q<T> {}",
+        "using Absent.Root; class D { int P => Missing.F(); }",
+        "using Absent.Root; class D { int P => Unknown(); }",
+    ] {
+        let obs = graph(&[(USE, input)]);
+        assert!(
+            matches!(obs.outcome, Outcome::Error { .. }),
+            "{input}: {obs:?}"
+        );
+        assert!(obs.census.is_empty());
+    }
+    assert_eq!(graph(&rows).outcome, Outcome::Passed);
+}
+
+#[test]
+fn graph_keeps_primary_parameter_and_field_lookup_in_their_own_scopes() {
+    let owner = (
+        PROD,
+        "public class K {} public static class field { public static int Read(int n) => 1; }",
+    );
+    let body = "class D(K p) { class K {} int P => field.Read(1); }";
+    let failure = graph(&[owner, (USE, body)]);
+    assert!(matches!(failure.outcome, Outcome::Error { .. }));
+    assert!(failure.census.is_empty());
+    let fixed = body.replace("field.Read", "@field.Read");
+    let obs = graph(&[owner, (USE, &fixed)]);
+    assert_eq!(obs.outcome, Outcome::Passed);
+}
+
+#[test]
+fn graph_uncertain_identifier_boundaries_cannot_support_a_zero_reference_finding() {
+    let owner = "public class Kept {}";
+    for (use_site, declaration) in [
+        ("using Kept𝐀bc.T;", owner),
+        (r"using Kept\U0001D400bc.T;", owner),
+        ("using Kept.T;", "public class Kept𝐀bc {}"),
+        ("using Kept.T;", r"public class Kept\U0001D400bc {}"),
+    ] {
+        let result = graph(&[(USE, use_site), (PROD, declaration)]);
+        assert!(
+            matches!(result.outcome, Outcome::Error { .. }),
+            "{use_site} {declaration}: {result:?}"
+        );
+        assert!(result.census.is_empty());
+        let restored = graph(&[
+            (USE, "using Missing.Δ; class Use { Kept f; }"),
+            (PROD, owner),
+        ]);
+        assert_eq!(restored.outcome, Outcome::Passed);
+    }
+}
+
+#[test]
+fn graph_requires_segment_evidence_for_intrinsic_keywords() {
+    let owner = (PROD, "public class Kept {}");
+    for word in ["__arglist", "__makeref", "__reftype", "__refvalue"] {
+        for prefix in ["", "Missing."] {
+            let use_site = format!("using {prefix}{word}.T; class Use {{ Kept f; }}");
+            let result = graph(&[(USE, &use_site), owner]);
+            assert!(
+                matches!(result.outcome, Outcome::Error { .. }),
+                "{use_site}: {result:?}"
+            );
+            assert!(result.census.is_empty());
+            let escaped = format!("using {prefix}@{word}.T; class Use {{ Kept f; }}");
+            assert_eq!(graph(&[(USE, &escaped), owner]).outcome, Outcome::Passed);
+        }
+    }
+}
+
+#[test]
+fn selected_fifo_never_waits_for_a_writer_or_supplies_an_empty_source() {
+    use rustix::fs::{CWD, Mode, mkfifoat};
+    let dir = tempfile::tempdir().unwrap();
+    let path = dir.path().join("input");
+    let alias = dir.path().join("alias");
+    mkfifoat(CWD, &path, Mode::RUSR | Mode::WUSR).unwrap();
+    std::os::unix::fs::symlink(&path, &alias).unwrap();
+    for p in [&path, &alias] {
+        let files = [File {
+            relative_path: USE,
+            full_path: p,
+        }];
+        let result = METHOD.execute(&files, |_, _| panic!("binding a pipe"));
+        assert!(matches!(
+            result.outcome,
+            Outcome::Failed {
+                kind: FailureKind::InvalidOperation,
+                ..
+            }
+        ));
+        assert!(result.census.is_empty());
+    }
+    fs::remove_file(&path).unwrap();
+    fs::write(&path, b"class C {}").unwrap();
+    let files = [File {
+        relative_path: USE,
+        full_path: &alias,
+    }];
+    assert_eq!(
+        METHOD
+            .execute_graph(
+                &files,
+                &Catalog {
+                    public: REFS.iter().map(|s| s.to_string()).collect(),
+                    roots: ["System".into(), "Hidden".into()].into()
+                }
+            )
+            .outcome,
+        Outcome::Passed
+    );
 }
