@@ -45,13 +45,23 @@ pub enum Outcome {
 }
 
 #[derive(Clone, Debug, Eq, PartialEq)]
-pub struct Observation {
+pub enum TypedOutcome {
+    /// All outcomes except a strict decode failure on a failed inventory's stderr.
+    Standard(Outcome),
+    /// Complete xUnit diagnostic, including the exception type.
+    DecoderFallback { message: String },
+}
+
+pub type TypedObservation = Observation<TypedOutcome>;
+
+#[derive(Clone, Debug, Eq, PartialEq)]
+pub struct Observation<T = Outcome> {
     pub assembly: &'static str,
     pub class_name: &'static str,
     pub method_name: &'static str,
     pub test_id: &'static str,
     pub display_name: String,
-    pub outcome: Outcome,
+    pub outcome: T,
 }
 
 impl Case {
@@ -70,20 +80,35 @@ impl Case {
     pub fn display_name(self) -> String {
         format!("{CLASS}.{}", self.method_name())
     }
-    /// Call once inside the runner's timed closure for this identity.
+    /// Compatibility entry point. Failed inventory diagnostics use InvalidOperation.
     #[must_use]
     pub fn execute(self, inputs: Inputs<'_>) -> Observation {
+        self.observation(self.run(inputs).legacy())
+    }
+
+    /// Call once inside the runner's timed closure. Forward a DecoderFallback
+    /// message unchanged and use the existing mapping for Standard outcomes.
+    #[must_use]
+    pub fn execute_typed(self, inputs: Inputs<'_>) -> TypedObservation {
+        self.observation(self.run(inputs).typed())
+    }
+
+    fn run(self, inputs: Inputs<'_>) -> candidate::RawOutcome {
         let result = match self {
-            Self::Budget => budget::execute(inputs.lean_assembly),
+            Self::Budget => budget::execute(inputs.lean_assembly).map_err(Into::into),
             Self::Candidate => candidate::execute(inputs.checkout, inputs.git),
         };
+        result.err().unwrap_or_else(|| Outcome::Passed.into())
+    }
+
+    fn observation<T>(self, outcome: T) -> Observation<T> {
         Observation {
             assembly: "StrataLint.ArchitectureTests",
             class_name: CLASS,
             method_name: self.method_name(),
             display_name: self.display_name(),
             test_id: self.test_id(),
-            outcome: result.err().unwrap_or(Outcome::Passed),
+            outcome,
         }
     }
 }

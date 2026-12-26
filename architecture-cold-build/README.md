@@ -1,10 +1,18 @@
 # Cold-build architecture assertions
 
-The native project runner can call `Case::execute(Inputs)` once inside each
+Call `Case::execute_typed(Inputs)` once inside each
 selected method's timing interval. `CASES` follows the two start times in the
 [fixed ArchitectureTests invocation](https://github.com/the-omega-institute/trureturing-harness-ci/releases/tag/current-admission-v0.1.0-alpha.92.pr.459).
 The result has assembly, class name, method name, display name, full test ID
 and one typed outcome. The caller owns selection, timing and optional reports.
+
+`TypedObservation` preserves all five identity fields. For
+`TypedOutcome::Standard(outcome)`, use the existing `Outcome` mapping.
+For `TypedOutcome::DecoderFallback { message }`, record an executed failure
+and pass the complete message unchanged to the writer's `DecoderFallback`.
+The message includes `System.Text.DecoderFallbackException : ` exactly once.
+The compatibility entry point `Case::execute` keeps its original
+`InvalidOperation` classification for this diagnostic.
 
 ## Production inputs
 
@@ -38,7 +46,12 @@ effective, including global excludes.
    cleanup error propagates. The runner does not sweep other runs.
 
 Each projection streams the complete index and separately enumerates untracked
-paths. Each Git read has 120 seconds and a 64 MiB diagnostic limit. The untracked
+paths. Both commands decode stderr strictly only on a nonzero exit. Invalid UTF-8
+raises a decoder failure. Valid text, even an identical translation diagnostic,
+keeps its original `InvalidOperation` classification. A blank diagnostic uses
+the command's fallback. Earlier stream errors retain priority.
+
+Each Git read has 120 seconds and a 64 MiB diagnostic limit. The untracked
 listing also has a 64 MiB stdout bound. This fixture has no release pin,
 registered overlays or declared links. Init and add have a 300-second hang guard
 and 1 MiB per stream. Their timeout alone returns `Skipped` with the raw
@@ -58,7 +71,10 @@ The [registered checks](../.chrono-harness/projects.json) run the Rust tests
 with mocked external boundaries and verify [production decisions](src/policy.rs)
 with strict Verus. These cover exact pin, type and field selection given decoded
 inputs, literal flags, budget priority, path prefixes, step transitions, counts,
-exit codes, Git fault classification by step and cleanup retry decisions. The shared architecture policy supplies
+exit codes, Git fault classification by step and cleanup retry decisions.
+The [inventory policy](../ci-detect/src/policy.rs) verifies the exit guard and
+selection of a translation error, trimmed text or fallback given the decoder
+result. The shared architecture policy supplies
 verified ordered and byte comparisons and hang predicates. Trust boundaries
 include the issued identities, hash computation, metadata and text decoding,
 process and filesystem observations, diagnostic rendering and runner binding.

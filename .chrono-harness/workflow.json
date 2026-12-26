@@ -31,6 +31,7 @@
       "research-deposit-tests",
       "research-amend-tests",
       "compile-proof-tests",
+      "native-cache-project-tests",
       "trx-writer-tests",
       "architecture-copy-policy-tests",
       "architecture-policy-tests",
