@@ -11200,6 +11200,147 @@
           "to": "test:admission-judge-producer-tests"
         }
       ]
+    },
+    {
+      "path": "admission-build-work/.gitignore",
+      "owner": "host",
+      "surface": "product",
+      "cost": "unmeasured",
+      "edges": []
+    },
+    {
+      "path": "admission-build-work/Cargo.lock",
+      "owner": "admission-build-work",
+      "surface": "product",
+      "cost": "unmeasured",
+      "edges": [
+        {
+          "kind": "test-execution",
+          "to": "test:admission-build-work-tests"
+        }
+      ]
+    },
+    {
+      "path": "admission-build-work/Cargo.toml",
+      "owner": "admission-build-work",
+      "surface": "product",
+      "cost": "unmeasured",
+      "edges": [
+        {
+          "kind": "test-execution",
+          "to": "test:admission-build-work-tests"
+        }
+      ]
+    },
+    {
+      "path": "admission-build-work/LICENSE",
+      "owner": "host",
+      "surface": "documentation",
+      "cost": "unmeasured",
+      "edges": []
+    },
+    {
+      "path": "admission-build-work/README.md",
+      "owner": "host",
+      "surface": "documentation",
+      "cost": "unmeasured",
+      "edges": []
+    },
+    {
+      "path": "admission-build-work/build.rs",
+      "owner": "admission-build-work",
+      "surface": "product",
+      "cost": "unmeasured",
+      "edges": [
+        {
+          "kind": "test-execution",
+          "to": "test:admission-build-work-tests"
+        }
+      ]
+    },
+    {
+      "path": "admission-build-work/rust-toolchain.toml",
+      "owner": "admission-build-work",
+      "surface": "product",
+      "cost": "unmeasured",
+      "edges": [
+        {
+          "kind": "test-execution",
+          "to": "test:admission-build-work-tests"
+        }
+      ]
+    },
+    {
+      "path": "admission-build-work/src/fixture.rs",
+      "owner": "admission-build-work",
+      "surface": "product",
+      "cost": "unmeasured",
+      "edges": [
+        {
+          "kind": "test-execution",
+          "to": "test:admission-build-work-tests"
+        }
+      ]
+    },
+    {
+      "path": "admission-build-work/src/main.rs",
+      "owner": "admission-build-work",
+      "surface": "product",
+      "cost": "unmeasured",
+      "edges": [
+        {
+          "kind": "test-execution",
+          "to": "test:admission-build-work-tests"
+        }
+      ]
+    },
+    {
+      "path": "admission-build-work/src/policy.rs",
+      "owner": "admission-build-work",
+      "surface": "product",
+      "cost": "unmeasured",
+      "edges": [
+        {
+          "kind": "test-execution",
+          "to": "test:admission-build-work-tests"
+        }
+      ]
+    },
+    {
+      "path": "admission-build-work/src/process.rs",
+      "owner": "admission-build-work",
+      "surface": "product",
+      "cost": "unmeasured",
+      "edges": [
+        {
+          "kind": "test-execution",
+          "to": "test:admission-build-work-tests"
+        }
+      ]
+    },
+    {
+      "path": "admission-build-work/src/recorder.rs",
+      "owner": "admission-build-work",
+      "surface": "product",
+      "cost": "unmeasured",
+      "edges": [
+        {
+          "kind": "test-execution",
+          "to": "test:admission-build-work-tests"
+        }
+      ]
+    },
+    {
+      "path": "admission-build-work/tests/suite.rs",
+      "owner": "admission-build-work-tests",
+      "surface": "product",
+      "cost": "unmeasured",
+      "edges": [
+        {
+          "kind": "test-execution",
+          "to": "test:admission-build-work-tests"
+        }
+      ]
     }
   ],
   "project_edges": [],
@@ -11406,6 +11547,13 @@
       ],
       "timeout_seconds": 600,
       "output_limit_bytes": 2097152
+    },
+    "test:admission-build-work-tests": {
+      "operations": [
+        "test.admission-build-work"
+      ],
+      "timeout_seconds": 600,
+      "output_limit_bytes": 2097152
     }
   },
   "cost_models": {
@@ -11532,6 +11680,10 @@
     },
     {
       "test": "admission-judge-producer-tests",
+      "cost": "unmeasured"
+    },
+    {
+      "test": "admission-build-work-tests",
       "cost": "unmeasured"
     }
   ]

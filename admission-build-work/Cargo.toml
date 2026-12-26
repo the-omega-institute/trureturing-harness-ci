@@ -1,0 +1,24 @@
+[package]
+name = "admission-build-work"
+version = "0.1.0"
+edition = "2024"
+license = "Apache-2.0"
+publish = false
+autotests = false
+
+[[bin]]
+name = "trureturing-cache-publish-contracts"
+path = "src/main.rs"
+
+[dependencies]
+libc = "0.2"
+nix = { version = "=0.31.3", default-features = false, features = ["dir", "user"] }
+tempfile = "3"
+unicode-general-category = "=1.1.0"
+verus_builtin_macros = "=0.0.0-2026-11-22-0344"
+serde = "1"
+serde_json = { version = "1", features = ["float_roundtrip", "raw_value"] }
+pyo3 = { version = "=0.29.3", default-features = false, features = ["auto-initialize"] }
+
+[build-dependencies]
+pyo3-build-config = { version = "=0.29.3", features = ["resolve-config"] }
