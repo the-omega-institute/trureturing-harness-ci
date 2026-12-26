@@ -146,7 +146,7 @@ impl Inputs<'_> {
 }
 
 // Read only metadata. Never load a DLL, execute a method or resolve a transitive reference.
-fn references<'a>(bytes: &'a [u8], owner: &str) -> Result<Vec<&'a str>, String> {
+pub fn assembly_metadata<'a>(bytes: &'a [u8], owner: &str) -> Result<Metadata<'a>, String> {
     let image = PeImage::parse_with(bytes, Strictness::Strict).map_err(|e| e.to_string())?;
     // PeImage::metadata clips the directory size to the remaining section.
     // Require the full declared extent and one unambiguous table stream.
@@ -170,7 +170,14 @@ fn references<'a>(bytes: &'a [u8], owner: &str) -> Result<Vec<&'a str>, String> 
     if strings.str_opt(definition.name) != Some(owner) {
         return Err(format!("Expected assembly {owner}."));
     }
-    tables
+    Ok(metadata)
+}
+
+fn references<'a>(bytes: &'a [u8], owner: &str) -> Result<Vec<&'a str>, String> {
+    let metadata = assembly_metadata(bytes, owner)?;
+    let strings = metadata.strings();
+    metadata
+        .tables()
         .iter::<AssemblyRefRow>()
         .map(|(_, row)| {
             let index = row.map_err(|e| e.to_string())?.name;

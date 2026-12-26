@@ -34,6 +34,7 @@
       "architecture-copy-policy/target/",
       "architecture-policy/target/",
       "architecture-source-graph/target/",
+      "architecture-cold-build/target/",
       "architecture-inputs/target/",
       "architecture-type-census/target/",
       "check-fast-capacity/target/",
@@ -147,6 +148,12 @@
           "test:architecture-source-graph-tests"
         ],
         "report_path": ".chrono-harness/state/architecture-source-graph-tests/check.json"
+      },
+      "architecture-cold-build-tests": {
+        "tests": [
+          "test:architecture-cold-build-tests"
+        ],
+        "report_path": ".chrono-harness/state/architecture-cold-build-tests/check.json"
       },
       "architecture-inputs-tests": {
         "tests": [
