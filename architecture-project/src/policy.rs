@@ -312,6 +312,69 @@ pub(crate) fn definition_kind(
     Some((public, public && (flags & 0x20) != 0))
 }
 
+/// A direct interface implementation must preserve the entire constructed
+/// signature, including the distinction between !0, !!0 and a closed argument.
+pub(crate) fn direct_conversion(
+    byref_like: bool, actual: &[u8], required: &[u8],
+) -> (ok: bool)
+    ensures ok == (!byref_like && required.len() > 0 && actual@ == required@),
+{
+    !byref_like && !required.is_empty() && same_bytes(actual, required)
+}
+
+/// ECMA-335 II.23.1.10. The binding surface accepts public static methods
+/// with the extension marker, and ordinary public instance methods.
+pub(crate) fn callable_member(
+    flags: u16, extension: bool, marked: bool, ordinary: bool,
+) -> (ok: bool)
+    ensures ok == ((flags & 7u16) == 6 && ((flags & 0x10u16) != 0) == extension
+        && marked == extension && (flags & 0x1c00u16) == 0 && ordinary),
+{
+    flags & 7 == 6 && (flags & 0x10 != 0) == extension && extension == marked
+        && flags & 0x1c00 == 0 && ordinary
+}
+
+/// The caller rejects every unsupported or duplicate overload. The first
+/// signature is mandatory only when claiming a particular extension method.
+pub(crate) fn overload_set(extension: bool, count: usize, first: bool) -> (ok: bool)
+    ensures ok == (count > 0 && (extension ==> first)),
+{
+    count != 0 && (!extension || first)
+}
+
+/// A public method with the same name competes with the required value.
+/// Reject reserved access flags as well. Static and instance methods both count.
+pub(crate) fn ordinal_method_conflict(flags: u16, name: &[u8]) -> (conflict: bool)
+    ensures conflict == ((flags & 7u16) >= 6 && name@ == "Ordinal".spec_bytes()),
+{
+    flags & 7 >= 6 && same_bytes(name, "Ordinal".as_bytes())
+}
+
+/// A partial selection cannot substantiate a positive extension query.
+pub(crate) fn complete_extensions(
+    runtime: bool, collections: bool, facts: &[bool],
+) -> (ok: bool)
+    ensures ok == (runtime && collections && facts.len() == 9
+        && (forall|i: int| 0 <= i < facts.len() ==> facts@[i])),
+{
+    if !runtime || !collections || facts.len() != 9 {
+        return false;
+    }
+    let mut i: usize = 0;
+    while i < facts.len()
+        invariant
+            i <= facts.len(),
+            forall|k: int| 0 <= k < i ==> facts@[k],
+        decreases facts.len() - i,
+    {
+        if !facts[i] {
+            return false;
+        }
+        i += 1;
+    }
+    true
+}
+
 /// Every declaration must be accounted for by an inspected image or an
 /// identical repeat. An empty observation cannot authorize exclusion.
 pub(crate) fn complete_roots(

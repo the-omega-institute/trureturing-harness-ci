@@ -1,4 +1,7 @@
 //! Scoped platform metadata. Only [reference_facts] inspects occupied roots.
+mod extensions;
+pub use extensions::ExtensionFacts;
+
 use crate::policy::{self, MetadataRoot, ReferenceStep};
 use architecture_policy::dependencies::assembly_metadata;
 use cildec::{
@@ -164,6 +167,7 @@ pub struct ReferenceFacts {
 struct CensusFacts {
     occupied_roots: BTreeSet<String>,
     public_interfaces: BTreeSet<String>,
+    extensions: extensions::Evidence,
 }
 
 impl ReferenceFacts {
@@ -176,6 +180,12 @@ impl ReferenceFacts {
     /// arities in [Self::public_types]. This does not establish implementations.
     pub fn public_interfaces(&self) -> &BTreeSet<String> {
         &self.census.public_interfaces
+    }
+
+    /// The supported framework conversions and member signatures from this
+    /// selection. Missing evidence affects only queries requiring these facts.
+    pub fn extension_facts(&self) -> Result<ExtensionFacts, String> {
+        self.census.extensions.facts()
     }
 
     /// Top-level namespace and global type names, independent of accessibility
@@ -255,7 +265,10 @@ fn read_selected(
             }
             let bytes = architecture_checkout::read_input(item.path).map_err(|e| e.to_string())?;
             authenticated(item, owner, &bytes)
-                .and_then(|metadata| add_types(&metadata, owner, &mut types, census.as_deref_mut()))
+                .and_then(|metadata| {
+                    let runtime = if scope == "framework" { framework } else { &[] };
+                    add_types(&metadata, owner, &mut types, census.as_deref_mut(), runtime)
+                })
                 .map_err(|e| format!("{}: {e}", item.path.display()))?;
             inspected += 1;
         }
@@ -361,7 +374,11 @@ fn add_types<'a>(
     owner: &'a str,
     types: &mut BTreeMap<String, &'a str>,
     mut census: Option<&mut CensusFacts>,
+    framework: &[Assembly<'_>],
 ) -> Result<(), String> {
+    let mut image = census
+        .as_ref()
+        .and_then(|_| extensions::Image::new(metadata, owner, framework));
     let tables = metadata.tables();
     let strings = metadata.strings();
     let count = tables.row_count(TableId::TypeDef);
@@ -407,6 +424,9 @@ fn add_types<'a>(
                     if interface && let Some(facts) = census.as_deref_mut() {
                         facts.public_interfaces.insert(entry.key().clone());
                     }
+                    if let Some(image) = &mut image {
+                        image.definition(entry.key(), id);
+                    }
                     entry.insert(owner);
                 }
                 Entry::Occupied(entry) => {
@@ -420,7 +440,10 @@ fn add_types<'a>(
         }
     }
     if let Some(census) = census {
-        add_exports(metadata, &mut census.occupied_roots)?;
+        add_exports(metadata, &mut census.occupied_roots, image.as_mut())?;
+        if let Some(image) = image {
+            census.extensions.observe(image);
+        }
     }
     Ok(())
 }
@@ -463,7 +486,11 @@ fn add_root(
     Ok(())
 }
 
-fn add_exports(metadata: &Metadata<'_>, roots: &mut BTreeSet<String>) -> Result<(), String> {
+fn add_exports(
+    metadata: &Metadata<'_>,
+    roots: &mut BTreeSet<String>,
+    mut image: Option<&mut extensions::Image<'_, '_>>,
+) -> Result<(), String> {
     let tables = metadata.tables();
     let strings = metadata.strings();
     let module = tables.module(1).map_err(invalid)?;
@@ -516,6 +543,11 @@ fn add_exports(metadata: &Metadata<'_>, roots: &mut BTreeSet<String>) -> Result<
         let ns = strings.str(row.type_namespace).map_err(invalid)?;
         let name = strings.str(row.type_name).map_err(invalid)?;
         add_root(roots, ns, name, false, parent != 0)?;
+        if parent == 0
+            && let Some(image) = &mut image
+        {
+            image.forwarder(ns, name, row.implementation);
+        }
         parents.push(parent);
     }
     // A child may precede its parent. Mark each path with its starting row
@@ -1112,6 +1144,7 @@ mod tests {
             };
             let original = plain.facts().unwrap();
             assert!(original.public_interfaces().is_empty());
+            assert!(original.extension_facts().is_err());
             let check = |facts: &ReferenceFacts| {
                 assert_eq!(facts.public_types(), original.public_types());
                 assert_eq!(facts.occupied_roots(), original.occupied_roots());
