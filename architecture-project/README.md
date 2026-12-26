@@ -137,6 +137,31 @@ does not identify an interface. Implementation relationships require
 separate evidence. All three views share one authenticated read of
 each assembly.
 
+`ReferenceFacts::extension_facts()` returns the supported framework
+relationships for extension lookup. The reader resolves the signatures
+against the authenticated framework definitions, assembly references
+and forwarders during the same read. It checks the following facts.
+
+- `ImmutableArray<T>` implements `IEnumerable<T>` and `HashSet<T>`
+  implements `IReadOnlySet<T>` with the original type parameter. Neither
+  implementation is byref-like.
+- The public instance overloads of `String.StartsWith` have supported
+  ordinary signatures. `StringComparison.Ordinal` is an enum constant.
+  The static `StringComparer.Ordinal` getter returns a comparer that
+  implements `IEqualityComparer<string>`. A public method named `Ordinal`
+  on the declaring type prevents the corresponding value lookup.
+- Both `Select` methods accept the one-argument selector. The reader
+  checks their result types, the comparer overload of `ToHashSet` and
+  the enumerable overload of `ToImmutableArray`, including extension
+  markers and generic argument positions.
+
+A missing relation or unsupported overload makes this query return
+`Err`. The existing name, interface and root views remain available
+when their own checks pass. The caller decides source applicability.
+Verus checks signature equality, member eligibility, overload presence
+and completeness on supplied facts. Metadata lookup, signature
+construction and C# overload resolution are outside that proof.
+
 Each top-level definition, including an inaccessible one, contributes
 its first namespace segment or its global type name without CLR arity.
 Names are case-sensitive. A forwarder occupies its declared root even
