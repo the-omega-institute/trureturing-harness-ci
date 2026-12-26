@@ -4417,6 +4417,30 @@
       ]
     },
     {
+      "path": "architecture-source-graph/src/policy/extension_witness.rs",
+      "owner": "architecture-source-graph",
+      "surface": "product",
+      "cost": "unmeasured",
+      "edges": [
+        {
+          "kind": "test-execution",
+          "to": "test:architecture-source-graph-tests"
+        },
+        {
+          "kind": "test-execution",
+          "to": "test:architecture-type-census-tests"
+        },
+        {
+          "kind": "test-execution",
+          "to": "test:architecture-entries-tests"
+        },
+        {
+          "kind": "test-execution",
+          "to": "test:architecture-project-tests"
+        }
+      ]
+    },
+    {
       "path": "architecture-source-graph/src/binding.rs",
       "owner": "architecture-source-graph",
       "surface": "product",
@@ -4585,6 +4609,30 @@
       ]
     },
     {
+      "path": "architecture-source-graph/src/binding/extension_witness.rs",
+      "owner": "architecture-source-graph",
+      "surface": "product",
+      "cost": "unmeasured",
+      "edges": [
+        {
+          "kind": "test-execution",
+          "to": "test:architecture-source-graph-tests"
+        },
+        {
+          "kind": "test-execution",
+          "to": "test:architecture-type-census-tests"
+        },
+        {
+          "kind": "test-execution",
+          "to": "test:architecture-entries-tests"
+        },
+        {
+          "kind": "test-execution",
+          "to": "test:architecture-project-tests"
+        }
+      ]
+    },
+    {
       "path": "architecture-source-graph/src/graph.rs",
       "owner": "architecture-source-graph",
       "surface": "product",
@@ -4730,6 +4778,18 @@
     },
     {
       "path": "architecture-source-graph/tests/extensions.rs",
+      "owner": "architecture-source-graph-tests",
+      "surface": "product",
+      "cost": "unmeasured",
+      "edges": [
+        {
+          "kind": "test-execution",
+          "to": "test:architecture-source-graph-tests"
+        }
+      ]
+    },
+    {
+      "path": "architecture-source-graph/tests/extension_witness.rs",
       "owner": "architecture-source-graph-tests",
       "surface": "product",
       "cost": "unmeasured",
