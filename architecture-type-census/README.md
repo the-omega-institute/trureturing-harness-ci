@@ -3,12 +3,35 @@
 This library implements the assertion and the type census over bound observations for
 [ProductionTypesAreNotReferencedOnlyByTests](https://github.com/the-omega-institute/trureturing-tools/blob/372fa6de8bc85967fceddb2be5e3226894c80fa1/tools/tests/StrataLint.ArchitectureTests/ProductionReachability/ProductionTypesReferencedOnlyByTestsTests.cs).
 The library uses the [shared declaration index](../architecture-source-graph/src/binding.rs).
-The native graph covers a subset of expressions. The
-[project runner](../architecture-project/src/native.rs) maps an
-incomplete binding to an error and keeps running independent cases.
+The [project runner](../architecture-project/src/native.rs) requires the
+assertion outcome. Other callers can request the complete list of findings.
 The library has no command, fallback parser, archived answer or result exporter.
 
-## Native graph entry
+## Assertion outcome
+
+The project calls `METHOD.decide_graph_with(&files, acquire)`. A source
+read failure stops before reference acquisition. A failure in acquisition,
+declaration indexing, syntax, conditional scope, import alignment or source
+identity stops the decision even when other references are sufficient.
+
+Each distinct production type needs a confirmed reference outside
+`tools/tests/`, a qualifying runtime entry or the exact allowance below.
+An unresolved name or invocation supplies no evidence. Once every candidate
+is covered, learning about additional uses cannot invalidate a confirmed
+use, change a declaration or remove an exemption. The caller receives
+`Passed` without a provisional census. Otherwise a remaining site error
+prevents an assertion failure and the runner reports an error. With full
+binding the assertion lists all findings, including allowed entries.
+
+When the ordinary query cannot resolve a production use, the assertion
+may still establish a source type at an identifier or an extension owner
+at an invocation. Both queries use the current source node and graph.
+Interface identities and framework method signatures come from the same
+authenticated assembly selection. A missing fact leaves the site unresolved.
+The owner of a grouped extension needs a call from outside the owner's
+lexical type chain. A matching method name alone supplies no evidence.
+
+## Complete census
 
 `METHOD.execute_graph(&files, &references)` runs the same assertion with
 the [census query](../architecture-source-graph/src/binding.rs) as the
@@ -18,7 +41,7 @@ assembly selection. The public type list cannot establish the absence of
 an inaccessible type, a namespace or an export. Do not supplement missing
 references with assemblies from a different project.
 
-The project runner uses `METHOD.execute_graph_with(&files, acquire)` to
+Use `METHOD.execute_graph_with(&files, acquire)` to
 acquire one reference selection after every selected source has been
 read. The closure runs exactly once if the reads succeed. A read failure
 reports a failed method without calling it. An acquisition error stops
@@ -137,7 +160,8 @@ ordered segment matching given the file and span facts, extension targets, lexic
 containment, the Main signature test, vacuous and nonempty reference
 classification, source ID bounds, positional modes, propagation of pattern
 roles and the call decision given the syntax facts, exact allowance and
-the final universal decision. Enumeration, file decoding, syntax extraction,
+the final decision over one flag per candidate. It also proves that adding
+references cannot undo an existing non-test use or a runtime exemption. Enumeration, file decoding, syntax extraction,
 semantic facts including import resolution, symbol interning, joins,
 witness sets, ordering and rendering remain trusted. The lower-level
 `METHOD.execute(&files, resolve)` accepts complete bound rows and trusts their in-file coverage. The
@@ -145,8 +169,9 @@ witness sets, ordering and rendering remain trusted. The lower-level
 site answers. The [policy tests](tests/production.rs) exercise the row
 interface. These interfaces cannot detect an incorrect semantic answer for an
 otherwise valid site. The parser's node coverage and lexical containment
-are tested boundaries. Full qualification requires complete semantic
-coverage on the selected inputs and an actual runner call.
+are tested boundaries. The assertion requires a sound decision on the
+selected inputs and an actual runner call. A complete census additionally
+requires every relevant site to resolve.
 
 Run the registered build and tests with the pinned toolchain in this directory.
 

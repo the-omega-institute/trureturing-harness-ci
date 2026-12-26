@@ -190,7 +190,7 @@ impl Method {
         references: &impl binding::CensusReferences,
     ) -> Observation {
         self.execute(files, |sources, implicit| {
-            bind_graph(sources, implicit, references)
+            bind_graph(sources, implicit, references, Coverage::Complete)
         })
     }
 
@@ -203,8 +203,38 @@ impl Method {
     ) -> Observation {
         self.execute(files, |sources, implicit| {
             let references = acquire()?;
-            bind_graph(sources, implicit, &references)
+            bind_graph(sources, implicit, &references, Coverage::Complete)
         })
+    }
+
+    /// Return only the assertion outcome. Once every production type has
+    /// a qualifying use or an exemption, unresolved uses cannot change it.
+    /// Call execute_graph_with instead when the findings are needed.
+    #[must_use]
+    pub fn decide_graph_with<R: binding::CensusReferences>(
+        &self,
+        files: &[File<'_>],
+        acquire: impl FnOnce() -> Result<R, String>,
+    ) -> crate::Outcome {
+        let sources = match crate::read_sources(files) {
+            Ok(sources) => sources,
+            Err(failure) => return failure,
+        };
+        let mut first = None;
+        let result = acquire()
+            .and_then(|references| {
+                bind_graph(
+                    &sources,
+                    crate::IMPLICIT_USINGS,
+                    &references,
+                    Coverage::Assertion(&mut first),
+                )
+            })
+            .and_then(|bound| crate::census::inspect(&sources, bound, first));
+        match result {
+            Ok((outcome, _)) => outcome,
+            Err(message) => crate::Outcome::Error { message },
+        }
     }
 
     /// Read and bind the selected compilation once. The binding provider
@@ -242,7 +272,7 @@ impl Method {
         self.execute(files, |sources, implicit| {
             let d = binding::declarations(&inputs(sources), implicit, references)
                 .map_err(|e| e.to_string())?;
-            traverse(sources, &d, bindings, imports)
+            traverse(sources, &d, bindings, imports, Coverage::Complete)
         })
     }
 }
@@ -251,6 +281,7 @@ fn bind_graph(
     sources: &[Source<'_>],
     implicit: &str,
     references: &impl binding::CensusReferences,
+    coverage: Coverage<'_>,
 ) -> Result<Vec<BoundFile>, String> {
     let index = binding::census_declarations(&inputs(sources), implicit, references)
         .map_err(|e| e.to_string())?;
@@ -259,6 +290,7 @@ fn bind_graph(
         index.declarations(),
         &mut Graph,
         Imports::Census(&index),
+        coverage,
     )
 }
 
@@ -278,11 +310,38 @@ enum Imports<'a> {
     Census(&'a binding::CensusDeclarations<'a>),
 }
 
+// Only a missing semantic answer about a use may be deferred. Invalid
+// declarations, imports, graph IDs and syntax always invalidate the run.
+enum Coverage<'a> {
+    Complete,
+    Assertion(&'a mut Option<String>),
+}
+
+impl Coverage<'_> {
+    fn answer<T>(
+        &mut self,
+        site: Visit<'_>,
+        result: Result<T, String>,
+    ) -> Result<Option<T>, String> {
+        match (self, result) {
+            (_, Ok(value)) => Ok(Some(value)),
+            (Self::Complete, Err(message)) => Err(message),
+            (Self::Assertion(first), Err(message)) => {
+                first.get_or_insert_with(|| {
+                    format!("{}: byte {}: {message}", site.path, site.node.start_byte())
+                });
+                Ok(None)
+            }
+        }
+    }
+}
+
 fn traverse(
     sources: &[Source<'_>],
     d: &Declarations<'_>,
     bindings: &mut impl Bindings,
     mode: Imports<'_>,
+    mut coverage: Coverage<'_>,
 ) -> Result<Vec<BoundFile>, String> {
     // Both streams follow the selected file order, then the original byte.
     let mut imports = (!matches!(mode, Imports::None)).then(|| d.imports.iter());
@@ -294,11 +353,18 @@ fn traverse(
     let mut parts = HashMap::new();
     for ty in &d.types {
         for site in &ty.parts {
-            parts.insert((site.path, site.byte), ty.id);
+            if parts.insert((site.path, site.byte), ty.id).is_some() {
+                return Err("duplicate source declaration site".into());
+            }
         }
     }
     for group in &d.extensions {
-        parts.insert((group.site.path, group.site.byte), group.id);
+        if parts
+            .insert((group.site.path, group.site.byte), group.id)
+            .is_some()
+        {
+            return Err("duplicate extension declaration site".into());
+        }
     }
     let mut parser = Parser::new();
     parser
@@ -335,7 +401,25 @@ fn traverse(
                     .remove(&key)
                     .ok_or_else(|| format!("{path}: byte {}: missing declaration", key.1))?;
                 enclosing.insert(0, id);
-                if let Some(ty) = d.types.get(id as usize) {
+                if node.kind() != "extension_declaration" {
+                    // The graph distinguishes record structs within the
+                    // grammar's shared record declaration node.
+                    let kind = if node.kind() == "record_declaration"
+                        && node
+                            .children(&mut node.walk())
+                            .any(|n| n.kind() == "struct")
+                    {
+                        "record_struct"
+                    } else {
+                        node.kind()
+                    };
+                    let ty = d
+                        .types
+                        .get(id as usize)
+                        .filter(|ty| ty.id == id && ty.kind == kind)
+                        .ok_or_else(|| {
+                            format!("{path}: byte {}: inconsistent declaration", key.1)
+                        })?;
                     row.declarations.push(declaration(d, ty));
                 }
             }
@@ -369,7 +453,7 @@ fn traverse(
             {
                 consume_segment(index, v, directive, &mut missing)
             } else {
-                visit(v, role, bindings, &mut row, &mut terminal)
+                visit(v, role, bindings, &mut row, &mut terminal, &mut coverage)
             };
             if let Err(message) = result {
                 failure.get_or_insert_with(|| format!("{path}: byte {}: {message}", key.1));
@@ -517,6 +601,7 @@ fn visit(
     bindings: &mut impl Bindings,
     row: &mut BoundFile,
     terminal: &mut Option<(Node<'_>, Name)>,
+    coverage: &mut Coverage<'_>,
 ) -> Result<(), String> {
     match v.node.kind() {
         "preproc_if" | "preproc_else" | "preproc_elif" | "preproc_define" | "preproc_undef" => {
@@ -526,18 +611,44 @@ fn visit(
             let name = match *terminal {
                 Some((target, name)) if target == v.node => {
                     *terminal = None;
-                    name
+                    Some(name)
                 }
-                _ => bindings.name(v)?,
+                _ => coverage.answer(v, bindings.name(v))?.or_else(|| {
+                    // Only assertion mode can defer a site. A positive query
+                    // may credit the original source type, never claim absence.
+                    if v.node.kind() != "identifier" || policy::test_path(v.path.as_bytes()) {
+                        return None;
+                    }
+                    v.declarations
+                        .type_witness(v.input(), v.node)
+                        .ok()
+                        .map(Name::NamedType)
+                }),
             };
-            if let Some(id) = policy::referenced_type(name) {
+            if let Some(name) = name
+                && let Some(id) = policy::referenced_type(name)
+            {
                 v.check_type(id)?;
                 row.names.push(name);
             }
         }
         _ if matches!(role, Role::Call) => {
-            let call = bindings.invocation(v)?;
-            row.invocations.push(v.attribute(call)?);
+            let call = coverage.answer(v, bindings.invocation(v))?.or_else(|| {
+                if policy::test_path(v.path.as_bytes()) {
+                    return None;
+                }
+                let hit = v.declarations.extension_witness(v.input(), v.node).ok()?;
+                Some(match hit.owner {
+                    binding::ExtensionOwner::Reduced(id) => Call::Reduced(id),
+                    binding::ExtensionOwner::Extension(id) => Call::Extension(id),
+                    binding::ExtensionOwner::Group(id) => Call::Group(id),
+                })
+            });
+            if let Some(call) = call
+                && !matches!(call, Call::Other)
+            {
+                row.invocations.push(v.attribute(call)?);
+            }
         }
         _ => {}
     }
