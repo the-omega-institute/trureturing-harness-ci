@@ -163,6 +163,195 @@
       ]
     },
     {
+      "path": ".github/workflows/repository-contract-project.yml",
+      "owner": "host",
+      "surface": "product",
+      "cost": "unmeasured",
+      "edges": []
+    },
+    {
+      "path": "repository-contract-project/.gitignore",
+      "owner": "host",
+      "surface": "product",
+      "cost": "unmeasured",
+      "edges": []
+    },
+    {
+      "path": "repository-contract-project/Cargo.toml",
+      "owner": "repository-contract-project",
+      "surface": "product",
+      "cost": "unmeasured",
+      "edges": [
+        {
+          "kind": "test-execution",
+          "to": "test:repository-contract-project-tests"
+        }
+      ]
+    },
+    {
+      "path": "repository-contract-project/Cargo.lock",
+      "owner": "repository-contract-project",
+      "surface": "product",
+      "cost": "unmeasured",
+      "edges": [
+        {
+          "kind": "test-execution",
+          "to": "test:repository-contract-project-tests"
+        }
+      ]
+    },
+    {
+      "path": "repository-contract-project/LICENSE",
+      "owner": "repository-contract-project",
+      "surface": "product",
+      "cost": "unmeasured",
+      "edges": [
+        {
+          "kind": "test-execution",
+          "to": "test:repository-contract-project-tests"
+        }
+      ]
+    },
+    {
+      "path": "repository-contract-project/README.md",
+      "owner": "host",
+      "surface": "documentation",
+      "cost": "unmeasured",
+      "edges": []
+    },
+    {
+      "path": "repository-contract-project/rust-toolchain.toml",
+      "owner": "repository-contract-project",
+      "surface": "product",
+      "cost": "unmeasured",
+      "edges": [
+        {
+          "kind": "test-execution",
+          "to": "test:repository-contract-project-tests"
+        }
+      ]
+    },
+    {
+      "path": "repository-contract-project/inputs.sha256",
+      "owner": "repository-contract-project",
+      "surface": "product",
+      "cost": "unmeasured",
+      "edges": [
+        {
+          "kind": "test-execution",
+          "to": "test:repository-contract-project-tests"
+        }
+      ]
+    },
+    {
+      "path": "repository-contract-project/src/main.rs",
+      "owner": "repository-contract-project",
+      "surface": "product",
+      "cost": "unmeasured",
+      "edges": [
+        {
+          "kind": "test-execution",
+          "to": "test:repository-contract-project-tests"
+        }
+      ]
+    },
+    {
+      "path": "repository-contract-project/src/lib.rs",
+      "owner": "repository-contract-project",
+      "surface": "product",
+      "cost": "unmeasured",
+      "edges": [
+        {
+          "kind": "test-execution",
+          "to": "test:repository-contract-project-tests"
+        }
+      ]
+    },
+    {
+      "path": "repository-contract-project/src/policy.rs",
+      "owner": "repository-contract-project",
+      "surface": "product",
+      "cost": "unmeasured",
+      "edges": [
+        {
+          "kind": "test-execution",
+          "to": "test:repository-contract-project-tests"
+        }
+      ]
+    },
+    {
+      "path": "repository-contract-project/src/filter.rs",
+      "owner": "repository-contract-project",
+      "surface": "product",
+      "cost": "unmeasured",
+      "edges": [
+        {
+          "kind": "test-execution",
+          "to": "test:repository-contract-project-tests"
+        }
+      ]
+    },
+    {
+      "path": "repository-contract-project/src/callers.rs",
+      "owner": "repository-contract-project",
+      "surface": "product",
+      "cost": "unmeasured",
+      "edges": [
+        {
+          "kind": "test-execution",
+          "to": "test:repository-contract-project-tests"
+        }
+      ]
+    },
+    {
+      "path": "repository-contract-project/src/make.rs",
+      "owner": "repository-contract-project",
+      "surface": "product",
+      "cost": "unmeasured",
+      "edges": [
+        {
+          "kind": "test-execution",
+          "to": "test:repository-contract-project-tests"
+        }
+      ]
+    },
+    {
+      "path": "repository-contract-project/src/inputs.rs",
+      "owner": "repository-contract-project",
+      "surface": "product",
+      "cost": "unmeasured",
+      "edges": [
+        {
+          "kind": "test-execution",
+          "to": "test:repository-contract-project-tests"
+        }
+      ]
+    },
+    {
+      "path": "repository-contract-project/src/prepare.rs",
+      "owner": "repository-contract-project",
+      "surface": "product",
+      "cost": "unmeasured",
+      "edges": [
+        {
+          "kind": "test-execution",
+          "to": "test:repository-contract-project-tests"
+        }
+      ]
+    },
+    {
+      "path": "repository-contract-project/tests/command.rs",
+      "owner": "repository-contract-project-tests",
+      "surface": "product",
+      "cost": "unmeasured",
+      "edges": [
+        {
+          "kind": "test-execution",
+          "to": "test:repository-contract-project-tests"
+        }
+      ]
+    },
+    {
       "path": ".github/workflows/native-cache-project.yml",
       "owner": "host",
       "surface": "product",
@@ -3969,6 +4158,10 @@
         {
           "kind": "test-execution",
           "to": "test:native-cache-project-tests"
+        },
+        {
+          "kind": "test-execution",
+          "to": "test:repository-contract-project-tests"
         }
       ]
     },
@@ -4019,6 +4212,10 @@
         {
           "kind": "test-execution",
           "to": "test:native-cache-project-tests"
+        },
+        {
+          "kind": "test-execution",
+          "to": "test:repository-contract-project-tests"
         }
       ]
     },
@@ -4043,6 +4240,10 @@
         {
           "kind": "test-execution",
           "to": "test:native-cache-project-tests"
+        },
+        {
+          "kind": "test-execution",
+          "to": "test:repository-contract-project-tests"
         }
       ]
     },
@@ -4067,6 +4268,10 @@
         {
           "kind": "test-execution",
           "to": "test:native-cache-project-tests"
+        },
+        {
+          "kind": "test-execution",
+          "to": "test:repository-contract-project-tests"
         }
       ]
     },
@@ -11504,6 +11709,13 @@
       "timeout_seconds": 600,
       "output_limit_bytes": 2097152
     },
+    "test:repository-contract-project-tests": {
+      "operations": [
+        "test.repository-contract-project"
+      ],
+      "timeout_seconds": 600,
+      "output_limit_bytes": 2097152
+    },
     "test:native-cache-project-tests": {
       "operations": [
         "test.native-cache-project"
@@ -11775,6 +11987,10 @@
     },
     {
       "test": "compile-proof-tests",
+      "cost": "unmeasured"
+    },
+    {
+      "test": "repository-contract-project-tests",
       "cost": "unmeasured"
     },
     {

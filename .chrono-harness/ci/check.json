@@ -31,6 +31,7 @@
       "research-deposit/target/",
       "research-amend/target/",
       "compile-proof/target/",
+      "repository-contract-project/target/",
       "native-cache-project/target/",
       "trx-writer/target/",
       "architecture-copy-policy/target/",
@@ -65,6 +66,12 @@
           "test:compile-proof-tests"
         ],
         "report_path": ".chrono-harness/state/compile-proof-tests/check.json"
+      },
+      "repository-contract-project-tests": {
+        "tests": [
+          "test:repository-contract-project-tests"
+        ],
+        "report_path": ".chrono-harness/state/repository-contract-project-tests/check.json"
       },
       "native-cache-project-tests": {
         "tests": [
