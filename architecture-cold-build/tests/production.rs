@@ -1,7 +1,7 @@
 //! Mock only the external Git boundary. Use real private files, text decoding,
 //! finding collection and production assertion order.
 use super::*;
-use crate::{CASES, Case, Inputs};
+use crate::{CASES, Case, Check, Inputs};
 use std::{cell::Cell, io};
 
 #[test]
@@ -26,6 +26,13 @@ fn selection_and_failure_identity_are_independent() {
         ),
     ] {
         let row = case.execute(inputs);
+        let typed = case.execute_typed(inputs);
+        assert_eq!(typed.assembly, row.assembly);
+        assert_eq!(typed.class_name, row.class_name);
+        assert_eq!(typed.method_name, row.method_name);
+        assert_eq!(typed.display_name, row.display_name);
+        assert_eq!(typed.test_id, row.test_id);
+        assert_eq!(typed.outcome, TypedOutcome::Standard(row.outcome.clone()));
         assert_eq!(row.assembly, "StrataLint.ArchitectureTests");
         assert_eq!(
             row.class_name,
@@ -93,8 +100,9 @@ fn observe(
     let mut reads = 0;
     let result = fixture(dir.path(), setup, |root| {
         reads += 1;
-        inventory(reads, root)
-    });
+        inventory(reads, root).map_err(FixtureInventoryError::Standard)
+    })
+    .map_err(RawOutcome::legacy);
     assert_eq!(fs::read_dir(dir.path()).unwrap().count(), 0);
     (result, reads)
 }
@@ -234,7 +242,11 @@ fn timeout_keeps_the_supplied_cause_and_never_invents_one() {
         )
     );
     assert_eq!(
-        git_error(FixtureError::Timeout(detail.into()), Step::Add),
+        git_error(
+            FixtureInventoryError::Standard(FixtureError::Timeout(detail.into())),
+            Step::Add
+        )
+        .legacy(),
         Outcome::Skipped {
             message: format!("infrastructure-hang-guard expired for git: {detail}")
         }
@@ -345,6 +357,46 @@ fn cleanup_retries_transient_io_only_with_the_original_bound() {
     )
     .unwrap();
     assert_eq!(attempts, 2);
+}
+
+#[test]
+fn decoder_and_identical_valid_stderr_stop_at_each_inventory_and_recover() {
+    let detail = "Unable to translate bytes [FF] at index 3 from specified code page to Unicode.";
+    let dir = tempfile::tempdir().unwrap();
+    for stop in 1..=5 {
+        for decoder in [true, false] {
+            let invoke = || {
+                let mut reads = 0;
+                let failure = fixture(dir.path(), pass, |_| {
+                    reads += 1;
+                    if reads != stop {
+                        return Ok(current(reads));
+                    }
+                    Err(if decoder {
+                        FixtureInventoryError::DecoderFallback(detail.into())
+                    } else {
+                        FixtureInventoryError::Standard(FixtureError::Invalid(detail.into()))
+                    })
+                })
+                .unwrap_err();
+                assert_eq!(reads, stop);
+                assert_eq!(fs::read_dir(dir.path()).unwrap().count(), 0);
+                failure
+            };
+            assert_eq!(invoke().legacy(), invalid(detail.into()));
+            assert_eq!(
+                invoke().typed(),
+                if decoder {
+                    TypedOutcome::DecoderFallback {
+                        message: format!("System.Text.DecoderFallbackException : {detail}"),
+                    }
+                } else {
+                    TypedOutcome::Standard(invalid(detail.into()))
+                }
+            );
+            assert_eq!(observe(pass, |n, _| Ok(current(n))), (Ok(()), 5));
+        }
+    }
 }
 
 #[test]
