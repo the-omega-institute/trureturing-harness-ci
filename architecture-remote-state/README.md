@@ -22,7 +22,11 @@ runner -> selected Case -> execute(path) -> inspect(path, text) -> findings
        -> first failed assertion or Passed -> Observation
 ```
 
-Call `case.execute(worktree_command_tests)` inside the timer for that row.
+The [project runner](../architecture-project/src/native.rs) calls
+`case.execute_with(read)` inside the timer for the selected row. The
+reader takes the original relative path and returns bytes or a typed
+lookup or I/O failure. The standalone `case.execute(worktree_command_tests)`
+remains available for callers supplying a resolved path.
 Use `case.required_path()` to identify the one input that needs resolution.
 The caller owns selection, source authentication, overrides and errors during
 lookup. Supply the actual selected path for `WORKTREE`. The other 15 calls
@@ -31,8 +35,10 @@ HTTP case inspects the loopback input only after the live-shaped example
 meets its assertions. Four theory cases instantiate their own revision.
 `evaluate(path)` calls all 16 separately when individual timing is unnecessary.
 
-For the file row each execution reads the selected file anew. A read error
-returns `InvalidOperation` with the failing path and I/O message. Syntax
+For the file row each execution reads the selected file anew. On a read
+error, standalone `case.execute(path)` returns `InvalidOperation` with the
+failing path and I/O message. The project uses `case.execute_with(read)`
+to propagate the reader's specific failure kind and message. Syntax
 errors are findings, so they can fail the original collection assertion.
 An assertion failure preserves its kind and witness. Other cases can still
 run. Only `Passed` satisfies a selected case. The runner owns aggregate

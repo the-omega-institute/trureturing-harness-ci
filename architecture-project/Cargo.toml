@@ -6,6 +6,7 @@ license = "Apache-2.0"
 publish = false
 
 [dependencies]
+architecture-remote-state = { path = "../architecture-remote-state" }
 architecture-source-graph = { path = "../architecture-source-graph" }
 check-fast-policy = { path = "../check-fast-policy" }
 architecture-checkout = { path = "../architecture-checkout" }

@@ -1678,3 +1678,27 @@ fn raw_constant_in_active_and_excluded_arms_reloads_on_the_same_path() -> std::i
     }
     Ok(())
 }
+
+#[test]
+fn file_theory_requests_exactly_one_body_and_preserves_reader_errors() {
+    let mut reads = 0;
+    for case in CASES {
+        let result = case.execute_with(|path| {
+            assert_eq!(path, WORKTREE);
+            reads += 1;
+            Err(73)
+        });
+        if case.required_path().is_some() {
+            assert_eq!(result, Err(73));
+            let utf16: Vec<_> = [0xff, 0xfe]
+                .into_iter()
+                .chain("class C {}".encode_utf16().flat_map(u16::to_le_bytes))
+                .collect();
+            let recovered = case.execute_with::<()>(|_| Ok(utf16)).unwrap();
+            assert_eq!(recovered.outcome, Outcome::Passed);
+        } else {
+            assert_eq!(result.unwrap().outcome, Outcome::Passed);
+        }
+    }
+    assert_eq!(reads, 1);
+}

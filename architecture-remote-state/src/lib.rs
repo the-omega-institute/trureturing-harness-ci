@@ -87,7 +87,17 @@ impl Case {
     }
 
     pub fn execute(self, worktree_command_tests: &Path) -> Observation {
-        let outcome = match self.run(worktree_command_tests) {
+        self.execute_with(|_| std::fs::read(worktree_command_tests))
+            .unwrap_or_else(|error| {
+                self.observation(Err((
+                    FailureKind::InvalidOperation,
+                    format!("{}: {error}", worktree_command_tests.display()),
+                )))
+            })
+    }
+
+    fn observation(self, result: Check) -> Observation {
+        let outcome = match result {
             Ok(()) => Outcome::Passed,
             Err((kind, message)) => Outcome::Failed { kind, message },
         };
@@ -101,9 +111,14 @@ impl Case {
         }
     }
 
-    fn run(self, selected: &Path) -> Check {
+    /// Request the original bytes for the file theory only. Preserve the
+    /// caller's error type across lookup and read failures.
+    pub fn execute_with<E>(
+        self,
+        read: impl FnOnce(&'static str) -> Result<Vec<u8>, E>,
+    ) -> Result<Observation, E> {
         use fixtures::*;
-        match self.input {
+        let result = match self.input {
             Input::Empty(path, source) => check(path, source, None),
             Input::Single(path, source, line, detail) => check(path, source, Some((line, detail))),
             Input::Revision(rev) => check(
@@ -111,24 +126,15 @@ impl Case {
                 &REVISION.replace("{{revision}}", rev),
                 Some((6, Detail::Message("not head or base"))),
             ),
-            Input::LiveAndLoopback => {
-                check(
-                    "RemoteApiTests.cs",
-                    LIVE,
-                    Some((6, Detail::Operation("remote API"))),
-                )?;
-                check("LoopbackApiTests.cs", LOOPBACK, None)
-            }
-            Input::Selected => {
-                let bytes = std::fs::read(selected).map_err(|e| {
-                    (
-                        FailureKind::InvalidOperation,
-                        format!("{}: {e}", selected.display()),
-                    )
-                })?;
-                check(WORKTREE, &decode(&bytes), None)
-            }
-        }
+            Input::LiveAndLoopback => check(
+                "RemoteApiTests.cs",
+                LIVE,
+                Some((6, Detail::Operation("remote API"))),
+            )
+            .and_then(|()| check("LoopbackApiTests.cs", LOOPBACK, None)),
+            Input::Selected => check(WORKTREE, &decode(&read(WORKTREE)?), None),
+        };
+        Ok(self.observation(result))
     }
 }
 

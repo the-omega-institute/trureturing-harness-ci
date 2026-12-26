@@ -3898,6 +3898,10 @@
         {
           "kind": "test-execution",
           "to": "test:architecture-remote-state-tests"
+        },
+        {
+          "kind": "test-execution",
+          "to": "test:architecture-project-tests"
         }
       ]
     },
@@ -3948,6 +3952,10 @@
         {
           "kind": "test-execution",
           "to": "test:architecture-remote-state-tests"
+        },
+        {
+          "kind": "test-execution",
+          "to": "test:architecture-project-tests"
         }
       ]
     },
@@ -3960,6 +3968,10 @@
         {
           "kind": "test-execution",
           "to": "test:architecture-remote-state-tests"
+        },
+        {
+          "kind": "test-execution",
+          "to": "test:architecture-project-tests"
         }
       ]
     },
@@ -3972,6 +3984,10 @@
         {
           "kind": "test-execution",
           "to": "test:architecture-remote-state-tests"
+        },
+        {
+          "kind": "test-execution",
+          "to": "test:architecture-project-tests"
         }
       ]
     },
@@ -3984,6 +4000,10 @@
         {
           "kind": "test-execution",
           "to": "test:architecture-remote-state-tests"
+        },
+        {
+          "kind": "test-execution",
+          "to": "test:architecture-project-tests"
         }
       ]
     },
@@ -3996,6 +4016,10 @@
         {
           "kind": "test-execution",
           "to": "test:architecture-remote-state-tests"
+        },
+        {
+          "kind": "test-execution",
+          "to": "test:architecture-project-tests"
         }
       ]
     },
@@ -4008,6 +4032,10 @@
         {
           "kind": "test-execution",
           "to": "test:architecture-remote-state-tests"
+        },
+        {
+          "kind": "test-execution",
+          "to": "test:architecture-project-tests"
         }
       ]
     },
