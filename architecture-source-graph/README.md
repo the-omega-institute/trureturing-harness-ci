@@ -267,6 +267,18 @@ syntax in that scope and cannot identify the symbol on its own.
   to a type, project only `Target::Source` from `original_definition()`
   into a source reference. The consumer takes the final source type of
   a static or alias directive directly from `imports`.
+* A simple identifier in an explicit type position can refer to a
+  restricted nested declaration. Each restricted level must belong to a
+  type in the use site's lexical chain. The chain uses source identities
+  across partial declarations. A primary constructor parameter skips the
+  declaring type's body. A nearer declaration wins before access is
+  checked. The use must be outside inactive or uncertain conditional
+  regions. Inside a conditional, only the parsed first arm of a literal
+  `#if true` can supply evidence, and every enclosing guard must also
+  hold. Opaque alternatives provide no evidence.
+  Unresolved inheritance, generic owners, attributes, base lists,
+  receivers and imports cannot use this rule. The caller must separately
+  establish that the source path qualifies as a production reference.
 * `invocation` takes the whole invocation expression. It binds an ordinary
   static method on a named source class, including access through a type
   alias or namespace. Arguments must be positional string, character,
@@ -356,7 +368,7 @@ The strict query checks simple base names on a class that declares Main.
 General inheritance, arbitrary member signatures and method bodies remain
 outside its scope. Use the individual queries above for supported
 occurrences. Unsupported contexts include conditional type declarations,
-nested file modifiers, inherited name lookup, restricted nested targets,
+nested file modifiers, inherited name lookup, nonlexical private access,
 implicit generic owners of nested types, unbound type arguments, array
 aliases, generic or partial Main methods and unsupported parameter
 modifiers.

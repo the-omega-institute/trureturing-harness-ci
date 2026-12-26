@@ -1450,4 +1450,224 @@ mod uses {
             assert_eq!(entry_sites(&[s], "", REFS).unwrap_err(), entry);
         }
     }
+
+    #[test]
+    fn lexical_nested_type_uses_follow_the_actual_owner_and_part() {
+        let types = file(
+            "types.cs",
+            "partial class C { private sealed record Item(int Value); }",
+        );
+        let s = file(
+            "use.cs",
+            "partial class C {
+                private Item Make() => new Item(0);
+                private record Batch(Item[] items);
+                class Child { Box<Item> items; }
+            }
+            class Box<T> {}",
+        );
+        let tree = parse(s);
+        for sources in [[types, s], [s, types]] {
+            let d = declarations(&sources, "", REFS).unwrap();
+            let item = d
+                .types
+                .iter()
+                .find(|t| t.parts == [site(types, "private sealed")])
+                .unwrap();
+            for text in ["Item Make", "Item(0)", "Item[]", "Item>"] {
+                let node = at(&tree, s, text, "identifier");
+                assert_eq!(
+                    d.simple_name(s, node),
+                    Ok(NameBinding::Type(Target::Source(item.id))),
+                    "{text}"
+                );
+            }
+        }
+    }
+
+    #[test]
+    fn conditional_locals_require_an_active_nested_type_use() {
+        for (body, active) in [
+            ("Detail x;", true),
+            ("#if false\n Detail x;\n#endif", false),
+            ("#if true\n Detail x;\n#endif", true),
+            ("#if SYMBOL\n Detail x;\n#endif", false),
+            ("#if true\n Detail x;", false),
+            ("#if true\n Detail x;\n#else\n int x;\n#endif", true),
+            ("#if false\n Detail x;\n#else\n int x;\n#endif", false),
+            ("#if false\n#if true\n { Detail x; }\n#endif\n#endif", false),
+            ("#if true\n#if false\n Detail x;\n#endif\n#endif", false),
+            ("#if true\n#if true\n Detail x;\n#endif\n#endif", true),
+            ("#if false\n int i;\n#endif\n Detail x;", true),
+            ("// #if false\n Detail x;", true),
+            ("Detail x;", true),
+        ] {
+            let text =
+                format!("class Host {{ private class Detail {{}} void M() {{\n{body}\n}} }}");
+            let s = file("tools/StrataLint.Engine/Host.cs", &text);
+            let tree = parse(s);
+            let d = declarations(&[s], "", REFS).unwrap();
+            let actual = d.simple_name(s, at(&tree, s, "Detail x", "identifier"));
+            if active {
+                assert_eq!(actual, Ok(NameBinding::Type(Target::Source(1))), "{body}");
+            } else {
+                assert!(actual.is_err(), "{body}: {actual:?}");
+            }
+        }
+    }
+
+    #[test]
+    fn conditional_regions_are_local_to_each_use_in_the_same_method() {
+        let s = file(
+            "Host.cs",
+            "class Host { private class Detail {} void M() {
+                Detail before;
+                #if false
+                Detail disabled;
+                #endif
+                #if SYMBOL
+                Detail uncertain;
+                #endif
+                Detail after;
+            } }",
+        );
+        let tree = parse(s);
+        let d = declarations(&[s], "", REFS).unwrap();
+        for (needle, active) in [
+            ("Detail after", true),
+            ("Detail uncertain", false),
+            ("Detail before", true),
+            ("Detail disabled", false),
+            ("Detail after", true),
+        ] {
+            let result = d.simple_name(s, at(&tree, s, needle, "identifier"));
+            if active {
+                assert_eq!(result, Ok(NameBinding::Type(Target::Source(1))));
+            } else {
+                assert!(result.is_err(), "{needle}: {result:?}");
+            }
+        }
+    }
+
+    #[test]
+    fn nested_witness_uses_the_nearest_declaration_and_recovers() {
+        let outer = file("outer.cs", "partial class C { private class Item {} }");
+        let uses = file(
+            "use.cs",
+            "using Item = N.Item;
+             namespace N { public class Item {} }
+             partial class C {
+                 partial class Inner { Item value; }
+                 private Item Make(int Item) => new Item();
+             }",
+        );
+        let tree = parse(uses);
+        let nearer = file(
+            "near.cs",
+            "partial class C { partial class Inner { private class Item {} } }",
+        );
+        for extra in [file("other.cs", ""), nearer, file("other.cs", "")] {
+            for files in [[outer, uses, extra], [extra, uses, outer]] {
+                let d = declarations(&files, "", REFS).unwrap();
+                for needle in ["Item value", "Item Make", "Item();"] {
+                    let expected = if needle == "Item value" && !extra.text.is_empty() {
+                        nearer
+                    } else {
+                        outer
+                    };
+                    let id = d
+                        .types
+                        .iter()
+                        .find(|t| t.parts == [site(expected, "private class Item")])
+                        .unwrap()
+                        .id;
+                    assert_eq!(
+                        d.simple_name(uses, at(&tree, uses, needle, "identifier")),
+                        Ok(NameBinding::Type(Target::Source(id)))
+                    );
+                }
+            }
+        }
+    }
+
+    #[test]
+    fn nested_witness_needs_a_proven_lexical_type_position() {
+        for (text, needle) in [
+            (
+                "using static C; class C { private class Item {} } class Other { Item value; }",
+                "Item value",
+            ),
+            (
+                "class C { private class Item {} } class Other { C.Item value; }",
+                "Item value",
+            ),
+            (
+                "class C { class D { private class Item {} } D.Item value; }",
+                "Item value",
+            ),
+            (
+                "class C { private class Item {} } class D : C { Item value; }",
+                "Item value",
+            ),
+            (
+                "class Base { public class Item {} } class C { private class Item {} class D : Base { Item value; } }",
+                "Item value",
+            ),
+            (
+                "class C<T> { private class Item {} Item value; }",
+                "Item value",
+            ),
+            (
+                "class C { private class Item<T> {} Item value; }",
+                "Item value",
+            ),
+            (
+                "class C { private class Item {} void Run<Item>(Item value) {} }",
+                "Item value",
+            ),
+            (
+                "class C { private class Item {} void Run() { void Use<Item>(Item value) {} } }",
+                "Item value",
+            ),
+            (
+                "class C { private class Item {} object Make() => Item.Make(); }",
+                "Item.Make",
+            ),
+            (
+                "class C { private class Item {} string Label() => nameof(Item); }",
+                "Item);",
+            ),
+            (
+                "class C(Item first) { private class Item {} }",
+                "Item first",
+            ),
+            (
+                "[Tag(typeof(Item))] class C { private class Item {} }",
+                "Item))",
+            ),
+        ] {
+            let s = file("types.cs", text);
+            let tree = parse(s);
+            let d = declarations(&[s], "", REFS).unwrap();
+            let answer = d.simple_name(s, at(&tree, s, needle, "identifier"));
+            assert!(answer.is_err(), "{text} gave {answer:?}");
+        }
+    }
+
+    #[test]
+    fn nested_type_access_cannot_cross_same_spelled_file_owners() {
+        let one = file("one.cs", "file class C { private class Item {} Item a; }");
+        let two = file("two.cs", "file class C { private class Item {} Item b; }");
+        for files in [[one, two], [two, one]] {
+            let d = declarations(&files, "", REFS).unwrap();
+            for (s, needle) in [(one, "Item a"), (two, "Item b")] {
+                let node_tree = parse(s);
+                let node = at(&node_tree, s, needle, "identifier");
+                let Ok(NameBinding::Type(Target::Source(id))) = d.simple_name(s, node) else {
+                    panic!("missing nested reference");
+                };
+                assert_eq!(d.types[id as usize].parts, [site(s, "private class Item")]);
+            }
+        }
+    }
 }

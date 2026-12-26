@@ -7,7 +7,56 @@ use super::*;
 enum Lookup {
     Ordinary,
     Import,
-    PrimaryParameter,
+    Site { primary: bool, explicit: bool },
+}
+
+// In a block, conditional directives can be siblings of the statement.
+// Pair them in source order even across syntax scopes. The grammar only
+// exposes syntax for the first arm and keeps alternatives as opaque text.
+fn excluded_regions(
+    source: Source<'_>,
+    root: tree_sitter::Node<'_>,
+) -> Option<Vec<(usize, usize)>> {
+    let mut excluded = Vec::new();
+    if !source.text.contains('#') {
+        return Some(excluded);
+    }
+    let mut guards = Vec::new();
+    let mut cursor = root.walk();
+    loop {
+        let n = cursor.node();
+        match n.kind() {
+            "preproc_if" => {
+                let known_true = n.child_by_field_name("unexpected").is_none()
+                    && n.child_by_field_name("condition").is_some_and(|c| {
+                        c.kind() == "boolean_literal"
+                            && source.text.get(c.byte_range()) == Some("true")
+                    });
+                guards.push((!known_true).then_some(n.start_byte()));
+            }
+            "preproc_else" | "preproc_elif" => {
+                guards.last_mut()?.get_or_insert(n.start_byte());
+            }
+            "preproc_endif" => {
+                if n.child_by_field_name("unexpected").is_some() {
+                    return None;
+                }
+                if let Some(start) = guards.pop()? {
+                    excluded.push((start, n.end_byte()));
+                }
+            }
+            "preproc_invalid" => return None,
+            _ => {}
+        }
+        if cursor.goto_first_child() {
+            continue;
+        }
+        while !cursor.goto_next_sibling() {
+            if !cursor.goto_parent() {
+                return guards.is_empty().then_some(excluded);
+            }
+        }
+    }
 }
 
 const SPECIAL: &[(&str, &str)] = &[
@@ -180,7 +229,11 @@ impl<'a> Declarations<'a> {
             }
             // A primary parameter sees its type parameters, then the
             // containing scope. Its own members and bases are not in scope.
-            if policy::skip_body(context == Lookup::PrimaryParameter, declaring, id) {
+            if policy::skip_body(
+                matches!(context, Lookup::Site { primary: true, .. }),
+                declaring,
+                id,
+            ) {
                 owner = t.enclosing.map(|i| i as usize);
                 continue;
             }
@@ -355,6 +408,25 @@ impl<'a> Declarations<'a> {
         }
     }
 
+    // Only a simple identifier in a type position can introduce this
+    // evidence. Imports, receivers and signatures have independent rules.
+    fn nested_access(&self, id: usize, owner: Option<usize>, context: Lookup) -> bool {
+        let Lookup::Site { primary, explicit } = context else {
+            return false;
+        };
+        let mut scopes = Vec::new();
+        let mut current = owner;
+        while let Some(index) = current {
+            let ty = &self.types[index];
+            if !ty.parameters.is_empty() {
+                return false;
+            }
+            scopes.push(ty.id);
+            current = ty.enclosing.map(|outer| outer as usize);
+        }
+        policy::nested_type_use(explicit, primary, self.types[id].enclosing, &scopes)
+    }
+
     fn resolve(
         &self,
         n: &Name,
@@ -371,7 +443,7 @@ impl<'a> Declarations<'a> {
             if let Target::Source(id) = s.target.original_definition() {
                 let mut current = Some(*id as usize);
                 while let Some(i) = current {
-                    if self.restricted.contains(&i) {
+                    if self.restricted.contains(&i) && !self.nested_access(i, owner, context) {
                         return Err(format!("restricted nested type {}", s.key));
                     }
                     current = self.types[i].enclosing.map(|i| i as usize);
@@ -697,6 +769,7 @@ impl<'a> Declarations<'a> {
         let mut root = node;
         let mut part = None;
         let mut in_bases = false;
+        let mut in_attribute = false;
         let mut primary = false;
         let mut property_expression = false;
         while let Some(parent) = root.parent() {
@@ -714,6 +787,9 @@ impl<'a> Declarations<'a> {
                 property_expression = true;
             }
             root = parent;
+            if root.kind() == "attribute_list" {
+                in_attribute = true;
+            }
             if root.kind() == "base_list" {
                 in_bases = true;
             }
@@ -758,8 +834,21 @@ impl<'a> Declarations<'a> {
         let receiver = matches!(kind, Use::Receiver(_));
         let context = match kind {
             Use::Import(_, _) => Lookup::Import,
-            _ if primary => Lookup::PrimaryParameter,
-            _ => Lookup::Ordinary,
+            _ => Lookup::Site {
+                primary,
+                explicit: matches!(kind, Use::Type(_))
+                    && segment.kind() == "identifier"
+                    && !in_bases
+                    && !in_attribute
+                    && recovery::check_identifier(source, segment).is_ok()
+                    && file
+                        .excluded_regions
+                        .get_or_init(|| excluded_regions(source, root))
+                        .as_ref()
+                        .is_some_and(|ranges| {
+                            policy::active_type_site(segment.start_byte(), ranges)
+                        }),
+            },
         };
         let (scope, mut owner) = if let Use::Import(_, byte) = kind {
             (
