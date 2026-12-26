@@ -277,7 +277,7 @@ impl ProjectInputs<'_> {
                 checkout::file_path(
                     checkout.root,
                     checkout.registered,
-                    "tools/StrataLint.TestEvidence/StrataLint.TestEvidence.csproj",
+                    check.paired_project().expect("paired dependency lookup"),
                 )
             })
         } else {
@@ -866,7 +866,17 @@ fn guard_export(
     });
     for case in selected {
         let inventory = match *case {
-            Case::Project(dispatch::Producer::Assembly(_), context) => {
+            Case::Project(dispatch::Producer::Assembly(check), context) if tables.is_some() => {
+                // Direct lookup may fall back to an unregistered checkout file.
+                // Check the effective path before creating any report directories.
+                if let Some(name) = check.paired_project()
+                    && let Ok(path) = checkout::file_path(input, context.registered, name)
+                    && conflicts_with_file(output, &path)?
+                {
+                    return Err(io::Error::other(
+                        "report would create a paired project input path",
+                    ));
+                }
                 tables.map(|pins| (context, References::Pinned(pins, ReferenceForm::Tables)))
             }
             Case::Cold(cold::Case::Budget) if tables.is_some() => {

@@ -48,6 +48,14 @@ impl Method {
         self.check.owner
     }
 
+    /// Logical lookup for the project paired with this dependency check.
+    #[must_use]
+    pub fn paired_project(&self) -> Option<&'static str> {
+        self.check
+            .project
+            .map(|_| "tools/StrataLint.TestEvidence/StrataLint.TestEvidence.csproj")
+    }
+
     /// Inspect only the authenticated metadata supplied for this method.
     /// Lookup of the paired project stays lazy, after assembly equality.
     pub fn execute_metadata_with<E>(
