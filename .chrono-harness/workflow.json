@@ -22,7 +22,6 @@
       "ci-detect-tests",
       "operator-await-tests",
       "restore-inputs-tests",
-      "solution-filemap-tests",
       "tool-headroom-tests",
       "transcript-selfaudit-tests",
       "nyx-broker-tests",

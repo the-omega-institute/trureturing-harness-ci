@@ -1,27 +1,13 @@
-# Architecture test project
+# Architecture library
 
-The host selects this installation for one exact `make test-project` path.
-Other projects keep their own installation. The executable runs the
-ArchitectureTests assembly against the invoking checkout and checks the
-result with TestEvidence. Git and the .NET SDK on the caller's path remain
-part of the runtime contract.
+This Rust library selects and executes native checks. Callers supply the
+checkout, Git executable and any authenticated inputs required by the
+selected checks. They can request a separate TRX report for each run.
 
-```sh
-trureturing-admission project-test tools/tests/StrataLint.ArchitectureTests/StrataLint.ArchitectureTests.csproj
-trureturing-admission project-test --built-assembly /path/to/StrataLint.ArchitectureTests.dll --filter 'FullyQualifiedName~TestProjectTopologyPolicyTests'
-```
+## Native execution
 
-Both forms accept a single optional nonempty VSTest filter. Each
-invocation owns its results directory. Set `TEST_RESULTS_DIRECTORY` to
-retain the child directory and its `canonical.trx`. VSTest failure
-propagates directly. After VSTest success the verifier must find test
-results for the requested assembly. An empty selection fails verification.
-
-## Native execution library
-
-The installed command still uses VSTest. The Rust library in
-[execution.rs](src/execution.rs) accepts a filter predicate over 53
-canonical case identities. Its catalog contains the assembly stem, class,
+The catalog in [execution.rs](src/execution.rs) contains 53
+canonical case identities. Each has an assembly stem, class,
 method, display name and test UUID. The fixture in
 [execution tests](tests/execution.rs) checks the SHA-256 of both ordered and sorted
 five-field, tab-delimited UTF-8 records with LF terminators.
@@ -36,7 +22,7 @@ The catalog uses ASCII and uncased middle dots. Backslash quotes a
 backslash or one of `()&|=!~`. Parentheses group expressions. Conjunction
 `&` binds more tightly than disjunction `|`. Evaluate groups on explicit
 stacks. Once reduction succeeds, a leading disjunction with only
-`!=` comparisons and `|` joins fails VSTest fast-filter construction.
+`!=` comparisons and `|` joins fails fast-filter construction.
 A later conjunction or different comparison disables that shortcut.
 A syntax or construction error returns `FilterError`. A valid empty selection
 returns an empty plan.
@@ -64,7 +50,7 @@ the selected cases in plan order and checks all five identity fields.
 [`native::execute_project`](src/native.rs) also accepts the 21 checks in
 [architecture-policy](../architecture-policy/README.md). Supply the
 authenticated assembly directory and the ordered map of registered sources
-alongside the command inputs. The runner also selects four independent
+alongside the checkout and Git path. The runner also selects four independent
 [check-fast assertions](../check-fast-policy/README.md), three
 [source graph checks](../architecture-source-graph/README.md) and 16
 [remote-state cases](../architecture-remote-state/README.md), for
@@ -75,7 +61,7 @@ alongside the command inputs. The runner also selects four independent
 from 46 methods. It does not accept a type census selection. Plans
 containing an unsupported case fail as a whole.
 
-Only [`native::execute_pinned`](src/native.rs) routes all 53 cases from 47
+[`native::execute_pinned`](src/native.rs) supports all 53 cases from 47
 methods. It runs [the type census](../architecture-type-census/README.md)
 on a fresh ordered file enumeration, including Blueprint. It reads the
 selected sources before acquiring the reference facts in one pass.
@@ -96,13 +82,12 @@ module IDs and file digests. Never infer the reference set from adjacent
 DLLs, test adapters or names mentioned in TypeRef records.
 
 [`native::execute_metadata`](src/native.rs) runs the plan on metadata tables.
-The issuer uses [the Rust extractor](../architecture-policy/src/dependencies/metadata.rs)
-on each authenticated input. Each `.ecma335` file contains the table stream
-and the strings, GUID and blob heaps. It excludes PE sections, executable
-method bodies, resources and the user string heap. The issuer must verify
-the provenance and redistribution terms for each input before release.
+Each `.ecma335` file contains the table stream and the strings, GUID and
+blob heaps. It excludes PE sections, executable method bodies, resources
+and the user string heap. The caller must authenticate each input and
+verify its redistribution terms before sharing it.
 
-Use the ordered manifests below with the new basenames and file digests.
+Use the ordered manifests below with the table basenames and file digests.
 Supply the corresponding platform's Lean budget data in `lean_assembly`.
 The budget reader checks the three allowed table digests. The issuer binds
 the selected digest to the platform. The five dependency cases authenticate
@@ -218,7 +203,7 @@ The four shared checks look up a registered name before falling back to
 the checkout. Open and decode only the selected file for each invocation,
 even when two assertions inspect the same proof. The three graph methods
 use their own embedded sources. They need neither a checkout nor Git.
-The Make assertion belongs to the workflow suite.
+The separate check-fast command checks the Make filter.
 
 The remote-state class contributes 13 methods. The four revision arguments
 have separate test IDs. Only the inert-literals theory can request the
@@ -315,8 +300,8 @@ the same directory identity as the supplied installation. These paths
 are valid only in the selecting process while it owns the result.
 
 An empty slice leaves all lookups to the checkout. The selector returns
-file locations in catalog key order. It reads neither the source bodies nor a test assembly. Only
-the installed assembly consumer needs a temporary JSON map.
+file locations in catalog key order. Selected checks read source bodies
+on demand.
 
 The three Git queries list cached paths, staged deletions and untracked
 paths under `tools` in that order. Even when a staged deletion reappears
@@ -331,48 +316,28 @@ external to these proofs.
 
 `Meta/admission-selftest/source.json` chooses the revision and pins its
 inventory. Earlier checkouts can select a revision with
-`Meta/tools-release.json`. The package includes four inventories, their
-architecture catalogs and content-addressed source files. A tracked file,
-including a missing tracked file or staged deletion, takes precedence over
-the installed copy. The runner also respects checkout overrides and the
-authenticated historical installation. When neither selector exists the
-runner leaves source discovery to the assembly.
+`Meta/tools-release.json`. The caller supplies the selected inventory,
+architecture catalog and content-addressed sources. A tracked path,
+including a missing tracked file or staged deletion, takes precedence
+over the installed copy. The selector also respects checkout overrides
+and authenticated historical installations. With neither selector,
+source discovery uses the checkout alone. The inventory digest covers
+only the inventory. Keep the authenticated inputs stable throughout
+the call.
 
-The host pins the complete installation archive. The inventory digest
-covers the inventory. It does not authenticate each subsequent filesystem
-read. Restore the previous architecture profile as a unit to roll back.
+## Verification
 
-## Reproduce the package
-
-Follow the [managed build](BUILD.md) for the exact source, locks, SDK and
-license inputs. Run the commands below from this directory with
-`source_pack` set to the absolute path of CI's pinned `tools-226.pack` and
-`work` set to an empty absolute scratch directory.
+Run these checks in this directory with the pinned Rust toolchain.
 
 ```sh
-(cd ../admission-selftest && cargo build --release --locked &&
-  target/release/package-selftest "$work/selftest.tar.gz")
-(cd ../architecture-inputs && cargo build --release --locked &&
-  target/release/package-architecture-inputs "$work/selftest.tar.gz" "$work/catalog.tar.gz")
-cargo test --locked
-cargo build --release --locked
-target/release/build-architecture-assemblies "$source_pack" "$work/assemblies"
-target/release/package-architecture "$work/assemblies" "$work/catalog.tar.gz" "$work/install.tar.gz"
+cargo fmt --check
+cargo test --locked -j2
+cargo build --release --locked -j2
 ```
 
-The packager checks the complete catalog archive digest and the sorted
-[runtime file list](assemblies.txt). It publishes a new file only after
-the gzip stream is complete. The builder supplies the assembly contents.
-The [workflow](../.github/workflows/architecture-project.yml) compares
-two packages on each supported platform, including a build through a
-temporary directory alias.
-
-## Verification boundary
-
-The [Verus module](src/policy.rs) checks byte equality, the logical
-selector and option shape, the prepared filename mapping, source
-precedence and VSTest status propagation. The runner uses those functions
-in production. Argument decoding, process execution, Git, filesystem I/O,
-hashing, serialization, archive handling, managed assertions and TRX
-interpretation remain trusted. The tests replace external programs at the
-process boundary. Use the host Make target for real checkout comparisons.
+The [workflow](../.github/workflows/architecture-project.yml) runs the
+Rust checks on Linux x86-64, Linux ARM64 and macOS ARM64. It also
+verifies [policy.rs](src/policy.rs) with strict Verus on Linux x86-64
+and macOS ARM64. The [integration tests](tests/installed.rs) exercise
+the library with Git process doubles, including inventory failures,
+source precedence, reference ordering and report export.

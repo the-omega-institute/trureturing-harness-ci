@@ -515,54 +515,6 @@ pub(crate) fn catalog(selected: bool, historical: bool) -> (result: Catalog)
     else { Catalog::Absent }
 }
 
-pub type RegisteredName = &'static str;
-
-pub const ARCHITECTURE_PROJECT: RegisteredName =
-    "tools/tests/StrataLint.ArchitectureTests/StrataLint.ArchitectureTests.csproj";
-pub const ARCHITECTURE_DLL: RegisteredName = "StrataLint.ArchitectureTests.dll";
-
-pub fn project_test_assembly(project: &[u8], count: usize, option: &[u8], has_filter: bool)
-    -> (assembly: Option<RegisteredName>)
-    ensures assembly == if project@ == ARCHITECTURE_PROJECT.spec_bytes() &&
-        (count == 1 || (count == 3 && option@ == "--filter".spec_bytes() && has_filter)) {
-        Some(ARCHITECTURE_DLL)
-    } else { None },
-{
-    if same_bytes(project, ARCHITECTURE_PROJECT.as_bytes())
-        && (count == 1 || (count == 3 && same_bytes(option, "--filter".as_bytes()) && has_filter))
-    {
-        Some(ARCHITECTURE_DLL)
-    } else {
-        None
-    }
-}
-
-pub fn prepared_project_path(name: &[u8]) -> (project: Option<RegisteredName>)
-    ensures project == if name@ == ARCHITECTURE_DLL.spec_bytes() {
-        Some(ARCHITECTURE_PROJECT)
-    } else { None },
-{
-    if same_bytes(name, ARCHITECTURE_DLL.as_bytes()) {
-        Some(ARCHITECTURE_PROJECT)
-    } else {
-        None
-    }
-}
-
-/// A failed VSTest process supplies the final status. Only success admits the TRX reader.
-pub fn test_failure(code: Option<i32>) -> (failure: Option<i32>)
-    ensures
-        failure.is_none() == (code == Some(0i32)),
-        code.is_none() ==> failure == Some(2i32),
-        code.is_some() && code != Some(0i32) ==> failure == code,
-{
-    match code {
-        Some(0) => None,
-        Some(status) => Some(status),
-        None => Some(2),
-    }
-}
-
 /// A single xUnit case. Theory rows can share the same method.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct Identity<'a> {
@@ -860,7 +812,7 @@ pub(crate) enum Join {
 }
 
 /// Track the only fast-filter constructor failure reachable after a
-/// successful reduction. Before its first condition the VSTest builder
+/// successful reduction. Before its first condition the filter builder
 /// checks the first join against a default equality operation. A leading
 /// OR survives that check even if all later conditions use inequality.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
