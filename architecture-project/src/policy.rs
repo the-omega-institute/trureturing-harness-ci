@@ -297,6 +297,21 @@ pub(crate) fn public_definition(flags: u32, nested: bool, name: &[u8]) -> (decis
     }
 }
 
+/// ECMA-335 II.23.1.15. The Interface flag qualifies the same public
+/// top-level definition. It cannot expose an internal or nested type.
+pub(crate) fn definition_kind(
+    flags: u32, nested: bool, name: &[u8],
+) -> (decision: Option<(bool, bool)>)
+    ensures
+        decision.is_none() <==> name.len() == 0 || nested != ((flags & 7u32) >= 2),
+        decision matches Some((public, interface)) ==> (
+            public == (!nested && (flags & 7u32) == 1) &&
+            interface == (public && (flags & 0x20u32) != 0)),
+{
+    let public = public_definition(flags, nested, name)?;
+    Some((public, public && (flags & 0x20) != 0))
+}
+
 /// Every declaration must be accounted for by an inspected image or an
 /// identical repeat. An empty observation cannot authorize exclusion.
 pub(crate) fn complete_roots(

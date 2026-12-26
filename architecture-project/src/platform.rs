@@ -120,7 +120,7 @@ impl PinnedReferences<'_> {
         Ok(())
     }
 
-    /// Check both complete lists, then read a fresh pair of projections.
+    /// Check both complete lists, then derive all views from the same images.
     pub fn facts(self) -> Result<ReferenceFacts, String> {
         self.validate()?;
         reference_facts(self.framework.files, self.application.files)
@@ -153,11 +153,17 @@ pub fn references(
     read_selected(framework, application, None)
 }
 
-/// Two views of one complete selection. Keep them together for each compilation.
+/// Views of one complete selection. Keep them together for each compilation.
 #[derive(Debug)]
 pub struct ReferenceFacts {
     public_types: Vec<String>,
+    census: CensusFacts,
+}
+
+#[derive(Debug, Default)]
+struct CensusFacts {
     occupied_roots: BTreeSet<String>,
+    public_interfaces: BTreeSet<String>,
 }
 
 impl ReferenceFacts {
@@ -166,10 +172,16 @@ impl ReferenceFacts {
         &self.public_types
     }
 
+    /// Public top-level interface definitions, using the exact names and CLR
+    /// arities in [Self::public_types]. This does not establish implementations.
+    pub fn public_interfaces(&self) -> &BTreeSet<String> {
+        &self.census.public_interfaces
+    }
+
     /// Top-level namespace and global type names, independent of accessibility
     /// and arity. Occupancy alone does not imply a successful binding.
     pub fn occupied_roots(&self) -> &BTreeSet<String> {
-        &self.occupied_roots
+        &self.census.occupied_roots
     }
 }
 
@@ -179,18 +191,18 @@ pub fn reference_facts(
     framework: &[Assembly<'_>],
     application: &[Assembly<'_>],
 ) -> Result<ReferenceFacts, String> {
-    let mut occupied_roots = BTreeSet::new();
-    let public_types = read_selected(framework, application, Some(&mut occupied_roots))?;
+    let mut census = CensusFacts::default();
+    let public_types = read_selected(framework, application, Some(&mut census))?;
     Ok(ReferenceFacts {
         public_types,
-        occupied_roots,
+        census,
     })
 }
 
 fn read_selected(
     framework: &[Assembly<'_>],
     application: &[Assembly<'_>],
-    mut roots: Option<&mut BTreeSet<String>>,
+    mut census: Option<&mut CensusFacts>,
 ) -> Result<Vec<String>, String> {
     if framework.is_empty() || application.is_empty() {
         return Err("Expected framework and application references.".into());
@@ -243,17 +255,17 @@ fn read_selected(
             }
             let bytes = architecture_checkout::read_input(item.path).map_err(|e| e.to_string())?;
             authenticated(item, owner, &bytes)
-                .and_then(|metadata| add_types(&metadata, owner, &mut types, roots.as_deref_mut()))
+                .and_then(|metadata| add_types(&metadata, owner, &mut types, census.as_deref_mut()))
                 .map_err(|e| format!("{}: {e}", item.path.display()))?;
             inspected += 1;
         }
     }
-    if let Some(roots) = roots
+    if let Some(census) = census
         && !policy::complete_roots(
             framework.len() + application.len(),
             inspected,
             repeated,
-            roots.len(),
+            census.occupied_roots.len(),
         )
     {
         return Err("Incomplete platform root evidence.".into());
@@ -348,7 +360,7 @@ fn add_types<'a>(
     metadata: &Metadata<'_>,
     owner: &'a str,
     types: &mut BTreeMap<String, &'a str>,
-    mut roots: Option<&mut BTreeSet<String>>,
+    mut census: Option<&mut CensusFacts>,
 ) -> Result<(), String> {
     let tables = metadata.tables();
     let strings = metadata.strings();
@@ -361,7 +373,7 @@ fn add_types<'a>(
         if child == 0 || child > count || parent == 0 || parent >= child || !nested.insert(child) {
             return Err("Invalid nested type relationship.".into());
         }
-        if roots.is_some() && parent == 1 {
+        if census.is_some() && parent == 1 {
             return Err("A nested type cannot be owned by the module TypeDef.".into());
         }
     }
@@ -372,17 +384,17 @@ fn add_types<'a>(
         let row = row.map_err(invalid)?;
         let name = strings.str(row.type_name).map_err(invalid)?;
         let child = nested.contains(&id);
-        let public = policy::public_definition(row.flags, child, name.as_bytes())
+        let (public, interface) = policy::definition_kind(row.flags, child, name.as_bytes())
             .ok_or_else(|| format!("Invalid TypeDef row {id}."))?;
         if id == 1 && (name != "<Module>" || public) {
             return Err("Invalid module TypeDef.".into());
         }
-        if !public && roots.is_none() {
+        if !public && census.is_none() {
             continue;
         }
         let ns = strings.str(row.type_namespace).map_err(invalid)?;
-        if let Some(roots) = roots.as_deref_mut() {
-            add_root(roots, ns, name, id == 1, child)?;
+        if let Some(facts) = census.as_deref_mut() {
+            add_root(&mut facts.occupied_roots, ns, name, id == 1, child)?;
         }
         if public {
             let full = if ns.is_empty() {
@@ -392,6 +404,9 @@ fn add_types<'a>(
             };
             match types.entry(full) {
                 Entry::Vacant(entry) => {
+                    if interface && let Some(facts) = census.as_deref_mut() {
+                        facts.public_interfaces.insert(entry.key().clone());
+                    }
                     entry.insert(owner);
                 }
                 Entry::Occupied(entry) => {
@@ -404,8 +419,8 @@ fn add_types<'a>(
             }
         }
     }
-    if let Some(roots) = roots {
-        add_exports(metadata, roots)?;
+    if let Some(census) = census {
+        add_exports(metadata, &mut census.occupied_roots)?;
     }
     Ok(())
 }
@@ -815,6 +830,7 @@ mod tests {
                 let current = selection.facts().unwrap();
                 assert_eq!(current.public_types(), baseline.public_types());
                 assert_eq!(current.occupied_roots(), baseline.occupied_roots());
+                assert_eq!(current.public_interfaces(), baseline.public_interfaces());
             };
             compare();
             let alias = root.join("alias");
@@ -1062,6 +1078,78 @@ mod tests {
     }
 
     #[test]
+    fn interface_kind_comes_from_the_same_pinned_definitions() {
+        with_files(|fx, app| {
+            // Each fixture has a module, one public type, one internal type
+            // and a nested public type. Preserve visibility while changing kind.
+            let first_type = 0x248 + 0x60 + 52 + 10 + 6;
+            let mut framework = image("Fx", "Generic`1", 1);
+            let mut application = image("App", "Entry", 2);
+            for row in [1, 2, 3] {
+                framework[first_type + 14 * row] |= 0xa0; // Interface | Abstract
+            }
+            application[first_type + 14] |= 0xa0;
+            let select = |fx_bytes: &[u8], app_bytes: &[u8]| {
+                fs::write(fx.path, fx_bytes).unwrap();
+                fs::write(app.path, app_bytes).unwrap();
+                let fx = Assembly {
+                    sha256: &digest(fx_bytes),
+                    ..fx
+                };
+                let app = Assembly {
+                    sha256: &digest(app_bytes),
+                    ..app
+                };
+                PinnedReferences {
+                    framework: pin("framework", &[fx]),
+                    application: pin("application", &[app]),
+                }
+                .facts()
+            };
+            let plain = PinnedReferences {
+                framework: pin("framework", std::slice::from_ref(&fx)),
+                application: pin("application", std::slice::from_ref(&app)),
+            };
+            let original = plain.facts().unwrap();
+            assert!(original.public_interfaces().is_empty());
+            let check = |facts: &ReferenceFacts| {
+                assert_eq!(facts.public_types(), original.public_types());
+                assert_eq!(facts.occupied_roots(), original.occupied_roots());
+            };
+            let both = select(&framework, &application).unwrap();
+            check(&both);
+            assert_eq!(
+                both.public_interfaces(),
+                &BTreeSet::from(["Example.Generic`1".into(), "Entry".into()])
+            );
+            assert!(plain.facts().is_err());
+            let one = select(&framework, &image("App", "Entry", 2)).unwrap();
+            check(&one);
+            assert_eq!(
+                one.public_interfaces(),
+                &BTreeSet::from(["Example.Generic`1".into()])
+            );
+            let mut clash = image("App", "Generic`1", 1);
+            clash[0x248 + 0x2c0] = 2; // retain the application's MVID
+            assert!(
+                select(&framework, &clash)
+                    .unwrap_err()
+                    .contains("Conflicting definition")
+            );
+            let mut invalid = application.clone();
+            invalid[first_type + 14] = 0xa2; // NestedPublic without a NestedClass row
+            assert!(
+                select(&framework, &invalid)
+                    .unwrap_err()
+                    .contains("Invalid TypeDef")
+            );
+            let restored = select(&framework, &application).unwrap();
+            check(&restored);
+            assert_eq!(restored.public_interfaces(), both.public_interfaces());
+        });
+    }
+
+    #[test]
     fn internal_namespaces_and_forwarders_occupy_only_their_outer_roots() {
         with_files(|fx, app| {
             // The first nested row points ahead to row 3. Row 2 refers to row 1.
@@ -1081,6 +1169,7 @@ mod tests {
             let facts = reference_facts(&[fx], &[item]).unwrap();
             assert_eq!(facts.public_types(), references(&[fx], &[item]).unwrap());
             assert_eq!(facts.public_types(), ["Example.Generic`1", "global"]);
+            assert!(facts.public_interfaces().is_empty());
             assert_eq!(
                 facts.occupied_roots(),
                 &[
