@@ -610,3 +610,79 @@ fn checkout_exception_text_does_not_select_a_failure_kind() {
         &format!("System.InvalidOperationException : {detail}"),
     );
 }
+#[test]
+fn export_preserves_a_lexically_missing_checkout_across_retries() {
+    let t = tempfile::tempdir().unwrap();
+    let base = t.path();
+    let real = base.join("physical");
+    fs::create_dir_all(real.join("child")).unwrap();
+    fs::create_dir(real.join("new")).unwrap();
+    std::os::unix::fs::symlink(real.join("child"), base.join("alias")).unwrap();
+    let root = base.join("alias/../new");
+    assert!(root.is_dir());
+    let mut commands = invalid(&root);
+    commands.git = Path::new("/absolute/unused/git");
+    let inputs = ProjectInputs {
+        commands,
+        assemblies: base,
+        registered: &[],
+    };
+    let plan = Plan::select(|i| i.test_id.starts_with("5ef3592d"));
+    let direct = || execute_project(&plan, inputs, None).unwrap();
+    let control = direct();
+    assert!(matches!(
+        &control.results[..],
+        [CaseResult::DirectoryNotFound(_)]
+    ));
+    let outside = base.join("outside");
+    assert_eq!(
+        execute_project(&plan, inputs, Some(&outside))
+            .unwrap()
+            .results,
+        control.results
+    );
+    let lexical = base.join("new");
+    for path in [
+        lexical.clone(),
+        lexical.join("trx"),
+        outside.join("../new/reports"),
+    ] {
+        let result = execute_project(&plan, inputs, Some(&path));
+        assert!(result.unwrap_err().to_string().contains("missing checkout"));
+        assert!(!lexical.exists());
+        assert_eq!(direct().results, control.results);
+    }
+    // Reversing the setup must also protect the raw Git working directory.
+    fs::create_dir(&lexical).unwrap();
+    fs::remove_dir(real.join("new")).unwrap();
+    assert!(execute_project(&plan, inputs, Some(&real.join("new/results"))).is_err());
+    assert!(!real.join("new").exists());
+}
+
+#[test]
+fn an_external_report_accepts_cancelled_missing_checkout_components() {
+    let t = tempfile::tempdir().unwrap();
+    let base = t.path();
+    let issued = base.join("issued");
+    fs::write(&issued,r#"Project(x) = "Trureturing.Truth.Tests", "tests\Trureturing.Truth.Tests\Trureturing.Truth.Tests.csproj", y"#).unwrap();
+    let registered = [checkout::File {
+        relative_path: "tools/StrataLint.sln".into(),
+        full_path: issued,
+    }];
+    let plan = Plan::select(|i| i.test_id.starts_with("ffab3fc8"));
+    for root in [base.join("gone/.."), base.join("gone/child/../..")] {
+        let inputs = ProjectInputs {
+            commands: invalid(&root),
+            assemblies: base,
+            registered: &registered,
+        };
+        let control = execute_project(&plan, inputs, None).unwrap();
+        assert_eq!(control.results, [CaseResult::Passed]);
+        let outside = base.join("elsewhere");
+        let report = execute_project(&plan, inputs, Some(&outside)).unwrap();
+        assert_eq!(report.results, control.results);
+        assert!(report.directory.unwrap().join("canonical.trx").is_file());
+        assert!(execute_project(&plan, inputs, Some(&base.join("gone/child/results"))).is_err());
+        assert!(!base.join("gone").exists());
+    }
+}

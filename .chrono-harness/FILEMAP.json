@@ -4227,18 +4227,6 @@
         {
           "kind": "test-execution",
           "to": "test:architecture-checkout-tests"
-        },
-        {
-          "kind": "test-execution",
-          "to": "test:architecture-cold-build-tests"
-        },
-        {
-          "kind": "test-execution",
-          "to": "test:architecture-policy-tests"
-        },
-        {
-          "kind": "test-execution",
-          "to": "test:architecture-project-tests"
         }
       ]
     },
@@ -4282,18 +4270,6 @@
         {
           "kind": "test-execution",
           "to": "test:architecture-checkout-tests"
-        },
-        {
-          "kind": "test-execution",
-          "to": "test:architecture-cold-build-tests"
-        },
-        {
-          "kind": "test-execution",
-          "to": "test:architecture-policy-tests"
-        },
-        {
-          "kind": "test-execution",
-          "to": "test:architecture-project-tests"
         }
       ]
     },
@@ -4313,18 +4289,6 @@
         {
           "kind": "test-execution",
           "to": "test:architecture-checkout-tests"
-        },
-        {
-          "kind": "test-execution",
-          "to": "test:architecture-cold-build-tests"
-        },
-        {
-          "kind": "test-execution",
-          "to": "test:architecture-policy-tests"
-        },
-        {
-          "kind": "test-execution",
-          "to": "test:architecture-project-tests"
         }
       ]
     },
@@ -4409,6 +4373,18 @@
         {
           "kind": "test-execution",
           "to": "test:architecture-checkout-tests"
+        },
+        {
+          "kind": "test-execution",
+          "to": "test:architecture-cold-build-tests"
+        },
+        {
+          "kind": "test-execution",
+          "to": "test:architecture-policy-tests"
+        },
+        {
+          "kind": "test-execution",
+          "to": "test:architecture-project-tests"
         }
       ]
     },
@@ -4421,6 +4397,18 @@
         {
           "kind": "test-execution",
           "to": "test:architecture-checkout-tests"
+        },
+        {
+          "kind": "test-execution",
+          "to": "test:architecture-cold-build-tests"
+        },
+        {
+          "kind": "test-execution",
+          "to": "test:architecture-policy-tests"
+        },
+        {
+          "kind": "test-execution",
+          "to": "test:architecture-project-tests"
         }
       ]
     },
@@ -4433,6 +4421,18 @@
         {
           "kind": "test-execution",
           "to": "test:architecture-checkout-tests"
+        },
+        {
+          "kind": "test-execution",
+          "to": "test:architecture-cold-build-tests"
+        },
+        {
+          "kind": "test-execution",
+          "to": "test:architecture-policy-tests"
+        },
+        {
+          "kind": "test-execution",
+          "to": "test:architecture-project-tests"
         }
       ]
     },

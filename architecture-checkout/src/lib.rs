@@ -86,9 +86,10 @@ impl Failure {
     }
 }
 
-// Path.GetFullPath removes parent components lexically. Resolving the
-// symlink or requiring a cancelled directory to exist would change roots.
-fn probe_root(root: &Path) -> Result<PathBuf> {
+/// Return the absolute lookup path used for the current checkout and file reads.
+/// Path.GetFullPath cancels parent components before following directory links.
+/// Git queries that require the original spelling still receive that spelling.
+pub fn probe_root(root: &Path) -> Result<PathBuf> {
     let absolute = std::path::absolute(root).map_err(|e| Failure::io(root, e))?;
     if !absolute
         .components()

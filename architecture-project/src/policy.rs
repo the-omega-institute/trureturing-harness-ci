@@ -17,6 +17,16 @@ pub(crate) fn can_query(inventory: bool, absolute_git: bool) -> (ok: bool)
 }
 
 
+/// Neither a Git working directory nor a file lookup root may become
+/// available on a retry solely because of an earlier report.
+pub(crate) fn export_allowed(creates_working_dir: bool, creates_lookup_root: bool) -> (ok: bool)
+    ensures
+        ok ==> !creates_working_dir && !creates_lookup_root,
+        !ok ==> creates_working_dir || creates_lookup_root,
+{
+    !creates_working_dir && !creates_lookup_root
+}
+
 /// Compare the complete observed byte slices without path normalization.
 pub fn same_bytes(left: &[u8], right: &[u8]) -> (equal: bool)
     ensures equal == (left@ == right@),

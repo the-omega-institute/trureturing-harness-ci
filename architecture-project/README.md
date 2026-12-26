@@ -86,7 +86,11 @@ A missing or empty export path skips the writer. A nonempty path requests
 one new invocation directory. Each timed callback runs the same producer
 once. Create the directory only after validation of every observation.
 An export that would supply a missing checkout for a selected checkout
-or inventory check fails before directory creation. Choose an output
+or inventory check fails before directory creation. Protect both the
+working directory traversed by Git and the absolute file lookup path
+that cancels parent components before following links. A missing directory
+before a parent component cannot be supplied by the export either.
+An unrelated report need not traverse that missing directory. Choose an output
 outside source paths searched by Git. Prior reports under those paths
 can become untracked inputs on the next invocation. Compare exported
 counts with the run before retaining the report.
@@ -95,7 +99,7 @@ The caller must treat an I/O error as an infrastructure failure.
 Verus checks each position and identity comparison, the distinct method
 count over the supplied identities, the executed-state predicate and
 the status reduction. It checks Git eligibility for a supplied request, verdicts for typed case results and
-consistency of supplied export counts. It checks substring matching on folded bytes,
+the output decision given both overlap flags and consistency of supplied export counts. It checks substring matching on folded bytes,
 comparisons for present and missing fields, operator precedence and
 pointwise composition of row sets. The catalog, lexical analysis, field
 projection and folding, stack management, method dispatch, observation
