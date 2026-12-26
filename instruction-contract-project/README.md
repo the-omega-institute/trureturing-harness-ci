@@ -26,13 +26,17 @@ guide can therefore fail even if it addresses the same topics.
 
 The Markdown rows use the pulldown-cmark event stream with pipe tables.
 The selector distinguishes root headings, direct list items, inline code,
-paragraphs and examples. Only the tracked-theorem row asks
+paragraphs and examples. The plain text projection omits decoded entities
+and autolinks. Each table cell is a separate paragraph. Only the tracked-theorem row asks
 [architecture-checkout](../architecture-checkout) for the complete index
 and any applicable authenticated tools members. Git records are decoded
 strictly before checking the exit status or selecting `D5/`. Only failing
 Git commands require UTF-8 diagnostics. The selector reads the existing
 tracked D5 files with the shared text decoder, then checks the two anchor
 registries against the original declaration and identifier boundaries.
+During this query the CLI defers INT, TERM and HUP until the Git group has
+been stopped and its direct child reaped, then propagates the signal.
+Ignored dispositions stay ignored.
 This checks references without compiling or validating theorems.
 
 Three rows read two additional files. When both `Meta/tools-release.json`
@@ -68,7 +72,7 @@ verus --crate-type=lib --no-cheating --no-external-by-default src/policy.rs -o t
 
 The production proofs cover the selector shape, ownership choice, literal
 polarity, list cardinality, decision table exclusion, anchor results,
-identifier boundary and shared filter, decoding and outcome decisions over
+identifier boundary, text-event inclusion and shared filter, decoding and outcome decisions over
 supplied values. They do not prove Markdown parser equivalence, regular
 expression matching, Git or filesystem observations, serialization or
 stream delivery.

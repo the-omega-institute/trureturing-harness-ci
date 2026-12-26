@@ -9,6 +9,7 @@ use std::io::{self, Read};
 use std::os::unix::process::CommandExt;
 use std::path::Path;
 use std::process::{Command, Stdio};
+use std::sync::atomic::{AtomicUsize, Ordering};
 use std::time::{Duration, Instant};
 
 const LIMIT: usize = 64 * 1024 * 1024;
@@ -39,6 +40,18 @@ impl Git for System<'_> {
             Command::new(self.0).current_dir(root).args(args),
             root,
             receive,
+        )
+    }
+}
+
+pub(crate) struct Cancellable<'a>(pub &'a AtomicUsize);
+impl Git for Cancellable<'_> {
+    fn run(&self, root: &Path, args: &[&str], receive: &mut Sink<'_>) -> Result<(bool, Vec<u8>)> {
+        capture_until(
+            Command::new("git").current_dir(root).args(args),
+            root,
+            receive,
+            Some(self.0),
         )
     }
 }
@@ -100,6 +113,22 @@ impl ToolListing {
 }
 
 fn capture(command: &mut Command, root: &Path, receive: &mut Sink<'_>) -> Result<(bool, Vec<u8>)> {
+    capture_until(command, root, receive, None)
+}
+
+fn capture_until(
+    command: &mut Command,
+    root: &Path,
+    receive: &mut Sink<'_>,
+    cancelled: Option<&AtomicUsize>,
+) -> Result<(bool, Vec<u8>)> {
+    let interrupted = || {
+        if cancelled.is_some_and(|flag| flag.load(Ordering::SeqCst) != 0) {
+            return Err(io_error(io::ErrorKind::Interrupted.into()));
+        }
+        Ok(())
+    };
+    interrupted()?;
     let mut child = command
         .stdin(Stdio::null())
         .stdout(Stdio::piped())
@@ -119,6 +148,7 @@ fn capture(command: &mut Command, root: &Path, receive: &mut Sink<'_>) -> Result
     let mut done = [false; 2];
     let mut buffer = [0u8; 65536];
     let result = (|| loop {
+        interrupted()?;
         if Instant::now() >= deadline {
             return Err(Failure::new(
                 FailureKind::Timeout,

@@ -1,6 +1,6 @@
 //! Markdown structure and tracked declarations consumed by the formal-answer checks.
 use crate::{inputs, policy};
-use pulldown_cmark::{Event, Options, Parser, Tag};
+use pulldown_cmark::{Event, LinkType, Options, Parser, Tag};
 use regex::Regex;
 use std::{collections::HashMap, path::Path};
 
@@ -23,6 +23,7 @@ enum Kind {
     Item,
     Paragraph,
     Table,
+    Omitted,
     Other,
 }
 struct Block {
@@ -40,18 +41,25 @@ impl Document {
         let mut blocks = Vec::<Block>::new();
         let mut parents = Vec::<usize>::new();
         let mut ignored = 0;
-        for event in Parser::new_ext(source, Options::ENABLE_TABLES) {
+        for (event, span) in Parser::new_ext(source, Options::ENABLE_TABLES).into_offset_iter() {
+            let raw = &source[span];
             match event {
                 Event::Start(tag) => {
                     let kind = match tag {
                         Tag::Heading { level, .. } => Kind::Heading(level as u8),
                         Tag::List(start) => Kind::List(start.is_some()),
                         Tag::Item => Kind::Item,
-                        Tag::Paragraph => Kind::Paragraph,
+                        // Markdig exposes each pipe cell as its own paragraph.
+                        Tag::Paragraph | Tag::TableCell => Kind::Paragraph,
                         Tag::Table(_) => Kind::Table,
-                        Tag::HtmlBlock | Tag::CodeBlock(_) => {
+                        Tag::HtmlBlock
+                        | Tag::CodeBlock(_)
+                        | Tag::Link {
+                            link_type: LinkType::Autolink | LinkType::Email,
+                            ..
+                        } => {
                             ignored += 1;
-                            Kind::Other
+                            Kind::Omitted
                         }
                         _ => Kind::Other,
                     };
@@ -65,22 +73,23 @@ impl Document {
                     });
                     parents.push(blocks.len() - 1);
                 }
-                Event::End(tag) => {
-                    if matches!(
-                        tag,
-                        pulldown_cmark::TagEnd::HtmlBlock | pulldown_cmark::TagEnd::CodeBlock
-                    ) {
-                        ignored -= 1;
-                    }
+                Event::End(_) => {
                     if let Some(i) = parents.pop() {
+                        if blocks[i].kind == Kind::Omitted {
+                            ignored -= 1;
+                        }
                         blocks[i].end = blocks.len();
                     }
                 }
+                // An entity is a separate leaf in the pinned PlainText visitor.
+                // The offset iterator emits one decoded Text event for each
+                // recognized reference. Literal and escaped ampersands stay literal.
+                Event::Text(ref text) if !policy::plain_text(raw.as_bytes(), text.as_bytes()) => {}
                 Event::Text(ref t) | Event::Code(ref t) if ignored == 0 => {
                     if let Some(&i) = parents.iter().rev().find(|&&i| {
                         matches!(
                             blocks[i].kind,
-                            Kind::Heading(_) | Kind::Paragraph | Kind::Item | Kind::Table
+                            Kind::Heading(_) | Kind::Paragraph | Kind::Item
                         )
                     }) {
                         blocks[i].text.push_str(t);
@@ -316,7 +325,7 @@ impl Document {
     pub fn check_tracked(&self, root: &Path) -> Result<(), String> {
         // Enumerate and read the whole selected D5 inventory before validating the two lists.
         let mut sources = HashMap::new();
-        for entry in architecture_checkout::enumerate_tracked(root).map_err(|e| e.to_string())? {
+        for entry in crate::tracked(root).map_err(|e| e.to_string())? {
             if entry.relative_path.starts_with("D5/") {
                 let text = inputs::read_text(&entry.full_path).map_err(|e| e.to_string())?;
                 sources.insert(entry.relative_path, text);

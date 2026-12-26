@@ -31,6 +31,15 @@ pub fn checkout_tools(pin: bool, makefile: bool) -> (local: bool)
     ensures local <==> pin && makefile
 { pin && makefile }
 
+/// The parser gives a separate text event for each decoded reference.
+/// Inline code does not enter this branch.
+pub fn plain_text(raw: &[u8], decoded: &[u8]) -> (include: bool)
+    ensures include == !(raw@.len() > 0 && raw@[0] == 38 &&
+        raw@[raw@.len()-1] == 59 && raw@ != decoded@)
+{
+    raw.is_empty() || raw[0] != 38 || raw[raw.len()-1] != 59 || same_bytes(raw, decoded)
+}
+
 pub fn literal(found: bool, required: bool) -> (ok: bool)
     ensures ok <==> (if required { found } else { !found })
 { found == required }

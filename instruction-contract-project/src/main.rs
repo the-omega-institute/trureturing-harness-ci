@@ -1,5 +1,5 @@
 //! Installed InstructionContract selector. Only the anchor row needs Git.
-#![forbid(unsafe_code)]
+#![deny(unsafe_code)]
 mod cases;
 #[path = "../../repository-configuration-project/src/filter.rs"]
 mod filter;
@@ -53,6 +53,48 @@ fn accept(methods: usize) -> io::Result<()> {
         }
     }
     Ok(())
+}
+
+// exec preserves ignored dispositions. Do not turn an inherited ignore
+// (for example, SIGHUP under nohup) into cancellation.
+#[allow(unsafe_code)]
+fn ignored(signal: libc::c_int) -> io::Result<bool> {
+    let mut action = std::mem::MaybeUninit::<libc::sigaction>::uninit();
+    // SAFETY: a null new action queries the disposition without changing it.
+    // Only read the old action after sigaction initialized it successfully.
+    unsafe {
+        if libc::sigaction(signal, std::ptr::null(), action.as_mut_ptr()) != 0 {
+            return Err(io::Error::last_os_error());
+        }
+        Ok(action.assume_init().sa_sigaction == libc::SIG_IGN)
+    }
+}
+
+fn tracked(root: &Path) -> Result<Vec<architecture_checkout::File>, Box<dyn std::error::Error>> {
+    use signal_hook::flag::{register_conditional_default, register_usize};
+    use std::sync::{
+        Arc,
+        atomic::{AtomicBool, AtomicUsize, Ordering},
+    };
+    let pending = Arc::new(AtomicUsize::new(0));
+    let immediate = Arc::new(AtomicBool::new(true));
+    for sig in [libc::SIGINT, libc::SIGTERM, libc::SIGHUP] {
+        if !ignored(sig)? {
+            register_usize(sig, Arc::clone(&pending), sig as usize)?;
+            register_conditional_default(sig, Arc::clone(&immediate))?;
+        }
+    }
+    // Defer termination only while the inventory owns an isolated Git
+    // process group. Re-enable normal delivery before inspecting the flag.
+    immediate.store(false, Ordering::SeqCst);
+    let files = architecture_checkout::enumerate_tracked_cancellable(root, &pending);
+    immediate.store(true, Ordering::SeqCst);
+    let sig = pending.load(Ordering::SeqCst) as i32;
+    if sig != 0 {
+        let _ = signal_hook::low_level::emulate_default_handler(sig);
+        std::process::exit(128 + sig);
+    }
+    Ok(files?)
 }
 
 fn execute() -> Result<u8, Box<dyn std::error::Error>> {

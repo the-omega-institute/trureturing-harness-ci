@@ -30,6 +30,11 @@ fn git(mode: &str) -> ! {
     );
     assert_eq!(io::stdin().read(&mut [0]).unwrap(), 0);
     fs::write("called", mode).unwrap();
+    if mode == "wait" {
+        fs::write(env::var_os("READY").unwrap(), process::id().to_string()).unwrap();
+        std::thread::sleep(Duration::from_secs(5));
+        process::exit(3)
+    }
     let valid = b"100644 abc 0\tD5/M.lean\0";
     let (data, error, status): (&[u8], &[u8], i32) = match mode {
         "ok" => (valid, b"\xff", 0),
@@ -185,6 +190,55 @@ impl Fixture {
         write(root.join(SKILL), ANCHORS);
         self.run(TRACKED, "ok", 0, 1, 0);
     }
+    fn interrupted_query(&self) {
+        use rustix::process::{Pid, Signal, kill_process_group, test_kill_process};
+        use std::os::unix::process::{CommandExt, ExitStatusExt};
+        use std::time::Instant;
+
+        let dir = tempfile::tempdir_in(&self.results).unwrap();
+        let ready = dir.path().join("git.pid");
+        let mut child = Command::new(&self.binary)
+            .env_clear()
+            .env("PATH", self.binary.parent().unwrap())
+            .env("TEST_RESULTS_DIRECTORY", dir.path())
+            .env("GIT_REPLY", "wait")
+            .env("READY", &ready)
+            .current_dir(&self.root)
+            .args(["project-test", PROJECT, "--filter", TRACKED])
+            .process_group(0)
+            .spawn()
+            .unwrap();
+        let deadline = Instant::now() + Duration::from_secs(8);
+        let git = loop {
+            if let Ok(bytes) = fs::read_to_string(&ready)
+                && let Ok(pid) = bytes.parse::<i32>()
+            {
+                break Pid::from_raw(pid).unwrap();
+            }
+            if Instant::now() >= deadline || child.try_wait().unwrap().is_some() {
+                let _ = child.kill();
+                let _ = child.wait();
+                panic!("Git peer did not start");
+            }
+            std::thread::sleep(Duration::from_millis(5));
+        };
+        kill_process_group(Pid::from_raw(child.id() as i32).unwrap(), Signal::TERM).unwrap();
+        let Some(status) = child.wait_timeout(Duration::from_secs(3)).unwrap() else {
+            let _ = child.kill();
+            let _ = child.wait();
+            panic!("selector did not reclaim Git");
+        };
+        assert_eq!(status.signal(), Some(signal_hook::consts::SIGTERM));
+        assert_eq!(test_kill_process(git), Err(rustix::io::Errno::SRCH));
+        assert!(
+            fs::read_dir(dir.path()).unwrap().all(|e| !e
+                .unwrap()
+                .path()
+                .join("canonical.trx")
+                .exists())
+        );
+        self.run(TRACKED, "ok", 0, 1, 0);
+    }
     fn documents(&self) {
         let skill = self.root.join(SKILL);
         let authority = "CodexFormalAnswerOutcomeAuthorityIsSingleAndStructurallyTotal";
@@ -200,6 +254,35 @@ impl Fixture {
         ] {
             write(&skill, text);
             self.run(authority, "never", 1, 1, 1);
+        }
+        for (first, failures) in [
+            ("first&#32;matching", 1),
+            ("first&nbsp;matching", 1),
+            ("fir&#115;t matching", 1),
+            ("first&copy; matching", 0),
+            ("first&#x20;matching", 1),
+            ("first\u{a0}matching", 0),
+            (r"first\&copy; matching", 1),
+            ("first`&copy;` matching", 1),
+            ("first&unknown; matching", 1),
+            ("first<https://example.org> matching", 0),
+            ("**first&copy; matching**", 0),
+        ] {
+            write(&skill, original.replace("First-match", first));
+            self.run(authority, "never", failures as i32, 1, failures);
+        }
+        for (cells, failures) in [
+            ("| other | wise |\n   | --- | --- |\n   | . | . |", 1),
+            (
+                "| state | action |\n   | --- | --- |\n   | otherwise | open |",
+                0,
+            ),
+        ] {
+            write(
+                &skill,
+                original.replace("**otherwise**", &format!("default\n\n   {cells}")),
+            );
+            self.run(authority, "never", failures as i32, 1, failures);
         }
         write(&skill, original);
         self.run(authority, "never", 0, 1, 0);
@@ -272,5 +355,6 @@ fn main() {
     f.documents();
     f.agent_cases();
     f.git_cases();
+    f.interrupted_query();
     println!("instruction-contract command, identities, owners, index and recovery passed");
 }
