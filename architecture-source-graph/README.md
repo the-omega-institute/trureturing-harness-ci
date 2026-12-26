@@ -78,6 +78,10 @@ missing assembly that would introduce an additional candidate. Keyword
 types require the corresponding metadata entry. No machine search, archive
 or implicit framework catalog supplies missing facts.
 
+The declaration binder decodes verbatim and escaped identifiers, validates
+Unicode identifier categories and removes formatting characters for name
+comparison. It preserves case and combining marks.
+
 The first pass indexes declared classes, structs, records, interfaces,
 enums and delegates across all files. An original definition has a
 compilation-local ID, ordered parts, a containing ID when nested, a qualified

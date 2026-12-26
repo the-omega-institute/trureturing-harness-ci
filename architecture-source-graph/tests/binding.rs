@@ -320,3 +320,34 @@ fn inactive_static_cannot_supply_an_entry() {
         assert!(declarations(&[file("source", &text)], "", REFS).is_err());
     }
 }
+
+#[test]
+fn identifier_values_preserve_unicode_and_ignore_format_characters_after_decoding() {
+    for main in [r"Ma\u200Cin", r"Ma\U0000200Cin", "Ma\u{200c}in", "@Main"] {
+        let text = format!(
+            r"namespace N; class Program {{
+            static int I.Main() => 0;
+            static int {main}(string[] args) => 0;
+            public int 运行() => 0;
+            public int Máin() => 0;
+        }}"
+        );
+        let d = declarations(&[file("a.cs", &text)], "", REFS).unwrap();
+        assert_eq!(d.mains.len(), 1);
+        assert_eq!(d.mains[0].display, "N.Program.Main(string[])");
+        assert_eq!(d.mains[0].name, "Main");
+    }
+    let f = file(
+        "a.cs",
+        r"using A = N.\u540D; namespace N; class 名 {} class P {static void Main(A a){} }",
+    );
+    let d = declarations(&[f], "", REFS).unwrap();
+    assert_eq!(d.mains[0].display, "N.P.Main(N.名)");
+    for invalid in [r"\u0030Main", r"\u002EMain", r"\uD800", r"\U00110000"] {
+        let text = format!("class C {{ static void {invalid}() {{}} }}");
+        assert!(
+            declarations(&[file("a.cs", &text)], "", REFS).is_err(),
+            "{invalid}"
+        );
+    }
+}

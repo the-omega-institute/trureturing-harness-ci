@@ -66,7 +66,7 @@ impl<'a> Source<'a> {
             .ok_or_else(|| self.error(node, field))
     }
 
-    pub(crate) fn id(self, node: Node<'_>) -> Result<String> {
+    pub(crate) fn decoded_identifier(self, node: Node<'_>) -> Result<String> {
         let invalid = || self.error(node, "unsupported identifier");
         if node.kind() != "identifier" {
             return Err(invalid());
@@ -82,15 +82,27 @@ impl<'a> Source<'a> {
                     _ => return Err(invalid()),
                 };
                 let hex = chars.by_ref().take(size).collect::<String>();
+                if hex.len() != size || !hex.bytes().all(|b| b.is_ascii_hexdigit()) {
+                    return Err(invalid());
+                }
                 c = u32::from_str_radix(&hex, 16)
                     .ok()
                     .and_then(char::from_u32)
                     .ok_or_else(invalid)?;
             }
-            if c != '_' && !c.is_ascii_alphabetic() && (value.is_empty() || !c.is_ascii_digit()) {
-                return Err(invalid());
-            }
             value.push(c);
+        }
+        Ok(value)
+    }
+
+    fn id(self, node: Node<'_>) -> Result<String> {
+        let value = self.decoded_identifier(node)?;
+        if value
+            .chars()
+            .enumerate()
+            .any(|(i, c)| c != '_' && !c.is_ascii_alphabetic() && (i == 0 || !c.is_ascii_digit()))
+        {
+            return Err(self.error(node, "unsupported identifier"));
         }
         Ok(value)
     }

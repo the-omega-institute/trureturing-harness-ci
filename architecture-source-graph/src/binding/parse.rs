@@ -1,6 +1,8 @@
 //! Keep only declaration facts between files. Never retain a syntax tree
 //! for the whole selection.
 use super::*;
+use regex::Regex;
+use std::sync::LazyLock;
 use tree_sitter::{Node, Parser};
 
 fn children(node: Node<'_>) -> impl Iterator<Item = Node<'_>> {
@@ -19,8 +21,21 @@ fn field<'t>(node: Node<'t>, key: &str) -> Result<Node<'t>, String> {
 }
 
 fn id(s: Source<'_>, n: Node<'_>) -> Result<String, String> {
-    s.id(n)
-        .map_err(|_| format!("unsupported identifier {}", s.text(n)))
+    // Decode escapes first. Identifier comparison ignores Unicode format
+    // characters but retains combining marks and case.
+    static IDENTIFIER: LazyLock<Regex> = LazyLock::new(|| {
+        Regex::new(r"\A[_\p{L}\p{Nl}][\p{L}\p{Nl}\p{Nd}\p{Pc}\p{Mn}\p{Mc}\p{Cf}]*\z").unwrap()
+    });
+    static FORMAT: LazyLock<Regex> = LazyLock::new(|| Regex::new(r"\p{Cf}").unwrap());
+    let invalid = || format!("unsupported identifier {}", s.text(n));
+    let mut value = s.decoded_identifier(n).map_err(|_| invalid())?;
+    if !IDENTIFIER.is_match(&value) {
+        return Err(invalid());
+    }
+    if !value.is_ascii() {
+        value = FORMAT.replace_all(&value, "").into_owned();
+    }
+    Ok(value)
 }
 
 fn name(s: Source<'_>, n: Node<'_>) -> Result<Name, String> {
