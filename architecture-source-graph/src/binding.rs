@@ -483,9 +483,9 @@ fn query<'a>(
     if let Some(plan) = &c.entry_plan {
         plan.finish_access(&mut c.restricted);
     }
-    c.bind_imports();
+    let pending = c.bind_imports();
     if let Some(plan) = c.entry_plan.take() {
-        plan.bind(&mut c);
+        plan.bind(&mut c, pending);
     } else {
         c.bind_members(|_| {});
     }

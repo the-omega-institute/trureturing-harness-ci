@@ -59,9 +59,7 @@ pub(super) struct Parent<'a> {
 #[derive(Default)]
 pub(super) struct Access {
     pub interface_owner: bool,
-    pub public: bool,
-    pub internal: bool,
-    pub restricted: bool,
+    pub parts: policy::NestedAccess,
 }
 
 #[derive(Default)]
@@ -75,7 +73,7 @@ pub(super) struct Plan<'a> {
 }
 
 // Follow symbol identities, including every component of an applied type.
-fn dependencies(target: &Target, pending: &mut Vec<usize>) {
+pub(super) fn dependencies(target: &Target, pending: &mut Vec<usize>) {
     match target {
         Target::Source(id) | Target::Parameter { owner: id, .. } => pending.push(*id as usize),
         Target::Array { element, .. } => dependencies(element, pending),
@@ -99,26 +97,26 @@ fn dependencies(target: &Target, pending: &mut Vec<usize>) {
 impl<'a> Plan<'a> {
     pub(super) fn finish_access(&self, restricted: &mut HashSet<usize>) {
         for (&id, a) in &self.access {
-            if !policy::nested_visible(a.public, a.internal, a.restricted, a.interface_owner) {
+            if !policy::nested_visible(a.parts, a.interface_owner) {
                 restricted.insert(id);
             }
         }
     }
 
-    pub(super) fn bind(mut self, c: &mut Compilation<'a>) {
+    pub(super) fn bind(mut self, c: &mut Compilation<'a>, mut pending: Vec<usize>) {
         self.parents = c.scopes.iter().map(|s| s.parent.unwrap_or(0)).collect();
         for scope in std::mem::take(&mut self.statements) {
-            self.activate(c, scope);
+            self.activate(c, scope, &mut pending);
         }
         // Base types in any declaring part may change lookup in a signature.
-        let mut pending = c.methods.iter().map(|m| m.owner).collect();
+        pending.extend(c.methods.iter().map(|m| m.owner));
         self.expand(c, &mut pending);
         // A failed parameter must not hide dependencies of a valid sibling.
         c.bind_members(|target| dependencies(target, &mut pending));
         self.expand(c, &mut pending);
     }
 
-    fn activate(&mut self, c: &mut Compilation<'a>, scope: usize) {
+    fn activate(&mut self, c: &mut Compilation<'a>, scope: usize, pending: &mut Vec<usize>) {
         let Some(route) = policy::local_route(&self.parents, scope) else {
             c.error(
                 Site {
@@ -134,7 +132,7 @@ impl<'a> Plan<'a> {
                 match directive {
                     Ok(d) => {
                         let site = d.site;
-                        if let Err(detail) = c.import(d) {
+                        if let Err(detail) = c.import(d, Some(pending)) {
                             c.error(site, detail);
                         }
                     }
@@ -154,7 +152,7 @@ impl<'a> Plan<'a> {
                 pending.push(outer as usize);
             }
             for scope in scopes {
-                self.activate(c, scope);
+                self.activate(c, scope, pending);
             }
             for parent in self.bases.remove(&id).unwrap_or_default() {
                 if let Err(detail) = c.entry_base(id, &parent, pending) {

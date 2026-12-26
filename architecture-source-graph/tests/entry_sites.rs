@@ -513,3 +513,114 @@ fn failed_constructions_keep_resolved_siblings_and_definition_scopes() {
         );
     }
 }
+
+#[test]
+fn receiver_position_is_independent_of_passing_mode_order() {
+    for (mode, display) in [
+        ("this ref", "ref"),
+        ("ref this", "ref"),
+        ("in this", "in"),
+        ("this in", "in"),
+        ("this ref readonly", "ref readonly"),
+        ("ref readonly this", "ref readonly"),
+        ("this scoped ref readonly", "scoped ref readonly"),
+    ] {
+        let text = format!(
+            "namespace N; static class P {{ public static int Main(string[] x)=>0; public static int Main({mode} int x)=>0; }}"
+        );
+        let f = file("p", &text);
+        let d = entry_sites(&[f], "", REFS).unwrap();
+        assert_eq!(d.mains.len(), 2);
+        assert_eq!(d.mains[0].display, "N.P.Main(string[])");
+        assert_eq!(d.mains[1].display, format!("N.P.Main({display} int)"));
+        assert_eq!(d.mains[1].site.byte, text.rfind("public static").unwrap());
+        assert_eq!(
+            declarations(&[f], "", REFS).unwrap_err().0[0].detail,
+            "unsupported Main parameter modifier"
+        );
+    }
+    for args in [
+        "int a, ref this int b",
+        "this ref this int a",
+        "out this int a",
+        "ref this ref int a",
+    ] {
+        let text = format!("static class E {{ static void Main({args}) {{}} }}");
+        assert!(
+            entry_sites(&[file("p", &text)], "", REFS).is_err(),
+            "{args}"
+        );
+    }
+}
+
+#[test]
+fn partial_access_compares_complete_modifier_sets_in_both_orders() {
+    let entry = file(
+        "p",
+        "internal class P : Outer.I { public static int Main(string[] args)=>0; }",
+    );
+    let part = |access: &str| {
+        format!("internal partial class Outer {{ {access} partial interface I {{}} }}")
+    };
+    for (left, right, visible) in [
+        ("internal", "protected internal", false),
+        ("internal", "internal protected", false),
+        ("internal protected", "public", false),
+        ("protected internal", "private protected", false),
+        ("protected internal", "protected internal", true),
+        ("protected internal", "internal protected", true),
+        ("internal protected", "", true),
+        ("internal", "internal", true),
+    ] {
+        let first = part(left);
+        let second = part(right);
+        let a = file("a", &first);
+        let b = file("b", &second);
+        for files in [[a, entry, b], [b, entry, a]] {
+            let result = entry_sites(&files, "", REFS);
+            assert_eq!(result.is_ok(), visible, "{left} / {right}: {result:?}");
+            if let Err(e) = result {
+                assert_eq!(e.0[0].detail, "restricted nested type Outer.I");
+                assert_eq!(e.0[0].site.path, "p");
+            }
+        }
+    }
+}
+
+#[test]
+fn alias_failures_keep_resolved_dependencies_for_activated_imports_only() {
+    let dep = file("earlier", "using Earlier;class R{}");
+    let def = file("box", "class Box<T,U>{}");
+    let unrelated = file("unrelated", "using Y=Box<R,Absent>;class Unused{}");
+    let entry = file("entry", "class P{static int Main(X a)=>0;}");
+    for ty in ["Box<R,Bad>", "Box<Bad,R>", "Box<Box<R[],Bad>,int>"] {
+        let local = format!("using X={ty};{}", entry.text);
+        let global = format!("global using X={ty};");
+        let files = [dep, def, file("entry", &local)];
+        let expected = declarations(&files, "", REFS).unwrap_err();
+        assert_eq!(expected.0.len(), 3);
+        assert_eq!(expected.0[0].detail, "unresolved name Earlier");
+        assert_eq!(expected.0[1].detail, "unresolved name Bad");
+        assert_eq!(expected.0[2].detail, "unresolved name X");
+        assert_eq!(
+            entry_sites(&[dep, unrelated, def, files[2]], "", REFS).unwrap_err(),
+            expected
+        );
+        let files = [dep, def, file("alias", &global), entry];
+        assert_eq!(
+            entry_sites(&files, "", REFS).unwrap_err(),
+            declarations(&files, "", REFS).unwrap_err()
+        );
+        let unused = file(
+            "other",
+            "using X=Box<R,int>;class C { static void Main(){} }",
+        );
+        assert_eq!(
+            entry_sites(&[dep, def, unrelated, unused], "", REFS)
+                .unwrap()
+                .mains[0]
+                .display,
+            "C.Main()"
+        );
+    }
+}

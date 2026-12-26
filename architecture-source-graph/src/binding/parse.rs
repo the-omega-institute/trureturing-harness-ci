@@ -181,23 +181,31 @@ impl<'a> Input<'a, '_> {
     }
 
     fn parameter_prefix(&self, p: Node<'_>, first_ordinary: bool) -> Result<String, String> {
-        let modifiers: Vec<_> = children(p)
+        let mut modes: Vec<_> = children(p)
             .filter(|n| n.kind() == "modifier")
             .map(|n| self.source.text(n))
             .collect();
-        // A traditional extension receiver is a parameter of the ordinary
-        // method. Its display includes the passing mode but omits "this".
-        let modes = match modifiers.as_slice() {
-            ["this", rest @ ..] if policy::entry_receiver(self.entries_only, first_ordinary) => {
-                rest
+        // A traditional receiver occupies the first parameter. Preserve
+        // passing-mode tokens in order on either side of the keyword.
+        let count = modes.iter().filter(|&&m| m == "this").count();
+        if count != 0 {
+            if !policy::entry_receiver(
+                self.entries_only,
+                first_ordinary,
+                count,
+                modes.contains(&"out"),
+            ) {
+                return Err("unsupported Main parameter modifier".into());
             }
-            other => other,
-        };
-        match modes {
+            modes.retain(|&m| m != "this");
+        }
+        match modes.as_slice() {
             [] => Ok(String::new()),
             [mode @ ("ref" | "in")] => Ok(format!("{mode} ")),
-            ["out"] if p.kind() == "parameter" && modifiers.len() == 1 => Ok("out ".into()),
-            ["scoped", "ref" | "in"] | ["ref", "readonly"] if self.entries_only => {
+            ["out"] if p.kind() == "parameter" => Ok("out ".into()),
+            ["scoped", "ref" | "in"] | ["ref", "readonly"] | ["scoped", "ref", "readonly"]
+                if self.entries_only =>
+            {
                 Ok(format!("{} ", modes.join(" ")))
             }
             _ => Err("unsupported Main parameter modifier".into()),
@@ -446,10 +454,13 @@ impl<'a> Compilation<'a> {
                         let access = plan.access.entry(index).or_default();
                         access.interface_owner =
                             self.output.types[outer].kind == "interface_declaration";
-                        access.public |= public;
-                        access.internal |= internal;
-                        access.restricted |=
-                            private || (input.modifier(n, "protected") && !internal);
+                        access.parts = policy::add_access(
+                            access.parts,
+                            public,
+                            internal,
+                            input.modifier(n, "protected"),
+                            private,
+                        );
                     } else if !public && (!internal || private) {
                         self.restricted.insert(index);
                     }

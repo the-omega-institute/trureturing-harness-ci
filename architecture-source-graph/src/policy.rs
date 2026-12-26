@@ -289,21 +289,56 @@ pub fn collect_main(entries_only: bool, is_static: bool) -> (keep: bool)
 
 /// Only the first parameter of a selected ordinary static method can
 /// introduce a traditional receiver in the entry projection.
-pub fn entry_receiver(entries_only: bool, first_ordinary: bool) -> (allow: bool)
-    ensures allow == (entries_only && first_ordinary),
+pub fn entry_receiver(entries_only: bool, first_ordinary: bool, count: usize, out: bool) -> (allow: bool)
+    ensures allow == (entries_only && first_ordinary && count == 1 && !out),
 {
-    entries_only && first_ordinary
+    entries_only && first_ordinary && count == 1 && !out
 }
 
-/// Resolve the combined accessibility facts before looking up nested types.
-/// An interface owner supplies public default access only without modifiers.
-pub fn nested_visible(public: bool, internal: bool, restricted: bool, interface_owner: bool) -> (visible: bool)
+/// Distinguish an omitted modifier from each accessible declaration form.
+/// An inaccessible or conflicting part cannot be cleared by a later part.
+#[derive(Clone, Copy, Default)]
+pub struct NestedAccess {
+    pub public: bool,
+    pub internal: bool,
+    pub protected_internal: bool,
+    pub restricted: bool,
+}
+
+pub fn add_access(previous: NestedAccess, public: bool, internal: bool, protected: bool, private: bool)
+    -> (next: NestedAccess)
     ensures
-        restricted || (public && internal) ==> !visible,
-        !restricted && public != internal ==> visible,
-        !restricted && !public && !internal ==> visible == interface_owner,
+        next.public == (previous.public || public),
+        next.internal == (previous.internal || (internal && !protected)),
+        next.protected_internal == (previous.protected_internal || (internal && protected)),
+        next.restricted == (previous.restricted || private || (protected && !internal)),
+        !public && !internal && !protected && !private ==> next == previous,
 {
-    !restricted && !(public && internal) && (public || internal || interface_owner)
+    NestedAccess {
+        public: previous.public || public,
+        internal: previous.internal || (internal && !protected),
+        protected_internal: previous.protected_internal || (internal && protected),
+        restricted: previous.restricted || private || (protected && !internal),
+    }
+}
+
+/// Interface members default to public only without explicit access.
+pub fn nested_visible(a: NestedAccess, interface_owner: bool) -> (visible: bool)
+    ensures
+        a.restricted ==> !visible,
+        a.public && (a.internal || a.protected_internal) ==> !visible,
+        a.internal && a.protected_internal ==> !visible,
+        !a.restricted ==> visible == (
+            (a.public && !a.internal && !a.protected_internal) ||
+            (!a.public && a.internal && !a.protected_internal) ||
+            (!a.public && !a.internal && a.protected_internal) ||
+            (!a.public && !a.internal && !a.protected_internal && interface_owner)
+        ),
+{
+    if a.restricted { return false; }
+    if a.public { return !a.internal && !a.protected_internal; }
+    if a.internal { return !a.protected_internal; }
+    a.protected_internal || interface_owner
 }
 
 /// The entry query must immediately validate all compilation-wide imports.

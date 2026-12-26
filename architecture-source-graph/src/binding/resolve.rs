@@ -332,7 +332,7 @@ impl<'a> Compilation<'a> {
         scope: usize,
         owner: Option<usize>,
         using: bool,
-        observe: &mut dyn FnMut(&Target),
+        mut observe: Option<&mut dyn FnMut(&Target)>,
     ) -> Result<Symbol, String> {
         let mut s = self.first(n, scope, owner, using)?;
         for (index, part) in n.parts.iter().enumerate() {
@@ -350,14 +350,15 @@ impl<'a> Compilation<'a> {
             }
             // Report each resolved component before application. If one
             // argument fails, its siblings still have declaration scopes.
-            observe(&s.target);
+            if let Some(report) = &mut observe {
+                report(&s.target);
+            }
             if !part.arguments.is_empty() {
-                let arguments = part.arguments.iter().map(|arg| {
-                    if using {
-                        self.ty(arg, scope, owner, true)
-                    } else {
-                        self.signature_type(arg, scope, owner, observe)
-                    }
+                let arguments = part.arguments.iter().map(|arg| match &mut observe {
+                    Some(report) => self
+                        .resolve(arg, scope, owner, using, Some(*report))
+                        .and_then(Symbol::require_type),
+                    None => self.ty(arg, scope, owner, using),
                 });
                 s = s.apply(arguments)?;
             }
@@ -397,7 +398,7 @@ impl<'a> Compilation<'a> {
         owner: Option<usize>,
         using: bool,
     ) -> Result<Symbol, String> {
-        self.resolve(n, scope, owner, using, &mut |_| {})
+        self.resolve(n, scope, owner, using, None)
             .and_then(Symbol::require_type)
     }
 
@@ -408,12 +409,31 @@ impl<'a> Compilation<'a> {
         owner: Option<usize>,
         observe: &mut dyn FnMut(&Target),
     ) -> Result<Symbol, String> {
-        self.resolve(n, scope, owner, false, observe)
+        self.resolve(n, scope, owner, false, Some(observe))
             .and_then(Symbol::require_type)
     }
 
-    pub(super) fn import(&mut self, d: Directive<'a>) -> Result<(), String> {
-        let symbol = self.resolve(&d.name, d.scope, None, true, &mut |_| {})?;
+    pub(super) fn import(
+        &mut self,
+        d: Directive<'a>,
+        pending: Option<&mut Vec<usize>>,
+    ) -> Result<(), String> {
+        // Successful imports contribute dependencies when used. On failure
+        // the constructed symbol is unavailable, so retain its resolved parts.
+        let symbol = if let Some(queue) = pending {
+            let start = queue.len();
+            let resolved = self.resolve(
+                &d.name,
+                d.scope,
+                None,
+                true,
+                Some(&mut |target| entries::dependencies(target, queue)),
+            )?;
+            queue.truncate(start);
+            resolved
+        } else {
+            self.resolve(&d.name, d.scope, None, true, None)?
+        };
         let ns = matches!(symbol.target, Target::Namespace(_));
         if !policy::import_target(d.alias.is_some(), d.is_static, ns) {
             return Err(format!("invalid using target {}", symbol.key));
@@ -530,15 +550,18 @@ impl<'a> Compilation<'a> {
         })
     }
 
-    pub(super) fn bind_imports(&mut self) {
+    pub(super) fn bind_imports(&mut self) -> Vec<usize> {
+        let mut pending = Vec::new();
         let mut directives = std::mem::take(&mut self.directives);
         directives.sort_by_key(|d| !d.global);
         for d in directives {
             let site = d.site;
-            if let Err(detail) = self.import(d) {
+            let queue = self.entry_plan.is_some().then_some(&mut pending);
+            if let Err(detail) = self.import(d, queue) {
                 self.error(site, detail)
             }
         }
+        pending
     }
 
     pub(super) fn bind_members(&mut self, mut observe: impl FnMut(&Target)) {
