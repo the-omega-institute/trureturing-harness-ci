@@ -420,3 +420,64 @@ fn only_active_type_modifiers_contribute_to_identity_and_access() {
         assert_eq!(err.0[0].site.path, "a.cs");
     }
 }
+
+#[test]
+fn partial_then_file_cannot_supply_a_spurious_unique_member() {
+    let caller = file(
+        "b.cs",
+        "class D { static void Main(C c){} public static int Test()=>C.M(); }",
+    );
+    let other = file("z.cs", "class C { public static int M()=>2; }");
+    for modifiers in [
+        "partial file",
+        "partial /* comment */ file",
+        "partial\n#if true\nfile\n#endif",
+        "partial\n#if true\n#if true\nfile\n#endif\n#endif",
+        "file partial file",
+    ] {
+        let text = format!("{modifiers}\nclass C {{ public static int M()=>1; }}");
+        let part = file("a.cs", &text);
+        let same = format!("{text}\n{}", other.text);
+        for inputs in [
+            vec![part, caller, other],
+            vec![other, caller, part],
+            vec![file("a.cs", &same), caller],
+        ] {
+            let errors = declarations(&inputs, "", REFS).unwrap_err();
+            assert!(
+                errors.0.iter().any(|d| d.site
+                    == Site {
+                        path: "a.cs",
+                        byte: 0
+                    }
+                    && d.detail == "unsupported file modifier after partial"),
+                "{errors}"
+            );
+        }
+    }
+    for (modifiers, local) in [
+        ("file partial", true),
+        ("file\n#if true\npartial\n#endif", true),
+        ("partial\n#if false\nfile\n#endif", false),
+        ("file partial", true),
+    ] {
+        let text = format!("{modifiers}\nclass C {{ public static int M()=>1; }}");
+        let part = file("a.cs", &text);
+        let d = declarations(&[part, caller, other], "", REFS).unwrap();
+        let [Target::Source(id)] = d.mains[0].parameter_types.as_slice() else {
+            panic!()
+        };
+        let receiver = &d.types[*id as usize];
+        assert_eq!(receiver.file_scope, None);
+        let winner = site(other, "public static int M");
+        let expected = if local {
+            assert_eq!(d.types[0].file_scope, Some("a.cs"));
+            assert_eq!(receiver.parts, [site(other, "class C")]);
+            StaticBinding::Bound(winner)
+        } else {
+            assert_eq!(receiver.parts.len(), 2);
+            StaticBinding::Ambiguous(vec![site(part, "public static int M"), winner])
+        };
+        assert_eq!(receiver.exact_static_call("b.cs", "M", &[]), Ok(expected));
+    }
+}

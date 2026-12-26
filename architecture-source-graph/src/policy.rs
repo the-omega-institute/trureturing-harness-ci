@@ -338,6 +338,19 @@ pub fn string_array(framework_string: bool, array_layers: usize) -> (yes: bool)
     framework_string && array_layers == 1
 }
 
+/// Compare positions in the active type modifier list. An unsupported
+/// order must fail before it can supply a declaration identity.
+pub fn supported_file_order(first_partial: Option<usize>, last_file: Option<usize>)
+    -> (supported: bool)
+    ensures supported == (first_partial.is_none() || last_file.is_none()
+        || last_file.unwrap() < first_partial.unwrap()),
+{
+    match (first_partial, last_file) {
+        (Some(p), Some(f)) => f < p,
+        _ => true,
+    }
+}
+
 /// A modifier is active only when every enclosing literal condition holds.
 pub fn active_modifier(conditions: &[bool]) -> (active: bool)
     ensures active == (forall|i: int| 0 <= i < conditions.len() ==> #[trigger] conditions@[i]),

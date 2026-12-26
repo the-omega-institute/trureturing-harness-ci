@@ -93,6 +93,11 @@ duplicate-definition diagnostics. Keep every declaration site, including
 those outside candidate roots. Incompatible kinds and unsupported
 parameter mismatches produce diagnostics with both locations.
 
+Use only active type modifiers. Literal `#if true` and `#if false` guards
+inside a modifier list must be balanced. Reject alternative branches,
+nonliteral guards and any active `file` after `partial` before assigning
+an identity. The supported order is `file partial`.
+
 Group top-level declarations in input order before resolving any imports.
 A compatible class part joins an existing file-local group in its source.
 Otherwise an ordinary part uses the ordinary group. A `file` part can join
@@ -130,7 +135,7 @@ escape reserved identifiers and render multidimensional ranks as in
   assertion. Keep every static member in `mains` belonging to that
   executable, including overloads. Use its normalized `display`. Keep
   every `globals` site in the selected project. Offsets are UTF-8 bytes.
-  Within a type or Main modifier list, literal `#if true` and `#if false`
+  Within a Main modifier list, balanced literal `#if true` and `#if false`
   regions contribute only active modifiers. Unsupported guards and
   alternative branches in that list fail the query.
 * #1028 can associate all Main facts with any part by `owner`. A nested
@@ -194,10 +199,11 @@ and required or forbidden membership. For declaration binding it checks
 class and partial compatibility, ordered declaration grouping, metadata
 fallback, local precedence, ordered retention of exact member matches,
 ambiguity, literal global qualification, using target categories,
-agreement of imported candidate IDs at one lookup level,
-guarded modifiers and the direct array element condition. Verus checks
-these decisions on supplied facts. Parsing, escape decoding, scope and
-delegate lookup, member extraction, applicability flags, constructing
+agreement of imported candidate IDs at one lookup level, guarded
+modifiers, the order of active `file` and `partial` modifiers and the
+direct array element condition. Verus checks these decisions on supplied
+facts. Parsing, modifier extraction and position collection, escape decoding,
+scope and delegate lookup, member extraction, applicability flags, constructing
 and interning targets, propagating visibility to nested types, reference
 authority, sorting, diagnostic rendering and runner integration remain
 outside the proof. The small graph scans declarations per reference.

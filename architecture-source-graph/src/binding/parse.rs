@@ -343,7 +343,12 @@ impl<'a> Compilation<'a> {
             | "delegate_declaration"
             | "enum_declaration" => {
                 let modifiers = input.active_modifiers(n, "type")?;
-                let file_scope = if modifiers.contains(&"file") {
+                let partial = modifiers.iter().position(|&m| m == "partial");
+                let file = modifiers.iter().rposition(|&m| m == "file");
+                if !policy::supported_file_order(partial, file) {
+                    return Err("unsupported file modifier after partial".into());
+                }
+                let file_scope = if file.is_some() {
                     if owner.is_some() {
                         return Err("nested file-local declaration".into());
                     }
@@ -383,7 +388,7 @@ impl<'a> Compilation<'a> {
                         kind: kind.into(),
                         qualified_name,
                         parameters,
-                        partial: modifiers.contains(&"partial"),
+                        partial: partial.is_some(),
                         file_scope,
                         members: Vec::new(),
                         has_bases: false,
