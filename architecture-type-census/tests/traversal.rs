@@ -22,6 +22,21 @@ fn run(
     rows: &[(&str, &str)],
     resolver: &mut impl Bindings,
 ) -> architecture_type_census::Observation {
+    run_sites(rows, resolver, false)
+}
+
+fn imported(
+    rows: &[(&str, &str)],
+    resolver: &mut impl Bindings,
+) -> architecture_type_census::Observation {
+    run_sites(rows, resolver, true)
+}
+
+fn run_sites(
+    rows: &[(&str, &str)],
+    resolver: &mut impl Bindings,
+    imports: bool,
+) -> architecture_type_census::Observation {
     let root = tempfile::tempdir().unwrap();
     let files: Vec<_> = rows
         .iter()
@@ -40,7 +55,11 @@ fn run(
             full_path,
         })
         .collect();
-    METHOD.execute_bound(&paths, REFS, resolver)
+    if imports {
+        METHOD.execute_with_imports(&paths, REFS, resolver)
+    } else {
+        METHOD.execute_bound(&paths, REFS, resolver)
+    }
 }
 
 #[derive(Default)]
@@ -647,4 +666,184 @@ fn patterns_propagate_through_wrappers_and_stop_at_expression_boundaries() {
             "P(1)"
         ]
     );
+}
+
+#[test]
+fn selected_imports_credit_original_types_by_scope_and_preserve_other_visits() {
+    let use_site = "/* λ */ global using A = global::Left.Item /* end */;
+        using static Right.Item;
+        using B = Left.Box<Right.Arg>;
+        class Consumer { A Get(A x) => Echo(x); A Echo(A x) => x; }";
+    let decl = "namespace Left { public partial class Item {} public class Box<T> {} }
+                namespace Right { public class Item {} }";
+    let rows = [
+        (USE, use_site),
+        (PROD, decl),
+        (
+            "tools/StrataLint.Cli/X.cs",
+            "namespace Left { public partial class Item {} }",
+        ),
+        ("Arg.cs", "namespace Right { public class Arg {} }"),
+    ];
+    let mut probe = Probe::default();
+    let result = imported(&rows, &mut probe);
+    assert_eq!(result.outcome, Outcome::Passed);
+    assert_eq!(probe.names.iter().filter(|s| *s == "Item").count(), 3);
+    assert!(!probe.names.iter().any(|s| s == "Box<Right.Arg>"));
+    assert_eq!(probe.names.iter().filter(|s| *s == "Arg").count(), 2);
+    assert_eq!(probe.names.iter().filter(|s| *s == "A").count(), 5);
+    assert_eq!(probe.calls[0].0, "Echo(x)");
+    let mut old = Probe::default();
+    let result = run(&rows, &mut old);
+    assert_eq!(result.census.len(), 3);
+    assert_eq!(old.names.iter().filter(|s| *s == "Item").count(), 5);
+    assert!(old.names.iter().any(|s| s == "Box<Right.Arg>"));
+}
+
+#[test]
+fn repeated_and_test_only_imports_use_their_actual_paths() {
+    let decl = (
+        PROD,
+        "namespace L { public class C {} } namespace R { public class C {} }",
+    );
+    let tests = ("tools/tests/C.cs", "using P = L.C; using static L.C;");
+    let consumer = (USE, "using P = R.C;");
+    for rows in [[consumer, tests, decl], [decl, tests, consumer]] {
+        let result = imported(&rows, &mut Probe::default());
+        assert!(matches!(
+            result.outcome,
+            Outcome::Failed {
+                kind: FailureKind::Assertion,
+                ..
+            }
+        ));
+        assert_eq!(result.census.len(), 1);
+        assert_eq!(result.census[0].qualified_name, "L.C");
+        assert_eq!(result.census[0].reference_paths, [tests.0]);
+    }
+}
+
+#[test]
+fn file_local_import_does_not_credit_an_ordinary_namesake() {
+    let prod = (PROD, "class Kind {}");
+    let local = (USE, "using static Kind; file class Kind {}");
+    let other = ("tools/tests/Kind.cs", "using static Kind;");
+    for rows in [[local, prod, other], [prod, other, local]] {
+        let result = imported(&rows, &mut Probe::default());
+        assert_eq!(result.census.len(), 1, "{:?}", result.outcome);
+        assert_eq!(result.census[0].reference_paths, [other.0]);
+    }
+}
+
+#[test]
+fn alias_qualified_and_nested_generic_targets_leave_qualifiers_to_the_provider() {
+    let mut probe = Probe::default();
+    let outer = "namespace N { public class Box<T> { public class Inner<U> {} } }";
+    let source = "using Alias = N; namespace Scope {
+        using A = Alias::Box<int>.Inner<string>;
+        using B = Alias::Box<int>;
+    }";
+    let result = imported(&[(PROD, outer), (USE, source)], &mut probe);
+    assert_eq!(result.outcome, Outcome::Passed);
+    assert_eq!(probe.names.iter().filter(|s| *s == "Box<int>").count(), 1);
+    assert!(!probe.names.iter().any(|s| s == "Inner<string>"));
+    assert_eq!(probe.names.iter().filter(|s| *s == "Alias").count(), 3);
+}
+
+#[test]
+fn unresolved_import_or_remaining_site_never_becomes_an_empty_success() {
+    let decl = (PROD, "namespace N { public class Box<T> {} }");
+    let good = "using A = N.Box<Arg>; using NS = N; using M = System.IO.File;
+          class Arg { A Get(A x) => Send(x); A Send(A x) => x; }";
+    let rows = [decl, (USE, good)];
+    for key in ["N", "A", "Arg", "File", "Send(x)"] {
+        let mut probe = Probe {
+            unknown: Some(key),
+            ..Default::default()
+        };
+        let fault = imported(&rows, &mut probe);
+        assert!(matches!(fault.outcome, Outcome::Error { .. }), "{key}");
+        assert_eq!(probe.calls.len(), 1);
+        assert!(fault.census.is_empty());
+        let restored = imported(&rows, &mut Probe::default());
+        assert_eq!(restored.outcome, Outcome::Passed);
+        assert_eq!(fault.test_id, restored.test_id);
+    }
+    let mut probe = Probe::default();
+    let fault = imported(
+        &[decl, (USE, "using A = Missing.Box<Arg>; class Arg {}")],
+        &mut probe,
+    );
+    assert!(matches!(fault.outcome, Outcome::Error { .. }));
+    assert!(fault.census.is_empty() && probe.names.is_empty());
+    assert_eq!(imported(&rows, &mut probe).outcome, Outcome::Passed);
+}
+
+#[test]
+fn a_misplaced_directive_cannot_create_a_reference() {
+    for misplaced in [
+        "class A {} using static A;",
+        "namespace N { class A {} /* x */ using T = A; }",
+    ] {
+        let result = imported(&[(PROD, misplaced)], &mut Probe::default());
+        assert!(
+            matches!(result.outcome, Outcome::Error { message } if message.contains("misplaced using directive"))
+        );
+        assert!(result.census.is_empty());
+    }
+    let valid = "namespace N;
+#nullable enable
+/* before */ using static A; class A {}";
+    assert_eq!(
+        imported(&[(PROD, valid)], &mut Probe::default()).outcome,
+        Outcome::Passed
+    );
+}
+
+#[test]
+fn same_spelling_keeps_the_alias_identifier_and_its_use_distinct() {
+    #[derive(Default)]
+    struct Sites {
+        missing: Option<usize>,
+        seen: Vec<usize>,
+    }
+    impl Bindings for Sites {
+        fn name(&mut self, v: Visit<'_>) -> Result<Name, String> {
+            if v.path == USE && v.text() == "C" {
+                let pos = v.node.start_byte();
+                self.seen.push(pos);
+                if self.missing == Some(pos) {
+                    return Err("unbound site".into());
+                }
+                if v.node.parent().unwrap().kind() == "variable_declaration" {
+                    return Ok(Name::AliasToType(id(v, "C")));
+                }
+            }
+            Ok(Name::Other)
+        }
+        fn invocation(&mut self, _: Visit<'_>) -> Result<Call, String> {
+            Err("unbound call".into())
+        }
+    }
+    let code = "using C = N.C; class D { C field; }";
+    let rows = [(USE, code), (PROD, "namespace N { public class C {} }")];
+    for missing in [None, Some(6), Some(25), None] {
+        let mut probe = Sites {
+            missing,
+            ..Sites::default()
+        };
+        let result = imported(&rows, &mut probe);
+        assert_eq!(probe.seen, [6, 25]);
+        assert!(result.census.is_empty());
+        if let Some(pos) = missing {
+            assert_eq!(
+                result.outcome,
+                Outcome::Error {
+                    message: format!("{USE}: byte {pos}: unbound site")
+                }
+            );
+        } else {
+            assert_eq!(result.outcome, Outcome::Passed);
+        }
+    }
 }

@@ -7,7 +7,7 @@ use crate::{
 };
 use architecture_source_graph::{
     Source as Input,
-    binding::{self, Argument, Declarations, ExtensionBinding, Target},
+    binding::{self, Argument, Declarations, ExtensionBinding, Import, Target},
 };
 use std::collections::HashMap;
 use tree_sitter::{Node, Parser};
@@ -151,6 +151,29 @@ impl Method {
         references: &[&str],
         bindings: &mut impl Bindings,
     ) -> Observation {
+        self.execute_sites(files, references, bindings, false)
+    }
+
+    /// Reuse the strict graph for terminal source names in static and alias
+    /// imports. The provider still owns qualifiers, type arguments, alias
+    /// uses, metadata, namespaces and all other names and invocations.
+    #[must_use]
+    pub fn execute_with_imports(
+        &self,
+        files: &[File<'_>],
+        references: &[&str],
+        bindings: &mut impl Bindings,
+    ) -> Observation {
+        self.execute_sites(files, references, bindings, true)
+    }
+
+    fn execute_sites(
+        &self,
+        files: &[File<'_>],
+        references: &[&str],
+        bindings: &mut impl Bindings,
+        reuse_imports: bool,
+    ) -> Observation {
         self.execute(files, |sources, implicit| {
             let inputs: Vec<_> = sources
                 .iter()
@@ -161,7 +184,7 @@ impl Method {
                 .collect();
             let d =
                 binding::declarations(&inputs, implicit, references).map_err(|e| e.to_string())?;
-            traverse(sources, &d, bindings)
+            traverse(sources, &d, bindings, reuse_imports)
         })
     }
 }
@@ -170,7 +193,10 @@ fn traverse(
     sources: &[Source<'_>],
     d: &Declarations<'_>,
     bindings: &mut impl Bindings,
+    reuse_imports: bool,
 ) -> Result<Vec<BoundFile>, String> {
+    // The strict graph sorts actual directives by input order and byte.
+    let mut imports = reuse_imports.then(|| d.imports.iter());
     let mut parts = HashMap::new();
     for ty in &d.types {
         for site in &ty.parts {
@@ -202,6 +228,7 @@ fn traverse(
             invocations: vec![],
         };
         let mut enclosing = Vec::new();
+        let mut terminal = None;
         // A cursor bounds memory by lexical depth, including nested calls.
         let mut cursor = root.walk();
         let mut parents = Vec::new();
@@ -225,7 +252,19 @@ fn traverse(
                 enclosing: &enclosing,
             };
             let role = classify(v, parents.last().copied().unwrap_or(Role::Other));
-            if let Err(message) = visit(v, role, bindings, &mut row) {
+            let result = if let Some(imports) = &mut imports
+                && node.kind() == "using_directive"
+            {
+                imports
+                    .next()
+                    .filter(|i| (i.site.path, i.site.byte) == key)
+                    .ok_or_else(|| "missing bound import".to_owned())
+                    .and_then(|i| import_terminal(node, i))
+                    .map(|target| terminal = target)
+            } else {
+                visit(v, role, bindings, &mut row, &mut terminal)
+            };
+            if let Err(message) = result {
                 failure.get_or_insert_with(|| format!("{path}: byte {}: {message}", key.1));
             }
             if cursor.goto_first_child() {
@@ -245,7 +284,13 @@ fn traverse(
                 parents.pop();
             }
         }
+        if terminal.is_some() {
+            return Err(format!("{path}: unvisited import target"));
+        }
         rows.push(row);
+    }
+    if imports.is_some_and(|mut i| i.next().is_some()) {
+        return Err("unvisited bound import".into());
     }
     if !parts.is_empty() {
         return Err("unvisited declaration site".into());
@@ -256,18 +301,75 @@ fn traverse(
     }
 }
 
+// Match the terminal syntax node itself. A qualifier or a type argument
+// can denote a different original definition, even under the same spelling.
+fn import_terminal<'t>(
+    directive: Node<'t>,
+    import: &Import<'_>,
+) -> Result<Option<(Node<'t>, Name)>, String> {
+    // Tree-sitter also accepts using directives after declarations.
+    // Roslyn discards these during error recovery. Earlier directives
+    // have already passed this check in traversal order.
+    let namespace_name = directive
+        .parent()
+        .filter(|scope| scope.kind() == "file_scoped_namespace_declaration")
+        .and_then(|scope| scope.child_by_field_name("name"));
+    let mut previous = directive.prev_named_sibling();
+    while let Some(prev) = previous {
+        if Some(prev) == namespace_name || prev.kind() == "using_directive" {
+            break;
+        }
+        match prev.kind() {
+            "comment"
+            | "documentation_comment"
+            | "preproc_nullable"
+            | "preproc_pragma"
+            | "preproc_region"
+            | "preproc_endregion" => previous = prev.prev_named_sibling(),
+            _ => return Err("misplaced using directive".into()),
+        }
+    }
+    let original = match import.target.original_definition() {
+        Target::Source(id) => Some(*id),
+        _ => None,
+    };
+    let Some(name) = policy::import_reference(import.is_static, import.alias.is_some(), original)
+    else {
+        return Ok(None);
+    };
+    let rhs = directive
+        .named_children(&mut directive.walk())
+        .filter(|n| !matches!(n.kind(), "comment" | "documentation_comment"))
+        .last()
+        .ok_or("missing using target")?;
+    let terminal = match rhs.kind() {
+        "qualified_name" | "alias_qualified_name" => rhs.child_by_field_name("name"),
+        _ => Some(rhs),
+    }
+    .filter(|n| matches!(n.kind(), "identifier" | "generic_name"))
+    .ok_or("unsupported source import target")?;
+    Ok(Some((terminal, name)))
+}
+
 fn visit(
     v: Visit<'_>,
     role: Role,
     bindings: &mut impl Bindings,
     row: &mut BoundFile,
+    terminal: &mut Option<(Node<'_>, Name)>,
 ) -> Result<(), String> {
     match v.node.kind() {
         "preproc_if" | "preproc_else" | "preproc_elif" | "preproc_define" | "preproc_undef" => {
             return Err("unsupported conditional reference scope".into());
         }
         _ if name_site(v) => {
-            let name = bindings.name(v)?;
+            let name = match *terminal {
+                Some((target, name)) if target == v.node => {
+                    *terminal = None;
+                    name
+                }
+                _ => bindings.name(v)?,
+            };
             if let Some(id) = policy::referenced_type(name) {
                 v.check_type(id)?;
                 row.names.push(name);
