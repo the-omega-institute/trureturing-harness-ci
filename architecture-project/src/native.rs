@@ -331,23 +331,67 @@ fn prospective_path(path: &Path) -> io::Result<PathBuf> {
     Err(io::Error::other("cannot resolve report destination"))
 }
 
-// OS lookup must traverse the directory before a parent component. If it
-// is missing, protect that prerequisite even when lexical lookup cancels it.
-fn supplies_missing_directory(output: &Path, input: &Path) -> io::Result<bool> {
-    if input.try_exists()? {
-        return Ok(false);
-    }
-    let mut prefix = PathBuf::new();
-    for part in std::path::absolute(input)?.components() {
-        if part == std::path::Component::ParentDir && !prefix.try_exists()? {
-            break;
+// Only a missing directory can be supplied by creating the output tree.
+// A regular file before "..", for example, blocks OS traversal but does
+// not block lexical checkout lookup. Leave that failure to the producer.
+fn missing_directory(input: &Path) -> io::Result<Option<PathBuf>> {
+    let mut path = std::path::absolute(input)?;
+    'resolve: loop {
+        match fs::metadata(&path) {
+            Ok(_) => return Ok(None),
+            Err(e) if e.kind() == io::ErrorKind::NotFound => {}
+            Err(e)
+                if matches!(
+                    e.kind(),
+                    io::ErrorKind::NotADirectory | io::ErrorKind::PermissionDenied
+                ) =>
+            {
+                return Ok(None);
+            }
+            Err(e) => return Err(e),
         }
-        prefix.push(part);
+        let mut prefix = PathBuf::new();
+        let mut parts = path.components();
+        while let Some(part) = parts.next() {
+            prefix.push(part);
+            match fs::metadata(&prefix) {
+                Ok(_) => continue,
+                Err(e) if e.kind() == io::ErrorKind::NotFound => {}
+                Err(e) => return Err(e),
+            }
+            // An absent link target can be supplied by its physical name.
+            // Expand the target relative to the link, retaining all parents.
+            match prefix.symlink_metadata() {
+                Ok(m) if m.is_symlink() => {
+                    let target = prefix.read_link()?;
+                    prefix.pop();
+                    path = prefix.join(target).join(parts.as_path());
+                    continue 'resolve;
+                }
+                Ok(_) => return Err(io::Error::other("checkout changed during report planning")),
+                Err(e) if e.kind() == io::ErrorKind::NotFound => {
+                    // Git has to traverse this prefix before it can use "..".
+                    prefix.extend(parts.take_while(|c| *c != std::path::Component::ParentDir));
+                    return prospective_path(&prefix).map(Some);
+                }
+                Err(e) => return Err(e),
+            }
+        }
+        return Err(io::Error::other("checkout changed during report planning"));
     }
-    Ok(prospective_path(output)?.starts_with(prospective_path(&prefix)?))
+}
+
+fn supplies_missing_directory(output: &Path, input: &Path) -> io::Result<bool> {
+    match missing_directory(input)? {
+        Some(missing) => Ok(prospective_path(output)?.starts_with(missing)),
+        None => Ok(false),
+    }
 }
 
 fn guard_export(output: &Path, input: &Path, selected: &[Case<'_>]) -> io::Result<()> {
+    if output.is_dir() {
+        return Ok(());
+    }
     let project = selected
         .iter()
         .any(|case| matches!(case, Case::Project(..)));

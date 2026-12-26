@@ -686,3 +686,66 @@ fn an_external_report_accepts_cancelled_missing_checkout_components() {
         assert!(!base.join("gone").exists());
     }
 }
+
+#[test]
+fn unrelated_reports_preserve_observations_across_blocked_prefixes() {
+    use std::os::unix::fs::symlink;
+    let t = tempfile::tempdir().unwrap();
+    let base = t.path();
+    let real = base.join("physical");
+    fs::create_dir_all(real.join("child")).unwrap();
+    fs::create_dir_all(real.join("ordinary/leaf")).unwrap();
+    fs::create_dir_all(real.join("link/leaf")).unwrap();
+    symlink(real.join("child"), base.join("via")).unwrap();
+    fs::write(base.join("ordinary"), b"file").unwrap();
+    symlink("missing", base.join("link")).unwrap();
+    let issued = base.join("issued");
+    fs::write(&issued,r#"Project(x) = "Trureturing.Truth.Tests", "tests\Trureturing.Truth.Tests\Trureturing.Truth.Tests.csproj", y"#).unwrap();
+    let registered = [checkout::File {
+        relative_path: "tools/StrataLint.sln".into(),
+        full_path: issued,
+    }];
+    let plan = Plan::select(|i| i.test_id.starts_with("ffab3fc8"));
+    for name in [
+        "ordinary/..",
+        "via/../ordinary/leaf",
+        "via/../link/leaf",
+        "link/..",
+    ] {
+        let root = base.join(name);
+        let inputs = ProjectInputs {
+            commands: invalid(&root),
+            assemblies: base,
+            registered: &registered,
+        };
+        let control = execute_project(&plan, inputs, None).unwrap();
+        assert_eq!(control.results, [CaseResult::Passed]);
+        let outside = base.join(format!("outside-{}", name.replace('/', "-")));
+        for _ in 0..2 {
+            let exported = execute_project(&plan, inputs, Some(&outside)).unwrap();
+            assert_eq!(exported.results, control.results);
+            assert!(exported.directory.unwrap().join("canonical.trx").is_file());
+        }
+    }
+}
+
+#[test]
+fn reports_never_supply_a_missing_link_target() {
+    use std::os::unix::fs::symlink;
+    let t = tempfile::tempdir().unwrap();
+    let base = t.path();
+    symlink("new", base.join("link")).unwrap();
+    symlink(base.join("link"), base.join("chain")).unwrap();
+    for name in ["link", "chain/leaf", "link/../leaf"] {
+        let checkout = base.join(name);
+        let plan = Plan::select(|i| i.test_id.starts_with("5ef3592d"));
+        let inputs = ProjectInputs {
+            commands: invalid(&checkout),
+            assemblies: base,
+            registered: &[],
+        };
+        let output = base.join("new/leaf/results");
+        assert!(execute_project(&plan, inputs, Some(&output)).is_err());
+        assert!(!base.join("new").exists());
+    }
+}
