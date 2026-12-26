@@ -42,12 +42,6 @@ pub fn use_local(full: bool, exists: bool) -> (local: bool)
     full || exists
 }
 
-pub fn retain(explicit: bool, empty: bool) -> (yes: bool)
-    ensures yes == (explicit && !empty),
-{
-    explicit && !empty
-}
-
 pub open spec fn unique(ids: Seq<u128>, n: int) -> bool {
     forall|i: int| 0 <= i < n ==> ids[i] != 0 &&
         forall|j: int| 0 <= j < i ==> ids[j] != ids[i]
@@ -131,15 +125,6 @@ pub fn count_passed(rows: &[Observed]) -> (count: usize)
     }
     assert(rows@.take(rows.len() as int) =~= rows@);
     count
-}
-
-pub fn matches_export(total: usize, passed: usize, exit: i32,
-    reported_total: usize, reported_passed: usize, success: bool) -> (agrees: bool)
-    ensures
-        agrees == (reported_total == total && reported_passed == passed && success == (exit == 0)),
-        !agrees == (reported_total != total || reported_passed != passed || success != (exit == 0)),
-{
-    reported_total == total && reported_passed == passed && success == (exit == 0)
 }
 
 pub open spec fn aligned(plan: Seq<u128>, actual: Seq<Observed>, n: int) -> bool {

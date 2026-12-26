@@ -98,27 +98,12 @@ pub(super) struct Output<T> {
 }
 impl<T> Output<T> {
     pub fn success(self, fallback: &str) -> Result<T> {
-        self.success_with(fallback, std::convert::identity)
-    }
-
-    pub(super) fn fixture_success(
-        self,
-        fallback: &str,
-    ) -> std::result::Result<T, super::FixtureInventoryError> {
-        self.success_with(fallback, super::FixtureInventoryError::DecoderFallback)
-    }
-
-    fn success_with<E: From<String>>(
-        self,
-        fallback: &str,
-        decode_failure: fn(String) -> E,
-    ) -> std::result::Result<T, E> {
         if !crate::policy::git_stderr_required(self.code) {
             return Ok(self.data);
         }
         let decoded = strict(&self.error).map(str::trim);
-        let msg = crate::policy::git_failure_text(decoded, fallback).map_err(decode_failure)?;
-        Err(msg.to_owned().into())
+        let msg = crate::policy::git_failure_text(decoded, fallback)?;
+        Err(msg.to_owned())
     }
 }
 pub(super) fn bounded(input: impl Read, limit: usize) -> Result<Vec<u8>> {
@@ -136,7 +121,6 @@ pub(super) fn bounded(input: impl Read, limit: usize) -> Result<Vec<u8>> {
 // codes retain their own diagnostics.
 pub(super) struct Failure {
     pub native_error: Option<i32>,
-    pub timed_out: bool,
     pub detail: String,
 }
 
@@ -144,7 +128,6 @@ impl Failure {
     fn other(detail: impl Into<String>) -> Self {
         Self {
             native_error: None,
-            timed_out: false,
             detail: detail.into(),
         }
     }
@@ -158,7 +141,6 @@ fn start_error(executable: &Path, path: &Path, error: io::Error) -> Failure {
     let message = raw.split(" (os error ").next().unwrap_or(&raw);
     Failure {
         native_error: error.raw_os_error(),
-        timed_out: false,
         detail: format!(
             "An error occurred trying to start process '{}' with working directory '{root}'. {message}",
             executable.display()
@@ -362,37 +344,15 @@ pub(super) fn run_in<T: Send>(
     capture: Capture,
     read: impl FnOnce(BufReader<Reader<'_>>) -> Result<T> + Send,
 ) -> std::result::Result<Output<T>, Failure> {
-    run_command(
-        path,
-        program,
-        || {
-            if program == "git" {
-                git_command(root, path, args)
-            } else {
-                let mut command = Command::new(program);
-                command.args(args);
-                Ok(command)
-            }
-        },
-        input,
-        timeout,
-        capture,
-        read,
-    )
-}
-
-pub(super) fn run_command<T: Send>(
-    path: &Path,
-    program: &str,
-    command: impl FnOnce() -> std::result::Result<Command, Failure>,
-    input: &[u8],
-    timeout: Duration,
-    capture: Capture,
-    read: impl FnOnce(BufReader<Reader<'_>>) -> Result<T> + Send,
-) -> std::result::Result<Output<T>, Failure> {
     let (cancel, drain) = UnixStream::pair().map_err(|e| Failure::other(e.to_string()))?;
     let cancel = Arc::new(cancel);
-    let mut command = command()?;
+    let mut command = if program == "git" {
+        git_command(root, path, args)?
+    } else {
+        let mut command = Command::new(program);
+        command.args(args);
+        command
+    };
     let mut child = command
         .current_dir(path)
         .stdin(if input.is_empty() {
@@ -410,7 +370,6 @@ pub(super) fn run_command<T: Send>(
         Capture::Streaming(limit) => (true, limit),
     };
     let observations = Observations::new(streaming);
-    let mut timed_out = false;
     let stdin = child.stdin.take();
     // The process owns both read ends until failure cleanup has finished.
     // Dropping a reader task must not break the writer's pipe before the
@@ -501,7 +460,6 @@ pub(super) fn run_command<T: Send>(
                 }
                 let left = deadline.saturating_duration_since(Instant::now());
                 if left.is_zero() {
-                    timed_out = true;
                     return Err(observations.timeout(
                         program,
                         // BoundedProcessRunner formats TotalSeconds with "0".
@@ -551,10 +509,7 @@ pub(super) fn run_command<T: Send>(
             .ok_or("process terminated by signal")?;
         Ok(Output { code, data, error })
     })
-    .map_err(|detail| Failure {
-        timed_out,
-        ..Failure::other(detail)
-    })
+    .map_err(Failure::other)
 }
 pub(super) fn helper(
     root: &Path,
@@ -570,8 +525,7 @@ mod tests {
     use super::*;
 
     #[test]
-    fn inventory_stderr_retains_decode_origin_only_on_failed_commands() {
-        use super::super::{FixtureError, FixtureInventoryError};
+    fn inventory_stderr_is_decoded_only_on_failed_commands() {
         let output = |code, bytes: &[u8]| Output {
             code,
             data: 17,
@@ -590,11 +544,7 @@ mod tests {
                     "Unable to translate bytes [FF] at index 0 from specified code page to Unicode.",
                 ),
             ] {
-                assert_eq!(output(0, bytes).fixture_success(fallback), Ok(17));
-                assert_eq!(
-                    output(88, bytes).fixture_success(fallback),
-                    Err(FixtureInventoryError::DecoderFallback(detail.into()))
-                );
+                assert_eq!(output(0, bytes).success(fallback), Ok(17));
                 assert_eq!(output(88, bytes).success(fallback), Err(detail.into()));
             }
             for (bytes, detail) in [
@@ -602,12 +552,6 @@ mod tests {
                 (b" \t\n", fallback),
                 (b"  msg\r\n", "msg"),
             ] {
-                assert_eq!(
-                    output(88, bytes).fixture_success(fallback),
-                    Err(FixtureInventoryError::Standard(FixtureError::Invalid(
-                        detail.into()
-                    )))
-                );
                 assert_eq!(output(88, bytes).success(fallback), Err(detail.into()));
             }
         }

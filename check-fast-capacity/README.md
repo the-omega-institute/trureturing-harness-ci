@@ -1,11 +1,11 @@
 # Native check-fast capacity assertions
 
 Iterate over `check_fast_capacity::CASES` and call `case.execute()` once for
-each selected row. Start the timer before that call. An observation includes
-the assembly, class, method, display name, test ID and a typed outcome.
-Theory arguments remain part of the display name. An assertion or command
-failure preserves the first error for that case. A fixture or cleanup error
-is a failed execution. Continue collecting the remaining cases.
+each selected row. An observation includes the display name, test ID and
+a typed outcome. Theory arguments remain part of the display name. An
+assertion or command failure preserves the first error for that case.
+A fixture or cleanup error is a failed execution. Continue collecting the
+remaining cases.
 
 The 21 rows use the original start order from
 [the reference suite](https://github.com/the-omega-institute/trureturing-harness-ci/pull/934).
@@ -28,10 +28,9 @@ object IDs, including duplicates. A metadata pass precedes body reads.
 The body limit includes headers and separators. Check callback assertions
 before processing command status, and check each frame before advancing.
 
-`dispatch` accepts the command name as the first argument. It returns
-`None` for unrelated commands. The production CLI cases use the same
-dispatch, command, index and batch implementations. The two attribution
-cases inject index and read errors. The batch protocol cases supply the
+The CLI cases use the internal `audit::dispatch` entry to exercise the
+command, index and batch implementations. The two attribution cases
+inject index and read errors. The batch protocol cases supply the
 original invalid replies directly to the production reader. Registered
 unit tests use an in-process index snapshot and start no external program.
 

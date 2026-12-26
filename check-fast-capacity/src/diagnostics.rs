@@ -48,7 +48,7 @@ pub fn strings(expected: &str, actual: &str) -> String {
         .take_while(|(a, b)| a == b)
         .count();
     // Each side gets its own 41-unit raw UTF-16 window. String differences
-    // preserve Unicode in the console. TRX encoding belongs to the writer.
+    // preserve Unicode in the console.
     let render = |s: &str| {
         let length = s.encode_utf16().count();
         let start = policy::string_start(pos, length);

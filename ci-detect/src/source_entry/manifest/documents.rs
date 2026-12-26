@@ -446,10 +446,6 @@ fn decode<'a>(
     })
 }
 
-pub(super) fn required_fragments(snapshot: &Snapshot) -> Result<Vec<String>, Fault> {
-    Ok(header(&decode(snapshot, MAP, MAP, true)?, MAP)?.1)
-}
-
 fn header(root: &Document<&str>, at: &str) -> Result<(i64, Vec<String>), Fault> {
     let version = root
         .get("schema_version")

@@ -30,29 +30,10 @@
       "research-deposit-tests",
       "research-amend-tests",
       "compile-proof-tests",
-      "repository-configuration-project-tests",
-      "repository-contract-project-tests",
-      "native-cache-project-tests",
-      "trx-writer-tests",
-      "architecture-copy-policy-tests",
-      "architecture-policy-tests",
-      "architecture-remote-state-tests",
-      "architecture-source-graph-tests",
-      "architecture-entries-tests",
-      "architecture-cold-build-tests",
-      "architecture-inputs-tests",
-      "architecture-checkout-tests",
-      "architecture-type-census-tests",
       "check-fast-capacity-tests",
       "admission-selftest-tests",
       "check-fast-policy-tests",
-      "admission-check-fast-tests",
-      "architecture-project-tests",
-      "admission-build-lock-tests",
-      "admission-judge-producer-tests",
-      "runtime-project-tests",
-      "instruction-contract-project-tests",
-      "configuration-project-tests"
+      "admission-check-fast-tests"
     ],
     "bind": [
       "base",
@@ -97,6 +78,384 @@
       "id": "solution-filemap-tests",
       "replacement": null,
       "reason": "Only the withdrawn solution test uses this component. Host FILEMAP checks and dependency queries run independently."
+    },
+    {
+      "kind": "test",
+      "id": "admission-build-lock-tests",
+      "replacement": null,
+      "reason": "Only withdrawn C# project checks required this component. The current host has no caller."
+    },
+    {
+      "kind": "project",
+      "id": "admission-build-lock",
+      "replacement": null,
+      "reason": "Only withdrawn C# project checks required this component. The current host has no caller."
+    },
+    {
+      "kind": "project",
+      "id": "admission-build-lock-tests",
+      "replacement": null,
+      "reason": "Only withdrawn C# project checks required this component. The current host has no caller."
+    },
+    {
+      "kind": "test",
+      "id": "admission-build-work-tests",
+      "replacement": null,
+      "reason": "Only withdrawn C# project checks required this component. The current host has no caller."
+    },
+    {
+      "kind": "project",
+      "id": "admission-build-work",
+      "replacement": null,
+      "reason": "Only withdrawn C# project checks required this component. The current host has no caller."
+    },
+    {
+      "kind": "project",
+      "id": "admission-build-work-tests",
+      "replacement": null,
+      "reason": "Only withdrawn C# project checks required this component. The current host has no caller."
+    },
+    {
+      "kind": "test",
+      "id": "admission-judge-producer-tests",
+      "replacement": null,
+      "reason": "Only withdrawn C# project checks required this component. The current host has no caller."
+    },
+    {
+      "kind": "project",
+      "id": "admission-judge-producer",
+      "replacement": null,
+      "reason": "Only withdrawn C# project checks required this component. The current host has no caller."
+    },
+    {
+      "kind": "project",
+      "id": "admission-judge-producer-tests",
+      "replacement": null,
+      "reason": "Only withdrawn C# project checks required this component. The current host has no caller."
+    },
+    {
+      "kind": "test",
+      "id": "admission-partition-tests",
+      "replacement": null,
+      "reason": "Only withdrawn C# project checks required this component. The current host has no caller."
+    },
+    {
+      "kind": "project",
+      "id": "admission-partition",
+      "replacement": null,
+      "reason": "Only withdrawn C# project checks required this component. The current host has no caller."
+    },
+    {
+      "kind": "project",
+      "id": "admission-partition-tests",
+      "replacement": null,
+      "reason": "Only withdrawn C# project checks required this component. The current host has no caller."
+    },
+    {
+      "kind": "test",
+      "id": "architecture-checkout-tests",
+      "replacement": null,
+      "reason": "Only withdrawn C# project checks required this component. The current host has no caller."
+    },
+    {
+      "kind": "project",
+      "id": "architecture-checkout",
+      "replacement": null,
+      "reason": "Only withdrawn C# project checks required this component. The current host has no caller."
+    },
+    {
+      "kind": "project",
+      "id": "architecture-checkout-tests",
+      "replacement": null,
+      "reason": "Only withdrawn C# project checks required this component. The current host has no caller."
+    },
+    {
+      "kind": "test",
+      "id": "architecture-cold-build-tests",
+      "replacement": null,
+      "reason": "Only withdrawn C# project checks required this component. The current host has no caller."
+    },
+    {
+      "kind": "project",
+      "id": "architecture-cold-build",
+      "replacement": null,
+      "reason": "Only withdrawn C# project checks required this component. The current host has no caller."
+    },
+    {
+      "kind": "project",
+      "id": "architecture-cold-build-tests",
+      "replacement": null,
+      "reason": "Only withdrawn C# project checks required this component. The current host has no caller."
+    },
+    {
+      "kind": "test",
+      "id": "architecture-copy-policy-tests",
+      "replacement": null,
+      "reason": "Only withdrawn C# project checks required this component. The current host has no caller."
+    },
+    {
+      "kind": "project",
+      "id": "architecture-copy-policy",
+      "replacement": null,
+      "reason": "Only withdrawn C# project checks required this component. The current host has no caller."
+    },
+    {
+      "kind": "project",
+      "id": "architecture-copy-policy-tests",
+      "replacement": null,
+      "reason": "Only withdrawn C# project checks required this component. The current host has no caller."
+    },
+    {
+      "kind": "test",
+      "id": "architecture-entries-tests",
+      "replacement": null,
+      "reason": "Only withdrawn C# project checks required this component. The current host has no caller."
+    },
+    {
+      "kind": "project",
+      "id": "architecture-entries",
+      "replacement": null,
+      "reason": "Only withdrawn C# project checks required this component. The current host has no caller."
+    },
+    {
+      "kind": "project",
+      "id": "architecture-entries-tests",
+      "replacement": null,
+      "reason": "Only withdrawn C# project checks required this component. The current host has no caller."
+    },
+    {
+      "kind": "test",
+      "id": "architecture-inputs-tests",
+      "replacement": null,
+      "reason": "Only withdrawn C# project checks required this component. The current host has no caller."
+    },
+    {
+      "kind": "project",
+      "id": "architecture-inputs",
+      "replacement": null,
+      "reason": "Only withdrawn C# project checks required this component. The current host has no caller."
+    },
+    {
+      "kind": "project",
+      "id": "architecture-inputs-tests",
+      "replacement": null,
+      "reason": "Only withdrawn C# project checks required this component. The current host has no caller."
+    },
+    {
+      "kind": "test",
+      "id": "architecture-policy-tests",
+      "replacement": null,
+      "reason": "Only withdrawn C# project checks required this component. The current host has no caller."
+    },
+    {
+      "kind": "project",
+      "id": "architecture-policy",
+      "replacement": null,
+      "reason": "Only withdrawn C# project checks required this component. The current host has no caller."
+    },
+    {
+      "kind": "project",
+      "id": "architecture-policy-tests",
+      "replacement": null,
+      "reason": "Only withdrawn C# project checks required this component. The current host has no caller."
+    },
+    {
+      "kind": "test",
+      "id": "architecture-project-tests",
+      "replacement": null,
+      "reason": "Only withdrawn C# project checks required this component. The current host has no caller."
+    },
+    {
+      "kind": "project",
+      "id": "architecture-project",
+      "replacement": null,
+      "reason": "Only withdrawn C# project checks required this component. The current host has no caller."
+    },
+    {
+      "kind": "project",
+      "id": "architecture-project-tests",
+      "replacement": null,
+      "reason": "Only withdrawn C# project checks required this component. The current host has no caller."
+    },
+    {
+      "kind": "test",
+      "id": "architecture-remote-state-tests",
+      "replacement": null,
+      "reason": "Only withdrawn C# project checks required this component. The current host has no caller."
+    },
+    {
+      "kind": "project",
+      "id": "architecture-remote-state",
+      "replacement": null,
+      "reason": "Only withdrawn C# project checks required this component. The current host has no caller."
+    },
+    {
+      "kind": "project",
+      "id": "architecture-remote-state-tests",
+      "replacement": null,
+      "reason": "Only withdrawn C# project checks required this component. The current host has no caller."
+    },
+    {
+      "kind": "test",
+      "id": "architecture-source-graph-tests",
+      "replacement": null,
+      "reason": "Only withdrawn C# project checks required this component. The current host has no caller."
+    },
+    {
+      "kind": "project",
+      "id": "architecture-source-graph",
+      "replacement": null,
+      "reason": "Only withdrawn C# project checks required this component. The current host has no caller."
+    },
+    {
+      "kind": "project",
+      "id": "architecture-source-graph-tests",
+      "replacement": null,
+      "reason": "Only withdrawn C# project checks required this component. The current host has no caller."
+    },
+    {
+      "kind": "test",
+      "id": "architecture-type-census-tests",
+      "replacement": null,
+      "reason": "Only withdrawn C# project checks required this component. The current host has no caller."
+    },
+    {
+      "kind": "project",
+      "id": "architecture-type-census",
+      "replacement": null,
+      "reason": "Only withdrawn C# project checks required this component. The current host has no caller."
+    },
+    {
+      "kind": "project",
+      "id": "architecture-type-census-tests",
+      "replacement": null,
+      "reason": "Only withdrawn C# project checks required this component. The current host has no caller."
+    },
+    {
+      "kind": "test",
+      "id": "configuration-project-tests",
+      "replacement": null,
+      "reason": "Only withdrawn C# project checks required this component. The current host has no caller."
+    },
+    {
+      "kind": "project",
+      "id": "configuration-project",
+      "replacement": null,
+      "reason": "Only withdrawn C# project checks required this component. The current host has no caller."
+    },
+    {
+      "kind": "project",
+      "id": "configuration-project-tests",
+      "replacement": null,
+      "reason": "Only withdrawn C# project checks required this component. The current host has no caller."
+    },
+    {
+      "kind": "test",
+      "id": "instruction-contract-project-tests",
+      "replacement": null,
+      "reason": "Only withdrawn C# project checks required this component. The current host has no caller."
+    },
+    {
+      "kind": "project",
+      "id": "instruction-contract-project",
+      "replacement": null,
+      "reason": "Only withdrawn C# project checks required this component. The current host has no caller."
+    },
+    {
+      "kind": "project",
+      "id": "instruction-contract-project-tests",
+      "replacement": null,
+      "reason": "Only withdrawn C# project checks required this component. The current host has no caller."
+    },
+    {
+      "kind": "test",
+      "id": "native-cache-project-tests",
+      "replacement": null,
+      "reason": "Only withdrawn C# project checks required this component. The current host has no caller."
+    },
+    {
+      "kind": "project",
+      "id": "native-cache-project",
+      "replacement": null,
+      "reason": "Only withdrawn C# project checks required this component. The current host has no caller."
+    },
+    {
+      "kind": "project",
+      "id": "native-cache-project-tests",
+      "replacement": null,
+      "reason": "Only withdrawn C# project checks required this component. The current host has no caller."
+    },
+    {
+      "kind": "test",
+      "id": "repository-configuration-project-tests",
+      "replacement": null,
+      "reason": "Only withdrawn C# project checks required this component. The current host has no caller."
+    },
+    {
+      "kind": "project",
+      "id": "repository-configuration-project",
+      "replacement": null,
+      "reason": "Only withdrawn C# project checks required this component. The current host has no caller."
+    },
+    {
+      "kind": "project",
+      "id": "repository-configuration-project-tests",
+      "replacement": null,
+      "reason": "Only withdrawn C# project checks required this component. The current host has no caller."
+    },
+    {
+      "kind": "test",
+      "id": "repository-contract-project-tests",
+      "replacement": null,
+      "reason": "Only withdrawn C# project checks required this component. The current host has no caller."
+    },
+    {
+      "kind": "project",
+      "id": "repository-contract-project",
+      "replacement": null,
+      "reason": "Only withdrawn C# project checks required this component. The current host has no caller."
+    },
+    {
+      "kind": "project",
+      "id": "repository-contract-project-tests",
+      "replacement": null,
+      "reason": "Only withdrawn C# project checks required this component. The current host has no caller."
+    },
+    {
+      "kind": "test",
+      "id": "runtime-project-tests",
+      "replacement": null,
+      "reason": "Only withdrawn C# project checks required this component. The current host has no caller."
+    },
+    {
+      "kind": "project",
+      "id": "runtime-project",
+      "replacement": null,
+      "reason": "Only withdrawn C# project checks required this component. The current host has no caller."
+    },
+    {
+      "kind": "project",
+      "id": "runtime-project-tests",
+      "replacement": null,
+      "reason": "Only withdrawn C# project checks required this component. The current host has no caller."
+    },
+    {
+      "kind": "test",
+      "id": "trx-writer-tests",
+      "replacement": null,
+      "reason": "No current host command reads a TRX export. The active check-fast caller uses the status and console result."
+    },
+    {
+      "kind": "project",
+      "id": "trx-writer",
+      "replacement": null,
+      "reason": "No current host command reads a TRX export. The active check-fast caller uses the status and console result."
+    },
+    {
+      "kind": "project",
+      "id": "trx-writer-tests",
+      "replacement": null,
+      "reason": "No current host command reads a TRX export. The active check-fast caller uses the status and console result."
     }
   ],
   "migrations": [],

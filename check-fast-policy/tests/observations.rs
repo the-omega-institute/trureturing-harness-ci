@@ -1,6 +1,4 @@
-use check_fast_policy::{
-    FailureKind, Inputs, Observation, Outcome, architecture, evaluate, make_filter,
-};
+use check_fast_policy::{FailureKind, Inputs, Observation, Outcome, selected};
 
 const WRAPPERS: &str = include_str!("data/wrappers.txt");
 const SYMBOLS: &str = include_str!("data/symbols.txt");
@@ -8,12 +6,13 @@ const FILTER: &str = include_str!("data/selection.txt");
 const MARKER: &str = "// banned-api-proof";
 
 fn run(wrappers: &str, symbols: &str, proof: &str, makefile: &str) -> [Observation; 5] {
-    evaluate(Inputs {
+    selected(Inputs {
         temporary_file_system: wrappers,
         banned_symbols: symbols,
         banned_api_violations: proof,
         makefile,
     })
+    .map(|(case, text)| case.execute(text))
 }
 
 fn failed(row: &Observation, kind: FailureKind) -> &str {
@@ -30,7 +29,7 @@ fn failed(row: &Observation, kind: FailureKind) -> &str {
 }
 
 fn wrapper(source: &str) -> Observation {
-    let [first, ..] = architecture(source, SYMBOLS, MARKER);
+    let [first, ..] = run(source, SYMBOLS, MARKER, FILTER);
     first
 }
 
@@ -43,21 +42,9 @@ fn original_identities_are_emitted_in_execution_order() {
         .collect::<Vec<_>>();
     assert_eq!(rows.len(), expected.len());
     for (row, line) in rows.iter().zip(expected) {
-        assert_eq!(
-            [
-                row.assembly,
-                row.class_name,
-                row.method_name,
-                row.display_name.as_str(),
-                row.test_id
-            ]
-            .join("\t"),
-            line
-        );
+        assert_eq!(format!("{}\t{}", row.display_name, row.test_id), line);
         assert_eq!(row.outcome, Outcome::Passed, "{}", row.display_name);
     }
-    assert_eq!(architecture(WRAPPERS, SYMBOLS, &proof), rows[..4]);
-    assert_eq!(make_filter(FILTER), rows[4]);
 }
 
 #[test]
@@ -221,7 +208,7 @@ fn active_branches_and_syntax_boundaries() {
 fn each_symbol_is_required_verbatim_in_set_order_independent_of_duplicates() {
     for line in SYMBOLS.lines().skip(7) {
         let replaced = SYMBOLS.replace(line, &format!("{line} "));
-        let [_, _, time, _] = architecture(WRAPPERS, &replaced, MARKER);
+        let [_, _, time, ..] = run(WRAPPERS, &replaced, MARKER, FILTER);
         let msg = failed(&time, FailureKind::Assertion);
         if line.starts_with("T:System.Diagnostics.Stopwatch;") {
             assert!(msg.starts_with("Assert.Contains() Failure: Item not found in set"));
@@ -231,7 +218,7 @@ fn each_symbol_is_required_verbatim_in_set_order_independent_of_duplicates() {
     }
     let mut lines = SYMBOLS.lines().rev().collect::<Vec<_>>();
     lines.push(lines[0]);
-    let [_, _, time, _] = architecture(WRAPPERS, &lines.join("\r\n"), MARKER);
+    let [_, _, time, ..] = run(WRAPPERS, &lines.join("\r\n"), MARKER, FILTER);
     assert_eq!(time.outcome, Outcome::Passed);
 }
 
@@ -239,13 +226,13 @@ fn each_symbol_is_required_verbatim_in_set_order_independent_of_duplicates() {
 fn marker_count_is_independent_of_the_diagnostic_probe() {
     for separator in ["\n", "\r\n", "\r"] {
         let proof = format!("{MARKER} {MARKER}{separator}").repeat(27);
-        let [_, probe, _, count] = architecture(WRAPPERS, SYMBOLS, &proof);
+        let [_, probe, _, count, _] = run(WRAPPERS, SYMBOLS, &proof, FILTER);
         assert_eq!(probe.outcome, Outcome::Passed);
         assert_eq!(count.outcome, Outcome::Passed);
     }
     for n in [1, 26, 28] {
-        let [_, probe, _, count] =
-            architecture(WRAPPERS, SYMBOLS, &format!("{MARKER}\n").repeat(n));
+        let [_, probe, _, count, _] =
+            run(WRAPPERS, SYMBOLS, &format!("{MARKER}\n").repeat(n), FILTER);
         assert_eq!(probe.outcome, Outcome::Passed);
         assert_eq!(
             failed(&count, FailureKind::Assertion),
@@ -254,11 +241,16 @@ fn marker_count_is_independent_of_the_diagnostic_probe() {
     }
 }
 
+fn make_case(source: &str) -> Observation {
+    let [.., make] = run(WRAPPERS, SYMBOLS, MARKER, source);
+    make
+}
+
 #[test]
 fn filter_selection_preserves_exact_prefix_and_removes_only_empty_segments() {
-    let duplicate = make_filter(&FILTER.repeat(2));
+    let duplicate = make_case(&FILTER.repeat(2));
     assert!(failed(&duplicate, FailureKind::Assertion).ends_with("Match indices: 0, 1"));
-    let absent = make_filter("all:\n");
+    let absent = make_case("all:\n");
     assert_eq!(
         failed(&absent, FailureKind::Assertion),
         "Assert.Single() Failure: The collection did not contain any matching items\nExpected:   (predicate expression)\nCollection: [\"all:\", \"\"]"
@@ -270,10 +262,10 @@ fn filter_selection_preserves_exact_prefix_and_removes_only_empty_segments() {
         format!("{}|Extra", FILTER.trim_end()),
         FILTER.split('|').next().unwrap().to_owned(),
     ] {
-        failed(&make_filter(&input), FailureKind::Assertion);
+        failed(&make_case(&input), FailureKind::Assertion);
     }
     assert_eq!(
-        make_filter(&FILTER.replace('|', "||")).outcome,
+        make_case(&FILTER.replace('|', "||")).outcome,
         Outcome::Passed
     );
 }
@@ -338,7 +330,7 @@ fn collection_differences_show_the_window_around_the_mismatch() {
         ("|X|Y", 187, "ArchitectureTests.Re"),
         ("|X|Y|Z", 130, "ArchitectureTests.Ba"),
     ] {
-        let row = make_filter(&format!("{}{extra}\n", FILTER.trim_end()));
+        let row = make_case(&format!("{}{extra}\n", FILTER.trim_end()));
         let message = failed(&row, FailureKind::Assertion);
         let lines = message.lines().collect::<Vec<_>>();
         assert!(lines[1].starts_with("Expected: [···, "));
@@ -361,12 +353,13 @@ fn collection_strings_limit_the_escaped_utf16_text() {
         ),
         ("\u{1}".to_string(), "\"\\x01\"".to_string()),
     ] {
-        let make = make_filter(&format!("CHECK_FAST_FILTER := ABC|{value}\n"));
+        let make = make_case(&format!("CHECK_FAST_FILTER := ABC|{value}\n"));
         assert!(failed(&make, FailureKind::Assertion).contains(&format!("\"ABC\", {rendered}]")));
-        let [_, _, time, _] = architecture(
+        let [_, _, time, ..] = run(
             WRAPPERS,
             &format!("{value}\n{}", SYMBOLS.replace("Stopwatch", "wat")),
             MARKER,
+            FILTER,
         );
         assert!(
             failed(&time, FailureKind::Assertion).contains(&format!("Set:       [{rendered}, "))

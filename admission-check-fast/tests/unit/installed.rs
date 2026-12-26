@@ -73,26 +73,16 @@ fn source_fallback_requires_owners_when_the_solution_is_present() {
 }
 
 #[test]
-fn selection_requires_the_full_distinct_inventory_before_export_or_execution() {
+fn selection_requires_the_full_distinct_inventory_before_execution() {
     let input = fixture();
     let mut cases = input.selected();
-    let root = tempfile::tempdir().unwrap();
     let reject = |cases: &[Case<'_>]| {
         let (mut out, mut err) = (vec![], vec![]);
         assert_eq!(
-            execute(
-                cases,
-                root.path(),
-                Some(OsStr::new("missing")),
-                &mut out,
-                &mut err
-            )
-            .unwrap_err()
-            .to_string(),
+            execute(cases, &mut out, &mut err).unwrap_err().to_string(),
             "invalid check-fast test selection"
         );
         assert!(out.is_empty() && err.is_empty());
-        assert!(!root.path().join("missing").exists());
     };
     reject(&[]);
     reject(&cases[..25]);
@@ -101,7 +91,7 @@ fn selection_requires_the_full_distinct_inventory_before_export_or_execution() {
 }
 
 #[test]
-fn the_complete_ordered_result_controls_exit_without_a_report() {
+fn the_complete_ordered_result_controls_exit() {
     let plan = fixture()
         .selected()
         .iter()
@@ -141,107 +131,22 @@ fn the_complete_ordered_result_controls_exit_without_a_report() {
 }
 
 #[test]
-fn export_must_agree_with_execution_on_both_counts_and_success() {
-    for (passed, exit) in [(26, 0), (25, 1), (24, 2)] {
-        let check =
-            |total, count, success| policy::matches_export(26, passed, exit, total, count, success);
-        assert!(check(26, passed, exit == 0));
-        assert!(!check(27, passed, exit == 0));
-        assert!(!check(26, passed - 1, exit == 0));
-        assert!(!check(26, passed, exit != 0));
-    }
-}
-
-#[test]
-fn decoder_kind_follows_the_source_and_preserves_the_entire_message() {
-    let text = "System.Text.DecoderFallbackException : Unable to translate bytes [FF] at index 0 from specified code page to Unicode.";
-    for (kind, expected) in [
-        (
-            capacity::FailureKind::DecoderFallback,
-            FailureKind::DecoderFallback,
-        ),
-        (
-            capacity::FailureKind::InvalidOperation,
-            FailureKind::InvalidOperation,
-        ),
-        (
-            capacity::FailureKind::ArgumentOutOfRange,
-            FailureKind::ArgumentOutOfRange,
-        ),
-        (capacity::FailureKind::Assertion, FailureKind::Assertion),
-    ] {
-        let source = capacity::Outcome::Failed {
-            kind,
-            message: text.into(),
-        };
-        let Outcome::Failed { kind, message } = capacity_outcome(source) else {
-            panic!("lost failure")
-        };
-        assert_eq!(kind, expected);
-        assert_eq!(message, text);
-    }
-}
-
-#[test]
 fn unsupported_syntax_fails_and_does_not_skip_the_make_assertion() {
     let inputs = fixture();
     let cases = inputs.selected();
     let mut out = vec![];
     let mut err = vec![];
-    let first = observe(cases[21], None)
-        .unwrap()
-        .print(&mut out, &mut err)
-        .unwrap();
+    let first = cases[21].execute(&mut out, &mut err).unwrap();
     assert_eq!(first.state, State::Failed);
+    assert_eq!(first.id, Uuid::try_parse(cases[21].id()).unwrap().as_u128());
     assert!(
         String::from_utf8(out)
             .unwrap()
-            .contains("incomplete C# preprocessor condition")
+            .ends_with("  Error Message:\nincomplete C# preprocessor condition\n")
     );
-    assert!(String::from_utf8(err).unwrap().contains("[FAIL]"));
-    assert_eq!(observe(cases[25], None).unwrap().state, State::Passed);
-}
-
-#[test]
-fn retention_is_opt_in_and_failed_publication_cannot_clobber_a_report() {
-    let tmp = tempfile::tempdir().unwrap();
-    let root = tmp.path();
-    for value in [None, Some(OsStr::new(""))] {
-        assert_eq!(destination(root, value).unwrap(), None);
-    }
-    assert_eq!(fs::read_dir(root).unwrap().count(), 0);
-    let request = Some(OsStr::new("retained results"));
-    let first = destination(root, request).unwrap().unwrap();
-    assert!(first.starts_with(root.join("retained results")));
-    let file = first.join("canonical.trx");
-    put(&file, "previous data");
-    let inputs = fixture();
-    let cases = inputs.selected();
-    for (dir, expected) in [
-        (&first, false),
-        (&destination(root, request).unwrap().unwrap(), true),
-    ] {
-        let mut writer = trx_writer::Run::start(2).unwrap();
-        assert_eq!(
-            observe(cases[21], Some(&mut writer)).unwrap().state,
-            State::Failed
-        );
-        assert_eq!(
-            observe(cases[25], Some(&mut writer)).unwrap().state,
-            State::Passed
-        );
-        let result = writer.finish(dir);
-        assert_eq!(result.is_ok(), expected);
-        if let Ok(summary) = result {
-            assert_eq!(
-                (summary.total, summary.passed, summary.failed, summary.error),
-                (2, 1, 1, 0)
-            );
-            assert!(!summary.is_success());
-            assert!(dir.join("canonical.trx").is_file());
-        }
-    }
-    assert_eq!(fs::read(file).unwrap(), b"previous data");
+    assert!(String::from_utf8(err).unwrap().ends_with(" [FAIL]\n"));
+    let last = cases[25].execute(&mut vec![], &mut vec![]).unwrap();
+    assert_eq!(last.state, State::Passed);
 }
 
 #[test]
@@ -335,16 +240,17 @@ fn a_broken_diagnostic_stream_cannot_mask_the_assertion_or_its_message() {
     let cases = input.selected();
     for kind in [io::ErrorKind::StorageFull, io::ErrorKind::BrokenPipe] {
         let mut stdout = vec![];
-        let receipt = observe(cases[21], None).unwrap();
-        let message = receipt.message.clone().unwrap();
-        let observed = receipt.print(&mut stdout, &mut Broken(kind)).unwrap();
+        let observed = cases[21].execute(&mut stdout, &mut Broken(kind)).unwrap();
         assert_eq!(observed.state, State::Failed);
-        assert!(String::from_utf8(stdout).unwrap().contains(&message));
-        for case in [cases[21], cases[25]] {
-            let result = observe(case, None)
+        assert!(
+            String::from_utf8(stdout)
                 .unwrap()
-                .print(&mut Broken(kind), &mut vec![]);
-            assert_eq!(result.err().unwrap().kind(), kind);
+                .contains("incomplete C# preprocessor condition")
+        );
+        for case in [cases[21], cases[25]] {
+            let result = case.execute(&mut Broken(kind), &mut vec![]);
+            let error = result.err().unwrap().downcast::<io::Error>().unwrap();
+            assert_eq!(error.kind(), kind);
         }
     }
 }

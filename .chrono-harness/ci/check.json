@@ -30,31 +30,10 @@
       "research-deposit/target/",
       "research-amend/target/",
       "compile-proof/target/",
-      "repository-configuration-project/target/",
-      "repository-contract-project/target/",
-      "native-cache-project/target/",
-      "trx-writer/target/",
-      "architecture-copy-policy/target/",
-      "architecture-policy/target/",
-      "architecture-remote-state/target/",
-      "architecture-source-graph/target/",
-      "architecture-entries/target/",
-      "architecture-cold-build/target/",
-      "architecture-inputs/target/",
-      "architecture-checkout/target/",
-      "architecture-type-census/target/",
       "check-fast-capacity/target/",
       "admission-selftest/target/",
       "check-fast-policy/target/",
-      "admission-check-fast/target/",
-      "architecture-project/target/",
-      "admission-partition/target/",
-      "admission-build-lock/target/",
-      "admission-judge-producer/target/",
-      "admission-build-work/target/",
-      "runtime-project/target/",
-      "instruction-contract-project/target/",
-      "configuration-project/target/"
+      "admission-check-fast/target/"
     ],
     "required_inputs": [
       ".chrono-harness/ci/check.json",
@@ -71,24 +50,6 @@
           "test:compile-proof-tests"
         ],
         "report_path": ".chrono-harness/state/compile-proof-tests/check.json"
-      },
-      "repository-configuration-project-tests": {
-        "tests": [
-          "test:repository-configuration-project-tests"
-        ],
-        "report_path": ".chrono-harness/state/repository-configuration-project-tests/check.json"
-      },
-      "repository-contract-project-tests": {
-        "tests": [
-          "test:repository-contract-project-tests"
-        ],
-        "report_path": ".chrono-harness/state/repository-contract-project-tests/check.json"
-      },
-      "native-cache-project-tests": {
-        "tests": [
-          "test:native-cache-project-tests"
-        ],
-        "report_path": ".chrono-harness/state/native-cache-project-tests/check.json"
       },
       "readings-tests": {
         "tests": [
@@ -156,66 +117,6 @@
         ],
         "report_path": ".chrono-harness/state/research-amend-tests/check.json"
       },
-      "trx-writer-tests": {
-        "tests": [
-          "test:trx-writer-tests"
-        ],
-        "report_path": ".chrono-harness/state/trx-writer-tests/check.json"
-      },
-      "architecture-copy-policy-tests": {
-        "tests": [
-          "test:architecture-copy-policy-tests"
-        ],
-        "report_path": ".chrono-harness/state/architecture-copy-policy-tests/check.json"
-      },
-      "architecture-policy-tests": {
-        "tests": [
-          "test:architecture-policy-tests"
-        ],
-        "report_path": ".chrono-harness/state/architecture-policy-tests/check.json"
-      },
-      "architecture-remote-state-tests": {
-        "tests": [
-          "test:architecture-remote-state-tests"
-        ],
-        "report_path": ".chrono-harness/state/architecture-remote-state-tests/check.json"
-      },
-      "architecture-source-graph-tests": {
-        "tests": [
-          "test:architecture-source-graph-tests"
-        ],
-        "report_path": ".chrono-harness/state/architecture-source-graph-tests/check.json"
-      },
-      "architecture-entries-tests": {
-        "tests": [
-          "test:architecture-entries-tests"
-        ],
-        "report_path": ".chrono-harness/state/architecture-entries-tests/check.json"
-      },
-      "architecture-cold-build-tests": {
-        "tests": [
-          "test:architecture-cold-build-tests"
-        ],
-        "report_path": ".chrono-harness/state/architecture-cold-build-tests/check.json"
-      },
-      "architecture-inputs-tests": {
-        "tests": [
-          "test:architecture-inputs-tests"
-        ],
-        "report_path": ".chrono-harness/state/architecture-inputs-tests/check.json"
-      },
-      "architecture-checkout-tests": {
-        "tests": [
-          "test:architecture-checkout-tests"
-        ],
-        "report_path": ".chrono-harness/state/architecture-checkout-tests/check.json"
-      },
-      "architecture-type-census-tests": {
-        "tests": [
-          "test:architecture-type-census-tests"
-        ],
-        "report_path": ".chrono-harness/state/architecture-type-census-tests/check.json"
-      },
       "check-fast-capacity-tests": {
         "tests": [
           "test:check-fast-capacity-tests"
@@ -239,54 +140,6 @@
           "test:admission-check-fast-tests"
         ],
         "report_path": ".chrono-harness/state/admission-check-fast-tests/check.json"
-      },
-      "architecture-project-tests": {
-        "tests": [
-          "test:architecture-project-tests"
-        ],
-        "report_path": ".chrono-harness/state/architecture-project-tests/check.json"
-      },
-      "admission-partition-tests": {
-        "tests": [
-          "test:admission-partition-tests"
-        ],
-        "report_path": ".chrono-harness/state/admission-partition-tests/check.json"
-      },
-      "admission-build-lock-tests": {
-        "tests": [
-          "test:admission-build-lock-tests"
-        ],
-        "report_path": ".chrono-harness/state/admission-build-lock-tests/check.json"
-      },
-      "admission-judge-producer-tests": {
-        "tests": [
-          "test:admission-judge-producer-tests"
-        ],
-        "report_path": ".chrono-harness/state/admission-judge-producer-tests/check.json"
-      },
-      "admission-build-work-tests": {
-        "tests": [
-          "test:admission-build-work-tests"
-        ],
-        "report_path": ".chrono-harness/state/admission-build-work-tests/check.json"
-      },
-      "runtime-project-tests": {
-        "tests": [
-          "test:runtime-project-tests"
-        ],
-        "report_path": ".chrono-harness/state/runtime-project-tests/check.json"
-      },
-      "instruction-contract-project-tests": {
-        "tests": [
-          "test:instruction-contract-project-tests"
-        ],
-        "report_path": ".chrono-harness/state/instruction-contract-project-tests/check.json"
-      },
-      "configuration-project-tests": {
-        "tests": [
-          "test:configuration-project-tests"
-        ],
-        "report_path": ".chrono-harness/state/configuration-project-tests/check.json"
       }
     },
     "shared_operations": {}
