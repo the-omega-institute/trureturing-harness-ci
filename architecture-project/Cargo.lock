@@ -50,6 +50,16 @@ dependencies = [
 ]
 
 [[package]]
+name = "architecture-source-graph"
+version = "0.1.0-alpha.1"
+dependencies = [
+ "regex",
+ "tree-sitter",
+ "tree-sitter-c-sharp",
+ "verus_builtin_macros",
+]
+
+[[package]]
 name = "autocfg"
 version = "1.5.2"
 source = "registry+https://github.com/rust-lang/crates.io-index"
@@ -104,6 +114,16 @@ version = "0.1.0-alpha.1"
 dependencies = [
  "rustix",
  "tempfile",
+ "verus_builtin_macros",
+]
+
+[[package]]
+name = "check-fast-policy"
+version = "0.1.0-alpha.1"
+dependencies = [
+ "regex",
+ "tree-sitter",
+ "tree-sitter-c-sharp",
  "verus_builtin_macros",
 ]
 
@@ -659,6 +679,12 @@ source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "0c790de23124f9ab44544d7ac05d60440adc586479ce501c1d6d7da3cd8c9cf5"
 
 [[package]]
+name = "streaming-iterator"
+version = "0.1.9"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "2b2231b7c3057d5e4ad0156fb3dc807d900806020c5ffa3ee6ff2c8c76fb8520"
+
+[[package]]
 name = "syn"
 version = "2.0.119"
 source = "registry+https://github.com/rust-lang/crates.io-index"
@@ -776,6 +802,34 @@ source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "009dbb7700f11c55ef83aebbe4c0e9cf1f1ac0844bd8d6f00dc38f302026e13a"
 
 [[package]]
+name = "tree-sitter"
+version = "0.27.3"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "8221f172d73e6d0f86fda99359d832340b3d96fa9e7a16893dd3dba485621efc"
+dependencies = [
+ "cc",
+ "regex",
+ "streaming-iterator",
+ "tree-sitter-language",
+]
+
+[[package]]
+name = "tree-sitter-c-sharp"
+version = "0.25.1"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "08c32d24994e063f731000657d74dec6910ee6b1bcffa5db3c8f5deba97e3830"
+dependencies = [
+ "cc",
+ "tree-sitter-language",
+]
+
+[[package]]
+name = "tree-sitter-language"
+version = "0.1.9"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "d0af592be68c579aa78a16846bd19422978c3c52e438523d45ff5d1bff1f9d4a"
+
+[[package]]
 name = "trureturing-architecture-cold-build"
 version = "0.1.0-alpha.1"
 dependencies = [
@@ -807,6 +861,8 @@ version = "0.1.0-alpha.1"
 dependencies = [
  "architecture-checkout",
  "architecture-copy-policy",
+ "architecture-source-graph",
+ "check-fast-policy",
  "flate2",
  "libc",
  "regex",

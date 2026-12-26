@@ -40,15 +40,15 @@ pub fn check_selection(selected: &str) -> Result<()> {
 pub const MATERIALS: [(&str, &str); 4] = [
     ("global.json", "compile-proof"),
     (
-        "tools/Architecture/BannedSymbols.Determinism.txt",
+        architecture::Material::BannedSymbols.relative_path(),
         "compile-proof",
     ),
     (
-        "tools/tests/BannedApiCompileFailProof/BannedApiViolations.cs",
+        architecture::Material::Violations.relative_path(),
         "compile-proof",
     ),
     (
-        "tools/TestSupport/StrataLint.TestSupport/TemporaryFileSystem.cs",
+        architecture::Material::TemporaryFileSystem.relative_path(),
         "check-fast",
     ),
 ];

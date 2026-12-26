@@ -7,6 +7,8 @@ mod diagnostics;
 mod make;
 mod policy;
 
+pub use policy::{ArchitectureCase, Material};
+
 /// Text after resolving the host overlays and decoding the staged files.
 /// The Make assertion runs on tools/Makefile, after the driver's exact preflight.
 #[derive(Clone, Copy)]
@@ -67,6 +69,16 @@ impl Case {
         self.test_id
     }
 
+    /// A read failure still belongs to this method and assembly.
+    pub fn identity(&self) -> (&'static str, &'static str, &'static str, &'static str) {
+        (
+            self.assembly,
+            self.class_name,
+            self.method_name,
+            self.test_id,
+        )
+    }
+
     /// Run only this assertion on its own selected text.
     pub fn execute(&self, text: &str) -> Observation {
         Observation {
@@ -121,15 +133,55 @@ const MAKE: Case = Case {
     check: make::selection,
 };
 
+pub const ARCHITECTURE: [ArchitectureCase; 4] = [
+    ArchitectureCase::TemporaryPaths,
+    ArchitectureCase::DiagnosticLines,
+    ArchitectureCase::Determinism,
+    ArchitectureCase::MarkerCount,
+];
+
+impl ArchitectureCase {
+    pub const fn case(self) -> Case {
+        match self {
+            Self::TemporaryPaths => IO,
+            Self::DiagnosticLines => PROOF,
+            Self::Determinism => TIME,
+            Self::MarkerCount => COUNT,
+        }
+    }
+}
+
+impl Material {
+    pub const fn relative_path(self) -> &'static str {
+        match self {
+            Self::TemporaryFileSystem => {
+                "tools/TestSupport/StrataLint.TestSupport/TemporaryFileSystem.cs"
+            }
+            Self::Violations => "tools/tests/BannedApiCompileFailProof/BannedApiViolations.cs",
+            Self::BannedSymbols => "tools/Architecture/BannedSymbols.Determinism.txt",
+        }
+    }
+}
+
+fn sources<'a>(temporary: &'a str, symbols: &'a str, violations: &'a str) -> [(Case, &'a str); 4] {
+    ARCHITECTURE.map(|method| {
+        let text = match method.material() {
+            Material::TemporaryFileSystem => temporary,
+            Material::Violations => violations,
+            Material::BannedSymbols => symbols,
+        };
+        (method.case(), text)
+    })
+}
+
 /// Pair each case with its source before the runner starts timing individual calls.
 pub fn selected(inputs: Inputs<'_>) -> [(Case, &str); 5] {
-    [
-        (IO, inputs.temporary_file_system),
-        (PROOF, inputs.banned_api_violations),
-        (TIME, inputs.banned_symbols),
-        (COUNT, inputs.banned_api_violations),
-        (MAKE, inputs.makefile),
-    ]
+    let [io, proof, time, count] = sources(
+        inputs.temporary_file_system,
+        inputs.banned_symbols,
+        inputs.banned_api_violations,
+    );
+    [io, proof, time, count, (MAKE, inputs.makefile)]
 }
 
 pub fn evaluate(inputs: Inputs<'_>) -> [Observation; 5] {
@@ -142,12 +194,8 @@ pub fn architecture(
     banned_symbols: &str,
     banned_api_violations: &str,
 ) -> [Observation; 4] {
-    [
-        IO.execute(temporary_file_system),
-        PROOF.execute(banned_api_violations),
-        TIME.execute(banned_symbols),
-        COUNT.execute(banned_api_violations),
-    ]
+    sources(temporary_file_system, banned_symbols, banned_api_violations)
+        .map(|(case, text)| case.execute(text))
 }
 
 pub fn make_filter(makefile: &str) -> Observation {

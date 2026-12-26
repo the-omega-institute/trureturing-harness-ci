@@ -1,6 +1,11 @@
 # Native check-fast assertions
 
 The full check-fast suite and the architecture project share four cases.
+For an individual selection use `ARCHITECTURE`, choose by `case().test_id()`
+and read `material().relative_path()` for that case only. The production
+proof verifies the material choice for every case. Paths, opening, decoding
+and identity binding are tested separately.
+
 Call `architecture` with the decoded text selected for these paths, in order.
 
 * `tools/TestSupport/StrataLint.TestSupport/TemporaryFileSystem.cs`

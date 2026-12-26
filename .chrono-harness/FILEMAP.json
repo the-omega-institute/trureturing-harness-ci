@@ -4078,6 +4078,10 @@
         {
           "kind": "test-execution",
           "to": "test:architecture-entries-tests"
+        },
+        {
+          "kind": "test-execution",
+          "to": "test:architecture-project-tests"
         }
       ]
     },
@@ -4136,6 +4140,10 @@
         {
           "kind": "test-execution",
           "to": "test:architecture-entries-tests"
+        },
+        {
+          "kind": "test-execution",
+          "to": "test:architecture-project-tests"
         }
       ]
     },
@@ -4156,6 +4164,10 @@
         {
           "kind": "test-execution",
           "to": "test:architecture-entries-tests"
+        },
+        {
+          "kind": "test-execution",
+          "to": "test:architecture-project-tests"
         }
       ]
     },
@@ -4176,6 +4188,10 @@
         {
           "kind": "test-execution",
           "to": "test:architecture-entries-tests"
+        },
+        {
+          "kind": "test-execution",
+          "to": "test:architecture-project-tests"
         }
       ]
     },
@@ -4196,6 +4212,10 @@
         {
           "kind": "test-execution",
           "to": "test:architecture-entries-tests"
+        },
+        {
+          "kind": "test-execution",
+          "to": "test:architecture-project-tests"
         }
       ]
     },
@@ -4216,6 +4236,10 @@
         {
           "kind": "test-execution",
           "to": "test:architecture-entries-tests"
+        },
+        {
+          "kind": "test-execution",
+          "to": "test:architecture-project-tests"
         }
       ]
     },
@@ -4236,6 +4260,10 @@
         {
           "kind": "test-execution",
           "to": "test:architecture-entries-tests"
+        },
+        {
+          "kind": "test-execution",
+          "to": "test:architecture-project-tests"
         }
       ]
     },
@@ -4256,6 +4284,10 @@
         {
           "kind": "test-execution",
           "to": "test:architecture-entries-tests"
+        },
+        {
+          "kind": "test-execution",
+          "to": "test:architecture-project-tests"
         }
       ]
     },
@@ -4276,6 +4308,10 @@
         {
           "kind": "test-execution",
           "to": "test:architecture-entries-tests"
+        },
+        {
+          "kind": "test-execution",
+          "to": "test:architecture-project-tests"
         }
       ]
     },
@@ -4296,6 +4332,10 @@
         {
           "kind": "test-execution",
           "to": "test:architecture-entries-tests"
+        },
+        {
+          "kind": "test-execution",
+          "to": "test:architecture-project-tests"
         }
       ]
     },
@@ -4316,6 +4356,10 @@
         {
           "kind": "test-execution",
           "to": "test:architecture-entries-tests"
+        },
+        {
+          "kind": "test-execution",
+          "to": "test:architecture-project-tests"
         }
       ]
     },
@@ -4336,6 +4380,10 @@
         {
           "kind": "test-execution",
           "to": "test:architecture-entries-tests"
+        },
+        {
+          "kind": "test-execution",
+          "to": "test:architecture-project-tests"
         }
       ]
     },
@@ -4356,6 +4404,10 @@
         {
           "kind": "test-execution",
           "to": "test:architecture-entries-tests"
+        },
+        {
+          "kind": "test-execution",
+          "to": "test:architecture-project-tests"
         }
       ]
     },
@@ -4376,6 +4428,10 @@
         {
           "kind": "test-execution",
           "to": "test:architecture-entries-tests"
+        },
+        {
+          "kind": "test-execution",
+          "to": "test:architecture-project-tests"
         }
       ]
     },
@@ -4396,6 +4452,10 @@
         {
           "kind": "test-execution",
           "to": "test:architecture-entries-tests"
+        },
+        {
+          "kind": "test-execution",
+          "to": "test:architecture-project-tests"
         }
       ]
     },
@@ -4416,6 +4476,10 @@
         {
           "kind": "test-execution",
           "to": "test:architecture-entries-tests"
+        },
+        {
+          "kind": "test-execution",
+          "to": "test:architecture-project-tests"
         }
       ]
     },
@@ -4436,6 +4500,10 @@
         {
           "kind": "test-execution",
           "to": "test:architecture-entries-tests"
+        },
+        {
+          "kind": "test-execution",
+          "to": "test:architecture-project-tests"
         }
       ]
     },
@@ -6210,6 +6278,10 @@
         {
           "kind": "test-execution",
           "to": "test:admission-check-fast-tests"
+        },
+        {
+          "kind": "test-execution",
+          "to": "test:architecture-project-tests"
         }
       ]
     },
@@ -6252,6 +6324,10 @@
         {
           "kind": "test-execution",
           "to": "test:admission-check-fast-tests"
+        },
+        {
+          "kind": "test-execution",
+          "to": "test:architecture-project-tests"
         }
       ]
     },
@@ -6268,6 +6344,10 @@
         {
           "kind": "test-execution",
           "to": "test:admission-check-fast-tests"
+        },
+        {
+          "kind": "test-execution",
+          "to": "test:architecture-project-tests"
         }
       ]
     },
@@ -6284,6 +6364,10 @@
         {
           "kind": "test-execution",
           "to": "test:admission-check-fast-tests"
+        },
+        {
+          "kind": "test-execution",
+          "to": "test:architecture-project-tests"
         }
       ]
     },
@@ -6300,6 +6384,10 @@
         {
           "kind": "test-execution",
           "to": "test:admission-check-fast-tests"
+        },
+        {
+          "kind": "test-execution",
+          "to": "test:architecture-project-tests"
         }
       ]
     },
@@ -6316,6 +6404,10 @@
         {
           "kind": "test-execution",
           "to": "test:admission-check-fast-tests"
+        },
+        {
+          "kind": "test-execution",
+          "to": "test:architecture-project-tests"
         }
       ]
     },
@@ -6332,6 +6424,10 @@
         {
           "kind": "test-execution",
           "to": "test:admission-check-fast-tests"
+        },
+        {
+          "kind": "test-execution",
+          "to": "test:architecture-project-tests"
         }
       ]
     },

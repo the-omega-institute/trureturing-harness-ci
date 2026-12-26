@@ -6,6 +6,8 @@ license = "Apache-2.0"
 publish = false
 
 [dependencies]
+architecture-source-graph = { path = "../architecture-source-graph" }
+check-fast-policy = { path = "../check-fast-policy" }
 architecture-checkout = { path = "../architecture-checkout" }
 architecture-copy-policy = { path = "../architecture-copy-policy" }
 trureturing-architecture-cold-build = { path = "../architecture-cold-build" }
