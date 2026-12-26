@@ -25,6 +25,13 @@ use super::{Output, Prepared, Result, git, manifest, read_changed_paths, render,
 use crate::policy::{add_check_option, check_options_complete, source_catalog};
 use std::{borrow::Cow, collections::HashSet, ffi::OsString, path::Path};
 
+/// Evaluate a single in-memory change through the same bootstrap profile as a delta.
+pub fn protected_change(path: &str) -> Result<Option<Vec<String>>> {
+    let changes = crate::git_release::Changes::from([(path.to_owned(), 1)]);
+    let profile = bootstrap::Profile::evaluate(&changes)?;
+    Ok(profile.view(&changes).protected().map(<[String]>::to_vec))
+}
+
 pub const USAGE: &str = "INFRASTRUCTURE_FAILURE USAGE: check-current [--scope-base SHA] | check-delta --protected-base SHA. Supply --changed-paths-from FILE [--scoped-reports-from FILE]";
 
 /// Filter the launcher setting before admission. Report loading decides
