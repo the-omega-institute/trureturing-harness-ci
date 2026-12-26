@@ -1,6 +1,7 @@
 //! Compilation-wide declaration binding and individual use-site queries.
 //! Traversal and the completeness of a census belong to the caller.
 mod entries;
+mod extension_witness;
 mod members;
 mod parse;
 mod recovery;
@@ -8,6 +9,7 @@ mod resolve;
 mod static_extensions;
 
 pub use entries::{EntryMethod, EntrySites, entry_sites};
+pub use extension_witness::{ExtensionFacts, ExtensionOwner, ExtensionWitness};
 pub use members::{Member, StaticBinding};
 pub use static_extensions::{Argument, ExtensionBinding, ExtensionSite};
 
@@ -240,6 +242,7 @@ pub struct Declarations<'a> {
     keys: Vec<String>,
     local: HashMap<usize, HashMap<String, usize>>,
     nested: HashMap<u64, HashMap<String, usize>>,
+    extension_facts: ExtensionFacts,
     signatures: Vec<members::Pending>,
     extension_signatures: Vec<static_extensions::Pending>,
     bases: HashMap<usize, Vec<Base>>,
@@ -575,6 +578,12 @@ pub enum NameBinding<'a> {
 /// every arity, including inaccessible definitions and forwarded types.
 /// A public type list alone cannot implement this contract.
 pub trait CensusReferences {
+    /// Optional relations derived from the same authenticated metadata.
+    /// Neither a public type index nor an occupied namespace proves these.
+    fn extension_facts(&self) -> Option<ExtensionFacts> {
+        None
+    }
+
     fn public_types(&self) -> &[String];
     fn occupied_roots(&self) -> &std::collections::BTreeSet<String>;
 
@@ -706,6 +715,7 @@ pub fn census_declarations<'a>(
             .filter_map(|k| graph.references.get(k).copied())
             .collect();
     }
+    graph.extension_facts = references.extension_facts().unwrap_or_default();
     let by_site = missing
         .iter()
         .enumerate()

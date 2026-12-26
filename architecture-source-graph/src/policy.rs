@@ -718,3 +718,6 @@ pub fn literal_value(named: bool, by_reference: bool, encoded: bool) -> (ok: boo
 }
 
 } // verus!
+
+#[path = "policy/extension_witness.rs"]
+pub(crate) mod extension_witness;
