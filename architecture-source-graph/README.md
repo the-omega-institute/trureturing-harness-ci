@@ -62,8 +62,11 @@ There is no general C# compiler or diagnostic equivalence guarantee.
 
 ## Declaration and entry sites
 
-Call `binding::declarations(sources, implicit_usings, references)` once on
-the complete ordered selection. Pass decoded source texts and the caller's
+For a strict declaration index call
+`binding::declarations(sources, implicit_usings, references)`. For executable
+discovery use `binding::entry_sites` with the same inputs. Call either
+query once on the complete ordered selection, including libraries.
+Pass decoded source texts and the caller's
 explicit synthetic global imports. [Entry discovery](https://github.com/the-omega-institute/trureturing-tools/blob/372fa6de8bc85967fceddb2be5e3226894c80fa1/tools/tests/StrataLint.ArchitectureTests/ProductionReachability/ProductionSourceGraph.cs#L315-L327)
 includes System.Collections.Immutable among eight imports. The
 [type census](https://github.com/the-omega-institute/trureturing-tools/blob/372fa6de8bc85967fceddb2be5e3226894c80fa1/tools/tests/StrataLint.ArchitectureTests/ProductionReachability/ProductionTestOnlyTypePolicy.cs#L225-L236)
@@ -110,8 +113,18 @@ Only the declaring source can see a file-local group. Final lookup there
 prefers that group. Elsewhere a separate ordinary type or a referenced
 metadata type can still be visible. Nested types inherit their enclosing
 ID's visibility, including when a later part supplies `file`. The
-`file_scope` field expresses effective visibility. A global import
-exposing a file-local type is unsupported.
+`file_scope` field expresses effective visibility.
+
+Resolve a global using alias in its declaring source. An alias for a
+file-local named type, including a nested type or a constructed file-local
+definition, is usable only in that source. Its declaration still participates
+in alias conflicts. In another source, lookup can continue to other imports.
+For an ordinary type such as `Box<Local>`, the global alias keeps the
+original argument identity even if another source defines its own `Local`.
+This does not expose the argument by its simple name. A global static
+import of a type containing a file-local component is rejected. Entry
+discovery observes signatures without checking whether the compiler allows
+their accessibility or use in an emitted program.
 
 The second pass binds namespace, static, alias and global imports to those
 symbols or the supplied metadata. It resolves ordinary Main signatures and
@@ -131,13 +144,59 @@ ambiguous. Repeated imports of the same construction agree. Displays
 escape reserved identifiers and render multidimensional ranks as in
 `string[*,*]`. The display is never an identity key.
 
-* #1027 owns project inclusion, executable selection, ordering and the
-  assertion. Keep every static member in `mains` belonging to that
-  executable, including overloads. Use its normalized `display`. Keep
-  every `globals` site in the selected project. Offsets are UTF-8 bytes.
-  Within a Main modifier list, balanced literal `#if true` and `#if false`
-  regions contribute only active modifiers. Unsupported guards and
-  alternative branches in that list fail the query.
+### Executable discovery
+
+The [entry query](src/binding/entries.rs) returns every ordinary static
+Main overload in source order, including static extension methods, and a
+site per global statement. Locations use the original path and UTF-8 byte
+offset. It does not select a winning signature. #1027 owns project
+inclusion, executable ownership, sorting, first missing project and
+the final ordered assertion. Instance methods stay available in the
+strict declaration index. Only active modifiers count inside balanced
+literal `#if true` and `#if false` regions. Unknown guards fail the query.
+For a traditional extension the first parameter contributes its type and
+passing mode. The entry display omits the single receiver keyword in
+either modifier order and preserves the passing mode. For a scoped value
+the query binds the underlying parameter type and its dependencies. The
+display distinguishes `scoped T` from `T`, `scoped ref T` and
+`scoped ref readonly T`. The projection does not validate ref safety or
+the legality of a program entry point. An extension block includes the
+receiver mode in its grouping, as in `E.extension(ref int).Main()`.
+The strict query retains its original modifier and grouping rules.
+
+Both queries parse all sources and index all source types before resolving
+names. Every global import and the entire synthetic tree apply to the entry
+query. Local imports are bound outside-in along lexical parent scopes,
+once per region. Two blocks declaring the same namespace have separate
+imports. Roots include the scopes of global statements and all parts of
+entry owners. Dependencies include containing types, base declarations,
+signature types, constructed owners and arguments, array elements and
+selected extension receivers. Each reached declaration activates all of its
+parts. A failed type argument still leaves the resolved definition and
+sibling arguments in the dependency set, including when an active alias
+fails to bind. A successful alias contributes its target dependencies on
+use. A local import in an unrelated region cannot preempt the caller's
+assertion. Syntax errors and incompatible declarations invalidate the
+index. Compatible repeated classes follow the same grouping rules as
+the strict query. Relevant errors remain ordered and no partial result escapes.
+
+The entry query resolves simple source class inheritance for unqualified
+nested type lookup, nearest base first. Nested accessibility is computed
+per definition before import lookup. An omitted modifier inherits explicit
+access from other parts. With no modifier on any part, members of an
+interface default to public and nested class members default to private.
+Both `protected internal` and `internal protected` denote the same access.
+Combining either with a separate `internal` part is a conflict.
+Restricted and conflicting access fail lookup.
+Implemented interfaces do not supply inherited class members. Cycles,
+competing bases, unavailable metadata inheritance, constructed class
+bases and base lists on nested or generic owners are outside this
+projection and produce diagnostics.
+The strict query keeps its own base rules and validates every local import
+and receiver, including those outside the entry dependencies.
+
+### Strict declaration consumers
+
 * #1028 can associate all Main facts with any part by `owner`. A nested
   source type and a framework type with the same simple name have distinct
   identities. Only a direct System.String array element satisfies the
@@ -171,7 +230,7 @@ exact matches and unsupported receivers return an error. A failed member
 query cannot supply an empty reference set. A signature outside the
 supported subset does not invalidate unrelated declarations or Main sites.
 
-The query checks simple base names on a class that declares Main. It
+The strict query checks simple base names on a class that declares Main. It
 does not bind a general inheritance graph, arbitrary member signatures,
 method bodies, simple-name uses or invocation expressions. It rejects
 unsupported declaration contexts including conditional type declarations,
@@ -197,17 +256,25 @@ exclusion, exact receiver/name/parameter matching, uniqueness, result and
 access compatibility, projection of bound declaration indices to paths,
 and required or forbidden membership. For declaration binding it checks
 class and partial compatibility, ordered declaration grouping, metadata
-fallback, local precedence, ordered retention of exact member matches,
+fallback, local precedence, global import restrictions, alias visibility
+by source identity, ordered retention of exact member matches,
 ambiguity, literal global qualification, using target categories,
 agreement of imported candidate IDs at one lookup level, guarded
 modifiers, the order of active `file` and `partial` modifiers and the
-direct array element condition. Verus checks these decisions on supplied
-facts. Parsing, modifier extraction and position collection, escape decoding,
-scope and delegate lookup, member extraction, applicability flags, constructing
-and interning targets, propagating visibility to nested types, reference
-authority, sorting, diagnostic rendering and runner integration remain
-outside the proof. The small graph scans declarations per reference.
-Full reference census performance remains unverified.
+direct array element condition. The entry projection verifies static
+filtering, receiver position, scoped value eligibility, aggregation of
+accessibility across parts, visibility from those facts, global import
+retention and the complete path from each chosen lexical scope to the
+root. Verus checks these decisions on supplied facts.
+
+The proof trusts parsing, modifier extraction and position collection,
+escape decoding, scope and delegate lookup, member extraction,
+applicability flags, constructing and interning targets, propagating
+visibility to nested types, reference authority, selecting dependency
+roots, inheritance graph construction, member resolution, sorting,
+diagnostic rendering and runner integration. The small graph scans
+declarations per reference. Full reference census performance remains
+unverified.
 
 The [#459 evidence](https://github.com/the-omega-institute/trureturing-harness-ci/releases/tag/current-admission-v0.1.0-alpha.92.pr.459)
 is a fixed comparison only. The canonical 53-row TRX SHA-256 is

@@ -31,6 +31,7 @@
       "research-deposit/target/",
       "research-amend/target/",
       "compile-proof/target/",
+      "native-cache-project/target/",
       "trx-writer/target/",
       "architecture-copy-policy/target/",
       "architecture-policy/target/",
@@ -47,6 +48,7 @@
       "admission-partition/target/",
       "admission-build-lock/target/",
       "admission-judge-producer/target/",
+      "admission-build-work/target/",
       "admission-runner-diagnostics/target/"
     ],
     "required_inputs": [
@@ -64,6 +66,12 @@
           "test:compile-proof-tests"
         ],
         "report_path": ".chrono-harness/state/compile-proof-tests/check.json"
+      },
+      "native-cache-project-tests": {
+        "tests": [
+          "test:native-cache-project-tests"
+        ],
+        "report_path": ".chrono-harness/state/native-cache-project-tests/check.json"
       },
       "readings-tests": {
         "tests": [
@@ -232,6 +240,12 @@
           "test:admission-judge-producer-tests"
         ],
         "report_path": ".chrono-harness/state/admission-judge-producer-tests/check.json"
+      },
+      "admission-build-work-tests": {
+        "tests": [
+          "test:admission-build-work-tests"
+        ],
+        "report_path": ".chrono-harness/state/admission-build-work-tests/check.json"
       },
       "admission-runner-diagnostics-tests": {
         "tests": [
