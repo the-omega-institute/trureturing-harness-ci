@@ -25,6 +25,119 @@ pub struct Assembly<'a> {
     pub sha256: &'a str,
 }
 
+/// One ordered selection. Supply the trusted root and digest independently of
+/// the rows. Each file is an immediate child of that stable directory.
+#[derive(Clone, Copy, Debug)]
+pub struct ReferenceManifest<'a> {
+    pub root: &'a Path,
+    pub sha256: [u8; 32],
+    pub files: &'a [Assembly<'a>],
+}
+
+/// Both manifests must belong to the selected runtime and application build.
+/// The caller holds the installation stable while the selection is in use.
+#[derive(Clone, Copy, Debug)]
+pub struct PinnedReferences<'a> {
+    pub framework: ReferenceManifest<'a>,
+    pub application: ReferenceManifest<'a>,
+}
+
+impl ReferenceManifest<'_> {
+    fn check(
+        self,
+        scope: &str,
+        owners: &mut HashSet<String>,
+        modules: &mut HashSet<String>,
+    ) -> Result<(), String> {
+        if !self.root.is_absolute() || self.root.components().any(|c| c == Component::ParentDir) {
+            return Err(format!("Invalid {scope} reference root."));
+        }
+        let mut rows = Vec::with_capacity(self.files.len());
+        let start = owners.len();
+        for file in self.files {
+            let name = file
+                .path
+                .file_name()
+                .and_then(|name| name.to_str())
+                .filter(|name| name.len() > 4 && name.ends_with(".dll"))
+                .ok_or_else(|| format!("Invalid {scope} reference name."))?;
+            let expected = self.root.join(name);
+            if !policy::same_bytes(
+                file.path.as_os_str().as_encoded_bytes(),
+                expected.as_os_str().as_encoded_bytes(),
+            ) {
+                return Err(format!("Unexpected {scope} path for '{name}'."));
+            }
+            rows.push(policy::ManifestRow {
+                name: name.as_bytes(),
+                identity: file.identity.as_bytes(),
+                mvid: file.mvid.as_bytes(),
+                digest: file.sha256.as_bytes(),
+            });
+            owners.insert(name.to_ascii_lowercase());
+            if !modules.insert(file.mvid.to_owned()) {
+                return Err(format!("Duplicate module in {scope} references."));
+            }
+        }
+        let wire = policy::manifest_bytes(scope.as_bytes(), &rows)
+            .ok_or_else(|| format!("Invalid field in {scope} references."))?;
+        if !policy::manifest_matches(
+            self.files.len(),
+            owners.len() - start,
+            &Sha256::digest(wire),
+            &self.sha256,
+        ) {
+            return Err(format!(
+                "Ordered {scope} references do not match the pinned selection."
+            ));
+        }
+        Ok(())
+    }
+}
+
+impl PinnedReferences<'_> {
+    fn validate(self) -> Result<(), String> {
+        // Finish checking both lists, including files with no visible types,
+        // before consulting the filesystem for either one.
+        let mut owners = HashSet::new();
+        let mut modules = HashSet::new();
+        self.framework
+            .check("framework", &mut owners, &mut modules)?;
+        self.application
+            .check("application", &mut owners, &mut modules)?;
+        for file in self.framework.files.iter().chain(self.application.files) {
+            let metadata = file
+                .path
+                .symlink_metadata()
+                .map_err(|e| format!("{}: {e}", file.path.display()))?;
+            if !metadata.is_file() {
+                return Err(format!(
+                    "Expected a regular reference file '{}'.",
+                    file.path.display()
+                ));
+            }
+        }
+        Ok(())
+    }
+
+    /// Check both complete lists, then read a fresh pair of projections.
+    pub fn facts(self) -> Result<ReferenceFacts, String> {
+        self.validate()?;
+        reference_facts(self.framework.files, self.application.files)
+    }
+
+    pub(crate) fn public_types(self, assemblies: &Path) -> Result<Vec<String>, String> {
+        if !policy::same_bytes(
+            assemblies.as_os_str().as_encoded_bytes(),
+            self.application.root.as_os_str().as_encoded_bytes(),
+        ) {
+            return Err("Application references do not belong to this project.".into());
+        }
+        self.validate()?;
+        references(self.framework.files, self.application.files)
+    }
+}
+
 /// Return sorted, case-sensitive public top-level TypeDef names with CLR arity.
 /// The caller authenticates both complete selections and their resolved paths.
 /// Only a repeated path with identical expectations in one scope shares a read.
@@ -547,6 +660,212 @@ mod tests {
                 sha256: &digest(&a),
             },
         );
+    }
+
+    fn pin<'a>(scope: &str, files: &'a [Assembly<'a>]) -> ReferenceManifest<'a> {
+        let mut wire = String::new();
+        for file in files {
+            let name = file.path.file_name().unwrap().to_str().unwrap();
+            wire.push_str(&format!(
+                "{scope}\t{name}\t{}\t{}\t{}\n",
+                file.identity, file.mvid, file.sha256
+            ));
+        }
+        ReferenceManifest {
+            root: files[0].path.parent().unwrap(),
+            sha256: Sha256::digest(wire).into(),
+            files,
+        }
+    }
+
+    #[test]
+    fn complete_pins_precede_file_reads_and_bind_the_order_of_each_group() {
+        with_files(|fx, app| {
+            let extra = Assembly {
+                path: &fx.path.with_file_name("Extra.dll"),
+                identity: "Extra",
+                mvid: "third",
+                ..fx
+            };
+            let rows = [fx, extra];
+            let framework = pin("framework", &rows);
+            let application = pin("application", std::slice::from_ref(&app));
+            let check = |files: &[Assembly<'_>]| {
+                PinnedReferences {
+                    framework: ReferenceManifest { files, ..framework },
+                    application,
+                }
+                .facts()
+                .unwrap_err()
+            };
+            for bad in [
+                &[][..],
+                &[fx],
+                &[extra, fx],
+                &[fx, fx],
+                &[extra],
+                &[fx, extra, app],
+            ] {
+                let message = check(bad);
+                assert!(message.contains("framework references"), "{message}");
+            }
+            // Even a matching digest cannot authorize duplicate names or modules.
+            let dup = Assembly {
+                mvid: "other",
+                ..fx
+            };
+            assert!(
+                PinnedReferences {
+                    framework: pin("framework", &[fx, dup]),
+                    application
+                }
+                .facts()
+                .unwrap_err()
+                .contains("framework references")
+            );
+            assert!(
+                PinnedReferences {
+                    framework,
+                    application: pin("application", &[fx])
+                }
+                .facts()
+                .unwrap_err()
+                .contains("Duplicate module")
+            );
+            fs::remove_file(fx.path).unwrap();
+            let selection = PinnedReferences {
+                framework,
+                application,
+            };
+            assert!(selection.facts().unwrap_err().contains("Fx.dll"));
+            for bad in [
+                Assembly {
+                    identity: FX,
+                    ..app
+                },
+                Assembly {
+                    mvid: "another",
+                    ..app
+                },
+                Assembly {
+                    sha256: fx.sha256,
+                    ..app
+                },
+                Assembly {
+                    path: &app.path.with_file_name("Wrong.dll"),
+                    ..app
+                },
+            ] {
+                let error = PinnedReferences {
+                    application: ReferenceManifest {
+                        files: &[bad],
+                        ..application
+                    },
+                    ..selection
+                }
+                .facts()
+                .unwrap_err();
+                assert!(error.contains("application references"), "{error}");
+            }
+            assert!(
+                PinnedReferences {
+                    application: pin("framework", &[app]),
+                    ..selection
+                }
+                .facts()
+                .unwrap_err()
+                .contains("application references")
+            );
+            for invalid in ["", "x\ty", "x\ny", "x\ry", "x\0y"] {
+                let row = Assembly {
+                    identity: invalid,
+                    ..app
+                };
+                let error = PinnedReferences {
+                    application: pin("application", &[row]),
+                    ..selection
+                }
+                .facts()
+                .unwrap_err();
+                assert!(error.contains("Invalid field"), "{error}");
+            }
+        });
+    }
+
+    #[test]
+    fn the_same_pins_recheck_paths_bytes_and_both_views_on_every_call() {
+        with_files(|fx, app| {
+            let framework = pin("framework", std::slice::from_ref(&fx));
+            let application = pin("application", std::slice::from_ref(&app));
+            let selection = PinnedReferences {
+                framework,
+                application,
+            };
+            let root = application.root;
+            let baseline = reference_facts(&[fx], &[app]).unwrap();
+            let compare = || {
+                assert_eq!(
+                    selection.public_types(root).unwrap(),
+                    baseline.public_types()
+                );
+                let current = selection.facts().unwrap();
+                assert_eq!(current.public_types(), baseline.public_types());
+                assert_eq!(current.occupied_roots(), baseline.occupied_roots());
+            };
+            compare();
+            let alias = root.join("alias");
+            fs::create_dir(&alias).unwrap();
+            assert!(selection.public_types(&alias).is_err());
+            let copy = alias.join("App.dll");
+            fs::copy(app.path, &copy).unwrap();
+            for path in [
+                copy.clone(),
+                root.join("./App.dll"),
+                alias.join("../App.dll"),
+                app.path.join("."),
+            ] {
+                let changed = Assembly { path: &path, ..app };
+                let list = ReferenceManifest {
+                    files: &[changed],
+                    ..application
+                };
+                assert!(
+                    PinnedReferences {
+                        application: list,
+                        ..selection
+                    }
+                    .facts()
+                    .is_err()
+                );
+            }
+            for bad in [Path::new("."), &alias.join("..")] {
+                let path = bad.join("App.dll");
+                let changed = Assembly { path: &path, ..app };
+                let list = ReferenceManifest {
+                    root: bad,
+                    files: &[changed],
+                    ..application
+                };
+                assert!(
+                    PinnedReferences {
+                        application: list,
+                        ..selection
+                    }
+                    .facts()
+                    .unwrap_err()
+                    .contains("reference root")
+                );
+            }
+            fs::remove_file(app.path).unwrap();
+            assert!(selection.facts().is_err());
+            std::os::unix::fs::symlink(&copy, app.path).unwrap();
+            assert!(selection.facts().unwrap_err().contains("regular"));
+            fs::remove_file(app.path).unwrap();
+            fs::copy(fx.path, app.path).unwrap();
+            assert!(selection.facts().is_err());
+            fs::copy(copy, app.path).unwrap();
+            compare();
+        });
     }
 
     #[test]

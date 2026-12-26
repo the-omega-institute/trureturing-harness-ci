@@ -82,12 +82,38 @@ release. A different build can preserve the display names while changing
 module IDs and file digests. Never infer the reference set from adjacent
 DLLs, test adapters or names mentioned in TypeRef records.
 
+Use [`native::execute_pinned`](src/native.rs) for presented lists. Supply
+[`PinnedReferences`](src/platform.rs) with a separately authenticated
+absolute installation root and SHA-256 pin for each group. The application
+root must match `ProjectInputs.assemblies`. The caller selects both pins
+from the same approved runtime and release and keeps the roots stable.
+A digest computed from untrusted rows cannot authenticate those rows.
+
+Each group's digest covers its own ordered UTF-8 rows, without a header
+or BOM. Separate the following fields by a single tab and terminate every
+row with LF, including the last.
+
+1. The exact scope, `framework` or `application`
+2. The DLL basename, including the extension
+3. The assembly display identity with version, culture and public key token
+4. The lowercase hyphenated MVID
+5. The lowercase SHA-256 of the file
+
+Reject empty fields, embedded NUL, tab, CR or LF, empty groups, duplicate
+assembly names or MVIDs and paths other than the exact immediate child.
+Verify both lists before reading either group's assemblies. Use regular
+files and reject leaf symlinks. Call `PinnedReferences::facts` for both
+census projections from the same invocation. Verus proves field encoding,
+the ordered prefix of rows fed to the hash and the pin and cardinality
+decisions. The issuer, path and row extraction, distinct counts, hash
+implementation, filesystem and metadata reader remain trusted.
+
 Only the inventory row requests these inputs. It enumerates Git and
 registered files once, reads projects and selected sources, then checks
 the reference bytes before binding. Every path must be absolute without
 parent components. Each file must match the declared display identity,
-MVID and SHA-256. Identical repeated entries within a group share one
-read. Conflicting entries stop binding. The sorted public top-level
+MVID and SHA-256. For caller-authenticated lists only, identical repeated entries
+within a group share one read. Conflicting entries stop binding. The sorted public top-level
 definitions retain CLR arity. This projection does not establish the
 absence of namespaces, nonpublic types or forwarded types.
 

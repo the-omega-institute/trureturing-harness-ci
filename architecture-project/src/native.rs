@@ -41,9 +41,38 @@ pub struct ProjectInputs<'a> {
 }
 
 #[derive(Clone, Copy)]
-struct References<'a> {
-    framework: &'a [crate::platform::Assembly<'a>],
-    application: &'a [crate::platform::Assembly<'a>],
+enum References<'a> {
+    Authenticated {
+        framework: &'a [crate::platform::Assembly<'a>],
+        application: &'a [crate::platform::Assembly<'a>],
+    },
+    Pinned(crate::platform::PinnedReferences<'a>),
+}
+
+impl<'a> References<'a> {
+    fn paths(self) -> impl Iterator<Item = &'a Path> {
+        let (framework, application) = match self {
+            Self::Authenticated {
+                framework,
+                application,
+            } => (framework, application),
+            Self::Pinned(pins) => (pins.framework.files, pins.application.files),
+        };
+        framework
+            .iter()
+            .chain(application)
+            .map(|assembly| assembly.path)
+    }
+
+    fn public_types(self, assemblies: &Path) -> Result<Vec<String>, String> {
+        match self {
+            Self::Authenticated {
+                framework,
+                application,
+            } => crate::platform::references(framework, application),
+            Self::Pinned(pins) => pins.public_types(assemblies),
+        }
+    }
 }
 
 impl ProjectInputs<'_> {
@@ -77,9 +106,7 @@ impl ProjectInputs<'_> {
                 full_path: &file.full_path,
             })
             .collect();
-        let observed = method.execute_with(&selected, || {
-            crate::platform::references(catalog.framework, catalog.application)
-        });
+        let observed = method.execute_with(&selected, || catalog.public_types(self.assemblies));
         Row {
             assembly: observed.assembly,
             class_name: observed.class_name,
@@ -718,11 +745,7 @@ fn guard_export(output: &Path, input: &Path, selected: &[Case<'_>]) -> io::Resul
                 .registered
                 .iter()
                 .map(|file| file.full_path.as_path());
-            let libraries = catalog
-                .framework
-                .iter()
-                .chain(catalog.application)
-                .map(|assembly| assembly.path);
+            let libraries = catalog.paths();
             for path in sources.chain(libraries) {
                 if conflicts_with_file(output, path)? {
                     return Err(io::Error::other(
@@ -813,10 +836,28 @@ pub fn execute_referenced(
         plan,
         inputs.commands,
         Some(inputs),
-        Some(References {
+        Some(References::Authenticated {
             framework,
             application,
         }),
+        export_root,
+    )
+}
+
+/// Bind inventory inputs to independently pinned runtime and release lists.
+/// The inventory validates both lists after the project and source reads.
+/// Other rows do not require a reference manifest.
+pub fn execute_pinned(
+    plan: &Plan,
+    inputs: ProjectInputs<'_>,
+    references: crate::platform::PinnedReferences<'_>,
+    export_root: Option<&Path>,
+) -> io::Result<Run> {
+    execute_plan(
+        plan,
+        inputs.commands,
+        Some(inputs),
+        Some(References::Pinned(references)),
         export_root,
     )
 }

@@ -242,44 +242,61 @@ fn reference_order(host: &Path) {
     assert!(native::execute_referenced(&all, inputs, &[], &[], Some(&report)).is_err());
     assert!(!report.exists() && !visits.exists());
 
-    for root in [None, Some(Path::new("")), Some(report.as_path())] {
-        for step in 0..4 {
-            match step {
-                0 => put(&app, "<Project>"),
-                1 => put(&app, "<Project/>"),
-                2 => put(&source, "class C {}"),
-                _ => fs::remove_file(&source).unwrap(),
-            }
-            let run = native::execute_referenced(&plan, inputs, &[], &[], root).unwrap();
-            assert_eq!(fs::read(&visits).unwrap(), b"iu");
-            fs::remove_file(&visits).unwrap();
-            let count = usize::from(step != 2);
-            assert_eq!(
-                (run.summary.exit, run.summary.executed, run.summary.methods),
-                (if step == 2 { 2 } else { 1 }, count, count)
-            );
-            match (&run.results[..], step) {
-                ([CaseResult::UnsupportedSyntax(_)], 0) => {}
-                ([CaseResult::InvalidOperation(text)], 1 | 3) => {
-                    assert!(text.contains("registered.cs"))
+    use trureturing_architecture_project::platform::{PinnedReferences, ReferenceManifest};
+    let missing = ReferenceManifest {
+        root: host,
+        sha256: [0; 32],
+        files: &[],
+    };
+    let pins = PinnedReferences {
+        framework: missing,
+        application: missing,
+    };
+    for pinned in [false, true] {
+        for root in [None, Some(Path::new("")), Some(report.as_path())] {
+            for step in 0..4 {
+                match step {
+                    0 => put(&app, "<Project>"),
+                    1 => put(&app, "<Project/>"),
+                    2 => put(&source, "class C {}"),
+                    _ => fs::remove_file(&source).unwrap(),
                 }
-                ([CaseResult::Error(text)], 2) => assert!(text.contains("references")),
-                other => panic!("{other:?}"),
-            }
-            assert_eq!(run.directory.is_some(), root == Some(report.as_path()));
-            if let Some(dir) = run.directory {
-                let xml = fs::read_to_string(dir.join("canonical.trx")).unwrap();
-                let doc = roxmltree::Document::parse(&xml).unwrap();
-                let rows: Vec<_> = doc
-                    .descendants()
-                    .filter(|n| n.has_tag_name("UnitTestResult"))
-                    .collect();
-                assert_eq!(rows.len(), 1);
-                assert_eq!(rows[0].attribute("testId"), Some(uuid));
+                let run = if pinned {
+                    native::execute_pinned(&plan, inputs, pins, root)
+                } else {
+                    native::execute_referenced(&plan, inputs, &[], &[], root)
+                }
+                .unwrap();
+                assert_eq!(fs::read(&visits).unwrap(), b"iu");
+                fs::remove_file(&visits).unwrap();
+                let count = usize::from(step != 2);
                 assert_eq!(
-                    rows[0].attribute("outcome"),
-                    Some(if step == 2 { "Error" } else { "Failed" })
+                    (run.summary.exit, run.summary.executed, run.summary.methods),
+                    (if step == 2 { 2 } else { 1 }, count, count)
                 );
+                match (&run.results[..], step) {
+                    ([CaseResult::UnsupportedSyntax(_)], 0) => {}
+                    ([CaseResult::InvalidOperation(text)], 1 | 3) => {
+                        assert!(text.contains("registered.cs"))
+                    }
+                    ([CaseResult::Error(text)], 2) => assert!(text.contains("references")),
+                    other => panic!("{other:?}"),
+                }
+                assert_eq!(run.directory.is_some(), root == Some(report.as_path()));
+                if let Some(dir) = run.directory {
+                    let xml = fs::read_to_string(dir.join("canonical.trx")).unwrap();
+                    let doc = roxmltree::Document::parse(&xml).unwrap();
+                    let rows: Vec<_> = doc
+                        .descendants()
+                        .filter(|n| n.has_tag_name("UnitTestResult"))
+                        .collect();
+                    assert_eq!(rows.len(), 1);
+                    assert_eq!(rows[0].attribute("testId"), Some(uuid));
+                    assert_eq!(
+                        rows[0].attribute("outcome"),
+                        Some(if step == 2 { "Error" } else { "Failed" })
+                    );
+                }
             }
         }
     }
