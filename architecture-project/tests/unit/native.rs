@@ -714,6 +714,68 @@ fn parent_components_in_a_report_protect_only_the_directories_it_creates() {
 }
 
 #[test]
+fn later_report_links_can_reuse_only_previously_planned_directories() {
+    use std::os::unix::fs::symlink;
+
+    let t = tempfile::tempdir().unwrap();
+    let base = t.path();
+    let checkout = base.join("protected");
+    let issued = base.join("issued");
+    fs::write(&issued,r#"Project(x) = "Trureturing.Truth.Tests", "tests\Trureturing.Truth.Tests\Trureturing.Truth.Tests.csproj", y"#).unwrap();
+    let registered = [checkout::File {
+        relative_path: "tools/StrataLint.sln".into(),
+        full_path: issued,
+    }];
+    let plan = Plan::select(|i| i.test_id.starts_with("ffab3fc8"));
+    let inputs = ProjectInputs {
+        commands: invalid(&checkout),
+        assemblies: base,
+        registered: &registered,
+    };
+    let control = execute_project(&plan, inputs, None).unwrap();
+    assert_eq!(control.results, [CaseResult::Passed]);
+    symlink("gap", base.join("alias")).unwrap();
+    symlink(base.join("gap/child"), base.join("absolute")).unwrap();
+    symlink("absolute/..", base.join("back")).unwrap();
+    symlink("gap/../loop", base.join("loop")).unwrap();
+    let elsewhere = base.join("elsewhere");
+    fs::create_dir(&elsewhere).unwrap();
+    symlink("gap", elsewhere.join("alias")).unwrap();
+    for name in [
+        "gap/../alias/../protected/results",
+        "gap/child/../../back/../protected/../report",
+        "gap/../absolute/report",
+        "gap/../elsewhere/alias",
+        "gap/../loop",
+        "alias/../gap",
+    ] {
+        let error = execute_project(&plan, inputs, Some(&base.join(name))).unwrap_err();
+        if name.contains("protected") {
+            assert!(error.to_string().contains("missing checkout"));
+        }
+        assert!(!checkout.exists() && !base.join("gap").exists());
+        assert!(!elsewhere.join("gap").exists());
+    }
+    for (name, at) in [
+        ("gap/../alias", "gap"),
+        ("gap/../alias/report", "gap/report"),
+        ("gap/child/../../absolute/report", "gap/child/report"),
+        ("gap/child/../../back/retry", "gap/retry"),
+    ] {
+        let result = execute_project(&plan, inputs, Some(&base.join(name))).unwrap();
+        assert_eq!(result.results, control.results);
+        let directory = result.directory.unwrap().canonicalize().unwrap();
+        assert_eq!(
+            directory.parent().unwrap(),
+            base.join(at).canonicalize().unwrap()
+        );
+        assert!(directory.join("canonical.trx").is_file());
+        assert!(!checkout.exists());
+        fs::remove_dir_all(base.join("gap")).unwrap();
+    }
+}
+
+#[test]
 fn an_external_report_accepts_cancelled_missing_checkout_components() {
     let t = tempfile::tempdir().unwrap();
     let base = t.path();

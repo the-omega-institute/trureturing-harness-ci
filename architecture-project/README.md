@@ -99,7 +99,10 @@ creation. A report must also leave missing input directories before a parent
 component absent. For a destination containing `..`, check each directory
 that recursive creation would supply, including one left by the next
 parent component. Resume physical lookup when traversal returns to an
-existing directory. Unrelated destinations can use parent components.
+existing directory. A later symlink may traverse a directory that the
+same export would already have created under that physical parent. Link
+targets cannot request additional directories. Bound expansion through
+these planned directories to 40 links to stop cycles before any writes.
 A dangling checkout link protects the missing target by its physical path.
 Report creation cannot make a file traversable as a directory, shorten
 the input spelling or resolve a link loop. The selected producer handles

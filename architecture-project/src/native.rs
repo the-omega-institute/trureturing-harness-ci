@@ -419,24 +419,44 @@ fn missing_directory(input: &Path, lookup: Lookup) -> io::Result<Option<Missing>
     first_missing(input).map(Some)
 }
 
+impl Missing {
+    fn under(&self, directory: &fs::Metadata) -> bool {
+        use std::os::unix::fs::MetadataExt;
+
+        policy::same_parent(
+            self.parent.dev(),
+            self.parent.ino(),
+            directory.dev(),
+            directory.ino(),
+        )
+    }
+}
+
 fn supplies_missing_directory(output: &Path, input: &Path, lookup: Lookup) -> io::Result<bool> {
+    use policy::DirectoryStep;
     use rustix::fs::{CWD, Mode, openat, readlinkat};
-    use std::os::unix::fs::MetadataExt;
-    use std::path::Component;
+    use std::ffi::OsString;
+    use std::os::unix::ffi::OsStringExt;
 
     let Some(source) = missing_directory(input, lookup)? else {
         return Ok(false);
     };
-    // create_dir_all can create a missing child even when the next ".."
-    // leaves it. Keep the nearest existing parent open and walk the suffix
-    // without creating it. Resume actual lookup when the suffix empties.
     let flags = directory_flags();
     let mut parent = fs::File::from(openat(CWD, "/", flags, Mode::empty())?);
     let mut tail = PathBuf::new();
-    for part in std::path::absolute(output)?.components() {
-        let name = part.as_os_str();
+    let mut planned: Vec<Missing> = Vec::new();
+    let mut pending: Vec<_> = std::path::absolute(output)?
+        .components()
+        .rev()
+        .map(|part| (part.as_os_str().to_owned(), true))
+        .collect();
+    let mut expansions = 0;
+
+    // Walk create_dir_all in order without touching the filesystem.
+    // A planned branch remains reachable even after '..' leaves it.
+    while let Some((name, may_create)) = pending.pop() {
         if tail.as_os_str().is_empty() {
-            match openat(&parent, name, flags, Mode::empty()) {
+            match openat(&parent, &name, flags, Mode::empty()) {
                 Ok(dir) => {
                     parent = dir.into();
                     continue;
@@ -444,26 +464,52 @@ fn supplies_missing_directory(output: &Path, input: &Path, lookup: Lookup) -> io
                 Err(Errno::NOENT) => {}
                 Err(err) => return Err(err.into()),
             }
-            match readlinkat(&parent, name, Vec::new()) {
+            match readlinkat(&parent, &name, Vec::new()) {
                 Err(Errno::NOENT) => {}
                 Err(err) => return Err(err.into()),
-                Ok(_) => return Err(io::Error::other("dangling link in report destination")),
+                Ok(target) => {
+                    // The kernel cannot follow links through a directory
+                    // that only exists in the plan. Bound newly exposed cycles.
+                    expansions += 1;
+                    if expansions > 40 {
+                        return Err(Errno::LOOP.into());
+                    }
+                    let target = PathBuf::from(OsString::from_vec(target.into_bytes()));
+                    pending.extend(
+                        target
+                            .components()
+                            .rev()
+                            .map(|part| (part.as_os_str().to_owned(), false)),
+                    );
+                    continue;
+                }
             }
-        } else if part == Component::ParentDir {
+        } else if name == ".." {
             tail.pop();
             continue;
         }
+
         tail.push(name);
-        if tail == source.tail {
-            let destination = parent.metadata()?;
-            if policy::same_parent(
-                source.parent.dev(),
-                source.parent.ino(),
-                destination.dev(),
-                destination.ino(),
-            ) {
-                return Ok(true);
+        let directory = parent.metadata()?;
+        let collision = tail == source.tail && source.under(&directory);
+        let supplied = !may_create
+            && planned
+                .iter()
+                .any(|branch| branch.tail.starts_with(&tail) && branch.under(&directory));
+        match policy::directory_step(collision, may_create, supplied) {
+            DirectoryStep::Protect => return Ok(true),
+            DirectoryStep::Dangling => {
+                return Err(io::Error::other("dangling link in report destination"));
             }
+            DirectoryStep::Traverse => {}
+        }
+        // An ascent is the only way out of the virtual suffix. Remember
+        // its deepest directory, which also accounts for every prefix.
+        if may_create && pending.last().is_some_and(|(next, _)| next == "..") {
+            planned.push(Missing {
+                parent: directory,
+                tail: tail.clone(),
+            });
         }
     }
     Ok(false)

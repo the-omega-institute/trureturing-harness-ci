@@ -40,6 +40,31 @@ pub(crate) fn same_parent(
     input_device == report_device && input_inode == report_inode
 }
 
+pub(crate) enum DirectoryStep {
+    Protect,
+    Dangling,
+    Traverse,
+}
+
+/// Only the output spelling can request creation. Expanding a link may
+/// visit a directory supplied by a previous component of that spelling.
+pub(crate) fn directory_step(
+    collision: bool, may_create: bool, supplied: bool,
+) -> (step: DirectoryStep)
+    ensures
+        (step is Protect) == collision,
+        (step is Dangling) == (!collision && !may_create && !supplied),
+        (step is Traverse) == (!collision && (may_create || supplied)),
+{
+    if collision {
+        DirectoryStep::Protect
+    } else if may_create || supplied {
+        DirectoryStep::Traverse
+    } else {
+        DirectoryStep::Dangling
+    }
+}
+
 /// Export must preserve the roots for the next selection as well.
 pub(crate) fn export_allowed(
     working: bool, lexical: bool, canonical: bool, scratch: bool,
