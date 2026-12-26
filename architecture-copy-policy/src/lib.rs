@@ -4,7 +4,7 @@
 mod git;
 mod policy;
 
-pub use policy::Case;
+pub use policy::{Case, FailureKind, Outcome};
 use policy::{Next, Step};
 use std::{fs, path::Path, time::Duration};
 
@@ -30,29 +30,6 @@ pub const CASES: [Case; 5] = [
 pub struct Inputs<'a> {
     pub checkout: &'a Path,
     pub git: &'a Path,
-}
-
-#[derive(Clone, Copy, Debug, Eq, PartialEq)]
-pub enum FailureKind {
-    Assertion,
-    InvalidOperation,
-}
-
-#[derive(Clone, Debug, Eq, PartialEq)]
-pub enum Outcome {
-    Passed,
-    Failed {
-        kind: FailureKind,
-        message: String,
-    },
-    Error {
-        message: String,
-    },
-    /// The managed timeout guard raises SkipException. Keep this distinct
-    /// from a pass, an assertion and a failed process launch.
-    Skipped {
-        message: String,
-    },
 }
 
 #[derive(Clone, Debug, Eq, PartialEq)]
@@ -206,7 +183,8 @@ impl Case {
             };
             let witness =
                 step == Step::ScanViolation && output.exit == 0 && policy::witness(&output.stdout);
-            let message = match policy::advance(self, step, output.exit, witness) {
+            let decision = policy::advance(self, step, output.exit, witness);
+            let message = match decision {
                 Next::Run(next) => {
                     step = next;
                     continue;
@@ -222,10 +200,7 @@ impl Case {
                     preview(&String::from_utf8_lossy(&output.stdout))
                 ),
             };
-            return Err(Outcome::Failed {
-                kind: FailureKind::Assertion,
-                message,
-            });
+            return Err(policy::assertion(decision, message));
         }
     }
 }

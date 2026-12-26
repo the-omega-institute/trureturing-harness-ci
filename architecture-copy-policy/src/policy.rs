@@ -21,6 +21,62 @@ pub enum Step {
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Next { Run(Step), Pass, CheckoutFailure, WrongExit(i32), MissingWitness }
 
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+pub enum FailureKind {
+    Assertion,
+    AssertTrueWithMessage,
+    InvalidOperation,
+}
+
+#[derive(Debug, Eq, PartialEq)]
+#[cfg_attr(not(verus_keep_ghost), derive(Clone))]
+pub enum Outcome {
+    Passed,
+    Failed {
+        kind: FailureKind,
+        message: String,
+    },
+    LaunchFailed {
+        message: String,
+    },
+    Error {
+        message: String,
+    },
+    /// The managed timeout guard raises SkipException. Keep this distinct
+    /// from a pass, an assertion and a failed process launch.
+    Skipped {
+        message: String,
+    },
+}
+
+pub fn assertion(decision: Next, message: String) -> (result: Outcome)
+    ensures
+        match result {
+            Outcome::Failed { kind, message: text } =>
+                text@ == message@ && kind == if decision is CheckoutFailure {
+                    FailureKind::AssertTrueWithMessage
+                } else { FailureKind::Assertion },
+            _ => false,
+        },
+{
+    let kind = match decision {
+        Next::CheckoutFailure => FailureKind::AssertTrueWithMessage,
+        _ => FailureKind::Assertion,
+    };
+    Outcome::Failed { kind, message }
+}
+
+pub fn launch_failure(native: bool, message: String) -> (result: Outcome)
+    ensures
+        match result {
+            Outcome::LaunchFailed { message: text } => native && text@ == message@,
+            Outcome::Error { message: text } => !native && text@ == message@,
+            _ => false,
+        },
+{
+    if native { Outcome::LaunchFailed { message } } else { Outcome::Error { message } }
+}
+
 pub fn first(case: Case) -> (step: Step)
     ensures step == if case is Checkout { Step::Checkout } else { Step::Init },
 {
@@ -34,6 +90,7 @@ pub fn first(case: Case) -> (step: Step)
 // and propagate their I/O error before entering this transition.
 pub fn advance(case: Case, step: Step, exit: i32, witness: bool) -> (next: Next)
     ensures
+        next is CheckoutFailure <==> step is Checkout && exit != 1,
         step is Checkout ==> next == if exit == 1 { Next::Pass } else { Next::CheckoutFailure },
         !(step is Checkout) && exit != (if step is ScanClean { 1i32 } else { 0i32 })
             ==> next == Next::WrongExit(if step is ScanClean { 1i32 } else { 0i32 }),
