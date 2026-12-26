@@ -196,19 +196,21 @@ pub fn valid_declaration(reserved: bool, policy_path: bool, alias: bool,
     ensures allowed == !(reserved || policy_path || alias || recursive || (directory && ancestor))
 { !(reserved || policy_path || alias || recursive || (directory && ancestor)) }
 
-pub enum Link { Mismatch, Chain, File, Directory, Accept }
+pub enum Link { Duplicate, Mismatch, Chain, File, Directory, Accept }
 
-pub fn link(exact: bool, chain: bool, directory: bool, target: bool,
+pub fn link(duplicate: bool, exact: bool, chain: bool, directory: bool, target: bool,
             members: bool, invalid_member: bool) -> (result: Link)
     ensures
-        (result is Mismatch) == !exact,
-        (result is Chain) == (exact && chain),
-        (result is File) == (exact && !chain && !directory && !target),
-        (result is Directory) == (exact && !chain && directory && (target || !members || invalid_member)),
-        (result is Accept) == (exact && !chain &&
+        (result is Duplicate) == duplicate,
+        (result is Mismatch) == (!duplicate && !exact),
+        (result is Chain) == (!duplicate && exact && chain),
+        (result is File) == (!duplicate && exact && !chain && !directory && !target),
+        (result is Directory) == (!duplicate && exact && !chain && directory && (target || !members || invalid_member)),
+        (result is Accept) == (!duplicate && exact && !chain &&
             (if directory { !target && members && !invalid_member } else { target }))
 {
-    if !exact { Link::Mismatch }
+    if duplicate { Link::Duplicate }
+    else if !exact { Link::Mismatch }
     else if chain { Link::Chain }
     else if !directory && !target { Link::File }
     else if directory && (target || !members || invalid_member) { Link::Directory }

@@ -1,7 +1,7 @@
 //! Only the current checkout's authenticated release contributes inventory.
 //! The catalog and its precedence are selected outside this crate.
 use crate::{Failure, FailureKind, Result, policy};
-use flate2::read::GzDecoder;
+use flate2::read::MultiGzDecoder;
 use sha2::{Digest, Sha256};
 use std::{collections::HashMap, fs, path::Path};
 
@@ -52,9 +52,9 @@ pub(super) fn members(root: &Path) -> Result<HashMap<String, bool>> {
         )));
     }
     let invalid = |e: std::io::Error| Failure::data(format!("{}: {e}", archive.display()));
-    let mut reader = tar::Archive::new(GzDecoder::new(bytes.as_slice()));
+    let mut reader = tar::Archive::new(MultiGzDecoder::new(bytes.as_slice()));
     for item in reader.entries().map_err(invalid)? {
-        let entry = item.map_err(invalid)?;
+        let mut entry = item.map_err(invalid)?;
         let kind = entry.header().entry_type();
         if kind.is_dir() {
             continue;
@@ -72,10 +72,18 @@ pub(super) fn members(root: &Path) -> Result<HashMap<String, bool>> {
             )));
         }
         let executable = entry.header().mode().map_err(invalid)? & 0o100 != 0;
-        if files.insert(path.into(), executable).is_some() {
+        let key = path.to_owned();
+        // Reading through the member also rejects a truncated final file.
+        let size = entry.size();
+        if std::io::copy(&mut entry, &mut std::io::sink()).map_err(invalid)? != size {
+            return Err(Failure::data(format!(
+                "incomplete tools release member: {key}"
+            )));
+        }
+        if files.insert(key.clone(), executable).is_some() {
             return Err(Failure::new(
                 FailureKind::Argument,
-                format!("An item with the same key has already been added. Key: {path}"),
+                format!("An item with the same key has already been added. Key: {key}"),
             ));
         }
     }

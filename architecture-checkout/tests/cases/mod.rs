@@ -423,20 +423,19 @@ fn directory_aliases_are_validated_then_filtered_without_traversal() {
 
 #[test]
 fn malformed_link_bytes_and_special_files_are_not_regular_inputs() {
-    use std::os::unix::{ffi::OsStrExt, net::UnixListener};
+    use std::os::unix::ffi::OsStrExt;
     let dir = tempdir().unwrap();
     let root = dir.path();
     let check = || project(root, &Listing::files(&["name"]));
     symlink(std::ffi::OsStr::from_bytes(b"\xff"), root.join("name")).unwrap();
     assert!(check().unwrap_err().message.contains("strict UTF-8"));
     fs::remove_file(root.join("name")).unwrap();
-    let _socket = UnixListener::bind(root.join("name")).unwrap();
+    rustix::fs::mkfifoat(rustix::fs::CWD, root.join("name"), rustix::fs::Mode::RUSR).unwrap();
     assert!(check().unwrap_err().message.contains("not a plain file"));
 }
 
 const PIN: &str = "Meta/tools-release.json";
 fn archive(root: &Path, paths: &[&str]) -> PathBuf {
-    use sha2::{Digest, Sha256};
     let mut builder = tar::Builder::new(flate2::write::GzEncoder::new(
         Vec::new(),
         flate2::Compression::fast(),
@@ -449,13 +448,18 @@ fn archive(root: &Path, paths: &[&str]) -> PathBuf {
         builder.append_data(&mut h, path, &b"body"[..]).unwrap();
     }
     let bytes = builder.into_inner().unwrap().finish().unwrap();
-    let digest: String = Sha256::digest(&bytes)
+    pin_archive(root, &bytes)
+}
+
+fn pin_archive(root: &Path, bytes: &[u8]) -> PathBuf {
+    use sha2::{Digest, Sha256};
+    let digest: String = Sha256::digest(bytes)
         .iter()
         .map(|b| format!("{b:02x}"))
         .collect();
     write(root, PIN, format!(r#"{{"sha256":"{digest}"}}"#).as_bytes());
     let path = format!("build/tools-releases/{digest}.tar.gz");
-    write(root, &path, &bytes);
+    write(root, &path, bytes);
     root.join(path)
 }
 
@@ -526,4 +530,70 @@ fn release_pin_member_and_archive_failures_preserve_context() {
     );
     archive(root, &["tools/a", "tools/a"]);
     assert_eq!(check().kind, FailureKind::Argument);
+}
+
+#[test]
+fn exclusion_cannot_hide_a_second_declaration_of_a_live_link() {
+    let dir = tempdir().unwrap();
+    let root = dir.path();
+    write(root, "target", b"");
+    symlink("target", root.join("alias")).unwrap();
+    let entry = declaration("alias", "target", "file");
+    write(
+        root,
+        MAP,
+        format!("schema_version=6\n{entry}{entry}exclude=['alias']\n").as_bytes(),
+    );
+    assert_eq!(
+        project(root, &Listing::files(&[MAP, "target", "alias"])).unwrap_err(),
+        Failure::invalid("Sequence contains more than one matching element")
+    );
+}
+
+#[test]
+fn authenticated_last_member_must_be_complete() {
+    let dir = tempdir().unwrap();
+    let mut header = tar::Header::new_gnu();
+    header.set_path("tools/item").unwrap();
+    header.set_mode(0o644);
+    header.set_size(4096);
+    header.set_cksum();
+    let mut zip = flate2::write::GzEncoder::new(Vec::new(), flate2::Compression::fast());
+    zip.write_all(header.as_bytes()).unwrap();
+    zip.write_all(b"only part").unwrap();
+    pin_archive(dir.path(), &zip.finish().unwrap());
+    let error = tracked(dir.path(), &Listing::default()).unwrap_err();
+    assert_eq!(error.kind, FailureKind::InvalidData);
+    assert!(error.message.contains("tools/item") || error.message.contains(".tar.gz"));
+}
+
+#[test]
+fn a_process_timeout_returns_no_fallback_or_partial_inventory() {
+    struct Timeout;
+    impl git::Git for Timeout {
+        fn run(
+            &self,
+            _: &Path,
+            args: &[&str],
+            receive: &mut git::Sink<'_>,
+        ) -> Result<(bool, Vec<u8>)> {
+            assert_eq!(args, ["ls-files", "--stage", "-z"]);
+            receive(b"100644 oid 0\tsrc/a\0")?;
+            Err(Failure::new(
+                FailureKind::Timeout,
+                "git timed out after 120 seconds",
+            ))
+        }
+    }
+    let dir = tempdir().unwrap();
+    let root = dir.path();
+    let issued = [file(root, "src/a")];
+    assert_eq!(
+        current(root, root, &issued, &Timeout).unwrap_err().kind,
+        FailureKind::Timeout
+    );
+    assert_eq!(
+        tracked(root, &Timeout).unwrap_err().kind,
+        FailureKind::Timeout
+    );
 }

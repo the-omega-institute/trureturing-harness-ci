@@ -53,7 +53,7 @@ fn parse(path: &str, bytes: &[u8]) -> Result<Value> {
     }
     let text =
         std::str::from_utf8(bytes).map_err(|_| invalid(path, "bytes are not strict UTF-8"))?;
-    toml::from_str(text).map_err(|e| invalid(path, &format!("invalid TOML: {e}")))
+    toml::from_str(text).map_err(|e| invalid(path, &format!("invalid TOML: {}", e.message())))
 }
 
 fn tables<'a>(path: &str, doc: &'a Value) -> Result<&'a [Value]> {
@@ -312,14 +312,17 @@ pub(super) fn validate(
     let declarations = declarations(&documents)?;
     let linked: HashSet<_> = aliases.iter().map(|(p, _)| *p).collect();
     for (name, raw) in aliases {
-        let declared = declarations.iter().find(|d| d.path == *name);
+        // Coverage includes excludes. The live link still requires a single literal declaration.
+        let mut matching = declarations.iter().filter(|d| d.path == *name);
+        let declared = matching.next();
+        let duplicate = matching.next().is_some();
         let exact = declared.is_some_and(|d| policy::equal(d.target.as_bytes(), raw.as_bytes()));
         let mut chain = false;
         let mut directory = false;
         let mut target = false;
         let mut members = false;
         let mut invalid = false;
-        if let Some(d) = declared.filter(|_| exact) {
+        if let Some(d) = declared.filter(|_| !duplicate && exact) {
             let path = d.resolved.as_str();
             directory = d.directory;
             chain = linked.iter().any(|p| *p == path || under(path, p));
@@ -343,7 +346,12 @@ pub(super) fn validate(
                 }
             }
         }
-        match policy::link(exact, chain, directory, target, members, invalid) {
+        match policy::link(duplicate, exact, chain, directory, target, members, invalid) {
+            Link::Duplicate => {
+                return Err(Failure::invalid(
+                    "Sequence contains more than one matching element",
+                ));
+            }
             Link::Mismatch => {
                 return Err(reject(
                     name,
