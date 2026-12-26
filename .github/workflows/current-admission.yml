@@ -32,7 +32,7 @@ jobs:
           ref: ${{ steps.managed.outputs.source }}
           path: pinned-scribe-source
           persist-credentials: false
-      - uses: actions/setup-dotnet@26b0ec14cb23fa6904739307f278c14f94c95bf1
+      - uses: actions/setup-dotnet@0f4a354dd5547a28c70b7853dbd95d5b67886e73
         env:
           DOTNET_INSTALL_DIR: ${{ runner.temp }}/admission-dotnet
         with:
@@ -244,7 +244,7 @@ jobs:
             cmp "$id-ok.out" "$id-recovered.out"
           done
           shasum -a 256 -c "$fixtures/selector.sha256"
-      - uses: jdx/mise-action@3277a0f272901982804abc53abd93520db809be4
+      - uses: jdx/mise-action@409a78585f16b1cb5a75497118d8054c35839b01
         if: matrix.platform != 'linux-aarch64'
         with:
           env: false
