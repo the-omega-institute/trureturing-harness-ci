@@ -937,3 +937,56 @@ fn cold_build_export_cannot_supply_a_canonical_checkout() {
         }
     }
 }
+
+// Every fixture checks where its scratch parent lies relative to the
+// canonical checkout. A report must never make that comparison start working.
+#[test]
+fn every_copy_fixture_protects_the_physical_checkout() {
+    let t = tempfile::tempdir().unwrap();
+    let root = t.path();
+    fs::create_dir_all(root.join("lex/new")).unwrap();
+    fs::create_dir_all(root.join("real/sub")).unwrap();
+    fs::create_dir_all(root.join("real/new")).unwrap();
+    std::os::unix::fs::symlink("../real/sub", root.join("lex/via")).unwrap();
+    let checkout = root.join("lex/via/../gap/../new");
+    let mut commands = invalid(&checkout);
+    commands.git = Path::new("/absolute/unused/git");
+    let inputs = ProjectInputs {
+        commands,
+        assemblies: root,
+        registered: &[],
+    };
+    let missing = root.join("real/gap");
+    let dest = missing.join("reports");
+    let cold = Plan::select(|id| id.test_id == cold::Case::Candidate.test_id());
+    let original = execute(&cold, commands, None).unwrap();
+    assert!(matches!(&original.results[..], [CaseResult::Error(_)]));
+    for fixture in copy::CASES
+        .into_iter()
+        .filter(|c| *c != copy::Case::Checkout)
+    {
+        let plan = Plan::select(|id| id.test_id == fixture.test_id());
+        let outside = root.join("external");
+        let control = execute(&plan, commands, None).unwrap();
+        let exported = execute_project(&plan, inputs, Some(&outside)).unwrap();
+        for result in [control, exported] {
+            assert!(matches!(&result.results[..], [CaseResult::LaunchFailed(_)]));
+        }
+        for run in [
+            execute(&plan, commands, Some(&dest)),
+            execute_project(&plan, inputs, Some(&dest)),
+        ] {
+            assert!(run.unwrap_err().to_string().contains("missing checkout"));
+            assert!(!missing.exists());
+            assert_eq!(
+                execute(&cold, commands, None).unwrap().results,
+                original.results
+            );
+        }
+    }
+    assert!(
+        missing_directory(Path::new(""), Lookup::Canonical)
+            .unwrap()
+            .is_none()
+    );
+}

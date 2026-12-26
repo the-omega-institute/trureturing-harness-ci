@@ -389,6 +389,10 @@ enum Lookup {
 }
 
 fn missing_directory(input: &Path, lookup: Lookup) -> io::Result<Option<Missing>> {
+    // Creating a directory can never make an empty pathname resolve.
+    if input.as_os_str().is_empty() {
+        return Ok(None);
+    }
     // Use the same operation as the producer. A direct stat can fail with
     // ENAMETOOLONG even when canonicalize reaches a missing component.
     let result = match lookup {
@@ -432,19 +436,21 @@ fn guard_export(output: &Path, input: &Path, selected: &[Case<'_>]) -> io::Resul
     let project = selected
         .iter()
         .any(|case| matches!(case, Case::Project(..)));
+    // Both fixture producers compare the canonical scratch parent with
+    // the physical checkout, even when Git runs only in the fixture.
     let cold = selected
         .iter()
         .any(|case| matches!(case, Case::Cold(cold::Case::Candidate)));
-    let fixture = cold
-        || selected
-            .iter()
-            .any(|case| matches!(case, Case::Copy(c) if !matches!(c, copy::Case::Checkout)));
+    let copy_fixture = selected
+        .iter()
+        .any(|case| matches!(case, Case::Copy(c) if !matches!(c, copy::Case::Checkout)));
+    let fixture = policy::needs_fixture_paths(cold, copy_fixture);
     let direct = project
         || selected
             .iter()
             .any(|case| matches!(case, Case::Copy(copy::Case::Checkout)));
     let working = direct && supplies_missing_directory(output, input, Lookup::Direct)?;
-    let canonical = cold && supplies_missing_directory(output, input, Lookup::Canonical)?;
+    let canonical = fixture && supplies_missing_directory(output, input, Lookup::Canonical)?;
     let scratch =
         fixture && supplies_missing_directory(output, &std::env::temp_dir(), Lookup::Canonical)?;
     let lookup = if project {

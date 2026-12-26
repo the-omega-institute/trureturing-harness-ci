@@ -17,6 +17,13 @@ pub(crate) fn can_query(inventory: bool, absolute_git: bool) -> (ok: bool)
 }
 
 
+/// Both fixture families depend on the same pair of physical directories.
+pub(crate) fn needs_fixture_paths(cold: bool, copy_fixture: bool) -> (required: bool)
+    ensures required == (cold || copy_fixture),
+{
+    cold || copy_fixture
+}
+
 /// No selected producer may gain a required directory from a previous export.
 pub(crate) fn export_allowed(
     working: bool, lexical: bool, canonical: bool, scratch: bool,
