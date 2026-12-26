@@ -3,12 +3,14 @@ on:
   pull_request:
     paths:
       - 'architecture-policy/**'
+      - 'architecture-checkout/**'
       - '.github/workflows/architecture-policy.yml'
       - '.config/mise/conf.d/chrono-harness.toml'
   push:
     branches: [dev]
     paths:
       - 'architecture-policy/**'
+      - 'architecture-checkout/**'
       - '.github/workflows/architecture-policy.yml'
       - '.config/mise/conf.d/chrono-harness.toml'
 permissions:

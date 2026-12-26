@@ -414,3 +414,861 @@ fn creation_follows_the_last_observation_and_identity_check() {
         assert_eq!(path.is_dir(), !wrong_last_id);
     }
 }
+
+#[test]
+fn project_requires_a_complete_selection_before_side_effects() {
+    let temp = tempfile::tempdir().unwrap();
+    let absent = temp.path().join("absent");
+    let inputs = ProjectInputs {
+        commands: invalid(&absent),
+        assemblies: &absent,
+        registered: &[],
+    };
+    let output = absent.join("results");
+    for plan in [Plan::select(|_| false), Plan::from_filter(None).unwrap()] {
+        assert!(execute_project(&plan, inputs, Some(&output)).is_err());
+        assert!(!absent.exists());
+    }
+    let plan = Plan::select(|id| dispatch::producers().any(|p| p.identity().2 == id.test_id));
+    assert_eq!(plan.cases().len(), 21);
+    assert!(
+        execute_project(&plan, inputs, Some(&output))
+            .unwrap_err()
+            .to_string()
+            .contains("missing checkout")
+    );
+    assert!(!absent.exists());
+    // No configured Git command. Assembly and direct reads still execute.
+    let run = execute_project(&plan, inputs, None).unwrap();
+    assert_eq!(run.summary.exit, 2);
+    let direct = dispatch::producers()
+        .filter(|p| !p.uses_inventory())
+        .count();
+    assert_eq!(run.summary.executed, direct);
+    assert_eq!(direct, 9);
+    assert_eq!(run.results.len(), 21);
+    assert!(!absent.exists());
+}
+
+#[test]
+fn queries_fail_individually_and_direct_reads_keep_their_precedence() {
+    let temp = tempfile::tempdir().unwrap();
+    let missing = temp.path().join("missing");
+    let issued = temp.path().join("solution");
+    fs::write(&issued,r#"Project(x) = "Trureturing.Truth.Tests", "tests\Trureturing.Truth.Tests\Trureturing.Truth.Tests.csproj", y"#).unwrap();
+    let files = [checkout::File {
+        relative_path: "tools/StrataLint.sln".into(),
+        full_path: issued,
+    }];
+    let commands = Inputs {
+        git: &missing,
+        ..invalid(&missing)
+    };
+    let inputs = ProjectInputs {
+        commands,
+        assemblies: &missing,
+        registered: &files,
+    };
+    let plan = Plan::select(|id| {
+        matches!(
+            id.method_name,
+            "EnumerateDeclaredReturnsEveryTrackedFileUnderThePrefix"
+                | "CanonicalSolutionIncludesTruthOwnedTestProjectExactlyOnce"
+                | "TestEvidenceReferencesOnlyIdentitySchemaAndProcessRuntime"
+        )
+    });
+    for root in [None, Some(Path::new("")), Some(temp.path())] {
+        let run = execute_project(&plan, inputs, root).unwrap();
+        assert_eq!(
+            run.summary,
+            Summary {
+                executed: 3,
+                methods: 3,
+                exit: 1
+            }
+        );
+        assert!(matches!(&run.results[0], CaseResult::DirectoryNotFound(s)
+            if s.starts_with("System.IO.DirectoryNotFoundException : ")));
+        assert_eq!(run.results[1], CaseResult::Passed);
+        assert!(matches!(&run.results[2],CaseResult::InvalidOperation(s)
+            if s.contains("StrataLint.TestEvidence.dll") && !s.contains("csproj")));
+        if let Some(dir) = run.directory {
+            let report = fs::read_to_string(dir.join("canonical.trx")).unwrap();
+            let doc = roxmltree::Document::parse(&report).unwrap();
+            let rows: Vec<_> = doc
+                .descendants()
+                .filter(|n| n.has_tag_name("UnitTestResult"))
+                .map(|n| {
+                    (
+                        n.attribute("testId").unwrap(),
+                        n.attribute("outcome").unwrap(),
+                    )
+                })
+                .collect();
+            assert_eq!(
+                rows,
+                plan.cases()
+                    .iter()
+                    .zip(["Failed", "Passed", "Failed"])
+                    .map(|(id, status)| (id.test_id, status))
+                    .collect::<Vec<_>>()
+            );
+        } else {
+            assert_ne!(root, Some(temp.path()));
+        }
+        assert!(!missing.exists());
+    }
+}
+
+#[test]
+fn checkout_exception_text_does_not_select_a_failure_kind() {
+    use checkout::FailureKind as Kind;
+    fn check(result: CaseResult, expected: FailureKind, text: &str) {
+        let Export::Failed { kind, message } = result.export() else {
+            panic!("expected a failed row")
+        };
+        assert_eq!(kind, expected);
+        assert_eq!(message, text);
+    }
+    let detail = "System.Text.DecoderFallbackException : not a decoder";
+    for (origin, kind, name) in [
+        (
+            Kind::Argument,
+            FailureKind::Argument,
+            "System.ArgumentException",
+        ),
+        (
+            Kind::DirectoryNotFound,
+            FailureKind::DirectoryNotFound,
+            "System.IO.DirectoryNotFoundException",
+        ),
+        (
+            Kind::FileNotFound,
+            FailureKind::FileNotFound,
+            "System.IO.FileNotFoundException",
+        ),
+        (
+            Kind::UnauthorizedAccess,
+            FailureKind::UnauthorizedAccess,
+            "System.UnauthorizedAccessException",
+        ),
+        (Kind::Io, FailureKind::Io, "System.IO.IOException"),
+        (
+            Kind::InvalidData,
+            FailureKind::InvalidData,
+            "System.IO.InvalidDataException",
+        ),
+        (
+            Kind::Json,
+            FailureKind::Json,
+            "System.Text.Json.JsonReaderException",
+        ),
+        (
+            Kind::KeyNotFound,
+            FailureKind::KeyNotFound,
+            "System.Collections.Generic.KeyNotFoundException",
+        ),
+        (
+            Kind::DecoderFallback,
+            FailureKind::DecoderFallback,
+            "System.Text.DecoderFallbackException",
+        ),
+        (
+            Kind::InvalidOperation,
+            FailureKind::InvalidOperation,
+            "System.InvalidOperationException",
+        ),
+        (
+            Kind::Timeout,
+            FailureKind::TimeoutException,
+            "System.TimeoutException",
+        ),
+        (
+            Kind::Process,
+            FailureKind::Win32Exception,
+            "System.ComponentModel.Win32Exception",
+        ),
+    ] {
+        let result = CaseResult::from(checkout::Failure {
+            kind: origin,
+            message: detail.into(),
+        });
+        assert_eq!(result.verdict(), Outcome::Failed);
+        check(result, kind, &format!("{name} : {detail}"));
+    }
+    let decoder = CaseResult::from(cold::TypedOutcome::DecoderFallback {
+        message: detail.into(),
+    });
+    let literal = CaseResult::from(cold::TypedOutcome::Standard(cold::Outcome::Failed {
+        kind: architecture_policy::FailureKind::InvalidOperation,
+        message: detail.into(),
+    }));
+    check(decoder, FailureKind::DecoderFallback, detail);
+    check(
+        literal,
+        FailureKind::InvalidOperation,
+        &format!("System.InvalidOperationException : {detail}"),
+    );
+}
+#[test]
+fn export_preserves_a_lexically_missing_checkout_across_retries() {
+    let t = tempfile::tempdir().unwrap();
+    let base = t.path();
+    let real = base.join("physical");
+    fs::create_dir_all(real.join("child")).unwrap();
+    fs::create_dir(real.join("new")).unwrap();
+    std::os::unix::fs::symlink(real.join("child"), base.join("alias")).unwrap();
+    let root = base.join("alias/../new");
+    assert!(root.is_dir());
+    let mut commands = invalid(&root);
+    commands.git = Path::new("/absolute/unused/git");
+    let inputs = ProjectInputs {
+        commands,
+        assemblies: base,
+        registered: &[],
+    };
+    let plan = Plan::select(|i| i.test_id.starts_with("5ef3592d"));
+    let direct = || execute_project(&plan, inputs, None).unwrap();
+    let control = direct();
+    assert!(matches!(
+        &control.results[..],
+        [CaseResult::DirectoryNotFound(_)]
+    ));
+    let outside = base.join("outside");
+    assert_eq!(
+        execute_project(&plan, inputs, Some(&outside))
+            .unwrap()
+            .results,
+        control.results
+    );
+    let lexical = base.join("new");
+    for path in [
+        lexical.clone(),
+        lexical.join("trx"),
+        outside.join("../new/reports"),
+    ] {
+        let result = execute_project(&plan, inputs, Some(&path));
+        assert!(result.unwrap_err().to_string().contains("missing checkout"));
+        assert!(!lexical.exists());
+        assert_eq!(direct().results, control.results);
+    }
+    // Reversing the setup must also protect the raw Git working directory.
+    fs::create_dir(&lexical).unwrap();
+    fs::remove_dir(real.join("new")).unwrap();
+    assert!(execute_project(&plan, inputs, Some(&real.join("new/results"))).is_err());
+    assert!(!real.join("new").exists());
+}
+
+#[test]
+fn parent_components_in_a_report_protect_only_the_directories_it_creates() {
+    let t = tempfile::tempdir().unwrap();
+    let base = t.path();
+    let real = base.join("real");
+    fs::create_dir_all(real.join("child")).unwrap();
+    std::os::unix::fs::symlink("real/child", base.join("via")).unwrap();
+    let checkout = real.join("new/input");
+    let issued = base.join("issued");
+    fs::write(&issued,r#"Project(x) = "Trureturing.Truth.Tests", "tests\Trureturing.Truth.Tests\Trureturing.Truth.Tests.csproj", y"#).unwrap();
+    let registered = [checkout::File {
+        relative_path: "tools/StrataLint.sln".into(),
+        full_path: issued,
+    }];
+    let plan = Plan::select(|i| i.test_id.starts_with("ffab3fc8"));
+    let inputs = ProjectInputs {
+        commands: invalid(&checkout),
+        assemblies: base,
+        registered: &registered,
+    };
+    let control = execute_project(&plan, inputs, None).unwrap();
+    assert_eq!(control.results, [CaseResult::Passed]);
+    for name in [
+        "real/new/input/../../elsewhere",
+        "real/new/gap/../input/report",
+        "outside/../via/../new/input",
+        "via/../other/../new/input/report",
+    ] {
+        let result = execute_project(&plan, inputs, Some(&base.join(name)));
+        assert!(result.unwrap_err().to_string().contains("missing checkout"));
+        assert!(!real.join("new").exists());
+        assert!(!base.join("outside").exists());
+        assert!(!real.join("other").exists());
+    }
+    for name in [
+        "outside/gap/../report",
+        "outside/gap/../report",
+        "real/new/peer/../report",
+        "via/../other/a/../../new/second",
+    ] {
+        let result = execute_project(&plan, inputs, Some(&base.join(name))).unwrap();
+        assert_eq!(result.results, control.results);
+        assert!(result.directory.unwrap().join("canonical.trx").is_file());
+        assert!(!checkout.exists());
+    }
+    assert!(base.join("outside/gap").is_dir());
+    assert!(real.join("other/a").is_dir());
+    assert!(real.join("new/second").is_dir());
+    assert_eq!(
+        execute_project(&plan, inputs, None).unwrap().results,
+        control.results
+    );
+}
+
+#[test]
+fn empty_checkout_preserves_registered_inputs_and_independent_scratch_protection() {
+    let t = tempfile::tempdir().unwrap();
+    let base = t.path();
+    let root = Path::new("");
+    let temp = base.join("scratch");
+    let report = base.join("separate");
+    let issued = base.join("issued");
+    fs::write(&issued,r#"Project(x) = "Trureturing.Truth.Tests", "tests\Trureturing.Truth.Tests\Trureturing.Truth.Tests.csproj", y"#).unwrap();
+    let registered = [checkout::File {
+        relative_path: "tools/StrataLint.sln".into(),
+        full_path: issued,
+    }];
+    let plan = Plan::select(|i| i.test_id.starts_with("ffab3fc8"));
+    let inputs = ProjectInputs {
+        commands: invalid(root),
+        assemblies: base,
+        registered: &registered,
+    };
+    let control = execute_project(&plan, inputs, None).unwrap();
+    assert_eq!(control.results, [CaseResult::Passed]);
+    for _ in 0..2 {
+        let run = execute_project(&plan, inputs, Some(&report)).unwrap();
+        assert_eq!(run.results, control.results);
+        assert!(run.directory.unwrap().join("canonical.trx").is_file());
+    }
+    assert!(
+        guard_roots(&temp.join("report"), root, &temp)
+            .unwrap_err()
+            .to_string()
+            .contains("fixture directory")
+    );
+    assert!(!temp.exists());
+}
+
+#[test]
+fn later_report_links_can_reuse_only_previously_planned_directories() {
+    use std::os::unix::fs::symlink;
+
+    let t = tempfile::tempdir().unwrap();
+    let base = t.path();
+    let checkout = base.join("protected");
+    let issued = base.join("issued");
+    fs::write(&issued,r#"Project(x) = "Trureturing.Truth.Tests", "tests\Trureturing.Truth.Tests\Trureturing.Truth.Tests.csproj", y"#).unwrap();
+    let registered = [checkout::File {
+        relative_path: "tools/StrataLint.sln".into(),
+        full_path: issued,
+    }];
+    let plan = Plan::select(|i| i.test_id.starts_with("ffab3fc8"));
+    let inputs = ProjectInputs {
+        commands: invalid(&checkout),
+        assemblies: base,
+        registered: &registered,
+    };
+    let control = execute_project(&plan, inputs, None).unwrap();
+    assert_eq!(control.results, [CaseResult::Passed]);
+    symlink("gap", base.join("alias")).unwrap();
+    symlink(base.join("gap/child"), base.join("absolute")).unwrap();
+    symlink("absolute/..", base.join("back")).unwrap();
+    symlink("gap/../loop", base.join("loop")).unwrap();
+    let elsewhere = base.join("elsewhere");
+    fs::create_dir(&elsewhere).unwrap();
+    symlink("gap", elsewhere.join("alias")).unwrap();
+    for name in [
+        "gap/../alias/../protected/results",
+        "gap/child/../../back/../protected/../report",
+        "gap/../absolute/report",
+        "gap/../elsewhere/alias",
+        "gap/../loop",
+        "alias/../gap",
+    ] {
+        let error = execute_project(&plan, inputs, Some(&base.join(name))).unwrap_err();
+        if name.contains("protected") {
+            assert!(error.to_string().contains("missing checkout"));
+        }
+        assert!(!checkout.exists() && !base.join("gap").exists());
+        assert!(!elsewhere.join("gap").exists());
+    }
+    for (name, at) in [
+        ("gap/../alias", "gap"),
+        ("gap/../alias/report", "gap/report"),
+        ("gap/child/../../absolute/report", "gap/child/report"),
+        ("gap/child/../../back/retry", "gap/retry"),
+    ] {
+        let result = execute_project(&plan, inputs, Some(&base.join(name))).unwrap();
+        assert_eq!(result.results, control.results);
+        let directory = result.directory.unwrap().canonicalize().unwrap();
+        assert_eq!(
+            directory.parent().unwrap(),
+            base.join(at).canonicalize().unwrap()
+        );
+        assert!(directory.join("canonical.trx").is_file());
+        assert!(!checkout.exists());
+        fs::remove_dir_all(base.join("gap")).unwrap();
+    }
+}
+
+#[test]
+fn an_external_report_accepts_cancelled_missing_checkout_components() {
+    let t = tempfile::tempdir().unwrap();
+    let base = t.path();
+    let issued = base.join("issued");
+    fs::write(&issued,r#"Project(x) = "Trureturing.Truth.Tests", "tests\Trureturing.Truth.Tests\Trureturing.Truth.Tests.csproj", y"#).unwrap();
+    let registered = [checkout::File {
+        relative_path: "tools/StrataLint.sln".into(),
+        full_path: issued,
+    }];
+    let plan = Plan::select(|i| i.test_id.starts_with("ffab3fc8"));
+    for root in [base.join("gone/.."), base.join("gone/child/../..")] {
+        let inputs = ProjectInputs {
+            commands: invalid(&root),
+            assemblies: base,
+            registered: &registered,
+        };
+        let control = execute_project(&plan, inputs, None).unwrap();
+        assert_eq!(control.results, [CaseResult::Passed]);
+        let outside = base.join("elsewhere");
+        let report = execute_project(&plan, inputs, Some(&outside)).unwrap();
+        assert_eq!(report.results, control.results);
+        assert!(report.directory.unwrap().join("canonical.trx").is_file());
+        assert!(execute_project(&plan, inputs, Some(&base.join("gone/child/results"))).is_err());
+        assert!(!base.join("gone").exists());
+    }
+}
+
+#[test]
+fn unrelated_reports_preserve_observations_across_blocked_prefixes() {
+    use std::os::unix::fs::symlink;
+    let t = tempfile::tempdir().unwrap();
+    let base = t.path();
+    let real = base.join("physical");
+    fs::create_dir_all(real.join("child")).unwrap();
+    fs::create_dir_all(real.join("ordinary/leaf")).unwrap();
+    fs::create_dir_all(real.join("link/leaf")).unwrap();
+    symlink(real.join("child"), base.join("via")).unwrap();
+    fs::write(base.join("ordinary"), b"file").unwrap();
+    symlink("missing", base.join("link")).unwrap();
+    symlink("cycle", base.join("cycle")).unwrap();
+    fs::create_dir_all(real.join("cycle/leaf")).unwrap();
+    let too_long = format!("{}/..", "x".repeat(256));
+    let issued = base.join("issued");
+    fs::write(&issued,r#"Project(x) = "Trureturing.Truth.Tests", "tests\Trureturing.Truth.Tests\Trureturing.Truth.Tests.csproj", y"#).unwrap();
+    let registered = [checkout::File {
+        relative_path: "tools/StrataLint.sln".into(),
+        full_path: issued,
+    }];
+    let plan = Plan::select(|i| i.test_id.starts_with("ffab3fc8"));
+    for (index, name) in [
+        "ordinary/..",
+        "via/../ordinary/leaf",
+        "via/../link/leaf",
+        "link/..",
+        "cycle/..",
+        "via/../cycle/leaf",
+        &too_long,
+    ]
+    .into_iter()
+    .enumerate()
+    {
+        let root = base.join(name);
+        let inputs = ProjectInputs {
+            commands: invalid(&root),
+            assemblies: base,
+            registered: &registered,
+        };
+        let control = execute_project(&plan, inputs, None).unwrap();
+        assert_eq!(control.results, [CaseResult::Passed]);
+        let outside = base.join(format!("outside-{index}"));
+        for _ in 0..2 {
+            let exported = execute_project(&plan, inputs, Some(&outside)).unwrap();
+            assert_eq!(exported.results, control.results);
+            assert!(exported.directory.unwrap().join("canonical.trx").is_file());
+        }
+    }
+}
+
+#[test]
+fn reports_never_supply_a_missing_link_target() {
+    use std::os::unix::fs::symlink;
+    let t = tempfile::tempdir().unwrap();
+    let base = t.path();
+    symlink("new", base.join("link")).unwrap();
+    symlink(base.join("link"), base.join("chain")).unwrap();
+    for name in ["link", "chain/leaf", "link/../leaf"] {
+        let checkout = base.join(name);
+        let plan = Plan::select(|i| i.test_id.starts_with("5ef3592d"));
+        let inputs = ProjectInputs {
+            commands: invalid(&checkout),
+            assemblies: base,
+            registered: &[],
+        };
+        let output = base.join("new/leaf/results");
+        assert!(execute_project(&plan, inputs, Some(&output)).is_err());
+        assert!(!base.join("new").exists());
+    }
+}
+
+// The kernel can walk a short checkout spelling even when concatenating
+// all of its relative link targets would exceed the syscall path limit.
+#[test]
+#[cfg(target_os = "linux")]
+fn temporary_expansion_length_cannot_hide_a_missing_target() {
+    use std::os::unix::fs::symlink;
+
+    let t = tempfile::tempdir().unwrap();
+    let base = t.path();
+    let segment = "a".repeat(153);
+    fs::create_dir(base.join(&segment)).unwrap();
+    symlink(
+        format!("{}new", format!("{segment}/../").repeat(26)),
+        base.join("single"),
+    )
+    .unwrap();
+    for i in 0..32 {
+        let next = if i < 31 {
+            format!("link{}", i + 1)
+        } else {
+            "new".into()
+        };
+        symlink(
+            format!("{segment}/../{next}"),
+            base.join(format!("link{i}")),
+        )
+        .unwrap();
+    }
+    let plan = Plan::select(|i| i.test_id.starts_with("5ef3592d"));
+    for link in ["single", "link0"] {
+        let root = base.join(link);
+        let mut commands = invalid(&root);
+        commands.git = Path::new("/absolute/unused/git");
+        let inputs = ProjectInputs {
+            commands,
+            assemblies: base,
+            registered: &[],
+        };
+        let direct = || execute_project(&plan, inputs, None).unwrap().results;
+        let control = direct();
+        assert!(matches!(&control[..], [CaseResult::DirectoryNotFound(_)]));
+        let outside = base.join(format!("outside-{link}"));
+        assert_eq!(
+            execute_project(&plan, inputs, Some(&outside))
+                .unwrap()
+                .results,
+            control
+        );
+        for _ in 0..2 {
+            let result = execute_project(&plan, inputs, Some(&base.join("new/reports")));
+            assert!(result.unwrap_err().to_string().contains("missing checkout"));
+            assert!(!base.join("new").exists());
+            assert_eq!(direct(), control);
+        }
+    }
+}
+
+#[cfg(target_os = "linux")]
+#[test]
+fn repeated_separators_do_not_hide_a_short_lexical_lookup() {
+    let t = tempfile::tempdir().unwrap();
+    let base = t.path();
+    let plan = Plan::select(|i| i.test_id.starts_with("5ef3592d"));
+    for pad in ["/", "./"] {
+        let mut spelling = base.as_os_str().to_owned();
+        spelling.push("/");
+        spelling.push(pad.repeat(4096));
+        spelling.push("new");
+        let root = Path::new(&spelling);
+        let mut commands = invalid(root);
+        commands.git = Path::new("/absolute/unused/git");
+        let inputs = ProjectInputs {
+            commands,
+            assemblies: base,
+            registered: &[],
+        };
+        let direct = || execute_project(&plan, inputs, None).unwrap().results;
+        let control = direct();
+        assert!(matches!(&control[..], [CaseResult::DirectoryNotFound(_)]));
+        for _ in 0..2 {
+            assert!(execute_project(&plan, inputs, Some(&base.join("new/report"))).is_err());
+            assert!(!base.join("new").exists());
+            assert_eq!(direct(), control);
+        }
+    }
+}
+
+#[cfg(target_os = "linux")]
+#[test]
+fn long_directory_aliases_preserve_the_actual_parent_of_a_missing_path() {
+    use std::os::unix::fs::symlink;
+    let t = tempfile::tempdir().unwrap();
+    let base = t.path();
+    for i in 0..20 {
+        fs::create_dir(base.join(i.to_string())).unwrap();
+    }
+    let segment = "x".repeat(220);
+    for i in 0..19 {
+        let dir = base.join(i.to_string());
+        symlink(format!("../{}", i + 1), dir.join(&segment)).unwrap();
+        let tail = if i == 18 { "new" } else { "p" };
+        symlink(format!("{segment}/{tail}"), dir.join("p")).unwrap();
+    }
+    let root = base.join("0/p");
+    let mut commands = invalid(&root);
+    commands.git = Path::new("/absolute/unused/git");
+    let inputs = ProjectInputs {
+        commands,
+        assemblies: base,
+        registered: &[],
+    };
+    let plan = Plan::select(|i| i.test_id.starts_with("5ef3592d"));
+    let direct = execute_project(&plan, inputs, None).unwrap().results;
+    assert!(matches!(&direct[..], [CaseResult::DirectoryNotFound(_)]));
+    let outside = base.join("0/new/reports");
+    for _ in 0..2 {
+        let exported = execute_project(&plan, inputs, Some(&outside)).unwrap();
+        assert_eq!(exported.results, direct);
+        assert!(exported.directory.unwrap().join("canonical.trx").is_file());
+        let inside = base.join("19/new/reports");
+        let err = execute_project(&plan, inputs, Some(&inside)).unwrap_err();
+        assert!(err.to_string().contains("missing checkout"));
+        assert!(!base.join("19/new").exists());
+    }
+}
+
+// A raw stat can fail even though the cold fixture resolves the same spelling
+// component by component. Its physical checkout can differ from the file root.
+#[cfg(target_os = "linux")]
+#[test]
+fn cold_build_export_cannot_supply_a_canonical_checkout() {
+    let t = tempfile::tempdir().unwrap();
+    let base = t.path();
+    fs::create_dir_all(base.join("lex/new")).unwrap();
+    fs::create_dir_all(base.join("real/sub")).unwrap();
+    std::os::unix::fs::symlink("../real/sub", base.join("lex/via")).unwrap();
+    let plan = Plan::select(|id| id.test_id.starts_with("50f3a152"));
+    for (prefix, suffix) in [("lex", "via/../new"), ("real", "new")] {
+        for pad in ["/", "./"] {
+            let mut spelling = base.join(prefix).into_os_string();
+            spelling.push("/");
+            spelling.push(pad.repeat(4096));
+            spelling.push(suffix);
+            let root = Path::new(&spelling);
+            let mut commands = invalid(root);
+            commands.git = Path::new("/absolute/unused/git");
+            let inputs = ProjectInputs {
+                commands,
+                assemblies: base,
+                registered: &[],
+            };
+            let control = execute(&plan, commands, None).unwrap();
+            assert_eq!(control.summary.exit, 2);
+            let outside = base.join("external");
+            assert_eq!(
+                execute_project(&plan, inputs, Some(&outside))
+                    .unwrap()
+                    .results,
+                control.results
+            );
+            let missing = base.join("real/new");
+            let output = missing.join("reports");
+            for attempt in 0..2 {
+                let result = if attempt == 0 {
+                    execute(&plan, commands, Some(&output))
+                } else {
+                    execute_project(&plan, inputs, Some(&output))
+                };
+                assert!(result.unwrap_err().to_string().contains("missing checkout"));
+                assert!(!missing.exists());
+                assert_eq!(
+                    execute(&plan, commands, None).unwrap().results,
+                    control.results
+                );
+            }
+        }
+    }
+}
+
+// Every fixture checks where its scratch parent lies relative to the
+// canonical checkout. A report must never make that comparison start working.
+#[test]
+fn every_copy_fixture_protects_the_physical_checkout() {
+    let t = tempfile::tempdir().unwrap();
+    let root = t.path();
+    fs::create_dir_all(root.join("lex/new")).unwrap();
+    fs::create_dir_all(root.join("real/sub")).unwrap();
+    fs::create_dir_all(root.join("real/new")).unwrap();
+    std::os::unix::fs::symlink("../real/sub", root.join("lex/via")).unwrap();
+    let checkout = root.join("lex/via/../gap/../new");
+    let mut commands = invalid(&checkout);
+    commands.git = Path::new("/absolute/unused/git");
+    let inputs = ProjectInputs {
+        commands,
+        assemblies: root,
+        registered: &[],
+    };
+    let missing = root.join("real/gap");
+    let dest = missing.join("reports");
+    let cold = Plan::select(|id| id.test_id == cold::Case::Candidate.test_id());
+    let original = execute(&cold, commands, None).unwrap();
+    assert!(matches!(&original.results[..], [CaseResult::Error(_)]));
+    for fixture in copy::CASES
+        .into_iter()
+        .filter(|c| *c != copy::Case::Checkout)
+    {
+        let plan = Plan::select(|id| id.test_id == fixture.test_id());
+        let outside = root.join("external");
+        let control = execute(&plan, commands, None).unwrap();
+        let exported = execute_project(&plan, inputs, Some(&outside)).unwrap();
+        for result in [control, exported] {
+            assert!(matches!(&result.results[..], [CaseResult::LaunchFailed(_)]));
+        }
+        for run in [
+            execute(&plan, commands, Some(&dest)),
+            execute_project(&plan, inputs, Some(&dest)),
+        ] {
+            assert!(run.unwrap_err().to_string().contains("missing checkout"));
+            assert!(!missing.exists());
+            assert_eq!(
+                execute(&cold, commands, None).unwrap().results,
+                original.results
+            );
+        }
+    }
+    assert!(
+        missing_directory(Path::new(""), Lookup::Canonical)
+            .unwrap()
+            .is_none()
+    );
+}
+
+// An invocation with a narrower filter can run between attempts at the
+// cold build. Its export must leave the same roots missing for the retry.
+#[test]
+fn changing_selection_cannot_supply_a_physical_checkout() {
+    let temp = tempfile::tempdir().unwrap();
+    let physical = temp.path().canonicalize().unwrap();
+    let base = physical.as_path();
+    let lex = base.join("lex");
+    let real = base.join("real");
+    fs::create_dir_all(lex.join("new")).unwrap();
+    fs::create_dir_all(real.join("sub")).unwrap();
+    std::os::unix::fs::symlink("../real/sub", lex.join("via")).unwrap();
+    // At the native pathname limit a stat can fail while canonicalization
+    // still reaches the missing physical directory. Beyond that point
+    // Darwin can reject both operations before reaching the symlink.
+    #[cfg(target_os = "macos")]
+    let limit = libc::PATH_MAX as usize;
+    #[cfg(not(target_os = "macos"))]
+    let limit = 4096;
+    let missing = real.join("new");
+    let suffix = "via/../new";
+    let short = lex.as_os_str().len() + 1 + suffix.len();
+    for pad in ["/", "./"] {
+        for width in [short, limit - 1, limit, limit + 1, short + 4096 * pad.len()] {
+            let mut spelling = lex.as_os_str().to_owned();
+            spelling.push("/");
+            let extra = width - short;
+            spelling.push(pad.repeat(extra / pad.len()));
+            spelling.push("/".repeat(extra % pad.len()));
+            spelling.push(suffix);
+            assert_eq!(spelling.len(), width);
+            let root = Path::new(&spelling);
+            let lookup = |p: &Path| p.canonicalize().map_err(|e| e.kind());
+            fs::create_dir(&missing).unwrap();
+            if width < limit {
+                assert!(root.is_dir());
+            } else {
+                assert_eq!(
+                    Errno::from_io_error(&fs::metadata(root).unwrap_err()),
+                    Some(Errno::NAMETOOLONG)
+                );
+            }
+            let resolved = lookup(root);
+            fs::remove_dir(&missing).unwrap();
+            if width <= limit || resolved.is_ok() {
+                assert_eq!(resolved.unwrap(), missing);
+                assert_eq!(lookup(root), Err(io::ErrorKind::NotFound));
+                check_cross_selection(base, root, &missing, true);
+            } else {
+                assert_eq!(resolved, lookup(root));
+                assert_eq!(
+                    Errno::from_io_error(&root.canonicalize().unwrap_err()),
+                    Some(Errno::NAMETOOLONG)
+                );
+                check_cross_selection(base, root, &missing, false);
+            }
+        }
+    }
+}
+
+fn check_cross_selection(base: &Path, root: &Path, missing: &Path, reachable: bool) {
+    let mut commands = invalid(root);
+    commands.git = Path::new("/absolute/unused/git");
+    let project = ProjectInputs {
+        commands,
+        assemblies: base,
+        registered: &[],
+    };
+    let out = missing.join("report");
+    let cold = Plan::select(|id| id.test_id.starts_with("50f3a152"));
+    let control = execute(&cold, commands, None).unwrap();
+    assert_eq!(control.summary.exit, 2);
+    let checkout = Plan::select(|id| id.test_id.starts_with("96599045"));
+    let files = Plan::select(|id| {
+        ["5ef3592d", "b361f0e6", "e0cc2785"]
+            .iter()
+            .any(|p| id.test_id.starts_with(p))
+    });
+    for file_only in [false, true] {
+        let result = if file_only {
+            execute_project(&files, project, Some(&out))
+        } else {
+            execute(&checkout, commands, Some(&out))
+        };
+        if reachable {
+            assert!(result.unwrap_err().to_string().contains("missing checkout"));
+            assert!(!missing.exists());
+        } else {
+            let report = result.unwrap().directory.unwrap();
+            assert!(report.join("canonical.trx").is_file());
+        }
+        assert_eq!(
+            execute(&cold, commands, None).unwrap().results,
+            control.results
+        );
+        if !reachable {
+            fs::remove_dir_all(missing).unwrap();
+        }
+    }
+}
+
+#[test]
+fn report_cannot_supply_the_next_selections_scratch_parent() {
+    let dir = tempfile::tempdir().unwrap();
+    let root = dir.path();
+    let temp = root.join("missing");
+    let output = temp.join("report");
+    let external = root.join("separate");
+    assert!(
+        guard_roots(&output, root, &temp)
+            .unwrap_err()
+            .to_string()
+            .contains("fixture directory")
+    );
+    guard_roots(&external, root, &temp).unwrap();
+    assert!(!temp.exists());
+    fs::create_dir(&temp).unwrap();
+    guard_roots(&output, root, &temp).unwrap();
+    assert!(!output.exists());
+    for project in [false, true] {
+        for copy in [false, true] {
+            for cold in [false, true] {
+                assert_eq!(
+                    policy::protect_roots(project, copy, cold),
+                    project || copy || cold
+                );
+            }
+        }
+    }
+}
