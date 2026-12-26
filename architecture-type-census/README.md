@@ -45,6 +45,9 @@ class, method, display name and full test ID from the observation.
    type in this compilation or a confirmed null symbol. Never infer a type
    from spelling. The invocation callback distinguishes reduced calls,
    ordinary extensions, C# 14 groupings and calls without a source edge.
+   A positional pattern such as `input is P(1)` visits the name `P` without
+   requesting a call binding for the pattern. Expressions inside the pattern
+   still need their own answers, including `nameof(P)`.
 
    After ordinary lookup, binding the receiver and arguments, and selecting
    one complete accessible tier, use `Visit::static_extension` for a simple
@@ -74,7 +77,8 @@ class, method, display name and full test ID from the observation.
 [Strict Verus](src/policy.rs) checks byte comparisons, source and root
 selection, declaration eligibility, alias and extension targets, lexical
 containment, the Main signature test, vacuous and nonempty reference
-classification, source ID bounds, positional modes, exact allowance and
+classification, source ID bounds, positional modes, the call decision given the pattern
+context and name syntax, exact allowance and
 the final universal decision. Enumeration,
 file decoding, semantic facts, symbol interning, joins, witness sets, ordering
 and rendering remain trusted. The lower-level `METHOD.execute(&files, resolve)`

@@ -98,6 +98,14 @@ pub fn source_id(id: u64, definitions: usize) -> (ok: bool)
     (id as u128) < (definitions as u128)
 }
 
+/// A type name heading a positional pattern is not a call. The unescaped
+/// nameof operator in a constant pattern still has invocation syntax.
+pub fn invocation_site(pattern: bool, name: bool, function: &[u8]) -> (visit: bool)
+    ensures visit == (!(pattern && name) || function@ == "nameof".spec_bytes()),
+{
+    !pattern || !name || equal(function, "nameof".as_bytes())
+}
+
 /// Only an ordinary positional value or matching out argument can use
 /// the bounded static extension query.
 pub fn positional(named: bool, other_mode: bool, out: bool, supplied_out: bool) -> (ok: bool)

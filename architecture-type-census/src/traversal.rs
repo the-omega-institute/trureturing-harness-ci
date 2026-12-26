@@ -263,13 +263,32 @@ fn visit(v: Visit<'_>, bindings: &mut impl Bindings, row: &mut BoundFile) -> Res
                 row.names.push(name);
             }
         }
-        "invocation_expression" => {
+        "invocation_expression" if invocation_site(v) => {
             let call = bindings.invocation(v)?;
             row.invocations.push(v.attribute(call)?);
         }
         _ => {}
     }
     Ok(())
+}
+
+// The C# grammar aliases Name(args) directly under a constant pattern
+// to an invocation. Only filter that node. Its descendants can still
+// contain name references and real calls, including nameof expressions.
+fn invocation_site(v: Visit<'_>) -> bool {
+    let Some(function) = v.node.child_by_field_name("function") else {
+        return true;
+    };
+    policy::invocation_site(
+        v.node
+            .parent()
+            .is_some_and(|p| p.kind() == "constant_pattern"),
+        matches!(
+            function.kind(),
+            "identifier" | "generic_name" | "qualified_name" | "alias_qualified_name"
+        ),
+        &v.source.as_bytes()[function.byte_range()],
+    )
 }
 
 // Tree-sitter token kinds do not determine what symbol Roslyn binds.

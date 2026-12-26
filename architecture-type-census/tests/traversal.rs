@@ -434,3 +434,115 @@ fn contextual_names_are_visited_even_when_the_grammar_classifies_them_as_keyword
     let result = run(&[(USE, source)], &mut probe);
     assert!(matches!(result.outcome, Outcome::Error { .. }));
 }
+
+#[test]
+fn positional_pattern_keeps_the_named_type_and_the_first_missing_call() {
+    struct Exact {
+        missing: bool,
+        calls: Vec<usize>,
+        types: Vec<usize>,
+    }
+    impl Bindings for Exact {
+        fn name(&mut self, v: Visit<'_>) -> Result<Name, String> {
+            if v.path == USE && v.text() == "P" {
+                self.types.push(v.node.start_byte());
+                return Ok(Name::NamedType(id(v, "P")));
+            }
+            Ok(Name::Other)
+        }
+        fn invocation(&mut self, v: Visit<'_>) -> Result<Call, String> {
+            self.calls.push(v.node.start_byte());
+            if v.text() != "Real(input)" {
+                Err("no invocation at this offset".into())
+            } else if self.missing {
+                Err("real call missing".into())
+            } else {
+                Ok(Call::Other)
+            }
+        }
+    }
+    let prod = (PROD, "public sealed record P(int Value);\n");
+    let consumer = "public static class Consumer {
+    public static bool Match(object input) => input is P(1) && Real(input);
+    private static bool Real(object input) => true;
+}
+";
+    for (pattern, call) in [("P(1)", 94), ("P { Value: 1 }", 104)] {
+        let source = consumer.replace("P(1)", pattern);
+        for missing in [false, true, false] {
+            let mut bindings = Exact {
+                missing,
+                calls: vec![],
+                types: vec![],
+            };
+            let result = run(&[prod, (USE, &source)], &mut bindings);
+            assert_eq!(bindings.calls, [call]);
+            assert_eq!(bindings.types, [86]);
+            assert!(result.census.is_empty());
+            if missing {
+                assert_eq!(
+                    result.outcome,
+                    Outcome::Error {
+                        message: format!("{USE}: byte {call}: real call missing")
+                    }
+                );
+            } else {
+                assert_eq!(result.outcome, Outcome::Passed);
+            }
+        }
+    }
+}
+
+#[test]
+fn pattern_heads_are_not_calls_but_nested_expressions_and_guards_are() {
+    let source = r#"namespace N {
+        record P(int Value);
+        record Pair(P Left, P Right);
+        record Box<T>(T Value);
+        record @nameof(int Value);
+        class C {
+            bool Test(object x) => x switch {
+                Pair(P(1), P(2)) when Real(x) => true,
+                global::N.P(Value: 3) => true,
+                N.P(4) or @nameof(5) => true,
+                Box<int>(6) => true,
+                Box<string>(nameof(P) + nameof(Box<int>.Value)) => true,
+                nameof(C) => true,
+                _ => x is not P(7) && Real(P(1))
+            };
+            bool Real(object x) => true;
+            P P(int n) => new(n);
+        }
+    }"#;
+    for unknown in [None, Some("nameof(P)"), None] {
+        let mut probe = Probe {
+            unknown,
+            ..Default::default()
+        };
+        let result = run(&[(USE, source)], &mut probe);
+        assert_eq!(
+            probe.calls.iter().map(|c| c.0.as_str()).collect::<Vec<_>>(),
+            [
+                "Real(x)",
+                "nameof(P)",
+                "nameof(Box<int>.Value)",
+                "nameof(C)",
+                "Real(P(1))",
+                "P(1)"
+            ],
+        );
+        if let Some(missing) = unknown {
+            assert_eq!(
+                result.outcome,
+                Outcome::Error {
+                    message: format!(
+                        "{USE}: byte {}: missing conversion",
+                        source.find(missing).unwrap()
+                    )
+                }
+            );
+        } else {
+            assert_eq!(result.outcome, Outcome::Passed);
+        }
+    }
+}
