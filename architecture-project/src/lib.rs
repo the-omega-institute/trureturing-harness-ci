@@ -5,6 +5,7 @@ pub mod native;
 pub mod platform;
 pub mod policy;
 mod sources;
+pub use sources::registered_sources;
 
 use policy::{prepared_project_path, project_test_assembly};
 pub type Result<T> = std::result::Result<T, Box<dyn std::error::Error>>;

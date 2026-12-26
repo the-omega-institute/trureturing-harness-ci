@@ -1,12 +1,16 @@
 //! Select the installed source catalog while keeping the invoking checkout authoritative.
-use crate::Result;
+use crate::{
+    Result,
+    policy::{self, ArchitectureInput, Catalog},
+};
+use architecture_checkout::{File, ToolListing, open_regular};
 use serde::Deserialize;
 use sha2::{Digest, Sha256};
 use std::collections::{BTreeMap, BTreeSet};
+#[cfg(test)]
 use std::fs;
 use std::io::Read;
 use std::path::Path;
-use std::process::Command;
 
 const SELECTION: &str = "Meta/admission-selftest/source.json";
 const POLICY_FILES: [&str; 10] = [
@@ -68,7 +72,7 @@ fn has_matching_installation(host: &Path, source: &str) -> Result<bool> {
     if !host.join("tools").is_dir() || !path.is_file() {
         return Ok(false);
     }
-    let pin: HistoricalPin = serde_json::from_slice(&fs::read(path)?)?;
+    let pin: HistoricalPin = serde_json::from_slice(&read(&path)?)?;
     if !hexadecimal(&pin.sha256, 64) {
         return Err("invalid historical archive digest".into());
     }
@@ -78,7 +82,7 @@ fn has_matching_installation(host: &Path, source: &str) -> Result<bool> {
     let cache = host
         .join("build/tools-releases")
         .join(format!("{}.tar.gz", pin.sha256));
-    let mut file = fs::File::open(cache)?;
+    let mut file = open_regular(&cache)?;
     let mut hash = Sha256::new();
     let mut buffer = [0u8; 65536];
     loop {
@@ -150,16 +154,10 @@ struct SourceInventory {
     sources: BTreeMap<String, SourceNamespaces>,
 }
 
-fn git(root: &Path, arguments: &[&str]) -> Result<Vec<u8>> {
-    let output = Command::new("git")
-        .arg("-C")
-        .arg(root)
-        .args(arguments)
-        .output()?;
-    if !output.status.success() {
-        return Err(String::from_utf8_lossy(&output.stderr).into_owned().into());
-    }
-    Ok(output.stdout)
+fn read(path: &Path) -> Result<Vec<u8>> {
+    let mut bytes = Vec::new();
+    open_regular(path)?.read_to_end(&mut bytes)?;
+    Ok(bytes)
 }
 
 fn hexadecimal(value: &str, length: usize) -> bool {
@@ -180,12 +178,12 @@ fn selected_inventory(
     host: &Path,
     materials: &Path,
 ) -> Result<(std::path::PathBuf, SourceInventory)> {
-    let selected: Selection = serde_json::from_slice(&fs::read(host.join(SELECTION))?)?;
+    let selected: Selection = serde_json::from_slice(&read(&host.join(SELECTION))?)?;
     if !hexadecimal(&selected.source, 40) {
         return Err("invalid selftest source revision".into());
     }
     let directory = materials.join(&selected.source);
-    let raw = fs::read(directory.join("inventory.json"))?;
+    let raw = read(&directory.join("inventory.json"))?;
     if digest(&raw) != selected.inventory_sha256 {
         return Err("installed selftest inventory differs from the host pin".into());
     }
@@ -196,71 +194,41 @@ fn selected_inventory(
     Ok((directory, inventory))
 }
 
-fn tool_paths(host: &Path, args: &[&str]) -> Result<BTreeSet<String>> {
-    git(host, args)?
-        .split(|byte| *byte == 0)
-        .filter(|record| !record.is_empty())
-        .map(|record| Ok(std::str::from_utf8(record)?.to_owned()))
-        .collect()
+/// Resolve the invoking checkout's catalog before dispatch. The caller
+/// authenticates the installation. The returned paths are read lazily by
+/// the selected cases. An absent catalog leaves all discovery to Git.
+pub fn registered_sources(host: &Path, install: &Path, git: &Path) -> Result<Vec<File>> {
+    if !host.is_absolute() || !install.is_absolute() || !git.is_absolute() {
+        return Err("expected absolute checkout, installation and Git paths".into());
+    }
+    architecture_checkout::find_root(host)?;
+    Ok(select(host, install, git)?.unwrap_or_default())
 }
 
-pub(crate) fn tracked_tools(host: &Path) -> Result<BTreeSet<String>> {
-    let mut tracked = tool_paths(host, &["ls-files", "--cached", "-z", "--", "tools"])?;
-    tracked.extend(tool_paths(
-        host,
-        &[
-            "diff",
-            "--cached",
-            "--no-renames",
-            "--diff-filter=D",
-            "--name-only",
-            "-z",
-            "--",
-            "tools",
-        ],
-    )?);
-    Ok(tracked)
-}
-
-pub(crate) fn untracked_tools(host: &Path) -> Result<BTreeSet<String>> {
-    tool_paths(
-        host,
-        &[
-            "ls-files",
-            "--others",
-            "--exclude-standard",
-            "-z",
-            "--",
-            "tools",
-        ],
-    )
-}
-
-/// Map the registered test inputs to files while keeping the invoking checkout authoritative.
-pub(crate) fn architecture_sources(
-    host: &Path,
-    install: &Path,
-) -> Result<Option<tempfile::NamedTempFile>> {
+fn select(host: &Path, install: &Path, git: &Path) -> Result<Option<Vec<File>>> {
     let materials = install.join("selftest-sources");
-    let (directory, source) = if host.join(SELECTION).try_exists()? {
-        let (directory, inventory) = selected_inventory(host, &materials)?;
-        (directory, inventory.source)
-    } else if host.join("Meta/tools-release.json").try_exists()? {
-        let pin: HistoricalPin =
-            serde_json::from_slice(&fs::read(host.join("Meta/tools-release.json"))?)?;
-        let source = pin.source()?;
-        (materials.join(source), source.to_owned())
-    } else {
-        return Ok(None);
+    let selected = host.join(SELECTION).try_exists()?;
+    let pin = host.join("Meta/tools-release.json");
+    let (directory, source) = match policy::catalog(selected, !selected && pin.try_exists()?) {
+        Catalog::Selected => {
+            let (directory, inventory) = selected_inventory(host, &materials)?;
+            (directory, inventory.source)
+        }
+        Catalog::Historical => {
+            let pin: HistoricalPin = serde_json::from_slice(&read(&pin)?)?;
+            let source = pin.source()?;
+            (materials.join(source), source.to_owned())
+        }
+        Catalog::Absent => return Ok(None),
     };
     let catalog: BTreeMap<String, String> =
-        serde_json::from_slice(&fs::read(directory.join("architecture.json"))?)?;
+        serde_json::from_slice(&read(&directory.join("architecture.json"))?)?;
     let installed =
         host.join("tools/Makefile").is_file() && has_matching_installation(host, &source)?;
-    // A staged deletion disappears from ls-files. Preserve that decision as well as live overrides.
-    let tracked = tracked_tools(host)?;
-    let untracked = untracked_tools(host)?;
-    let mut sources = BTreeMap::new();
+    let cached = ToolListing::Cached.paths(git, host)?;
+    let deleted = ToolListing::Removed.paths(git, host)?;
+    let untracked = ToolListing::Untracked.paths(git, host)?;
+    let mut sources = Vec::with_capacity(catalog.len());
     for (logical, checksum) in catalog {
         if !logical.starts_with("tools/")
             || logical
@@ -270,17 +238,37 @@ pub(crate) fn architecture_sources(
         {
             return Err("invalid architecture source entry".into());
         }
-        use crate::policy::ArchitectureInput;
-        let file = match crate::policy::architecture_input(
-            tracked.contains(&logical),
-            installed || untracked.contains(&logical),
+        let full_path = match policy::registered_input(
+            cached.contains(&logical),
+            deleted.contains(&logical),
+            installed,
+            untracked.contains(&logical),
         ) {
             ArchitectureInput::Candidate => continue,
             ArchitectureInput::CheckoutFile => host.join(&logical),
             ArchitectureInput::Issued => install.join("architecture-sources").join(checksum),
         };
-        sources.insert(logical, file);
+        sources.push(File {
+            relative_path: logical,
+            full_path,
+        });
     }
+    Ok(Some(sources))
+}
+
+/// Only the assembly consumer requires a temporary map. Preserve the
+/// distinction between no selector and an explicit empty selection.
+pub(crate) fn architecture_sources(
+    host: &Path,
+    install: &Path,
+) -> Result<Option<tempfile::NamedTempFile>> {
+    let Some(files) = select(host, install, Path::new("git"))? else {
+        return Ok(None);
+    };
+    let sources: BTreeMap<_, _> = files
+        .into_iter()
+        .map(|f| (f.relative_path, f.full_path))
+        .collect();
     let file = tempfile::NamedTempFile::new()?;
     serde_json::to_writer(file.as_file(), &sources)?;
     Ok(Some(file))

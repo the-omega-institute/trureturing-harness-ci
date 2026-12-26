@@ -187,6 +187,25 @@ sources and storage are outside these proofs.
 
 ## Source selection
 
+Call `registered_sources(checkout, install, git)` once at the start of
+an invocation. Supply the actual working directory, authenticated install
+root and trusted Git executable as absolute paths. Pass the resulting
+slice to `native::ProjectInputs::registered`. An empty slice leaves all
+lookups to the checkout. The selector returns file locations in catalog
+key order. It reads neither the source bodies nor a test assembly. Only
+the installed assembly consumer needs a temporary JSON map.
+
+The three Git queries list cached paths, staged deletions and untracked
+paths under `tools` in that order. Even when a staged deletion reappears
+as an untracked file, the registered map omits it. Individual inventory
+queries still observe the invoking checkout afresh. Selection stops at
+the first failed query. Each query uses the checkout supervisor's
+120-second deadline and 64 MiB diagnostic limit. The selector opens
+only regular files for pins, inventories, catalogs and cached archives.
+Verus covers the choice of catalog and path precedence given the input
+facts. Filesystem observations, Git output, hashes and parsing are
+external to these proofs.
+
 `Meta/admission-selftest/source.json` chooses the revision and pins its
 inventory. Earlier checkouts can select a revision with
 `Meta/tools-release.json`. The package includes four inventories, their

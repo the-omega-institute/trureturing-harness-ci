@@ -198,6 +198,35 @@ pub fn architecture_input(candidate: bool, checkout_file: bool) -> (input: Archi
     }
 }
 
+/// The Git index and deletions both outrank re-created untracked files.
+pub fn registered_input(cached: bool, deleted: bool, installed: bool, untracked: bool)
+    -> (input: ArchitectureInput)
+    ensures
+        (input is Candidate) == (cached || deleted),
+        (input is CheckoutFile) == (!cached && !deleted && (installed || untracked)),
+        (input is Issued) == (!cached && !deleted && !installed && !untracked),
+{
+    architecture_input(cached || deleted, installed || untracked)
+}
+
+#[derive(Debug, PartialEq, Eq)]
+pub(crate) enum Catalog {
+    Selected,
+    Historical,
+    Absent,
+}
+
+pub(crate) fn catalog(selected: bool, historical: bool) -> (result: Catalog)
+    ensures
+        (result is Selected) == selected,
+        (result is Historical) == (!selected && historical),
+        (result is Absent) == (!selected && !historical),
+{
+    if selected { Catalog::Selected }
+    else if historical { Catalog::Historical }
+    else { Catalog::Absent }
+}
+
 pub type RegisteredName = &'static str;
 
 pub const ARCHITECTURE_PROJECT: RegisteredName =

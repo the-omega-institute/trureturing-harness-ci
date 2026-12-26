@@ -23,16 +23,36 @@ fn sha(data: &[u8]) -> String {
 }
 
 fn git(args: &[String]) {
-    let host = env::current_dir().unwrap();
+    let executable = PathBuf::from(env::args_os().next().unwrap());
+    let host = if executable.is_absolute() {
+        executable.parent().unwrap().to_owned()
+    } else {
+        env::current_dir().unwrap()
+    };
     assert_eq!(args[0], "-C");
     assert_eq!(Path::new(&args[1]), host);
-    let paths = match args[2..].join(" ").as_str() {
+    let request = args[2..].join(" ");
+    let paths = match request.as_str() {
         "ls-files --cached -z -- tools" => b"tools/tracked\0".as_slice(),
         "diff --cached --no-renames --diff-filter=D --name-only -z -- tools" => b"tools/deleted\0",
-        "ls-files --others --exclude-standard -z -- tools" => b"tools/local\0",
+        "ls-files --others --exclude-standard -z -- tools" => {
+            b"tools/local\0tools/deleted\0tools/local\0"
+        }
         other => panic!("unexpected Git request {other}"),
     };
-    if env::var_os("FAIL_GIT").is_some() {
+    writeln!(
+        fs::OpenOptions::new()
+            .append(true)
+            .create(true)
+            .open(host.join("git-requests"))
+            .unwrap(),
+        "{request}"
+    )
+    .unwrap();
+    if host.join("bad-path").exists() {
+        std::io::stdout().write_all(b"tools/\xff\0").unwrap();
+    }
+    if env::var_os("FAIL_GIT").is_some() || (args[2] == "diff" && host.join("fail-diff").exists()) {
         eprintln!("index unavailable");
         exit(22);
     }
@@ -381,6 +401,15 @@ fn main() {
         String::from_utf8(result.stderr).unwrap()
     };
     let project = [ARCHITECTURE_PROJECT];
+    let git = host.join("git");
+    let sources = || trureturing_architecture_project::registered_sources(&host, &install, &git);
+    assert!(sources().unwrap().is_empty());
+    assert!(
+        trureturing_architecture_project::registered_sources(&host.join("absent"), &install, &git)
+            .is_err()
+    );
+    let requests = host.join("git-requests");
+    assert!(!requests.exists());
     for args in [
         &[][..],
         &["../wrong"],
@@ -395,6 +424,48 @@ fn main() {
         &pointer,
         json!({"source":version,"inventory_sha256":sha(inventory.as_bytes())}).to_string(),
     );
+    let expected = |solution| {
+        vec![
+            architecture_checkout::File {
+                relative_path: "tools/StrataLint.sln".into(),
+                full_path: solution,
+            },
+            architecture_checkout::File {
+                relative_path: "tools/local".into(),
+                full_path: host.join("tools/local"),
+            },
+        ]
+    };
+    let issued = expected(install.join("architecture-sources").join("a".repeat(64)));
+    put(host.join("tools/deleted"), b"recreated");
+    assert!(
+        trureturing_architecture_project::registered_sources(&host, &install, Path::new("git"))
+            .is_err()
+    );
+    assert!(
+        trureturing_architecture_project::registered_sources(&host, &install, &host.join("absent"))
+            .is_err()
+    );
+    assert!(!requests.exists());
+    assert_eq!(sources().unwrap(), issued);
+    let ordered = concat!(
+        "ls-files --cached -z -- tools\n",
+        "diff --cached --no-renames --diff-filter=D --name-only -z -- tools\n",
+        "ls-files --others --exclude-standard -z -- tools\n",
+    );
+    assert_eq!(fs::read_to_string(&requests).unwrap(), ordered);
+    put(&requests, []);
+    put(host.join("fail-diff"), []);
+    assert_eq!(sources().unwrap_err().to_string(), "index unavailable\n");
+    assert_eq!(
+        fs::read_to_string(&requests).unwrap(),
+        ordered.split_once("ls-files --others").unwrap().0
+    );
+    fs::remove_file(host.join("fail-diff")).unwrap();
+    put(host.join("bad-path"), []);
+    assert!(sources().is_err());
+    fs::remove_file(host.join("bad-path")).unwrap();
+    assert_eq!(sources().unwrap(), issued);
     run(&project, &[], 0);
     let retained = ("TEST_RESULTS_DIRECTORY", "results");
     run(&project, &[retained, ("FAIL_SUITE", "yes")], 17);
@@ -413,6 +484,14 @@ fn main() {
     );
     assert!(run(&project, &[("FAIL_GIT", "yes")], 2).contains("index unavailable"));
     put(&inventory_path, "damaged");
+    put(&requests, []);
+    assert!(
+        sources()
+            .unwrap_err()
+            .to_string()
+            .contains("inventory differs")
+    );
+    assert!(fs::read(&requests).unwrap().is_empty());
     assert!(run(&project, &[], 2).contains("installed selftest inventory differs"));
     put(&inventory_path, &inventory);
     put(
@@ -444,11 +523,28 @@ fn main() {
     // even when its archive is present and authentic.
     run(&project, &[], 0);
     put(&cache, b"archive");
+    assert_eq!(sources().unwrap(), issued);
     run(&project, &[], 0);
     fs::remove_file(pointer).unwrap();
     put(&cache, b"wrong");
     assert!(run(&project, &[], 2).contains("archive digest mismatch"));
-    put(cache, b"archive");
+    assert!(
+        sources()
+            .unwrap_err()
+            .to_string()
+            .contains("archive digest mismatch")
+    );
+    put(&cache, b"archive");
+    assert_eq!(
+        sources().unwrap(),
+        expected(host.join("tools/StrataLint.sln"))
+    );
+    fs::remove_file(&cache).unwrap();
+    // A non-regular target must fail before a read.
+    symlink("/dev/null", &cache).unwrap();
+    assert!(sources().unwrap_err().to_string().contains("non-regular"));
+    fs::remove_file(&cache).unwrap();
+    put(&cache, b"archive");
     run(&project, &[("HISTORICAL", "1")], 0);
     fs::remove_file(&verifier).unwrap();
     assert!(run(&project, &[], 2).contains("missing installed project-test file"));
