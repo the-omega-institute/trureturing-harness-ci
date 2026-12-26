@@ -164,6 +164,16 @@ pub(crate) fn guard_output(install: &Path, output: &Path) -> Result<()> {
             return Err(format!("report would create the input path {}", path.display()).into());
         }
     }
+    for group in ["framework", "application"] {
+        let scope = directory.join(group);
+        if native::conflicts_with_member(output, &scope)? {
+            return Err(format!(
+                "report would prevent restoring tables in {}",
+                scope.display()
+            )
+            .into());
+        }
+    }
     Ok(())
 }
 
@@ -306,7 +316,24 @@ mod tests {
             assert!(!path.exists());
             fs::write(&path, b"unselected").unwrap();
         }
-        let output = host.join("reports");
+        for group in ["application", "framework"] {
+            let directory = refs.join(group);
+            let path = directory.join("Engine.ecma335");
+            assert!(guard_output(&install, &path).is_err());
+            fs::create_dir(&directory).unwrap();
+            for parent in [&alias, &refs] {
+                let output = parent
+                    .join(group)
+                    .join("Engine.ecma335/../../../../outside");
+                assert!(guard_output(&install, &output).is_err());
+                assert!(run_plan(&install, host, &git, &graph, Some(&output)).is_err());
+                assert!(!path.exists() && !host.join("outside").exists());
+            }
+            assert!(guard_output(&install, &directory.join("Engine.ECMA335/logs")).is_err());
+            guard_output(&install, &directory.join("reports/logs")).unwrap();
+            fs::write(&path, b"restored").unwrap();
+        }
+        let output = host.join("reports/Engine.ecma335");
         assert_eq!(
             run_plan(&install, host, &git, &graph, Some(&output))
                 .unwrap()

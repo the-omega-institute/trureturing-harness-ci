@@ -418,6 +418,26 @@ fn bare_installation(host: &Path, binary: &Path) {
     assert!(run(&EMPTY, &[(EXPORT, "../zero")], 2).contains("TEST_EVIDENCE_FAILED"));
     check_report(&host.join("../zero"), None);
 
+    let references = binary.parent().unwrap().join("architecture-reference");
+    for group in ["framework", "application"] {
+        let root = references.join(group);
+        fs::create_dir_all(&root).unwrap();
+        let alias = host.join(group);
+        symlink(&root, &alias).unwrap();
+        let table = root.join("StrataLint.Engine.ecma335");
+        let output = alias.join("StrataLint.Engine.ecma335/../../../../outside");
+        for filter in [&EMPTY, &SELECTED] {
+            run(filter, &[(EXPORT, output.to_str().unwrap())], 2);
+            assert!(!table.exists());
+            assert!(!host.join("../outside").exists());
+        }
+        fs::write(&table, b"repair").unwrap();
+        fs::remove_file(&table).unwrap();
+        fs::remove_file(alias).unwrap();
+        fs::remove_dir(&root).unwrap();
+    }
+    fs::remove_dir(references).unwrap();
+
     put(&solution, "broken");
     run(&SELECTED, &[(EXPORT, "../failed")], 1);
     check_report(&host.join("../failed"), Some("Failed"));

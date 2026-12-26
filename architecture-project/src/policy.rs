@@ -108,6 +108,13 @@ pub(crate) fn same_parent(
     input_device == report_device && input_inode == report_inode
 }
 
+/// Only direct table members in the installed groups are reserved.
+pub(crate) fn member_conflict(same_group: bool, direct: bool, table: bool) -> (reject: bool)
+    ensures reject == (same_group && direct && table),
+{
+    same_group && direct && table
+}
+
 pub(crate) enum DirectoryStep {
     Protect,
     Dangling,

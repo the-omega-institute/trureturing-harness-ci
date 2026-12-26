@@ -762,14 +762,58 @@ impl Missing {
 }
 
 fn supplies_missing_directory(output: &Path, input: &Path, lookup: Lookup) -> io::Result<bool> {
+    let Some(source) = missing_directory(input, lookup)? else {
+        return Ok(false);
+    };
+    plans_directory(output, |dir, tail| tail == source.tail && source.under(dir))
+}
+
+// A filter can exclude both manifests. Reserve the member namespace by
+// directory identity so a later installation can restore missing tables
+// even when the output goes through an alias or leaves the group via "..".
+pub(crate) fn conflicts_with_member(output: &Path, group: &Path) -> io::Result<bool> {
+    use std::os::unix::fs::MetadataExt;
+
+    let group = checkout::probe_root(group).map_err(io::Error::other)?;
+    let root = match fs::metadata(&group) {
+        Ok(meta) if meta.is_dir() => meta,
+        Err(e) if e.kind() == io::ErrorKind::NotFound => {
+            return supplies_missing_directory(output, &group, Lookup::Direct);
+        }
+        Ok(_) => return Ok(false),
+        Err(e)
+            if matches!(
+                Errno::from_io_error(&e),
+                Some(
+                    Errno::NOTDIR | Errno::ACCESS | Errno::PERM | Errno::LOOP | Errno::NAMETOOLONG
+                )
+            ) =>
+        {
+            return Ok(false);
+        }
+        Err(e) => return Err(e),
+    };
+    plans_directory(output, |parent, tail| {
+        let member = tail
+            .extension()
+            .is_some_and(|e| e.eq_ignore_ascii_case("ecma335"));
+        policy::member_conflict(
+            policy::same_parent(root.dev(), root.ino(), parent.dev(), parent.ino()),
+            tail.parent() == Some(Path::new("")),
+            member,
+        )
+    })
+}
+
+fn plans_directory(
+    output: &Path,
+    conflict: impl Fn(&fs::Metadata, &Path) -> bool,
+) -> io::Result<bool> {
     use policy::DirectoryStep;
     use rustix::fs::{CWD, Mode, openat, readlinkat};
     use std::ffi::OsString;
     use std::os::unix::ffi::OsStringExt;
 
-    let Some(source) = missing_directory(input, lookup)? else {
-        return Ok(false);
-    };
     let flags = directory_flags();
     let mut parent = fs::File::from(openat(CWD, "/", flags, Mode::empty())?);
     let mut tail = PathBuf::new();
@@ -820,7 +864,7 @@ fn supplies_missing_directory(output: &Path, input: &Path, lookup: Lookup) -> io
 
         tail.push(name);
         let directory = parent.metadata()?;
-        let collision = tail == source.tail && source.under(&directory);
+        let collision = conflict(&directory, &tail);
         let supplied = !may_create
             && planned
                 .iter()
