@@ -88,6 +88,25 @@ impl graph::binding::CensusReferences for CensusCatalog {
     fn occupied_roots(&self) -> &std::collections::BTreeSet<String> {
         self.0.occupied_roots()
     }
+
+    fn public_interfaces(&self) -> Option<&std::collections::BTreeSet<String>> {
+        Some(self.0.public_interfaces())
+    }
+
+    fn extension_facts(&self) -> Option<graph::binding::ExtensionFacts> {
+        let facts = self.0.extension_facts().ok()?;
+        Some(graph::binding::ExtensionFacts {
+            string_comparison_ordinal: facts.string_comparison_ordinal,
+            string_starts_with: facts.string_starts_with,
+            immutable_enumerable: facts.immutable_enumerable,
+            hash_set_read_only: facts.hash_set_read_only,
+            string_comparer_ordinal: facts.string_comparer_ordinal,
+            enumerable_select: facts.enumerable_select,
+            immutable_select: facts.immutable_select,
+            to_immutable_array: facts.to_immutable_array,
+            to_hash_set: facts.to_hash_set,
+        })
+    }
 }
 
 impl ProjectInputs<'_> {
@@ -108,38 +127,32 @@ impl ProjectInputs<'_> {
 
     fn census(self, pins: crate::platform::PinnedReferences<'_>) -> Row {
         let method = &census::METHOD;
-        let files = match self.inventory() {
-            Ok(files) => files,
-            Err(result) => {
-                return Row {
-                    assembly: method.assembly,
-                    class_name: method.class_name,
-                    method_name: method.method_name,
-                    test_id: method.test_id,
-                    display_name: method.display_name(),
-                    result,
-                };
-            }
-        };
-        let selected: Vec<_> = files
-            .iter()
-            .map(|file| census::File {
-                relative_path: &file.relative_path,
-                full_path: &file.full_path,
-            })
-            .collect();
-        let observed = method.execute_graph_with(&selected, || {
-            pins.for_project(self.assemblies)?
-                .facts()
-                .map(CensusCatalog)
-        });
+        let result = self.inventory().map_or_else(
+            |failure| failure,
+            |files| {
+                let selected: Vec<_> = files
+                    .iter()
+                    .map(|file| census::File {
+                        relative_path: &file.relative_path,
+                        full_path: &file.full_path,
+                    })
+                    .collect();
+                method
+                    .decide_graph_with(&selected, || {
+                        pins.for_project(self.assemblies)?
+                            .facts()
+                            .map(CensusCatalog)
+                    })
+                    .into()
+            },
+        );
         Row {
-            assembly: observed.assembly,
-            class_name: observed.class_name,
-            method_name: observed.method_name,
-            test_id: observed.test_id,
-            display_name: observed.display_name,
-            result: observed.outcome.into(),
+            assembly: method.assembly,
+            class_name: method.class_name,
+            method_name: method.method_name,
+            test_id: method.test_id,
+            display_name: method.display_name(),
+            result,
         }
     }
 

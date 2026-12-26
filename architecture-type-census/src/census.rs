@@ -67,7 +67,8 @@ impl<'a> Candidate<'a> {
 pub(crate) fn inspect(
     sources: &[Source<'_>],
     bound: Vec<BoundFile>,
-) -> Result<Vec<Finding>, String> {
+    unresolved: Option<String>,
+) -> Result<(Outcome, Vec<Finding>), String> {
     if sources.len() != bound.len() {
         return Err(format!(
             "expected {} bound sources, received {}",
@@ -124,16 +125,37 @@ pub(crate) fn inspect(
             }
         }
     }
-    let mut findings: Vec<_> = candidates
-        .into_iter()
-        .filter_map(Candidate::finding)
-        .collect();
+    let mut covered = Vec::with_capacity(indices.len());
+    let mut findings = Vec::new();
+    for ty in candidates {
+        let finding = ty.finding();
+        covered.push(
+            finding
+                .as_ref()
+                .is_none_or(|f| f.allowlist_reason.is_some()),
+        );
+        findings.extend(finding);
+    }
+    let verdict = policy::decide(indices.len(), &covered, unresolved.is_some());
     findings.sort_by(|a, b| {
         a.qualified_name
             .encode_utf16()
             .cmp(b.qualified_name.encode_utf16())
     });
-    Ok(findings)
+    let outcome = match verdict {
+        policy::Verdict::Pass => {
+            // Do not export a provisional list even when the verdict is final.
+            if unresolved.is_some() {
+                findings.clear();
+            }
+            Outcome::Passed
+        }
+        policy::Verdict::Fail => failure(&findings),
+        policy::Verdict::Incomplete => {
+            return Err(unresolved.unwrap_or_else(|| "incomplete candidate set".to_owned()));
+        }
+    };
+    Ok((outcome, findings))
 }
 
 fn format_finding(finding: &Finding) -> String {
@@ -153,14 +175,7 @@ fn format_finding(finding: &Finding) -> String {
     )
 }
 
-pub(crate) fn assertion(findings: &[Finding]) -> Outcome {
-    let allowed: Vec<_> = findings
-        .iter()
-        .map(|f| f.allowlist_reason.is_some())
-        .collect();
-    if policy::passes(&allowed) {
-        return Outcome::Passed;
-    }
+fn failure(findings: &[Finding]) -> Outcome {
     let newline = if cfg!(windows) { "\r\n" } else { "\n" };
     let lines = findings
         .iter()

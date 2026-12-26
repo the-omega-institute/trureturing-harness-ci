@@ -82,6 +82,13 @@ pub struct Observation {
     pub census: Vec<Finding>,
 }
 
+fn read_sources<'a>(files: &[File<'a>]) -> Result<Vec<Source<'a>>, Outcome> {
+    source::read(files).map_err(|message| Outcome::Failed {
+        kind: FailureKind::InvalidOperation,
+        message,
+    })
+}
+
 pub struct Method {
     pub assembly: &'static str,
     pub class_name: &'static str,
@@ -109,20 +116,12 @@ impl Method {
         files: &[File<'_>],
         resolve: impl FnOnce(&[Source<'_>], &str) -> Result<Vec<BoundFile>, String>,
     ) -> Observation {
-        let result = source::read(files)
-            .map_err(|message| Outcome::Failed {
-                kind: FailureKind::InvalidOperation,
-                message,
-            })
-            .and_then(|sources| {
-                let bound = resolve(&sources, IMPLICIT_USINGS)
-                    .map_err(|message| Outcome::Error { message })?;
-                census::inspect(&sources, bound).map_err(|message| Outcome::Error { message })
-            });
-        let (outcome, census) = match result {
-            Ok(findings) => (census::assertion(&findings), findings),
-            Err(error) => (error, Vec::new()),
-        };
+        let result = read_sources(files).and_then(|sources| {
+            let bound =
+                resolve(&sources, IMPLICIT_USINGS).map_err(|message| Outcome::Error { message })?;
+            census::inspect(&sources, bound, None).map_err(|message| Outcome::Error { message })
+        });
+        let (outcome, census) = result.unwrap_or_else(|error| (error, Vec::new()));
         Observation {
             assembly: self.assembly,
             class_name: self.class_name,

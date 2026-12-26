@@ -1225,3 +1225,222 @@ fn resolve_parents_before_following_aliases_when_reading_selected_sources() {
         }
     }
 }
+
+fn decision(rows: &[(&str, &str)]) -> Outcome {
+    with_files(rows, |files| {
+        METHOD.decide_graph_with(files, || Ok(catalog()))
+    })
+}
+
+#[test]
+fn assertion_can_finish_with_positive_evidence_while_the_full_list_is_unknown() {
+    let owner = (PROD, "public class Kept {}");
+    let use_site = (USE, "class D { Kept k; }");
+    let unknown = (
+        "Blueprint/Else.cs",
+        "class Other { void Run() { Unknown(); } }",
+    );
+    let test = ("tools/tests/Test.cs", use_site.1);
+    for rows in [[owner, unknown, use_site], [use_site, owner, unknown]] {
+        let strict = graph(&rows);
+        assert!(matches!(strict.outcome, Outcome::Error { .. }));
+        assert!(strict.census.is_empty());
+        assert_eq!(decision(&rows), Outcome::Passed);
+    }
+    for rows in [
+        vec![owner, unknown],
+        vec![test, owner, unknown],
+        vec![unknown, owner, (USE, "class D<Kept> { Kept k; }")],
+        vec![
+            unknown,
+            owner,
+            use_site,
+            ("tools/StrataLint.Engine/After.cs", "class After {}"),
+        ],
+    ] {
+        let result = decision(&rows);
+        assert!(
+            matches!(result, Outcome::Error { .. }),
+            "{rows:?} {result:?}"
+        );
+    }
+    for rows in [vec![owner], vec![test, owner]] {
+        let result = decision(&rows);
+        assert_eq!(result, graph(&rows).outcome);
+        assert!(matches!(
+            result,
+            Outcome::Failed {
+                kind: FailureKind::Assertion,
+                ..
+            }
+        ));
+    }
+    assert_eq!(decision(&[test, owner, use_site, unknown]), Outcome::Passed);
+}
+
+#[test]
+fn allowance_and_runtime_only_discharge_their_own_declarations() {
+    let allowed = (
+        PROD,
+        "namespace StrataLint.Scribe { public class QuestPdfWriter {} }",
+    );
+    let runtime = (
+        "tools/StrataLint.Cli/P.cs",
+        "class P { public static void Main() {} }",
+    );
+    let unknown = (USE, "class D { int M() => Unknown(); }");
+    let other = ("tools/StrataLint.Scribe/Q.cs", "class QuestPdfWriter {}");
+    assert_eq!(decision(&[runtime, allowed, unknown]), Outcome::Passed);
+    assert!(matches!(
+        decision(&[other, runtime, allowed, unknown]),
+        Outcome::Error { .. }
+    ));
+    let result = decision(&[other, runtime, allowed]);
+    assert_eq!(result, graph(&[other, runtime, allowed]).outcome);
+    assert!(
+        matches!(result, Outcome::Failed {kind: FailureKind::Assertion, message}
+        if message.contains("allowlisted:") && message.contains(other.0))
+    );
+    let private = (runtime.0, "class P { private static void Main() {} }");
+    assert!(matches!(
+        decision(&[private, allowed, unknown]),
+        Outcome::Error { .. }
+    ));
+}
+
+#[test]
+fn covered_types_cannot_hide_invalid_structure_or_missing_inputs() {
+    let owner = (PROD, "public class Kept {}");
+    let positive = (USE, "class D { Kept f; }");
+    for unexpected in [
+        "class Broken {",
+        "class C {} using Absent.Name;",
+        "#if false\nclass Bad {}\n#endif",
+        "using static Missing.Lib; class App {}",
+    ] {
+        let failure = decision(&[owner, positive, ("Blueprint/Other.cs", unexpected)]);
+        assert!(
+            matches!(failure, Outcome::Error { .. }),
+            "{unexpected}: {failure:?}"
+        );
+    }
+    with_files(&[owner, positive], |files| {
+        let issue = || Err::<Catalog, _>("invalid reference pin".to_owned());
+        assert_eq!(
+            METHOD.decide_graph_with(files, issue),
+            Outcome::Error {
+                message: "invalid reference pin".into()
+            }
+        );
+        fs::remove_file(files[0].full_path).unwrap();
+        let failure = METHOD.decide_graph_with::<Catalog>(files, || panic!("acquired before read"));
+        assert!(matches!(
+            failure,
+            Outcome::Failed {
+                kind: FailureKind::InvalidOperation,
+                ..
+            }
+        ));
+        fs::write(files[0].full_path, owner.1).unwrap();
+        assert_eq!(
+            METHOD.decide_graph_with(files, || Ok(catalog())),
+            Outcome::Passed
+        );
+    });
+}
+
+#[test]
+fn record_structs_are_candidates_in_both_queries() {
+    let owner = (PROD, "public readonly record struct Ticket(int Key);");
+    let used = [owner, (USE, "class C { Ticket f; }")];
+    assert_eq!(decision(&used), Outcome::Passed);
+    assert_eq!(graph(&used).outcome, Outcome::Passed);
+    assert!(matches!(decision(&[owner]), Outcome::Failed {
+        kind: FailureKind::Assertion, message
+    } if message.contains("Ticket")));
+}
+
+#[test]
+fn a_conditional_reference_cannot_complete_the_production_set() {
+    let owner = (
+        PROD,
+        "class Host { private class Detail {} void M() {\n#if false\nDetail x;\n#endif\n} }",
+    );
+    let caller = (USE, "class Use { private Host Read()=>null; }");
+    assert!(matches!(decision(&[owner, caller]), Outcome::Error { .. }));
+}
+
+#[test]
+fn extension_group_credits_only_external_non_test_calls() {
+    let receiver = ("R.cs", "class R {}");
+    let group = (
+        PROD,
+        "static class E { extension(R) { public static int F() => 1; } }",
+    );
+    let caller = (USE, "class C { static int Run() => R.F(); }");
+    let observed = decision(&[receiver, group, caller]);
+    assert_eq!(observed, Outcome::Passed);
+    let inside = (
+        PROD,
+        "static class E { extension(R) { public static int F() => 1; }
+        class C { static int Run() => R.F(); } }",
+    );
+    for rows in [
+        vec![receiver, inside],
+        vec![receiver, group, ("tools/tests/Use.cs", caller.1)],
+        vec![
+            ("R.cs", "class R { public static int F() => 1; }"),
+            group,
+            caller,
+        ],
+    ] {
+        assert_ne!(decision(&rows), Outcome::Passed, "{rows:?}");
+    }
+    assert_eq!(decision(&[receiver, group, caller]), Outcome::Passed);
+}
+
+#[test]
+fn a_string_extension_needs_a_proven_overload_and_the_original_receiver() {
+    use architecture_source_graph::binding::{CensusReferences, ExtensionFacts};
+    struct RefSet(Catalog, bool);
+    impl CensusReferences for RefSet {
+        fn public_types(&self) -> &[String] {
+            &self.0.public
+        }
+        fn occupied_roots(&self) -> &std::collections::BTreeSet<String> {
+            &self.0.roots
+        }
+        fn extension_facts(&self) -> Option<ExtensionFacts> {
+            self.1.then_some(ExtensionFacts {
+                string_comparison_ordinal: true,
+                string_starts_with: true,
+                ..ExtensionFacts::default()
+            })
+        }
+    }
+    let owner = (PROD, "namespace N; static class E {
+        public static bool StartsWith(this string s, IEnumerable<string> xs, StringComparison c) => false;
+    }");
+    let check = |arg: &str, verified: bool| {
+        let caller = format!(
+            "namespace N; class C {{ bool Use(string x) => x.StartsWith({arg}, StringComparison.Ordinal); }}"
+        );
+        let mut refs = catalog();
+        refs.public.extend(
+            [
+                "System.StringComparison",
+                "System.Boolean",
+                "System.Collections.Generic.IEnumerable`1",
+            ]
+            .map(String::from),
+        );
+        with_files(&[owner, (USE, &caller)], |files| {
+            METHOD.decide_graph_with(files, || Ok(RefSet(refs, verified)))
+        })
+    };
+    let array = r#"new[] {"a","b"}"#;
+    assert_eq!(check(array, true), Outcome::Passed);
+    assert_ne!(check(array, false), Outcome::Passed);
+    assert_ne!(check(r#""a""#, true), Outcome::Passed);
+    assert_eq!(check(array, true), Outcome::Passed);
+}

@@ -79,9 +79,12 @@ Only [`native::execute_pinned`](src/native.rs) routes all 53 cases from 47
 methods. It runs [the type census](../architecture-type-census/README.md)
 on a fresh ordered file enumeration, including Blueprint. It reads the
 selected sources before acquiring the reference facts in one pass.
-Every selected case requires exactly one producer. A missing binding
-produces an Error even if the other 52 cases pass. The runner continues
-independent cases, returns exit 2, and counts only completed outcomes
+Every selected case requires exactly one producer. The census uses
+confirmed interface identities and extension relationships from that
+selection. A missing binding contributes no reference. If any non-exempt
+production type still needs a witness, an unresolved use produces an
+Error even if the other 52 cases pass. The runner continues independent
+cases, returns exit 2, and counts only completed outcomes
 in its executed case and method totals. An exported TRX retains the Error
 row. The graph still supports a subset of C# expressions.
 
@@ -179,8 +182,8 @@ Verus checks the supplied counts, public visibility and interface kind,
 root classification, byte boundaries and export parent decisions.
 The table walk and set construction remain outside the proof.
 
-Reference failures and incomplete binding produce an Error with exit 2
-and no executed case. Project and source failures take precedence and
+A reference failure or a binding gap that prevents a decision produces
+an Error with exit 2 and no executed case. Project and source failures take precedence and
 produce Failed with exit 1. Reports retain the selected row in both
 cases when the destination is independent of the inputs. For a new
 directory, the export preflight checks the paths in the registered

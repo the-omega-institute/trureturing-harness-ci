@@ -259,8 +259,24 @@ fn all(flags: &[bool]) -> (yes: bool)
     true
 }
 
+pub open spec fn needs_finding(entry: bool, paths: Seq<bool>) -> bool {
+    !entry && (forall|j: int| 0 <= j < paths.len() ==> #[trigger] paths[j])
+}
+
+/// With the declaration set fixed, further reference observations can
+/// only remove findings. This also covers a runtime entry with no uses.
+pub proof fn stable_witness(entry: bool, known: Seq<bool>, extra: Seq<bool>)
+    requires !needs_finding(entry, known),
+    ensures !needs_finding(entry, known + extra),
+{
+    if !entry {
+        let j = choose|j: int| 0 <= j < known.len() && !#[trigger] known[j];
+        assert((known + extra)[j] == known[j]);
+    }
+}
+
 pub fn report(entry: bool, test_paths: &[bool]) -> (yes: bool)
-    ensures yes == (!entry && (forall|j: int| 0 <= j < test_paths.len() ==> #[trigger] test_paths@[j])),
+    ensures yes == needs_finding(entry, test_paths@),
 {
     !entry && all(test_paths)
 }
@@ -271,10 +287,23 @@ pub fn allowed(name: &[u8]) -> (yes: bool)
     equal(name, "StrataLint.Scribe.QuestPdfWriter".as_bytes())
 }
 
-pub fn passes(allowances: &[bool]) -> (yes: bool)
-    ensures yes == (forall|j: int| 0 <= j < allowances.len() ==> #[trigger] allowances@[j]),
+pub enum Verdict { Pass, Fail, Incomplete }
+
+/// One flag per distinct production candidate in declaration order.
+/// Missing evidence for a use can only affect uncovered candidates.
+pub fn decide(expected: usize, covered: &[bool], unresolved: bool) -> (v: Verdict)
+    ensures
+        matches!(v, Verdict::Pass) == (expected == covered.len() && forall|j: int|
+            0 <= j < expected ==> #[trigger] covered@[j]),
+        matches!(v, Verdict::Fail) == (expected == covered.len() && !unresolved && exists|j: int|
+            0 <= j < expected && !#[trigger] covered@[j]),
+        matches!(v, Verdict::Incomplete) == (expected != covered.len() || (unresolved && exists|j: int|
+            0 <= j < covered.len() && !#[trigger] covered@[j])),
 {
-    all(allowances)
+    if expected != covered.len() { Verdict::Incomplete }
+    else if all(covered) { Verdict::Pass }
+    else if unresolved { Verdict::Incomplete }
+    else { Verdict::Fail }
 }
 
 } // verus!
