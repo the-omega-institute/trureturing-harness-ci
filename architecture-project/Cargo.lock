@@ -1079,7 +1079,19 @@ dependencies = [
  "tempfile",
  "trureturing-architecture-cold-build",
  "trureturing-architecture-policy",
+ "trureturing-architecture-type-census",
  "trx-writer",
+ "verus_builtin_macros",
+]
+
+[[package]]
+name = "trureturing-architecture-type-census"
+version = "0.1.0-alpha.1"
+dependencies = [
+ "architecture-checkout",
+ "architecture-source-graph",
+ "tree-sitter",
+ "tree-sitter-c-sharp",
  "verus_builtin_macros",
 ]
 

@@ -3,12 +3,14 @@ on:
   pull_request:
     paths:
       - 'architecture-type-census/**'
+      - 'architecture-checkout/**'
       - '.github/workflows/architecture-type-census.yml'
       - '.config/mise/conf.d/chrono-harness.toml'
   push:
     branches: [dev]
     paths:
       - 'architecture-type-census/**'
+      - 'architecture-checkout/**'
       - '.github/workflows/architecture-type-census.yml'
       - '.config/mise/conf.d/chrono-harness.toml'
 permissions:

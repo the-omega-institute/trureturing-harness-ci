@@ -16,6 +16,16 @@ pub(crate) fn entry_route(id: &[u8], entries: bool) -> (ok: bool)
     entries == same_bytes(id, "48be99a4-083d-6755-88ed-37b7be6a4b44".as_bytes())
 }
 
+/// The type census consumes occupied roots as well as public types.
+/// Only a pinned call may route that case, even in a mixed selection.
+pub(crate) fn census_route(id: &[u8], census: bool, pinned: bool) -> (ok: bool)
+    ensures ok == ((id@ == "3eea5fe0-b031-9efc-09d3-4b5b23b71344".spec_bytes()) == census
+        && (census ==> pinned)),
+{
+    let selected = same_bytes(id, "3eea5fe0-b031-9efc-09d3-4b5b23b71344".as_bytes());
+    selected == census && (!census || pinned)
+}
+
 /// Creating the input as a directory prevents restoration. Creating
 /// its missing parent changes the observed failure on the next run.
 pub(crate) fn file_conflict(parent: bool, file: bool) -> (reject: bool)
@@ -565,6 +575,23 @@ pub enum CaseResult {
     UnsupportedSyntax(String),
     HangGuard(String),
     Error(String),
+}
+
+pub(crate) enum CensusFailure { Finding, Source, Incomplete }
+
+/// Preserve the diagnostic. A source or assertion failure counts as an
+/// execution. Incomplete resolution never supplies a verdict on source types.
+pub(crate) fn census_failure(kind: CensusFailure, message: String) -> (result: CaseResult)
+    ensures
+        kind is Finding ==> result == CaseResult::Assertion(message),
+        kind is Source ==> result == CaseResult::InvalidOperation(message),
+        kind is Incomplete ==> result == CaseResult::Error(message),
+{
+    match kind {
+        CensusFailure::Finding => CaseResult::Assertion(message),
+        CensusFailure::Source => CaseResult::InvalidOperation(message),
+        CensusFailure::Incomplete => CaseResult::Error(message),
+    }
 }
 
 impl CaseResult {

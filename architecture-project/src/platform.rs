@@ -126,14 +126,18 @@ impl PinnedReferences<'_> {
         reference_facts(self.framework.files, self.application.files)
     }
 
-    pub(crate) fn public_types(self, assemblies: &Path) -> Result<Vec<String>, String> {
+    pub(crate) fn for_project(self, assemblies: &Path) -> Result<Self, String> {
         if !policy::same_bytes(
             assemblies.as_os_str().as_encoded_bytes(),
             self.application.root.as_os_str().as_encoded_bytes(),
         ) {
             return Err("Application references do not belong to this project.".into());
         }
-        self.validate()?;
+        Ok(self)
+    }
+
+    pub(crate) fn public_types(self, assemblies: &Path) -> Result<Vec<String>, String> {
+        self.for_project(assemblies)?.validate()?;
         references(self.framework.files, self.application.files)
     }
 }

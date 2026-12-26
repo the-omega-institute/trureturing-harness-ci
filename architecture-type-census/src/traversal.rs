@@ -190,14 +190,20 @@ impl Method {
         references: &impl binding::CensusReferences,
     ) -> Observation {
         self.execute(files, |sources, implicit| {
-            let index = binding::census_declarations(&inputs(sources), implicit, references)
-                .map_err(|e| e.to_string())?;
-            traverse(
-                sources,
-                index.declarations(),
-                &mut Graph,
-                Imports::Census(&index),
-            )
+            bind_graph(sources, implicit, references)
+        })
+    }
+
+    /// Acquire both views together, only after all selected source reads succeed.
+    #[must_use]
+    pub fn execute_graph_with<R: binding::CensusReferences>(
+        &self,
+        files: &[File<'_>],
+        acquire: impl FnOnce() -> Result<R, String>,
+    ) -> Observation {
+        self.execute(files, |sources, implicit| {
+            let references = acquire()?;
+            bind_graph(sources, implicit, &references)
         })
     }
 
@@ -239,6 +245,21 @@ impl Method {
             traverse(sources, &d, bindings, imports)
         })
     }
+}
+
+fn bind_graph(
+    sources: &[Source<'_>],
+    implicit: &str,
+    references: &impl binding::CensusReferences,
+) -> Result<Vec<BoundFile>, String> {
+    let index = binding::census_declarations(&inputs(sources), implicit, references)
+        .map_err(|e| e.to_string())?;
+    traverse(
+        sources,
+        index.declarations(),
+        &mut Graph,
+        Imports::Census(&index),
+    )
 }
 
 fn inputs<'a>(sources: &'a [Source<'_>]) -> Vec<Input<'a>> {

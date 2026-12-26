@@ -3,8 +3,9 @@
 This library implements the assertion and the type census over bound observations for
 [ProductionTypesAreNotReferencedOnlyByTests](https://github.com/the-omega-institute/trureturing-tools/blob/372fa6de8bc85967fceddb2be5e3226894c80fa1/tools/tests/StrataLint.ArchitectureTests/ProductionReachability/ProductionTypesReferencedOnlyByTestsTests.cs).
 The library uses the [shared declaration index](../architecture-source-graph/src/binding.rs).
-The native graph covers a subset of expressions. Complete binding and
-project dispatch are separate integration requirements.
+The native graph covers a subset of expressions. The
+[project runner](../architecture-project/src/native.rs) maps an
+incomplete binding to an error and keeps running independent cases.
 The library has no command, fallback parser, archived answer or result exporter.
 
 ## Native graph entry
@@ -16,6 +17,12 @@ selection through `CensusReferences`. The caller owns the complete
 assembly selection. The public type list cannot establish the absence of
 an inaccessible type, a namespace or an export. Do not supplement missing
 references with assemblies from a different project.
+
+The project runner uses `METHOD.execute_graph_with(&files, acquire)` to
+acquire one reference selection after every selected source has been
+read. The closure runs exactly once if the reads succeed. A read failure
+reports a failed method without calling it. An acquisition error stops
+before binding. Both entry points use the same graph and traversal.
 
 The traversal merges bound imports and confirmed missing roots in file
 and byte order. A `MissingRoot` answer covers one identifier of one
@@ -48,6 +55,8 @@ class, method, display name and full test ID from the observation.
    At the installed checkout append only the missing registered keys after
    the live files. Propagate selection errors before calling. The library
    reads each case-sensitive `.cs` path once per call, including Blueprint.
+   The checkout reader resolves parent components before following directory
+   links and checks the file type both before and after a nonblocking open.
    A duplicate key or read failure stops before binding.
 2. Pass the distinct metadata names required by the [strict declaration
    query](../architecture-source-graph/README.md#strict-declaration-consumers).

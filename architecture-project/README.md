@@ -72,8 +72,18 @@ alongside the command inputs. The runner also selects four independent
 
 [`native::execute_referenced`](src/native.rs) additionally runs the
 [executable inventory](../architecture-entries/README.md), for 52 cases
-from 46 methods. The type census and installed command integration remain
-separate. Plans containing an unsupported case fail as a whole.
+from 46 methods. It does not accept a type census selection. Plans
+containing an unsupported case fail as a whole.
+
+Only [`native::execute_pinned`](src/native.rs) routes all 53 cases from 47
+methods. It runs [the type census](../architecture-type-census/README.md)
+on a fresh ordered file enumeration, including Blueprint. It reads the
+selected sources before acquiring both reference projections together.
+Every selected case requires exactly one producer. A missing binding
+produces an Error even if the other 52 cases pass. The runner continues
+independent cases, returns exit 2, and counts only completed outcomes
+in its executed case and method totals. An exported TRX retains the Error
+row. The graph still supports a subset of C# expressions.
 
 Supply the two authenticated [assembly inventories](src/platform.rs) for
 the exact selected framework and application. The caller establishes
@@ -108,7 +118,7 @@ the ordered prefix of rows fed to the hash and the pin and cardinality
 decisions. The issuer, path and row extraction, distinct counts, hash
 implementation, filesystem and metadata reader remain trusted.
 
-Only the inventory row requests these inputs. It enumerates Git and
+The executable inventory separately enumerates Git and
 registered files once, reads projects and selected sources, then checks
 the reference bytes before binding. Every path must be absolute without
 parent components. Each file must match the declared display identity,
@@ -117,9 +127,9 @@ within a group share one read. Conflicting entries stop binding. The sorted publ
 definitions retain CLR arity. This projection does not establish the
 absence of namespaces, nonpublic types or forwarded types.
 
-For census queries, call [`platform::reference_facts`](src/platform.rs)
-once with both authenticated inventories. Keep the returned
-`ReferenceFacts` together for the same compilation. Its `public_types()`
+For the census, the project passes a private adapter around the
+`ReferenceFacts` obtained by one call to `PinnedReferences::facts`.
+This keeps both projections in the same compilation. Its `public_types()`
 and `occupied_roots()` views share the same bytes and identity checks.
 Each top-level definition, including an inaccessible one, contributes
 its first namespace segment or its global type name without CLR arity.
@@ -143,7 +153,10 @@ and no executed case. Project and source failures take precedence and
 produce Failed with exit 1. Reports retain the selected row in both
 cases when the destination is independent of the inputs. For a new
 directory, the export preflight checks the paths in the registered
-source map and both assembly manifests only when this row is selected.
+source map and both assembly manifests when either inventory is selected.
+The project proof covers the pinned census route, classification of
+failure events and preservation of the supplied diagnostic. Acquisition,
+conversion of producer events and message formatting are tested in Rust.
 It protects each missing file and its immediate parent, including
 fallbacks that a working copy can mask. It checks paths without reading
 their contents. A conflict stops the plan before any directory creation.

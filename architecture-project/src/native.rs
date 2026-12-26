@@ -11,6 +11,7 @@ use architecture_entries as entries;
 use architecture_policy::dispatch::{self, Cardinality};
 use architecture_remote_state as remote;
 use architecture_source_graph as graph;
+use architecture_type_census as census;
 use check_fast_policy as fast;
 use rustix::io::Errno;
 use std::{
@@ -75,7 +76,73 @@ impl<'a> References<'a> {
     }
 }
 
+// Neither the public-only list nor an unpinned pair of views implements
+// this adapter. Both views come from one successful pinned read.
+struct CensusCatalog(crate::platform::ReferenceFacts);
+
+impl graph::binding::CensusReferences for CensusCatalog {
+    fn public_types(&self) -> &[String] {
+        self.0.public_types()
+    }
+
+    fn occupied_roots(&self) -> &std::collections::BTreeSet<String> {
+        self.0.occupied_roots()
+    }
+}
+
 impl ProjectInputs<'_> {
+    fn inventory(self) -> Result<Vec<checkout::File>, CaseResult> {
+        if !policy::can_query(true, self.commands.git.is_absolute()) {
+            return Err(CaseResult::Error(
+                "expected an absolute Git executable".into(),
+            ));
+        }
+        checkout::Checkout {
+            root: self.commands.checkout,
+            git: self.commands.git,
+            registered: self.registered,
+        }
+        .enumerate()
+        .map_err(Into::into)
+    }
+
+    fn census(self, pins: crate::platform::PinnedReferences<'_>) -> Row {
+        let method = &census::METHOD;
+        let files = match self.inventory() {
+            Ok(files) => files,
+            Err(result) => {
+                return Row {
+                    assembly: method.assembly,
+                    class_name: method.class_name,
+                    method_name: method.method_name,
+                    test_id: method.test_id,
+                    display_name: method.display_name(),
+                    result,
+                };
+            }
+        };
+        let selected: Vec<_> = files
+            .iter()
+            .map(|file| census::File {
+                relative_path: &file.relative_path,
+                full_path: &file.full_path,
+            })
+            .collect();
+        let observed = method.execute_graph_with(&selected, || {
+            pins.for_project(self.assemblies)?
+                .facts()
+                .map(CensusCatalog)
+        });
+        Row {
+            assembly: observed.assembly,
+            class_name: observed.class_name,
+            method_name: observed.method_name,
+            test_id: observed.test_id,
+            display_name: observed.display_name,
+            result: observed.outcome.into(),
+        }
+    }
+
     fn entries(self, method: entries::Method, catalog: References<'_>) -> Row {
         let failed = |result| Row {
             assembly: architecture_policy::ASSEMBLY,
@@ -85,19 +152,9 @@ impl ProjectInputs<'_> {
             display_name: format!("{}.{}", method.class_name, method.method_name),
             result,
         };
-        if !policy::can_query(true, self.commands.git.is_absolute()) {
-            return failed(CaseResult::Error(
-                "expected an absolute Git executable".into(),
-            ));
-        }
-        let inventory = checkout::Checkout {
-            root: self.commands.checkout,
-            git: self.commands.git,
-            registered: self.registered,
-        };
-        let files = match inventory.enumerate() {
+        let files = match self.inventory() {
             Ok(files) => files,
-            Err(error) => return failed(error.into()),
+            Err(result) => return failed(result),
         };
         let selected: Vec<_> = files
             .iter()
@@ -232,6 +289,29 @@ impl ProjectInputs<'_> {
     }
 }
 
+impl From<census::Outcome> for CaseResult {
+    fn from(outcome: census::Outcome) -> Self {
+        use policy::{CensusFailure, census_failure};
+        match outcome {
+            census::Outcome::Passed => Self::Passed,
+            census::Outcome::Failed {
+                kind: census::FailureKind::Assertion,
+                message,
+            } => census_failure(CensusFailure::Finding, message),
+            census::Outcome::Failed {
+                kind: census::FailureKind::InvalidOperation,
+                message,
+            } => census_failure(
+                CensusFailure::Source,
+                format!("System.InvalidOperationException : {message}"),
+            ),
+            census::Outcome::Error { message } => {
+                census_failure(CensusFailure::Incomplete, message)
+            }
+        }
+    }
+}
+
 impl From<checkout::Failure> for CaseResult {
     fn from(error: checkout::Failure) -> Self {
         use checkout::FailureKind as Kind;
@@ -335,6 +415,7 @@ impl From<cold::TypedOutcome> for CaseResult {
 
 #[derive(Clone, Copy)]
 enum Case<'a> {
+    Census(ProjectInputs<'a>, crate::platform::PinnedReferences<'a>),
     Entries(entries::Method, ProjectInputs<'a>, References<'a>),
     Fast(fast::ArchitectureCase, ProjectInputs<'a>),
     Graph(graph::Method),
@@ -348,6 +429,7 @@ impl Case<'_> {
     fn id(self) -> &'static str {
         match self {
             Self::Fast(method, _) => method.case().test_id(),
+            Self::Census(..) => census::METHOD.test_id,
             Self::Entries(method, ..) => method.test_id,
             Self::Graph(method) => method.test_id(),
             Self::Remote(method, _) => method.test_id,
@@ -361,6 +443,7 @@ impl Case<'_> {
         match self {
             Self::Fast(method, context) => context.fast(method),
             Self::Remote(method, context) => context.remote(method),
+            Self::Census(context, pins) => context.census(pins),
             Self::Entries(method, context, catalog) => context.entries(method, catalog),
             Self::Graph(method) => {
                 let r = method.execute();
@@ -734,11 +817,19 @@ fn guard_export(output: &Path, input: &Path, selected: &[Case<'_>]) -> io::Resul
     }
     // Filters may change between attempts. A file-only invocation must not
     // create a directory that a later copy or cold-build case requires.
-    let mut project = selected
-        .iter()
-        .any(|case| matches!(case, Case::Project(..) | Case::Fast(..) | Case::Entries(..)));
+    let mut project = selected.iter().any(|case| {
+        matches!(
+            case,
+            Case::Project(..) | Case::Fast(..) | Case::Entries(..) | Case::Census(..)
+        )
+    });
     for case in selected {
-        if let Case::Entries(_, context, catalog) = case {
+        let inventory = match *case {
+            Case::Entries(_, context, catalog) => Some((context, catalog)),
+            Case::Census(context, pins) => Some((context, References::Pinned(pins))),
+            _ => None,
+        };
+        if let Some((context, catalog)) = inventory {
             // A later invocation can select a registered fallback even if
             // a working copy or an earlier failure masks it on this run.
             let sources = context
@@ -844,8 +935,8 @@ pub fn execute_referenced(
     )
 }
 
-/// Bind inventory inputs to independently pinned runtime and release lists.
-/// The inventory validates both lists after the project and source reads.
+/// Run all 53 rows or a filtered plan. The executable inventory and type
+/// census each acquire fresh pinned references after their own source reads.
 /// Other rows do not require a reference manifest.
 pub fn execute_pinned(
     plan: &Plan,
@@ -879,6 +970,9 @@ fn execute_plan(
         table.extend(fast::ARCHITECTURE.map(|method| Case::Fast(method, source)));
         table.extend(graph::METHODS.map(Case::Graph));
         if let Some(catalog) = references {
+            if let References::Pinned(pins) = catalog {
+                table.push(Case::Census(source, pins));
+            }
             table.extend(entries::METHODS.map(|method| Case::Entries(method, source, catalog)));
         }
         table.extend(remote::CASES.map(|method| Case::Remote(method, source)));
@@ -908,6 +1002,15 @@ fn execute_plan(
             matches!(table[index], Case::Entries(..)),
         ) {
             return Err(io::Error::other("unexpected executable inventory producer"));
+        }
+        if !policy::census_route(
+            id.test_id.as_bytes(),
+            matches!(table[index], Case::Census(..)),
+            matches!(references, Some(References::Pinned(_))),
+        ) {
+            return Err(io::Error::other(
+                "unexpected production type census producer",
+            ));
         }
         selected.push(table[index]);
     }
