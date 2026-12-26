@@ -416,6 +416,12 @@
       "owner": "runtime-project",
       "kind": "build-output",
       "tracked": false
+    },
+    {
+      "path": "instruction-contract-project/target/",
+      "owner": "instruction-contract-project",
+      "kind": "build-output",
+      "tracked": false
     }
   ]
 }

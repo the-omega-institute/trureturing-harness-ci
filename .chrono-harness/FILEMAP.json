@@ -268,6 +268,10 @@
         {
           "kind": "test-execution",
           "to": "test:runtime-project-tests"
+        },
+        {
+          "kind": "test-execution",
+          "to": "test:instruction-contract-project-tests"
         }
       ]
     },
@@ -417,6 +421,10 @@
         {
           "kind": "test-execution",
           "to": "test:runtime-project-tests"
+        },
+        {
+          "kind": "test-execution",
+          "to": "test:instruction-contract-project-tests"
         }
       ]
     },
@@ -465,6 +473,10 @@
         {
           "kind": "test-execution",
           "to": "test:repository-contract-project-tests"
+        },
+        {
+          "kind": "test-execution",
+          "to": "test:instruction-contract-project-tests"
         }
       ]
     },
@@ -5003,6 +5015,10 @@
         {
           "kind": "test-execution",
           "to": "test:runtime-project-tests"
+        },
+        {
+          "kind": "test-execution",
+          "to": "test:instruction-contract-project-tests"
         }
       ]
     },
@@ -5065,6 +5081,10 @@
         {
           "kind": "test-execution",
           "to": "test:runtime-project-tests"
+        },
+        {
+          "kind": "test-execution",
+          "to": "test:instruction-contract-project-tests"
         }
       ]
     },
@@ -5101,6 +5121,10 @@
         {
           "kind": "test-execution",
           "to": "test:runtime-project-tests"
+        },
+        {
+          "kind": "test-execution",
+          "to": "test:instruction-contract-project-tests"
         }
       ]
     },
@@ -5137,6 +5161,10 @@
         {
           "kind": "test-execution",
           "to": "test:runtime-project-tests"
+        },
+        {
+          "kind": "test-execution",
+          "to": "test:instruction-contract-project-tests"
         }
       ]
     },
@@ -5325,6 +5353,10 @@
         {
           "kind": "test-execution",
           "to": "test:architecture-entries-tests"
+        },
+        {
+          "kind": "test-execution",
+          "to": "test:instruction-contract-project-tests"
         }
       ]
     },
@@ -5391,6 +5423,10 @@
         {
           "kind": "test-execution",
           "to": "test:architecture-entries-tests"
+        },
+        {
+          "kind": "test-execution",
+          "to": "test:instruction-contract-project-tests"
         }
       ]
     },
@@ -5419,6 +5455,10 @@
         {
           "kind": "test-execution",
           "to": "test:architecture-entries-tests"
+        },
+        {
+          "kind": "test-execution",
+          "to": "test:instruction-contract-project-tests"
         }
       ]
     },
@@ -5447,6 +5487,10 @@
         {
           "kind": "test-execution",
           "to": "test:architecture-entries-tests"
+        },
+        {
+          "kind": "test-execution",
+          "to": "test:instruction-contract-project-tests"
         }
       ]
     },
@@ -5475,6 +5519,10 @@
         {
           "kind": "test-execution",
           "to": "test:architecture-entries-tests"
+        },
+        {
+          "kind": "test-execution",
+          "to": "test:instruction-contract-project-tests"
         }
       ]
     },
@@ -5503,6 +5551,10 @@
         {
           "kind": "test-execution",
           "to": "test:architecture-entries-tests"
+        },
+        {
+          "kind": "test-execution",
+          "to": "test:instruction-contract-project-tests"
         }
       ]
     },
@@ -5531,6 +5583,10 @@
         {
           "kind": "test-execution",
           "to": "test:architecture-entries-tests"
+        },
+        {
+          "kind": "test-execution",
+          "to": "test:instruction-contract-project-tests"
         }
       ]
     },
@@ -13764,6 +13820,159 @@
           "to": "test:runtime-project-tests"
         }
       ]
+    },
+    {
+      "path": ".github/workflows/instruction-contract-project.yml",
+      "owner": "host",
+      "surface": "product",
+      "cost": "unmeasured",
+      "edges": []
+    },
+    {
+      "path": "instruction-contract-project/.gitignore",
+      "owner": "host",
+      "surface": "product",
+      "cost": "unmeasured",
+      "edges": []
+    },
+    {
+      "path": "instruction-contract-project/Cargo.toml",
+      "owner": "instruction-contract-project",
+      "surface": "product",
+      "cost": "unmeasured",
+      "edges": [
+        {
+          "kind": "test-execution",
+          "to": "test:instruction-contract-project-tests"
+        }
+      ]
+    },
+    {
+      "path": "instruction-contract-project/Cargo.lock",
+      "owner": "instruction-contract-project",
+      "surface": "product",
+      "cost": "unmeasured",
+      "edges": [
+        {
+          "kind": "test-execution",
+          "to": "test:instruction-contract-project-tests"
+        }
+      ]
+    },
+    {
+      "path": "instruction-contract-project/LICENSE",
+      "owner": "instruction-contract-project",
+      "surface": "product",
+      "cost": "unmeasured",
+      "edges": [
+        {
+          "kind": "test-execution",
+          "to": "test:instruction-contract-project-tests"
+        }
+      ]
+    },
+    {
+      "path": "instruction-contract-project/NOTICE",
+      "owner": "instruction-contract-project",
+      "surface": "product",
+      "cost": "unmeasured",
+      "edges": [
+        {
+          "kind": "test-execution",
+          "to": "test:instruction-contract-project-tests"
+        }
+      ]
+    },
+    {
+      "path": "instruction-contract-project/README.md",
+      "owner": "host",
+      "surface": "documentation",
+      "cost": "unmeasured",
+      "edges": []
+    },
+    {
+      "path": "instruction-contract-project/rust-toolchain.toml",
+      "owner": "instruction-contract-project",
+      "surface": "product",
+      "cost": "unmeasured",
+      "edges": [
+        {
+          "kind": "test-execution",
+          "to": "test:instruction-contract-project-tests"
+        }
+      ]
+    },
+    {
+      "path": "instruction-contract-project/src/main.rs",
+      "owner": "instruction-contract-project",
+      "surface": "product",
+      "cost": "unmeasured",
+      "edges": [
+        {
+          "kind": "test-execution",
+          "to": "test:instruction-contract-project-tests"
+        }
+      ]
+    },
+    {
+      "path": "instruction-contract-project/src/policy.rs",
+      "owner": "instruction-contract-project",
+      "surface": "product",
+      "cost": "unmeasured",
+      "edges": [
+        {
+          "kind": "test-execution",
+          "to": "test:instruction-contract-project-tests"
+        }
+      ]
+    },
+    {
+      "path": "instruction-contract-project/src/markdown.rs",
+      "owner": "instruction-contract-project",
+      "surface": "product",
+      "cost": "unmeasured",
+      "edges": [
+        {
+          "kind": "test-execution",
+          "to": "test:instruction-contract-project-tests"
+        }
+      ]
+    },
+    {
+      "path": "instruction-contract-project/src/prose.rs",
+      "owner": "instruction-contract-project",
+      "surface": "product",
+      "cost": "unmeasured",
+      "edges": [
+        {
+          "kind": "test-execution",
+          "to": "test:instruction-contract-project-tests"
+        }
+      ]
+    },
+    {
+      "path": "instruction-contract-project/src/cases.rs",
+      "owner": "instruction-contract-project",
+      "surface": "product",
+      "cost": "unmeasured",
+      "edges": [
+        {
+          "kind": "test-execution",
+          "to": "test:instruction-contract-project-tests"
+        }
+      ]
+    },
+    {
+      "path": "instruction-contract-project/tests/command.rs",
+      "owner": "instruction-contract-project-tests",
+      "surface": "product",
+      "cost": "unmeasured",
+      "edges": [
+        {
+          "kind": "test-execution",
+          "to": "test:instruction-contract-project-tests"
+        }
+      ]
     }
   ],
   "project_edges": [],
@@ -14019,6 +14228,13 @@
       ],
       "timeout_seconds": 600,
       "output_limit_bytes": 2097152
+    },
+    "test:instruction-contract-project-tests": {
+      "operations": [
+        "test.instruction-contract-project"
+      ],
+      "timeout_seconds": 600,
+      "output_limit_bytes": 2097152
     }
   },
   "cost_models": {
@@ -14173,6 +14389,10 @@
     },
     {
       "test": "runtime-project-tests",
+      "cost": "unmeasured"
+    },
+    {
+      "test": "instruction-contract-project-tests",
       "cost": "unmeasured"
     }
   ]

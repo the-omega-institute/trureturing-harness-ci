@@ -233,6 +233,16 @@ pub fn enumerate_tracked(root: &Path) -> Result<Vec<File>> {
     tracked(root, &git::System(Path::new("git")))
 }
 
+/// As in `enumerate_tracked`, with a caller-owned cancellation flag for Git.
+/// A nonzero value stops the Git query and uses the same process group
+/// cleanup and direct child wait as a timeout. No signal handlers are installed.
+pub fn enumerate_tracked_cancellable(
+    root: &Path,
+    cancelled: &std::sync::atomic::AtomicUsize,
+) -> Result<Vec<File>> {
+    tracked(root, &git::Cancellable(cancelled))
+}
+
 fn current(
     root: &Path,
     checkout: &Path,

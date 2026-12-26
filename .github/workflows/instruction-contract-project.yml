@@ -1,0 +1,94 @@
+name: Instruction contract project
+on:
+  pull_request:
+    paths:
+      - 'instruction-contract-project/**'
+      - 'repository-configuration-project/src/filter.rs'
+      - 'repository-contract-project/src/policy.rs'
+      - 'repository-contract-project/src/inputs.rs'
+      - 'architecture-checkout/Cargo.toml'
+      - 'architecture-checkout/src/**'
+      - 'trx-writer/Cargo.toml'
+      - 'trx-writer/src/**'
+      - '.github/workflows/instruction-contract-project.yml'
+      - '.config/mise/conf.d/chrono-harness.toml'
+  push:
+    branches: [dev]
+    paths:
+      - 'instruction-contract-project/**'
+      - 'repository-configuration-project/src/filter.rs'
+      - 'repository-contract-project/src/policy.rs'
+      - 'repository-contract-project/src/inputs.rs'
+      - 'architecture-checkout/Cargo.toml'
+      - 'architecture-checkout/src/**'
+      - 'trx-writer/Cargo.toml'
+      - 'trx-writer/src/**'
+      - '.github/workflows/instruction-contract-project.yml'
+      - '.config/mise/conf.d/chrono-harness.toml'
+permissions:
+  contents: read
+jobs:
+  command:
+    strategy:
+      matrix:
+        include:
+          - runner: ubuntu-24.04
+            platform: linux-x86_64
+          - runner: ubuntu-24.04-arm
+            platform: linux-aarch64
+          - runner: macos-15
+            platform: macos-aarch64
+    runs-on: ${{ matrix.runner }}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+        with:
+          persist-credentials: false
+      - uses: jdx/mise-action@138657d3802327733c2c415677eb495ff96a46ca
+        if: matrix.platform != 'linux-aarch64'
+        with:
+          version: 2026.11.12
+          install: false
+          cache: false
+      - name: Build and test the standalone command
+        working-directory: instruction-contract-project
+        run: |
+          cargo fmt --check
+          cargo test --locked -j2
+          cargo build --release --locked -j2
+      - name: Verify selection, document, anchor and outcome decisions
+        if: matrix.platform != 'linux-aarch64'
+        run: |
+          rustup toolchain install 1.95.0 --profile minimal
+          mise trust
+          mise install http:verus
+          "$(mise which verus)" --crate-type=lib --no-cheating --no-external-by-default \
+            instruction-contract-project/src/policy.rs -o "$RUNNER_TEMP/instruction-contract-policy.rlib"
+      - name: Package the selector and its two read-only instruction inputs
+        working-directory: instruction-contract-project
+        run: |
+          set -euo pipefail
+          archive="$RUNNER_TEMP/agent-scripts.tar.gz"
+          curl -fsSL https://github.com/the-omega-institute/trureturing-agent-scripts/releases/download/v0.1.9/trureturing-agent-scripts.tar.gz -o "$archive"
+          echo "6f20e06ed26765252ce71a4822a6db9ec5c2ee116e8d0974340e91b9c2735220  $archive" | shasum -a 256 -c -
+          tar -xzOf "$archive" LICENSE | cmp LICENSE -
+          stage="$RUNNER_TEMP/selector"
+          data=project-tests/instruction-tools/scripts/agent
+          review=openproblem/templates/blocks/review-readonly-block.md
+          mkdir -p "$stage/$data/openproblem/templates/blocks"
+          for path in batch_pr.sh "$review"; do
+            tar -xzOf "$archive" "tools/scripts/agent/$path" > "$stage/$data/$path"
+            chmod 644 "$stage/$data/$path"
+          done
+          cp target/release/trureturing-admission LICENSE NOTICE "$stage/"
+          chmod 755 "$stage/trureturing-admission"
+          chmod 644 "$stage/LICENSE" "$stage/NOTICE"
+          cd "$stage"
+          echo "69a2f6883dc96c30699ff4b2da923b3b8f3c012cd8c6dc055071623f0ae2a629  $data/batch_pr.sh" | shasum -a 256 -c -
+          echo "eeb77d904d9aa778187b0a11b9cc0baf60eac527da9ff02b1e7b4c5590b78476  $data/$review" | shasum -a 256 -c -
+          tar -czf "$RUNNER_TEMP/instruction-contract-project-${{ matrix.platform }}.tar.gz" trureturing-admission LICENSE NOTICE "$data/batch_pr.sh" "$data/$review"
+          ./trureturing-admission project-test tools/tests/StrataLint.InstructionContract.Tests/StrataLint.InstructionContract.Tests.csproj --filter 'BatchDepositLane|ReviewSeats'
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9
+        with:
+          name: instruction-contract-project-${{ matrix.platform }}
+          path: ${{ runner.temp }}/instruction-contract-project-${{ matrix.platform }}.tar.gz
+          if-no-files-found: error
