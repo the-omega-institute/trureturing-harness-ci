@@ -85,6 +85,18 @@
       "id": "solution-filemap-tests",
       "replacement": null,
       "reason": "The withdrawn C# suite was the only consumer of this solution wrapper. Host FILEMAP checks run independently."
+    },
+    {
+      "kind": "project",
+      "id": "solution-filemap",
+      "replacement": null,
+      "reason": "Only the withdrawn solution test uses this component. Host FILEMAP checks and dependency queries run independently."
+    },
+    {
+      "kind": "project",
+      "id": "solution-filemap-tests",
+      "replacement": null,
+      "reason": "Only the withdrawn solution test uses this component. Host FILEMAP checks and dependency queries run independently."
     }
   ],
   "migrations": [],
