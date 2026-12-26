@@ -286,6 +286,12 @@
       "tracked": false
     },
     {
+      "path": "architecture-remote-state/target/",
+      "owner": "architecture-remote-state",
+      "kind": "build-output",
+      "tracked": false
+    },
+    {
       "path": "architecture-source-graph/target/",
       "owner": "architecture-source-graph",
       "kind": "build-output",
@@ -330,12 +336,6 @@
     {
       "path": "architecture-project/target/",
       "owner": "architecture-project",
-      "kind": "build-output",
-      "tracked": false
-    },
-    {
-      "path": "architecture-remote-state/target/",
-      "owner": "architecture-remote-state",
       "kind": "build-output",
       "tracked": false
     }

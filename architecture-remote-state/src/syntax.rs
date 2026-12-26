@@ -1,4 +1,4 @@
-use crate::policy::{self, Alternative};
+use crate::policy::{self, Alternative, SymbolChange};
 use regex::Regex;
 use std::{borrow::Cow, collections::HashSet, sync::LazyLock};
 use tree_sitter::{Node, Parser, Tree};
@@ -33,10 +33,19 @@ fn identifier_value(raw: &str) -> Cow<'_, str> {
     Cow::Owned(FORMAT.replace_all(&value, "").into_owned())
 }
 
+// A directive can occur on either side of an expression. The grammar
+// emits an anonymous hash and a named preproc_* node, both non-extra.
+fn value_child(node: &Node<'_>) -> bool {
+    policy::value_child(
+        node.is_named(),
+        matches!(node.kind(), "this" | "base"),
+        node.is_extra(),
+        node.kind().starts_with("preproc_"),
+    )
+}
+
 pub fn expression(arg: Node<'_>) -> Option<Node<'_>> {
-    arg.children(&mut arg.walk())
-        .filter(|n| !n.is_extra() && (n.is_named() || matches!(n.kind(), "this" | "base")))
-        .last()
+    arg.children(&mut arg.walk()).filter(value_child).last()
 }
 
 // Visit in syntax order, without recursing on source nesting.
@@ -57,7 +66,7 @@ pub fn walk<'t>(root: Node<'t>, mut visit: impl FnMut(Node<'t>)) {
 
 pub fn children(node: Node<'_>) -> Vec<Node<'_>> {
     node.children(&mut node.walk())
-        .filter(|n| !n.is_extra() && (n.is_named() || matches!(n.kind(), "this" | "base")))
+        .filter(value_child)
         .collect()
 }
 
@@ -77,7 +86,7 @@ pub fn initializer(node: Node<'_>) -> Option<Node<'_>> {
     node.children(&mut cursor)
         .skip_while(|n| n.kind() != "=")
         .skip(1)
-        .find(|n| !n.is_extra())
+        .find(value_child)
 }
 
 pub fn name<'s>(source: &'s str, node: Node<'_>) -> Cow<'s, str> {
@@ -214,8 +223,13 @@ fn condition(
 ) -> Option<bool> {
     let eval = |n| condition(source, n, defined, depth.checked_sub(1)?);
     match node.kind() {
-        "identifier" => Some(defined.contains(name(source, node).as_ref())),
-        "boolean_literal" => Some(text(source, node) == "true"),
+        "identifier" | "boolean_literal" => {
+            let value = identifier_value(text(source, node));
+            Some(policy::condition_value(
+                value.as_bytes(),
+                defined.contains(value.as_ref()),
+            ))
+        }
         "parenthesized_expression" if node.child(2)?.kind() == ")" => eval(node.named_child(0)?),
         "unary_expression" => Some(!eval(node.child_by_field_name("argument")?)?),
         "binary_expression" => {
@@ -234,6 +248,8 @@ fn condition(
 }
 
 const UNEXPECTED: &str = "CS1028: Unexpected preprocessor directive";
+const MISSING_SYMBOL: &str = "CS1001: Identifier expected";
+const TRAILING: &str = "CS1025: Single-line comment or end-of-line expected";
 pub const UNCLOSED: &str = "CS1038: #endregion directive expected";
 
 pub fn region(depth: usize, floor: usize, opening: bool) -> Result<usize, &'static str> {
@@ -260,13 +276,19 @@ fn argument(
     let expr = root
         .named_child(0)
         .and_then(|n| n.child_by_field_name("condition"))
-        .ok_or(UNEXPECTED)?;
+        .ok_or(if symbol { MISSING_SYMBOL } else { UNEXPECTED })?;
     if !policy::valid_argument(
         !root.has_error() && text(&source, expr) == arg && !arg.contains('@'),
         symbol,
         expr.kind() == "identifier",
     ) {
-        return Err(UNEXPECTED);
+        return Err(if !symbol {
+            UNEXPECTED
+        } else if expr.kind() == "identifier" && arg.starts_with(text(&source, expr)) {
+            TRAILING
+        } else {
+            MISSING_SYMBOL
+        });
     }
     condition(&source, expr, defined, 128).ok_or(UNEXPECTED)
 }
@@ -340,15 +362,21 @@ impl Directives {
                 }
                 return Ok(*active);
             }
-            "define" | "undef" if *active => {
+            "define" | "undef" => {
                 argument(parser, arg, &self.defined, true)?;
-                let symbol = identifier_value(arg);
-                if word == "define" {
-                    self.defined.insert(symbol.into_owned());
-                } else {
-                    self.defined.remove(symbol.as_ref());
+                match policy::symbol_change(*active, word == "define") {
+                    SymbolChange::Ignore => return Ok(false),
+                    SymbolChange::Define => {
+                        self.defined.insert(identifier_value(arg).into_owned());
+                    }
+                    SymbolChange::Undefine => {
+                        self.defined.remove(identifier_value(arg).as_ref());
+                    }
                 }
                 return Ok(true);
+            }
+            _ if !*active && !policy::passive_directive(word.as_bytes()) => {
+                return Err("CS1024: Preprocessor directive expected");
             }
             _ => return Ok(*active),
         }
@@ -385,20 +413,24 @@ fn in_text(tree: &Tree, hash: usize) -> bool {
     false
 }
 
-fn active_view(parser: &mut Parser, source: &str, view: &mut String) -> Result<(), &'static str> {
+fn active_view(
+    parser: &mut Parser,
+    source: &str,
+    view: &mut String,
+) -> Result<(), (usize, &'static str)> {
     let mut directives = Directives::default();
     let mut active = true;
     let mut start = 0;
     let mut context = 0;
     let mut lexical = None;
-    for line in source.split_inclusive('\n') {
+    for (index, line) in source.split_inclusive('\n').enumerate() {
         let end = start + line.len();
         let trimmed = line.trim_start_matches(|c: char| c.is_whitespace() || c == '\u{feff}');
         let mut keep = active;
         if let Some(tail) = trimmed.strip_prefix('#') {
             let hash = end - trimmed.len();
             if active && lexical.is_none() && may_span_lines(&source[context..start]) {
-                lexical = Some(parse_view(parser, view)?);
+                lexical = Some(parse_view(parser, view).map_err(|msg| (index + 1, msg))?);
             }
             let shielded = lexical.as_ref().is_some_and(|tree| in_text(tree, hash));
             if policy::directive_visible(active, shielded) {
@@ -406,7 +438,9 @@ fn active_view(parser: &mut Parser, source: &str, view: &mut String) -> Result<(
                 let len = rest
                     .find(|c: char| !c.is_alphanumeric() && c != '_')
                     .unwrap_or(rest.len());
-                keep = directives.apply(parser, &rest[..len], &rest[len..], &mut active)?;
+                keep = directives
+                    .apply(parser, &rest[..len], &rest[len..], &mut active)
+                    .map_err(|msg| (index + 1, msg))?;
                 context = end;
             }
         }
@@ -419,16 +453,19 @@ fn active_view(parser: &mut Parser, source: &str, view: &mut String) -> Result<(
         start = end;
     }
     if !directives.stack.is_empty() {
-        return Err("CS1027: #endif directive expected");
+        return Err((
+            source.lines().count().max(1),
+            "CS1027: #endif directive expected",
+        ));
     }
     Ok(())
 }
 
-pub fn parse(source: &str) -> Result<Tree, String> {
+pub fn parse(source: &str) -> Result<Tree, (usize, String)> {
     let mut parser = Parser::new();
     parser
         .set_language(&tree_sitter_c_sharp::LANGUAGE.into())
-        .map_err(|e| e.to_string())?;
+        .map_err(|e| (1, e.to_string()))?;
     let mut view = FORMAT
         .replace_all(source, |m: &regex::Captures<'_>| {
             let ch = &m[0];
@@ -440,9 +477,10 @@ pub fn parse(source: &str) -> Result<Tree, String> {
         })
         .into_owned();
     if source.contains('#') {
-        active_view(&mut parser, source, &mut view)?;
+        active_view(&mut parser, source, &mut view)
+            .map_err(|(line, msg)| (line, msg.to_owned()))?;
     }
-    Ok(parse_view(&mut parser, &view)?)
+    parse_view(&mut parser, &view).map_err(|msg| (1, msg.to_owned()))
 }
 
 // The grammar gives a directive a separate anonymous '#' child.

@@ -334,10 +334,10 @@ pub fn inspect(path: &str, source: &str) -> Vec<Finding> {
         .replace(['\r', '\u{85}', '\u{2028}', '\u{2029}'], "\n");
     let tree = match parse(&source) {
         Ok(tree) => tree,
-        Err(message) => {
+        Err((line, message)) => {
             return vec![Finding {
                 path: path.into(),
-                line: 1,
+                line,
                 operation: "unrecognized C#".into(),
                 message,
             }];

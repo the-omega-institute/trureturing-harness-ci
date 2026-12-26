@@ -801,3 +801,139 @@ fn nested_alternatives_never_enable_a_child_of_a_disabled_parent() {
     let source = format!("#if true\nclass T {{}}\n#elif true\n{FETCH}\n#else\n{FETCH}\n#endif");
     assert!(inspect(WORKTREE, &source).is_empty());
 }
+
+#[test]
+fn directives_and_comments_cannot_replace_initializer_values() {
+    for (before, after) in [
+        ("#region source\n#endregion", ""),
+        ("#region source", "#endregion"),
+        ("#pragma warning disable CS0168", ""),
+        ("#nullable enable", ""),
+        ("/* comment */", ""),
+    ] {
+        let body = format!(
+            "var root =\n{before}\n TestRepositoryLayout.FindRoot();\n{after}\nRunGit(root, \"fetch\");"
+        );
+        let hits = method(&body);
+        assert_eq!(hits.len(), 1, "{body}: {hits:?}");
+        assert_eq!(hits[0].operation, "git fetch");
+        assert_eq!(hits[0].line, body.lines().count() + 2);
+        assert!(
+            method(&body.replace("TestRepositoryLayout.FindRoot()", "fixture.Path")).is_empty()
+        );
+    }
+}
+
+#[test]
+fn directive_trivia_is_ignored_across_receivers_arrays_and_process_creation() {
+    assert_eq!(
+        ops(r#"
+var repo =
+#region setup
+new GitRepositoryGateway(checkout);
+#endregion
+repo.ReadRevision("main");
+var http =
+#nullable enable
+new HttpClient();
+http.GetAsync(uri);
+var start =
+#pragma warning disable CS0168
+new ProcessStartInfo("git", "fetch") { WorkingDirectory = checkout };
+"#),
+        ["disallowed revision", "remote API", "git fetch"]
+    );
+    for cmd in ["fetch", "diff"] {
+        let body = format!(
+            "BoundedProcessRunner.Run(\"git\", new string[] {{\n#region command\n\"{cmd}\"\n#endregion\n}}, checkout);"
+        );
+        let hits = ops(&body);
+        if cmd == "fetch" {
+            assert_eq!(hits, ["git fetch"]);
+        } else {
+            assert!(hits.is_empty(), "{hits:?}");
+        }
+    }
+}
+
+#[test]
+fn decoded_boolean_values_take_precedence_over_defined_symbols() {
+    for (prefix, condition, enabled) in [
+        ("", r"\u0074rue", true),
+        ("", r"\U00000074rue", true),
+        ("", "tr\u{200d}ue", true),
+        (r"#define \u0066alse", r"\u0066alse", false),
+        (r"#define \u0066alse", r"!\u0066alse && \u0074rue", true),
+        (r"#define \u0041", "A", true),
+        ("#define A", r"\u0041", true),
+        ("", r"\u0054rue", false),
+    ] {
+        let source = format!("{prefix}\n#if {condition}\n{FETCH}\n#endif\n");
+        let hits = inspect(WORKTREE, &source);
+        assert_eq!(hits.len(), usize::from(enabled), "{source}: {hits:?}");
+        if enabled {
+            assert_eq!((hits[0].operation.as_str(), hits[0].line), ("git fetch", 3));
+        }
+    }
+}
+
+#[test]
+fn disabled_directives_are_checked_without_applying_their_effects() {
+    for (directive, code) in [
+        ("#define X Y", "CS1025"),
+        ("#undef", "CS1001"),
+        ("#invalid", "CS1024"),
+        ("#undef X Y", "CS1025"),
+        ("#define //empty", "CS1001"),
+    ] {
+        let source = format!("class Existing {{}}\n#if false\n{directive}\n#endif");
+        let hits = inspect(WORKTREE, &source);
+        assert_eq!(hits.len(), 1, "{directive}: {hits:?}");
+        assert_eq!(
+            (hits[0].line, hits[0].operation.as_str()),
+            (3, "unrecognized C#")
+        );
+        assert!(hits[0].message.contains(code), "{hits:?}");
+    }
+    let source = format!(
+        "#define KEEP\nclass Existing {{}}\n#if false\n#define LIVE//ignored\n#undef KEEP\n#error ignored\n#warning ignored\n/* unterminated\n#endif\n#if LIVE || !KEEP\n{FETCH}\n#endif"
+    );
+    assert!(inspect(WORKTREE, &source).is_empty());
+}
+
+#[test]
+fn the_selected_case_treats_trivia_as_syntax_and_recovers_on_the_same_path() -> std::io::Result<()>
+{
+    let dir = tempfile::tempdir()?;
+    let path = dir.path().join("WorktreeCommandTests.cs");
+    let clean = "class Test {}";
+    let selected = CASES
+        .iter()
+        .find(|c| c.required_path() == Some(WORKTREE))
+        .unwrap();
+    let initializer = r#"class C {void M(){
+var root =
+#region source
+#endregion
+TestRepositoryLayout.FindRoot();
+RunGit(root, "fetch");
+}}"#;
+    let escaped = format!("#if \\u0074rue\n{FETCH}\n#endif");
+    for (source, witness) in [
+        (initializer, ":6: git fetch"),
+        (escaped.as_str(), ":2: git fetch"),
+        ("#if false\n#define A B\n#endif", ":2: unrecognized C#"),
+    ] {
+        fs::write(&path, source)?;
+        let row = selected.execute(&path);
+        assert!(
+            matches!(&row.outcome, Outcome::Failed { kind: FailureKind::Assertion, message }
+                if message.contains(WORKTREE) && message.contains(witness)),
+            "{row:?}"
+        );
+        assert_eq!(fs::read_to_string(&path)?, source);
+        fs::write(&path, clean)?;
+        assert_eq!(selected.execute(&path).outcome, Outcome::Passed);
+    }
+    Ok(())
+}

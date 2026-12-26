@@ -33,14 +33,14 @@
       "trx-writer-tests",
       "architecture-copy-policy-tests",
       "architecture-policy-tests",
+      "architecture-remote-state-tests",
       "architecture-source-graph-tests",
       "architecture-inputs-tests",
       "check-fast-capacity-tests",
       "admission-selftest-tests",
       "check-fast-policy-tests",
       "admission-check-fast-tests",
-      "architecture-project-tests",
-      "architecture-remote-state-tests"
+      "architecture-project-tests"
     ],
     "bind": [
       "base",

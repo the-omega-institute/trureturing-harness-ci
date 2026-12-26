@@ -398,4 +398,47 @@ pub fn symbol_position(offset: usize, first_token: usize) -> (ok: bool)
 {
     offset < first_token
 }
+
+/// Directives and their standalone hash tokens are trivia in expressions.
+pub fn value_child(named: bool, receiver: bool, extra: bool, directive: bool) -> (ok: bool)
+    ensures ok == ((named || receiver) && !extra && !directive),
+{
+    !extra && !directive && (named || receiver)
+}
+
+/// C# evaluates the decoded identifier before consulting the symbol table.
+pub fn condition_value(value: &[u8], defined: bool) -> (enabled: bool)
+    ensures enabled == (value@ == "true".spec_bytes()
+        || (value@ != "false".spec_bytes() && defined)),
+{
+    equal(value, "true".as_bytes()) || (defined && !equal(value, "false".as_bytes()))
+}
+
+pub enum SymbolChange { Define, Undefine, Ignore }
+
+/// Syntax is checked in both arms. Only the active arm can change a symbol.
+pub fn symbol_change(active: bool, define: bool) -> (change: SymbolChange)
+    ensures
+        (change is Ignore) == !active,
+        (change is Define) == (active && define),
+        (change is Undefine) == (active && !define),
+{
+    if !active { SymbolChange::Ignore }
+    else if define { SymbolChange::Define }
+    else { SymbolChange::Undefine }
+}
+
+/// Recognized non-structural directives have no effect in excluded text.
+pub fn passive_directive(word: &[u8]) -> (known: bool)
+    ensures known == (
+        word@ == "error".spec_bytes() || word@ == "warning".spec_bytes()
+        || word@ == "line".spec_bytes() || word@ == "nullable".spec_bytes()
+        || word@ == "pragma".spec_bytes() || word@ == "r".spec_bytes()
+        || word@ == "load".spec_bytes()),
+{
+    equal(word, "error".as_bytes()) || equal(word, "warning".as_bytes())
+    || equal(word, "line".as_bytes()) || equal(word, "nullable".as_bytes())
+    || equal(word, "pragma".as_bytes()) || equal(word, "r".as_bytes())
+    || equal(word, "load".as_bytes())
+}
 } // verus!

@@ -33,14 +33,14 @@
       "trx-writer/target/",
       "architecture-copy-policy/target/",
       "architecture-policy/target/",
+      "architecture-remote-state/target/",
       "architecture-source-graph/target/",
       "architecture-inputs/target/",
       "check-fast-capacity/target/",
       "admission-selftest/target/",
       "check-fast-policy/target/",
       "admission-check-fast/target/",
-      "architecture-project/target/",
-      "architecture-remote-state/target/"
+      "architecture-project/target/"
     ],
     "required_inputs": [
       ".chrono-harness/ci/check.json",
@@ -142,6 +142,12 @@
         ],
         "report_path": ".chrono-harness/state/architecture-policy-tests/check.json"
       },
+      "architecture-remote-state-tests": {
+        "tests": [
+          "test:architecture-remote-state-tests"
+        ],
+        "report_path": ".chrono-harness/state/architecture-remote-state-tests/check.json"
+      },
       "architecture-source-graph-tests": {
         "tests": [
           "test:architecture-source-graph-tests"
@@ -183,12 +189,6 @@
           "test:architecture-project-tests"
         ],
         "report_path": ".chrono-harness/state/architecture-project-tests/check.json"
-      },
-      "architecture-remote-state-tests": {
-        "tests": [
-          "test:architecture-remote-state-tests"
-        ],
-        "report_path": ".chrono-harness/state/architecture-remote-state-tests/check.json"
       }
     },
     "shared_operations": {}

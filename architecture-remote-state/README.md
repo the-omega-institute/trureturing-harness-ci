@@ -47,13 +47,18 @@ projection for these shapes. A Unicode category match removes format
 characters from identifier values. Invocation recognition follows syntax
 nodes, method-local declarations and initializer chains with cycle detection.
 The parser uses the C# grammar for conditional expressions and to tell
-live directives from lines inside comments or strings. In disabled text
-it reads structural directives at the start of a line even when earlier
-text contains an unfinished comment or string. Each conditional tracks
+live directives from lines inside comments or strings. It evaluates
+decoded `true` and `false` before ordinary symbol lookup. In disabled
+text it still reads directives at the start of a line even when earlier
+text contains an unfinished comment or string. It rejects unknown
+directives and checks symbol syntax without applying disabled definitions,
+removals or `#error` effects. Each conditional tracks
 the enclosing arm, previous selections, a final `#else` and open regions.
 Regions must balance in each arm. Disabled text and conditional directives
 are blanked without moving the remaining tokens. The final syntax walk
-also rejects symbol changes after the first active token.
+also rejects active symbol changes after the first code token. Expression,
+initializer and array value selection skips comments, directive nodes
+and the grammar's separate hash tokens.
 
 A direct generic invocation contributes its identifier. A direct generic
 type or receiver contributes no rightmost name. Qualified types retain
@@ -71,7 +76,8 @@ count, location and detail checks. It also verifies the first comment
 delimiter in a symbol argument, the choice between else and elif, a region
 depth transition and direct name eligibility for the projected syntax role.
 For supplied lexical facts it verifies directive visibility, arm selection,
-boundary checks, argument eligibility and symbol position.
+boundary checks, argument eligibility, symbol position, value selection,
+decoded boolean precedence, symbol changes and passive directive names.
 
 Run locked Rust tests in this directory
 and use the [strict workflow command](../.github/workflows/architecture-remote-state.yml)
