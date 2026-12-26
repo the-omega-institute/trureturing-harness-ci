@@ -90,6 +90,22 @@ pub enum Name {
     Other,
 }
 
+/// Provider IDs denote original source definitions in this compilation.
+/// Synthesized groups have a separate ID range.
+pub fn source_id(id: u64, definitions: usize) -> (ok: bool)
+    ensures ok == (id < definitions),
+{
+    (id as u128) < (definitions as u128)
+}
+
+/// Only an ordinary positional value or matching out argument can use
+/// the bounded static extension query.
+pub fn positional(named: bool, other_mode: bool, out: bool, supplied_out: bool) -> (ok: bool)
+    ensures ok == (!named && !other_mode && out == supplied_out),
+{
+    !named && !other_mode && out == supplied_out
+}
+
 pub fn referenced_type(name: Name) -> (id: Option<u64>)
     ensures id == match name {
         Name::NamedType(t) => Some(t),
