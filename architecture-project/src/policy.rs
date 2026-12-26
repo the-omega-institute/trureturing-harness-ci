@@ -192,6 +192,9 @@ pub enum Outcome { Passed, Failed, Skipped, Error }
 pub enum CaseResult {
     Passed,
     Assertion(String),
+    AssertTrueWithMessage(String),
+    LaunchFailed(String),
+    InventoryTimeout(String),
     InvalidOperation(String),
     ArgumentOutOfRange(String),
     UnsupportedSyntax(String),
@@ -206,12 +209,16 @@ impl CaseResult {
             (state is Error) == (self is Error),
             (state is Failed) == !(self is Passed || self is Error),
             self is HangGuard ==> state is Failed,
+            self is LaunchFailed || self is InventoryTimeout || self is AssertTrueWithMessage
+                ==> state is Failed,
             !(state is Skipped),
     {
         match self {
             CaseResult::Passed => Outcome::Passed,
             CaseResult::Error(_) => Outcome::Error,
             CaseResult::Assertion(_) | CaseResult::InvalidOperation(_) |
+            CaseResult::AssertTrueWithMessage(_) | CaseResult::LaunchFailed(_) |
+            CaseResult::InventoryTimeout(_) |
             CaseResult::ArgumentOutOfRange(_) | CaseResult::UnsupportedSyntax(_) |
             CaseResult::HangGuard(_) => Outcome::Failed,
         }

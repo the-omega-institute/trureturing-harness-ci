@@ -145,6 +145,82 @@ fn ordinary_guard_exceptions_are_failures_even_without_export() {
 }
 
 #[test]
+fn explicit_checkout_text_and_git_exceptions_are_executed_failures() {
+    let temp = tempfile::tempdir().unwrap();
+    let plan = Plan::select(|id| {
+        matches!(
+            id.method_name,
+            "ExecutableSourcesUseTheCanonicalCopyImplementation"
+                | "CandidateEnumerationAndHangGuardReadUntrackedBytes"
+        )
+    });
+    assert_eq!(plan.cases().len(), 2);
+    let launch = "System.ComponentModel.Win32Exception : no such file";
+    let timeout = "System.TimeoutException : timeout & retry";
+    for (copy_result, cold_result, expected, texts) in [
+        (
+            copy::Outcome::Failed {
+                kind: copy::FailureKind::AssertTrueWithMessage,
+                message: String::new(),
+            },
+            cold::Outcome::InventoryTimeout {
+                message: timeout.into(),
+            },
+            [
+                CaseResult::AssertTrueWithMessage(String::new()),
+                CaseResult::InventoryTimeout(timeout.into()),
+            ],
+            [None, Some(timeout)],
+        ),
+        (
+            copy::Outcome::LaunchFailed {
+                message: launch.into(),
+            },
+            cold::Outcome::LaunchFailed {
+                message: launch.into(),
+            },
+            [
+                CaseResult::LaunchFailed(launch.into()),
+                CaseResult::LaunchFailed(launch.into()),
+            ],
+            [Some(launch), Some(launch)],
+        ),
+    ] {
+        let converted = [CaseResult::from(copy_result), CaseResult::from(cold_result)];
+        assert_eq!(converted, expected);
+        let calls = plan
+            .cases()
+            .iter()
+            .copied()
+            .zip(converted)
+            .map(|(id, result)| move || row(id, result));
+        let observed = run(&plan, calls, Some(temp.path())).unwrap();
+        assert_eq!(
+            observed.summary,
+            Summary {
+                executed: 2,
+                methods: 2,
+                exit: 1
+            }
+        );
+        let report = observed.directory.unwrap().join("canonical.trx");
+        let text = fs::read_to_string(report).unwrap();
+        let xml = roxmltree::Document::parse(&text).unwrap();
+        let messages: Vec<_> = xml
+            .descendants()
+            .filter(|n| n.has_tag_name("UnitTestResult"))
+            .map(|r| {
+                assert_eq!(r.attribute("outcome"), Some("Failed"));
+                r.descendants()
+                    .find(|n| n.has_tag_name("Message"))
+                    .map(|n| n.text().unwrap())
+            })
+            .collect();
+        assert_eq!(messages, texts);
+    }
+}
+
+#[test]
 fn methods_exclude_errors_and_include_failed_theories_once() {
     let plan = seven();
     let temp = tempfile::tempdir().unwrap();
@@ -156,7 +232,7 @@ fn methods_exclude_errors_and_include_failed_theories_once() {
         CaseResult::ArgumentOutOfRange("d".into()),
         CaseResult::Passed,
         cold::Outcome::Error {
-            message: "inventory timeout".into(),
+            message: "invalid metadata".into(),
         }
         .into(),
     ];

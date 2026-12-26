@@ -75,9 +75,11 @@ impl From<copy::Outcome> for CaseResult {
         match result {
             copy::Outcome::Passed => Self::Passed,
             copy::Outcome::Error { message } => Self::Error(message),
+            copy::Outcome::LaunchFailed { message } => Self::LaunchFailed(message),
             copy::Outcome::Skipped { message } => Self::HangGuard(message),
             copy::Outcome::Failed { kind, message } => match kind {
                 copy::FailureKind::Assertion => Self::Assertion(message),
+                copy::FailureKind::AssertTrueWithMessage => Self::AssertTrueWithMessage(message),
                 copy::FailureKind::InvalidOperation => Self::InvalidOperation(message),
             },
         }
@@ -89,6 +91,8 @@ impl From<cold::Outcome> for CaseResult {
         match result {
             cold::Outcome::Passed => Self::Passed,
             cold::Outcome::Error { message } => Self::Error(message),
+            cold::Outcome::LaunchFailed { message } => Self::LaunchFailed(message),
+            cold::Outcome::InventoryTimeout { message } => Self::InventoryTimeout(message),
             cold::Outcome::Skipped { message } => Self::HangGuard(message),
             cold::Outcome::Failed { kind, message } => match kind {
                 cold::FailureKind::Assertion => Self::Assertion(message),
@@ -110,6 +114,9 @@ impl CaseResult {
                 };
             }
             Self::Assertion(s) => (FailureKind::Assertion, s),
+            Self::AssertTrueWithMessage(s) => (FailureKind::AssertTrueWithMessage, s),
+            Self::LaunchFailed(s) => (FailureKind::Win32Exception, s),
+            Self::InventoryTimeout(s) => (FailureKind::TimeoutException, s),
             Self::InvalidOperation(s) => (FailureKind::InvalidOperation, s),
             Self::ArgumentOutOfRange(s) => (FailureKind::ArgumentOutOfRange, s),
             Self::UnsupportedSyntax(s) => (FailureKind::UnsupportedSyntax, s),

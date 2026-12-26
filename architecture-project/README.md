@@ -54,9 +54,28 @@ another case hit a hang guard. An unresolved skip with no assertion
 failure has exit 2. Every selected case must pass for exit 0.
 Decisions use actual observations independently of XML export.
 
+[`native::execute`](src/native.rs) supports the five worktree copy rows
+and both cold-build facts. Supply a checkout, a trusted absolute Git path
+and an authenticated Lean assembly for metadata. The caller selects the
+plan. Empty plans or plans with any unsupported ID fail before any test
+or report creation. The runner resolves each ID to one producer, runs
+the selected cases in plan order and checks all five identity fields.
+
+Git launch exceptions, inventory timeouts and unhandled setup or copy
+guard exceptions fail the ordinary fact or theory. Only guard exceptions
+use the raw reason for the writer's SkipException prefix. Preserve the
+checkout assertion's explicit text even when empty. Invalid inputs such
+as a relative Git executable can yield an error without executing a test.
+
+A missing or empty export path skips the writer. A nonempty path requests
+one new invocation directory. Each timed callback runs the same producer
+once. Compare exported counts with the run before retaining the report.
+The caller must treat an I/O error as an infrastructure failure.
+
 Verus checks each position and identity comparison, the distinct method
 count over the supplied identities, the executed-state predicate and
-the status reduction. It also checks substring matching on folded bytes,
+the status reduction. It checks verdicts for typed case results and
+consistency of supplied export counts. It checks substring matching on folded bytes,
 comparisons for present and missing fields, operator precedence and
 pointwise composition of row sets. The catalog, lexical analysis, field
 projection and folding, stack management, method dispatch, observation

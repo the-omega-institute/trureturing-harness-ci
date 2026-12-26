@@ -29,7 +29,8 @@ Direct solution, project and assembly checks do not request enumeration.
 Resolve registered paths first, even if a selected file is missing.
 
 `Ok(None)` means the ID is outside these tables. A duplicate ID or a failed
-read cannot supply an observation. Validate each returned observation
+enumeration cannot supply an observation. A selected test may itself
+report a read failure. Validate each returned observation
 against the full selected identity and record its outcome before continuing.
 The caller owns fail-closed handling of unresolved selections, authentication,
 Git reads, timers and any requested report. Verus checks exact byte matching
