@@ -184,7 +184,8 @@ same-line, same-semicolon-segment predicate. Neither is a language parser.
 Verus checks the production functions in `src/policy.rs`. They cover scan
 eligibility, non-overlapping byte counts, argument boundaries, occurrence
 parity, membership and cardinality decisions, first failed predicates,
-the first difference of ordered byte lists, XML declaration compatibility,
+the first difference of ordered byte lists, byte order and BOM length
+selection for text and XML, XML declaration compatibility,
 the declaration code-unit check, stream restart byte count, residual BOM
 check, initial declaration probe, name-unit membership in supplied ranges,
 namespace declaration uniqueness given prior membership, implicit element
@@ -192,12 +193,15 @@ prefixes, reserved declaration prefixes,
 qualified attribute classification, prefix binding and normalized `xml:space` checks, and processing instruction
 decisions given the target, raw suffix, offset and declaration status.
 Character range data and extraction are trusted. The proof also trusts
-enumeration, path and token recognition, the file system, encoding
-detection, decoding, declaration parsing, label normalization, XML parsing,
+enumeration, path and token recognition, the file system, byte slicing,
+decoding, declaration parsing, label normalization, XML parsing,
 ordinal ordering and message rendering.
 
-Plain text uses UTF-8 or BOM-marked UTF-16/32. Project XML can also signal
-byte order in its opening markup. Before comparing references the reader
+Plain text defaults to UTF-8. A BOM selects UTF-8, UTF-16 or UTF-32
+for either reader. Only XML infers byte order from an unmarked opening
+`<` at offset zero. Check UTF-32 before the overlapping UTF-16 prefix
+and keep the opening character. XML decoding rejects malformed units,
+including a trailing single byte in UTF-16. Before comparing references the reader
 checks the declaration against the observed bytes and applies the
 [.NET 10 version prefix and standalone rules](https://github.com/dotnet/runtime/blob/v10.0.3/src/libraries/System.Private.Xml/src/System/Xml/Core/XmlTextReaderImpl.cs#L3784-L3828).
 Declaration fields accept only the reader's

@@ -316,6 +316,12 @@
       "tracked": false
     },
     {
+      "path": "architecture-entries/target/",
+      "owner": "architecture-entries",
+      "kind": "build-output",
+      "tracked": false
+    },
+    {
       "path": "architecture-cold-build/target/",
       "owner": "architecture-cold-build",
       "kind": "build-output",

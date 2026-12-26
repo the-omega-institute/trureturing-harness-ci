@@ -206,7 +206,7 @@ fn parser_input<'a>(
     Ok(Cow::Owned(out))
 }
 
-pub(super) fn expanded_element<'a>(node: roxmltree::Node<'a, '_>) -> (&'a str, Option<&'a str>) {
+pub fn expanded_element<'a>(node: roxmltree::Node<'a, '_>) -> (&'a str, Option<&'a str>) {
     let tag = node.tag_name();
     let name = tag.name();
     if name.starts_with('_')
@@ -275,10 +275,7 @@ fn validate_element(path: &Path, node: roxmltree::Node<'_, '_>) -> Check {
     Ok(())
 }
 
-pub(super) fn document(
-    path: &Path,
-    inspect: impl FnOnce(&roxmltree::Document<'_>) -> Check,
-) -> Check {
+pub fn document(path: &Path, inspect: impl FnOnce(&roxmltree::Document<'_>) -> Check) -> Check {
     let (encoding, text) = crate::read_text(path, true)?;
     let declaration = text
         .strip_prefix("<?xml")

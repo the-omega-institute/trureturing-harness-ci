@@ -1,0 +1,16 @@
+[package]
+name = "architecture-entries"
+version = "0.1.0-alpha.1"
+edition = "2024"
+license = "Apache-2.0"
+publish = false
+
+[dependencies]
+roxmltree = "0.21.2"
+xmlparser = "=0.13.6"
+architecture-policy = { package = "trureturing-architecture-policy", path = "../architecture-policy" }
+architecture-source-graph = { path = "../architecture-source-graph" }
+verus_builtin_macros = "=0.0.0-2026-11-22-0344"
+
+[dev-dependencies]
+tempfile = "3"

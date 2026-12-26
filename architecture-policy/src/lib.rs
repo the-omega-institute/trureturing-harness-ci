@@ -15,6 +15,7 @@ mod workflow;
 pub use diagnostic::{list as collection, ordered as assert_ordered, quoted};
 use policy::Encoding;
 pub use policy::equal;
+pub use projects::{document, expanded_element};
 pub use scans::unrouted_hang_guard_calls;
 use std::path::Path;
 
@@ -86,8 +87,9 @@ fn read_text(path: &Path, xml: bool) -> Result<(Encoding, String), (FailureKind,
             format!("{}: {e}", path.display()),
         )
     })?;
-    let (encoding, body) = detect(&raw, xml);
-    let text = if xml && encoding == Encoding::Utf8 && raw.len() == body.len() {
+    let (encoding, skip) = policy::detect(&raw, xml);
+    let body = &raw[skip..];
+    let text = if xml && encoding == Encoding::Utf8 && skip == 0 {
         // Only the unmarked stream probes this byte before decoding UTF-8.
         if let [b'<', b'?', b'x', b'm', b'l', byte, ..] = body
             && !projects::valid_initial_unit(*byte)
@@ -130,23 +132,6 @@ fn decode_unmarked_xml(body: &[u8]) -> Option<String> {
         }
     }
     decode(body, Encoding::Utf8, true)
-}
-
-// Only XML readers infer a byte order from the opening markup without a BOM.
-fn detect(raw: &[u8], xml: bool) -> (Encoding, &[u8]) {
-    use Encoding::*;
-    match raw {
-        [255, 254, 0, 0, tail @ ..] => (Utf32Le, tail),
-        [0, 0, 254, 255, tail @ ..] => (Utf32Be, tail),
-        [255, 254, tail @ ..] => (Utf16Le, tail),
-        [254, 255, tail @ ..] => (Utf16Be, tail),
-        [239, 187, 191, tail @ ..] => (Utf8, tail),
-        [b'<', 0, 0, 0, ..] if xml => (Utf32Le, raw),
-        [0, 0, 0, b'<', ..] if xml => (Utf32Be, raw),
-        [b'<', 0, b'?', 0, ..] if xml => (Utf16Le, raw),
-        [0, b'<', 0, b'?', ..] if xml => (Utf16Be, raw),
-        _ => (Utf8, raw),
-    }
 }
 
 // Plain text readers replace malformed sequences. Project XML must not

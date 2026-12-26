@@ -1,0 +1,8 @@
+Architecture executable entries
+Copyright 2026 The Omega Institute
+
+The Rust implementation adapts project selection, assertion names,
+expected descriptions and diagnostics from StrataLint.ArchitectureTests
+at https://github.com/the-omega-institute/trureturing-tools
+revision 372fa6de8bc85967fceddb2be5e3226894c80fa1 under the Apache License,
+Version 2.0. See LICENSE and README.md in this directory.

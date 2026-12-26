@@ -38,6 +38,7 @@
       "architecture-policy/target/",
       "architecture-remote-state/target/",
       "architecture-source-graph/target/",
+      "architecture-entries/target/",
       "architecture-cold-build/target/",
       "architecture-inputs/target/",
       "architecture-checkout/target/",
@@ -181,6 +182,12 @@
           "test:architecture-source-graph-tests"
         ],
         "report_path": ".chrono-harness/state/architecture-source-graph-tests/check.json"
+      },
+      "architecture-entries-tests": {
+        "tests": [
+          "test:architecture-entries-tests"
+        ],
+        "report_path": ".chrono-harness/state/architecture-entries-tests/check.json"
       },
       "architecture-cold-build-tests": {
         "tests": [

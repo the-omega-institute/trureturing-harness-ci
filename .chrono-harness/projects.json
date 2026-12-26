@@ -43,6 +43,8 @@
     "architecture-remote-state-tests",
     "architecture-source-graph",
     "architecture-source-graph-tests",
+    "architecture-entries",
+    "architecture-entries-tests",
     "architecture-cold-build",
     "architecture-cold-build-tests",
     "architecture-inputs",
@@ -824,6 +826,43 @@
           "argv": [
             "-c",
             "cd architecture-source-graph && exec cargo test --locked -j2"
+          ]
+        }
+      }
+    },
+    {
+      "id": "architecture-entries",
+      "kind": "production",
+      "language": "rust",
+      "root": "architecture-entries",
+      "test_project": "architecture-entries-tests",
+      "actions": {
+        "build": {
+          "operation": "build.architecture-entries",
+          "tool": "sh",
+          "argv": [
+            "-c",
+            "cd architecture-entries && exec cargo build --release --locked -j2"
+          ]
+        }
+      }
+    },
+    {
+      "id": "architecture-entries-tests",
+      "kind": "test",
+      "language": "rust",
+      "root": "architecture-entries/tests",
+      "tests_for": "architecture-entries",
+      "test_groups": {
+        "architecture-entries-tests": "execute"
+      },
+      "actions": {
+        "execute": {
+          "operation": "test.architecture-entries",
+          "tool": "sh",
+          "argv": [
+            "-c",
+            "cd architecture-entries && exec cargo test --locked -j2"
           ]
         }
       }

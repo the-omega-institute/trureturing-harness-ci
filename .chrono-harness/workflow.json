@@ -38,6 +38,7 @@
       "architecture-policy-tests",
       "architecture-remote-state-tests",
       "architecture-source-graph-tests",
+      "architecture-entries-tests",
       "architecture-cold-build-tests",
       "architecture-inputs-tests",
       "architecture-checkout-tests",
