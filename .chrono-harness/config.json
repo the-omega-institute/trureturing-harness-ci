@@ -274,6 +274,12 @@
       "tracked": false
     },
     {
+      "path": "native-cache-project/target/",
+      "owner": "native-cache-project",
+      "kind": "build-output",
+      "tracked": false
+    },
+    {
       "path": "trx-writer/target/",
       "owner": "trx-writer",
       "kind": "build-output",
