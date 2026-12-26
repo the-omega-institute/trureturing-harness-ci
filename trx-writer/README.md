@@ -62,6 +62,20 @@ the exception type. The writer adds no prefix. Each of these failures,
 including an assertion with empty text, counts as executed and failed.
 The runner decides the exit status independently of export.
 
+## Checkout exceptions
+
+For an ordinary fact that throws while reading the checkout, use
+`Outcome::Failed` with the complete nonblank adapter message, including
+the exception type and ` : ` separator. The writer preserves the supplied
+type and text. It does not infer a type from the message or add a prefix.
+
+Use the matching `FailureKind` for `Argument`, `DirectoryNotFound`,
+`FileNotFound`, `UnauthorizedAccess`, `Io`, `InvalidOperation`, `InvalidData`,
+`DecoderFallback`, `Json` and `KeyNotFound`. Use `TimeoutException` for
+`Timeout` and `Win32Exception` for `Process`. For example, a malformed
+document read by `JsonDocument.Parse` carries the concrete
+`System.Text.Json.JsonReaderException` prefix.
+
 ## Worktree copy timeouts
 
 The [copy policy](../architecture-copy-policy/src/git.rs) returns

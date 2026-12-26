@@ -656,6 +656,14 @@ fn only_explicit_assert_true_text_may_be_blank() {
             Some(FailureKind::ArgumentOutOfRange),
             Some(FailureKind::UnsupportedSyntax),
             Some(FailureKind::DecoderFallback),
+            Some(FailureKind::Argument),
+            Some(FailureKind::DirectoryNotFound),
+            Some(FailureKind::FileNotFound),
+            Some(FailureKind::UnauthorizedAccess),
+            Some(FailureKind::Io),
+            Some(FailureKind::InvalidData),
+            Some(FailureKind::Json),
+            Some(FailureKind::KeyNotFound),
             Some(FailureKind::SkipException),
             Some(FailureKind::Win32Exception),
             Some(FailureKind::TimeoutException),
@@ -826,4 +834,49 @@ fn ordinary_process_exceptions_keep_the_complete_adapter_message_once() {
     assert_eq!(counters.attribute("executed"), Some("2"));
     assert_eq!(counters.attribute("timeout"), Some("0"));
     assert_eq!(counters.attribute("notExecuted"), Some("0"));
+}
+
+#[test]
+fn checkout_exceptions_retain_the_supplied_type_and_count_as_executed_failures() {
+    for (kind, name) in [
+        (FailureKind::Argument, "System.ArgumentException"),
+        (
+            FailureKind::DirectoryNotFound,
+            "System.IO.DirectoryNotFoundException",
+        ),
+        (FailureKind::FileNotFound, "System.IO.FileNotFoundException"),
+        (
+            FailureKind::UnauthorizedAccess,
+            "System.UnauthorizedAccessException",
+        ),
+        (FailureKind::Io, "System.IO.IOException"),
+        (FailureKind::InvalidData, "System.IO.InvalidDataException"),
+        (FailureKind::Json, "System.Text.Json.JsonReaderException"),
+        (
+            FailureKind::KeyNotFound,
+            "System.Collections.Generic.KeyNotFoundException",
+        ),
+    ] {
+        let dir = tempdir().unwrap();
+        let mut run = Run::start(1).unwrap();
+        let message = format!("{name} : path 'λ' <&>\t\r\n  detail");
+        run.execute(|| example(A, "Example.Cases.Check", Outcome::Failed { kind, message }))
+            .unwrap();
+        let summary = run.finish(dir.path()).unwrap();
+        assert_eq!((summary.failed, summary.error), (1, 0));
+        assert!(!summary.is_success());
+        let xml = fs::read_to_string(dir.path().join("canonical.trx")).unwrap();
+        let doc = Document::parse(&xml).unwrap();
+        let messages = nodes(&doc, "Message");
+        assert_eq!(messages.len(), 1);
+        assert_eq!(
+            &xml[messages[0].range()],
+            format!("<Message>{name} : path 'λ' &lt;&amp;&gt;\t&#xD;\n  detail</Message>")
+        );
+        assert_eq!(
+            nodes(&doc, "UnitTestResult")[0].attribute("outcome"),
+            Some("Failed")
+        );
+        assert_eq!(nodes(&doc, "Counters")[0].attribute("executed"), Some("1"));
+    }
 }
