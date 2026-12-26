@@ -30,6 +30,7 @@
       "operator-transfer/target/",
       "research-deposit/target/",
       "research-amend/target/",
+      "compile-proof/target/",
       "trx-writer/target/",
       "architecture-copy-policy/target/",
       "architecture-policy/target/",
@@ -54,6 +55,12 @@
     "registration_config": ".chrono-harness/config.json",
     "facts_config": ".chrono-harness/config.json",
     "units": {
+      "compile-proof-tests": {
+        "tests": [
+          "test:compile-proof-tests"
+        ],
+        "report_path": ".chrono-harness/state/compile-proof-tests/check.json"
+      },
       "readings-tests": {
         "tests": [
           "test:readings-tests"

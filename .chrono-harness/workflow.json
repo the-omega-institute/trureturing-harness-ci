@@ -30,6 +30,7 @@
       "operator-transfer-tests",
       "research-deposit-tests",
       "research-amend-tests",
+      "compile-proof-tests",
       "trx-writer-tests",
       "architecture-copy-policy-tests",
       "architecture-policy-tests",

@@ -268,6 +268,12 @@
       "tracked": false
     },
     {
+      "path": "compile-proof/target/",
+      "owner": "compile-proof",
+      "kind": "build-output",
+      "tracked": false
+    },
+    {
       "path": "trx-writer/target/",
       "owner": "trx-writer",
       "kind": "build-output",
