@@ -810,6 +810,7 @@ dependencies = [
  "flate2",
  "regex",
  "roxmltree",
+ "rustix",
  "serde",
  "serde_json",
  "sha2",

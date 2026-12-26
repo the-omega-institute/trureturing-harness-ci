@@ -699,6 +699,9 @@ fn unrelated_reports_preserve_observations_across_blocked_prefixes() {
     symlink(real.join("child"), base.join("via")).unwrap();
     fs::write(base.join("ordinary"), b"file").unwrap();
     symlink("missing", base.join("link")).unwrap();
+    symlink("cycle", base.join("cycle")).unwrap();
+    fs::create_dir_all(real.join("cycle/leaf")).unwrap();
+    let too_long = format!("{}/..", "x".repeat(256));
     let issued = base.join("issued");
     fs::write(&issued,r#"Project(x) = "Trureturing.Truth.Tests", "tests\Trureturing.Truth.Tests\Trureturing.Truth.Tests.csproj", y"#).unwrap();
     let registered = [checkout::File {
@@ -706,12 +709,18 @@ fn unrelated_reports_preserve_observations_across_blocked_prefixes() {
         full_path: issued,
     }];
     let plan = Plan::select(|i| i.test_id.starts_with("ffab3fc8"));
-    for name in [
+    for (index, name) in [
         "ordinary/..",
         "via/../ordinary/leaf",
         "via/../link/leaf",
         "link/..",
-    ] {
+        "cycle/..",
+        "via/../cycle/leaf",
+        &too_long,
+    ]
+    .into_iter()
+    .enumerate()
+    {
         let root = base.join(name);
         let inputs = ProjectInputs {
             commands: invalid(&root),
@@ -720,7 +729,7 @@ fn unrelated_reports_preserve_observations_across_blocked_prefixes() {
         };
         let control = execute_project(&plan, inputs, None).unwrap();
         assert_eq!(control.results, [CaseResult::Passed]);
-        let outside = base.join(format!("outside-{}", name.replace('/', "-")));
+        let outside = base.join(format!("outside-{index}"));
         for _ in 0..2 {
             let exported = execute_project(&plan, inputs, Some(&outside)).unwrap();
             assert_eq!(exported.results, control.results);

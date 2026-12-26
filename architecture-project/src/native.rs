@@ -8,6 +8,7 @@ use architecture_checkout as checkout;
 use architecture_cold_build as cold;
 use architecture_copy_policy as copy;
 use architecture_policy::dispatch::{self, Cardinality};
+use rustix::io::Errno;
 use std::{
     fs, io,
     path::{Path, PathBuf},
@@ -340,11 +341,19 @@ fn missing_directory(input: &Path) -> io::Result<Option<PathBuf>> {
         match fs::metadata(&path) {
             Ok(_) => return Ok(None),
             Err(e) if e.kind() == io::ErrorKind::NotFound => {}
+            // None of these traversal errors can be repaired by mkdir.
+            // Do not conflate an unrelated I/O fault with a stable blocker.
             Err(e)
                 if matches!(
-                    e.kind(),
-                    io::ErrorKind::NotADirectory | io::ErrorKind::PermissionDenied
-                ) =>
+                    Errno::from_io_error(&e),
+                    Some(
+                        Errno::NOTDIR
+                            | Errno::ACCESS
+                            | Errno::PERM
+                            | Errno::LOOP
+                            | Errno::NAMETOOLONG
+                    )
+                ) || e.kind() == io::ErrorKind::InvalidInput =>
             {
                 return Ok(None);
             }

@@ -91,8 +91,9 @@ working directory traversed by Git and the absolute file lookup path
 that cancels parent components before following links. A missing directory
 before a parent component cannot be supplied by the export either.
 A dangling checkout link protects the missing target by its physical path.
-A regular file that blocks traversal cannot become a directory through
-report creation. Leave those errors to the selected producer. Choose an output
+Report creation cannot make a file traversable as a directory, shorten
+a path or resolve a link loop. The selected producer handles such lookup
+failures. Unexpected I/O faults still fail preflight. Choose an output
 outside source paths searched by Git. Prior reports under those paths
 can become untracked inputs on the next invocation. Compare exported
 counts with the run before retaining the report.

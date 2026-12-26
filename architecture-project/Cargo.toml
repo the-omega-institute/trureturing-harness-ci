@@ -12,6 +12,7 @@ trureturing-architecture-cold-build = { path = "../architecture-cold-build" }
 trureturing-architecture-policy = { path = "../architecture-policy" }
 trx-writer = { path = "../trx-writer" }
 regex = "1"
+rustix = "1"
 serde = { version = "1", features = ["derive"] }
 serde_json = { version = "1", features = ["raw_value", "preserve_order"] }
 sha2 = "0.11"
