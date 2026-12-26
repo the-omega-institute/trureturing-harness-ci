@@ -27,6 +27,13 @@ fn metadata(s: &Symbol, key: &str) -> bool {
 }
 
 impl Symbol {
+    fn require_type(self) -> Result<Self, String> {
+        if matches!(self.target, Target::Namespace(_)) {
+            return Err(format!("expected type, found namespace {}", self.key));
+        }
+        Ok(self)
+    }
+
     // Construct each segment before looking up the next member. The index
     // key stays on the definition, while the target carries substitutions.
     fn apply(
@@ -101,6 +108,9 @@ impl<'a> Compilation<'a> {
     // A simple class base is resolved in the part that declares it, even
     // when every type in the signature is a predefined keyword.
     fn check_bases(&self, id: usize, lookup: Option<&str>) -> Result<(), String> {
+        if let Some(errors) = self.entry_base_errors.get(&id) {
+            return Err(errors.join(", "));
+        }
         let Some(bases) = self.bases.get(&id) else {
             return Ok(());
         };
@@ -163,6 +173,14 @@ impl<'a> Compilation<'a> {
                 return Ok(found.clone());
             }
             self.check_bases(id, Some(head))?;
+            // A class does not inherit nested types from its interfaces.
+            let mut parent = id;
+            while let Some(&base) = self.superclasses.get(&parent) {
+                if let Some(found) = self.nested_type(base as u64, head) {
+                    return Ok(found.clone());
+                }
+                parent = base;
+            }
             owner = t.enclosing.map(|i| i as usize);
         }
         let mut siblings = using;
@@ -310,6 +328,7 @@ impl<'a> Compilation<'a> {
         scope: usize,
         owner: Option<usize>,
         using: bool,
+        mut observe: Option<&mut dyn FnMut(&Target)>,
     ) -> Result<Symbol, String> {
         let mut s = self.first(n, scope, owner, using)?;
         for (index, part) in n.parts.iter().enumerate() {
@@ -325,11 +344,18 @@ impl<'a> Compilation<'a> {
                     current = self.output.types[i].enclosing.map(|i| i as usize);
                 }
             }
+            // Report each resolved component before application. If one
+            // argument fails, its siblings still have declaration scopes.
+            if let Some(report) = &mut observe {
+                report(&s.target);
+            }
             if !part.arguments.is_empty() {
-                let arguments = part
-                    .arguments
-                    .iter()
-                    .map(|arg| self.ty(arg, scope, owner, using));
+                let arguments = part.arguments.iter().map(|arg| match &mut observe {
+                    Some(report) => self
+                        .resolve(arg, scope, owner, using, Some(*report))
+                        .and_then(Symbol::require_type),
+                    None => self.ty(arg, scope, owner, using),
+                });
                 s = s.apply(arguments)?;
             }
         }
@@ -368,15 +394,42 @@ impl<'a> Compilation<'a> {
         owner: Option<usize>,
         using: bool,
     ) -> Result<Symbol, String> {
-        let s = self.resolve(n, scope, owner, using)?;
-        if matches!(s.target, Target::Namespace(_)) {
-            return Err(format!("expected type, found namespace {}", s.key));
-        }
-        Ok(s)
+        self.resolve(n, scope, owner, using, None)
+            .and_then(Symbol::require_type)
     }
 
-    fn import(&mut self, d: Directive<'a>) -> Result<(), String> {
-        let symbol = self.resolve(&d.name, d.scope, None, true)?;
+    pub(super) fn signature_type(
+        &self,
+        n: &Name,
+        scope: usize,
+        owner: Option<usize>,
+        observe: &mut dyn FnMut(&Target),
+    ) -> Result<Symbol, String> {
+        self.resolve(n, scope, owner, false, Some(observe))
+            .and_then(Symbol::require_type)
+    }
+
+    pub(super) fn import(
+        &mut self,
+        d: Directive<'a>,
+        pending: Option<&mut Vec<usize>>,
+    ) -> Result<(), String> {
+        // Successful imports contribute dependencies when used. On failure
+        // the constructed symbol is unavailable, so retain its resolved parts.
+        let symbol = if let Some(queue) = pending {
+            let start = queue.len();
+            let resolved = self.resolve(
+                &d.name,
+                d.scope,
+                None,
+                true,
+                Some(&mut |target| entries::dependencies(target, queue)),
+            )?;
+            queue.truncate(start);
+            resolved
+        } else {
+            self.resolve(&d.name, d.scope, None, true, None)?
+        };
         if d.global && self.contains_local(&symbol.target) {
             return Err("file-local type in global import".into());
         }
@@ -422,8 +475,12 @@ impl<'a> Compilation<'a> {
         Ok(())
     }
 
-    fn main_method(&self, m: Method<'a>) -> Result<Main<'a>, String> {
-        let bind = |t: &Name| self.ty(t, m.scope, Some(m.owner), false);
+    fn main_method(
+        &self,
+        m: Method<'a>,
+        observe: &mut impl FnMut(&Target),
+    ) -> Result<Main<'a>, String> {
+        let mut bind = |t: &Name| self.signature_type(t, m.scope, Some(m.owner), observe);
         let bases = self.check_bases(m.owner, None);
         let result = bind(&m.result);
         let arguments: Vec<_> = m.parameters.iter().map(|(_, ty)| bind(ty)).collect();
@@ -492,24 +549,30 @@ impl<'a> Compilation<'a> {
         })
     }
 
-    pub(super) fn bind(&mut self) {
+    pub(super) fn bind_imports(&mut self) -> Vec<usize> {
+        let mut pending = Vec::new();
         let mut directives = std::mem::take(&mut self.directives);
         directives.sort_by_key(|d| !d.global);
         for d in directives {
             let site = d.site;
-            if let Err(detail) = self.import(d) {
+            let queue = self.entry_plan.is_some().then_some(&mut pending);
+            if let Err(detail) = self.import(d, queue) {
                 self.error(site, detail)
             }
         }
-        for (index, (site, scope, outer, ty)) in
+        pending
+    }
+
+    pub(super) fn bind_members(&mut self, mut observe: impl FnMut(&Target)) {
+        for (index, (site, scope, outer, receiver)) in
             std::mem::take(&mut self.receivers).into_iter().enumerate()
         {
-            match self.ty(&ty, scope, Some(outer), false) {
+            match self.signature_type(&receiver.ty, scope, Some(outer), &mut observe) {
                 Ok(s) => self.output.extensions.push(Extension {
                     id: (self.output.types.len() + index) as u64,
                     qualified_name: format!(
-                        "{}.extension({})",
-                        self.output.types[outer].qualified_name, s.display
+                        "{}.extension({}{})",
+                        self.output.types[outer].qualified_name, receiver.prefix, s.display
                     ),
                     site,
                     container: outer as u64,
@@ -520,7 +583,7 @@ impl<'a> Compilation<'a> {
         }
         for m in std::mem::take(&mut self.methods) {
             let site = m.site;
-            match self.main_method(m) {
+            match self.main_method(m, &mut observe) {
                 Ok(method) => self.output.mains.push(method),
                 Err(detail) => self.error(site, detail),
             }

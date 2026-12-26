@@ -3607,6 +3607,18 @@
       ]
     },
     {
+      "path": "architecture-source-graph/src/binding/entries.rs",
+      "owner": "architecture-source-graph",
+      "surface": "product",
+      "cost": "unmeasured",
+      "edges": [
+        {
+          "kind": "test-execution",
+          "to": "test:architecture-source-graph-tests"
+        }
+      ]
+    },
+    {
       "path": "architecture-source-graph/src/binding/members.rs",
       "owner": "architecture-source-graph",
       "surface": "product",
@@ -3740,6 +3752,18 @@
     },
     {
       "path": "architecture-source-graph/tests/binding.rs",
+      "owner": "architecture-source-graph-tests",
+      "surface": "product",
+      "cost": "unmeasured",
+      "edges": [
+        {
+          "kind": "test-execution",
+          "to": "test:architecture-source-graph-tests"
+        }
+      ]
+    },
+    {
+      "path": "architecture-source-graph/tests/entry_sites.rs",
       "owner": "architecture-source-graph-tests",
       "surface": "product",
       "cost": "unmeasured",
