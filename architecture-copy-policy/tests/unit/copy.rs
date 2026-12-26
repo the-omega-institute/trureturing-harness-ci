@@ -21,6 +21,7 @@ fn original_cases_have_five_distinct_ids_and_two_methods() {
 }
 
 use std::io::{self, Seek, Write};
+use std::os::unix::net::UnixDatagram;
 
 const GREP: &[&str] = &[
     "grep",
@@ -405,12 +406,12 @@ fn cleanup_retries_only_the_transient_io_failures() {
 fn child_mode(mode: &str) -> io::Result<()> {
     fs::write("child.pid", std::process::id().to_string())?;
     match mode {
-        "closed" => {
+        "closed" | "cancel-closed" => {
             let file = fs::File::create("sink")?;
             rustix::stdio::dup2_stdout(&file)?;
             rustix::stdio::dup2_stderr(&file)?;
         }
-        "silent" => {}
+        "silent" | "cancel-silent" => {}
         "stdout" => io::stdout().write_all(&vec![b'a'; 1_048_577])?,
         "stderr" => io::stderr().write_all(&vec![b'b'; 1_048_577])?,
         "both" => {
@@ -421,19 +422,56 @@ fn child_mode(mode: &str) -> io::Result<()> {
         }
         _ => panic!("unknown mock mode"),
     }
+    if mode.starts_with("cancel-") {
+        UnixDatagram::unbound()?.send_to(&std::process::id().to_ne_bytes(), "ready")?;
+    }
     // A full writer or a silent child must be reaped before this expires.
     std::thread::park_timeout(Duration::from_secs(30));
     Ok(())
 }
 
+fn mock_command(
+    exe: &Path,
+    root: &Path,
+    mode: &str,
+    budget: Duration,
+    flag: Option<&AtomicUsize>,
+) -> Result<Output, Outcome> {
+    git::run(
+        exe,
+        root,
+        &[
+            "--exact",
+            "tests::bounded_git_transport",
+            "--nocapture",
+            &format!("--skip=copy_mock_{mode}"),
+        ],
+        true,
+        budget,
+        flag,
+    )
+}
+
 #[test]
 fn bounded_git_transport() -> io::Result<()> {
-    use rustix::process::{Pid, WaitOptions, waitpid};
     if let Some(mode) =
         std::env::args().find_map(|s| s.strip_prefix("--skip=copy_mock_").map(str::to_owned))
     {
+        if mode == "driver" {
+            return interrupt_mock();
+        }
         return child_mode(&mode);
     }
+    check_transport(None)
+}
+
+#[test]
+fn supervised_git_preserves_deadline_and_stream_limits() -> io::Result<()> {
+    check_transport(Some(&AtomicUsize::new(0)))
+}
+
+fn check_transport(cancelled: Option<&AtomicUsize>) -> io::Result<()> {
+    use rustix::process::{Pid, WaitOptions, waitpid};
     let tmp = tempfile::tempdir()?;
     let exe = std::env::current_exe()?;
     for mode in ["both", "stdout", "stderr", "silent", "closed", "both"] {
@@ -441,18 +479,7 @@ fn bounded_git_transport() -> io::Result<()> {
             "closed" | "silent" => Duration::from_secs(1),
             _ => Duration::from_secs(10),
         };
-        let result = git::run(
-            &exe,
-            tmp.path(),
-            &[
-                "--exact",
-                "tests::bounded_git_transport",
-                "--nocapture",
-                &format!("--skip=copy_mock_{mode}"),
-            ],
-            true,
-            budget,
-        );
+        let result = mock_command(&exe, tmp.path(), mode, budget, cancelled);
         let file = tmp.path().join("child.pid");
         let pid = Pid::from_raw(fs::read_to_string(&file)?.parse().unwrap()).unwrap();
         assert!(matches!(
@@ -483,6 +510,91 @@ fn bounded_git_transport() -> io::Result<()> {
 }
 
 #[test]
+fn cancellation_before_launch_and_after_a_verdict() -> io::Result<()> {
+    let checkout = tempfile::tempdir()?;
+    let inputs = Inputs {
+        git: &checkout.path().join("missing"),
+        checkout: checkout.path(),
+    };
+    for case in CASES {
+        let flag = AtomicUsize::new(2);
+        let row = case.execute_cancellable(inputs, &flag);
+        assert_eq!(row.outcome, policy::interrupted());
+        assert_eq!(row.test_id, case.test_id());
+        assert_eq!(flag.load(Ordering::SeqCst), 2);
+        flag.store(0, Ordering::SeqCst);
+        let retry = case.execute_cancellable(inputs, &flag);
+        assert!(matches!(retry.outcome, Outcome::LaunchFailed { .. }));
+        assert_eq!(policy::finish(retry.outcome.clone(), 15), retry.outcome);
+    }
+    assert_eq!(policy::finish(Outcome::Passed, 15), policy::interrupted());
+    assert_eq!(policy::finish(Outcome::Passed, 0), Outcome::Passed);
+    Ok(())
+}
+
+#[test]
+fn cancellation_wakes_pipe_and_exit_waits_and_reaps_git() -> io::Result<()> {
+    // Give the driver its own cwd so the socket name stays short even
+    // when TMPDIR is longer than a Unix socket address.
+    let tmp = tempfile::tempdir()?;
+    let result = mock_command(
+        &std::env::current_exe()?,
+        tmp.path(),
+        "driver",
+        Duration::from_secs(20),
+        None,
+    )
+    .unwrap();
+    assert_eq!(
+        result.exit,
+        0,
+        "{}",
+        String::from_utf8_lossy(&result.stdout)
+    );
+    Ok(())
+}
+
+fn interrupt_mock() -> io::Result<()> {
+    use rustix::process::{Pid, WaitOptions, waitpid};
+    let ready = UnixDatagram::bind("ready")?;
+    let budget = Duration::from_secs(5);
+    ready.set_read_timeout(Some(budget))?;
+    let exe = std::env::current_exe()?;
+    let flag = AtomicUsize::new(0);
+    let run = |mode: &str| mock_command(&exe, Path::new("."), mode, budget, Some(&flag));
+    for (mode, signal) in [("cancel-silent", 15), ("cancel-closed", 2)] {
+        let pid = std::thread::scope(|scope| -> io::Result<_> {
+            let child = scope.spawn(|| run(mode));
+            let mut buf = [0; 4];
+            loop {
+                match ready.recv(&mut buf) {
+                    Err(e) if e.kind() == io::ErrorKind::Interrupted => continue,
+                    n => {
+                        assert_eq!(n?, buf.len());
+                        break;
+                    }
+                }
+            }
+            // Give the reader time to reach the blocking wait after the child
+            // has either kept both pipes open or redirected both streams.
+            std::thread::sleep(Duration::from_millis(50));
+            let started = std::time::Instant::now();
+            flag.store(signal, Ordering::SeqCst);
+            assert_eq!(child.join().unwrap().unwrap_err(), policy::interrupted());
+            assert!(started.elapsed() < Duration::from_secs(2));
+            Ok(Pid::from_raw(i32::from_ne_bytes(buf)).unwrap())
+        })?;
+        assert!(matches!(
+            waitpid(Some(pid), WaitOptions::NOHANG),
+            Err(rustix::io::Errno::CHILD)
+        ));
+        assert_eq!(flag.swap(0, Ordering::SeqCst), signal);
+        assert_eq!(run("both").unwrap().exit, 17);
+    }
+    Ok(())
+}
+
+#[test]
 fn stream_limits_are_independent_and_inclusive() -> io::Result<()> {
     const BOUND: usize = 1_048_576;
     for (stdout, stderr) in [
@@ -503,6 +615,7 @@ fn stream_limits_are_independent_and_inclusive() -> io::Result<()> {
             &mut err,
             std::time::Instant::now() + TIMEOUT,
             TIMEOUT,
+            None,
         );
         if stdout > BOUND || stderr > BOUND {
             assert_eq!(
@@ -562,6 +675,7 @@ fn git_environment_keeps_configuration_and_isolates_only_fixture_storage() -> io
                     ],
                     fixture,
                     Duration::from_secs(10),
+                    None,
                 )
                 .unwrap();
                 assert_eq!(

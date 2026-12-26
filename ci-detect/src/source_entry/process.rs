@@ -2,16 +2,24 @@ use super::Result;
 use rustix::{
     event::{PollFd, PollFlags, poll},
     fs::{OFlags, fcntl_getfl, fcntl_setfl},
+    process::{Pid, Signal, kill_process_group},
 };
 use std::{
     io::{self, BufReader, Read, Write},
     os::{
         fd::AsFd,
-        unix::{net::UnixStream, process::ExitStatusExt},
+        unix::{
+            net::UnixStream,
+            process::{CommandExt, ExitStatusExt},
+        },
     },
     path::{Path, PathBuf},
     process::{ChildStdout, Command, Stdio},
-    sync::{Arc, mpsc},
+    sync::{
+        Arc,
+        atomic::{AtomicUsize, Ordering},
+        mpsc,
+    },
     thread,
     time::{Duration, Instant},
 };
@@ -375,7 +383,7 @@ pub(super) fn run_in<T: Send>(
             }
         },
         input,
-        timeout,
+        (timeout, None),
         capture,
         read,
     )
@@ -386,13 +394,25 @@ pub(super) fn run_command<T: Send>(
     program: &str,
     command: impl FnOnce() -> std::result::Result<Command, Failure>,
     input: &[u8],
-    timeout: Duration,
+    (timeout, cancelled): (Duration, Option<&AtomicUsize>),
     capture: Capture,
     read: impl FnOnce(BufReader<Reader<'_>>) -> Result<T> + Send,
 ) -> std::result::Result<Output<T>, Failure> {
+    let check_signal = || {
+        if cancelled.is_some_and(|flag| flag.load(Ordering::SeqCst) != 0) {
+            Err("Git fixture interrupted")
+        } else {
+            Ok(())
+        }
+    };
+    check_signal().map_err(Failure::other)?;
     let (cancel, drain) = UnixStream::pair().map_err(|e| Failure::other(e.to_string()))?;
     let cancel = Arc::new(cancel);
     let mut command = command()?;
+    if cancelled.is_some() {
+        command.process_group(0);
+        check_signal().map_err(Failure::other)?;
+    }
     let mut child = command
         .current_dir(path)
         .stdin(if input.is_empty() {
@@ -488,7 +508,10 @@ pub(super) fn run_command<T: Send>(
         let mut pending_readers = 2;
         let result = (|| {
             loop {
-                if status.is_none() {
+                check_signal()?;
+                // Keep a supervised leader's PID reserved until both readers
+                // finish. A descendant may retain a pipe after Git exits.
+                if status.is_none() && (cancelled.is_none() || pending_readers == 0) {
                     status = child.try_wait().map_err(|e| e.to_string())?;
                     if status.is_some() {
                         observations.record("exit-wait.complete", "completed");
@@ -528,7 +551,12 @@ pub(super) fn run_command<T: Send>(
         })();
         if result.is_err() {
             if status.is_none() {
-                tree::terminate(&mut child);
+                if cancelled.is_some() {
+                    let _ = kill_process_group(Pid::from_child(&child), Signal::KILL);
+                    let _ = child.kill();
+                } else {
+                    tree::terminate(&mut child);
+                }
             }
             let _ = child.wait();
             let end = Instant::now() + Duration::from_secs(5);

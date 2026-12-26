@@ -22,13 +22,13 @@ mod snapshot;
 
 use crate::{git_release::Changes, policy::source_catalog};
 use snapshot::Snapshot;
-use std::{ffi::OsString, io::Write, path::Path, time::Instant};
+use std::{ffi::OsString, io::Write, path::Path, sync::atomic::AtomicUsize, time::Instant};
 
 type Result<T> = std::result::Result<T, String>;
 
 pub use capacity_audit::capacity_audit;
 pub use changed::read_changed_paths;
-pub use git::{Prepared, fixture_files, fixture_files_typed};
+pub use git::{Prepared, fixture_files, fixture_files_typed, fixture_files_typed_cancellable};
 pub use manifest::project::RepositoryConfiguration;
 
 #[derive(Debug, PartialEq, Eq)]
@@ -84,12 +84,34 @@ pub fn fixture_setup(
     timeout: std::time::Duration,
     limit: usize,
 ) -> std::result::Result<i32, FixtureError> {
+    setup_until(root, command, timeout, limit, None)
+}
+
+/// Run a fixture command under the caller's signal flag. A nonzero value
+/// stops the owned Git process group and returns an error after cleanup.
+pub fn fixture_setup_cancellable(
+    root: &Path,
+    command: std::process::Command,
+    timeout: std::time::Duration,
+    limit: usize,
+    cancelled: &AtomicUsize,
+) -> std::result::Result<i32, FixtureError> {
+    setup_until(root, command, timeout, limit, Some(cancelled))
+}
+
+fn setup_until(
+    root: &Path,
+    command: std::process::Command,
+    timeout: std::time::Duration,
+    limit: usize,
+    cancelled: Option<&AtomicUsize>,
+) -> std::result::Result<i32, FixtureError> {
     process::run_command(
         root,
         "git",
         || Ok(command),
         &[],
-        timeout,
+        (timeout, cancelled),
         process::Capture::Bounded(limit),
         |r| process::bounded(r, limit),
     )
@@ -308,6 +330,104 @@ pub fn check_source(root: &Path, managed: &Path, options: &[OsString]) -> Output
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn interrupted_fixture_reaps_git_even_after_both_pipes_close() {
+        use rustix::process::{Pid, WaitOptions, waitpid};
+        use std::{
+            os::unix::{net::UnixDatagram, process::CommandExt},
+            process::{Command, Stdio},
+            sync::atomic::Ordering,
+            thread,
+            time::Duration,
+        };
+
+        let current = thread::current();
+        let test = current.name().unwrap();
+        let command = |role: &str| {
+            let mut cmd = Command::new(std::env::current_exe().unwrap());
+            cmd.args(["--exact", test, role]);
+            cmd
+        };
+        match std::env::args().next_back().as_deref() {
+            Some("git-closed") => {
+                panic!(
+                    "{}",
+                    command("git-blocked")
+                        .stdout(Stdio::null())
+                        .stderr(Stdio::null())
+                        .exec()
+                );
+            }
+            Some("git-blocked") => {
+                UnixDatagram::unbound()
+                    .unwrap()
+                    .send_to(&std::process::id().to_ne_bytes(), "ready")
+                    .unwrap();
+                thread::park_timeout(Duration::from_secs(12));
+                std::process::exit(1);
+            }
+            Some("git-ok") => std::process::exit(0),
+            Some("git-driver") => {}
+            _ => {
+                // A relative socket name also works under long scratch paths.
+                let temp = tempfile::tempdir().unwrap();
+                let result = command("git-driver")
+                    .current_dir(temp.path())
+                    .output()
+                    .unwrap();
+                assert!(result.status.success(), "{result:?}");
+                return;
+            }
+        }
+
+        let root = Path::new(".");
+        let ready = UnixDatagram::bind("ready").unwrap();
+        ready
+            .set_read_timeout(Some(Duration::from_secs(5)))
+            .unwrap();
+        let flag = AtomicUsize::new(2);
+        let run = |role| {
+            fixture_setup_cancellable(root, command(role), Duration::from_secs(10), 4096, &flag)
+        };
+        assert!(matches!(run("git-ok"), Err(FixtureError::Invalid(_))));
+        assert!(
+            fixture_files_typed_cancellable(root, || panic!("unexpected Git selection"), &flag)
+                .is_err()
+        );
+        flag.store(0, Ordering::SeqCst);
+        let during_selection = fixture_files_typed_cancellable(
+            root,
+            || {
+                flag.store(2, Ordering::SeqCst);
+                Command::new(root.join("missing"))
+            },
+            &flag,
+        );
+        assert!(matches!(
+            during_selection,
+            Err(FixtureInventoryError::Standard(FixtureError::Invalid(_)))
+        ));
+        for role in ["git-blocked", "git-closed"] {
+            flag.store(0, Ordering::SeqCst);
+            let pid = thread::scope(|scope| {
+                let interrupt = scope.spawn(|| {
+                    let mut bytes = [0; 4];
+                    assert_eq!(ready.recv(&mut bytes).unwrap(), 4);
+                    flag.store(15, Ordering::SeqCst);
+                    Pid::from_raw(i32::from_ne_bytes(bytes)).unwrap()
+                });
+                assert!(matches!(run(role), Err(FixtureError::Invalid(_))));
+                interrupt.join().unwrap()
+            });
+            assert!(matches!(
+                waitpid(Some(pid), WaitOptions::NOHANG),
+                Err(rustix::io::Errno::CHILD)
+            ));
+            assert_eq!(flag.swap(0, Ordering::SeqCst), 15);
+            assert_eq!(run("git-ok"), Ok(0));
+        }
+    }
 
     #[derive(Default)]
     struct Recorder {

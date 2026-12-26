@@ -6,7 +6,7 @@ mod candidate;
 mod policy;
 pub use architecture_policy::FailureKind;
 pub use policy::Case;
-use std::path::Path;
+use std::{path::Path, sync::atomic::AtomicUsize};
 
 const CLASS: &str = "StrataLint.ArchitectureTests.ColdBuildBudgetReviewLineTests";
 pub const CASES: [Case; 2] = [Case::Budget, Case::Candidate];
@@ -94,20 +94,32 @@ impl Case {
     /// Compatibility entry point. Failed inventory diagnostics use InvalidOperation.
     #[must_use]
     pub fn execute(self, inputs: Inputs<'_>) -> Observation {
-        self.observation(self.run(inputs).legacy())
+        self.observation(self.run(inputs, None).legacy())
     }
 
     /// Call once inside the runner's timed closure. Forward a DecoderFallback
     /// message unchanged and use the existing mapping for Standard outcomes.
     #[must_use]
     pub fn execute_typed(self, inputs: Inputs<'_>) -> TypedObservation {
-        self.observation(self.run(inputs).typed())
+        self.observation(self.run(inputs, None).typed())
     }
 
-    fn run(self, inputs: Inputs<'_>) -> candidate::RawOutcome {
+    /// Supervise the candidate's Git commands with a caller-owned signal flag.
+    /// The caller retains the signal and checks it before publishing results.
+    /// Budget observations do not use Git.
+    #[must_use]
+    pub fn execute_typed_cancellable(
+        self,
+        inputs: Inputs<'_>,
+        cancelled: &AtomicUsize,
+    ) -> TypedObservation {
+        self.observation(self.run(inputs, Some(cancelled)).typed())
+    }
+
+    fn run(self, inputs: Inputs<'_>, cancelled: Option<&AtomicUsize>) -> candidate::RawOutcome {
         let result = match self {
             Self::Budget => budget::execute(inputs.lean_assembly).map_err(Into::into),
-            Self::Candidate => candidate::execute(inputs.checkout, inputs.git),
+            Self::Candidate => candidate::execute(inputs.checkout, inputs.git, cancelled),
         };
         result.err().unwrap_or_else(|| Outcome::Passed.into())
     }

@@ -15,6 +15,7 @@ use std::collections::HashSet;
 use std::io::Read;
 use std::os::unix::fs::{FileTypeExt, OpenOptionsExt};
 use std::path::{Path, PathBuf};
+use std::sync::atomic::AtomicUsize;
 use std::{fmt, fs, io};
 
 /// One logical key and the physical path selected by the checkout or catalog.
@@ -159,7 +160,7 @@ pub struct Checkout<'a> {
 }
 
 impl Checkout<'_> {
-    fn inventory(&self) -> Result<git::System<'_>> {
+    fn inventory<'a>(&'a self, cancelled: &'a AtomicUsize) -> Result<git::System<'a>> {
         find_root(self.root)?;
         if !self.git.is_absolute() {
             return Err(Failure::new(
@@ -167,25 +168,49 @@ impl Checkout<'_> {
                 "expected an absolute Git executable",
             ));
         }
-        Ok(git::System(self.git))
+        Ok(git::System(self.git, Some(cancelled)))
     }
 
     pub fn enumerate(&self) -> Result<Vec<File>> {
-        current(self.root, self.root, self.registered, &self.inventory()?)
+        self.enumerate_cancellable(&AtomicUsize::new(0))
+    }
+
+    /// Like enumerate, with a caller-owned cancellation flag for Git.
+    pub fn enumerate_cancellable(&self, cancelled: &AtomicUsize) -> Result<Vec<File>> {
+        current(
+            self.root,
+            self.root,
+            self.registered,
+            &self.inventory(cancelled)?,
+        )
     }
 
     pub fn enumerate_declared(&self, prefix: &str) -> Result<Vec<File>> {
+        self.enumerate_declared_cancellable(prefix, &AtomicUsize::new(0))
+    }
+
+    /// Like enumerate_declared, with a caller-owned cancellation flag for Git.
+    pub fn enumerate_declared_cancellable(
+        &self,
+        prefix: &str,
+        cancelled: &AtomicUsize,
+    ) -> Result<Vec<File>> {
         declared(
             self.root,
             self.root,
             self.registered,
             prefix,
-            &self.inventory()?,
+            &self.inventory(cancelled)?,
         )
     }
 
     pub fn enumerate_tracked(&self) -> Result<Vec<File>> {
-        tracked(self.root, &self.inventory()?)
+        self.enumerate_tracked_cancellable(&AtomicUsize::new(0))
+    }
+
+    /// Like enumerate_tracked, with a caller-owned cancellation flag for Git.
+    pub fn enumerate_tracked_cancellable(&self, cancelled: &AtomicUsize) -> Result<Vec<File>> {
+        tracked(self.root, &self.inventory(cancelled)?)
     }
 }
 
@@ -197,7 +222,12 @@ pub fn read_input(path: &Path) -> Result<Vec<u8>> {
 
 /// Read the complete candidate and append missing registered keys in caller order.
 pub fn enumerate(root: &Path, checkout: &Path, registered: &[File]) -> Result<Vec<File>> {
-    current(root, checkout, registered, &git::System(Path::new("git")))
+    current(
+        root,
+        checkout,
+        registered,
+        &git::System(Path::new("git"), None),
+    )
 }
 
 /// Re-read the complete candidate before applying the literal prefix plus slash.
@@ -212,7 +242,7 @@ pub fn enumerate_declared(
         checkout,
         registered,
         prefix,
-        &git::System(Path::new("git")),
+        &git::System(Path::new("git"), None),
     )
 }
 
@@ -230,7 +260,7 @@ fn declared(
 
 /// The engine's topology input. Registration appends its own missing sources later.
 pub fn enumerate_tracked(root: &Path) -> Result<Vec<File>> {
-    tracked(root, &git::System(Path::new("git")))
+    tracked(root, &git::System(Path::new("git"), None))
 }
 
 /// As in `enumerate_tracked`, with a caller-owned cancellation flag for Git.
@@ -240,7 +270,7 @@ pub fn enumerate_tracked_cancellable(
     root: &Path,
     cancelled: &std::sync::atomic::AtomicUsize,
 ) -> Result<Vec<File>> {
-    tracked(root, &git::Cancellable(cancelled))
+    tracked(root, &git::System(Path::new("git"), Some(cancelled)))
 }
 
 fn current(

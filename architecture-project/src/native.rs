@@ -118,12 +118,14 @@ impl ProjectInputs<'_> {
                 "expected an absolute Git executable".into(),
             ));
         }
-        checkout::Checkout {
-            root: self.commands.checkout,
-            git: self.commands.git,
-            registered: self.registered,
-        }
-        .enumerate()
+        crate::supervise(|signal| {
+            checkout::Checkout {
+                root: self.commands.checkout,
+                git: self.commands.git,
+                registered: self.registered,
+            }
+            .enumerate_cancellable(signal)
+        })
         .map_err(Into::into)
     }
 
@@ -285,12 +287,14 @@ impl ProjectInputs<'_> {
                 context,
                 |query| {
                     use dispatch::Query;
-                    let files = match query {
-                        Query::Current => checkout.enumerate(),
-                        Query::DeclaredTests => checkout.enumerate_declared("tools/tests"),
-                        Query::DeclaredD5 => checkout.enumerate_declared("D5"),
-                        Query::Tracked => checkout.enumerate_tracked(),
-                    }?;
+                    let files = crate::supervise(|signal| match query {
+                        Query::Current => checkout.enumerate_cancellable(signal),
+                        Query::DeclaredTests => {
+                            checkout.enumerate_declared_cancellable("tools/tests", signal)
+                        }
+                        Query::DeclaredD5 => checkout.enumerate_declared_cancellable("D5", signal),
+                        Query::Tracked => checkout.enumerate_tracked_cancellable(signal),
+                    })?;
                     Ok(files
                         .into_iter()
                         .map(|f| (f.relative_path, f.full_path))
@@ -487,9 +491,14 @@ impl Case<'_> {
             }
             Self::Project(method, context) => context.invoke(method, tables),
             Self::Copy(case) => {
-                let r = case.execute(copy::Inputs {
-                    checkout: inputs.checkout,
-                    git: inputs.git,
+                let r = crate::supervise(|signal| {
+                    case.execute_cancellable(
+                        copy::Inputs {
+                            checkout: inputs.checkout,
+                            git: inputs.git,
+                        },
+                        signal,
+                    )
                 });
                 Row {
                     assembly: r.assembly,
@@ -506,6 +515,8 @@ impl Case<'_> {
                         .map_err(|e| e.to_string())
                         .and_then(crate::installed::verify_budget);
                     cold::budget_from_metadata(data.as_deref().map_err(String::as_str))
+                } else if matches!(case, cold::Case::Candidate) {
+                    crate::supervise(|signal| case.execute_typed_cancellable(inputs, signal))
                 } else {
                     case.execute_typed(inputs)
                 };

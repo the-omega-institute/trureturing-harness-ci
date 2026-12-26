@@ -12,7 +12,7 @@ use std::{
     collections::{HashMap, HashSet},
     io::{BufRead, BufReader, Read},
     path::Path,
-    sync::Arc,
+    sync::{Arc, atomic::AtomicUsize},
 };
 pub(super) const PIN: &str = "Meta/tools-release.json";
 const OTHERS: &[&str] = &["ls-files", "--others", "--exclude-standard", "-z"];
@@ -498,18 +498,35 @@ pub fn fixture_files_typed(
     root: &Path,
     git: impl Fn() -> std::process::Command,
 ) -> std::result::Result<Vec<String>, super::FixtureInventoryError> {
+    fixture_files_until(root, git, None)
+}
+
+/// Supervise both inventory commands with the same caller-owned signal flag.
+pub fn fixture_files_typed_cancellable(
+    root: &Path,
+    git: impl Fn() -> std::process::Command,
+    cancelled: &AtomicUsize,
+) -> std::result::Result<Vec<String>, super::FixtureInventoryError> {
+    fixture_files_until(root, git, Some(cancelled))
+}
+
+fn fixture_files_until(
+    root: &Path,
+    git: impl Fn() -> std::process::Command,
+    cancelled: Option<&AtomicUsize>,
+) -> std::result::Result<Vec<String>, super::FixtureInventoryError> {
     let run = |args: &[&str]| {
         let mut command = git();
         command.args(args);
         command
     };
-    let timeout = std::time::Duration::from_secs(GIT_SECONDS);
+    let budget = (std::time::Duration::from_secs(GIT_SECONDS), cancelled);
     let tracked = process::run_command(
         root,
         "git",
         || Ok(run(&["ls-files", "--stage", "-z"])),
         &[],
-        timeout,
+        budget,
         process::Capture::Streaming(GIT_LIMIT),
         |r| records(r, false),
     )?
@@ -519,7 +536,7 @@ pub fn fixture_files_typed(
         "git",
         || Ok(run(OTHERS)),
         &[],
-        timeout,
+        budget,
         process::Capture::Bounded(GIT_LIMIT),
         |r| process::bounded(r, GIT_LIMIT),
     )?

@@ -18,9 +18,11 @@ trureturing-architecture-cold-build = { path = "../architecture-cold-build" }
 trureturing-architecture-policy = { path = "../architecture-policy" }
 trx-writer = { path = "../trx-writer" }
 regex = "1"
-rustix = { version = "1", features = ["fs"] }
+rustix = { version = "1", features = ["fs", "process"] }
 serde = { version = "1", features = ["derive"] }
 serde_json = { version = "1", features = ["raw_value", "preserve_order"] }
+libc = "0.2"
+signal-hook = "0.3"
 sha1 = "0.11"
 sha2 = "0.11"
 tempfile = "3"
@@ -38,9 +40,6 @@ path = "src/main.rs"
 name = "installed"
 path = "tests/installed.rs"
 harness = false
-
-[target.'cfg(target_os = "macos")'.dependencies]
-libc = "0.2"
 
 [dev-dependencies]
 roxmltree = "=0.21.2"

@@ -338,9 +338,12 @@ fn select(host: &Path, install: &Path, git: &Path) -> Result<Option<Vec<File>>> 
         serde_json::from_slice(&read(&directory.join("architecture.json"))?)?;
     let installed =
         host.join("tools/Makefile").is_file() && has_matching_installation(host, &source)?;
-    let cached = ToolListing::Cached.paths(git, host)?;
-    let deleted = ToolListing::Removed.paths(git, host)?;
-    let untracked = ToolListing::Untracked.paths(git, host)?;
+    let cached =
+        crate::supervise(|signal| ToolListing::Cached.paths_cancellable(git, host, signal))?;
+    let deleted =
+        crate::supervise(|signal| ToolListing::Removed.paths_cancellable(git, host, signal))?;
+    let untracked =
+        crate::supervise(|signal| ToolListing::Untracked.paths_cancellable(git, host, signal))?;
     let mut sources = Vec::with_capacity(catalog.len());
     for (logical, checksum) in catalog {
         if !logical.starts_with("tools/")

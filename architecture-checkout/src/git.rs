@@ -19,7 +19,7 @@ pub(crate) type Sink<'a> = dyn FnMut(&[u8]) -> Result<()> + 'a;
 pub(crate) trait Git {
     fn run(&self, root: &Path, args: &[&str], receive: &mut Sink<'_>) -> Result<(bool, Vec<u8>)>;
 }
-pub(crate) struct System<'a>(pub &'a Path);
+pub(crate) struct System<'a>(pub &'a Path, pub Option<&'a AtomicUsize>);
 
 fn io_error(e: io::Error) -> Failure {
     Failure::new(FailureKind::Io, format!("git: {e}"))
@@ -36,22 +36,11 @@ fn bounded(buffer: &mut Vec<u8>, chunk: &[u8]) -> Result<()> {
 
 impl Git for System<'_> {
     fn run(&self, root: &Path, args: &[&str], receive: &mut Sink<'_>) -> Result<(bool, Vec<u8>)> {
-        capture(
+        capture_until(
             Command::new(self.0).current_dir(root).args(args),
             root,
             receive,
-        )
-    }
-}
-
-pub(crate) struct Cancellable<'a>(pub &'a AtomicUsize);
-impl Git for Cancellable<'_> {
-    fn run(&self, root: &Path, args: &[&str], receive: &mut Sink<'_>) -> Result<(bool, Vec<u8>)> {
-        capture_until(
-            Command::new("git").current_dir(root).args(args),
-            root,
-            receive,
-            Some(self.0),
+            self.1,
         )
     }
 }
@@ -69,6 +58,16 @@ impl ToolListing {
     /// Keep the original -C invocation, including the caller's working
     /// directory. Consume stdout only after a successful exit.
     pub fn paths(self, git: &Path, root: &Path) -> Result<BTreeSet<String>> {
+        self.paths_cancellable(git, root, &AtomicUsize::new(0))
+    }
+
+    /// As for paths, but stop and reap Git on caller cancellation.
+    pub fn paths_cancellable(
+        self,
+        git: &Path,
+        root: &Path,
+        cancelled: &AtomicUsize,
+    ) -> Result<BTreeSet<String>> {
         let args: &[&str] = match self {
             Self::Cached => &["ls-files", "--cached", "-z", "--", "tools"],
             Self::Removed => &[
@@ -91,13 +90,14 @@ impl ToolListing {
             ],
         };
         let mut bytes = Vec::new();
-        let (ok, stderr) = capture(
+        let (ok, stderr) = capture_until(
             Command::new(git).arg("-C").arg(root).args(args),
             root,
             &mut |part| {
                 bytes.extend_from_slice(part);
                 Ok(())
             },
+            Some(cancelled),
         )?;
         if !ok {
             return Err(Failure::invalid(
@@ -110,10 +110,6 @@ impl ToolListing {
             .map(|record| strict(record).map(String::from))
             .collect()
     }
-}
-
-fn capture(command: &mut Command, root: &Path, receive: &mut Sink<'_>) -> Result<(bool, Vec<u8>)> {
-    capture_until(command, root, receive, None)
 }
 
 fn capture_until(

@@ -1,25 +1,36 @@
 # Architecture test project
 
-The host selects this installation for one exact `make test-project` path.
-Other projects keep their own installation. The executable runs the
-ArchitectureTests assembly against the invoking checkout and checks the
-result with TestEvidence. Git and the .NET SDK on the caller's path remain
-part of the runtime contract.
+The host uses this installation for one canonical `make test-project`
+path. Git must be executable on the caller's PATH. Both command forms
+select tests from the native Rust plan and run them on the invoking checkout.
 
 ```sh
 trureturing-admission project-test tools/tests/StrataLint.ArchitectureTests/StrataLint.ArchitectureTests.csproj
 trureturing-admission project-test --built-assembly /path/to/StrataLint.ArchitectureTests.dll --filter 'FullyQualifiedName~TestProjectTopologyPolicyTests'
 ```
 
-Both forms accept a single optional nonempty VSTest filter. Each
-invocation owns its results directory. Set `TEST_RESULTS_DIRECTORY` to
-retain the child directory and its `canonical.trx`. VSTest failure
-propagates directly. After VSTest success the verifier must find test
-results for the requested assembly. An empty selection fails verification.
+The second form authenticates three files from the
+[prepared #459 release](https://github.com/the-omega-institute/trureturing-harness-ci/releases/tag/current-admission-v0.1.0-alpha.92.pr.459).
+Provide the original DLL, `.deps.json` and `.runtimeconfig.json` in one
+directory. The runner checks the filenames and complete file digests.
+It rejects incomplete inputs, symbolic link leaves and unknown builds.
+It never loads the assembly. Only this explicit form requires the files.
+
+Both forms accept one optional nonempty filter. A successful command
+reports the distinct executed method count and the case count on stdout.
+An assertion failure returns 1. An input or execution error that prevents
+a decision returns 2. The summary identifies native execution by default.
+
+Set `TEST_RESULTS_DIRECTORY` to a nonempty directory path to request
+`invocation.*/canonical.trx`. With export enabled the success line reports
+`evidence=trx`. The report identifies the logical assembly. A qualified
+method name or a report path does not assert that a DLL ran. A valid
+filter matching no cases returns 2 and produces an empty report only
+when requested. A publication failure cannot yield success.
 
 ## Native execution library
 
-The installed command still uses VSTest. The Rust library in
+The Rust library in
 [execution.rs](src/execution.rs) accepts a filter predicate over 53
 canonical case identities. Its catalog contains the assembly stem, class,
 method, display name and test UUID. The fixture in
@@ -232,6 +243,12 @@ against creation by the report. The proof covers the requested key
 and ID, while filesystem observations, text decoding and syntax
 recognition are tested separately.
 
+The installed command supervises its Git processes during source selection,
+inventory queries, copy checks and cold-build fixtures. On INT, TERM or HUP,
+it stops the owned Git group, reaps the child and terminates by signal before
+any success report. Inherited ignored signals stay ignored. This behavior
+covers members of the owned process group. The library installs no handlers.
+
 Each selected query reads the live checkout afresh. Inventory exceptions
 fail only the corresponding row. Preserve the original identity and record
 the specific exception type with its diagnostic. An invalid Git configuration
@@ -315,8 +332,8 @@ the same directory identity as the supplied installation. These paths
 are valid only in the selecting process while it owns the result.
 
 An empty slice leaves all lookups to the checkout. The selector returns
-file locations in catalog key order. It reads neither the source bodies nor a test assembly. Only
-the installed assembly consumer needs a temporary JSON map.
+file locations in catalog key order. The native plan borrows the selected
+paths and reads source bodies when the selected assertions need them.
 
 The three Git queries list cached paths, staged deletions and untracked
 paths under `tools` in that order. Even when a staged deletion reappears
@@ -331,48 +348,42 @@ external to these proofs.
 
 `Meta/admission-selftest/source.json` chooses the revision and pins its
 inventory. Earlier checkouts can select a revision with
-`Meta/tools-release.json`. The package includes four inventories, their
+`Meta/tools-release.json`. The historical comparison uses four inventories, their
 architecture catalogs and content-addressed source files. A tracked file,
 including a missing tracked file or staged deletion, takes precedence over
 the installed copy. The runner also respects checkout overrides and the
 authenticated historical installation. When neither selector exists the
-runner leaves source discovery to the assembly.
+runner uses the checkout directly.
 
 The host pins the complete installation archive. The inventory digest
 covers the inventory. It does not authenticate each subsequent filesystem
 read. Restore the previous architecture profile as a unit to roll back.
 
-## Reproduce the package
+## Installation boundary
 
-Follow the [managed build](BUILD.md) for the exact source, locks, SDK and
-license inputs. Run the commands below from this directory with
-`source_pack` set to the absolute path of CI's pinned `tools-226.pack` and
-`work` set to an empty absolute scratch directory.
+The [installed selector](src/installed.rs) uses an adjacent
+`architecture-reference` directory. Seven cases require the ordered
+`framework.tsv` and `application.tsv` manifests and their respective
+`framework/` and `application/` data. Their pins identify the Linux x64
+replay profile on every target. The separate `budget.ecma335` input must
+match the executable's own operating system and architecture. A failure
+in one required input does not stop unrelated assertions. An unavailable
+list fails when the case needs it, preserving earlier source failures.
 
-```sh
-(cd ../admission-selftest && cargo build --release --locked &&
-  target/release/package-selftest "$work/selftest.tar.gz")
-(cd ../architecture-inputs && cargo build --release --locked &&
-  target/release/package-architecture-inputs "$work/selftest.tar.gz" "$work/catalog.tar.gz")
-cargo test --locked
-cargo build --release --locked
-target/release/build-architecture-assemblies "$source_pack" "$work/assemblies"
-target/release/package-architecture "$work/assemblies" "$work/catalog.tar.gz" "$work/install.tar.gz"
-```
-
-The packager checks the complete catalog archive digest and the sorted
-[runtime file list](assemblies.txt). It publishes a new file only after
-the gzip stream is complete. The builder supplies the assembly contents.
-The [workflow](../.github/workflows/architecture-project.yml) compares
-two packages on each supported platform, including a build through a
-temporary directory alias.
+This command is under qualification. The [existing build](BUILD.md)
+produces a historical layout and cannot supply a complete native
+installation. Do not release that layout with this executable. Release
+requires independent input provenance, redistribution authority and a
+qualified replacement for the historical source catalog. A local
+comparison against a private reference selection does not qualify a
+platform release.
 
 ## Verification boundary
 
-The [Verus module](src/policy.rs) checks byte equality, the logical
-selector and option shape, the prepared filename mapping, source
-precedence and VSTest status propagation. The runner uses those functions
-in production. Argument decoding, process execution, Git, filesystem I/O,
-hashing, serialization, archive handling, managed assertions and TRX
-interpretation remain trusted. The tests replace external programs at the
-process boundary. Use the host Make target for real checkout comparisons.
+The [Verus module](src/policy.rs) checks the selector and option shape,
+the prepared input digests, manifest selection, the budget digest for
+each target, source precedence and the relationship between execution,
+export and exit status. It assumes correct file observations, digests,
+parsed data and invocation results. Process management and publication
+are tested separately. The installed test uses a Rust Git double. Use
+the host Make target to qualify a particular installation and checkout.

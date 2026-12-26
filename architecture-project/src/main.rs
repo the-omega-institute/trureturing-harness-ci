@@ -14,9 +14,11 @@ fn main() {
         process::exit(2);
     }
     process::exit(
-        trureturing_architecture_project::run(&args.collect::<Vec<_>>()).unwrap_or_else(|error| {
-            let _ = writeln!(io::stderr(), "INFRASTRUCTURE_FAILURE project-test: {error}");
-            2
-        }),
+        trureturing_architecture_project::run_cli(&args.collect::<Vec<_>>()).unwrap_or_else(
+            |error| {
+                let _ = writeln!(io::stderr(), "INFRASTRUCTURE_FAILURE project-test: {error}");
+                2
+            },
+        ),
     );
 }

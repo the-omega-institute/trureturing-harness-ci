@@ -49,6 +49,25 @@ pub enum Outcome {
     },
 }
 
+pub fn interrupted() -> (result: Outcome)
+    ensures result is Error,
+{
+    Outcome::Error { message: "Git operation interrupted".to_string() }
+}
+
+// A signal observed during cleanup vetoes success, preserving any earlier failure.
+pub fn finish(prior: Outcome, signal: usize) -> (result: Outcome)
+    ensures
+        result is Passed <==> prior is Passed && signal == 0,
+        prior is Passed && signal != 0 ==> result is Error,
+        !(prior is Passed) || signal == 0 ==> result == prior,
+{
+    match prior {
+        Outcome::Passed if signal != 0 => interrupted(),
+        _ => prior,
+    }
+}
+
 pub fn assertion(decision: Next, message: String) -> (result: Outcome)
     ensures
         match result {

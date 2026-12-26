@@ -6,7 +6,12 @@ mod policy;
 
 pub use policy::{Case, FailureKind, Outcome};
 use policy::{Next, Step};
-use std::{fs, path::Path, time::Duration};
+use std::{
+    fs,
+    path::Path,
+    sync::atomic::{AtomicUsize, Ordering},
+    time::Duration,
+};
 
 const ASSEMBLY: &str = "StrataLint.ArchitectureTests";
 const CLASS: &str = "StrataLint.ArchitectureTests.WorktreeCopyPolicyTests";
@@ -74,9 +79,35 @@ impl Case {
 
     #[must_use]
     pub fn execute(self, inputs: Inputs<'_>) -> Observation {
-        self.execute_with(inputs.checkout, |root, args| {
-            git::run(inputs.git, root, args, self != Case::Checkout, TIMEOUT)
-        })
+        self.execute_git(inputs, None)
+    }
+
+    /// Stop this case's Git group on a nonzero signal and reap the direct child.
+    /// The caller owns signal handling and must keep the flag set until return.
+    /// Check it again before publishing a result or starting another case.
+    #[must_use]
+    pub fn execute_cancellable(self, inputs: Inputs<'_>, cancelled: &AtomicUsize) -> Observation {
+        self.execute_git(inputs, Some(cancelled))
+    }
+
+    fn execute_git(self, inputs: Inputs<'_>, cancelled: Option<&AtomicUsize>) -> Observation {
+        if let Err(error) = git::check_cancelled(cancelled) {
+            return self.observation(error);
+        }
+        let mut row = self.execute_with(inputs.checkout, |root, args| {
+            git::run(
+                inputs.git,
+                root,
+                args,
+                self != Case::Checkout,
+                TIMEOUT,
+                cancelled,
+            )
+        });
+        if let Some(flag) = cancelled {
+            row.outcome = policy::finish(row.outcome, flag.load(Ordering::SeqCst));
+        }
+        row
     }
 
     fn execute_with(
@@ -99,13 +130,17 @@ impl Case {
             }
             step => self.fixture(checkout, step, &mut git),
         };
+        self.observation(result.err().unwrap_or(Outcome::Passed))
+    }
+
+    fn observation(self, outcome: Outcome) -> Observation {
         Observation {
             assembly: ASSEMBLY,
             class_name: CLASS,
             method_name: self.method_name(),
             test_id: self.test_id(),
             display_name: self.display_name(),
-            outcome: result.err().unwrap_or(Outcome::Passed),
+            outcome,
         }
     }
 

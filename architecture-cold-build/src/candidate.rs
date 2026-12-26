@@ -6,9 +6,16 @@ use crate::{
 use architecture_policy::{
     File, assert_ordered, collection, equal, quoted, read, unrouted_hang_guard_calls,
 };
-use std::{fs, path::Path, process::Command, time::Duration};
+use std::{
+    fs,
+    path::Path,
+    process::Command,
+    sync::atomic::{AtomicUsize, Ordering},
+    time::Duration,
+};
 use trureturing_ci_detect::source_entry::{
-    FixtureError, FixtureInventoryError, fixture_files_typed, fixture_setup,
+    FixtureError, FixtureInventoryError, fixture_files_typed, fixture_files_typed_cancellable,
+    fixture_setup, fixture_setup_cancellable,
 };
 
 const CANDIDATE: &str = "tools/tests/Candidate.cs";
@@ -121,7 +128,15 @@ fn git_error(failure: FixtureInventoryError, step: Step) -> RawOutcome {
     outcome.into()
 }
 
-pub(super) fn execute(checkout: &Path, git: &Path) -> Result<(), RawOutcome> {
+pub(super) fn execute(
+    checkout: &Path,
+    git: &Path,
+    cancelled: Option<&AtomicUsize>,
+) -> Result<(), RawOutcome> {
+    let interrupted = || cancelled.is_some_and(|flag| flag.load(Ordering::SeqCst) != 0);
+    if interrupted() {
+        return Err(error("Git fixture interrupted").into());
+    }
     if !git.is_absolute() {
         return Err(error("expected an absolute trusted Git executable").into());
     }
@@ -129,15 +144,28 @@ pub(super) fn execute(checkout: &Path, git: &Path) -> Result<(), RawOutcome> {
     if parent.starts_with(checkout.canonicalize()?) {
         return Err(error("temporary directory is inside the invoking checkout").into());
     }
-    fixture(
+    let result = fixture(
         &parent,
         |root, args, timeout, limit| {
             let mut cmd = command(git);
             cmd.args(args);
-            fixture_setup(root, cmd, timeout, limit)
+            match cancelled {
+                Some(flag) => fixture_setup_cancellable(root, cmd, timeout, limit, flag),
+                None => fixture_setup(root, cmd, timeout, limit),
+            }
         },
-        |root| fixture_files_typed(root, || command(git)),
-    )
+        |root| match cancelled {
+            Some(flag) => fixture_files_typed_cancellable(root, || command(git), flag),
+            None => fixture_files_typed(root, || command(git)),
+        },
+    );
+    // Preserve a terminal disposal error even if the signal arrived while
+    // removing the fixture. The caller still owns the pending signal.
+    match result {
+        Err(RawOutcome::Standard(Outcome::Error { .. })) => result,
+        _ if interrupted() => Err(error("Git fixture interrupted").into()),
+        _ => result,
+    }
 }
 
 fn fixture(

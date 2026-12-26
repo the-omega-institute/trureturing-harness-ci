@@ -562,6 +562,19 @@ pub(crate) fn prepared_identity(dll: &[u8], deps: &[u8], config: &[u8]) -> (ok: 
         && same_bytes(config, "0443d3d0ff16be6ca053c0b2601beab25dd91c2c12e6865d289d6a272207081a".as_bytes())
 }
 
+/// Only the CLI installs handlers. A nonzero pending signal always stops
+/// the plan after reaping Git, including if the operation succeeded.
+pub(crate) fn resume_after_git(pending: usize) -> (decision: Result<(), i32>)
+    ensures
+        decision.is_ok() == (pending == 0),
+        pending > 0 && pending <= 127 ==> decision == Err::<(), i32>(pending as i32),
+        pending > 127 ==> decision == Err::<(), i32>(0i32),
+{
+    if pending == 0 { Ok(()) }
+    else if pending <= 127 { Err(pending as i32) }
+    else { Err(0) }
+}
+
 /// Only publish success after complete execution and any requested export.
 pub(crate) fn command_status(
     selected: usize, executed: usize, methods: usize, status: i32, requested: bool, published: bool,

@@ -23,6 +23,11 @@ fn sha(data: &[u8]) -> String {
 }
 
 fn git(args: &[String]) {
+    if let Some(ready) = env::var_os("GIT_WAIT") {
+        fs::write(ready, std::process::id().to_string()).unwrap();
+        std::thread::sleep(std::time::Duration::from_secs(15));
+        exit(91);
+    }
     let executable = PathBuf::from(env::args_os().next().unwrap());
     let host = if executable.is_absolute() {
         executable.parent().unwrap().to_owned()
@@ -455,6 +460,66 @@ fn bare_installation(host: &Path, binary: &Path) {
     run(&SELECTED, &[], 0);
 }
 
+fn interrupted_query(host: &Path, binary: &Path, filter: &str) {
+    use rustix::process::{Pid, Signal, kill_process, kill_process_group, test_kill_process};
+    use std::{
+        os::unix::process::{CommandExt, ExitStatusExt},
+        time::{Duration, Instant},
+    };
+    for by_group in [false, true] {
+        let tmp = tempfile::tempdir_in(host).unwrap();
+        let ready = tmp.path().join("git.pid");
+        let output = tmp.path().join("report");
+        let mut child = Command::new(binary)
+            .current_dir(host)
+            .env_clear()
+            .env("PATH", host)
+            .env("GIT_WAIT", &ready)
+            .env(EXPORT, &output)
+            .arg("project-test")
+            .args([ARCHITECTURE_PROJECT, "--filter", filter])
+            .process_group(0)
+            .spawn()
+            .unwrap();
+        let end = Instant::now() + Duration::from_secs(10);
+        let git = loop {
+            if let Ok(text) = fs::read_to_string(&ready)
+                && let Ok(raw) = text.parse::<i32>()
+            {
+                break Pid::from_raw(raw).unwrap();
+            }
+            if Instant::now() >= end || child.try_wait().unwrap().is_some() {
+                let _ = child.kill();
+                let _ = child.wait();
+                panic!("Git did not enter the query");
+            }
+            std::thread::sleep(Duration::from_millis(10));
+        };
+        let pid = Pid::from_child(&child);
+        if by_group {
+            kill_process_group(pid, Signal::TERM).unwrap();
+        } else {
+            kill_process(pid, Signal::TERM).unwrap();
+        }
+        let status = loop {
+            if let Some(status) = child.try_wait().unwrap() {
+                break status;
+            }
+            if Instant::now() >= end {
+                let _ = kill_process_group(git, Signal::KILL);
+                let _ = child.kill();
+                let _ = child.wait();
+                panic!("interruption did not finish");
+            }
+            std::thread::sleep(Duration::from_millis(10));
+        };
+        assert_eq!(status.signal(), Some(libc::SIGTERM));
+        assert_eq!(test_kill_process(git), Err(rustix::io::Errno::SRCH));
+        assert!(!output.exists());
+        run_installed(binary, host, &SELECTED, &[], 0);
+    }
+}
+
 fn main() {
     let args: Vec<_> = env::args().collect();
     match Path::new(&args[0]).file_name().unwrap().to_str().unwrap() {
@@ -479,6 +544,16 @@ fn main() {
     // Keep the executable name even when the command resolves Git through realpath.
     fs::copy(env::current_exe().unwrap(), host.join("git")).unwrap();
     bare_installation(&host, &binary);
+
+    // With no source selector, Git first runs in the selected producer.
+    // Exercise each implementation separately from catalog discovery.
+    for filter in [
+        "FullyQualifiedName~EnumerateDeclaredReturnsEveryTrackedFileUnderThePrefix",
+        "FullyQualifiedName~ExecutableSourcesUseTheCanonicalCopyImplementation",
+        "FullyQualifiedName~CandidateEnumerationAndHangGuardReadUntrackedBytes",
+    ] {
+        interrupted_query(&host, &binary, filter);
+    }
 
     fs::create_dir(install.join("project-tests")).unwrap();
     let version = "e".repeat(40);
@@ -627,6 +702,7 @@ fn main() {
         |vars: &[(&str, &str)], code| run_installed(&binary, &host, &SELECTED, vars, code);
     let solution = host.join(SOLUTION);
     put(install.join(&leaf), GOOD);
+    interrupted_query(&host, &binary, FILTER);
     for listing in ["cached", "deleted", "untracked"] {
         let marker = host.join(format!("solution-{listing}"));
         put(&marker, []);

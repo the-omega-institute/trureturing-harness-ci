@@ -27,6 +27,10 @@ fn selection_and_failure_identity_are_independent() {
     ] {
         let row = case.execute(inputs);
         let typed = case.execute_typed(inputs);
+        assert_eq!(
+            case.execute_typed_cancellable(inputs, &AtomicUsize::new(0)),
+            typed
+        );
         assert_eq!(typed.assembly, row.assembly);
         assert_eq!(typed.class_name, row.class_name);
         assert_eq!(typed.method_name, row.method_name);
@@ -60,6 +64,34 @@ fn selection_and_failure_identity_are_independent() {
             Outcome::Error { .. }
         ));
     }
+}
+
+#[test]
+fn cancelled_candidate_does_not_launch_or_change_budget_selection() {
+    let dir = tempfile::tempdir().unwrap();
+    let missing = dir.path().join("missing");
+    let inputs = Inputs {
+        git: &missing,
+        checkout: dir.path(),
+        lean_assembly: &missing,
+    };
+    let signal = AtomicUsize::new(15);
+    let run = || Case::Candidate.execute_typed_cancellable(inputs, &signal);
+    let interrupted = run();
+    assert_eq!(interrupted.test_id, Case::Candidate.test_id());
+    assert!(matches!(
+        interrupted.outcome,
+        TypedOutcome::Standard(Outcome::Error { .. })
+    ));
+    assert_eq!(
+        Case::Budget.execute_typed_cancellable(inputs, &signal),
+        Case::Budget.execute_typed(inputs)
+    );
+    assert_eq!(signal.swap(0, Ordering::SeqCst), 15);
+    assert!(matches!(
+        run().outcome,
+        TypedOutcome::Standard(Outcome::LaunchFailed { .. })
+    ));
 }
 
 #[test]

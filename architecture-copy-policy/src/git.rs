@@ -13,6 +13,7 @@ use std::{
     },
     path::Path,
     process::{Command, Stdio},
+    sync::atomic::{AtomicUsize, Ordering},
     time::{Duration, Instant},
 };
 
@@ -74,45 +75,68 @@ fn launch_failure(git: &Path, root: &Path, error: io::Error) -> Outcome {
     policy::launch_failure(native.is_some(), message)
 }
 
+pub(super) fn check_cancelled(cancelled: Option<&AtomicUsize>) -> Result<(), Outcome> {
+    if cancelled.is_some_and(|signal| signal.load(Ordering::SeqCst) != 0) {
+        return Err(policy::interrupted());
+    }
+    Ok(())
+}
+
+// The caller may receive the signal on another thread. Bound each blocking
+// wait when supervised, without changing the command's absolute deadline.
+fn wait_slice(remaining: Duration, cancelled: Option<&AtomicUsize>) -> Duration {
+    if cancelled.is_some() {
+        remaining.min(Duration::from_millis(25))
+    } else {
+        remaining
+    }
+}
+
 pub(super) fn run(
     git: &Path,
     root: &Path,
     args: &[&str],
     fixture: bool,
     timeout: Duration,
+    cancelled: Option<&AtomicUsize>,
 ) -> Result<Output, Outcome> {
     if !git.is_absolute() {
         return Err(Outcome::Error {
             message: "expected an absolute trusted Git executable".into(),
         });
     }
-    let mut child = command(git, root, args, fixture)
-        .spawn()
-        .map_err(|e| launch_failure(git, root, e))?;
+    let mut cmd = command(git, root, args, fixture);
+    check_cancelled(cancelled)?;
+    let mut child = cmd.spawn().map_err(|e| launch_failure(git, root, e))?;
     let deadline = Instant::now() + timeout;
-    let result = (|| {
-        let out = child
-            .stdout
-            .as_mut()
-            .ok_or_else(|| io::Error::other("missing stdout"))?;
-        let err = child
-            .stderr
-            .as_mut()
-            .ok_or_else(|| io::Error::other("missing stderr"))?;
-        let stdout = collect(out, err, deadline, timeout)?;
-        // Both pipes may close before the child exits. Do not busy-wait or
-        // give this part of the command a fresh budget.
-        if !exited(Pid::from_child(&child), deadline)? {
-            return Err(expired(timeout));
+    let result = std::thread::scope(|scope| {
+        let result = (|| {
+            let out = child
+                .stdout
+                .as_mut()
+                .ok_or_else(|| io::Error::other("missing stdout"))?;
+            let err = child
+                .stderr
+                .as_mut()
+                .ok_or_else(|| io::Error::other("missing stderr"))?;
+            let stdout = collect(out, err, deadline, timeout, cancelled)?;
+            // Both pipes may close before the child exits. Do not busy-wait or
+            // give this part of the command a fresh budget.
+            if !exited(scope, Pid::from_child(&child), deadline, cancelled)? {
+                return Err(expired(timeout));
+            }
+            check_cancelled(cancelled)?;
+            Ok(stdout)
+        })();
+        if result.is_err() {
+            // Wake a blocked exit waiter before joining it. The unreaped
+            // leader still identifies the group even if only a descendant
+            // holds a pipe.
+            let _ = kill_process_group(Pid::from_child(&child), Signal::KILL);
+            let _ = child.kill();
         }
-        Ok(stdout)
-    })();
-    if result.is_err() {
-        // No reap before pipe settlement. The leader's PID still identifies
-        // this invocation even if it exited while a descendant held a pipe.
-        let _ = kill_process_group(Pid::from_child(&child), Signal::KILL);
-        let _ = child.kill();
-    }
+        result
+    });
     let status = child.wait();
     let stdout = result?;
     let status = status?;
@@ -124,9 +148,14 @@ pub(super) fn run(
 
 // A non-reaping wait prevents PID reuse until group cleanup and child.wait().
 // Use a blocking waiter only when the exit has not yet been observed.
-fn exited(pid: Pid, deadline: Instant) -> io::Result<bool> {
+fn exited<'scope>(
+    scope: &'scope std::thread::Scope<'scope, '_>,
+    pid: Pid,
+    deadline: Instant,
+    cancelled: Option<&AtomicUsize>,
+) -> Result<bool, Outcome> {
     use std::sync::mpsc;
-    let wait = |flags| loop {
+    let wait = move |flags| loop {
         match waitid(
             WaitId::Pid(pid),
             WaitIdOptions::EXITED | WaitIdOptions::NOWAIT | flags,
@@ -139,24 +168,26 @@ fn exited(pid: Pid, deadline: Instant) -> io::Result<bool> {
             }
         }
     };
+    check_cancelled(cancelled)?;
     if wait(WaitIdOptions::NOHANG)? {
         return Ok(true);
     }
-    std::thread::scope(|scope| {
-        let (tx, rx) = mpsc::channel();
-        std::thread::Builder::new().spawn_scoped(scope, move || {
-            let _ = tx.send(wait(WaitIdOptions::empty()));
-        })?;
-        match rx.recv_timeout(deadline.saturating_duration_since(Instant::now())) {
-            Ok(result) => result,
-            Err(mpsc::RecvTimeoutError::Timeout) => {
-                // Wake the waiter before leaving its scope.
-                kill_process_group(pid, Signal::KILL)?;
-                Ok(false)
+    let (tx, rx) = mpsc::channel();
+    std::thread::Builder::new().spawn_scoped(scope, move || {
+        let _ = tx.send(wait(WaitIdOptions::empty()));
+    })?;
+    loop {
+        check_cancelled(cancelled)?;
+        let left = deadline.saturating_duration_since(Instant::now());
+        match rx.recv_timeout(wait_slice(left, cancelled)) {
+            Ok(result) => return Ok(result?),
+            Err(mpsc::RecvTimeoutError::Timeout) if Instant::now() < deadline => continue,
+            Err(mpsc::RecvTimeoutError::Timeout) => return Ok(false),
+            Err(mpsc::RecvTimeoutError::Disconnected) => {
+                return Err(io::Error::other("Git exit waiter disconnected").into());
             }
-            Err(_) => Err(io::Error::other("Git exit waiter disconnected")),
         }
-    })
+    }
 }
 
 fn expired(timeout: Duration) -> Outcome {
@@ -173,12 +204,14 @@ pub(super) fn collect(
     err: &mut (impl Read + AsFd),
     deadline: Instant,
     budget: Duration,
+    cancelled: Option<&AtomicUsize>,
 ) -> Result<Vec<u8>, Outcome> {
     let mut stdout = Vec::new();
     let mut count = [0usize; 2];
     let mut open = [true; 2];
     let mut buf = [0u8; 8192];
     while open[0] || open[1] {
+        check_cancelled(cancelled)?;
         let ready = {
             let mut fds = Vec::with_capacity(2);
             if open[0] {
@@ -190,6 +223,7 @@ pub(super) fn collect(
             let left = deadline
                 .checked_duration_since(Instant::now())
                 .ok_or_else(|| expired(budget))?;
+            let left = wait_slice(left, cancelled);
             let timeout = Timespec {
                 tv_sec: left.as_secs() as _,
                 tv_nsec: left.subsec_nanos().into(),

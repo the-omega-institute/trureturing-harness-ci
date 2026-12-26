@@ -11,7 +11,7 @@ use crate::{
 use sha2::{Digest, Sha256};
 use std::{
     env::consts::{ARCH, OS},
-    io::Read,
+    io::{Read, Write},
     path::{Component, Path, PathBuf},
 };
 
@@ -95,28 +95,16 @@ struct Group {
 }
 
 impl Group {
-    fn select(
-        directory: &Path,
-        scope: &str,
-        pin: [u8; 32],
-        needed: bool,
-        output: Option<&Path>,
-    ) -> Result<Self> {
+    fn select(directory: &Path, scope: &str, pin: [u8; 32], needed: bool) -> Self {
         let root = directory.join(scope);
         let members = if needed {
             let path = directory.join(format!("{scope}.tsv"));
-            let list = read_list(&path, &root, scope, &pin);
-            if list.is_err()
-                && let Some(out) = output.filter(|p| !p.as_os_str().is_empty() && !p.is_dir())
-                && native::conflicts_with_file(out, &path)?
-            {
-                return Err(format!("report would create the {scope} manifest path").into());
-            }
-            list.map_err(|e| format!("{}: {e}", path.display()).into())
+            read_list(&path, &root, scope, &pin)
+                .map_err(|e| format!("{}: {e}", path.display()).into())
         } else {
             Ok(Vec::new())
         };
-        Ok(Self { root, pin, members })
+        Self { root, pin, members }
     }
 
     // check_lists requires two nonempty groups with matching pins before
@@ -153,6 +141,32 @@ fn consumers() -> Vec<&'static str> {
         .collect()
 }
 
+fn reference_directory(install: &Path) -> Result<PathBuf> {
+    // Resolve a symlink before a parent step, ahead of lexical checkout reads.
+    let root = if install.components().any(|p| p == Component::ParentDir) {
+        install.canonicalize()?
+    } else {
+        install.to_owned()
+    };
+    Ok(root.join("architecture-reference"))
+}
+
+/// Even an empty filter can create a directory where a later repair
+/// needs a file. Protect those paths without reading unselected inputs.
+pub(crate) fn guard_output(install: &Path, output: &Path) -> Result<()> {
+    if output.as_os_str().is_empty() || output.is_dir() {
+        return Ok(());
+    }
+    let directory = reference_directory(install)?;
+    for name in ["framework.tsv", "application.tsv", "budget.ecma335"] {
+        let path = directory.join(name);
+        if matches!(path.try_exists(), Ok(false)) && native::conflicts_with_file(output, &path)? {
+            return Err(format!("report would create the input path {}", path.display()).into());
+        }
+    }
+    Ok(())
+}
+
 /// Run the selected native cases with the installed source catalog and
 /// the fixed replay profile. No manifest path or digest comes from the host.
 pub fn run_plan(
@@ -165,16 +179,12 @@ pub fn run_plan(
     let registered = registered_sources(host, install, git)?;
     let consumers = consumers();
     let needed = policy::needs_manifests(plan.cases(), &consumers);
-    // Preserve kernel resolution through an installation symlink before
-    // checkout readers perform their lexical cancellation of parent steps.
-    let directory = if install.components().any(|p| p == Component::ParentDir) {
-        install.canonicalize()?
-    } else {
-        install.to_owned()
+    if let Some(out) = output {
+        guard_output(install, out)?;
     }
-    .join("architecture-reference");
-    let framework = Group::select(&directory, "framework", FRAMEWORK, needed, output)?;
-    let application = Group::select(&directory, "application", APPLICATION, needed, output)?;
+    let directory = reference_directory(install)?;
+    let framework = Group::select(&directory, "framework", FRAMEWORK, needed);
+    let application = Group::select(&directory, "application", APPLICATION, needed);
     let files = framework.files();
     let apps = application.files();
     let references = PinnedReferences {
@@ -198,7 +208,7 @@ pub fn run_plan(
     {
         for group in [&framework, &application] {
             if let Err(error) = &group.members {
-                eprintln!("{error}");
+                let _ = writeln!(std::io::stderr(), "{error}");
             }
         }
     }
@@ -269,6 +279,36 @@ mod tests {
             Plan::select(|id| id.method_name == "ProductionReferencePathsIncludesInvocation");
         assert_eq!(
             run_plan(&install, host, &git, &independent, None)
+                .unwrap()
+                .summary
+                .exit,
+            0
+        );
+    }
+
+    #[test]
+    fn an_unrelated_export_cannot_prevent_a_later_repair() {
+        let temp = tempfile::tempdir().unwrap();
+        let host = temp.path();
+        let install = host.join("install");
+        let git = host.join("unused");
+        let refs = install.join("architecture-reference");
+        fs::create_dir_all(&refs).unwrap();
+        let graph =
+            Plan::select(|id| id.method_name == "ProductionReferencePathsIncludesInvocation");
+        let alias = host.join("alias");
+        std::os::unix::fs::symlink(&refs, &alias).unwrap();
+        for name in ["framework.tsv", "application.tsv", "budget.ecma335"] {
+            let path = refs.join(name);
+            let output = alias.join(name).join("reports");
+            assert!(guard_output(&install, &path).is_err());
+            assert!(run_plan(&install, host, &git, &graph, Some(&output)).is_err());
+            assert!(!path.exists());
+            fs::write(&path, b"unselected").unwrap();
+        }
+        let output = host.join("reports");
+        assert_eq!(
+            run_plan(&install, host, &git, &graph, Some(&output))
                 .unwrap()
                 .summary
                 .exit,

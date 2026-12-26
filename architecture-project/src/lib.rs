@@ -18,6 +18,70 @@ use std::{
     path::{Path, PathBuf},
 };
 
+// The executable is single-use. Library callers never install process
+// handlers. Git owns its process group until the corresponding wait ends.
+use std::sync::{
+    Arc,
+    atomic::{AtomicBool, AtomicUsize, Ordering},
+};
+struct Signals {
+    pending: Arc<AtomicUsize>,
+    immediate: Arc<AtomicBool>,
+}
+thread_local! {
+    static SIGNALS: std::cell::OnceCell<Signals> = const { std::cell::OnceCell::new() };
+}
+
+fn ignored(sig: libc::c_int) -> io::Result<bool> {
+    let mut old = std::mem::MaybeUninit::<libc::sigaction>::uninit();
+    // SAFETY: sigaction only reads the disposition when the second argument
+    // is null. It initializes the output on success.
+    unsafe {
+        if libc::sigaction(sig, std::ptr::null(), old.as_mut_ptr()) != 0 {
+            return Err(io::Error::last_os_error());
+        }
+        Ok(old.assume_init().sa_sigaction == libc::SIG_IGN)
+    }
+}
+
+/// Entry for the installed process. Call once on the main thread.
+pub fn run_cli(options: &[OsString]) -> Result<i32> {
+    use signal_hook::flag::{register_conditional_default, register_usize};
+    let pending = Arc::new(AtomicUsize::new(0));
+    let immediate = Arc::new(AtomicBool::new(true));
+    for sig in [libc::SIGINT, libc::SIGTERM, libc::SIGHUP] {
+        if !ignored(sig)? {
+            register_usize(sig, Arc::clone(&pending), sig as usize)?;
+            register_conditional_default(sig, Arc::clone(&immediate))?;
+        }
+    }
+    SIGNALS
+        .with(|cell| cell.set(Signals { pending, immediate }))
+        .map_err(|_| "architecture command already initialized")?;
+    run(options)
+}
+
+fn supervise<T>(operation: impl FnOnce(&AtomicUsize) -> T) -> T {
+    SIGNALS.with(|cell| {
+        let Some(signals) = cell.get() else {
+            return operation(&AtomicUsize::new(0));
+        };
+        signals.immediate.store(false, Ordering::SeqCst);
+        let result = operation(&signals.pending);
+        // Resume ordinary signal delivery first, so there is no window in
+        // which a late interruption could escape both delivery paths.
+        signals.immediate.store(true, Ordering::SeqCst);
+        match policy::resume_after_git(signals.pending.load(Ordering::SeqCst)) {
+            Ok(()) => result,
+            Err(0) => std::process::exit(2),
+            Err(sig) => {
+                let _ = signal_hook::low_level::emulate_default_handler(sig);
+                std::process::exit(128 + sig);
+            }
+        }
+    })
+}
+
 fn filter_value(value: &OsStr) -> Option<&str> {
     value.to_str().filter(|value| !value.trim().is_empty())
 }
@@ -148,16 +212,17 @@ pub fn run(options: &[OsString]) -> Result<i32> {
     let output = env::var_os("TEST_RESULTS_DIRECTORY")
         .filter(|p| !p.is_empty())
         .map(|p| host.join(p));
-    if plan.cases().is_empty() {
-        if let Some(root) = &output {
-            empty_report(root)?;
-        }
-        return Err("TEST_EVIDENCE_FAILED project-test executed zero tests".into());
-    }
     let executable = env::current_exe()?;
     let install = executable
         .parent()
         .ok_or("missing admission installation")?;
+    if plan.cases().is_empty() {
+        if let Some(root) = &output {
+            installed::guard_output(install, root)?;
+            empty_report(root)?;
+        }
+        return Err("TEST_EVIDENCE_FAILED project-test executed zero tests".into());
+    }
     let git = git_path(&host)?;
     let run = installed::run_plan(install, &host, &git, &plan, output.as_deref())?;
     let summary = &run.summary;
