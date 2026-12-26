@@ -20,18 +20,41 @@ pub struct Method {
     pub class_name: &'static str,
     pub method_name: &'static str,
     pub test_id: &'static str,
-    check: fn(Inputs<'_>) -> Check,
+    check: AssemblyCheck,
+}
+
+#[derive(Clone, Copy)]
+struct AssemblyCheck {
+    owner: &'static str,
+    expected: &'static [&'static str],
+    project: Option<&'static [&'static str]>,
 }
 
 impl Method {
     #[must_use]
     pub fn execute(&self, inputs: Inputs<'_>) -> Observation {
-        observe(
+        let Ok(row) = self.execute_with(inputs.assemblies, || {
+            Ok::<_, std::convert::Infallible>(inputs.test_evidence_project.to_owned())
+        });
+        row
+    }
+
+    pub(super) fn execute_with<E>(
+        self,
+        assemblies: &Path,
+        project: impl FnOnce() -> Result<std::path::PathBuf, E>,
+    ) -> Result<Observation, E> {
+        let mut result = self.check.references(assemblies);
+        if policy::requires_project(result.is_ok(), self.check.project.is_some()) {
+            let expected = self.check.project.expect("paired assertion");
+            result = projects::references(&project()?, expected);
+        }
+        Ok(observe(
             self.class_name,
             self.method_name,
             self.test_id,
-            (self.check)(inputs),
-        )
+            result,
+        ))
     }
 }
 
@@ -40,9 +63,9 @@ pub const METHODS: [Method; 5] = [
         "DependencyDirectionTests",
         "EngineReferencesExactlyDeclaredDependencies",
         "e0cc2785-0cea-9b68-e7ac-0f04e139ecaa",
-        |i| i.check(
-            "StrataLint.Engine",
-            &[
+        AssemblyCheck {
+            owner: "StrataLint.Engine",
+            expected: &[
                 "Dunet",
                 "Microsoft.CodeAnalysis",
                 "Microsoft.CodeAnalysis.CSharp",
@@ -52,16 +75,17 @@ pub const METHODS: [Method; 5] = [
                 "Tomlyn",
                 "Trureturing.Truth",
                 "YamlDotNet",
-            ]
-        )
+            ],
+            project: None
+        }
     ),
     method!(
         "DependencyDirectionTests",
         "CliReferencesExactlyConfigurationEngineScribeTestEvidenceTomlynAndTruth",
         "ce8d24ee-3c2d-d000-14d4-1a4c9051b676",
-        |i| i.check(
-            "StrataLint",
-            &[
+        AssemblyCheck {
+            owner: "StrataLint",
+            expected: &[
                 "StrataLint.Configuration",
                 "StrataLint.Engine",
                 "StrataLint.FileMap",
@@ -71,51 +95,49 @@ pub const METHODS: [Method; 5] = [
                 "StrataLint.TestEvidence",
                 "Tomlyn",
                 "Trureturing.Truth",
-            ]
-        )
+            ],
+            project: None
+        }
     ),
     method!(
         "DependencyDirectionTests",
         "TestEvidenceReferencesOnlyIdentitySchemaAndProcessRuntime",
         "5e7c4204-3fac-4162-7873-6c630b9f48ea",
-        |i| {
-            i.check(
-                "StrataLint.TestEvidence",
-                &["StrataLint.Engineering", "StrataLint.Runtime"],
-            )?;
-            projects::references(
-                i.test_evidence_project,
-                &[
-                    "../StrataLint.Engineering/StrataLint.Engineering.csproj",
-                    "../StrataLint.Runtime/StrataLint.Runtime.csproj",
-                ],
-            )
+        AssemblyCheck {
+            owner: "StrataLint.TestEvidence",
+            expected: &["StrataLint.Engineering", "StrataLint.Runtime"],
+            project: Some(&[
+                "../StrataLint.Engineering/StrataLint.Engineering.csproj",
+                "../StrataLint.Runtime/StrataLint.Runtime.csproj",
+            ]),
         }
     ),
     method!(
         "DependencyDirectionTests",
         "ConfigurationReferencesExactlyEngineAndYamlDotNet",
         "8179203c-1324-7919-1500-47807a1e1977",
-        |i| i.check(
-            "StrataLint.Configuration",
-            &["StrataLint.Engine", "YamlDotNet"]
-        )
+        AssemblyCheck {
+            owner: "StrataLint.Configuration",
+            expected: &["StrataLint.Engine", "YamlDotNet"],
+            project: None
+        }
     ),
     method!(
         "DependencyDirectionTests",
         "ScribeReferencesExactlyEngineJintQuestPdfAndTruth",
         "06f651d0-3239-d35f-7157-d01df6046882",
-        |i| i.check(
-            "StrataLint.Scribe",
-            &[
+        AssemblyCheck {
+            owner: "StrataLint.Scribe",
+            expected: &[
                 "Jint",
                 "Microsoft.CodeAnalysis",
                 "Microsoft.CodeAnalysis.CSharp",
                 "QuestPDF",
                 "StrataLint.Engine",
                 "Trureturing.Truth",
-            ]
-        )
+            ],
+            project: None
+        }
     ),
 ];
 
@@ -124,10 +146,13 @@ pub fn evaluate(inputs: Inputs<'_>) -> [Observation; 5] {
     METHODS.map(|m| m.execute(inputs))
 }
 
-impl Inputs<'_> {
-    fn check(self, owner: &str, expected: &[&str]) -> Check {
-        let path = self.assemblies.join(format!("{owner}.dll"));
-        let bytes = std::fs::read(&path).map_err(|e| {
+impl AssemblyCheck {
+    fn references(self, assemblies: &Path) -> Check {
+        let Self {
+            owner, expected, ..
+        } = self;
+        let path = assemblies.join(format!("{owner}.dll"));
+        let bytes = architecture_checkout::read_input(&path).map_err(|e| {
             (
                 FailureKind::InvalidOperation,
                 format!("{}: {e}", path.display()),

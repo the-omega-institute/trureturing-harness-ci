@@ -4,6 +4,7 @@ use crate::{
     execution::{Identity, Outcome, Plan, Summary},
     policy::{self, Counts},
 };
+use architecture_checkout as checkout;
 use architecture_cold_build as cold;
 use architecture_copy_policy as copy;
 use architecture_policy::dispatch::{self, Cardinality};
@@ -25,15 +26,146 @@ pub struct Run {
     pub directory: Option<PathBuf>,
 }
 
+/// The caller authenticates assemblies and supplies its ordered registered
+/// source map. These are distinct from Git's freshly enumerated files.
 #[derive(Clone, Copy)]
-enum Case {
+pub struct ProjectInputs<'a> {
+    pub commands: Inputs<'a>,
+    pub assemblies: &'a Path,
+    pub registered: &'a [checkout::File],
+}
+
+impl ProjectInputs<'_> {
+    fn invoke(self, method: dispatch::Producer) -> Row {
+        if !policy::can_query(method.uses_inventory(), self.commands.git.is_absolute()) {
+            return Row::project(
+                method,
+                CaseResult::Error("expected an absolute Git executable".into()),
+            );
+        }
+        let checkout = checkout::Checkout {
+            root: self.commands.checkout,
+            git: self.commands.git,
+            registered: self.registered,
+        };
+        let registered: Vec<_> = self
+            .registered
+            .iter()
+            .map(|f| architecture_policy::File {
+                relative_path: &f.relative_path,
+                full_path: &f.full_path,
+            })
+            .collect();
+        let context = dispatch::Context {
+            checkout: checkout.root,
+            assemblies: self.assemblies,
+            registered: &registered,
+        };
+        let result = method.invoke(
+            context,
+            |query| {
+                use dispatch::Query;
+                let files = match query {
+                    Query::Current => checkout.enumerate(),
+                    Query::DeclaredTests => checkout.enumerate_declared("tools/tests"),
+                    Query::DeclaredD5 => checkout.enumerate_declared("D5"),
+                    Query::Tracked => checkout.enumerate_tracked(),
+                }?;
+                Ok(files
+                    .into_iter()
+                    .map(|f| (f.relative_path, f.full_path))
+                    .collect())
+            },
+            |name| checkout::file_path(checkout.root, checkout.registered, name),
+        );
+        match result {
+            Ok(r) => Row {
+                assembly: r.assembly,
+                class_name: r.class_name,
+                method_name: r.method_name,
+                display_name: r.display_name,
+                test_id: r.test_id,
+                result: match r.outcome {
+                    architecture_policy::Outcome::Passed => CaseResult::Passed,
+                    architecture_policy::Outcome::Failed { kind, message } => {
+                        policy_failure(kind, message)
+                    }
+                },
+            },
+            Err(error) => Row::project(method, error.into()),
+        }
+    }
+}
+
+impl From<checkout::Failure> for CaseResult {
+    fn from(error: checkout::Failure) -> Self {
+        use checkout::FailureKind as Kind;
+        let detail = error.message;
+        match error.kind {
+            Kind::Argument => Self::Argument(format!("System.ArgumentException : {detail}")),
+            Kind::DirectoryNotFound => {
+                Self::DirectoryNotFound(format!("System.IO.DirectoryNotFoundException : {detail}"))
+            }
+            Kind::FileNotFound => {
+                Self::FileNotFound(format!("System.IO.FileNotFoundException : {detail}"))
+            }
+            Kind::UnauthorizedAccess => {
+                Self::UnauthorizedAccess(format!("System.UnauthorizedAccessException : {detail}"))
+            }
+            Kind::Io => Self::Io(format!("System.IO.IOException : {detail}")),
+            Kind::InvalidData => {
+                Self::InvalidData(format!("System.IO.InvalidDataException : {detail}"))
+            }
+            Kind::Json => Self::Json(format!("System.Text.Json.JsonReaderException : {detail}")),
+            Kind::KeyNotFound => Self::KeyNotFound(format!(
+                "System.Collections.Generic.KeyNotFoundException : {detail}"
+            )),
+            Kind::DecoderFallback => {
+                Self::DecoderFallback(format!("System.Text.DecoderFallbackException : {detail}"))
+            }
+            Kind::InvalidOperation => {
+                Self::InvalidOperation(format!("System.InvalidOperationException : {detail}"))
+            }
+            Kind::Timeout => Self::InventoryTimeout(format!("System.TimeoutException : {detail}")),
+            Kind::Process => {
+                Self::LaunchFailed(format!("System.ComponentModel.Win32Exception : {detail}"))
+            }
+        }
+    }
+}
+
+fn policy_failure(kind: architecture_policy::FailureKind, message: String) -> CaseResult {
+    use architecture_policy::FailureKind as Kind;
+    match kind {
+        Kind::Assertion => CaseResult::Assertion(message),
+        Kind::InvalidOperation => {
+            CaseResult::InvalidOperation(format!("System.InvalidOperationException : {message}"))
+        }
+        Kind::ArgumentOutOfRange => CaseResult::ArgumentOutOfRange(message),
+        Kind::UnsupportedSyntax => CaseResult::UnsupportedSyntax(message),
+    }
+}
+
+impl From<cold::TypedOutcome> for CaseResult {
+    fn from(outcome: cold::TypedOutcome) -> Self {
+        match outcome {
+            cold::TypedOutcome::Standard(value) => value.into(),
+            cold::TypedOutcome::DecoderFallback { message } => Self::DecoderFallback(message),
+        }
+    }
+}
+
+#[derive(Clone, Copy)]
+enum Case<'a> {
+    Project(dispatch::Producer, ProjectInputs<'a>),
     Copy(copy::Case),
     Cold(cold::Case),
 }
 
-impl Case {
+impl Case<'_> {
     fn id(self) -> &'static str {
         match self {
+            Self::Project(method, _) => method.identity().2,
             Self::Copy(c) => c.test_id(),
             Self::Cold(c) => c.test_id(),
         }
@@ -41,6 +173,7 @@ impl Case {
 
     fn execute(self, inputs: Inputs<'_>) -> Row {
         match self {
+            Self::Project(method, context) => context.invoke(method),
             Self::Copy(case) => {
                 let r = case.execute(copy::Inputs {
                     checkout: inputs.checkout,
@@ -56,7 +189,7 @@ impl Case {
                 }
             }
             Self::Cold(case) => {
-                let r = case.execute(inputs);
+                let r = case.execute_typed(inputs);
                 Row {
                     assembly: r.assembly,
                     class_name: r.class_name,
@@ -94,12 +227,7 @@ impl From<cold::Outcome> for CaseResult {
             cold::Outcome::LaunchFailed { message } => Self::LaunchFailed(message),
             cold::Outcome::InventoryTimeout { message } => Self::InventoryTimeout(message),
             cold::Outcome::Skipped { message } => Self::HangGuard(message),
-            cold::Outcome::Failed { kind, message } => match kind {
-                cold::FailureKind::Assertion => Self::Assertion(message),
-                cold::FailureKind::InvalidOperation => Self::InvalidOperation(message),
-                cold::FailureKind::ArgumentOutOfRange => Self::ArgumentOutOfRange(message),
-                cold::FailureKind::UnsupportedSyntax => Self::UnsupportedSyntax(message),
-            },
+            cold::Outcome::Failed { kind, message } => policy_failure(kind, message),
         }
     }
 }
@@ -117,6 +245,15 @@ impl CaseResult {
             Self::AssertTrueWithMessage(s) => (FailureKind::AssertTrueWithMessage, s),
             Self::LaunchFailed(s) => (FailureKind::Win32Exception, s),
             Self::InventoryTimeout(s) => (FailureKind::TimeoutException, s),
+            Self::Argument(s) => (FailureKind::Argument, s),
+            Self::DirectoryNotFound(s) => (FailureKind::DirectoryNotFound, s),
+            Self::FileNotFound(s) => (FailureKind::FileNotFound, s),
+            Self::UnauthorizedAccess(s) => (FailureKind::UnauthorizedAccess, s),
+            Self::Io(s) => (FailureKind::Io, s),
+            Self::InvalidData(s) => (FailureKind::InvalidData, s),
+            Self::Json(s) => (FailureKind::Json, s),
+            Self::KeyNotFound(s) => (FailureKind::KeyNotFound, s),
+            Self::DecoderFallback(s) => (FailureKind::DecoderFallback, s),
             Self::InvalidOperation(s) => (FailureKind::InvalidOperation, s),
             Self::ArgumentOutOfRange(s) => (FailureKind::ArgumentOutOfRange, s),
             Self::UnsupportedSyntax(s) => (FailureKind::UnsupportedSyntax, s),
@@ -139,6 +276,18 @@ struct Row {
 }
 
 impl Row {
+    fn project(method: dispatch::Producer, result: CaseResult) -> Self {
+        let (class_name, method_name, test_id) = method.identity();
+        Self {
+            assembly: architecture_policy::ASSEMBLY,
+            class_name,
+            method_name,
+            test_id,
+            display_name: format!("{class_name}.{method_name}"),
+            result,
+        }
+    }
+
     fn identity(&self) -> Identity<'_> {
         Identity {
             assembly: self.assembly,
@@ -186,10 +335,34 @@ fn prospective_path(path: &Path) -> io::Result<PathBuf> {
 /// with an empty or unsupported plan cannot run a partial suite. A nonempty
 /// export root requests a fresh invocation directory for this call alone.
 pub fn execute(plan: &Plan, inputs: Inputs<'_>, export_root: Option<&Path>) -> io::Result<Run> {
+    execute_plan(plan, inputs, None, export_root)
+}
+
+/// Run an arbitrary selection of supported file, copy, and cold-build rows.
+/// Resolve every UUID before opening a file, running Git or creating output.
+pub fn execute_project(
+    plan: &Plan,
+    inputs: ProjectInputs<'_>,
+    export_root: Option<&Path>,
+) -> io::Result<Run> {
+    execute_plan(plan, inputs.commands, Some(inputs), export_root)
+}
+
+fn execute_plan(
+    plan: &Plan,
+    inputs: Inputs<'_>,
+    project: Option<ProjectInputs<'_>>,
+    export_root: Option<&Path>,
+) -> io::Result<Run> {
     let table: Vec<_> = copy::CASES
         .into_iter()
         .map(Case::Copy)
         .chain(cold::CASES.into_iter().map(Case::Cold))
+        .chain(
+            project
+                .into_iter()
+                .flat_map(|source| dispatch::producers().map(move |m| Case::Project(m, source))),
+        )
         .collect();
     let keys: Vec<_> = table.iter().map(|case| case.id()).collect();
     let mut selected = Vec::with_capacity(plan.cases().len());
@@ -208,7 +381,9 @@ pub fn execute(plan: &Plan, inputs: Inputs<'_>, export_root: Option<&Path>) -> i
         && selected.iter().any(|case| {
             matches!(
                 case,
-                Case::Copy(copy::Case::Checkout) | Case::Cold(cold::Case::Candidate)
+                Case::Copy(copy::Case::Checkout)
+                    | Case::Cold(cold::Case::Candidate)
+                    | Case::Project(..)
             )
         })
         && !inputs.checkout.try_exists()?

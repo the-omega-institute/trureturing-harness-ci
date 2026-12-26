@@ -61,6 +61,21 @@ plan. Empty plans or plans with any unsupported ID fail before any test
 or report creation. The runner resolves each ID to one producer, runs
 the selected cases in plan order and checks all five identity fields.
 
+[`native::execute_project`](src/native.rs) also accepts the 21 checks in
+[architecture-policy](../architecture-policy/README.md). Supply the
+authenticated assembly directory and the ordered map of registered sources
+alongside the command inputs. A complete supported selection has 28 cases
+from 25 methods. The installed command still requires its own source
+selection, remaining methods and integration.
+
+Each selected query reads the live checkout afresh. Inventory exceptions
+fail only the corresponding row. Preserve the original identity and record
+the specific exception type with its diagnostic. An invalid Git configuration
+prevents the dependent query from running. Direct file and assembly queries
+can still run. The cold-build producer distinguishes invalid UTF-8 from a
+valid diagnostic containing the same text. The runner forwards the complete
+decoder message and adds the exception name to ordinary inventory failures.
+
 Git launch exceptions, inventory timeouts and unhandled setup or copy
 guard exceptions fail the ordinary fact or theory. Only guard exceptions
 use the raw reason for the writer's SkipException prefix. Preserve the
@@ -79,7 +94,7 @@ The caller must treat an I/O error as an infrastructure failure.
 
 Verus checks each position and identity comparison, the distinct method
 count over the supplied identities, the executed-state predicate and
-the status reduction. It checks verdicts for typed case results and
+the status reduction. It checks Git eligibility for a supplied request, verdicts for typed case results and
 consistency of supplied export counts. It checks substring matching on folded bytes,
 comparisons for present and missing fields, operator precedence and
 pointwise composition of row sets. The catalog, lexical analysis, field

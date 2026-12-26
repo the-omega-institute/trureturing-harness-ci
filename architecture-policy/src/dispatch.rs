@@ -84,7 +84,8 @@ pub enum Error<E> {
     Read(E),
 }
 
-enum Producer {
+#[derive(Clone, Copy)]
+pub enum Producer {
     Files(crate::Method),
     Registration(registration::Method),
     Assembly(dependencies::Method),
@@ -106,14 +107,9 @@ pub fn resolve(keys: &[&str], id: &str) -> Cardinality {
     policy::single(&policy::matching_ids(keys, id))
 }
 
-/// Return None only for IDs outside these three method tables. A read failure
-/// belongs to this invocation and must never be counted as a pass or zero hits.
-pub fn execute<E>(
-    id: &str,
-    context: Context<'_>,
-    mut enumerate: impl FnMut(Query) -> Result<Vec<(String, PathBuf)>, E>,
-) -> Result<Option<Observation>, Error<E>> {
-    let producers = crate::METHODS
+/// One entry for each original fact. Selection order belongs to the runner.
+pub fn producers() -> impl Iterator<Item = Producer> + Clone {
+    crate::METHODS
         .into_iter()
         .map(Producer::Files)
         .chain(
@@ -121,48 +117,78 @@ pub fn execute<E>(
                 .into_iter()
                 .map(Producer::Registration),
         )
-        .chain(dependencies::METHODS.into_iter().map(Producer::Assembly));
-    let keys: Vec<_> = producers
-        .clone()
-        .map(|p| match p {
-            Producer::Files(m) => m.test_id,
-            Producer::Registration(m) => m.test_id,
-            Producer::Assembly(m) => m.test_id,
-        })
-        .collect();
+        .chain(dependencies::METHODS.into_iter().map(Producer::Assembly))
+}
+
+impl Producer {
+    /// Class, method and UUID are supplied by the producer, including on read failure.
+    pub fn identity(self) -> (&'static str, &'static str, &'static str) {
+        match self {
+            Self::Files(m) => (m.class_name, m.method_name, m.test_id),
+            Self::Registration(m) => (m.class_name, m.method_name, m.test_id),
+            Self::Assembly(m) => (m.class_name, m.method_name, m.test_id),
+        }
+    }
+
+    /// Direct project paths and assembly checks do not query Git.
+    pub fn uses_inventory(self) -> bool {
+        match self {
+            Self::Files(method) => !matches!(method.check, FileCheck::Direct(..)),
+            Self::Registration(_) => true,
+            Self::Assembly(_) => false,
+        }
+    }
+
+    /// Perform only the reads required by this fact, in its original order.
+    pub fn invoke<E>(
+        self,
+        context: Context<'_>,
+        mut read: impl FnMut(Query) -> Result<Vec<(String, PathBuf)>, E>,
+        lookup: impl FnOnce(&str) -> Result<PathBuf, E>,
+    ) -> Result<Observation, E> {
+        let row = match self {
+            Producer::Files(m) => {
+                let result = match m.check {
+                    FileCheck::Scan(q, check) => check(&files(&read(q)?)),
+                    FileCheck::Compare(a, b, check) => {
+                        let first = read(a)?;
+                        let second = read(b)?;
+                        check(&files(&first), &files(&second))
+                    }
+                    FileCheck::Direct(key, check) => check(&lookup(key.logical())?),
+                };
+                observe(m.class_name, m.method_name, m.test_id, result)
+            }
+            Producer::Registration(m) => m.execute(registration::Inputs {
+                checkout: context.checkout,
+                files: &files(&read(m.query)?),
+                registered_sources: context.registered,
+            }),
+            Producer::Assembly(m) => m.execute_with(context.assemblies, || {
+                lookup("tools/StrataLint.TestEvidence/StrataLint.TestEvidence.csproj")
+            })?,
+        };
+        Ok(row)
+    }
+}
+
+/// Return None only for IDs outside these three method tables. A read failure
+/// belongs to this invocation and must never be counted as a pass or zero hits.
+pub fn execute<E>(
+    id: &str,
+    context: Context<'_>,
+    enumerate: impl FnMut(Query) -> Result<Vec<(String, PathBuf)>, E>,
+) -> Result<Option<Observation>, Error<E>> {
+    let keys: Vec<_> = producers().map(|p| p.identity().2).collect();
     let index = match resolve(&keys, id) {
-        policy::Cardinality::Empty => return Ok(None),
-        policy::Cardinality::Multiple => return Err(Error::DuplicateId),
-        policy::Cardinality::One(index) => index,
+        Cardinality::Empty => return Ok(None),
+        Cardinality::Multiple => return Err(Error::DuplicateId),
+        Cardinality::One(index) => index,
     };
-    let mut read = |q| enumerate(q).map_err(Error::Read);
-    let row = match producers
-        .into_iter()
+    producers()
         .nth(index)
         .expect("index into the same producer tables")
-    {
-        Producer::Files(m) => {
-            let result = match m.check {
-                FileCheck::Scan(q, check) => check(&files(&read(q)?)),
-                FileCheck::Compare(a, b, check) => {
-                    let first = read(a)?;
-                    let second = read(b)?;
-                    check(&files(&first), &files(&second))
-                }
-                FileCheck::Direct(key, check) => check(&context.lookup(key.logical())),
-            };
-            observe(m.class_name, m.method_name, m.test_id, result)
-        }
-        Producer::Registration(m) => m.execute(registration::Inputs {
-            checkout: context.checkout,
-            files: &files(&read(m.query)?),
-            registered_sources: context.registered,
-        }),
-        Producer::Assembly(m) => m.execute(dependencies::Inputs {
-            assemblies: context.assemblies,
-            test_evidence_project: &context
-                .lookup("tools/StrataLint.TestEvidence/StrataLint.TestEvidence.csproj"),
-        }),
-    };
-    Ok(Some(row))
+        .invoke(context, enumerate, |key| Ok(context.lookup(key)))
+        .map(Some)
+        .map_err(Error::Read)
 }

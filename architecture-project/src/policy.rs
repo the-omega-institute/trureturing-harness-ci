@@ -8,6 +8,15 @@ use vstd::string::StringSliceAdditionalSpecFns;
 
 verus! {
 
+/// An inventory must use the caller's trusted absolute Git command.
+/// A direct read does not require Git.
+pub(crate) fn can_query(inventory: bool, absolute_git: bool) -> (ok: bool)
+    ensures ok == (!inventory || absolute_git),
+{
+    !inventory || absolute_git
+}
+
+
 /// Compare the complete observed byte slices without path normalization.
 pub fn same_bytes(left: &[u8], right: &[u8]) -> (equal: bool)
     ensures equal == (left@ == right@),
@@ -195,6 +204,15 @@ pub enum CaseResult {
     AssertTrueWithMessage(String),
     LaunchFailed(String),
     InventoryTimeout(String),
+    Argument(String),
+    DirectoryNotFound(String),
+    FileNotFound(String),
+    UnauthorizedAccess(String),
+    Io(String),
+    InvalidData(String),
+    Json(String),
+    KeyNotFound(String),
+    DecoderFallback(String),
     InvalidOperation(String),
     ArgumentOutOfRange(String),
     UnsupportedSyntax(String),
@@ -219,6 +237,10 @@ impl CaseResult {
             CaseResult::Assertion(_) | CaseResult::InvalidOperation(_) |
             CaseResult::AssertTrueWithMessage(_) | CaseResult::LaunchFailed(_) |
             CaseResult::InventoryTimeout(_) |
+            CaseResult::Argument(_) | CaseResult::DirectoryNotFound(_) |
+            CaseResult::FileNotFound(_) | CaseResult::UnauthorizedAccess(_) |
+            CaseResult::Io(_) | CaseResult::InvalidData(_) | CaseResult::Json(_) |
+            CaseResult::KeyNotFound(_) | CaseResult::DecoderFallback(_) |
             CaseResult::ArgumentOutOfRange(_) | CaseResult::UnsupportedSyntax(_) |
             CaseResult::HangGuard(_) => Outcome::Failed,
         }

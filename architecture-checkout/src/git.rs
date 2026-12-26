@@ -18,7 +18,7 @@ pub(crate) type Sink<'a> = dyn FnMut(&[u8]) -> Result<()> + 'a;
 pub(crate) trait Git {
     fn run(&self, root: &Path, args: &[&str], receive: &mut Sink<'_>) -> Result<(bool, Vec<u8>)>;
 }
-pub(crate) struct System;
+pub(crate) struct System<'a>(pub &'a Path);
 
 fn io_error(e: io::Error) -> Failure {
     Failure::new(FailureKind::Io, format!("git: {e}"))
@@ -33,9 +33,9 @@ fn bounded(buffer: &mut Vec<u8>, chunk: &[u8]) -> Result<()> {
     Ok(())
 }
 
-impl Git for System {
+impl Git for System<'_> {
     fn run(&self, root: &Path, args: &[&str], receive: &mut Sink<'_>) -> Result<(bool, Vec<u8>)> {
-        let mut child = Command::new("git")
+        let mut child = Command::new(self.0)
             .current_dir(root)
             .args(args)
             .stdin(Stdio::null())

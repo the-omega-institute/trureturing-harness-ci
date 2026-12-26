@@ -414,3 +414,199 @@ fn creation_follows_the_last_observation_and_identity_check() {
         assert_eq!(path.is_dir(), !wrong_last_id);
     }
 }
+
+#[test]
+fn project_requires_a_complete_selection_before_side_effects() {
+    let temp = tempfile::tempdir().unwrap();
+    let absent = temp.path().join("absent");
+    let inputs = ProjectInputs {
+        commands: invalid(&absent),
+        assemblies: &absent,
+        registered: &[],
+    };
+    let output = absent.join("results");
+    for plan in [Plan::select(|_| false), Plan::from_filter(None).unwrap()] {
+        assert!(execute_project(&plan, inputs, Some(&output)).is_err());
+        assert!(!absent.exists());
+    }
+    let plan = Plan::select(|id| dispatch::producers().any(|p| p.identity().2 == id.test_id));
+    assert_eq!(plan.cases().len(), 21);
+    assert!(
+        execute_project(&plan, inputs, Some(&output))
+            .unwrap_err()
+            .to_string()
+            .contains("missing checkout")
+    );
+    assert!(!absent.exists());
+    // No configured Git command. Assembly and direct reads still execute.
+    let run = execute_project(&plan, inputs, None).unwrap();
+    assert_eq!(run.summary.exit, 2);
+    let direct = dispatch::producers()
+        .filter(|p| !p.uses_inventory())
+        .count();
+    assert_eq!(run.summary.executed, direct);
+    assert_eq!(direct, 9);
+    assert_eq!(run.results.len(), 21);
+    assert!(!absent.exists());
+}
+
+#[test]
+fn queries_fail_individually_and_direct_reads_keep_their_precedence() {
+    let temp = tempfile::tempdir().unwrap();
+    let missing = temp.path().join("missing");
+    let issued = temp.path().join("solution");
+    fs::write(&issued,r#"Project(x) = "Trureturing.Truth.Tests", "tests\Trureturing.Truth.Tests\Trureturing.Truth.Tests.csproj", y"#).unwrap();
+    let files = [checkout::File {
+        relative_path: "tools/StrataLint.sln".into(),
+        full_path: issued,
+    }];
+    let commands = Inputs {
+        git: &missing,
+        ..invalid(&missing)
+    };
+    let inputs = ProjectInputs {
+        commands,
+        assemblies: &missing,
+        registered: &files,
+    };
+    let plan = Plan::select(|id| {
+        matches!(
+            id.method_name,
+            "EnumerateDeclaredReturnsEveryTrackedFileUnderThePrefix"
+                | "CanonicalSolutionIncludesTruthOwnedTestProjectExactlyOnce"
+                | "TestEvidenceReferencesOnlyIdentitySchemaAndProcessRuntime"
+        )
+    });
+    for root in [None, Some(Path::new("")), Some(temp.path())] {
+        let run = execute_project(&plan, inputs, root).unwrap();
+        assert_eq!(
+            run.summary,
+            Summary {
+                executed: 3,
+                methods: 3,
+                exit: 1
+            }
+        );
+        assert!(matches!(&run.results[0], CaseResult::DirectoryNotFound(s)
+            if s.starts_with("System.IO.DirectoryNotFoundException : ")));
+        assert_eq!(run.results[1], CaseResult::Passed);
+        assert!(matches!(&run.results[2],CaseResult::InvalidOperation(s)
+            if s.contains("StrataLint.TestEvidence.dll") && !s.contains("csproj")));
+        if let Some(dir) = run.directory {
+            let report = fs::read_to_string(dir.join("canonical.trx")).unwrap();
+            let doc = roxmltree::Document::parse(&report).unwrap();
+            let rows: Vec<_> = doc
+                .descendants()
+                .filter(|n| n.has_tag_name("UnitTestResult"))
+                .map(|n| {
+                    (
+                        n.attribute("testId").unwrap(),
+                        n.attribute("outcome").unwrap(),
+                    )
+                })
+                .collect();
+            assert_eq!(
+                rows,
+                plan.cases()
+                    .iter()
+                    .zip(["Failed", "Passed", "Failed"])
+                    .map(|(id, status)| (id.test_id, status))
+                    .collect::<Vec<_>>()
+            );
+        } else {
+            assert_ne!(root, Some(temp.path()));
+        }
+        assert!(!missing.exists());
+    }
+}
+
+#[test]
+fn checkout_exception_text_does_not_select_a_failure_kind() {
+    use checkout::FailureKind as Kind;
+    fn check(result: CaseResult, expected: FailureKind, text: &str) {
+        let Export::Failed { kind, message } = result.export() else {
+            panic!("expected a failed row")
+        };
+        assert_eq!(kind, expected);
+        assert_eq!(message, text);
+    }
+    let detail = "System.Text.DecoderFallbackException : not a decoder";
+    for (origin, kind, name) in [
+        (
+            Kind::Argument,
+            FailureKind::Argument,
+            "System.ArgumentException",
+        ),
+        (
+            Kind::DirectoryNotFound,
+            FailureKind::DirectoryNotFound,
+            "System.IO.DirectoryNotFoundException",
+        ),
+        (
+            Kind::FileNotFound,
+            FailureKind::FileNotFound,
+            "System.IO.FileNotFoundException",
+        ),
+        (
+            Kind::UnauthorizedAccess,
+            FailureKind::UnauthorizedAccess,
+            "System.UnauthorizedAccessException",
+        ),
+        (Kind::Io, FailureKind::Io, "System.IO.IOException"),
+        (
+            Kind::InvalidData,
+            FailureKind::InvalidData,
+            "System.IO.InvalidDataException",
+        ),
+        (
+            Kind::Json,
+            FailureKind::Json,
+            "System.Text.Json.JsonReaderException",
+        ),
+        (
+            Kind::KeyNotFound,
+            FailureKind::KeyNotFound,
+            "System.Collections.Generic.KeyNotFoundException",
+        ),
+        (
+            Kind::DecoderFallback,
+            FailureKind::DecoderFallback,
+            "System.Text.DecoderFallbackException",
+        ),
+        (
+            Kind::InvalidOperation,
+            FailureKind::InvalidOperation,
+            "System.InvalidOperationException",
+        ),
+        (
+            Kind::Timeout,
+            FailureKind::TimeoutException,
+            "System.TimeoutException",
+        ),
+        (
+            Kind::Process,
+            FailureKind::Win32Exception,
+            "System.ComponentModel.Win32Exception",
+        ),
+    ] {
+        let result = CaseResult::from(checkout::Failure {
+            kind: origin,
+            message: detail.into(),
+        });
+        assert_eq!(result.verdict(), Outcome::Failed);
+        check(result, kind, &format!("{name} : {detail}"));
+    }
+    let decoder = CaseResult::from(cold::TypedOutcome::DecoderFallback {
+        message: detail.into(),
+    });
+    let literal = CaseResult::from(cold::TypedOutcome::Standard(cold::Outcome::Failed {
+        kind: architecture_policy::FailureKind::InvalidOperation,
+        message: detail.into(),
+    }));
+    check(decoder, FailureKind::DecoderFallback, detail);
+    check(
+        literal,
+        FailureKind::InvalidOperation,
+        &format!("System.InvalidOperationException : {detail}"),
+    );
+}

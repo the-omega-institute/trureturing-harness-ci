@@ -37,6 +37,15 @@ Git reads, timers and any requested report. Verus checks exact byte matching
 at each table position and unique selection. Table construction, binding
 each callback to its scope, I/O and the sequence of calls are tested.
 
+A caller with a fallible path resolver can instead select a
+[`Producer`](src/dispatch.rs) by full ID and call `invoke`. Supply a fresh
+enumeration callback and a registered-first direct lookup. Both propagate
+their first error. The producer identity remains available on failure.
+For the paired TestEvidence check, compare the assembly references before
+requesting the project path. Verus checks this decision given the comparison
+and the presence of a paired project. The caller authenticates DLLs.
+Assembly parsing, file reads and callback ordering are tested separately.
+
 ## Immutable input snapshots
 
 Resolve and authenticate the selected files before invoking the library.

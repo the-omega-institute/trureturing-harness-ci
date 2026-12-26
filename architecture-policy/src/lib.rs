@@ -80,7 +80,7 @@ pub fn read(path: &Path) -> Result<String, (FailureKind, String)> {
 }
 
 fn read_text(path: &Path, xml: bool) -> Result<(Encoding, String), (FailureKind, String)> {
-    let raw = std::fs::read(path).map_err(|e| {
+    let raw = architecture_checkout::read_input(path).map_err(|e| {
         (
             FailureKind::InvalidOperation,
             format!("{}: {e}", path.display()),
@@ -224,6 +224,8 @@ impl Method {
     }
 }
 
+pub const ASSEMBLY: &str = "StrataLint.ArchitectureTests";
+
 fn observe(
     class_name: &'static str,
     method_name: &'static str,
@@ -235,7 +237,7 @@ fn observe(
         Err((kind, message)) => Outcome::Failed { kind, message },
     };
     Observation {
-        assembly: "StrataLint.ArchitectureTests",
+        assembly: ASSEMBLY,
         class_name,
         method_name,
         test_id,

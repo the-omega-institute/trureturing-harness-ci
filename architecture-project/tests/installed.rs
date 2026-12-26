@@ -112,15 +112,100 @@ fn sdk(args: &[String]) {
     }
 }
 
+// Distinct failures share the same diagnostic body. Only the byte stream
+// and the inventory result determine which exception reaches the writer.
+const DETAIL: &str =
+    "Unable to translate bytes [FF] at index 3 from specified code page to Unicode.";
+
+fn failed_inventory(name: &str, args: &[String]) {
+    match args.join(" ").as_str() {
+        "init --quiet" => return,
+        "ls-files --stage -z" if name.starts_with("others-") => return,
+        "ls-files --stage -z" | "ls-files --others --exclude-standard -z" => (),
+        other => panic!("unexpected inventory request {other}"),
+    }
+    let bytes = if name.ends_with("-literal") {
+        DETAIL.as_bytes()
+    } else {
+        b"abc\xff"
+    };
+    std::io::stderr().write_all(bytes).unwrap();
+    exit(128)
+}
+
+fn typed_inventory(host: &Path) {
+    use trureturing_architecture_project::{
+        execution::Plan,
+        native::{self, CaseResult, Inputs, ProjectInputs},
+    };
+    let plan = Plan::select(|id| {
+        matches!(
+            id.method_name,
+            "CandidateEnumerationAndHangGuardReadUntrackedBytes"
+                | "DeclaredD5LeanFilesIncludeTheProtectedFrontier"
+        )
+    });
+    assert_eq!(plan.cases().len(), 2);
+    for name in ["stage-raw", "stage-literal", "others-raw", "others-literal"] {
+        let git = host.join(name);
+        symlink(env::current_exe().unwrap(), &git).unwrap();
+        let inputs = ProjectInputs {
+            commands: Inputs {
+                git: &git,
+                checkout: host,
+                lean_assembly: host,
+            },
+            assemblies: host,
+            registered: &[],
+        };
+        for export in [None, Some(Path::new("")), Some(host)] {
+            let run = native::execute_project(&plan, inputs, export).unwrap();
+            assert_eq!(
+                (run.summary.exit, run.summary.executed, run.summary.methods),
+                (1, 2, 2)
+            );
+            let literal = name.ends_with("-literal");
+            let expected = if literal {
+                format!("System.InvalidOperationException : {DETAIL}")
+            } else {
+                format!("System.Text.DecoderFallbackException : {DETAIL}")
+            };
+            for result in run.results {
+                if literal {
+                    assert_eq!(result, CaseResult::InvalidOperation(expected.clone()));
+                } else {
+                    assert_eq!(result, CaseResult::DecoderFallback(expected.clone()));
+                }
+            }
+            assert_eq!(run.directory.is_some(), export == Some(host));
+            if let Some(dir) = run.directory {
+                let content = fs::read_to_string(dir.join("canonical.trx")).unwrap();
+                let doc = roxmltree::Document::parse(&content).unwrap();
+                let errors: Vec<_> = doc
+                    .descendants()
+                    .filter(|n| n.has_tag_name("Message"))
+                    .map(|n| n.text().unwrap())
+                    .collect();
+                assert_eq!(errors, [expected.as_str(); 2]);
+            }
+        }
+    }
+}
+
 fn main() {
     let args: Vec<_> = env::args().collect();
     match Path::new(&args[0]).file_name().unwrap().to_str().unwrap() {
         "dotnet" => return sdk(&args[1..]),
         "git" => return git(&args[1..]),
+        name @ ("stage-raw" | "stage-literal" | "others-raw" | "others-literal") => {
+            return failed_inventory(name, &args[1..]);
+        }
         _ => {}
     }
     let temp = tempfile::tempdir().unwrap();
     let host = temp.path().canonicalize().unwrap();
+    let inventory = tempfile::tempdir().unwrap();
+    typed_inventory(&inventory.path().canonicalize().unwrap());
     let install = host.join("release");
     let binary = install.join("trureturing-admission");
     fs::create_dir(&install).unwrap();
