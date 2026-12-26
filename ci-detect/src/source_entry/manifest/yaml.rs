@@ -1,7 +1,7 @@
 //! Event order for the domain vocabulary. Keep scalar spellings (including
 //! null and numbers), key order, and document boundaries until validation.
 //! Containers refer to arena slots so malformed nesting needs no recursion.
-use super::Result;
+use super::{Result, VocabularySyntax};
 use std::collections::HashSet;
 use std::iter::Peekable;
 use std::str::SplitInclusive;
@@ -25,6 +25,7 @@ pub(in crate::source_entry) enum Node {
 
 #[derive(Default)]
 pub(super) struct Document {
+    syntax: VocabularySyntax,
     pub nodes: Vec<Node>,
     pub root: usize,
 }
@@ -70,12 +71,18 @@ impl Document {
         Ok(())
     }
 
-    pub fn parse(text: &str) -> Result<Self> {
-        let normalized = text.replace("\r\n", "\n").replace('\r', "\n");
+    pub(super) fn parse(text: &str, syntax: VocabularySyntax) -> Result<Self> {
+        let (normalized, separators) = match syntax {
+            VocabularySyntax::Admission => (text.replace("\r\n", "\n").replace('\r', "\n"), vec![]),
+            VocabularySyntax::RepositoryConfiguration => yaml_lines(text),
+        };
         let mut reader = Reader {
-            lines: Lines::new(normalized.trim_end_matches('\0')),
+            lines: Lines::new(&normalized, separators),
             actions: None,
-            doc: Self::default(),
+            doc: Self {
+                syntax,
+                ..Self::default()
+            },
         };
         let roots = reader.documents()?;
         for &root in &roots {
@@ -92,20 +99,37 @@ impl Document {
     }
 }
 
+// Split all recognized line breaks for indentation. Scalar folding still
+// needs to distinguish line and paragraph separators from normalized LF.
+fn yaml_lines(text: &str) -> (String, Vec<char>) {
+    let text = text.replace("\r\n", "\n").replace(['\r', '\u{85}'], "\n");
+    let separators = text
+        .chars()
+        .filter(|c| matches!(c, '\n' | '\u{2028}' | '\u{2029}'))
+        .collect();
+    let normalized = text.replace(['\u{2028}', '\u{2029}'], "\n");
+    (normalized, separators)
+}
+
 struct Lines<'a> {
+    separators: Vec<char>,
     input: Peekable<SplitInclusive<'a, char>>,
     number: usize,
+    width: usize,
 }
 impl<'a> Lines<'a> {
-    fn new(s: &'a str) -> Self {
+    fn new(s: &'a str, separators: Vec<char>) -> Self {
         Self {
-            input: s.split_inclusive('\n').peekable(),
+            separators,
+            input: s.trim_end_matches('\0').split_inclusive('\n').peekable(),
             number: 0,
+            width: 0,
         }
     }
     fn next(&mut self) -> Option<&'a str> {
         let line = self.input.next()?;
         self.number += 1;
+        self.width = line.trim_end_matches(['\n', '\0']).len();
         Some(line)
     }
     fn peek(&mut self) -> Option<&&'a str> {
@@ -122,6 +146,19 @@ struct Reader<'a> {
 fn white(s: &str) -> &str {
     s.trim_start_matches([' ', '\t'])
 }
+
+// A tab may separate content only after spaces have satisfied the enclosing
+// block's indentation. Check before skipping a blank line or a flow delimiter.
+fn plain_continuation(raw: &str, parent: Option<usize>) -> Result<&str> {
+    let rest = raw.trim_start_matches(' ');
+    if rest.starts_with('\t') && parent.is_some_and(|depth| raw.len() - rest.len() <= depth) {
+        return Err(
+            "While scanning a plain scalar, found a tab character that violate indentation.".into(),
+        );
+    }
+    Ok(white(rest))
+}
+
 fn empty(s: &str) -> bool {
     s.is_empty() || s.starts_with('#')
 }
@@ -194,6 +231,11 @@ fn colon(s: &str) -> Option<usize> {
 
 impl<'a> Reader<'a> {
     fn documents(&mut self) -> Result<Vec<usize>> {
+        enum Explicit {
+            Key(usize),
+            Value { map: usize, slot: usize },
+        }
+        let project = self.doc.syntax == VocabularySyntax::RepositoryConfiguration;
         let mut roots = vec![];
         let mut stack: Vec<(usize, usize)> = vec![];
         let mut pending = None;
@@ -214,6 +256,19 @@ impl<'a> Reader<'a> {
                 s = s.trim_start_matches([' ', '\0', '\t']);
             }
             let mut indent = line.len() - s.len();
+            if project && s.starts_with('\t') {
+                // Between tokens, the first tab stops the indentation scan.
+                // Close deeper blocks before skipping even a blank or comment.
+                while stack.last().is_some_and(|&(depth, _)| depth > indent) {
+                    stack.pop();
+                    pending = None;
+                }
+                if stack.last().is_some_and(|&(depth, _)| depth == indent) {
+                    return Err(TAB.into());
+                }
+                s = white(s);
+                indent = line.len() - s.len();
+            }
             if empty(white(s)) {
                 continue;
             }
@@ -264,7 +319,7 @@ impl<'a> Reader<'a> {
                 pending = Some(root);
                 start = false;
                 s = white(&s[3..]);
-                if self.actions.is_some() {
+                if self.actions.is_some() || project {
                     if marker(s, "-") {
                         return Err(
                             "Block sequence entries are not allowed in this context.".into()
@@ -389,8 +444,19 @@ impl<'a> Reader<'a> {
             }
             if marker(s, "?") {
                 let key = self.doc.slot();
-                self.value(key, white(&s[1..]), Some(indent))?;
-                explicit = Some(key);
+                let inline = self.value(key, white(&s[1..]), Some(indent))?;
+                if project {
+                    // An explicit key is an entry even if no value indicator follows.
+                    // An indented scalar can still fill the key on the next line.
+                    let slot = self.doc.slot();
+                    self.doc.pair(parent, key, slot)?;
+                    explicit = Some(Explicit::Value { map: parent, slot });
+                    if !inline {
+                        pending = Some(key);
+                    }
+                } else {
+                    explicit = Some(Explicit::Key(key));
+                }
                 continue;
             }
             let Some(i) = colon(s) else {
@@ -424,18 +490,24 @@ impl<'a> Reader<'a> {
                 }
                 return Err(BLOCK.into());
             };
-            let key = if let Some(key) = explicit.take() {
-                if i != 0 {
-                    return Err(BLOCK.into());
+            let value = match explicit.take() {
+                Some(Explicit::Value { map, slot }) if parent == map && i == 0 => slot,
+                previous => {
+                    let key = if let Some(Explicit::Key(key)) = previous {
+                        if i != 0 {
+                            return Err(BLOCK.into());
+                        }
+                        key
+                    } else {
+                        let key = self.doc.slot();
+                        self.value(key, s[..i].trim_end_matches([' ', '\t']), None)?;
+                        key
+                    };
+                    let value = self.doc.slot();
+                    self.doc.pair(parent, key, value)?;
+                    value
                 }
-                key
-            } else {
-                let key = self.doc.slot();
-                self.value(key, s[..i].trim_end_matches([' ', '\t']), None)?;
-                key
             };
-            let value = self.doc.slot();
-            self.doc.pair(parent, key, value)?;
             if !self.value(value, white(&s[i + 1..]), Some(indent))? {
                 pending = Some(value)
             }
@@ -452,6 +524,7 @@ impl<'a> Reader<'a> {
     }
 
     fn value(&mut self, slot: usize, s: &'a str, parent: Option<usize>) -> Result<bool> {
+        let project = self.doc.syntax == VocabularySyntax::RepositoryConfiguration;
         let s = self.properties(slot, s)?;
         if empty(s) {
             return Ok(false);
@@ -461,8 +534,8 @@ impl<'a> Reader<'a> {
         }
         let tail = match s.as_bytes()[0] {
             b'*' if self.actions.is_some() => self.alias(slot, s)?,
-            b']' | b'}' | b',' if self.actions.is_some() => return Err(NODE.into()),
-            b'?' if self.actions.is_some() && marker(s, "?") => {
+            b']' | b'}' | b',' if self.actions.is_some() || project => return Err(NODE.into()),
+            b'?' if (self.actions.is_some() || project) && marker(s, "?") => {
                 return Err("Mapping keys are not allowed in this context.".into());
             }
             b'[' | b'{' => self.flow(slot, s, parent)?,
@@ -507,13 +580,21 @@ impl<'a> Reader<'a> {
         if part(s).len() != s.len() {
             return Ok(result);
         }
-        if self.actions.is_some() && parent.is_none() {
+        // A simple key ends at the colon. Blank lines after it belong to the value.
+        if parent.is_none()
+            && (self.actions.is_some()
+                || self.doc.syntax == VocabularySyntax::RepositoryConfiguration)
+        {
             return Ok(result);
         }
         let mut blanks = 0;
         while let Some(&line) = self.lines.peek() {
             let raw = line.trim_end_matches('\n');
-            let text = raw.trim_start_matches(' ');
+            let text = if self.doc.syntax == VocabularySyntax::RepositoryConfiguration {
+                plain_continuation(raw, parent)?
+            } else {
+                raw.trim_start_matches(' ')
+            };
             if text.is_empty() {
                 self.lines.next();
                 blanks += 1;
@@ -650,11 +731,14 @@ impl<'a> Reader<'a> {
                     let raw = line.trim_end_matches('\n');
                     rest = white(raw);
                     if !rest.is_empty() {
-                        if let Some(a) = &mut self.actions
-                            && quote == b'"'
+                        if quote == b'"'
+                            && (self.actions.is_some()
+                                || self.doc.syntax == VocabularySyntax::RepositoryConfiguration)
                             && parent.is_some_and(|indent| raw.len() - rest.len() <= indent)
                         {
-                            a.error_line = Some(start);
+                            if let Some(a) = &mut self.actions {
+                                a.error_line = Some(start);
+                            }
                             return Err("While scanning a multi-line double-quoted scalar, found wrong indentation.".into());
                         }
                         break;
@@ -672,6 +756,12 @@ impl<'a> Reader<'a> {
                     result.push('\'');
                     rest = &rest[1..];
                     continue;
+                }
+                if self.doc.syntax == VocabularySyntax::RepositoryConfiguration
+                    && quote == b'"'
+                    && rest.starts_with('#')
+                {
+                    return Err("While scanning a flow sequence end, found invalid comment after double-quoted scalar.".into());
                 }
                 return Ok((result, rest));
             }
@@ -694,13 +784,23 @@ impl<'a> Reader<'a> {
     }
 
     fn spacing(&mut self, mut s: &'a str, parent: Option<usize>, plain: bool) -> Result<&'a str> {
+        let continuation = plain && self.doc.syntax == VocabularySyntax::RepositoryConfiguration;
         s = white(s);
         while empty(s) {
+            // A comment ends a plain token. The enclosing flow state will
+            // consume it and require a separator before any further value.
+            if continuation && s.starts_with('#') {
+                break;
+            }
             let Some(line) = self.lines.next() else {
                 return Ok("");
             };
             let raw = line.trim_end_matches('\n');
-            s = white(raw);
+            s = if continuation {
+                plain_continuation(raw, parent)?
+            } else {
+                white(raw)
+            };
             if let (Some(a), Some(depth)) = (&mut self.actions, parent)
                 && !empty(s)
                 && !s.starts_with([']', '}', ','])
@@ -735,6 +835,7 @@ impl<'a> Reader<'a> {
             Implicit(usize, usize),
         }
         use Step::*;
+        let project = self.doc.syntax == VocabularySyntax::RepositoryConfiguration;
         let mut actions = vec![Value(slot)];
         while let Some(step) = actions.pop() {
             s = self.spacing(s, indent, false)?;
@@ -747,12 +848,22 @@ impl<'a> Reader<'a> {
                     let Some(first) = s.as_bytes().first() else {
                         return Err(NODE.into());
                     };
-                    if self.actions.is_some() && marker(s, "-") {
+                    if project
+                        && s.strip_prefix('-')
+                            .is_some_and(|after| after.starts_with([',', '[', ']', '{', '}']))
+                    {
+                        return Err("Invalid key indicator format.".into());
+                    }
+                    if ((self.actions.is_some() || project) && marker(s, "-"))
+                        || (project && marker(s, "?"))
+                    {
                         return Err(NODE.into());
                     }
                     match first {
                         b'*' if self.actions.is_some() => s = self.alias(id, s)?,
-                        b'|'|b'>' if self.actions.is_some()=>return Err("While scanning for the next token, found character that cannot start any token.".into()),
+                        b'|' | b'>' if self.actions.is_some() || project => {
+                            return Err("While scanning for the next token, found character that cannot start any token.".into());
+                        }
                         b'[' | b'{' => {
                             self.doc.nodes[id] = if *first == b'[' {
                                 Node::Sequence(vec![])
@@ -763,7 +874,7 @@ impl<'a> Reader<'a> {
                             s = &s[1..];
                         }
                         b'\'' | b'"' => {
-                            let (value, tail) = self.quoted(s,indent)?;
+                            let (value, tail) = self.quoted(s, indent)?;
                             self.doc.nodes[id] = Node::Scalar(value);
                             s = tail;
                         }
@@ -784,6 +895,16 @@ impl<'a> Reader<'a> {
                                         _ => false,
                                     })
                                     .map_or(s.len(), |p| p.0);
+                                // Check column only when consuming scalar content.
+                                // A delimiter can close a collection at the outer indentation.
+                                if project
+                                    && end != 0
+                                    && indent.is_some_and(|depth| {
+                                        self.lines.width.saturating_sub(s.len()) <= depth
+                                    })
+                                {
+                                    return Err("Operation is not valid due to the current state of the object.".into());
+                                }
                                 value.push_str(s[..end].trim_end_matches([' ', '\t']));
                                 s = &s[end..];
                                 if !empty(s) {
@@ -795,10 +916,10 @@ impl<'a> Reader<'a> {
                                 {
                                     break;
                                 }
-                                if s.is_empty() || s.starts_with([',', '}', ']', ':']) {
+                                if empty(s) || s.starts_with([',', '}', ']', ':']) {
                                     break;
                                 }
-                                if self.actions.is_some() {
+                                if self.actions.is_some() || project {
                                     self.folded(
                                         &mut value,
                                         self.lines.number - previous - 1,
@@ -912,6 +1033,185 @@ mod tests {
     use super::super::domains::parse;
 
     const DEFINITION: &str = "domains:\n  Algebra:\n    stratum: S3\n    definition: ";
+
+    #[test]
+    fn configuration_and_actions_fold_scalars_using_the_original_break() {
+        use super::{Document, Node, VocabularySyntax, actions::Stream};
+        let has = |nodes: &[Node], text: &str| {
+            nodes
+                .iter()
+                .any(|node| matches!(node, Node::Scalar(s) if s == text))
+        };
+        for (line, folded) in [
+            ("\u{85}", " "),
+            ("\u{2028}", "\u{2028}"),
+            ("\u{2029}", "\u{2029}"),
+        ] {
+            for source in [
+                format!("key: first{line}  second"),
+                format!("key: \"first{line}  second\""),
+                format!("{{key: first{line}  second}}"),
+            ] {
+                let expected = format!("first{folded}second");
+                let config =
+                    Document::parse(&source, VocabularySyntax::RepositoryConfiguration).unwrap();
+                assert!(has(&config.nodes, &expected));
+                let actions = Stream::parse(&source).unwrap();
+                assert!(has(&actions.nodes, &expected));
+                let admission = Document::parse(&source, VocabularySyntax::Admission).unwrap();
+                assert!(has(&admission.nodes, &format!("first{line}  second")));
+            }
+        }
+    }
+
+    #[test]
+    fn configuration_continuations_follow_the_containing_block() {
+        use super::{Document, VocabularySyntax};
+        for br in ["\n", "\r\n", "\u{85}", "\u{2028}", "\u{2029}"] {
+            for (depth, prefix, suffix) in
+                [(4, "    definition: ", ""), (2, "  A: {definition: ", "}")]
+            {
+                for indent in [0, depth, depth + 1] {
+                    for quote in ["", "'", "\""] {
+                        let spaces = " ".repeat(indent);
+                        let head = if depth == 4 {
+                            "domains:\n  A:\n"
+                        } else {
+                            "domains:\n"
+                        };
+                        let source =
+                            format!("{head}{prefix}{quote}first{br}{spaces}second{quote}{suffix}");
+                        let doc =
+                            Document::parse(&source, VocabularySyntax::RepositoryConfiguration);
+                        assert_eq!(doc.is_ok(), quote == "'" || indent > depth, "{source:?}");
+                    }
+                }
+            }
+        }
+    }
+
+    #[test]
+    fn configuration_tabs_between_tokens_unroll_block_indentation() {
+        use super::{Document, VocabularySyntax::RepositoryConfiguration};
+        for br in ["\n", "\r\n", "\u{85}", "\u{2028}", "\u{2029}"] {
+            for token in [
+                "one # end",
+                "'one'",
+                "\"one\" # end",
+                "[one]",
+                "{key: one} # end",
+                "one\n      two # end",
+                "|-\n      one",
+                ">-\n      one",
+                "",
+            ] {
+                for tail in ["", "# note", " \t# note"] {
+                    for spaces in 0..=6 {
+                        let padding = " ".repeat(spaces);
+                        let prefix = format!("root:\n  a:\n    b: {token}\n{padding}\t{tail}\n");
+                        // An outdent closes inner blocks even on a comment-only line.
+                        for level in [0, 2, 4] {
+                            let peer = " ".repeat(level);
+                            let text = format!("{prefix}{peer}next: value\n").replace('\n', br);
+                            let expected = ![0, 2, 4].contains(&spaces) && spaces > level;
+                            assert_eq!(
+                                Document::parse(&text, RepositoryConfiguration).is_ok(),
+                                expected,
+                                "{text:?}"
+                            );
+                        }
+                    }
+                }
+            }
+        }
+        for (text, accepted) in [
+            ("\troot: value", true),
+            ("root:\n\tkey: value", false),
+            ("root:\n \tkey: value", true),
+            ("root: {key: 'end'\n\t}", true),
+            ("root: {key: one\n\t}", false),
+        ] {
+            assert_eq!(
+                Document::parse(text, RepositoryConfiguration).is_ok(),
+                accepted,
+                "{text:?}"
+            );
+        }
+    }
+
+    #[test]
+    fn configuration_plain_tabs_require_the_minimum_spaces_first() {
+        use super::{Document, Node, VocabularySyntax::RepositoryConfiguration};
+        for br in ["\n", "\r\n", "\u{85}", "\u{2028}", "\u{2029}"] {
+            for (prefix, suffix, depth) in [
+                ("domains:\n  A:\n    definition: ", "", 4),
+                ("domains:\n  A: {definition: ", "}", 2),
+            ] {
+                for spaces in [0, depth, depth + 1, depth + 2] {
+                    let padding = " ".repeat(spaces);
+                    let input = format!("{prefix}one{br}{padding}\t  two{suffix}");
+                    let doc = Document::parse(&input, RepositoryConfiguration);
+                    if spaces <= depth {
+                        assert!(doc.is_err(), "{input:?}");
+                    } else {
+                        let join = if matches!(br, "\u{2028}" | "\u{2029}") {
+                            br
+                        } else {
+                            " "
+                        };
+                        let expected = format!("one{join}two");
+                        assert!(
+                            doc.unwrap()
+                                .nodes
+                                .iter()
+                                .any(|node| matches!(node, Node::Scalar(s) if *s == expected)),
+                            "{input:?}"
+                        );
+                    }
+                }
+            }
+        }
+    }
+
+    #[test]
+    fn configuration_flow_tokens_preserve_breaks_and_end_at_comments() {
+        use super::{Document, Node, VocabularySyntax};
+        for (input, expected) in [
+            ("one\n\ntwo", None),
+            ("one\n\n  two", Some("one\ntwo")),
+            ("one\u{2028}\n  two", Some("one\u{2028}\ntwo")),
+            ("one\n  # comment\n  two", None),
+            ("one\n  # comment\n  ", Some("one")),
+            ("one # comment\n  two", None),
+            ("one # comment\n  ", Some("one")),
+            ("one\n  - two", Some("one - two")),
+            ("one\n  ? two", Some("one ? two")),
+            ("one#two", Some("one#two")),
+            ("one\ttwo", Some("one\ttwo")),
+            ("one\n\t  two", None),
+            ("one\n\t\n  two", None),
+            ("one\n\t, ", None),
+            ("one\n\t", None),
+            ("one\n \t, ", Some("one")),
+            ("one\n \t", Some("one")),
+            ("one # end\n\t, ", Some("one")),
+            ("\"one\"\n\t, ", Some("one")),
+        ] {
+            let text = format!("root: {{key: {input}}}");
+            let doc = Document::parse(&text, VocabularySyntax::RepositoryConfiguration);
+            if let Some(value) = expected {
+                assert!(
+                    doc.unwrap()
+                        .nodes
+                        .iter()
+                        .any(|n| matches!(n, Node::Scalar(s) if s == value)),
+                    "{text:?}"
+                );
+            } else {
+                assert!(doc.is_err(), "{text:?}");
+            }
+        }
+    }
 
     #[test]
     fn reserved_indicators_cannot_start_plain_nodes_in_block_or_flow() {

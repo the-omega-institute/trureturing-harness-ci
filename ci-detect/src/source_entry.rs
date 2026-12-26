@@ -29,6 +29,7 @@ type Result<T> = std::result::Result<T, String>;
 pub use capacity_audit::capacity_audit;
 pub use changed::read_changed_paths;
 pub use git::{Prepared, fixture_files, fixture_files_typed};
+pub use manifest::project::RepositoryConfiguration;
 
 #[derive(Debug, PartialEq, Eq)]
 pub enum FixtureError {

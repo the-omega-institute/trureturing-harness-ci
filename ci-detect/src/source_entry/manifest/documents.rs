@@ -446,28 +446,21 @@ fn decode<'a>(
     })
 }
 
-pub(super) fn resolve(
-    snapshot: &Snapshot,
-    full: bool,
-    protected: bool,
-) -> Result<Vec<(String, Document<&str>)>, Fault> {
-    let at = if protected {
-        format!("protected-base {MAP}")
-    } else {
-        MAP.into()
-    };
-    let root = decode(snapshot, MAP, &at, full)?;
+pub(super) fn required_fragments(snapshot: &Snapshot) -> Result<Vec<String>, Fault> {
+    Ok(header(&decode(snapshot, MAP, MAP, true)?, MAP)?.1)
+}
+
+fn header(root: &Document<&str>, at: &str) -> Result<(i64, Vec<String>), Fault> {
     let version = root
         .get("schema_version")
         .and_then(Item::as_integer)
         .filter(|v| (2..=6).contains(v))
-        .ok_or_else(|| parse_error(&at, "root schema_version must be 2, 3, 4, 5 or 6"))?;
-    let mut docs = vec![];
+        .ok_or_else(|| parse_error(at, "root schema_version must be 2, 3, 4, 5 or 6"))?;
     let mut paths = vec![];
     if let Some(include) = root.get("include") {
         let bad = || {
             parse_error(
-                &at,
+                at,
                 "include must be a nonempty array of FILEMAP.<scope>.toml names; scope segments use lowercase letters and digits, separated by dots",
             )
         };
@@ -484,11 +477,27 @@ pub(super) fn resolve(
         }
         if !super::ordered(paths.iter().map(String::as_str), true) {
             return Err(parse_error(
-                &at,
+                at,
                 "include names must be unique and ordinally sorted",
             ));
         }
     }
+    Ok((version, paths))
+}
+
+pub(super) fn resolve(
+    snapshot: &Snapshot,
+    full: bool,
+    protected: bool,
+) -> Result<Vec<(String, Document<&str>)>, Fault> {
+    let at = if protected {
+        format!("protected-base {MAP}")
+    } else {
+        MAP.into()
+    };
+    let root = decode(snapshot, MAP, &at, full)?;
+    let (version, paths) = header(&root, &at)?;
+    let mut docs = vec![];
     docs.push((at, root));
     for path in paths {
         let doc = decode(snapshot, &path, &path, full)?;
