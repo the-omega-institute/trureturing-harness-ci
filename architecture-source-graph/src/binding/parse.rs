@@ -180,7 +180,31 @@ impl<'a> Input<'a, '_> {
         Ok(active)
     }
 
-    fn receiver(&self, n: Node<'_>) -> Result<Name, String> {
+    fn parameter_prefix(&self, p: Node<'_>, first_ordinary: bool) -> Result<String, String> {
+        let modifiers: Vec<_> = children(p)
+            .filter(|n| n.kind() == "modifier")
+            .map(|n| self.source.text(n))
+            .collect();
+        // A traditional extension receiver is a parameter of the ordinary
+        // method. Its display includes the passing mode but omits "this".
+        let modes = match modifiers.as_slice() {
+            ["this", rest @ ..] if policy::entry_receiver(self.entries_only, first_ordinary) => {
+                rest
+            }
+            other => other,
+        };
+        match modes {
+            [] => Ok(String::new()),
+            [mode @ ("ref" | "in")] => Ok(format!("{mode} ")),
+            ["out"] if p.kind() == "parameter" && modifiers.len() == 1 => Ok("out ".into()),
+            ["scoped", "ref" | "in"] | ["ref", "readonly"] if self.entries_only => {
+                Ok(format!("{} ", modes.join(" ")))
+            }
+            _ => Err("unsupported Main parameter modifier".into()),
+        }
+    }
+
+    fn receiver(&self, n: Node<'_>) -> Result<Receiver, String> {
         let receiver = children(n)
             .find(|c| c.kind() == "receiver_parameter")
             .ok_or("missing extension receiver")?;
@@ -188,7 +212,12 @@ impl<'a> Input<'a, '_> {
         if children(n).any(|c| c.kind() == "type_parameter_list") {
             return Err("generic extension receiver".into());
         }
-        Ok(ty)
+        let prefix = if self.entries_only {
+            self.parameter_prefix(receiver, false)?
+        } else {
+            String::new()
+        };
+        Ok(Receiver { prefix, ty })
     }
 
     fn method(
@@ -212,19 +241,12 @@ impl<'a> Input<'a, '_> {
             return Err("generic or partial Main requires method normalization".into());
         }
         let parameters = children(field(n, "parameters")?)
-            .map(|p| {
-                let modifiers: Vec<_> = children(p)
-                    .filter(|n| n.kind() == "modifier")
-                    .map(|n| self.source.text(n))
-                    .collect();
+            .enumerate()
+            .map(|(position, p)| {
                 if p.kind() != "parameter" {
                     return Err("unsupported Main parameter".into());
                 }
-                let prefix = match modifiers.as_slice() {
-                    [] => String::new(),
-                    [mode @ ("ref" | "in" | "out")] => format!("{mode} "),
-                    _ => return Err("unsupported Main parameter modifier".into()),
-                };
+                let prefix = self.parameter_prefix(p, position == 0 && extension.is_none())?;
                 Ok((prefix, name(self.source, field(p, "type")?)?))
             })
             .collect::<Result<_, String>>()?;
@@ -416,11 +438,21 @@ impl<'a> Compilation<'a> {
                         }
                     }
                 }
-                if owner.is_some()
-                    && !input.modifier(n, "public")
-                    && (!input.modifier(n, "internal") || input.modifier(n, "private"))
-                {
-                    self.restricted.insert(index);
+                if let Some(outer) = owner {
+                    let public = input.modifier(n, "public");
+                    let internal = input.modifier(n, "internal");
+                    let private = input.modifier(n, "private");
+                    if let Some(plan) = &mut self.entry_plan {
+                        let access = plan.access.entry(index).or_default();
+                        access.interface_owner =
+                            self.output.types[outer].kind == "interface_declaration";
+                        access.public |= public;
+                        access.internal |= internal;
+                        access.restricted |=
+                            private || (input.modifier(n, "protected") && !internal);
+                    } else if !public && (!internal || private) {
+                        self.restricted.insert(index);
+                    }
                 }
                 if let Some(body) = n.child_by_field_name("body") {
                     self.visit(input, body, scope, Some(index));

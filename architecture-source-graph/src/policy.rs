@@ -287,6 +287,25 @@ pub fn collect_main(entries_only: bool, is_static: bool) -> (keep: bool)
     !entries_only || is_static
 }
 
+/// Only the first parameter of a selected ordinary static method can
+/// introduce a traditional receiver in the entry projection.
+pub fn entry_receiver(entries_only: bool, first_ordinary: bool) -> (allow: bool)
+    ensures allow == (entries_only && first_ordinary),
+{
+    entries_only && first_ordinary
+}
+
+/// Resolve the combined accessibility facts before looking up nested types.
+/// An interface owner supplies public default access only without modifiers.
+pub fn nested_visible(public: bool, internal: bool, restricted: bool, interface_owner: bool) -> (visible: bool)
+    ensures
+        restricted || (public && internal) ==> !visible,
+        !restricted && public != internal ==> visible,
+        !restricted && !public && !internal ==> visible == interface_owner,
+{
+    !restricted && !(public && internal) && (public || internal || interface_owner)
+}
+
 /// The entry query must immediately validate all compilation-wide imports.
 pub fn defer_import(synthetic: bool, global: bool) -> (defer: bool)
     ensures defer == !(synthetic || global),

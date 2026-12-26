@@ -118,6 +118,10 @@ inclusion, executable ownership, sorting, first missing project and
 the final ordered assertion. Instance methods stay available in the
 strict declaration index. Only active modifiers count inside balanced
 literal `#if true` and `#if false` regions. Unknown guards fail the query.
+For traditional extensions the leading `this` parameter contributes its
+type and passing mode to the entry display. For an extension block the
+receiver mode appears in the grouping, as in `E.extension(ref int).Main()`.
+The strict query retains its original modifier and grouping rules.
 
 Both queries parse all sources and index all source types before resolving
 names. Every global import and the entire synthetic tree apply to the entry
@@ -127,12 +131,17 @@ imports. Roots include the scopes of global statements and all parts of
 entry owners. Dependencies include containing types, base declarations,
 signature types, constructed owners and arguments, array elements and
 selected extension receivers. Each reached declaration activates all of its
-parts. A local import in an unrelated region cannot preempt the caller's
+parts. A failed type argument still leaves the resolved definition and
+sibling arguments in the dependency set. A local import in an unrelated region cannot preempt the caller's
 assertion. A syntax error or a declaration conflict still invalidates
 the index. Relevant errors remain ordered and no partial result escapes.
 
 The entry query resolves simple source class inheritance for unqualified
-nested type lookup, nearest base first. Implemented interfaces do not
+nested type lookup, nearest base first. Nested accessibility is computed
+per definition before import lookup. An omitted modifier inherits explicit
+access from other parts. With no modifier on any part, members of an
+interface default to public and nested class members default to private.
+Restricted and conflicting access fail lookup. Implemented interfaces do not
 supply inherited class members. Cycles, competing bases, unavailable
 metadata inheritance, constructed class bases and base lists on nested
 or generic owners are outside this projection and produce diagnostics.
@@ -181,7 +190,8 @@ and required or forbidden membership. For declaration binding it checks
 partial compatibility, literal global qualification, using target
 categories, agreement of imported candidate IDs at one lookup level,
 guarded modifiers and the direct array element condition. The entry
-projection verifies static filtering, global import retention and the
+projection verifies static filtering, traditional receiver position,
+visibility from combined access facts, global import retention and the
 complete path from each chosen lexical scope to the root. Verus checks
 these decisions on supplied facts. Selection of dependency roots,
 inheritance graph construction and member resolution remain trusted. Parsing, escape decoding, scope and

@@ -46,7 +46,7 @@ fn global_imports_and_index_failures_apply_even_without_a_main() {
         "global using static Missing;",
         "global using A = Missing;",
         "class Broken {",
-        "class Lib {}",
+        "struct Lib {}",
     ] {
         let sources = [unrelated, file("other.cs", text)];
         let e = entry_sites(&sources, "", REFS).unwrap_err();
@@ -339,4 +339,177 @@ fn unused_local_imports_cannot_hide_ambiguous_or_escaped_entry_names() {
     let e = entry_sites(&[types, ambiguous, bad], "", REFS).unwrap_err();
     assert_eq!(e, declarations(&[types, ambiguous], "", REFS).unwrap_err());
     assert_eq!(e.0[0].detail, "ambiguous imported type Elem");
+}
+
+#[test]
+fn traditional_extension_receiver_keeps_its_site_and_parameter_type() {
+    let text =
+        "namespace N; public static class P { public static int Main(this string[] args)=>0; }";
+    let f = file("p", text);
+    let normal = text.replace("this ", "");
+    assert_eq!(
+        entry_sites(&[f], "", REFS).unwrap(),
+        entry_sites(&[file("p", &normal)], "", REFS).unwrap()
+    );
+    assert_eq!(
+        entry_sites(&[f], "", REFS).unwrap().mains[0].display,
+        "N.P.Main(string[])"
+    );
+    assert_eq!(
+        declarations(&[f], "", REFS).unwrap_err().0[0].detail,
+        "unsupported Main parameter modifier"
+    );
+    for bad in [
+        "int x, this string[] args",
+        "this this string[] args",
+        "this out int x",
+        "this Unknown[] args",
+    ] {
+        let changed = text.replace("this string[] args", bad);
+        assert!(
+            entry_sites(&[file("p", &changed)], "", REFS).is_err(),
+            "{changed}"
+        );
+    }
+    let sibling = file("t", "using Unknown; class R {}");
+    let dependent = text.replace("this string[] args", "this R x");
+    let e = entry_sites(&[file("p", &dependent), sibling], "", REFS).unwrap_err();
+    assert_eq!(e.0[0].site.path, "t");
+}
+
+#[test]
+fn passing_modes_are_part_of_entry_displays() {
+    let f = file(
+        "p",
+        r#"namespace N; static class E {
+        static void Main(this ref int x) {}
+        static void Main(scoped ref int x) {}
+        extension(ref int x) { public static void Main() {} }
+        extension(in int x) { public static void Main(string s) {} }
+    }"#,
+    );
+    let d = entry_sites(&[f], "", REFS).unwrap();
+    assert_eq!(
+        d.mains
+            .iter()
+            .map(|m| m.display.as_str())
+            .collect::<Vec<_>>(),
+        [
+            "N.E.Main(ref int)",
+            "N.E.Main(scoped ref int)",
+            "N.E.extension(ref int).Main()",
+            "N.E.extension(in int).Main(string)"
+        ]
+    );
+    let strict = file(
+        "q",
+        "static class E {extension(ref int x) { public static void Main() {} }}",
+    );
+    assert_eq!(
+        declarations(&[strict], "", REFS).unwrap().mains[0].display,
+        "E.extension(int).Main()"
+    );
+}
+
+#[test]
+fn nested_access_uses_every_part_before_global_and_local_lookup() {
+    let p = file(
+        "p",
+        "namespace N; public sealed class P : Outer.I { public static int Main(string[] a)=>0; }",
+    );
+    let a = file(
+        "a",
+        "namespace N; public partial class Outer { public partial interface I {} }",
+    );
+    let b = file(
+        "b",
+        "namespace N; public partial class Outer { partial interface I {} }",
+    );
+    let g = file("g", "global using Alias=N.Outer.I;");
+    let q = file(
+        "q",
+        "namespace N; class P : Alias { static void Main(Alias a){} }",
+    );
+    for parts in [[a, b], [b, a]] {
+        let files = [p, parts[0], parts[1]];
+        let d = entry_sites(&files, "", REFS).unwrap();
+        assert_eq!(d.mains[0].display, "N.P.Main(string[])");
+        let aliased = [g, parts[0], q, parts[1]];
+        assert_eq!(
+            entry_sites(&aliased, "", REFS).unwrap().mains[0].display,
+            "N.P.Main(N.Outer.I)"
+        );
+        assert!(declarations(&aliased, "", REFS).is_err());
+    }
+    let local = file(
+        "local",
+        "namespace N; using X=Outer.I; class P:X { static void Main(X a){} }",
+    );
+    assert_eq!(
+        entry_sites(&[local, b, a], "", REFS).unwrap().mains[0].display,
+        "N.P.Main(N.Outer.I)"
+    );
+}
+
+#[test]
+fn inaccessible_and_inconsistent_nested_access_still_fail_in_either_order() {
+    let p = file("p", "class P : Outer.I { static void Main(){} }");
+    for (first, second, visible) in [
+        ("", "", false),
+        ("private", "", false),
+        ("private", "public", false),
+        ("public", "internal", false),
+        ("protected", "", false),
+        ("internal", "", true),
+        ("public", "public", true),
+    ] {
+        let part =
+            |access: &str| format!("partial class Outer {{ {access} partial interface I {{}} }}");
+        let a = part(first);
+        let b = part(second);
+        let f = file("a", &a);
+        let g = file("b", &b);
+        for inputs in [[p, f, g], [g, f, p]] {
+            let result = entry_sites(&inputs, "", REFS);
+            assert_eq!(result.is_ok(), visible, "{inputs:?}: {result:?}");
+            if let Err(d) = result {
+                assert_eq!(d.0[0].detail, "restricted nested type Outer.I");
+            }
+        }
+    }
+    let interface = file("i", "interface Outer { interface I {} }");
+    assert!(entry_sites(&[p, interface], "", REFS).is_ok());
+}
+
+#[test]
+fn failed_constructions_keep_resolved_siblings_and_definition_scopes() {
+    let first = file("a", "using Earlier;class R{}");
+    let definition = file("b", "using InBox;class Box<T,U>{}");
+    let unrelated = file("c", "using Other;class C{}");
+    for ty in [
+        "Box<R,Bad>",
+        "Box<Bad,R>",
+        "Box<int,Box<R[],Bad>>",
+        "Box<Box<Bad,R>,int>",
+    ] {
+        let text = format!("class P {{ static int Main({ty} a)=>1; }}");
+        let f = file("d", &text);
+        let e = entry_sites(&[first, definition, unrelated, f], "", REFS).unwrap_err();
+        let details =
+            e.0.iter()
+                .map(|d| (d.site.path, d.detail.as_str()))
+                .collect::<Vec<_>>();
+        assert_eq!(
+            details,
+            [
+                ("a", "unresolved name Earlier"),
+                ("b", "unresolved name InBox"),
+                ("d", "unresolved name Bad")
+            ]
+        );
+        assert_eq!(
+            entry_sites(&[first, definition, f], "", REFS).unwrap_err(),
+            declarations(&[first, definition, f], "", REFS).unwrap_err()
+        );
+    }
 }

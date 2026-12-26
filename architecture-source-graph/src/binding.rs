@@ -184,6 +184,11 @@ struct Base {
     name: Result<String, String>,
 }
 
+struct Receiver {
+    prefix: String,
+    ty: Name,
+}
+
 struct Method<'a> {
     site: Site<'a>,
     owner: usize,
@@ -216,7 +221,7 @@ struct Compilation<'a> {
     restricted: HashSet<usize>,
     directives: Vec<Directive<'a>>,
     methods: Vec<Method<'a>>,
-    receivers: Vec<(Site<'a>, usize, usize, Name)>,
+    receivers: Vec<(Site<'a>, usize, usize, Receiver)>,
 }
 
 fn qualify(parent: &str, child: &str) -> String {
@@ -475,6 +480,9 @@ fn query<'a>(
         c.parse(&mut parser, source.relative_path, source.text, false);
     }
     c.parse(&mut parser, "ImplicitUsings.g.cs", implicit_usings, true);
+    if let Some(plan) = &c.entry_plan {
+        plan.finish_access(&mut c.restricted);
+    }
     c.bind_imports();
     if let Some(plan) = c.entry_plan.take() {
         plan.bind(&mut c);

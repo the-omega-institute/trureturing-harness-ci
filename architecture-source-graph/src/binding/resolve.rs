@@ -27,6 +27,13 @@ fn metadata(s: &Symbol, key: &str) -> bool {
 }
 
 impl Symbol {
+    fn require_type(self) -> Result<Self, String> {
+        if matches!(self.target, Target::Namespace(_)) {
+            return Err(format!("expected type, found namespace {}", self.key));
+        }
+        Ok(self)
+    }
+
     // Construct each segment before looking up the next member. The index
     // key stays on the definition, while the target carries substitutions.
     fn apply(
@@ -325,6 +332,7 @@ impl<'a> Compilation<'a> {
         scope: usize,
         owner: Option<usize>,
         using: bool,
+        observe: &mut dyn FnMut(&Target),
     ) -> Result<Symbol, String> {
         let mut s = self.first(n, scope, owner, using)?;
         for (index, part) in n.parts.iter().enumerate() {
@@ -340,11 +348,17 @@ impl<'a> Compilation<'a> {
                     current = self.output.types[i].enclosing.map(|i| i as usize);
                 }
             }
+            // Report each resolved component before application. If one
+            // argument fails, its siblings still have declaration scopes.
+            observe(&s.target);
             if !part.arguments.is_empty() {
-                let arguments = part
-                    .arguments
-                    .iter()
-                    .map(|arg| self.ty(arg, scope, owner, using));
+                let arguments = part.arguments.iter().map(|arg| {
+                    if using {
+                        self.ty(arg, scope, owner, true)
+                    } else {
+                        self.signature_type(arg, scope, owner, observe)
+                    }
+                });
                 s = s.apply(arguments)?;
             }
         }
@@ -383,15 +397,23 @@ impl<'a> Compilation<'a> {
         owner: Option<usize>,
         using: bool,
     ) -> Result<Symbol, String> {
-        let s = self.resolve(n, scope, owner, using)?;
-        if matches!(s.target, Target::Namespace(_)) {
-            return Err(format!("expected type, found namespace {}", s.key));
-        }
-        Ok(s)
+        self.resolve(n, scope, owner, using, &mut |_| {})
+            .and_then(Symbol::require_type)
+    }
+
+    pub(super) fn signature_type(
+        &self,
+        n: &Name,
+        scope: usize,
+        owner: Option<usize>,
+        observe: &mut dyn FnMut(&Target),
+    ) -> Result<Symbol, String> {
+        self.resolve(n, scope, owner, false, observe)
+            .and_then(Symbol::require_type)
     }
 
     pub(super) fn import(&mut self, d: Directive<'a>) -> Result<(), String> {
-        let symbol = self.resolve(&d.name, d.scope, None, true)?;
+        let symbol = self.resolve(&d.name, d.scope, None, true, &mut |_| {})?;
         let ns = matches!(symbol.target, Target::Namespace(_));
         if !policy::import_target(d.alias.is_some(), d.is_static, ns) {
             return Err(format!("invalid using target {}", symbol.key));
@@ -439,10 +461,7 @@ impl<'a> Compilation<'a> {
         m: Method<'a>,
         observe: &mut impl FnMut(&Target),
     ) -> Result<Main<'a>, String> {
-        let mut bind = |t: &Name| {
-            self.ty(t, m.scope, Some(m.owner), false)
-                .inspect(|symbol| observe(&symbol.target))
-        };
+        let mut bind = |t: &Name| self.signature_type(t, m.scope, Some(m.owner), observe);
         let bases = self.check_bases(m.owner, None);
         let result = bind(&m.result);
         let arguments: Vec<_> = m.parameters.iter().map(|(_, ty)| bind(ty)).collect();
@@ -523,18 +542,15 @@ impl<'a> Compilation<'a> {
     }
 
     pub(super) fn bind_members(&mut self, mut observe: impl FnMut(&Target)) {
-        for (index, (site, scope, outer, ty)) in
+        for (index, (site, scope, outer, receiver)) in
             std::mem::take(&mut self.receivers).into_iter().enumerate()
         {
-            match self
-                .ty(&ty, scope, Some(outer), false)
-                .inspect(|s| observe(&s.target))
-            {
+            match self.signature_type(&receiver.ty, scope, Some(outer), &mut observe) {
                 Ok(s) => self.output.extensions.push(Extension {
                     id: (self.output.types.len() + index) as u64,
                     qualified_name: format!(
-                        "{}.extension({})",
-                        self.output.types[outer].qualified_name, s.display
+                        "{}.extension({}{})",
+                        self.output.types[outer].qualified_name, receiver.prefix, s.display
                     ),
                     site,
                     container: outer as u64,

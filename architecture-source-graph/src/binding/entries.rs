@@ -54,8 +54,19 @@ pub(super) struct Parent<'a> {
     pub name: Result<Name, String>,
 }
 
+// An omitted modifier contributes no explicit accessibility. Resolve the
+// default only after all parts of the same definition have been indexed.
+#[derive(Default)]
+pub(super) struct Access {
+    pub interface_owner: bool,
+    pub public: bool,
+    pub internal: bool,
+    pub restricted: bool,
+}
+
 #[derive(Default)]
 pub(super) struct Plan<'a> {
+    pub access: HashMap<usize, Access>,
     pub parts: HashMap<usize, Vec<usize>>,
     pub bases: HashMap<usize, Vec<Parent<'a>>>,
     pub locals: HashMap<usize, Vec<Result<Directive<'a>, Diagnostic<'a>>>>,
@@ -86,6 +97,14 @@ fn dependencies(target: &Target, pending: &mut Vec<usize>) {
 }
 
 impl<'a> Plan<'a> {
+    pub(super) fn finish_access(&self, restricted: &mut HashSet<usize>) {
+        for (&id, a) in &self.access {
+            if !policy::nested_visible(a.public, a.internal, a.restricted, a.interface_owner) {
+                restricted.insert(id);
+            }
+        }
+    }
+
     pub(super) fn bind(mut self, c: &mut Compilation<'a>) {
         self.parents = c.scopes.iter().map(|s| s.parent.unwrap_or(0)).collect();
         for scope in std::mem::take(&mut self.statements) {
@@ -167,8 +186,9 @@ impl Compilation<'_> {
             ));
         }
         let name = parent.name.as_ref().map_err(String::clone)?;
-        let bound = self.ty(name, parent.scope, None, false)?;
-        dependencies(&bound.target, pending);
+        let bound = self.signature_type(name, parent.scope, None, &mut |target| {
+            dependencies(target, pending)
+        })?;
         let Target::Source(base) = bound.target.original_definition() else {
             return Err(format!("unknown inheritance through {}", bound.display));
         };
