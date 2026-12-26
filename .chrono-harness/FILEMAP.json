@@ -9322,6 +9322,147 @@
           "to": "test:ci-detect-tests"
         }
       ]
+    },
+    {
+      "path": "admission-partition/.gitignore",
+      "owner": "host",
+      "surface": "product",
+      "cost": "unmeasured",
+      "edges": []
+    },
+    {
+      "path": "admission-partition/Cargo.lock",
+      "owner": "admission-partition",
+      "surface": "product",
+      "cost": "unmeasured",
+      "edges": [
+        {
+          "kind": "test-execution",
+          "to": "test:admission-partition-tests"
+        }
+      ]
+    },
+    {
+      "path": "admission-partition/Cargo.toml",
+      "owner": "admission-partition",
+      "surface": "product",
+      "cost": "unmeasured",
+      "edges": [
+        {
+          "kind": "test-execution",
+          "to": "test:admission-partition-tests"
+        }
+      ]
+    },
+    {
+      "path": "admission-partition/LICENSE",
+      "owner": "host",
+      "surface": "documentation",
+      "cost": "unmeasured",
+      "edges": []
+    },
+    {
+      "path": "admission-partition/README.md",
+      "owner": "host",
+      "surface": "documentation",
+      "cost": "unmeasured",
+      "edges": []
+    },
+    {
+      "path": "admission-partition/build.rs",
+      "owner": "admission-partition",
+      "surface": "product",
+      "cost": "unmeasured",
+      "edges": [
+        {
+          "kind": "test-execution",
+          "to": "test:admission-partition-tests"
+        }
+      ]
+    },
+    {
+      "path": "admission-partition/rust-toolchain.toml",
+      "owner": "admission-partition",
+      "surface": "product",
+      "cost": "unmeasured",
+      "edges": [
+        {
+          "kind": "test-execution",
+          "to": "test:admission-partition-tests"
+        }
+      ]
+    },
+    {
+      "path": "admission-partition/src/fixture.rs",
+      "owner": "admission-partition",
+      "surface": "product",
+      "cost": "unmeasured",
+      "edges": [
+        {
+          "kind": "test-execution",
+          "to": "test:admission-partition-tests"
+        }
+      ]
+    },
+    {
+      "path": "admission-partition/src/main.rs",
+      "owner": "admission-partition",
+      "surface": "product",
+      "cost": "unmeasured",
+      "edges": [
+        {
+          "kind": "test-execution",
+          "to": "test:admission-partition-tests"
+        }
+      ]
+    },
+    {
+      "path": "admission-partition/src/policy.rs",
+      "owner": "admission-partition",
+      "surface": "product",
+      "cost": "unmeasured",
+      "edges": [
+        {
+          "kind": "test-execution",
+          "to": "test:admission-partition-tests"
+        }
+      ]
+    },
+    {
+      "path": "admission-partition/src/process.rs",
+      "owner": "admission-partition",
+      "surface": "product",
+      "cost": "unmeasured",
+      "edges": [
+        {
+          "kind": "test-execution",
+          "to": "test:admission-partition-tests"
+        }
+      ]
+    },
+    {
+      "path": "admission-partition/src/subject.rs",
+      "owner": "admission-partition",
+      "surface": "product",
+      "cost": "unmeasured",
+      "edges": [
+        {
+          "kind": "test-execution",
+          "to": "test:admission-partition-tests"
+        }
+      ]
+    },
+    {
+      "path": "admission-partition/tests/suite.rs",
+      "owner": "admission-partition-tests",
+      "surface": "product",
+      "cost": "unmeasured",
+      "edges": [
+        {
+          "kind": "test-execution",
+          "to": "test:admission-partition-tests"
+        }
+      ]
     }
   ],
   "project_edges": [],
@@ -9493,6 +9634,13 @@
       ],
       "timeout_seconds": 600,
       "output_limit_bytes": 2097152
+    },
+    "test:admission-partition-tests": {
+      "operations": [
+        "test.admission-partition"
+      ],
+      "timeout_seconds": 600,
+      "output_limit_bytes": 2097152
     }
   },
   "cost_models": {
@@ -9599,6 +9747,10 @@
     },
     {
       "test": "architecture-project-tests",
+      "cost": "unmeasured"
+    },
+    {
+      "test": "admission-partition-tests",
       "cost": "unmeasured"
     }
   ]
