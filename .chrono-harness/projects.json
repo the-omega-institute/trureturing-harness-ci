@@ -72,7 +72,9 @@
     "admission-judge-producer",
     "admission-judge-producer-tests",
     "admission-build-work",
-    "admission-build-work-tests"
+    "admission-build-work-tests",
+    "runtime-project",
+    "runtime-project-tests"
   ],
   "projects": [
     {
@@ -1366,6 +1368,43 @@
           "argv": [
             "-c",
             "cd admission-build-work && exec cargo test --locked -j2"
+          ]
+        }
+      }
+    },
+    {
+      "id": "runtime-project",
+      "kind": "production",
+      "language": "rust",
+      "root": "runtime-project",
+      "test_project": "runtime-project-tests",
+      "actions": {
+        "build": {
+          "operation": "build.runtime-project",
+          "tool": "sh",
+          "argv": [
+            "-c",
+            "cd runtime-project && exec cargo build --release --locked -j2"
+          ]
+        }
+      }
+    },
+    {
+      "id": "runtime-project-tests",
+      "kind": "test",
+      "language": "rust",
+      "root": "runtime-project/tests",
+      "tests_for": "runtime-project",
+      "test_groups": {
+        "runtime-project-tests": "execute"
+      },
+      "actions": {
+        "execute": {
+          "operation": "test.runtime-project",
+          "tool": "sh",
+          "argv": [
+            "-c",
+            "cd runtime-project && cargo test --locked -j2 && mkdir -p target && exec verus --crate-type=lib --no-cheating --no-external-by-default src/policy.rs -o target/libruntime_policy.rlib"
           ]
         }
       }
