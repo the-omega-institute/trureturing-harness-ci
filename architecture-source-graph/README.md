@@ -60,17 +60,83 @@ The original model can use Roslyn candidate symbols on invalid calls. Here
 ambiguous, inaccessible, shadowed or inexact references fail the query.
 There is no general C# compiler or diagnostic equivalence guarantee.
 
-* #1027 owns project inclusion, executable selection and entry point policy.
-  Use the method declarations on supported sources. Full selection still
-  needs broader signatures, namespaces, method bodies and global statements.
-* #1028 owns the separate all-source universe including Blueprint. Map each
-  selected path and text to a borrowed Source. A bound `receiver_type` can
-  witness a type use. An unqualified call supplies no receiver type, even
-  when the method has an owner. Intern declarations within the same graph
-  before assigning type IDs. Full type discovery, partial declarations,
-  aliases, extensions and other type uses remain open. Until complete,
-  return an error from the census resolver. Never supply partial BoundFile
-  records or treat a rejected selection as a zero-reference finding.
+## Declaration and entry sites
+
+Call `binding::declarations(sources, implicit_usings, references)` once on
+the complete ordered selection. Pass decoded source texts and the caller's
+explicit synthetic global imports. [Entry discovery](https://github.com/the-omega-institute/trureturing-tools/blob/372fa6de8bc85967fceddb2be5e3226894c80fa1/tools/tests/StrataLint.ArchitectureTests/ProductionReachability/ProductionSourceGraph.cs#L315-L327)
+includes System.Collections.Immutable among eight imports. The
+[type census](https://github.com/the-omega-institute/trureturing-tools/blob/372fa6de8bc85967fceddb2be5e3226894c80fa1/tools/tests/StrataLint.ArchitectureTests/ProductionReachability/ProductionTestOnlyTypePolicy.cs#L225-L236)
+has seven. The synthetic tree supplies bindings only.
+
+The caller must supply the distinct visible top-level metadata type names,
+including CLR generic arity, from its authenticated reference set. An
+example is `System.Threading.Tasks.Task` followed by a backtick and `1`.
+Resolve assembly and reference conflicts before passing this list. The
+library rejects duplicate names and missing targets. It cannot detect a
+missing assembly that would introduce an additional candidate. Keyword
+types require the corresponding metadata entry. No machine search, archive
+or implicit framework catalog supplies missing facts.
+
+The declaration binder decodes verbatim and escaped identifiers, validates
+Unicode identifier categories and removes formatting characters for name
+comparison. It preserves case and combining marks.
+
+The first pass indexes declared classes, structs, records, interfaces,
+enums and delegates across all files. An original definition has a
+compilation-local ID, ordered parts, a containing ID when nested, a qualified
+display and type parameters. Compatible partial declarations share an ID.
+Conflicting declarations produce diagnostics with both locations. The
+second pass binds namespace, static, alias and global imports to those
+symbols or the supplied metadata. It resolves ordinary Main signatures and
+simple C# 14 extension receivers after import binding. Only a literal
+`global::` starts at the root. An escaped identifier such as `@global::`
+requires a namespace alias. A failed qualification cannot fall back to a
+different first component.
+
+Compare `Target` values within one compilation. Imports, receivers and
+Main's `return_type` and `parameter_types` retain each constructed
+containing type, ordered arguments, parameter owner and ordinal, and array
+layers and ranks. Use `original_definition()` to discard the construction
+of a named type only when the consumer asks for that projection. For
+example, `Box<int>.Elem` and `Box<string>.Elem` share a definition.
+Importing both boxes with `using static` makes an unqualified `Elem`
+ambiguous. Repeated imports of the same construction agree. Displays
+escape reserved identifiers and render multidimensional ranks as in
+`string[*,*]`. The display is never an identity key.
+
+* #1027 owns project inclusion, executable selection, ordering and the
+  assertion. Keep every static member in `mains` belonging to that
+  executable, including overloads. Use its normalized `display`. Keep
+  every `globals` site in the selected project. Offsets are UTF-8 bytes.
+  Within a Main modifier list, balanced literal `#if true` and `#if false`
+  regions contribute only active modifiers. Unsupported guards and
+  alternative branches in that list fail the query.
+* #1028 can associate all Main facts with any part by `owner`. A nested
+  source type and a framework type with the same simple name have distinct
+  identities. Only a direct System.String array element satisfies the
+  string-array fact. A Main in an extension block has a grouping ID after
+  the source definitions. Find this ID in `extensions` to recover the
+  receiver, qualified grouping display and source container. Groupings
+  are local to individual blocks and never source type candidates.
+* On failure the result contains ordered diagnostics and no partial index.
+  Keep the entire diagnostic text. The fixture graph and declaration query
+  have different domains. Do not use one to recover a failed query on the
+  other.
+
+The query checks simple base names on a class that declares Main. It
+does not bind a general inheritance graph, arbitrary member signatures,
+method bodies, simple-name uses or invocations. It rejects
+unsupported declaration contexts including conditional type declarations,
+file-local types, inherited name lookup, restricted nested targets,
+implicit generic owners of nested types, unbound type arguments, array
+aliases, generic or partial Main methods and unsupported parameter
+modifiers.
+The declaration facts cannot populate complete `BoundFile` rows. Reproducing
+compiler recovery for duplicate non-partial declarations, binding extension
+calls and determining lexical containment remain open under #1044. Until
+the full traversal is available the #1028 resolver must return an error.
+Keep that message on the observation that supplies the identity and status.
 
 ## Verification and delivery
 
@@ -82,11 +148,15 @@ The registered test unit is `architecture-source-graph-tests`.
 `src/policy.rs` is the production code for definition selection and suffix
 exclusion, exact receiver/name/parameter matching, uniqueness, result and
 access compatibility, projection of bound declaration indices to paths,
-and required or forbidden membership. Verus checks these decisions on
-supplied facts. Parsing, escape decoding, scope and delegate lookup, fact
-construction, sorting, deduplication, diagnostic rendering and runner
-integration remain outside the proof. The small graph scans declarations
-per reference. Full-source performance remains unverified.
+and required or forbidden membership. For declaration binding it checks
+partial compatibility, literal global qualification, using target
+categories, agreement of imported candidate IDs at one lookup level,
+guarded modifiers and the direct array element condition. Verus checks
+these decisions on supplied facts. Parsing, escape decoding, scope and
+delegate lookup, constructing and interning targets, reference authority,
+sorting, diagnostic rendering and runner integration remain outside the
+proof. The small graph scans declarations per reference. Full reference
+census performance remains unverified.
 
 The [#459 evidence](https://github.com/the-omega-institute/trureturing-harness-ci/releases/tag/current-admission-v0.1.0-alpha.92.pr.459)
 is a fixed comparison only. The canonical 53-row TRX SHA-256 is
