@@ -996,14 +996,62 @@ fn every_copy_fixture_protects_the_physical_checkout() {
 #[test]
 fn changing_selection_cannot_supply_a_physical_checkout() {
     let temp = tempfile::tempdir().unwrap();
-    let base = temp.path();
+    let physical = temp.path().canonicalize().unwrap();
+    let base = physical.as_path();
     let lex = base.join("lex");
     let real = base.join("real");
     fs::create_dir_all(lex.join("new")).unwrap();
     fs::create_dir_all(real.join("sub")).unwrap();
     std::os::unix::fs::symlink("../real/sub", lex.join("via")).unwrap();
-    let spelling = format!("{}/{}via/../new", lex.display(), "/".repeat(4096));
-    let root = Path::new(&spelling);
+    // At the native pathname limit a stat can fail while canonicalization
+    // still reaches the missing physical directory. Beyond that point
+    // Darwin can reject both operations before reaching the symlink.
+    #[cfg(target_os = "macos")]
+    let limit = libc::PATH_MAX as usize;
+    #[cfg(not(target_os = "macos"))]
+    let limit = 4096;
+    let missing = real.join("new");
+    let suffix = "via/../new";
+    let short = lex.as_os_str().len() + 1 + suffix.len();
+    for pad in ["/", "./"] {
+        for width in [short, limit - 1, limit, limit + 1, short + 4096 * pad.len()] {
+            let mut spelling = lex.as_os_str().to_owned();
+            spelling.push("/");
+            let extra = width - short;
+            spelling.push(pad.repeat(extra / pad.len()));
+            spelling.push("/".repeat(extra % pad.len()));
+            spelling.push(suffix);
+            assert_eq!(spelling.len(), width);
+            let root = Path::new(&spelling);
+            let lookup = |p: &Path| p.canonicalize().map_err(|e| e.kind());
+            fs::create_dir(&missing).unwrap();
+            if width < limit {
+                assert!(root.is_dir());
+            } else {
+                assert_eq!(
+                    Errno::from_io_error(&fs::metadata(root).unwrap_err()),
+                    Some(Errno::NAMETOOLONG)
+                );
+            }
+            let resolved = lookup(root);
+            fs::remove_dir(&missing).unwrap();
+            if width <= limit || resolved.is_ok() {
+                assert_eq!(resolved.unwrap(), missing);
+                assert_eq!(lookup(root), Err(io::ErrorKind::NotFound));
+                check_cross_selection(base, root, &missing, true);
+            } else {
+                assert_eq!(resolved, lookup(root));
+                assert_eq!(
+                    Errno::from_io_error(&root.canonicalize().unwrap_err()),
+                    Some(Errno::NAMETOOLONG)
+                );
+                check_cross_selection(base, root, &missing, false);
+            }
+        }
+    }
+}
+
+fn check_cross_selection(base: &Path, root: &Path, missing: &Path, reachable: bool) {
     let mut commands = invalid(root);
     commands.git = Path::new("/absolute/unused/git");
     let project = ProjectInputs {
@@ -1011,7 +1059,7 @@ fn changing_selection_cannot_supply_a_physical_checkout() {
         assemblies: base,
         registered: &[],
     };
-    let out = real.join("new/report");
+    let out = missing.join("report");
     let cold = Plan::select(|id| id.test_id.starts_with("50f3a152"));
     let control = execute(&cold, commands, None).unwrap();
     assert_eq!(control.summary.exit, 2);
@@ -1021,17 +1069,27 @@ fn changing_selection_cannot_supply_a_physical_checkout() {
             .iter()
             .any(|p| id.test_id.starts_with(p))
     });
-    for result in [
-        execute(&checkout, commands, Some(&out)),
-        execute_project(&files, project, Some(&out)),
-    ] {
-        assert!(result.unwrap_err().to_string().contains("missing checkout"));
-        assert!(!real.join("new").exists());
+    for file_only in [false, true] {
+        let result = if file_only {
+            execute_project(&files, project, Some(&out))
+        } else {
+            execute(&checkout, commands, Some(&out))
+        };
+        if reachable {
+            assert!(result.unwrap_err().to_string().contains("missing checkout"));
+            assert!(!missing.exists());
+        } else {
+            let report = result.unwrap().directory.unwrap();
+            assert!(report.join("canonical.trx").is_file());
+        }
+        assert_eq!(
+            execute(&cold, commands, None).unwrap().results,
+            control.results
+        );
+        if !reachable {
+            fs::remove_dir_all(missing).unwrap();
+        }
     }
-    assert_eq!(
-        execute(&cold, commands, None).unwrap().results,
-        control.results
-    );
 }
 
 #[test]
