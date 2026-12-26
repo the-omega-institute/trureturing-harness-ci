@@ -4,6 +4,10 @@ From the checkout that owns the research worktree profile, run `trureturing-rese
 
 The command checks worktree identity, merges origin/dev, generates a scoped Lean report, freezes the module, runs `make emit` twice and checks the header before staging. A failed emission exits with 5. A header refusal exits with 6. After staging, the command commits the files and pushes BRANCH. Inspect `PUSH_EXIT` for the push outcome.
 
+The header check reads the full release version from the target worktree's `Meta/research-header-check/mise.toml`. A scoped `mise ls --current --json http:trureturing-admission` must return one selection from that file. Its requested and resolved versions and the last component of its absolute installation directory must match the pin. The versioned `mise exec` still prepares the environment and can install the release on first use. The command runs `trureturing-admission` by absolute path in the target worktree. A missing program cannot fall back to another installation on `PATH`.
+
+Verus checks exact version agreement given the profile and directory checks, and maps every nonzero header status to deposit exit 6. The operator trusts mise to report the intended installation and prepare its contents. Release syntax, JSON decoding, path checks, filesystem stability and process execution are outside the proof.
+
 The Verus policy proves the worktree, ancestry, frozen-file, emission and header refusal codes. Run `cargo test --locked` in this directory. The tests run the production command with an isolated PATH of Rust mocks and check command order, arguments, both output streams, exit codes and the commit message.
 
 The tests compare the complete worktree file set, index and simulated commits. Each blocking failure is retried in the same directory with the generated files left in place. A rejected push leaves a local commit and no remote research ref. On retry the mock reports no changes to commit (`COMMIT_EXIT=1`) and the command pushes the existing commit. The tests compare the remote ref with the local commit ID. These IDs are synthetic. No real Git repository or remote is used.

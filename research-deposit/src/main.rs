@@ -13,6 +13,7 @@ use std::process::{Command, ExitCode, ExitStatus, Stdio};
 
 const REPORT: &str = ".lake/build/stratalint/scoped-lean-report.json";
 const FROZEN: &str = "Meta/frozen-membership";
+const ADMISSION: &str = "trureturing-admission";
 const HEADER: &str = "Meta/research-header-check";
 
 fn code(status: ExitStatus) -> u8 {
@@ -48,43 +49,120 @@ fn text(program: &str, args: &[&str]) -> String {
     }
 }
 
-fn provider(profile: &Path, package: &str, binary: &str) -> io::Result<Command> {
-    let config = profile.join("mise.toml");
-    let result = Command::new("mise")
-        .args(["--quiet", "config", "get", "--file"])
-        .arg(config)
-        .arg(format!("tools.\"http:{package}\".version"))
-        .output()?;
+fn mise_output(command: &mut Command) -> io::Result<String> {
+    let result = command.output()?;
     if !result.status.success() {
         return Err(io::Error::other(
             String::from_utf8_lossy(&result.stderr).into_owned(),
         ));
     }
-    let version = String::from_utf8(result.stdout).map_err(io::Error::other)?;
+    String::from_utf8(result.stdout).map_err(io::Error::other)
+}
+
+// Reject moving selectors, short versions and path components before activation.
+fn release_pin(version: &str) -> bool {
+    let mut parts = version.splitn(2, ['-', '+']);
+    let core = parts.next().unwrap_or_default();
+    version.matches('+').count() <= 1
+        && core.split('.').count() == 3
+        && core
+            .split('.')
+            .all(|s| !s.is_empty() && s.bytes().all(|b| b.is_ascii_digit()))
+        && parts.next().is_none_or(|suffix| {
+            suffix
+                .split(['.', '+'])
+                .all(|s| !s.is_empty() && s.bytes().all(|b| b.is_ascii_alphanumeric() || b == b'-'))
+        })
+}
+
+fn header_program(profile: &Path, version: &str) -> io::Result<PathBuf> {
+    if !release_pin(version) {
+        return Err(io::Error::other(
+            "expected a full research header release version",
+        ));
+    }
+    // The current selection has an install_path even on first use. Let the
+    // versioned exec install it before env tries the absolute executable.
+    let json = mise_output(scoped_mise(profile).args([
+        "ls",
+        "--current",
+        "--json",
+        "http:trureturing-admission",
+    ]))
+    .map_err(|e| {
+        if e.to_string().is_empty() {
+            io::Error::other("research header lookup failed")
+        } else {
+            e
+        }
+    })?;
+    let invalid = || io::Error::other("invalid research header installation selection");
+    let rows: Vec<serde_json::Value> = serde_json::from_str(&json).map_err(|_| invalid())?;
+    let [row] = rows.as_slice() else {
+        return Err(invalid());
+    };
+    let source = Path::new(row["source"]["path"].as_str().ok_or_else(invalid)?);
+    let dir = Path::new(row["install_path"].as_str().ok_or_else(invalid)?);
+    let parent = dir.parent().and_then(Path::file_name);
+    if !policy::header_selected(
+        version.as_bytes(),
+        row["requested_version"]
+            .as_str()
+            .ok_or_else(invalid)?
+            .as_bytes(),
+        row["version"].as_str().ok_or_else(invalid)?.as_bytes(),
+        dir.file_name().ok_or_else(invalid)?.as_encoded_bytes(),
+        source == env::current_dir()?.join(profile).join("mise.toml"),
+        dir.is_absolute()
+            && parent == Some("http-trureturing-admission".as_ref())
+            && !dir
+                .components()
+                .any(|part| part == std::path::Component::ParentDir),
+    ) {
+        return Err(invalid());
+    }
+    Ok(dir.join(ADMISSION))
+}
+
+fn scoped_mise(profile: &Path) -> Command {
     let mut command = Command::new("mise");
     command
         .env("MISE_ACTIVATE_AGGRESSIVE", "1")
         .args(["--quiet", "-C"])
-        .arg(profile)
+        .arg(profile);
+    command
+}
+
+fn provider(profile: &Path, package: &str) -> io::Result<Command> {
+    let value = mise_output(
+        Command::new("mise")
+            .args(["--quiet", "config", "get", "--file"])
+            .arg(profile.join("mise.toml"))
+            .arg(format!("tools.\"http:{package}\".version")),
+    )?;
+    let (version, program) = if package == ADMISSION {
+        let pin = value.strip_suffix('\n').unwrap_or(&value);
+        (pin, header_program(profile, pin)?)
+    } else {
+        (value.trim(), PathBuf::from(package))
+    };
+    let mut command = scoped_mise(profile);
+    command
         .args([
             "exec",
-            &format!("http:{package}@{}", version.trim()),
+            &format!("http:{package}@{version}"),
             "--",
             "/usr/bin/env",
             "-C",
         ])
         .arg(env::current_dir()?)
-        .arg(binary);
+        .arg(program);
     Ok(command)
 }
 
 fn require_base(anchor: &Path, target: &Path) -> bool {
     let check = || -> io::Result<bool> {
-        let mut cmd = provider(
-            &anchor.join("Meta/research-worktree"),
-            "chrono-worktree",
-            "chrono-worktree",
-        )?;
+        let mut cmd = provider(&anchor.join("Meta/research-worktree"), "chrono-worktree")?;
         cmd.arg("require-common-dir");
         if let Some(base) = env::var_os("OP_BASE_GIT").filter(|v| !v.is_empty()) {
             cmd.arg("--common-dir").arg(std::path::absolute(base)?);
@@ -260,16 +338,12 @@ fn deposit(args: &[String]) -> io::Result<u8> {
         "FROZEN_STATE=present {}",
         String::from_utf8_lossy(&bytes[..200.min(bytes.len())]).trim_end_matches('\n')
     );
-    let result = provider(
-        Path::new(FROZEN),
-        "trureturing-frozen-refresh",
-        "trureturing-frozen-refresh",
-    )
-    .map(|mut cmd| execute(cmd.args(["membership", &relative])))
-    .unwrap_or_else(|e| {
-        eprintln!("{e}");
-        1
-    });
+    let result = provider(Path::new(FROZEN), "trureturing-frozen-refresh")
+        .map(|mut cmd| execute(cmd.args(["membership", &relative])))
+        .unwrap_or_else(|e| {
+            eprintln!("{e}");
+            1
+        });
     println!("LEDGER_FROZEN_EXIT={result}");
 
     for i in 1..=2 {
@@ -292,18 +366,14 @@ fn deposit(args: &[String]) -> io::Result<u8> {
         }
     }
 
-    let status = provider(
-        Path::new(HEADER),
-        "trureturing-admission",
-        "trureturing-admission",
-    )
-    .map(|mut cmd| execute(cmd.args(["header-check", &relative])))
-    .unwrap_or_else(|e| {
-        eprintln!("{e}");
-        1
-    });
+    let status = provider(Path::new(HEADER), ADMISSION)
+        .map(|mut cmd| execute(cmd.args(["header-check", &relative])))
+        .unwrap_or_else(|e| {
+            eprintln!("{e}");
+            1
+        });
     println!("HEADER_EXIT={status}");
-    let guard = outcome(Gate::Header, status == 0);
+    let guard = policy::header_exit(status);
     if guard != 0 {
         println!("LAND_ABORT_HEADER");
         return Ok(guard);

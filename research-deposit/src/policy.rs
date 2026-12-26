@@ -31,6 +31,59 @@ pub fn outcome(gate: Gate, passed: bool) -> u8 {
     }
 }
 
+#[cfg_attr(verus_keep_ghost, verus_spec(result => ensures result == (a@ == b@)))]
+fn same_version(a: &[u8], b: &[u8]) -> bool {
+    if a.len() != b.len() {
+        return false;
+    }
+    let mut i = 0;
+    #[cfg_attr(verus_keep_ghost, verus_spec(
+        invariant
+            i <= a.len(), a.len() == b.len(),
+            forall|j: int| 0 <= j < i ==> #[trigger] a@[j] == b@[j],
+        decreases a.len() - i,
+    ))]
+    while i < a.len() {
+        if a[i] != b[i] {
+            return false;
+        }
+        i += 1;
+    }
+    #[cfg(verus_keep_ghost)]
+    proof! { assert(a@ =~= b@); }
+    true
+}
+
+/// Given a parsed release and one resolver row, require exact agreement
+/// through the installation directory. Installation may still be pending.
+#[cfg_attr(verus_keep_ghost, verus_spec(result => ensures
+    result == (target_profile && absolute_tool_dir && pin.len() > 0
+        && requested@ == pin@ && resolved@ == pin@ && directory@ == pin@),
+))]
+pub fn header_selected(
+    pin: &[u8],
+    requested: &[u8],
+    resolved: &[u8],
+    directory: &[u8],
+    target_profile: bool,
+    absolute_tool_dir: bool,
+) -> bool {
+    target_profile
+        && absolute_tool_dir
+        && !pin.is_empty()
+        && same_version(pin, requested)
+        && same_version(pin, resolved)
+        && same_version(pin, directory)
+}
+
+/// Lookup failures and failed executions both stop the deposit before staging.
+#[cfg_attr(verus_keep_ghost, verus_spec(result => ensures
+    result == (if status == 0 { 0u8 } else { 6u8 }),
+))]
+pub fn header_exit(status: u8) -> u8 {
+    outcome(Gate::Header, status == 0)
+}
+
 /// Collection checks the operator's arguments before looking for an attempt or worktree.
 #[cfg_attr(verus_keep_ghost, verus_spec(result => ensures
     (result == 64) == !has_arguments,
