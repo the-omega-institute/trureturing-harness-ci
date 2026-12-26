@@ -86,9 +86,13 @@ A missing or empty export path skips the writer. A nonempty path requests
 one new invocation directory. Each timed callback runs the same producer
 once. Create the directory only after validation of every observation.
 An export that would supply a missing checkout for a selected checkout
-or inventory check fails before directory creation. Protect both the
-working directory traversed by Git and the absolute file lookup path
-that cancels parent components before following links. A missing directory
+or inventory check fails before directory creation. Check the working
+directory traversed by Git and the absolute file lookup path that cancels
+parent components before following links. Cold builds also require the
+physical checkout obtained by canonicalizing the original spelling. This
+operation can traverse a long string of separators even when a single
+metadata lookup cannot. Protect the physical scratch parent for selected
+fixtures as well. A missing directory
 before a parent component cannot be supplied by the export either.
 A dangling checkout link protects the missing target by its physical path.
 Report creation cannot make a file traversable as a directory, shorten

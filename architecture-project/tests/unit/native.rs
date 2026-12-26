@@ -884,3 +884,56 @@ fn long_directory_aliases_preserve_the_actual_parent_of_a_missing_path() {
         assert!(!base.join("19/new").exists());
     }
 }
+
+// A raw stat can fail even though the cold fixture resolves the same spelling
+// component by component. Its physical checkout can differ from the file root.
+#[cfg(target_os = "linux")]
+#[test]
+fn cold_build_export_cannot_supply_a_canonical_checkout() {
+    let t = tempfile::tempdir().unwrap();
+    let base = t.path();
+    fs::create_dir_all(base.join("lex/new")).unwrap();
+    fs::create_dir_all(base.join("real/sub")).unwrap();
+    std::os::unix::fs::symlink("../real/sub", base.join("lex/via")).unwrap();
+    let plan = Plan::select(|id| id.test_id.starts_with("50f3a152"));
+    for (prefix, suffix) in [("lex", "via/../new"), ("real", "new")] {
+        for pad in ["/", "./"] {
+            let mut spelling = base.join(prefix).into_os_string();
+            spelling.push("/");
+            spelling.push(pad.repeat(4096));
+            spelling.push(suffix);
+            let root = Path::new(&spelling);
+            let mut commands = invalid(root);
+            commands.git = Path::new("/absolute/unused/git");
+            let inputs = ProjectInputs {
+                commands,
+                assemblies: base,
+                registered: &[],
+            };
+            let control = execute(&plan, commands, None).unwrap();
+            assert_eq!(control.summary.exit, 2);
+            let outside = base.join("external");
+            assert_eq!(
+                execute_project(&plan, inputs, Some(&outside))
+                    .unwrap()
+                    .results,
+                control.results
+            );
+            let missing = base.join("real/new");
+            let output = missing.join("reports");
+            for attempt in 0..2 {
+                let result = if attempt == 0 {
+                    execute(&plan, commands, Some(&output))
+                } else {
+                    execute_project(&plan, inputs, Some(&output))
+                };
+                assert!(result.unwrap_err().to_string().contains("missing checkout"));
+                assert!(!missing.exists());
+                assert_eq!(
+                    execute(&plan, commands, None).unwrap().results,
+                    control.results
+                );
+            }
+        }
+    }
+}

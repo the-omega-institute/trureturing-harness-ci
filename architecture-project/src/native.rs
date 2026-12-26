@@ -383,10 +383,19 @@ fn first_missing(input: &Path, report: bool) -> io::Result<Missing> {
 // Only a missing directory can be supplied by creating the output tree.
 // A regular file before "..", for example, blocks OS traversal but does
 // not block lexical checkout lookup. Leave that failure to the producer.
-fn missing_directory(input: &Path) -> io::Result<Option<Missing>> {
-    // Only the caller's spelling can establish a stable traversal failure.
-    // A kernel lookup can follow links whose concatenation exceeds PATH_MAX.
-    match fs::metadata(input) {
+enum Lookup {
+    Direct,
+    Canonical,
+}
+
+fn missing_directory(input: &Path, lookup: Lookup) -> io::Result<Option<Missing>> {
+    // Use the same operation as the producer. A direct stat can fail with
+    // ENAMETOOLONG even when canonicalize reaches a missing component.
+    let result = match lookup {
+        Lookup::Direct => fs::metadata(input).map(drop),
+        Lookup::Canonical => input.canonicalize().map(drop),
+    };
+    match result {
         Ok(_) => return Ok(None),
         Err(e) if e.kind() == io::ErrorKind::NotFound => {}
         Err(e)
@@ -405,9 +414,9 @@ fn missing_directory(input: &Path) -> io::Result<Option<Missing>> {
     first_missing(input, false).map(Some)
 }
 
-fn supplies_missing_directory(output: &Path, input: &Path) -> io::Result<bool> {
+fn supplies_missing_directory(output: &Path, input: &Path, lookup: Lookup) -> io::Result<bool> {
     use std::os::unix::fs::MetadataExt;
-    let Some(source) = missing_directory(input)? else {
+    let Some(source) = missing_directory(input, lookup)? else {
         return Ok(false);
     };
     let destination = first_missing(output, true)?;
@@ -423,27 +432,37 @@ fn guard_export(output: &Path, input: &Path, selected: &[Case<'_>]) -> io::Resul
     let project = selected
         .iter()
         .any(|case| matches!(case, Case::Project(..)));
-    if !project
-        && !selected.iter().any(|case| {
-            matches!(
-                case,
-                Case::Copy(copy::Case::Checkout) | Case::Cold(cold::Case::Candidate)
-            )
-        })
-    {
-        return Ok(());
-    }
-    let working = supplies_missing_directory(output, input)?;
+    let cold = selected
+        .iter()
+        .any(|case| matches!(case, Case::Cold(cold::Case::Candidate)));
+    let fixture = cold
+        || selected
+            .iter()
+            .any(|case| matches!(case, Case::Copy(c) if !matches!(c, copy::Case::Checkout)));
+    let direct = project
+        || selected
+            .iter()
+            .any(|case| matches!(case, Case::Copy(copy::Case::Checkout)));
+    let working = direct && supplies_missing_directory(output, input, Lookup::Direct)?;
+    let canonical = cold && supplies_missing_directory(output, input, Lookup::Canonical)?;
+    let scratch =
+        fixture && supplies_missing_directory(output, &std::env::temp_dir(), Lookup::Canonical)?;
     let lookup = if project {
         let base = checkout::probe_root(input).map_err(io::Error::other)?;
         // Path equality collapses repeated separators and dot components.
         // The original lookup can be overlong while the lexical one fits.
-        base.as_os_str() != input.as_os_str() && supplies_missing_directory(output, &base)?
+        base.as_os_str() != input.as_os_str()
+            && supplies_missing_directory(output, &base, Lookup::Direct)?
     } else {
         false
     };
-    if !policy::export_allowed(working, lookup) {
-        return Err(io::Error::other("report would create the missing checkout"));
+    if !policy::export_allowed(working, lookup, canonical, scratch) {
+        let message = if scratch {
+            "report would create the missing fixture directory"
+        } else {
+            "report would create the missing checkout"
+        };
+        return Err(io::Error::other(message));
     }
     Ok(())
 }

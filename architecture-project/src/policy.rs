@@ -17,14 +17,15 @@ pub(crate) fn can_query(inventory: bool, absolute_git: bool) -> (ok: bool)
 }
 
 
-/// Neither a Git working directory nor a file lookup root may become
-/// available on a retry solely because of an earlier report.
-pub(crate) fn export_allowed(creates_working_dir: bool, creates_lookup_root: bool) -> (ok: bool)
+/// No selected producer may gain a required directory from a previous export.
+pub(crate) fn export_allowed(
+    working: bool, lexical: bool, canonical: bool, scratch: bool,
+) -> (ok: bool)
     ensures
-        ok ==> !creates_working_dir && !creates_lookup_root,
-        !ok ==> creates_working_dir || creates_lookup_root,
+        ok ==> !working && !lexical && !canonical && !scratch,
+        !ok ==> working || lexical || canonical || scratch,
 {
-    !creates_working_dir && !creates_lookup_root
+    !working && !lexical && !canonical && !scratch
 }
 
 /// Compare the complete observed byte slices without path normalization.
