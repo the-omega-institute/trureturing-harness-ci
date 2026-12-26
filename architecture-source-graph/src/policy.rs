@@ -203,13 +203,100 @@ pub fn failed(paths: &[&[u8]], wanted: &[u8], positive: bool) -> (failure: bool)
     positive
 }
 
-/// Two parts may share an original definition only when both explicitly
-/// declare compatible partial types. The caller keys by owner, name and arity.
+// "class_declaration" in the parser's node-kind vocabulary.
+pub open spec fn class_kind() -> Seq<u8> {
+    seq![99, 108, 97, 115, 115, 95, 100, 101, 99, 108, 97, 114, 97, 116, 105, 111, 110]
+}
+
+/// The index has already checked the namespace or containing definition,
+/// file identity, decoded name and arity. Ordinary classes share a symbol
+/// even when the compiler diagnoses a missing partial modifier.
 pub fn merge_parts(a: bool, b: bool, kind: &[u8], other: &[u8], parameters_match: bool)
     -> (merge: bool)
-    ensures merge == (a && b && kind@ == other@ && parameters_match),
+    ensures merge == (kind@ == other@ && parameters_match
+        && ((a && b) || kind@ == class_kind())),
 {
-    a && b && equal(kind, other) && parameters_match
+    let class = [99, 108, 97, 115, 115, 95, 100, 101, 99, 108, 97, 114, 97, 116, 105, 111, 110];
+    assert(class@ =~= class_kind());
+    parameters_match && equal(kind, other) && ((a && b) || equal(kind, &class))
+}
+
+/// Declaration grouping precedes visibility. Once a source has a local
+/// group, its subsequent declarations join that group. A file declaration
+/// can join an ordinary group only when its first part is in this source.
+pub fn declaration_group(
+    local: Option<usize>, ordinary: Option<usize>, file: bool, same_source: bool,
+) -> (prior: Option<usize>)
+    ensures
+        local.is_some() ==> prior == local,
+        local.is_none() && file && !same_source ==> prior.is_none(),
+        local.is_none() && (!file || same_source) ==> prior == ordinary,
+{
+    if local.is_some() { local }
+    else if file && !same_source { None }
+    else { ordinary }
+}
+
+/// A group that acquired file scope can no longer shadow metadata globally.
+pub fn ordinary_slot(source: usize, local: bool, metadata: Option<usize>) -> (slot: Option<usize>)
+    ensures slot == (if local { metadata } else { Some(source) }),
+{
+    if local { metadata } else { Some(source) }
+}
+
+/// A file definition shadows the ordinary name only in its own source.
+pub fn visible(local: Option<usize>, ordinary: Option<usize>) -> (result: Option<usize>)
+    ensures result == (if local.is_some() { local } else { ordinary }),
+{
+    if local.is_some() { local } else { ordinary }
+}
+
+/// Project exact matches to the input order without collapsing any sites.
+pub fn occurrences(exact: &[bool]) -> (out: Vec<usize>)
+    ensures
+        forall|i: int| #![trigger out@[i]] 0 <= i < out.len() ==>
+            out@[i] < exact.len() && exact@[out@[i] as int],
+        forall|i: int, j: int| 0 <= i < j < out.len() ==> out@[i] < out@[j],
+        forall|i: int| #![trigger exact@[i]] 0 <= i < exact.len() ==> (exact@[i] ==> out@.contains(i as usize)),
+{
+    let mut found = Vec::<usize>::new();
+    let mut n = 0;
+    while n < exact.len()
+        invariant
+            n <= exact.len(),
+            forall|i: int| #![trigger found@[i]] 0 <= i < found.len() ==>
+                found@[i] < n && exact@[found@[i] as int],
+            forall|i: int, j: int| 0 <= i < j < found.len() ==> found@[i] < found@[j],
+            forall|i: int| #![trigger exact@[i]] 0 <= i < n ==> (exact@[i] ==> found@.contains(i as usize)),
+        decreases exact.len() - n,
+    {
+        if exact[n] {
+            let ghost before = found@;
+            found.push(n);
+            assert(found@[before.len() as int] == n);
+            assert forall|j: int| #![trigger exact@[j]] 0 <= j < n && exact@[j]
+                implies found@.contains(j as usize) by {
+                assert(before.contains(j as usize));
+                let k = choose|k: int| 0 <= k < before.len() && before[k] == j;
+                assert(found@[k] == j);
+            }
+            assert(found@.contains(n));
+        }
+        n += 1;
+    }
+    found
+}
+
+/// Count occurrences, never distinct signatures. Missing or unsupported
+/// applicability information cannot imply a null symbol.
+pub fn exact_member(indices: &[usize], complete: bool) -> (resolution: Option<Option<usize>>)
+    ensures
+        resolution.is_some() == (complete && indices.len() > 0),
+        resolution.is_some() ==> (resolution.unwrap().is_none() == (indices.len() > 1)),
+        resolution.is_some() && resolution.unwrap().is_some() ==>
+            resolution.unwrap().unwrap() == indices@[0],
+{
+    if !complete || indices.is_empty() { None } else { Some(unique(indices)) }
 }
 
 pub fn import_target(alias: bool, is_static: bool, namespace: bool) -> (ok: bool)
@@ -249,6 +336,19 @@ pub fn string_array(framework_string: bool, array_layers: usize) -> (yes: bool)
     ensures yes == (framework_string && array_layers == 1),
 {
     framework_string && array_layers == 1
+}
+
+/// Compare positions in the active type modifier list. An unsupported
+/// order must fail before it can supply a declaration identity.
+pub fn supported_file_order(first_partial: Option<usize>, last_file: Option<usize>)
+    -> (supported: bool)
+    ensures supported == (first_partial.is_none() || last_file.is_none()
+        || last_file.unwrap() < first_partial.unwrap()),
+{
+    match (first_partial, last_file) {
+        (Some(p), Some(f)) => f < p,
+        _ => true,
+    }
 }
 
 /// A modifier is active only when every enclosing literal condition holds.

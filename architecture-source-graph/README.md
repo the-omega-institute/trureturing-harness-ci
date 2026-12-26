@@ -86,8 +86,34 @@ The first pass indexes declared classes, structs, records, interfaces,
 enums and delegates across all files. An original definition has a
 compilation-local ID, ordered parts, a containing ID when nested, a qualified
 display and type parameters. Compatible partial declarations share an ID.
-Conflicting declarations produce diagnostics with both locations. The
-second pass binds namespace, static, alias and global imports to those
+Ordinary classes with matching owner, decoded name, arity and type
+parameter names also share an ID when one or more declarations omit
+`partial`. The original semantic query can return that symbol even with
+duplicate-definition diagnostics. Keep every declaration site, including
+those outside candidate roots. Incompatible kinds and unsupported
+parameter mismatches produce diagnostics with both locations.
+
+Use only active type modifiers. Literal `#if true` and `#if false` guards
+inside a modifier list must be balanced. Reject alternative branches,
+nonliteral guards and any active `file` after `partial` before assigning
+an identity. The supported order is `file partial`.
+
+Group top-level declarations in input order before resolving any imports.
+A compatible class part joins an existing file-local group in its source.
+Otherwise an ordinary part uses the ordinary group. A `file` part can join
+that group only if its first declaration was in this same source. In that
+case the group retains its original ID and continues to collect ordinary
+parts, even from later sources. When the first declaration is file-local,
+an ordinary part in another source can form a separate group.
+
+Only the declaring source can see a file-local group. Final lookup there
+prefers that group. Elsewhere a separate ordinary type or a referenced
+metadata type can still be visible. Nested types inherit their enclosing
+ID's visibility, including when a later part supplies `file`. The
+`file_scope` field expresses effective visibility. A global import
+exposing a file-local type is unsupported.
+
+The second pass binds namespace, static, alias and global imports to those
 symbols or the supplied metadata. It resolves ordinary Main signatures and
 simple C# 14 extension receivers after import binding. Only a literal
 `global::` starts at the root. An escaped identifier such as `@global::`
@@ -124,17 +150,38 @@ escape reserved identifiers and render multidimensional ranks as in
   have different domains. Do not use one to recover a failed query on the
   other.
 
+### Member queries on a bound receiver
+
+`Definition.members` retains source occurrences in input order, including
+overloads, individual field declarators and property accessors. The index
+does not synthesize an implicit constructor or backing fields. Accessor
+sites point at their accessor or arrow. Use `exact_static_call` with an
+already resolved receiver and ordered argument types from this compilation.
+The supported calls use identity conversions for positional value
+arguments. `static_property` covers expression-bodied static properties.
+Both queries require accessible public or internal members of a top-level
+non-generic class without a base list. The caller owns receiver binding,
+argument typing and the calling path.
+
+A unique applicable occurrence yields `StaticBinding::Bound`. Equally
+applicable duplicates yield `StaticBinding::Ambiguous` with all sites.
+This represents a null member symbol. The qualifier may independently bind
+to a type. Unsupported same-name members, unresolved signatures, missing
+exact matches and unsupported receivers return an error. A failed member
+query cannot supply an empty reference set. A signature outside the
+supported subset does not invalidate unrelated declarations or Main sites.
+
 The query checks simple base names on a class that declares Main. It
 does not bind a general inheritance graph, arbitrary member signatures,
-method bodies, simple-name uses or invocations. It rejects
+method bodies, simple-name uses or invocation expressions. It rejects
 unsupported declaration contexts including conditional type declarations,
-file-local types, inherited name lookup, restricted nested targets,
+nested file modifiers, inherited name lookup, restricted nested targets,
 implicit generic owners of nested types, unbound type arguments, array
 aliases, generic or partial Main methods and unsupported parameter
 modifiers.
-The declaration facts cannot populate complete `BoundFile` rows. Reproducing
-compiler recovery for duplicate non-partial declarations, binding extension
-calls and determining lexical containment remain open under #1044. Until
+The declaration facts cannot populate complete `BoundFile` rows. General
+overload resolution, binding extension calls and determining lexical
+containment remain open under #1044. Until
 the full traversal is available the #1028 resolver must return an error.
 Keep that message on the observation that supplies the identity and status.
 
@@ -149,14 +196,18 @@ The registered test unit is `architecture-source-graph-tests`.
 exclusion, exact receiver/name/parameter matching, uniqueness, result and
 access compatibility, projection of bound declaration indices to paths,
 and required or forbidden membership. For declaration binding it checks
-partial compatibility, literal global qualification, using target
-categories, agreement of imported candidate IDs at one lookup level,
-guarded modifiers and the direct array element condition. Verus checks
-these decisions on supplied facts. Parsing, escape decoding, scope and
-delegate lookup, constructing and interning targets, reference authority,
-sorting, diagnostic rendering and runner integration remain outside the
-proof. The small graph scans declarations per reference. Full reference
-census performance remains unverified.
+class and partial compatibility, ordered declaration grouping, metadata
+fallback, local precedence, ordered retention of exact member matches,
+ambiguity, literal global qualification, using target categories,
+agreement of imported candidate IDs at one lookup level, guarded
+modifiers, the order of active `file` and `partial` modifiers and the
+direct array element condition. Verus checks these decisions on supplied
+facts. Parsing, modifier extraction and position collection, escape decoding,
+scope and delegate lookup, member extraction, applicability flags, constructing
+and interning targets, propagating visibility to nested types, reference
+authority, sorting, diagnostic rendering and runner integration remain
+outside the proof. The small graph scans declarations per reference.
+Full reference census performance remains unverified.
 
 The [#459 evidence](https://github.com/the-omega-institute/trureturing-harness-ci/releases/tag/current-admission-v0.1.0-alpha.92.pr.459)
 is a fixed comparison only. The canonical 53-row TRX SHA-256 is

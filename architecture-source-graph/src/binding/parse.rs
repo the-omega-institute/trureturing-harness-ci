@@ -5,22 +5,22 @@ use regex::Regex;
 use std::sync::LazyLock;
 use tree_sitter::{Node, Parser};
 
-fn children(node: Node<'_>) -> impl Iterator<Item = Node<'_>> {
+pub(super) fn children(node: Node<'_>) -> impl Iterator<Item = Node<'_>> {
     (0..node.named_child_count())
         .filter_map(move |i| node.named_child(i as _))
         .filter(|c| !matches!(c.kind(), "comment" | "documentation_comment"))
 }
 
-fn token(node: Node<'_>, kind: &str) -> bool {
+pub(super) fn token(node: Node<'_>, kind: &str) -> bool {
     node.children(&mut node.walk()).any(|n| n.kind() == kind)
 }
 
-fn field<'t>(node: Node<'t>, key: &str) -> Result<Node<'t>, String> {
+pub(super) fn field<'t>(node: Node<'t>, key: &str) -> Result<Node<'t>, String> {
     node.child_by_field_name(key)
         .ok_or_else(|| format!("missing {key} on {}", node.kind()))
 }
 
-fn id(s: Source<'_>, n: Node<'_>) -> Result<String, String> {
+pub(super) fn id(s: Source<'_>, n: Node<'_>) -> Result<String, String> {
     // Decode escapes first. Identifier comparison ignores Unicode format
     // characters but retains combining marks and case.
     static IDENTIFIER: LazyLock<Regex> = LazyLock::new(|| {
@@ -40,7 +40,7 @@ fn id(s: Source<'_>, n: Node<'_>) -> Result<String, String> {
     Ok(value)
 }
 
-fn name(s: Source<'_>, n: Node<'_>) -> Result<Name, String> {
+pub(super) fn name(s: Source<'_>, n: Node<'_>) -> Result<Name, String> {
     let mut out = Name::default();
     match n.kind() {
         "identifier" | "predefined_type" | "generic_name" => {
@@ -119,10 +119,6 @@ impl<'a> Input<'a, '_> {
         }
     }
 
-    fn modifier(&self, n: Node<'_>, m: &str) -> bool {
-        children(n).any(|c| c.kind() == "modifier" && self.source.text(c) == m)
-    }
-
     fn directive(&self, scope: usize, n: Node<'_>) -> Result<Directive<'a>, String> {
         let alias = n
             .child_by_field_name("name")
@@ -150,7 +146,7 @@ impl<'a> Input<'a, '_> {
     // The grammar keeps modifiers inside inactive regions. Only interpret
     // complete literal guards within the modifier list. In particular an
     // alternative branch may have been swallowed by a single syntax node.
-    fn method_modifiers(&self, n: Node<'_>) -> Result<Vec<&str>, String> {
+    fn active_modifiers(&self, n: Node<'_>, subject: &str) -> Result<Vec<&str>, String> {
         let mut active = Vec::new();
         let mut guards = Vec::new();
         for item in children(n) {
@@ -158,12 +154,14 @@ impl<'a> Input<'a, '_> {
                 "preproc_if" => {
                     let condition = field(item, "condition")?;
                     if condition.kind() != "boolean_literal" {
-                        return Err("nonliteral Main modifier condition".into());
+                        return Err(format!("nonliteral {subject} modifier condition"));
                     }
                     guards.push(self.source.text(condition) == "true");
                 }
                 "preproc_endif" => {
-                    guards.pop().ok_or("unmatched Main modifier guard")?;
+                    guards
+                        .pop()
+                        .ok_or_else(|| format!("unmatched {subject} modifier guard"))?;
                 }
                 "modifier" => {
                     if policy::active_modifier(&guards) {
@@ -171,10 +169,13 @@ impl<'a> Input<'a, '_> {
                     }
                 }
                 kind if kind.starts_with("preproc_") || !guards.is_empty() => {
-                    return Err(format!("unsupported conditional Main syntax ({kind})"));
+                    return Err(format!("unsupported conditional {subject} syntax ({kind})"));
                 }
                 _ => {}
             }
+        }
+        if !guards.is_empty() {
+            return Err(format!("unmatched {subject} modifier guard"));
         }
         Ok(active)
     }
@@ -192,7 +193,7 @@ impl<'a> Input<'a, '_> {
         {
             return Ok(None);
         }
-        let modifiers = self.method_modifiers(n)?;
+        let modifiers = self.active_modifiers(n, "Main")?;
         if n.child_by_field_name("type_parameters").is_some() || modifiers.contains(&"partial") {
             return Err("generic or partial Main requires method normalization".into());
         }
@@ -263,6 +264,7 @@ impl<'a> Compilation<'a> {
         }
         let scope = self.scopes.len();
         self.scopes.push(Scope {
+            source: scope,
             parent: Some(0),
             ..Default::default()
         });
@@ -273,6 +275,12 @@ impl<'a> Compilation<'a> {
         for n in children(body) {
             if body.child_by_field_name("name") == Some(n) {
                 continue;
+            }
+            if let Some(id) = owner
+                && !n.kind().starts_with("preproc_")
+                && let Err(detail) = self.record_member(input.path, input.source, id, scope, n)
+            {
+                self.error(input.site(n), detail);
             }
             if let Err(detail) = self.item(input, n, scope, owner) {
                 self.error(input.site(n), detail);
@@ -317,6 +325,7 @@ impl<'a> Compilation<'a> {
                 let child = self.scopes.len();
                 self.scopes.push(Scope {
                     prefix,
+                    source: self.scopes[scope].source,
                     parent: Some(scope),
                     ..Default::default()
                 });
@@ -333,9 +342,20 @@ impl<'a> Compilation<'a> {
             | "record_declaration"
             | "delegate_declaration"
             | "enum_declaration" => {
-                if input.modifier(n, "file") {
-                    return Err("file-local type requires file identity".into());
+                let modifiers = input.active_modifiers(n, "type")?;
+                let partial = modifiers.iter().position(|&m| m == "partial");
+                let file = modifiers.iter().rposition(|&m| m == "file");
+                if !policy::supported_file_order(partial, file) {
+                    return Err("unsupported file modifier after partial".into());
                 }
+                let file_scope = if file.is_some() {
+                    if owner.is_some() {
+                        return Err("nested file-local declaration".into());
+                    }
+                    Some(input.path)
+                } else {
+                    owner.and_then(|i| self.output.types[i].file_scope)
+                };
                 let simple = id(s, field(n, "name")?)?;
                 let mut parameters = Vec::new();
                 if let Some(list) = children(n).find(|c| c.kind() == "type_parameter_list") {
@@ -368,11 +388,15 @@ impl<'a> Compilation<'a> {
                         kind: kind.into(),
                         qualified_name,
                         parameters,
-                        partial: input.modifier(n, "partial"),
+                        partial: partial.is_some(),
+                        file_scope,
+                        members: Vec::new(),
+                        has_bases: false,
                         parts: vec![site],
                     },
                 )?;
                 if let Some(list) = children(n).find(|c| c.kind() == "base_list") {
+                    self.output.types[index].has_bases = true;
                     let bases = self.bases.entry(index).or_default();
                     for base in children(list) {
                         bases.push(Base {
@@ -382,8 +406,8 @@ impl<'a> Compilation<'a> {
                     }
                 }
                 if owner.is_some()
-                    && !input.modifier(n, "public")
-                    && (!input.modifier(n, "internal") || input.modifier(n, "private"))
+                    && !modifiers.contains(&"public")
+                    && (!modifiers.contains(&"internal") || modifiers.contains(&"private"))
                 {
                     self.restricted.insert(index);
                 }
