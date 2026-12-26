@@ -91,6 +91,27 @@ read. Conflicting entries stop binding. The sorted public top-level
 definitions retain CLR arity. This projection does not establish the
 absence of namespaces, nonpublic types or forwarded types.
 
+For census queries, call [`platform::reference_facts`](src/platform.rs)
+once with both authenticated inventories. Keep the returned
+`ReferenceFacts` together for the same compilation. Its `public_types()`
+and `occupied_roots()` views share the same bytes and identity checks.
+Each top-level definition, including an inaccessible one, contributes
+its first namespace segment or its global type name without CLR arity.
+Names are case-sensitive. A forwarder occupies its declared root even
+when its destination is outside the selection. Nested names contribute
+no independent root. The reader checks their parent chains without
+opening additional files.
+
+An incomplete selection cannot justify a missing symbol. The caller
+must include even assemblies with no public definitions. The full query
+rejects empty root evidence, inconsistent exports, metadata deltas and
+additional metadata-bearing modules. The graph must still check source
+declarations, aliases and scope at the use site. The public-only
+`platform::references` API remains independent of those extra checks.
+Verus checks the supplied counts, root classification, byte boundaries
+and export parent decisions. The table walk and set construction remain
+outside the proof.
+
 Reference failures and incomplete binding produce an Error with exit 2
 and no executed case. Project and source failures take precedence and
 produce Failed with exit 1. Reports retain the selected row in both

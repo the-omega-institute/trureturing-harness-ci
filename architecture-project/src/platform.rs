@@ -1,15 +1,14 @@
-//! Scoped platform metadata for the executable inventory. This projection
-//! cannot establish the absence of internal types, namespaces or forwarders.
-use crate::policy::{self, ReferenceStep};
+//! Scoped platform metadata. Only [reference_facts] inspects occupied roots.
+use crate::policy::{self, MetadataRoot, ReferenceStep};
 use architecture_policy::dependencies::assembly_metadata;
 use cildec::{
     Guid, Metadata, TableId,
-    tables::{NestedClassRow, TypeDefRow},
+    tables::{ExportedTypeRow, FileRow, NestedClassRow, TypeDefRow},
 };
 use sha1::Sha1;
 use sha2::{Digest, Sha256};
 use std::{
-    collections::{BTreeMap, HashMap, HashSet, btree_map::Entry},
+    collections::{BTreeMap, BTreeSet, HashMap, HashSet, btree_map::Entry},
     path::{Component, Path},
 };
 
@@ -34,6 +33,48 @@ pub fn references(
     framework: &[Assembly<'_>],
     application: &[Assembly<'_>],
 ) -> Result<Vec<String>, String> {
+    read_selected(framework, application, None)
+}
+
+/// Two views of one complete selection. Keep them together for each compilation.
+#[derive(Debug)]
+pub struct ReferenceFacts {
+    public_types: Vec<String>,
+    occupied_roots: BTreeSet<String>,
+}
+
+impl ReferenceFacts {
+    /// The same positive binding input as [references].
+    pub fn public_types(&self) -> &[String] {
+        &self.public_types
+    }
+
+    /// Top-level namespace and global type names, independent of accessibility
+    /// and arity. Occupancy alone does not imply a successful binding.
+    pub fn occupied_roots(&self) -> &BTreeSet<String> {
+        &self.occupied_roots
+    }
+}
+
+/// Inspect both complete, caller-authenticated inventories in a single pass.
+/// Missing roots still require source, alias and scope checks in the graph.
+pub fn reference_facts(
+    framework: &[Assembly<'_>],
+    application: &[Assembly<'_>],
+) -> Result<ReferenceFacts, String> {
+    let mut occupied_roots = BTreeSet::new();
+    let public_types = read_selected(framework, application, Some(&mut occupied_roots))?;
+    Ok(ReferenceFacts {
+        public_types,
+        occupied_roots,
+    })
+}
+
+fn read_selected(
+    framework: &[Assembly<'_>],
+    application: &[Assembly<'_>],
+    mut roots: Option<&mut BTreeSet<String>>,
+) -> Result<Vec<String>, String> {
     if framework.is_empty() || application.is_empty() {
         return Err("Expected framework and application references.".into());
     }
@@ -41,6 +82,8 @@ pub fn references(
     let mut assemblies = HashSet::new();
     let mut modules = HashSet::new();
     let mut types = BTreeMap::new();
+    let mut inspected = 0;
+    let mut repeated = 0;
     for (scope, files) in [("framework", framework), ("application", application)] {
         for &item in files {
             // Check the raw suffix before the checkout reader normalizes
@@ -69,7 +112,10 @@ pub fn references(
                 assemblies.insert(owner.to_ascii_lowercase()),
                 modules.insert(item.mvid),
             ) {
-                ReferenceStep::Reuse => continue,
+                ReferenceStep::Reuse => {
+                    repeated += 1;
+                    continue;
+                }
                 ReferenceStep::Conflict => {
                     return Err(format!(
                         "Conflicting reference at '{}'.",
@@ -80,9 +126,20 @@ pub fn references(
             }
             let bytes = architecture_checkout::read_input(item.path).map_err(|e| e.to_string())?;
             authenticated(item, owner, &bytes)
-                .and_then(|metadata| add_public_types(&metadata, owner, &mut types))
+                .and_then(|metadata| add_types(&metadata, owner, &mut types, roots.as_deref_mut()))
                 .map_err(|e| format!("{}: {e}", item.path.display()))?;
+            inspected += 1;
         }
+    }
+    if let Some(roots) = roots
+        && !policy::complete_roots(
+            framework.len() + application.len(),
+            inspected,
+            repeated,
+            roots.len(),
+        )
+    {
+        return Err("Incomplete platform root evidence.".into());
     }
     Ok(types.into_keys().collect())
 }
@@ -170,10 +227,11 @@ fn invalid(error: cildec::Error) -> String {
     error.to_string()
 }
 
-fn add_public_types<'a>(
+fn add_types<'a>(
     metadata: &Metadata<'_>,
     owner: &'a str,
     types: &mut BTreeMap<String, &'a str>,
+    mut roots: Option<&mut BTreeSet<String>>,
 ) -> Result<(), String> {
     let tables = metadata.tables();
     let strings = metadata.strings();
@@ -186,6 +244,9 @@ fn add_public_types<'a>(
         if child == 0 || child > count || parent == 0 || parent >= child || !nested.insert(child) {
             return Err("Invalid nested type relationship.".into());
         }
+        if roots.is_some() && parent == 1 {
+            return Err("A nested type cannot be owned by the module TypeDef.".into());
+        }
     }
     if count == 0 {
         return Err("Missing module TypeDef.".into());
@@ -193,13 +254,20 @@ fn add_public_types<'a>(
     for (id, row) in tables.iter::<TypeDefRow>() {
         let row = row.map_err(invalid)?;
         let name = strings.str(row.type_name).map_err(invalid)?;
-        let public = policy::public_definition(row.flags, nested.contains(&id), name.as_bytes())
+        let child = nested.contains(&id);
+        let public = policy::public_definition(row.flags, child, name.as_bytes())
             .ok_or_else(|| format!("Invalid TypeDef row {id}."))?;
         if id == 1 && (name != "<Module>" || public) {
             return Err("Invalid module TypeDef.".into());
         }
+        if !public && roots.is_none() {
+            continue;
+        }
+        let ns = strings.str(row.type_namespace).map_err(invalid)?;
+        if let Some(roots) = roots.as_deref_mut() {
+            add_root(roots, ns, name, id == 1, child)?;
+        }
         if public {
-            let ns = strings.str(row.type_namespace).map_err(invalid)?;
             let full = if ns.is_empty() {
                 name.to_owned()
             } else {
@@ -219,6 +287,118 @@ fn add_public_types<'a>(
             }
         }
     }
+    if let Some(roots) = roots {
+        add_exports(metadata, roots)?;
+    }
+    Ok(())
+}
+
+fn add_root(
+    roots: &mut BTreeSet<String>,
+    namespace: &str,
+    name: &str,
+    module: bool,
+    nested: bool,
+) -> Result<(), String> {
+    if name.is_empty() || name.contains('.') {
+        return Err("Invalid metadata type name.".into());
+    }
+    let root = match policy::metadata_root(module, nested, !namespace.is_empty()) {
+        MetadataRoot::Skip if namespace.is_empty() => return Ok(()),
+        MetadataRoot::Skip => return Err("Invalid module or nested metadata namespace.".into()),
+        MetadataRoot::Namespace => {
+            if namespace.contains('`') || namespace.split('.').any(str::is_empty) {
+                return Err("Invalid metadata namespace.".into());
+            }
+            &namespace[..policy::root_end(namespace.as_bytes(), true)]
+        }
+        MetadataRoot::GlobalType => {
+            let (base, suffix) = name.split_at(policy::root_end(name.as_bytes(), false));
+            if let Some(arity) = suffix.strip_prefix('`')
+                && (base.is_empty()
+                    || arity.starts_with('0')
+                    || !arity.bytes().all(|c| c.is_ascii_digit())
+                    || arity.parse::<u16>().is_err())
+            {
+                return Err("Invalid global type arity.".into());
+            }
+            base
+        }
+    };
+    if !roots.contains(root) {
+        roots.insert(root.to_owned());
+    }
+    Ok(())
+}
+
+fn add_exports(metadata: &Metadata<'_>, roots: &mut BTreeSet<String>) -> Result<(), String> {
+    let tables = metadata.tables();
+    let strings = metadata.strings();
+    let module = tables.module(1).map_err(invalid)?;
+    if module.generation != 0
+        || !module.enc_id.is_empty()
+        || !module.enc_base_id.is_empty()
+        || metadata.stream("#JTD").is_some()
+        || tables.row_count(TableId::EncLog) != 0
+        || tables.row_count(TableId::EncMap) != 0
+    {
+        return Err("Incomplete edit-and-continue metadata.".into());
+    }
+    // Extra metadata-bearing files could also declare inaccessible types.
+    for (_, file) in tables.iter::<FileRow>() {
+        if file.map_err(invalid)?.flags != 1 {
+            return Err("Incomplete metadata for a multi-module assembly.".into());
+        }
+    }
+    // One-based parents, with zero denoting a top-level forwarder.
+    let mut parents = vec![0];
+    for (id, row) in tables.iter::<ExportedTypeRow>() {
+        let row = row.map_err(invalid)?;
+        // Implementation has a two-bit tag. The typed token masks its RID
+        // to 24 bits, so validate the original column before following it.
+        let target = tables
+            .raw_column(TableId::ExportedType, id, 4)
+            .map_err(invalid)?
+            >> 2;
+        if target != row.implementation.rid() {
+            return Err(format!("Oversized ExportedType target at row {id}."));
+        }
+        let table = match row.implementation.table() {
+            Some(table @ (TableId::AssemblyRef | TableId::ExportedType)) => table,
+            _ => return Err(format!("Unsupported ExportedType target at row {id}.")),
+        };
+        let parent = policy::export_parent(
+            table == TableId::AssemblyRef,
+            row.flags,
+            row.type_def_id,
+            target,
+            tables.row_count(table),
+        )
+        .ok_or_else(|| format!("Invalid ExportedType row {id}."))?;
+        if parent == 0 {
+            let destination = tables.assembly_ref(target).map_err(invalid)?;
+            if strings.str(destination.name).map_err(invalid)?.is_empty() {
+                return Err("Missing forwarded assembly name.".into());
+            }
+        }
+        let ns = strings.str(row.type_namespace).map_err(invalid)?;
+        let name = strings.str(row.type_name).map_err(invalid)?;
+        add_root(roots, ns, name, false, parent != 0)?;
+        parents.push(parent);
+    }
+    // A child may precede its parent. Mark each path with its starting row
+    // so that shared suffixes only need to be visited once.
+    let mut seen = vec![0; parents.len()];
+    for start in 1..parents.len() {
+        let mut at = start;
+        while at != 0 && seen[at] == 0 {
+            seen[at] = start;
+            at = parents[at] as usize;
+        }
+        if seen[at] == start {
+            return Err("Cyclic ExportedType chain.".into());
+        }
+    }
     Ok(())
 }
 
@@ -230,6 +410,17 @@ mod tests {
     // Inert one-section PE32. The CLI metadata contains a TypeRef and
     // a forwarder as well as internal, nested and public TypeDefs.
     fn image(owner: &str, public: &str, tag: u8) -> Vec<u8> {
+        fixture(owner, public, tag, "", &[("Forwarded", "", 5)], None)
+    }
+
+    fn fixture(
+        owner: &str,
+        public: &str,
+        tag: u8,
+        internal_ns: &str,
+        exports: &[(&str, &str, u16)],
+        file_flags: Option<u16>,
+    ) -> Vec<u8> {
         let mut bytes = vec![0; 0x600];
         let mut word = |at: usize, value: u32| {
             bytes[at..at + 4].copy_from_slice(&value.to_le_bytes());
@@ -278,8 +469,13 @@ mod tests {
         let tables = root + 0x60;
         word(tables + 4, 0x0100_0002);
         word(tables + 8, 7); // Module, TypeRef, TypeDef
-        word(tables + 12, 1 | 1 << 3 | 1 << 7 | 1 << 9); // Assembly, AssemblyRef, ExportedType, NestedClass
-        for (i, count) in [1, 1, 4, 1, 1, 1, 1].into_iter().enumerate() {
+        let file = u32::from(file_flags.is_some());
+        word(tables + 12, 1 | 1 << 3 | file << 6 | 1 << 7 | 1 << 9);
+        let mut counts = vec![1, 1, 4, 1, 1];
+        counts.extend(file_flags.map(|_| 1));
+        counts.extend([exports.len() as u32, 1]);
+        let mut cursor = tables + 24 + 4 * counts.len();
+        for (i, count) in counts.into_iter().enumerate() {
             word(tables + 24 + 4 * i, count);
         }
         let mut strings = vec![0];
@@ -290,7 +486,6 @@ mod tests {
             index
         };
         let scope = if tag == 1 { add("Example") } else { 0 };
-        let mut cursor = tables + 52;
         let mut row = |words: &[u16]| {
             for value in words {
                 bytes[cursor..cursor + 2].copy_from_slice(&value.to_le_bytes());
@@ -301,11 +496,23 @@ mod tests {
         row(&[6, add("OnlyReferenced"), 0]); // TypeRef
         row(&[0, 0, add("<Module>"), 0, 0, 1, 1]);
         row(&[1, 0x10, add(public), scope, 0, 1, 1]);
-        row(&[0, 0, add("Internal"), 0, 0, 1, 1]);
+        let internal = if internal_ns.is_empty() {
+            0
+        } else {
+            add(internal_ns)
+        };
+        row(&[0, 0, add("Internal"), internal, 0, 1, 1]);
         row(&[2, 0, add("Nested"), 0, 0, 1, 1]);
         row(&[0, 0, 1, 0, 0, 0, 0, 0, 0, add(owner), 0]); // Assembly
         row(&[1, 0, 0, 0, 0, 0, 0, add("Dependency"), 0, 0]); // AssemblyRef
-        row(&[0, 0x20, 0, 0, add("Forwarded"), 0, 5]); // ExportedType
+        if let Some(flags) = file_flags {
+            row(&[flags, 0, add("Extra.netmodule"), 0]);
+        }
+        for &(name, ns, target) in exports {
+            let flags = if target & 3 == 1 { 0x20 } else { 0 };
+            let ns = if ns.is_empty() { 0 } else { add(ns) };
+            row(&[0, flags, 0, 0, add(name), ns, target]);
+        }
         row(&[4, 2]); // NestedClass
         bytes[root + 0x1c0..root + 0x1c0 + strings.len()].copy_from_slice(&strings);
         bytes[root + 0x2c0] = tag;
@@ -486,6 +693,146 @@ mod tests {
             }
             assert!(check(&source[..0x300]).is_err());
             assert_eq!(check(&source).unwrap(), ["Entry", "Example.Generic`1"]);
+        });
+    }
+
+    #[test]
+    fn paired_views_are_scoped_to_the_authenticated_inputs() {
+        with_files(|fx, app| {
+            let facts = reference_facts(&[fx, fx], &[app]).unwrap();
+            assert_eq!(facts.public_types(), ["Entry", "Example.Generic`1"]);
+            assert_eq!(
+                facts.occupied_roots(),
+                &["Entry", "Example", "Forwarded", "Internal"]
+                    .map(String::from)
+                    .into_iter()
+                    .collect::<BTreeSet<_>>()
+            );
+            assert!(reference_facts(&[], &[app]).is_err());
+            assert!(reference_facts(&[fx], &[]).is_err());
+            assert!(reference_facts(&[fx], &[app, fx]).is_err());
+            assert!(reference_facts(&[fx], &[app, Assembly { mvid: FX_ID, ..app }]).is_err());
+
+            let source = image("App", "Global`12", 2);
+            let check = |bytes: &[u8]| {
+                fs::write(app.path, bytes).unwrap();
+                reference_facts(
+                    &[fx],
+                    &[Assembly {
+                        sha256: &digest(bytes),
+                        ..app
+                    }],
+                )
+            };
+            let other = check(&source).unwrap();
+            assert!(other.occupied_roots().contains("Global"));
+            assert!(!other.occupied_roots().contains("Global`12"));
+            assert!(!facts.occupied_roots().contains("Global"));
+            assert!(reference_facts(&[fx], &[app]).is_err());
+            fs::remove_file(app.path).unwrap();
+            assert!(reference_facts(&[fx], &[app]).is_err());
+            fs::write(app.path, image("App", "Entry", 2)).unwrap();
+            let restored = reference_facts(&[fx], &[app]).unwrap();
+            assert_eq!(restored.public_types(), facts.public_types());
+            assert_eq!(restored.occupied_roots(), facts.occupied_roots());
+        });
+    }
+
+    #[test]
+    fn internal_namespaces_and_forwarders_occupy_only_their_outer_roots() {
+        with_files(|fx, app| {
+            // The first nested row points ahead to row 3. Row 2 refers to row 1.
+            let exports = [
+                ("Child", "", 14),
+                ("GrandChild", "", 6),
+                ("Api`1", "Only.Exported", 5),
+                ("Global`2", "", 5),
+                ("Sibling", "", 14),
+            ];
+            let bytes = fixture("App", "global", 2, "Hidden.Space", &exports, Some(1));
+            fs::write(app.path, &bytes).unwrap();
+            let item = Assembly {
+                sha256: &digest(&bytes),
+                ..app
+            };
+            let facts = reference_facts(&[fx], &[item]).unwrap();
+            assert_eq!(facts.public_types(), references(&[fx], &[item]).unwrap());
+            assert_eq!(facts.public_types(), ["Example.Generic`1", "global"]);
+            assert_eq!(
+                facts.occupied_roots(),
+                &[
+                    "Example",
+                    "Forwarded",
+                    "Global",
+                    "Hidden",
+                    "Internal",
+                    "Only",
+                    "global"
+                ]
+                .map(String::from)
+                .into_iter()
+                .collect::<BTreeSet<_>>()
+            );
+        });
+    }
+
+    #[test]
+    fn incomplete_evidence_never_becomes_an_absence_or_alters_the_public_api() {
+        with_files(|fx, app| {
+            let check = |bytes: &[u8]| {
+                fs::write(app.path, bytes).unwrap();
+                let item = Assembly {
+                    sha256: &digest(bytes),
+                    ..app
+                };
+                assert_eq!(
+                    references(&[fx], &[item]).unwrap(),
+                    ["Entry", "Example.Generic`1"]
+                );
+                reference_facts(&[fx], &[item]).unwrap_err()
+            };
+            for exports in [
+                &[("Self", "", 6)][..],
+                &[("A", "", 10), ("B", "", 6)],
+                &[("Child", "", 10)],
+                &[("Null", "", 1)],
+                &[("Missing", "", 9)],
+                &[("File", "", 4)],
+                &[("BadTag", "", 7)],
+                &[("Parent", "", 5), ("Child", "NotGlobal", 6)],
+                &[("", "", 5)],
+                &[("Broken`", "", 5)],
+                &[("Broken`0", "", 5)],
+                &[("Broken`x", "", 5)],
+                &[("Broken`1", ".Scope", 5)],
+            ] {
+                check(&fixture("App", "Entry", 2, "", exports, None));
+            }
+            check(&fixture("App", "Entry", 2, "Bad..Space", &[], None));
+            assert!(check(&fixture("App", "Entry", 2, "", &[], Some(0))).contains("multi-module"));
+            let source = image("App", "Entry", 2);
+            let first_type = 0x248 + 0x60 + 52 + 10 + 6;
+            let export = first_type + 4 * 14 + 22 + 20;
+            for (offset, value) in [
+                (first_type - 16, 1),           // module generation
+                (first_type - 10, 1),           // edit-and-continue ID
+                (first_type + 2 * 14 + 7, 255), // invalid internal namespace index
+                (export + 2, 0),                // missing forwarder flag
+                (export + 4, 1),                // incoherent TypeDef hint
+                (export + 9, 255),              // invalid exported name index
+                (export + 11, 255),             // invalid exported namespace index
+            ] {
+                let mut bytes = source.clone();
+                bytes[offset] = value;
+                check(&bytes);
+            }
+            fs::write(app.path, source).unwrap();
+            assert!(
+                reference_facts(&[fx], &[app])
+                    .unwrap()
+                    .occupied_roots()
+                    .contains("Entry")
+            );
         });
     }
 }
