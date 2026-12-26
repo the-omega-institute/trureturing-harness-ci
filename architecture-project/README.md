@@ -23,10 +23,25 @@ The installed command still uses VSTest. The Rust library in
 [execution.rs](src/execution.rs) accepts a filter predicate over 53
 canonical case identities. Its catalog contains the assembly stem, class,
 method, display name and test UUID. The fixture in
-[execution tests](tests/execution.rs) checks the SHA-256 of the sorted
+[execution tests](tests/execution.rs) checks the SHA-256 of both ordered and sorted
 five-field, tab-delimited UTF-8 records with LF terminators.
 
-Call `Plan::select` before executing any methods and `Plan::start` once
+Use [`Plan::from_filter`](src/filter.rs) to select rows before execution.
+An absent filter selects the full catalog. A bare value searches
+`FullyQualifiedName` (class and method). Use `DisplayName` for theory
+arguments. None of these cases has traits. An unknown property has no
+values, so only negative comparisons match. Operators `=`, `!=`, `~`
+and `!~` compare for equality or substring without case distinctions.
+The catalog uses ASCII and uncased middle dots. Backslash quotes a
+backslash or one of `()&|=!~`. Parentheses group expressions. Conjunction
+`&` binds more tightly than disjunction `|`. Evaluate groups on explicit
+stacks. Once reduction succeeds, a leading disjunction with only
+`!=` comparisons and `|` joins fails VSTest fast-filter construction.
+A later conjunction or different comparison disables that shortcut.
+A syntax or construction error returns `FilterError`. A valid empty selection
+returns an empty plan.
+
+Call `Plan::select` for a custom predicate and `Plan::start` once
 per invocation. Execute the cases in plan order. Pass the identity and
 outcome returned by each implementation to `Execution::record`. An
 unexpected identity invalidates that invocation permanently. Treat
@@ -41,9 +56,11 @@ Decisions use actual observations independently of XML export.
 
 Verus checks each position and identity comparison, the distinct method
 count over the supplied identities, the executed-state predicate and
-the status reduction. The static catalog, filter implementation, method
-dispatch, construction of observations and storage of rows are outside
-these proofs.
+the status reduction. It also checks substring matching on folded bytes,
+comparisons for present and missing fields, operator precedence and
+pointwise composition of row sets. The catalog, lexical analysis, field
+projection and folding, stack management, method dispatch, observation
+sources and storage are outside these proofs.
 
 ## Source selection
 
