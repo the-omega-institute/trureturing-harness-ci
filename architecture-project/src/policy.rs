@@ -186,6 +186,61 @@ pub(crate) fn methods(rows: &[Identity]) -> (count: usize)
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Outcome { Passed, Failed, Skipped, Error }
 
+/// These are the events of an ordinary xUnit fact or theory. A guard
+/// exception is unhandled here. An actual adapter skip is a different event.
+#[derive(Debug, PartialEq, Eq)]
+pub enum CaseResult {
+    Passed,
+    Assertion(String),
+    InvalidOperation(String),
+    ArgumentOutOfRange(String),
+    UnsupportedSyntax(String),
+    HangGuard(String),
+    Error(String),
+}
+
+impl CaseResult {
+    pub fn verdict(&self) -> (state: Outcome)
+        ensures
+            (state is Passed) == (self is Passed),
+            (state is Error) == (self is Error),
+            (state is Failed) == !(self is Passed || self is Error),
+            self is HangGuard ==> state is Failed,
+            !(state is Skipped),
+    {
+        match self {
+            CaseResult::Passed => Outcome::Passed,
+            CaseResult::Error(_) => Outcome::Error,
+            CaseResult::Assertion(_) | CaseResult::InvalidOperation(_) |
+            CaseResult::ArgumentOutOfRange(_) | CaseResult::UnsupportedSyntax(_) |
+            CaseResult::HangGuard(_) => Outcome::Failed,
+        }
+    }
+}
+
+#[derive(Debug, Default, PartialEq, Eq)]
+pub(crate) struct Counts {
+    pub passed: usize,
+    pub failed: usize,
+    pub errors: usize,
+}
+
+/// A report contains errors as rows. The execution summary excludes
+/// them from its executed case and distinct method counts.
+pub(crate) fn matches_export(expected: &Counts, actual: &Counts, selected: usize, total: usize)
+    -> (ok: bool)
+    ensures ok == (0 < selected && selected == total &&
+        actual.passed == expected.passed && actual.failed == expected.failed &&
+        actual.errors == expected.errors &&
+        expected.passed as int + expected.failed as int + expected.errors as int == selected),
+{
+    selected != 0 && selected == total &&
+    expected.passed == actual.passed && expected.failed == actual.failed &&
+    expected.errors == actual.errors &&
+    expected.passed <= selected && expected.failed <= selected - expected.passed &&
+    expected.errors == selected - expected.passed - expected.failed
+}
+
 pub(crate) fn executed(state: Outcome) -> (done: bool)
     ensures done == (state is Passed || state is Failed)
 {
