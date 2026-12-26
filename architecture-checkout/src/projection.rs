@@ -1,7 +1,7 @@
 use crate::{
     Failure, File, Result, exists, git, links, order,
     policy::{self, Probe},
-    release,
+    read_body, release, supports_file,
 };
 use std::{
     collections::{HashMap, HashSet},
@@ -80,10 +80,11 @@ pub(super) fn read(root: &Path, git: &dyn git::Git) -> Result<Vec<File>> {
         ancestors(&base, path, &mut inspected)?;
         let full = base.join(path);
         let meta = metadata(&full)?;
-        let plain = meta.as_ref().is_some_and(fs::Metadata::is_file);
+        let document = links::document(path);
+        let supported = meta.as_ref().is_some_and(|m| supports_file(m, document));
         let valid = release.get(path).is_none_or(|expected| {
             policy::installed(
-                plain,
+                supported,
                 meta.as_ref()
                     .is_some_and(|m| m.permissions().mode() & 0o111 != 0),
                 *expected,
@@ -94,8 +95,8 @@ pub(super) fn read(root: &Path, git: &dyn git::Git) -> Result<Vec<File>> {
             meta.as_ref().is_some_and(fs::Metadata::is_symlink),
             meta.as_ref().is_some_and(fs::Metadata::is_dir),
             meta.is_some(),
-            plain,
-            links::document(path),
+            supported,
+            document,
         ) {
             Probe::Drift => {
                 return Err(Failure::data(format!(
@@ -124,7 +125,7 @@ pub(super) fn read(root: &Path, git: &dyn git::Git) -> Result<Vec<File>> {
                 aliases.push((path, target));
             }
             Probe::Document => {
-                docs.insert(path, fs::read(&full).map_err(|e| Failure::io(&full, e))?);
+                docs.insert(path, read_body(&full)?);
             }
             Probe::File => {}
         }

@@ -183,9 +183,23 @@ pub fn projected(indexed: bool, released: bool) -> (ok: bool)
     ensures ok == !(indexed && released)
 { !indexed || !released }
 
-pub fn installed(plain: bool, executable: bool, expected: bool) -> (ok: bool)
-    ensures ok == (plain && executable == expected)
-{ plain && executable == expected }
+pub fn installed(supported: bool, executable: bool, expected: bool) -> (ok: bool)
+    ensures ok == (supported && executable == expected)
+{ supported && executable == expected }
+
+// File.Exists follows a resolved link for directory classification but
+// still reports an unresolved symlink itself as a file on Unix.
+pub fn file_exists(resolved: bool, directory: bool, unresolved_link: bool) -> (yes: bool)
+    ensures yes == ((resolved && !directory) || (!resolved && unresolved_link))
+{ if resolved { !directory } else { unresolved_link } }
+
+// Unix FileInfo reports pipes and sockets as normal for path inventory.
+// A body read always requires a regular file.
+pub fn supports_file(regular: bool, fifo: bool, socket: bool, body: bool) -> (ok: bool)
+    ensures ok == (regular || (!body && (fifo || socket))),
+        body && ok ==> regular,
+        !body && fifo ==> ok,
+{ regular || (!body && (fifo || socket)) }
 
 pub fn present(effective: bool, exists: bool) -> (keep: bool)
     ensures keep == (effective && exists)
@@ -242,21 +256,21 @@ pub fn valid_digest(value: &[u8]) -> (ok: bool)
 pub enum Probe { Drift, Alias, Directory, Missing, Irregular, Document, File }
 
 pub fn probe(release_ok: bool, link: bool, directory: bool, exists: bool,
-             plain: bool, document: bool) -> (step: Probe)
+             supported: bool, document: bool) -> (step: Probe)
     ensures
         (step is Drift) == !release_ok,
         (step is Alias) == (release_ok && link),
         (step is Directory) == (release_ok && !link && directory),
         (step is Missing) == (release_ok && !link && !directory && !exists),
-        (step is Irregular) == (release_ok && !link && !directory && exists && !plain),
-        (step is Document) == (release_ok && !link && !directory && exists && plain && document),
-        (step is File) == (release_ok && !link && !directory && exists && plain && !document)
+        (step is Irregular) == (release_ok && !link && !directory && exists && !supported),
+        (step is Document) == (release_ok && !link && !directory && exists && supported && document),
+        (step is File) == (release_ok && !link && !directory && exists && supported && !document)
 {
     if !release_ok { Probe::Drift }
     else if link { Probe::Alias }
     else if directory { Probe::Directory }
     else if !exists { Probe::Missing }
-    else if !plain { Probe::Irregular }
+    else if !supported { Probe::Irregular }
     else if document { Probe::Document }
     else { Probe::File }
 }

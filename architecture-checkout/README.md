@@ -48,16 +48,20 @@ invocation has a 120 second deadline. Diagnostics and the separate untracked
 output each have a 64 MiB limit. The current projection checks all supported
 paths and modes before prefix selection. It reads policy documents and native
 link targets, validates exact declarations against the same snapshot and omits
-directory aliases. It does not open ordinary source bodies. A local tools pin
-requires a matching SHA-256 archive on every read. Only inventory and execute
-mode are used for ordinary release members. The library never installs files.
+directory aliases. It does not open ordinary source bodies. Unix FIFOs and
+sockets can appear in metadata-only listings. Policy documents, the tools pin
+and the archive require regular bodies. A dangling tools pin fails the read
+even when Git ignores the path. The library authenticates the local archive
+against its SHA-256 pin on every read. Only inventory and execute mode are used
+for ordinary release members. The library never installs files.
 The public fixture reader in `ci-detect` rejects links and lacks these release
 semantics. The repository path automaton follows that crate's policy.
 
 `src/policy.rs` is compiled into the library. Strict Verus checks first lookup,
 the comparator, prefix and segment rules, exact ordered additions given prior
-membership, record acceptance, projection and release decisions, target
-resolution steps, coverage and link outcomes. Git and OS observations, decoding,
+membership, record acceptance, file existence, the distinction between metadata
+and body reads, release decisions, target resolution steps, coverage and link
+outcomes. Git and OS observations, decoding,
 TOML, JSON, regex and archive parsing, hashing, container operations, ordering
 by the standard sort, process cleanup and adapter wiring remain outside that
 proof. Native parser and OS error text can differ from managed diagnostics.

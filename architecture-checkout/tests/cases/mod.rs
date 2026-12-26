@@ -430,16 +430,54 @@ fn directory_aliases_are_validated_then_filtered_without_traversal() {
 }
 
 #[test]
-fn malformed_link_bytes_and_special_files_are_not_regular_inputs() {
+fn malformed_link_bytes_are_rejected() {
     use std::os::unix::ffi::OsStrExt;
     let dir = tempdir().unwrap();
     let root = dir.path();
     let check = || project(root, &Listing::files(&["name"]));
     symlink(std::ffi::OsStr::from_bytes(b"\xff"), root.join("name")).unwrap();
     assert!(check().unwrap_err().message.contains("strict UTF-8"));
-    fs::remove_file(root.join("name")).unwrap();
-    rustix::fs::mkfifoat(rustix::fs::CWD, root.join("name"), rustix::fs::Mode::RUSR).unwrap();
-    assert!(check().unwrap_err().message.contains("not a plain file"));
+}
+
+fn fifo(path: &Path) {
+    rustix::fs::mkfifoat(rustix::fs::CWD, path, rustix::fs::Mode::RUSR).unwrap();
+}
+
+#[test]
+fn ordinary_fifo_contributes_metadata_without_a_reader_or_writer() {
+    let dir = tempdir().unwrap();
+    let root = dir.path();
+    let files = ["D5/input.lean", "ordinary.txt"];
+    write(root, files[0], b"");
+    let input = || Listing::files(&files);
+    let full = files.map(|p| file(root, p));
+    let path = root.join(files[1]);
+    fifo(&path);
+    assert_eq!(
+        declared(root, root, &[], "D5", &input()).unwrap(),
+        full[..1]
+    );
+    assert_eq!(project(root, &input()).unwrap(), full);
+    assert_eq!(tracked(root, &input()).unwrap(), full);
+    fs::remove_file(&path).unwrap();
+    assert_eq!(project(root, &input()).unwrap(), full[..1]);
+    write(root, files[1], b"restored");
+    assert_eq!(project(root, &input()).unwrap(), full);
+}
+
+#[test]
+fn policy_documents_require_regular_bodies_even_outside_the_prefix() {
+    let dir = tempdir().unwrap();
+    let root = dir.path();
+    fs::create_dir(root.join("Meta")).unwrap();
+    fifo(&root.join(MAP));
+    let err = declared(root, root, &[], "D5", &Listing::files(&[MAP])).unwrap_err();
+    assert_eq!(
+        err,
+        Failure::invalid(format!(
+            "non-regular repository entry {MAP} is not a plain file"
+        ))
+    );
 }
 
 const PIN: &str = "Meta/tools-release.json";
@@ -604,4 +642,55 @@ fn a_process_timeout_returns_no_fallback_or_partial_inventory() {
         tracked(root, &Timeout).unwrap_err().kind,
         FailureKind::Timeout
     );
+}
+
+#[test]
+fn dangling_pin_precedes_projection_and_topology_for_ignored_and_indexed_paths() {
+    let dir = tempdir().unwrap();
+    let root = dir.path();
+    let name = "D5/input.lean";
+    write(root, name, b"");
+    fs::create_dir(root.join("Meta")).unwrap();
+    let pin = root.join(PIN);
+    for paths in [vec![name], vec![name, PIN]] {
+        let input = || Listing::files(&paths);
+        let expected = [file(root, name)];
+        assert_eq!(project(root, &input()).unwrap(), expected);
+        symlink("missing", &pin).unwrap();
+        for result in [
+            project(root, &input()),
+            declared(root, root, &[], "D5", &input()),
+            tracked(root, &input()),
+        ] {
+            let error = result.unwrap_err();
+            assert_eq!(error.kind, FailureKind::FileNotFound);
+            assert!(error.message.contains(&pin.display().to_string()));
+        }
+        fs::remove_file(&pin).unwrap();
+        assert_eq!(project(root, &input()).unwrap(), expected);
+        assert_eq!(tracked(root, &input()).unwrap(), expected);
+    }
+}
+
+#[test]
+fn pipe_backed_pin_and_archive_cannot_supply_a_release_body() {
+    let dir = tempdir().unwrap();
+    let root = dir.path();
+    fs::create_dir(root.join("Meta")).unwrap();
+    let pin = root.join(PIN);
+    let error = || tracked(root, &Listing::default()).unwrap_err();
+    fifo(&pin);
+    assert_eq!(error().kind, FailureKind::InvalidOperation);
+    fs::remove_file(&pin).unwrap();
+    fifo(&root.join("pipe"));
+    symlink("../pipe", &pin).unwrap();
+    assert_eq!(error().kind, FailureKind::InvalidOperation);
+    fs::remove_file(&pin).unwrap();
+    let path = archive(root, &["tools/x"]);
+    fs::remove_file(&path).unwrap();
+    fifo(&path);
+    assert_eq!(error().kind, FailureKind::InvalidOperation);
+    fs::remove_file(&path).unwrap();
+    archive(root, &["tools/x"]);
+    assert!(tracked(root, &Listing::default()).unwrap().is_empty());
 }

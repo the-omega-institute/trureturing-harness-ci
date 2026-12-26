@@ -1,19 +1,19 @@
 //! Only the current checkout's authenticated release contributes inventory.
 //! The catalog and its precedence are selected outside this crate.
-use crate::{Failure, FailureKind, Result, policy};
+use crate::{Failure, FailureKind, Result, exists, policy, read_body};
 use flate2::read::MultiGzDecoder;
 use sha2::{Digest, Sha256};
-use std::{collections::HashMap, fs, path::Path};
+use std::{collections::HashMap, path::Path};
 
 // Values encode the archive's owner execute bit. The path-only projection
 // never compares ordinary file contents against the archive.
 pub(super) fn members(root: &Path) -> Result<HashMap<String, bool>> {
     let mut files = HashMap::new();
     let pin = root.join("Meta/tools-release.json");
-    if !pin.is_file() {
+    if !exists(&pin) {
         return Ok(files);
     }
-    let data = fs::read(&pin).map_err(|e| Failure::io(&pin, e))?;
+    let data = read_body(&pin)?;
     let value: serde_json::Value = serde_json::from_slice(&data)
         .map_err(|e| Failure::new(FailureKind::Json, format!("{}: {e}", pin.display())))?;
     let object = value
@@ -40,7 +40,7 @@ pub(super) fn members(root: &Path) -> Result<HashMap<String, bool>> {
     let archive = root
         .join("build/tools-releases")
         .join(format!("{digest}.tar.gz"));
-    let bytes = fs::read(&archive).map_err(|e| Failure::io(&archive, e))?;
+    let bytes = read_body(&archive)?;
     let hash: String = Sha256::digest(&bytes)
         .iter()
         .map(|byte| format!("{byte:02x}"))

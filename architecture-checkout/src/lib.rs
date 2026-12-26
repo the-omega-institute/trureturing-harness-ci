@@ -11,8 +11,10 @@ mod release;
 mod tests;
 
 use std::collections::HashSet;
+use std::io::Read;
+use std::os::unix::fs::{FileTypeExt, OpenOptionsExt};
 use std::path::{Path, PathBuf};
-use std::{fmt, io};
+use std::{fmt, fs, io};
 
 /// One logical key and the physical path selected by the checkout or catalog.
 #[derive(Clone, Debug, Eq, PartialEq)]
@@ -212,6 +214,43 @@ impl Ord for Ordinal {
 }
 
 fn exists(path: &Path) -> bool {
-    // File.Exists excludes a directory (including an alias to a directory).
-    std::fs::metadata(path).map_or_else(|_| path.is_symlink(), |m| !m.is_dir())
+    let meta = fs::metadata(path);
+    policy::file_exists(
+        meta.is_ok(),
+        meta.as_ref().is_ok_and(|m| m.is_dir()),
+        meta.is_err() && path.is_symlink(),
+    )
+}
+
+fn supports_file(meta: &fs::Metadata, body: bool) -> bool {
+    let ty = meta.file_type();
+    policy::supports_file(ty.is_file(), ty.is_fifo(), ty.is_socket(), body)
+}
+
+// Reject special files before open. O_NONBLOCK and a descriptor check also
+// prevent a pipe substituted between the probe and open from stalling a read.
+fn read_body(path: &Path) -> Result<Vec<u8>> {
+    let error = |e| Failure::io(path, e);
+    let check = |meta: fs::Metadata| {
+        if meta.is_dir() {
+            return Err(error(io::ErrorKind::IsADirectory.into()));
+        }
+        if !supports_file(&meta, true) {
+            return Err(Failure::invalid(format!(
+                "non-regular repository entry {} is not a plain file",
+                path.display()
+            )));
+        }
+        Ok(())
+    };
+    check(fs::metadata(path).map_err(error)?)?;
+    let mut input = fs::OpenOptions::new()
+        .read(true)
+        .custom_flags(rustix::fs::OFlags::NONBLOCK.bits() as i32)
+        .open(path)
+        .map_err(error)?;
+    check(input.metadata().map_err(error)?)?;
+    let mut bytes = Vec::new();
+    input.read_to_end(&mut bytes).map_err(error)?;
+    Ok(bytes)
 }
