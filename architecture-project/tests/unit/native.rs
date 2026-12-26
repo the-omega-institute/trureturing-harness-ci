@@ -1710,12 +1710,27 @@ fn entry_export_preserves_each_missing_file_and_its_parent() {
         path: &app,
         ..framework
     };
+    use crate::platform::{PinnedReferences, ReferenceManifest};
+    let pins = PinnedReferences {
+        framework: ReferenceManifest {
+            root: runtime.parent().unwrap(),
+            sha256: [0; 32],
+            files: &[framework],
+        },
+        application: ReferenceManifest {
+            root,
+            sha256: [0; 32],
+            files: &[application],
+        },
+    };
     let run = |plan: &Plan, output: &Path| {
         execute_referenced(plan, input, &[framework], &[application], Some(output))
     };
+    let pinned = |plan: &Plan, output: &Path| execute_pinned(plan, input, pins, Some(output));
     let parent = runtime.parent().unwrap();
     let sibling = parent.join("results");
     assert!(run(&entry, &sibling).is_err());
+    assert!(pinned(&entry, &sibling).is_err());
     assert!(!parent.exists());
     for path in [&program, &project, &app, &runtime] {
         let alias = link.join(path.strip_prefix(root).unwrap());
@@ -1727,6 +1742,7 @@ fn entry_export_preserves_each_missing_file_and_its_parent() {
                 .join("out"),
         ] {
             for _ in 0..2 {
+                assert!(pinned(&entry, &output).is_err());
                 let err = run(&entry, &output).unwrap_err();
                 assert!(err.to_string().contains("inventory input"), "{err}");
                 assert!(!path.exists() && !root.join("gap").exists());
@@ -1738,5 +1754,6 @@ fn entry_export_preserves_each_missing_file_and_its_parent() {
     }
     let safe = root.join("reports");
     assert_eq!(run(&entry, &safe).unwrap().summary.exit, 2);
+    assert_eq!(pinned(&other, &runtime).unwrap().summary.exit, 0);
     assert_eq!(run(&other, &runtime).unwrap().summary.exit, 0);
 }

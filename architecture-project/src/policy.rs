@@ -139,6 +139,109 @@ pub fn same_bytes(left: &[u8], right: &[u8]) -> (equal: bool)
     true
 }
 
+spec fn valid_field(field: &[u8]) -> bool {
+    field.len() > 0 &&
+        forall|i: int| 0 <= i < field.len() ==>
+            #[trigger] field@[i] != 0 && field@[i] != 9 && field@[i] != 10 && field@[i] != 13
+}
+
+/// Fields are nonempty. The wire form has one tab between fields
+/// and one LF after every row. Reject ambiguous input before appending.
+fn manifest_field(out: &mut Vec<u8>, field: &[u8], last: bool) -> (ok: bool)
+    ensures
+        ok == valid_field(field),
+        !ok ==> out@ == old(out)@,
+        ok ==> out@ == (old(out)@ + field@).push(if last { 10u8 } else { 9u8 }),
+{
+    if field.is_empty() { return false; }
+    let mut i = 0;
+    while i < field.len()
+        invariant
+            i <= field.len(),
+            forall|j:int| 0 <= j < i ==>
+                #[trigger] field@[j] != 0 && field@[j] != 9 && field@[j] != 10 && field@[j] != 13,
+        decreases field.len() - i,
+    {
+        if field[i] == 0 || field[i] == 9 || field[i] == 10 || field[i] == 13 {
+            return false;
+        }
+        i += 1;
+    }
+    out.extend_from_slice(field);
+    out.push(if last { 10 } else { 9 });
+    true
+}
+
+/// Byte fields from an ordered reference selection, before any file access.
+#[derive(Clone, Copy)]
+pub(crate) struct ManifestRow<'a> {
+    pub name: &'a [u8],
+    pub identity: &'a [u8],
+    pub mvid: &'a [u8],
+    pub digest: &'a [u8],
+}
+
+spec fn valid_row(scope: &[u8], row: ManifestRow) -> bool {
+    valid_field(scope) && valid_field(row.name) && valid_field(row.identity)
+        && valid_field(row.mvid) && valid_field(row.digest)
+}
+
+spec fn manifest_prefix(scope: Seq<u8>, rows: Seq<ManifestRow>, n: nat) -> Seq<u8>
+    recommends n <= rows.len()
+    decreases n,
+{
+    if n == 0 {
+        Seq::empty()
+    } else {
+        let row = rows[n - 1];
+        let bytes = manifest_prefix(scope, rows, (n - 1) as nat);
+        (((((bytes + scope).push(9u8) + row.name@).push(9u8) + row.identity@).push(9u8)
+            + row.mvid@).push(9u8) + row.digest@).push(10u8)
+    }
+}
+
+/// Encode all valid rows in order. A malformed field rejects the entire group.
+pub(crate) fn manifest_bytes(scope: &[u8], rows: &[ManifestRow]) -> (bytes: Option<Vec<u8>>)
+    ensures
+        (bytes is Some) == (forall|j: int| 0 <= j < rows.len() ==>
+            valid_row(scope, #[trigger] rows@[j])),
+        bytes matches Some(wire) ==> wire@ == manifest_prefix(scope@, rows@, rows@.len()),
+{
+    let mut out = Vec::new();
+    let mut i = 0;
+    while i < rows.len()
+        invariant
+            i <= rows.len(),
+            out@ == manifest_prefix(scope@, rows@, i as nat),
+            forall|j: int| 0 <= j < i ==> valid_row(scope, #[trigger] rows@[j]),
+        decreases rows.len() - i,
+    {
+        let row = &rows[i];
+        if !manifest_field(&mut out, scope, false)
+            || !manifest_field(&mut out, row.name, false)
+            || !manifest_field(&mut out, row.identity, false)
+            || !manifest_field(&mut out, row.mvid, false)
+            || !manifest_field(&mut out, row.digest, true)
+        {
+            assert(!valid_row(scope, rows@[i as int]));
+            return None;
+        }
+        i += 1;
+    }
+    Some(out)
+}
+
+/// Bind the entire ordered input of one group to its independently
+/// supplied digest. No missing or repeated file is admissible here.
+pub(crate) fn manifest_matches(
+    count: usize, distinct: usize, observed: &[u8], expected: &[u8],
+) -> (ok: bool)
+    ensures ok == (count > 0 && count == distinct && expected.len() == 32 &&
+        observed@ == expected@),
+{
+    count != 0 && count == distinct && expected.len() == 32 && same_bytes(observed, expected)
+}
+
 pub(crate) enum ReferenceStep { Read, Reuse, Conflict }
 
 /// Only identical declarations of a path in one scope share a read.
