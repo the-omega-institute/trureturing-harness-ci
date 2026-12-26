@@ -280,4 +280,62 @@ pub fn global_root(token: &[u8]) -> (root: bool)
     equal(token, &keyword)
 }
 
+/// The declaration query retains instance methods too.
+pub fn collect_main(entries_only: bool, is_static: bool) -> (keep: bool)
+    ensures keep == (!entries_only || is_static),
+{
+    !entries_only || is_static
+}
+
+/// The entry query must immediately validate all compilation-wide imports.
+pub fn defer_import(synthetic: bool, global: bool) -> (defer: bool)
+    ensures defer == !(synthetic || global),
+{
+    !synthetic && !global
+}
+
+/// Scope zero holds the compilation-wide imports. The local route starts
+/// at the declaration and reaches zero by following every parent edge.
+pub fn local_route(parents: &[usize], scope: usize) -> (out: Option<Vec<usize>>)
+    ensures
+        out.is_some() ==> ({
+            let path = out.unwrap()@;
+            &&& (path.len() == 0 <==> scope == 0)
+            &&& path.len() > 0 ==> path[0] == scope
+            &&& forall|k: int| 0 <= k < path.len() ==> {
+                let node = #[trigger] path[k];
+                &&& 0 < node < parents.len()
+                &&& parents@[node as int] < node
+                &&& parents@[node as int] == if k+1 < path.len() { path[k+1] } else { 0usize }
+            }
+        }),
+        out.is_none() ==> scope >= parents.len() ||
+            exists|k: int| 0 < k < parents.len() && #[trigger] parents@[k] >= k,
+{
+    let mut path: Vec<usize> = Vec::new();
+    let mut i = scope;
+    while i > 0
+        invariant
+            i <= scope,
+            path.len() == 0 ==> i == scope,
+            path.len() > 0 ==> path@[0] == scope && scope > 0,
+            forall|k: int| 0 <= k < path.len() ==> {
+                let node = #[trigger] path@[k];
+                &&& 0 < node < parents.len()
+                &&& parents@[node as int] < node
+                &&& parents@[node as int] == if k+1 < path.len() { path@[k+1] } else { i }
+            },
+        decreases i,
+    {
+        if i >= parents.len() { return None; }
+        if parents[i] >= i {
+            assert(parents@[i as int] >= i);
+            return None;
+        }
+        path.push(i);
+        i = parents[i];
+    }
+    Some(path)
+}
+
 } // verus!

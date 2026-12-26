@@ -109,6 +109,7 @@ struct Input<'a, 's> {
     path: &'a str,
     source: Source<'s>,
     synthetic: bool,
+    entries_only: bool,
 }
 
 impl<'a> Input<'a, '_> {
@@ -179,6 +180,17 @@ impl<'a> Input<'a, '_> {
         Ok(active)
     }
 
+    fn receiver(&self, n: Node<'_>) -> Result<Name, String> {
+        let receiver = children(n)
+            .find(|c| c.kind() == "receiver_parameter")
+            .ok_or("missing extension receiver")?;
+        let ty = name(self.source, field(receiver, "type")?)?;
+        if children(n).any(|c| c.kind() == "type_parameter_list") {
+            return Err("generic extension receiver".into());
+        }
+        Ok(ty)
+    }
+
     fn method(
         &self,
         n: Node<'_>,
@@ -193,6 +205,9 @@ impl<'a> Input<'a, '_> {
             return Ok(None);
         }
         let modifiers = self.method_modifiers(n)?;
+        if !policy::collect_main(self.entries_only, modifiers.contains(&"static")) {
+            return Ok(None);
+        }
         if n.child_by_field_name("type_parameters").is_some() || modifiers.contains(&"partial") {
             return Err("generic or partial Main requires method normalization".into());
         }
@@ -245,6 +260,7 @@ impl<'a> Compilation<'a> {
                 text,
             },
             synthetic,
+            entries_only: self.entry_plan.is_some(),
         };
         let Some(tree) = parser.parse(text, None) else {
             self.error(Site { path, byte: 0 }, "C# parser stopped");
@@ -294,6 +310,15 @@ impl<'a> Compilation<'a> {
         }
         match n.kind() {
             "using_directive" => {
+                if let Some(plan) = &mut self.entry_plan
+                    && policy::defer_import(input.synthetic, token(n, "global"))
+                {
+                    let local = input
+                        .directive(scope, n)
+                        .map_err(|detail| Diagnostic { site, detail });
+                    plan.locals.entry(scope).or_default().push(local);
+                    return Ok(());
+                }
                 let d = input.directive(scope, n)?;
                 if d.global && self.scopes[scope].parent != Some(0) {
                     return Err("global using inside namespace".into());
@@ -372,13 +397,23 @@ impl<'a> Compilation<'a> {
                         parts: vec![site],
                     },
                 )?;
+                if let Some(plan) = &mut self.entry_plan {
+                    plan.parts.entry(index).or_default().push(scope);
+                }
                 if let Some(list) = children(n).find(|c| c.kind() == "base_list") {
-                    let bases = self.bases.entry(index).or_default();
                     for base in children(list) {
-                        bases.push(Base {
-                            scope,
-                            name: id(s, base),
-                        });
+                        if let Some(plan) = &mut self.entry_plan {
+                            plan.bases.entry(index).or_default().push(entries::Parent {
+                                scope,
+                                site: input.site(base),
+                                name: name(s, base),
+                            });
+                        } else {
+                            self.bases.entry(index).or_default().push(Base {
+                                scope,
+                                name: id(s, base),
+                            });
+                        }
                     }
                 }
                 if owner.is_some()
@@ -400,15 +435,11 @@ impl<'a> Compilation<'a> {
             }
             "extension_declaration" => {
                 let outer = owner.ok_or("extension without a container")?;
-                let receiver = children(n)
-                    .find(|c| c.kind() == "receiver_parameter")
-                    .ok_or("missing extension receiver")?;
-                let ty = name(s, field(receiver, "type")?)?;
-                if children(n).any(|c| c.kind() == "type_parameter_list") {
-                    return Err("generic extension receiver".into());
-                }
+                let strict_receiver = (!input.entries_only)
+                    .then(|| input.receiver(n))
+                    .transpose()?;
+                let first_method = self.methods.len();
                 let group = self.receivers.len();
-                self.receivers.push((site, scope, outer, ty));
                 let body = children(n)
                     .find(|c| c.kind() == "extension_body")
                     .ok_or("missing extension body")?;
@@ -429,8 +460,22 @@ impl<'a> Compilation<'a> {
                         ),
                     }
                 }
+                if let Some(ty) = strict_receiver {
+                    self.receivers.push((site, scope, outer, ty));
+                } else if self.methods.len() != first_method {
+                    let receiver = input.receiver(n);
+                    if receiver.is_err() {
+                        self.methods.truncate(first_method);
+                    }
+                    self.receivers.push((site, scope, outer, receiver?));
+                }
             }
-            "global_statement" => self.output.globals.push(site),
+            "global_statement" => {
+                self.output.globals.push(site);
+                if let Some(plan) = &mut self.entry_plan {
+                    plan.statements.push(scope);
+                }
+            }
             "preproc_if" | "preproc_define" | "preproc_undef" | "extern_alias_directive" => {
                 return Err(format!("unsupported active scope ({})", n.kind()));
             }

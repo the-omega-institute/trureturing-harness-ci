@@ -105,6 +105,9 @@ impl<'a> Compilation<'a> {
     // A simple class base is resolved in the part that declares it, even
     // when every type in the signature is a predefined keyword.
     fn check_bases(&self, id: usize, lookup: Option<&str>) -> Result<(), String> {
+        if let Some(errors) = self.entry_base_errors.get(&id) {
+            return Err(errors.join(", "));
+        }
         let Some(bases) = self.bases.get(&id) else {
             return Ok(());
         };
@@ -167,6 +170,14 @@ impl<'a> Compilation<'a> {
                 return Ok(found.clone());
             }
             self.check_bases(id, Some(head))?;
+            // A class does not inherit nested types from its interfaces.
+            let mut parent = id;
+            while let Some(&base) = self.superclasses.get(&parent) {
+                if let Some(found) = self.get(&qualify(&self.keys[base], head)) {
+                    return Ok(found.clone());
+                }
+                parent = base;
+            }
             owner = t.enclosing.map(|i| i as usize);
         }
         let mut siblings = using;
@@ -365,7 +376,7 @@ impl<'a> Compilation<'a> {
         Ok(s)
     }
 
-    fn ty(
+    pub(super) fn ty(
         &self,
         n: &Name,
         scope: usize,
@@ -379,7 +390,7 @@ impl<'a> Compilation<'a> {
         Ok(s)
     }
 
-    fn import(&mut self, d: Directive<'a>) -> Result<(), String> {
+    pub(super) fn import(&mut self, d: Directive<'a>) -> Result<(), String> {
         let symbol = self.resolve(&d.name, d.scope, None, true)?;
         let ns = matches!(symbol.target, Target::Namespace(_));
         if !policy::import_target(d.alias.is_some(), d.is_static, ns) {
@@ -423,8 +434,15 @@ impl<'a> Compilation<'a> {
         Ok(())
     }
 
-    fn main_method(&self, m: Method<'a>) -> Result<Main<'a>, String> {
-        let bind = |t: &Name| self.ty(t, m.scope, Some(m.owner), false);
+    fn main_method(
+        &self,
+        m: Method<'a>,
+        observe: &mut impl FnMut(&Target),
+    ) -> Result<Main<'a>, String> {
+        let mut bind = |t: &Name| {
+            self.ty(t, m.scope, Some(m.owner), false)
+                .inspect(|symbol| observe(&symbol.target))
+        };
         let bases = self.check_bases(m.owner, None);
         let result = bind(&m.result);
         let arguments: Vec<_> = m.parameters.iter().map(|(_, ty)| bind(ty)).collect();
@@ -493,7 +511,7 @@ impl<'a> Compilation<'a> {
         })
     }
 
-    pub(super) fn bind(&mut self) {
+    pub(super) fn bind_imports(&mut self) {
         let mut directives = std::mem::take(&mut self.directives);
         directives.sort_by_key(|d| !d.global);
         for d in directives {
@@ -502,10 +520,16 @@ impl<'a> Compilation<'a> {
                 self.error(site, detail)
             }
         }
+    }
+
+    pub(super) fn bind_members(&mut self, mut observe: impl FnMut(&Target)) {
         for (index, (site, scope, outer, ty)) in
             std::mem::take(&mut self.receivers).into_iter().enumerate()
         {
-            match self.ty(&ty, scope, Some(outer), false) {
+            match self
+                .ty(&ty, scope, Some(outer), false)
+                .inspect(|s| observe(&s.target))
+            {
                 Ok(s) => self.output.extensions.push(Extension {
                     id: (self.output.types.len() + index) as u64,
                     qualified_name: format!(
@@ -521,7 +545,7 @@ impl<'a> Compilation<'a> {
         }
         for m in std::mem::take(&mut self.methods) {
             let site = m.site;
-            match self.main_method(m) {
+            match self.main_method(m, &mut observe) {
                 Ok(method) => self.output.mains.push(method),
                 Err(detail) => self.error(site, detail),
             }

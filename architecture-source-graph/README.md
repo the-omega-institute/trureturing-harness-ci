@@ -62,8 +62,11 @@ There is no general C# compiler or diagnostic equivalence guarantee.
 
 ## Declaration and entry sites
 
-Call `binding::declarations(sources, implicit_usings, references)` once on
-the complete ordered selection. Pass decoded source texts and the caller's
+For a strict declaration index call
+`binding::declarations(sources, implicit_usings, references)`. For executable
+discovery use `binding::entry_sites` with the same inputs. Call either
+query once on the complete ordered selection, including libraries.
+Pass decoded source texts and the caller's
 explicit synthetic global imports. [Entry discovery](https://github.com/the-omega-institute/trureturing-tools/blob/372fa6de8bc85967fceddb2be5e3226894c80fa1/tools/tests/StrataLint.ArchitectureTests/ProductionReachability/ProductionSourceGraph.cs#L315-L327)
 includes System.Collections.Immutable among eight imports. The
 [type census](https://github.com/the-omega-institute/trureturing-tools/blob/372fa6de8bc85967fceddb2be5e3226894c80fa1/tools/tests/StrataLint.ArchitectureTests/ProductionReachability/ProductionTestOnlyTypePolicy.cs#L225-L236)
@@ -105,13 +108,39 @@ ambiguous. Repeated imports of the same construction agree. Displays
 escape reserved identifiers and render multidimensional ranks as in
 `string[*,*]`. The display is never an identity key.
 
-* #1027 owns project inclusion, executable selection, ordering and the
-  assertion. Keep every static member in `mains` belonging to that
-  executable, including overloads. Use its normalized `display`. Keep
-  every `globals` site in the selected project. Offsets are UTF-8 bytes.
-  Within a Main modifier list, balanced literal `#if true` and `#if false`
-  regions contribute only active modifiers. Unsupported guards and
-  alternative branches in that list fail the query.
+### Executable discovery
+
+The [entry query](src/binding/entries.rs) returns every ordinary static
+Main overload in source order, including static extension methods, and a
+site per global statement. Locations use the original path and UTF-8 byte
+offset. It does not select a winning signature. #1027 owns project
+inclusion, executable ownership, sorting, first missing project and
+the final ordered assertion. Instance methods stay available in the
+strict declaration index. Only active modifiers count inside balanced
+literal `#if true` and `#if false` regions. Unknown guards fail the query.
+
+Both queries parse all sources and index all source types before resolving
+names. Every global import and the entire synthetic tree apply to the entry
+query. Local imports are bound outside-in along lexical parent scopes,
+once per region. Two blocks declaring the same namespace have separate
+imports. Roots include the scopes of global statements and all parts of
+entry owners. Dependencies include containing types, base declarations,
+signature types, constructed owners and arguments, array elements and
+selected extension receivers. Each reached declaration activates all of its
+parts. A local import in an unrelated region cannot preempt the caller's
+assertion. A syntax error or a declaration conflict still invalidates
+the index. Relevant errors remain ordered and no partial result escapes.
+
+The entry query resolves simple source class inheritance for unqualified
+nested type lookup, nearest base first. Implemented interfaces do not
+supply inherited class members. Cycles, competing bases, unavailable
+metadata inheritance, constructed class bases and base lists on nested
+or generic owners are outside this projection and produce diagnostics.
+The strict query keeps its own base rules and validates every local import
+and receiver, including those outside the entry dependencies.
+
+### Strict declaration consumers
+
 * #1028 can associate all Main facts with any part by `owner`. A nested
   source type and a framework type with the same simple name have distinct
   identities. Only a direct System.String array element satisfies the
@@ -124,7 +153,7 @@ escape reserved identifiers and render multidimensional ranks as in
   have different domains. Do not use one to recover a failed query on the
   other.
 
-The query checks simple base names on a class that declares Main. It
+The strict query checks simple base names on a class that declares Main. It
 does not bind a general inheritance graph, arbitrary member signatures,
 method bodies, simple-name uses or invocations. It rejects
 unsupported declaration contexts including conditional type declarations,
@@ -151,8 +180,11 @@ access compatibility, projection of bound declaration indices to paths,
 and required or forbidden membership. For declaration binding it checks
 partial compatibility, literal global qualification, using target
 categories, agreement of imported candidate IDs at one lookup level,
-guarded modifiers and the direct array element condition. Verus checks
-these decisions on supplied facts. Parsing, escape decoding, scope and
+guarded modifiers and the direct array element condition. The entry
+projection verifies static filtering, global import retention and the
+complete path from each chosen lexical scope to the root. Verus checks
+these decisions on supplied facts. Selection of dependency roots,
+inheritance graph construction and member resolution remain trusted. Parsing, escape decoding, scope and
 delegate lookup, constructing and interning targets, reference authority,
 sorting, diagnostic rendering and runner integration remain outside the
 proof. The small graph scans declarations per reference. Full reference

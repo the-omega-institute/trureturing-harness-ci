@@ -1,7 +1,10 @@
 //! Compilation-wide declaration binding. This projection cannot supply the
 //! simple-name and invocation traversals required by a reference census.
+mod entries;
 mod parse;
 mod resolve;
+
+pub use entries::{EntryMethod, EntrySites, entry_sites};
 
 use crate::{Source, policy, syntax};
 use std::collections::{HashMap, HashSet};
@@ -195,6 +198,10 @@ struct Method<'a> {
 #[derive(Default)]
 struct Compilation<'a> {
     output: Declarations<'a>,
+    entry_plan: Option<entries::Plan<'a>>,
+    // Source class edges established by the entry projection.
+    superclasses: HashMap<usize, usize>,
+    entry_base_errors: HashMap<usize, Vec<String>>,
     errors: Diagnostics<'a>,
     scopes: Vec<Scope>,
     symbols: Vec<Symbol>,
@@ -412,7 +419,19 @@ pub fn declarations<'a>(
     implicit_usings: &str,
     references: &[&str],
 ) -> Result<Declarations<'a>, Diagnostics<'a>> {
-    let mut c = Compilation::default();
+    query(sources, implicit_usings, references, None)
+}
+
+fn query<'a>(
+    sources: &[Source<'a>],
+    implicit_usings: &str,
+    references: &[&str],
+    entry_plan: Option<entries::Plan<'a>>,
+) -> Result<Declarations<'a>, Diagnostics<'a>> {
+    let mut c = Compilation {
+        entry_plan,
+        ..Compilation::default()
+    };
     let mut paths = HashMap::new();
     let meta = Site {
         path: "<references>",
@@ -456,7 +475,12 @@ pub fn declarations<'a>(
         c.parse(&mut parser, source.relative_path, source.text, false);
     }
     c.parse(&mut parser, "ImplicitUsings.g.cs", implicit_usings, true);
-    c.bind();
+    c.bind_imports();
+    if let Some(plan) = c.entry_plan.take() {
+        plan.bind(&mut c);
+    } else {
+        c.bind_members(|_| {});
+    }
     if c.errors.0.is_empty() {
         c.output
             .imports
