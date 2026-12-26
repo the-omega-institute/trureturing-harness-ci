@@ -158,10 +158,18 @@ fn live_first_with_ordinal_names_and_ordered_registration_only_for_exact_checkou
                 .is_empty()
         );
     }
+    // The two logical Git names can share a physical file on a case-insensitive volume.
     fs::remove_file(root.join("src/a")).unwrap();
+    if root.join("src/A").try_exists().unwrap() {
+        fs::remove_file(root.join("src/A")).unwrap();
+    }
     assert_eq!(
-        declared(root, root, &issued, "src", &input()).unwrap()[4],
-        issued[1]
+        declared(root, root, &issued, "src", &input()).unwrap(),
+        live[2..5]
+            .iter()
+            .chain(&issued[1..4])
+            .cloned()
+            .collect::<Vec<_>>()
     );
     let git = input();
     assert_eq!(tracked(root, &git).unwrap(), live[3..]);
