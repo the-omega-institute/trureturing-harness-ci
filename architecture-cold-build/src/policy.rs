@@ -31,6 +31,29 @@ pub enum Step {
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Next { Run(Step), Pass, Exit, Single, Nonempty }
 
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum GitFault { Launch, Timeout, Invalid }
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum GitResult { LaunchFailed, InventoryTimeout, SetupTimeout, InvalidOperation }
+
+pub fn git_result(step: Step, fault: GitFault) -> (result: GitResult)
+    ensures
+        result is LaunchFailed <==> fault is Launch,
+        result is InvalidOperation <==> fault is Invalid,
+        result is SetupTimeout <==> fault is Timeout && (step is Init || step is Add),
+        result is InventoryTimeout <==> fault is Timeout && !(step is Init || step is Add),
+{
+    match fault {
+        GitFault::Launch => GitResult::LaunchFailed,
+        GitFault::Invalid => GitResult::InvalidOperation,
+        GitFault::Timeout => match step {
+            Step::Init | Step::Add => GitResult::SetupTimeout,
+            _ => GitResult::InventoryTimeout,
+        },
+    }
+}
+
 // Declared path equality and Read text equality must succeed before continuing.
 // These use the architecture-policy byte and ordered collection comparators.
 pub fn advance(step: Step, exit: i32, count: usize) -> (next: Next)

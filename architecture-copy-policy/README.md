@@ -33,11 +33,14 @@ IDs and count distinct methods within the selected assembly. The full set has
 five IDs and two methods. Continue after each failed case. `evaluate(inputs)`
 runs the same five cases when per-case timing is unnecessary.
 
-Only `Passed` satisfies a selected row. Preserve assertion failures, invalid
-operations, execution errors and infrastructure skips separately. A timeout
-produces `Skipped` with the original hang-guard prefix. An exporter without
-a skip variant needs an explicit runner decision before integration. The
-runner must check outcomes directly, including when no report is requested.
+Only `Passed` satisfies a selected row. A rejected checkout scan uses
+`FailureKind::AssertTrueWithMessage` and preserves decoded stdout, including
+empty or whitespace-only text. Other assertions use `FailureKind::Assertion`.
+A native Git start failure returns `LaunchFailed` with the full exception
+message. Count it as an executed failure and forward the message unchanged.
+Preflight and fixture I/O errors remain `Error`. A timeout returns `Skipped`
+with the original hang-guard prefix. The ordinary fact and theory treat that
+exception as a failure. Check outcomes directly even without a report.
 
 ## Process and verification boundaries
 
@@ -51,7 +54,8 @@ directory removal errors up to 40 attempts and preserves an earlier failure.
 The adapter does not sweep other invocations' scratch directories.
 
 Verus checks the compiled policy functions for scan arguments, initial step,
-state transitions, exit precedence, exact witness search and stream bounds.
+state transitions, exit precedence, assertion kind, launch failure classification,
+message preservation, exact witness search and stream bounds.
 The runner, Git, path resolution, process control, timestamps, filesystem,
 UTF-8 replacement, message rendering and invocation of the steps remain
 outside the proof. Rust tests use mocks for executable boundaries. The

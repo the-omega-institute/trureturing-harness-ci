@@ -24,9 +24,24 @@ pub struct Inputs<'a> {
 #[derive(Clone, Debug, Eq, PartialEq)]
 pub enum Outcome {
     Passed,
-    Failed { kind: FailureKind, message: String },
-    Error { message: String },
-    Skipped { message: String },
+    Failed {
+        kind: FailureKind,
+        message: String,
+    },
+    /// An executed Git call failed to start. Includes the exception type.
+    LaunchFailed {
+        message: String,
+    },
+    /// A direct inventory call timed out outside the setup hang guard.
+    InventoryTimeout {
+        message: String,
+    },
+    Error {
+        message: String,
+    },
+    Skipped {
+        message: String,
+    },
 }
 
 #[derive(Clone, Debug, Eq, PartialEq)]

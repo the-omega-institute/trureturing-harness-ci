@@ -41,10 +41,16 @@ Each projection streams the complete index and separately enumerates untracked
 paths. Each Git read has 120 seconds and a 64 MiB diagnostic limit. The untracked
 listing also has a 64 MiB stdout bound. This fixture has no release pin,
 registered overlays or declared links. Init and add have a 300-second hang guard
-and 1 MiB per stream. Their timeout alone returns `Skipped`. An inventory timeout
-or launch failure returns `Error`. A nonzero setup exit fails the numeric
-assertion. Inventory errors retain their diagnostic. The first failed assertion
-ends the method. A retry creates a new repository.
+and 1 MiB per stream. Their timeout alone returns `Skipped` with the raw
+hang-guard reason. The ordinary fact treats that exception as a failure.
+
+A native Git start failure returns `LaunchFailed`. An inventory timeout returns
+`InventoryTimeout`. Count both as executed failures. Each message includes its
+exception type. Forward it unchanged. The timeout retains the process snapshot
+and renders its recorded inner exception when available. An invalid caller
+path remains an execution error. A nonzero setup exit fails the numeric
+assertion. Other inventory errors retain their diagnostic. The first failed
+assertion ends the method. A retry creates a new repository.
 
 ## Verification and recovery
 
@@ -52,7 +58,7 @@ The [registered checks](../.chrono-harness/projects.json) run the Rust tests
 with mocked external boundaries and verify [production decisions](src/policy.rs)
 with strict Verus. These cover exact pin, type and field selection given decoded
 inputs, literal flags, budget priority, path prefixes, step transitions, counts,
-exit codes and cleanup retry decisions. The shared architecture policy supplies
+exit codes, Git fault classification by step and cleanup retry decisions. The shared architecture policy supplies
 verified ordered and byte comparisons and hang predicates. Trust boundaries
 include the issued identities, hash computation, metadata and text decoding,
 process and filesystem observations, diagnostic rendering and runner binding.

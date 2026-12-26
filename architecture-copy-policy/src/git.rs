@@ -51,6 +51,29 @@ fn command(git: &Path, root: &Path, args: &[&str], fixture: bool) -> Command {
     cmd
 }
 
+fn launch_failure(git: &Path, root: &Path, error: io::Error) -> Outcome {
+    let raw = error.to_string();
+    let native = error.raw_os_error();
+    let message = match native {
+        Some(code) => {
+            let reason = raw
+                .strip_suffix(&format!(" (os error {code})"))
+                .unwrap_or(&raw);
+            format!(
+                "System.ComponentModel.Win32Exception : An error occurred trying to start process '{}' with working directory '{}'. {reason}",
+                git.display(),
+                root.display()
+            )
+        }
+        None => format!(
+            "could not start {} in {}: {raw}",
+            git.display(),
+            root.display()
+        ),
+    };
+    policy::launch_failure(native.is_some(), message)
+}
+
 pub(super) fn run(
     git: &Path,
     root: &Path,
@@ -65,13 +88,7 @@ pub(super) fn run(
     }
     let mut child = command(git, root, args, fixture)
         .spawn()
-        .map_err(|e| Outcome::Error {
-            message: format!(
-                "could not start {} in {}: {e}",
-                git.display(),
-                root.display()
-            ),
-        })?;
+        .map_err(|e| launch_failure(git, root, e))?;
     let deadline = Instant::now() + timeout;
     let result = (|| {
         let out = child
