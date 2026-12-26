@@ -29,6 +29,8 @@
     "research-amend-tests",
     "compile-proof",
     "compile-proof-tests",
+    "native-cache-project",
+    "native-cache-project-tests",
     "trx-writer",
     "trx-writer-tests",
     "architecture-copy-policy",
@@ -98,6 +100,43 @@
           "argv": [
             "-c",
             "cd compile-proof && exec cargo test --locked -j2"
+          ]
+        }
+      }
+    },
+    {
+      "id": "native-cache-project",
+      "kind": "production",
+      "language": "rust",
+      "root": "native-cache-project",
+      "test_project": "native-cache-project-tests",
+      "actions": {
+        "build": {
+          "operation": "build.native-cache-project",
+          "tool": "sh",
+          "argv": [
+            "-c",
+            "cd native-cache-project && exec cargo build --release --locked -j2"
+          ]
+        }
+      }
+    },
+    {
+      "id": "native-cache-project-tests",
+      "kind": "test",
+      "language": "rust",
+      "root": "native-cache-project/tests",
+      "tests_for": "native-cache-project",
+      "test_groups": {
+        "native-cache-project-tests": "execute"
+      },
+      "actions": {
+        "execute": {
+          "operation": "test.native-cache-project",
+          "tool": "sh",
+          "argv": [
+            "-c",
+            "cd native-cache-project && cargo test --locked -j2 && mkdir -p target && exec verus --crate-type=lib --no-cheating --no-external-by-default src/policy.rs -o target/libnative_cache_policy.rlib"
           ]
         }
       }
