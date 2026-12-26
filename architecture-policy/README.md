@@ -6,7 +6,38 @@ registration checks and five production assembly checks from
 archive, managed runtime, result writer or host configuration. The five
 assembly checks require managed assembly files as input data.
 
-## Calling contract
+## Dispatch one selected case
+
+Call [dispatch::execute](src/dispatch.rs) with the selected canonical test
+ID, checkout, assembly directory, registered source paths and an enumeration
+callback. Place the call inside that case's timing interval. The callback
+returns ordered logical names and physical paths. Request a fresh list on
+every call, even when the scope repeats.
+
+| Request | Required enumeration |
+| --- | --- |
+| `Current` | Architecture test projection including selected registered sources |
+| `DeclaredTests` | Architecture test projection under `tools/tests/` |
+| `DeclaredD5` | Architecture test projection under `D5/` |
+| `Tracked` | Engine tracked paths and applicable release files before registration adds absent paths |
+
+The D5 check reads the current projection before the declared D5 list.
+The workflow exemption compares tracked names from one test enumeration
+against content from a second. The Compile input check uses the current
+projection. The two other registration checks use the engine enumeration.
+Direct solution, project and assembly checks do not request enumeration.
+Resolve registered paths first, even if a selected file is missing.
+
+`Ok(None)` means the ID is outside these tables. A duplicate ID or a failed
+enumeration cannot supply an observation. A selected test may itself
+report a read failure. Validate each returned observation
+against the full selected identity and record its outcome before continuing.
+The caller owns fail-closed handling of unresolved selections, authentication,
+Git reads, timers and any requested report. Verus checks exact byte matching
+at each table position and unique selection. Table construction, binding
+each callback to its scope, I/O and the sequence of calls are tested.
+
+## Immutable input snapshots
 
 Resolve and authenticate the selected files before invoking the library.
 Pass absolute physical paths and slash-separated repository names. Preserve
@@ -22,7 +53,8 @@ Do not convert enumeration or selection errors into empty lists.
 | `solution` | Selected `tools/StrataLint.sln` |
 | `functional`, `architecture`, `scribe` | Selected `tools/tests/<name>/<name>.csproj` for `StrataLint.Tests`, `StrataLint.ArchitectureTests`, `StrataLint.Scribe.Tests` respectively |
 
-Iterate `METHODS` and call `method.execute(inputs)` inside each timed execution.
+For a fixed snapshot, iterate `METHODS` and call `method.execute(inputs)`.
+This convenience API uses the same test list for both exemption reads.
 `evaluate(inputs)` executes the same array in order when individual timing
 is unnecessary. Each observation carries the assembly, fully qualified
 class, method, display name, test ID and first outcome. An error in one

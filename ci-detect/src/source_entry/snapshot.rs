@@ -392,6 +392,17 @@ fn collect(
     } else {
         None
     };
+    project(root, paths, read_body, tracked, untracked, release)
+}
+
+pub(super) fn project(
+    root: &Path,
+    paths: Option<Vec<String>>,
+    read_body: fn(&str) -> bool,
+    tracked: Vec<git::Row>,
+    untracked: Vec<String>,
+    release: Option<Arc<IndexMap<String, archive::Member>>>,
+) -> Result<Snapshot> {
     let selected = if let Some(files) = &release {
         git_projection::select_members(files.keys().cloned().collect(), paths.unwrap_or_default())
             .map_err(|_| "invalid native Git scope")?

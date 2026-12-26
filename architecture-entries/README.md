@@ -1,10 +1,10 @@
 # Executable entries in production projects
 
-For native ArchitectureTests, call `METHODS[0].execute(files)` inside
+For native ArchitectureTests, call `METHODS[0].execute(files, references)` inside
 one timing interval for
 [TrackedDotnetExecutableEntryPointsAreEnumerated](https://github.com/the-omega-institute/trureturing-tools/blob/372fa6de8bc85967fceddb2be5e3226894c80fa1/tools/tests/StrataLint.ArchitectureTests/ProductionReachability/RetiredLedgerSurfaceTests.cs#L15-L26).
 The result carries the original assembly, class, method, display name, full
-test ID and outcome. A failed call retains its category and first diagnostic.
+test ID and outcome. Preserve the full message and the typed outcome.
 The library writes no reports, spawns no processes and keeps no results
 between calls.
 
@@ -26,6 +26,9 @@ The [original graph](https://github.com/the-omega-institute/trureturing-tools/bl
 defines a small subset of project evaluation. Load every case-sensitive
 `tools/**/*.csproj` outside `tools/tests/` in input order, including libraries.
 Use the checked XML and text readers of [architecture-policy](../architecture-policy).
+For property values, discard XML whitespace-only text runs between markup
+unless the nearest inherited `xml:space` setting is `preserve`. Keep CDATA
+and mixed content, then concatenate descendant text in document order.
 Any trimmed `Exe` or `WinExe` output marks an executable. Any trimmed
 case-insensitive `false` disables default descendants. Explicit unqualified
 `Compile Include` attributes add paths independently. Conditions, Remove
@@ -44,36 +47,43 @@ A mismatch uses the shared ordered collection diagnostic.
 
 ## Declaration boundary
 
-Pass the whole selection to [architecture-source-graph](../architecture-source-graph).
-Its closed subset supports ordinary static methods and has no global
-statements. Use each returned method's name, display and declaring path.
-When that graph reports unsupported syntax, discard the incomplete graph
-and inspect the entire selection for explicit declarations and globals.
-Only a complete pass supplies descriptions. The graph's current subset
-excludes the original array signatures, so those source catalogs require
-this declaration pass.
+The caller supplies trusted, distinct, fully qualified metadata type names
+with CLR generic arity as `references: &[&str]`. The caller must resolve
+and authenticate the [platform references](https://github.com/the-omega-institute/trureturing-tools/blob/372fa6de8bc85967fceddb2be5e3226894c80fa1/tools/tests/StrataLint.ArchitectureTests/ProductionReachability/ProductionSourceGraph.cs#L305-L325)
+before execution. A missing catalog is an acquisition error. A subset
+can change lookup or hide ambiguity. The test fixture contains only the
+names required for its examples.
 
-The C# grammar supplies declaration sites and global statements. The
-visitor reads explicit namespace and containing type names, modifiers,
-identifier values, built-in parameter types and array ranks. It ignores
-local functions, comments, strings, calls and explicit interface methods.
-Each eligible declaration belongs to its own source path. A library-only
-source contributes no entry. Every selected tree must parse.
+After all required reads, an empty executable set yields an empty
+description sequence. If the first executable owns no selected source,
+it necessarily lacks an entry. In both cases the result is independent
+of binding. Otherwise pass all selected sources together with the eight
+implicit imports to [binding::entry_sites](../architecture-source-graph/src/binding.rs).
+Use each returned method's effective static flag, canonical display and
+source path. Include static extension members and keep global statements
+by path. All declarations and global imports participate. Bind local
+imports in relevant scopes and follow signature dependencies. An unused
+local import in an unrelated file cannot decide the assertion.
+Resolution of qualified and aliased types, identifier escapes,
+shadowing and literal guards around modifiers belongs to that binder.
 
-The visitor has no symbol resolver. Conditional declarations, generic
-entry owners and methods, parameter modifiers and named parameter types
-including `System.String[]` and aliases can require semantic facts. They
-produce `UnsupportedSyntax` with the source and byte offset. Full support
-requires the shared source graph to expose active, normalized ordinary
-methods with declaring path, static flag, identifier and C# diagnostic
-display, plus global statement paths. This library does not establish
-equivalence for rejected syntax, compiler recovery or shadowing.
+Return one `architecture_entries::Observation`. Match its `Outcome` directly.
 
-`InvalidOperation` covers unreadable files, escaping includes and missing
-entries. The include diagnostic retains the rejected pattern. XML errors
-use the shared reader's category and detail. The caller must preserve
-the full failure even when recording a single failed outcome in the
-project execution plan.
+| Outcome | Meaning | Single-case plan |
+| --- | --- | --- |
+| `Passed` | The actual ordered descriptions matched. | Executed, exit 0 |
+| `Failed { kind, message }` | File, project XML, include, missing entry or assertion failure. Preserve the shared category and detail. | Executed, exit 1 |
+| `Error { message }` | Binding could not complete. Preserve every ordered diagnostic, including paths and byte offsets. | Unexecuted, exit 2 |
+
+Binding errors discard the entire index. There is no alternate syntax
+walk. The binder has a limited [declaration domain](../architecture-source-graph/README.md).
+The binder can recover matching ordinary class declarations even when
+they omit `partial`. Keep their entry sites until each method has been
+assigned to its executable owners. Equal descriptions within a project
+collapse to one entry. A different signature or project remains distinct.
+Incompatible declaration kinds, unsupported guards, generic Main methods
+and unsupported parameter modifiers can prevent evaluation. Full compiler
+recovery and binding of arbitrary C# programs remain outside this contract.
 
 ## Verification and recovery
 
@@ -83,12 +93,13 @@ Run `cargo fmt --check`, `cargo clippy --locked --all-targets --all-features
 `--crate-type=lib --no-cheating --no-external-by-default src/policy.rs`
 and a private output path. The verified functions decide path scope,
 default and explicit inclusion, segment normalization, glob tokenization
-and matching, executable flags, the method predicate and the first
+and matching, whitespace retention on individual text runs, executable
+flags, the method predicate, first-project source ownership and the first
 executable with neither kind of entry. The shared ordered assertion uses
 the verified first difference in architecture-policy.
 
 Trust boundaries include the input catalog, decoding and XML parser,
-UTF-16 conversion, syntax trees, declaration extraction, source ownership
+run boundaries, UTF-16 conversion, metadata, binding, source ownership
 collection, counting, display construction, sorting and deduplication.
 Restore the affected input and call the method again to recover. The
 library has no installation hook, persistent index or independent package.

@@ -5,16 +5,18 @@
 #![forbid(unsafe_code)]
 
 mod diagnostic;
+pub mod dispatch;
+use dispatch::{FileCheck, Lookup, Query};
 mod policy;
 mod projects;
 mod scans;
 mod workflow;
 
-/// Shared ordered assertion and checked XML access for the architecture runner.
-pub use diagnostic::ordered;
-pub use projects::{document, expanded_element};
-
+pub use diagnostic::{list as collection, ordered as assert_ordered, quoted};
 use policy::Encoding;
+pub use policy::equal;
+pub use projects::{document, expanded_element};
+pub use scans::unrouted_hang_guard_calls;
 use std::path::Path;
 
 /// One candidate, with its repository identity and actual selected file.
@@ -73,7 +75,7 @@ fn fail(message: impl Into<String>) -> Check {
     Err((FailureKind::Assertion, message.into()))
 }
 
-/// Decode a selected text file using the architecture reader.
+/// Read a candidate with the same BOM and text decoding as the architecture scans.
 pub fn read(path: &Path) -> Result<String, (FailureKind, String)> {
     read_text(path, false).map(|(_, text)| text)
 }
@@ -207,7 +209,7 @@ pub struct Method {
     pub class_name: &'static str,
     pub method_name: &'static str,
     pub test_id: &'static str,
-    check: fn(Inputs<'_>) -> Check,
+    check: FileCheck,
 }
 
 impl Method {
@@ -218,7 +220,7 @@ impl Method {
             self.class_name,
             self.method_name,
             self.test_id,
-            (self.check)(inputs),
+            self.check.snapshot(inputs),
         )
     }
 }
@@ -244,12 +246,13 @@ fn observe(
 }
 
 macro_rules! method {
-    ($class:literal, $method:literal, $id:literal, $check:expr) => {
+    ($class:literal, $method:literal, $id:literal, $check:expr $(, $query:expr)?) => {
         Method {
             class_name: concat!("StrataLint.ArchitectureTests.", $class),
             method_name: $method,
             test_id: $id,
             check: $check,
+            $(query: $query,)?
         }
     };
 }
@@ -263,79 +266,92 @@ pub const METHODS: [Method; 13] = [
         "HangGuardRoutingTests",
         "EveryHangGuardBudgetGoesThroughTheSkipClassifyingRunner",
         "fa387231-1f11-8429-8a9c-67c42731fa3f",
-        |i| scans::hang(i.files)
+        FileCheck::Scan(Query::Current, scans::hang)
     ),
     method!(
         "BoundedProcessRunnerBudgetTests",
         "ThirtySecondHangBudgetHasNoScatteredRepresentatives",
         "5ef3592d-ec45-0608-83ee-db244edf3aae",
-        |i| scans::budget(i.files)
+        FileCheck::Scan(Query::Current, scans::budget)
     ),
     method!(
         "BoundedProcessRunnerBudgetTests",
         "TestScratchWallClockBridgeHasOneExactLocationPerCapability",
         "16dd256e-544b-6d8d-6be4-d3e931fa9a49",
-        |i| scans::bridge(i.files)
+        FileCheck::Scan(Query::Current, scans::bridge)
     ),
     method!(
         "ColdBuildBudgetReviewLineTests",
         "EnumerateDeclaredReturnsEveryTrackedFileUnderThePrefix",
         "ff1d93c7-5cdb-cb53-a990-baa65a850e4c",
-        |i| scans::complete(i.files, i.d5)
+        FileCheck::Compare(Query::Current, Query::DeclaredD5, scans::complete)
     ),
     method!(
         "ColdBuildBudgetReviewLineTests",
         "DeclaredD5LeanFilesIncludeTheProtectedFrontier",
         "5cb0751b-0cfd-e6f0-2eec-e25201b6dde0",
-        |i| scans::frontier(i.d5)
+        FileCheck::Scan(Query::DeclaredD5, scans::frontier)
     ),
     method!(
         "WorkflowTestProhibitionTests",
         "TheScanSurfaceActuallyEnumeratesTheTestTree",
         "91f56d77-ce55-3fdc-5d28-961b9b8f4df3",
-        |i| workflow::surface(i.tests)
+        FileCheck::Scan(Query::DeclaredTests, workflow::surface)
     ),
     method!(
         "WorkflowTestProhibitionTests",
         "EveryExemptionIsStillPresentAndStillNeedsIt",
         "9ebdeb86-f2d1-d53a-146a-13071f13be65",
-        |i| workflow::exemption(i.tests)
+        FileCheck::Compare(
+            Query::DeclaredTests,
+            Query::DeclaredTests,
+            workflow::exemption
+        )
     ),
     method!(
         "WorkflowTestProhibitionTests",
         "SyntheticWorkflowFixturesAreNotFlagged",
         "b361f0e6-f94f-45e4-3f02-761e48a81e69",
-        |i| workflow::synthetic(i.tests)
+        FileCheck::Scan(Query::DeclaredTests, workflow::synthetic)
     ),
     method!(
         "WorkflowTestProhibitionTests",
         "NoTestSourceReadsTheRealWorkflow",
         "9a0f14d0-3e19-9a48-d7d1-74fbb1cda8be",
-        |i| workflow::real(i.tests)
+        FileCheck::Scan(Query::DeclaredTests, workflow::real)
     ),
     method!(
         "TestProjectTopologyPolicyTests",
         "CanonicalSolutionIncludesTruthOwnedTestProjectExactlyOnce",
         "ffab3fc8-c00f-df72-953e-dcc68031a305",
-        |i| projects::solution(i.solution)
+        FileCheck::Direct(Lookup::Solution, projects::solution)
     ),
     method!(
         "DependencyDirectionTests",
         "FunctionalTestsReferenceOnlyCliEngineAndScribe",
         "7bfadc72-2ba6-e34a-410e-640b107f2e9e",
-        |i| projects::references(i.functional, projects::FUNCTIONAL)
+        FileCheck::Direct(Lookup::Functional, |path| projects::references(
+            path,
+            projects::FUNCTIONAL
+        ))
     ),
     method!(
         "DependencyDirectionTests",
         "ArchitectureTestsReferenceOnlyDeclaredDependencies",
         "a2511c49-9ee2-e665-26ce-26c7f804d131",
-        |i| projects::references(i.architecture, projects::ARCHITECTURE)
+        FileCheck::Direct(Lookup::Architecture, |path| projects::references(
+            path,
+            projects::ARCHITECTURE
+        ))
     ),
     method!(
         "DependencyDirectionTests",
         "ScribeTestsReferenceOnlyEngineAndScribe",
         "6e3f9a08-0e02-29b8-ce0b-0121a293febd",
-        |i| projects::references(i.scribe, projects::SCRIBE)
+        FileCheck::Direct(Lookup::Scribe, |path| projects::references(
+            path,
+            projects::SCRIBE
+        ))
     ),
 ];
 

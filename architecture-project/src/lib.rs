@@ -1,5 +1,7 @@
 //! Installed ArchitectureTests project and its TRX evidence reader.
 pub mod execution;
+pub mod filter;
+pub mod native;
 pub mod policy;
 mod sources;
 

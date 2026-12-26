@@ -159,10 +159,44 @@ pub fn executable(value: &[u8]) -> (take: bool)
     exactly(value, "Exe".as_bytes()) || exactly(value, "WinExe".as_bytes())
 }
 
-pub fn entry(name: &[u8], is_static: bool, ordinary: bool) -> (take: bool)
-    ensures take == (name@ == "Main".spec_bytes() && is_static && ordinary),
+pub fn entry(name: &[u8], is_static: bool) -> (take: bool)
+    ensures take == (name@ == "Main".spec_bytes() && is_static),
 {
-    is_static && ordinary && exactly(name, "Main".as_bytes())
+    is_static && exactly(name, "Main".as_bytes())
+}
+
+/// Binding a reference to a missing project can fail. When the first
+/// executable owns no source, its empty entry set is already conclusive.
+pub fn first_has_source(owners: &[&[usize]]) -> (found: bool)
+    ensures found == (exists|i:int| 0 <= i < owners.len() &&
+        (#[trigger] owners@[i])@.contains(0usize)),
+{
+    let mut i = 0;
+    while i < owners.len()
+        invariant
+            i <= owners.len(),
+            forall|k:int| 0 <= k < i ==> !(#[trigger] owners@[k])@.contains(0usize),
+        decreases owners.len() - i,
+    {
+        let row = owners[i];
+        let mut j = 0;
+        while j < row.len()
+            invariant
+                i < owners.len(), row == owners@[i as int], j <= row.len(),
+                forall|k:int| 0 <= k < j ==> #[trigger] row@[k] != 0,
+            decreases row.len() - j,
+        {
+            if row[j] == 0 {
+                assert(row@.contains(0usize));
+                assert(owners@[i as int]@.contains(0usize));
+                return true;
+            }
+            j += 1;
+        }
+        assert(!row@.contains(0usize));
+        i += 1;
+    }
+    false
 }
 
 /// Input order here is executable project order after ordinal sorting.

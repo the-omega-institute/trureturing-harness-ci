@@ -71,6 +71,12 @@ fn checkout_reads_every_time_and_uses_only_exit_one() -> io::Result<()> {
         (0, b"tools/example.txt:1:# cp -c source destination\n"),
         (0, b"tools/example.txt:1:\"-c\", \"-R\"\n"),
         (128, b""),
+        (128, b" \t\r\n  "),
+        (
+            128,
+            b"System.ComponentModel.Win32Exception : text from grep",
+        ),
+        (0, b"\n"),
         (2, b"invalid\xff\x80\n"),
         (1, b""),
     ] {
@@ -94,7 +100,13 @@ fn checkout_reads_every_time_and_uses_only_exit_one() -> io::Result<()> {
         if exit == 1 {
             assert_eq!(row.outcome, Outcome::Passed);
         } else {
-            assert_eq!(assertion(row), String::from_utf8_lossy(stdout));
+            assert_eq!(
+                row.outcome,
+                Outcome::Failed {
+                    kind: FailureKind::AssertTrueWithMessage,
+                    message: String::from_utf8_lossy(stdout).into_owned(),
+                }
+            );
         }
     }
     assert!(checkout.path().read_dir()?.next().is_none());
@@ -262,10 +274,22 @@ fn launch_and_fixture_faults_are_local_and_a_later_case_still_runs() -> io::Resu
     let rows = evaluate(inputs);
     let mut observed = std::collections::HashSet::new();
     for row in rows {
-        assert!(matches!(row.outcome, Outcome::Error { .. }));
+        let Outcome::LaunchFailed { message } = row.outcome else {
+            panic!("expected a native launch failure for {row:?}");
+        };
+        assert!(message.starts_with(&format!(
+            "System.ComponentModel.Win32Exception : An error occurred trying to start process '{}' with working directory '",
+            inputs.git.display()
+        )));
+        assert!(message.ends_with("'. No such file or directory"));
         assert!(observed.insert(row.test_id));
     }
     assert_eq!(observed, CASES.map(Case::test_id).into_iter().collect());
+    let row = Case::Checkout.execute(Inputs {
+        git: Path::new("relative"),
+        ..inputs
+    });
+    assert!(matches!(row.outcome, Outcome::Error { .. }));
     let mut dir = None;
     let row = Case::Committed.execute_with(tmp.path(), |root, args| {
         dir = Some(root.to_owned());
@@ -280,6 +304,44 @@ fn launch_and_fixture_faults_are_local_and_a_later_case_still_runs() -> io::Resu
     assert!(matches!(row.outcome, Outcome::Error { .. }));
     let row = Case::Checkout.execute_with(tmp.path(), |_, _| output(1, b""));
     assert_eq!(row.outcome, Outcome::Passed);
+    Ok(())
+}
+
+#[test]
+fn denied_launch_has_a_complete_message_and_late_failure_stops_the_fixture() -> io::Result<()> {
+    let tmp = tempfile::tempdir()?;
+    let git = tmp.path().join("git");
+    fs::write(&git, b"")?;
+    let row = Case::Checkout.execute(Inputs {
+        checkout: tmp.path(),
+        git: &git,
+    });
+    let expected = Outcome::LaunchFailed {
+        message: format!(
+            "System.ComponentModel.Win32Exception : An error occurred trying to start process '{}' with working directory '{}'. Permission denied",
+            git.display(),
+            tmp.path().display()
+        ),
+    };
+    assert_eq!(row.outcome, expected);
+    let mut calls = 0;
+    let mut fixture = None;
+    let row = Case::Staged.execute_with(tmp.path(), |root, args| {
+        calls += 1;
+        if args == ADD {
+            fixture = Some(root.to_owned());
+            Err(expected.clone())
+        } else {
+            output(i32::from(args == GREP), b"")
+        }
+    });
+    assert_eq!(calls, 4);
+    assert_eq!(row.outcome, expected);
+    assert!(!fixture.unwrap().exists());
+    assert!(matches!(
+        policy::launch_failure(false, "invalid command".into()),
+        Outcome::Error { .. }
+    ));
     Ok(())
 }
 

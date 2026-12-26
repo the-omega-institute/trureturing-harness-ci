@@ -1,0 +1,14 @@
+System.Boolean
+System.Collections.Generic.List`1
+System.Collections.Immutable.ImmutableArray`1
+System.Console
+System.IO.File
+System.Int32
+System.Int64
+System.Linq.Enumerable
+System.Net.Http.HttpClient
+System.Object
+System.String
+System.Threading.Tasks.Task
+System.Threading.Thread
+System.Void

@@ -1,0 +1,52 @@
+name: Admission judge producer
+on:
+  pull_request:
+    paths:
+      - 'admission-judge-producer/**'
+      - '.github/workflows/admission-judge-producer.yml'
+      - '.config/mise/conf.d/chrono-harness.toml'
+  push:
+    branches: [dev]
+    paths:
+      - 'admission-judge-producer/**'
+      - '.github/workflows/admission-judge-producer.yml'
+      - '.config/mise/conf.d/chrono-harness.toml'
+permissions:
+  contents: read
+jobs:
+  command:
+    strategy:
+      matrix:
+        include:
+          - runner: ubuntu-24.04
+            platform: linux-x86_64
+          - runner: ubuntu-24.04-arm
+            platform: linux-aarch64
+          - runner: macos-15
+            platform: macos-aarch64
+    runs-on: ${{ matrix.runner }}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+        with:
+          persist-credentials: false
+      - uses: jdx/mise-action@138657d3802327733c2c415677eb495ff96a46ca
+        if: matrix.platform != 'linux-aarch64'
+        with:
+          version: 2026.11.12
+          install: false
+          cache: false
+      - name: Build and test the native judge-producer suite
+        working-directory: admission-judge-producer
+        run: |
+          cargo fmt --check
+          cargo clippy --locked --all-targets --all-features -- -D warnings
+          cargo test --locked -j2
+          cargo build --release --locked -j2
+      - name: Verify judge-producer assertions and reporting decisions
+        if: matrix.platform != 'linux-aarch64'
+        run: |
+          rustup toolchain install 1.95.0 --profile minimal
+          mise trust
+          mise install http:verus
+          "$(mise which verus)" --crate-type=lib --no-cheating --no-external-by-default \
+            admission-judge-producer/src/policy.rs -o "$RUNNER_TEMP/judge-producer-policy.rlib"

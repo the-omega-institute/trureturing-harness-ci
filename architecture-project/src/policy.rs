@@ -186,6 +186,68 @@ pub(crate) fn methods(rows: &[Identity]) -> (count: usize)
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Outcome { Passed, Failed, Skipped, Error }
 
+/// These are the events of an ordinary xUnit fact or theory. A guard
+/// exception is unhandled here. An actual adapter skip is a different event.
+#[derive(Debug, PartialEq, Eq)]
+pub enum CaseResult {
+    Passed,
+    Assertion(String),
+    AssertTrueWithMessage(String),
+    LaunchFailed(String),
+    InventoryTimeout(String),
+    InvalidOperation(String),
+    ArgumentOutOfRange(String),
+    UnsupportedSyntax(String),
+    HangGuard(String),
+    Error(String),
+}
+
+impl CaseResult {
+    pub fn verdict(&self) -> (state: Outcome)
+        ensures
+            (state is Passed) == (self is Passed),
+            (state is Error) == (self is Error),
+            (state is Failed) == !(self is Passed || self is Error),
+            self is HangGuard ==> state is Failed,
+            self is LaunchFailed || self is InventoryTimeout || self is AssertTrueWithMessage
+                ==> state is Failed,
+            !(state is Skipped),
+    {
+        match self {
+            CaseResult::Passed => Outcome::Passed,
+            CaseResult::Error(_) => Outcome::Error,
+            CaseResult::Assertion(_) | CaseResult::InvalidOperation(_) |
+            CaseResult::AssertTrueWithMessage(_) | CaseResult::LaunchFailed(_) |
+            CaseResult::InventoryTimeout(_) |
+            CaseResult::ArgumentOutOfRange(_) | CaseResult::UnsupportedSyntax(_) |
+            CaseResult::HangGuard(_) => Outcome::Failed,
+        }
+    }
+}
+
+#[derive(Debug, Default, PartialEq, Eq)]
+pub(crate) struct Counts {
+    pub passed: usize,
+    pub failed: usize,
+    pub errors: usize,
+}
+
+/// A report contains errors as rows. The execution summary excludes
+/// them from its executed case and distinct method counts.
+pub(crate) fn matches_export(expected: &Counts, actual: &Counts, selected: usize, total: usize)
+    -> (ok: bool)
+    ensures ok == (0 < selected && selected == total &&
+        actual.passed == expected.passed && actual.failed == expected.failed &&
+        actual.errors == expected.errors &&
+        expected.passed as int + expected.failed as int + expected.errors as int == selected),
+{
+    selected != 0 && selected == total &&
+    expected.passed == actual.passed && expected.failed == actual.failed &&
+    expected.errors == actual.errors &&
+    expected.passed <= selected && expected.failed <= selected - expected.passed &&
+    expected.errors == selected - expected.passed - expected.failed
+}
+
 pub(crate) fn executed(state: Outcome) -> (done: bool)
     ensures done == (state is Passed || state is Failed)
 {
@@ -229,5 +291,159 @@ pub(crate) fn execution_exit(expected: usize, rows: &[Outcome]) -> (exit: Option
         i += 1;
     }
     Some(if failed { 1 } else if skipped { 2 } else { 0 })
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(crate) enum Comparison {
+    Equal,
+    NotEqual,
+    Contains,
+    NotContains,
+}
+
+pub open spec fn match_at(text: Seq<u8>, needle: Seq<u8>, i: int) -> bool {
+    0 <= i && i + needle.len() <= text.len() && text.subrange(i, i + needle.len()) == needle
+}
+
+/// Check a substring of the case-folded field. Empty needles match at zero.
+pub(crate) fn contains_bytes(text: &[u8], needle: &[u8]) -> (found: bool)
+    ensures found == (exists|i:int| match_at(text@, needle@, i)),
+{
+    if needle.is_empty() {
+        assert(text@.subrange(0, 0) =~= needle@);
+        assert(match_at(text@, needle@, 0));
+        return true;
+    }
+    let mut i = 0usize;
+    while i < text.len()
+        invariant
+            needle.len() > 0,
+            i <= text.len(),
+            forall|k: int| k < i ==> !match_at(text@, needle@, k),
+        decreases text.len() - i,
+    {
+        if needle.len() > text.len() - i {
+            assert forall|j:int| !match_at(text@, needle@, j) by {};
+            return false;
+        }
+        if same_bytes(&text[i..i + needle.len()], needle) {
+            assert(match_at(text@, needle@, i as int));
+            return true;
+        }
+        assert(!match_at(text@, needle@, i as int));
+        i += 1;
+    }
+    assert forall|j:int| !match_at(text@, needle@, j) by {};
+    false
+}
+
+/// An absent property has no positive match, including on a trait-free case.
+pub(crate) fn accepts(op: Comparison, field: Option<&[u8]>, needle: &[u8]) -> (yes: bool)
+    ensures
+        yes == match field {
+            None => op == Comparison::NotEqual || op == Comparison::NotContains,
+            Some(s) => match op {
+                Comparison::Equal => s@ == needle@,
+                Comparison::NotEqual => s@ != needle@,
+                Comparison::Contains => exists|i:int| match_at(s@, needle@, i),
+                Comparison::NotContains => forall|i:int| !match_at(s@, needle@, i),
+            },
+        },
+{
+    match field {
+        None => matches!(op, Comparison::NotEqual | Comparison::NotContains),
+        Some(s) => match op {
+            Comparison::Equal => same_bytes(s, needle),
+            Comparison::NotEqual => !same_bytes(s, needle),
+            Comparison::Contains => contains_bytes(s, needle),
+            Comparison::NotContains => !contains_bytes(s, needle),
+        },
+    }
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(crate) enum Join {
+    And,
+    Or,
+}
+
+/// Track the only fast-filter constructor failure reachable after a
+/// successful reduction. Before its first condition the VSTest builder
+/// checks the first join against a default equality operation. A leading
+/// OR survives that check even if all later conditions use inequality.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(crate) enum FastFilter {
+    Start,
+    LeadingOr,
+    Other,
+}
+
+impl FastFilter {
+    pub(crate) fn join(self, op: Join) -> (next: Self)
+        ensures
+            next != Self::Start,
+            (next == Self::LeadingOr) == (op == Join::Or && self != Self::Other),
+    {
+        match (self, op) {
+            (Self::Start | Self::LeadingOr, Join::Or) => Self::LeadingOr,
+            _ => Self::Other,
+        }
+    }
+
+    pub(crate) fn condition(self, op: Comparison) -> (next: Self)
+        ensures
+            next != Self::Start,
+            (next == Self::LeadingOr) == (self == Self::LeadingOr && op == Comparison::NotEqual),
+    {
+        match (self, op) {
+            (Self::LeadingOr, Comparison::NotEqual) => Self::LeadingOr,
+            _ => Self::Other,
+        }
+    }
+}
+
+/// An open group is a barrier. Equal precedence is left associative.
+pub(crate) fn reduce_before(top: Option<Join>, incoming: Join) -> (reduce: bool)
+    ensures reduce == (top == Some(Join::And) ||
+        (top == Some(Join::Or) && incoming == Join::Or)),
+{
+    match top {
+        Some(Join::And) => true,
+        Some(Join::Or) => matches!(incoming, Join::Or),
+        None => false,
+    }
+}
+
+/// Keep the positions of the canonical identities, even for overlapping sets.
+pub(crate) fn combine(left: &mut [bool], right: &[bool], op: Join) -> (ok: bool)
+    ensures
+        ok == (old(left).len() == right.len()),
+        left.len() == old(left).len(),
+        !ok ==> left@ == old(left)@,
+        ok ==> forall|i:int| 0 <= i < right.len() ==>
+            #[trigger] left@[i] == if op == Join::And {
+                old(left)@[i] && right@[i]
+            } else {
+                old(left)@[i] || right@[i]
+            },
+{
+    if left.len() != right.len() { return false; }
+    let mut i = 0usize;
+    while i < left.len()
+        invariant
+            i <= left.len() == right.len() == old(left).len(),
+            forall|j:int| i <= j < right.len() ==> #[trigger] left@[j] == old(left)@[j],
+            forall|j:int| 0 <= j < i ==> #[trigger] left@[j] ==
+                if op == Join::And { old(left)@[j] && right@[j] }
+                else { old(left)@[j] || right@[j] },
+        decreases left.len() - i,
+    {
+        left[i] = match op {
+            Join::And => left[i] && right[i],
+            Join::Or => left[i] || right[i],
+        };
+        i += 1;
+    }
+    true
 }
 }

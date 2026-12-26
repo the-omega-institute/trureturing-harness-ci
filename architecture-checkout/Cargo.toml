@@ -1,0 +1,19 @@
+[package]
+name = "architecture-checkout"
+version = "0.1.0-alpha.1"
+edition = "2024"
+license = "Apache-2.0"
+publish = false
+
+[dependencies]
+flate2 = "1"
+regex = "1"
+rustix = { version = "1", features = ["process", "event", "fs"] }
+serde_json = "1"
+sha2 = "0.11"
+tar = { version = "0.4.47", default-features = false }
+toml = { version = "0.9", default-features = false, features = ["parse", "std", "serde"] }
+verus_builtin_macros = "=0.0.0-2026-11-22-0344"
+
+[dev-dependencies]
+tempfile = "3"

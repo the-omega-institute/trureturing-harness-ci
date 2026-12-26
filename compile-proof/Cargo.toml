@@ -1,0 +1,26 @@
+[package]
+name = "trureturing-admission"
+version = "0.1.0-alpha.1"
+edition = "2024"
+license = "Apache-2.0"
+publish = false
+
+[lib]
+path = "src/policy.rs"
+
+[dependencies]
+flate2 = "1"
+tar = "0.4"
+libc = "0.2"
+regex = "1"
+roxmltree = "=0.21.2"
+serde_json = "1"
+sha2 = "0.11"
+signal-hook = "0.3"
+tempfile = "3"
+verus_builtin_macros = "=0.0.0-2026-11-22-0344"
+
+[[test]]
+name = "command"
+path = "tests/command.rs"
+harness = false

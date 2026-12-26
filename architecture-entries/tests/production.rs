@@ -1,7 +1,11 @@
 //! Drive the same method and file reader as the project runner.
-use architecture_entries::METHODS;
-use architecture_policy::{FailureKind, File, Observation, Outcome};
+use architecture_entries::{METHODS, Observation, Outcome};
+use architecture_policy::{FailureKind, File};
 use std::{fs, path::PathBuf};
+
+fn references() -> Vec<&'static str> {
+    include_str!("references.txt").lines().collect()
+}
 
 const APP: &str = "<Project><OutputType>Exe</OutputType></Project>";
 const CLI: &str = "tools/StrataLint.Cli/StrataLint.Cli.csproj";
@@ -48,6 +52,10 @@ impl Repository {
     }
 
     fn run(&self) -> Observation {
+        self.run_with(&references())
+    }
+
+    fn run_with(&self, refs: &[&str]) -> Observation {
         let files: Vec<_> = self
             .files
             .iter()
@@ -56,17 +64,28 @@ impl Repository {
                 full_path: path,
             })
             .collect();
-        METHODS[0].execute(&files)
+        METHODS[0].execute(&files, refs)
     }
 
     fn pass(&self) {
         assert_eq!(self.run().outcome, Outcome::Passed);
     }
 
+    fn errors(&self, witness: &str) {
+        let row = self.run();
+        let Outcome::Error { message } = row.outcome else {
+            panic!(
+                "expected binding error for {witness}, got {:?}",
+                row.outcome
+            )
+        };
+        assert!(message.contains(witness), "{message}");
+    }
+
     fn fails(&self, expected: FailureKind, witness: &str) {
         let observed = self.run();
         let Outcome::Failed { kind, message } = observed.outcome else {
-            panic!("accepted {witness}")
+            panic!("expected failure for {witness}, got {:?}", observed.outcome)
         };
         assert_eq!(kind, expected, "{message}");
         assert!(message.contains(witness), "{message}");
@@ -207,14 +226,11 @@ fn global_statements_reach_comparison_and_empty_executables_fail_first() {
 }
 
 #[test]
-fn aliases_and_qualified_names_need_the_shared_semantic_graph() {
+fn aliases_and_qualified_names_use_the_shared_entry_sites() {
     let mut repo = Repository::new();
     for (using, ty) in [("", "System.String"), ("using S = System.String;", "S")] {
         repo.put(MAIN, &format!("{using} namespace StrataLint.Cli; class Program {{ static void Main({ty}[] args) {{}} }}"));
-        repo.fails(
-            FailureKind::UnsupportedSyntax,
-            "named type requires semantic facts",
-        );
+        repo.pass();
         repo.put(MAIN, PROGRAM);
         repo.pass();
     }
@@ -226,9 +242,23 @@ fn distinct_is_per_description_and_includes_the_owning_project() {
     let second = "tools/StrataLint.Cli/Other.cs";
     repo.put(second, PROGRAM);
     repo.pass();
+    repo.put(second, &PROGRAM.replace("string[] args", "int value"));
+    repo.fails(FailureKind::Assertion, "Collections differ");
+    repo.put(second, &PROGRAM.replace("static class", "struct"));
+    let Outcome::Error { message } = repo.run().outcome else {
+        panic!("incompatible declaring kinds must fail binding");
+    };
+    assert!(message.contains("conflicting declarations of StrataLint.Cli.Program"));
+    assert!(message.contains(MAIN) && message.contains(second));
+    repo.put(second, "// no entry");
+    repo.pass();
+    let partial = PROGRAM.replace("static class", "static partial class");
+    repo.put(MAIN, &partial);
+    repo.put(second, &partial);
+    repo.pass();
     repo.put(
         second,
-        "namespace StrataLint.Cli; class Program { static int Main() => 1; }",
+        "namespace StrataLint.Cli; static partial class Program { static int Main() => 1; }",
     );
     repo.fails(FailureKind::Assertion, "Collections differ");
     repo.put(second, "// no entry");
@@ -270,14 +300,15 @@ fn declaration_names_and_static_interface_implementations() {
 #[test]
 fn incomplete_or_conditional_declarations_report_the_source_and_recover() {
     let mut repo = Repository::new();
+    repo.put(MAIN, "class Program<T> {static void Main(){}}");
+    repo.fails(FailureKind::Assertion, "Collections differ");
     for broken in [
         "class Program { static void Main(",
         "#if DEBUG\nclass P {static void Main(){}}\n#endif",
-        "class Program<T> {static void Main(){}}",
         "class Program {static void Main<T>(){}}",
     ] {
         repo.put(MAIN, broken);
-        repo.fails(FailureKind::UnsupportedSyntax, MAIN);
+        repo.errors(MAIN);
         repo.put(MAIN, PROGRAM);
         repo.pass();
     }
@@ -328,5 +359,250 @@ fn project_values_respect_xml_reader_whitespace_boundaries() {
         }
     }
     repo.put(CLI, APP);
+    repo.pass();
+}
+
+#[test]
+fn extension_and_conditional_modifiers_use_the_bound_static_flag() {
+    let mut repo = Repository::new();
+    let extra = "tools/StrataLint.Cli/Extra.cs";
+    let extension = "namespace N; public static class Extensions {
+        extension(string s) { public static int Main(int a) => 42; }
+    }";
+    repo.put(extra, extension);
+    repo.fails(FailureKind::Assertion, "Collections differ");
+    repo.put(extra, &extension.replace("static int", "int"));
+    repo.pass();
+
+    let conditional = "namespace StrataLint.Cli; public class Program {
+        public
+#if false
+        static
+#endif
+        int Main(string[] args) => 0;
+    }";
+    repo.put(MAIN, conditional);
+    repo.fails(FailureKind::InvalidOperation, CLI);
+    repo.put(MAIN, &conditional.replace("false", "true"));
+    repo.pass();
+    repo.put(MAIN, PROGRAM);
+    let other = conditional.replace("Program", "Other");
+    repo.put(extra, &other);
+    repo.pass();
+    repo.put(extra, &other.replace("false", "true"));
+    repo.fails(FailureKind::Assertion, "Collections differ");
+    repo.put(extra, &other.replace("false", "UNKNOWN"));
+    repo.errors(extra);
+    repo.put(extra, &other);
+    repo.pass();
+}
+
+#[test]
+fn shadowed_names_and_unrelated_parameter_types_cannot_supply_the_expected_entry() {
+    let mut repo = Repository::new();
+    let other = "tools/StrataLint.Cli/Other.cs";
+    repo.put(
+        other,
+        "namespace StrataLint.Cli.System; public class String {}",
+    );
+    repo.pass();
+    repo.put(MAIN, &PROGRAM.replace("string", "System.String"));
+    repo.fails(FailureKind::Assertion, "Collections differ");
+    repo.put(MAIN, &PROGRAM.replace("string", "global::System.String"));
+    repo.pass();
+    repo.put(other, "namespace Example; public class Value {}");
+    for bound in ["Example.Value", "System.Int32"] {
+        repo.put(
+            MAIN,
+            &format!("using S = {bound}; {}", PROGRAM.replace("string", "S")),
+        );
+        repo.fails(FailureKind::Assertion, "Collections differ");
+    }
+    repo.put(
+        MAIN,
+        &PROGRAM.replace("string", "\n/// documentation\nstring"),
+    );
+    repo.pass();
+    repo.put(MAIN, &PROGRAM.replace("Main", "Ma\u{200c}in"));
+    repo.pass();
+}
+
+#[test]
+fn metadata_errors_preserve_identity_and_all_diagnostics_across_recovery() {
+    let mut repo = Repository::new();
+    let expected = repo.run();
+    let mut refs = references();
+    refs.retain(|name| *name != "System.String");
+    let missing = repo.run_with(&refs);
+    let Outcome::Error { message } = &missing.outcome else {
+        panic!("{missing:?}")
+    };
+    assert!(message.contains(MAIN), "{message}");
+    assert!(message.contains("System.String"), "{message}");
+    assert!(
+        message.contains("tools/StrataLint.FileMap/Program.cs"),
+        "{message}"
+    );
+    assert_eq!(missing.assembly, expected.assembly);
+    assert_eq!(missing.class_name, expected.class_name);
+    assert_eq!(missing.method_name, expected.method_name);
+    assert_eq!(missing.test_id, expected.test_id);
+    assert_eq!(missing.display_name, expected.display_name);
+    repo.pass();
+    refs.extend(["System.String", "System.Int32"]);
+    let duplicate = repo.run_with(&refs);
+    let Outcome::Error { message } = &duplicate.outcome else {
+        panic!("{duplicate:?}")
+    };
+    assert!(message.contains("<references>"), "{message}");
+    assert!(message.contains("System.Int32"), "{message}");
+    repo.pass();
+    repo.put(
+        "tools/StrataLint.Cli/Other.cs",
+        "namespace X { public class Value {} } namespace Y { public class Value {} }",
+    );
+    repo.put(
+        MAIN,
+        &format!("using X; using Y; {}", PROGRAM.replace("string", "Value")),
+    );
+    repo.errors("ambiguous imported type Value");
+    repo.put(MAIN, PROGRAM);
+    assert_eq!(repo.run(), expected);
+}
+
+#[test]
+fn conclusive_missing_entry_follows_all_reads_and_precedes_unrelated_binding() {
+    let mut repo = Repository::new();
+    repo.put("tools/A/a.csproj", APP);
+    repo.put("tools/Lib/lib.csproj", "<P/>");
+    repo.put(
+        "tools/Lib/File.cs",
+        "global using Missing.Namespace; class T {}",
+    );
+    repo.fails(FailureKind::InvalidOperation, "tools/A/a.csproj");
+    fs::remove_file(&repo.files.last().unwrap().1).unwrap();
+    repo.fails(FailureKind::InvalidOperation, "blob-12");
+    repo.put("tools/Lib/File.cs", "using Missing.Namespace; class T {}");
+    repo.put("tools/A/a.csproj", "<P/>");
+    repo.put("tools/Z/z.csproj", APP);
+    repo.fails(FailureKind::InvalidOperation, "tools/Z/z.csproj");
+    repo.put(
+        "tools/Lib/File.cs",
+        "global using Missing.Namespace; class T {}",
+    );
+    repo.errors("tools/Lib/File.cs");
+    repo.put("tools/Lib/File.cs", "class T {}");
+    repo.fails(FailureKind::InvalidOperation, "tools/Z/z.csproj");
+    repo.put("tools/Z/z.csproj", "<P/>");
+    repo.pass();
+}
+
+#[test]
+fn escaped_global_requires_a_namespace_alias() {
+    let mut repo = Repository::new();
+    let body = PROGRAM.replace("string", "@global::System.String");
+    repo.put(MAIN, &body);
+    repo.errors("unknown alias global");
+    repo.put(MAIN, PROGRAM);
+    repo.pass();
+}
+
+#[test]
+fn escaped_global_uses_the_declared_alias_target() {
+    let mut repo = Repository::new();
+    let body = PROGRAM.replace("string", "@global::System.String");
+    repo.put(
+        "tools/StrataLint.Cli/Other.cs",
+        "namespace Example.System; public class String {}",
+    );
+    repo.put(MAIN, &format!("using @global = Example; {body}"));
+    repo.fails(FailureKind::Assertion, "Collections differ");
+    repo.put(MAIN, &PROGRAM.replace("string", "global::System.String"));
+    repo.pass();
+}
+
+#[test]
+fn local_imports_in_an_unrelated_library_do_not_determine_executable_entries() {
+    let mut repo = Repository::new();
+    let support = "tools/Library/Support.cs";
+    let other = "tools/StrataLint.Scribe/Program.cs";
+    let scribe =
+        "namespace StrataLint.Scribe; class ScribeProgram { static void Main(string[] args) {} }";
+    repo.put("tools/Library/Library.csproj", "<Project/>");
+    repo.put(support, "using StrataLint.Cli; class Support {}");
+    repo.pass();
+    repo.put(
+        CLI,
+        r#"<P>
+        <OutputType>Exe</OutputType>
+        <EnableDefaultCompileItems>false</EnableDefaultCompileItems>
+        <Compile Include="../StrataLint.Scribe/**/*.cs"/>
+    </P>"#,
+    );
+    repo.fails(FailureKind::Assertion, "Collections differ");
+    repo.put(other, &scribe.replace("Main(", "Run("));
+    repo.fails(FailureKind::InvalidOperation, CLI);
+    repo.put(other, scribe);
+    repo.fails(FailureKind::Assertion, "Collections differ");
+    repo.put(CLI, APP);
+    repo.pass();
+}
+
+#[test]
+fn global_and_signature_imports_still_affect_entry_binding() {
+    let mut repo = Repository::new();
+    let support = "tools/Library/Support.cs";
+    repo.put("tools/Library/Library.csproj", "<Project/>");
+    repo.put(support, "global using S = System.String;");
+    repo.put(MAIN, &PROGRAM.replace("string", "S"));
+    repo.pass();
+    repo.put(support, "global using S = System.Int32;");
+    repo.fails(FailureKind::Assertion, "Collections differ");
+    repo.put(support, "global using S = Missing.Type;");
+    repo.errors(support);
+    repo.put(support, "using StrataLint.Unrelated; class Support {}");
+    repo.put(
+        MAIN,
+        &format!("using S = Missing.Type; {}", PROGRAM.replace("string", "S")),
+    );
+    repo.errors(MAIN);
+    repo.put(MAIN, PROGRAM);
+    repo.pass();
+}
+
+#[test]
+fn constructed_imports_and_a_real_escaped_alias_preserve_original_targets() {
+    let mut repo = Repository::new();
+    repo.put(MAIN, "global using @global = global::System;
+        public class String {}
+        namespace StrataLint.Cli { static class Program { static void Main(@global::String[] a) {} } }");
+    repo.pass();
+    let source = "using static X.Outer<int>; using static X.Outer<string>;
+        namespace X { public class Outer<T> { public class Inner {} } }
+        namespace StrataLint.Cli { class Program { static void Main(Inner[] args) {} } }";
+    repo.put(MAIN, source);
+    repo.errors("ambiguous");
+    repo.put(MAIN, &source.replace("using static X.Outer<string>;", ""));
+    repo.fails(FailureKind::Assertion, "Collections differ");
+    repo.put(MAIN, PROGRAM);
+    repo.pass();
+}
+
+#[test]
+fn scoped_value_overloads_are_counted_only_for_their_executable_owner() {
+    let mut repo = Repository::new();
+    let library = "tools/Lib/Extra.cs";
+    repo.put("tools/Lib/Lib.csproj", "<Project/>");
+    let extra =
+        "namespace N; ref struct V {} static class E { static int Main(this scoped V x) => 0; }";
+    repo.put(library, extra);
+    repo.pass();
+    repo.put(library, "");
+    let cli = "tools/StrataLint.Cli/Extra.cs";
+    repo.put(cli, extra);
+    repo.fails(FailureKind::Assertion, "Collections differ");
+    repo.put(cli, &extra.replace("scoped V", "scoped Missing"));
+    repo.errors("unresolved name Missing");
+    repo.put(cli, "");
     repo.pass();
 }

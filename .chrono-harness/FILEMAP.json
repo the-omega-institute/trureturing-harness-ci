@@ -10,6 +10,159 @@
       "edges": []
     },
     {
+      "path": ".github/workflows/compile-proof.yml",
+      "owner": "host",
+      "surface": "product",
+      "cost": "unmeasured",
+      "edges": []
+    },
+    {
+      "path": "compile-proof/.gitignore",
+      "owner": "host",
+      "surface": "product",
+      "cost": "unmeasured",
+      "edges": []
+    },
+    {
+      "path": "compile-proof/Cargo.lock",
+      "owner": "compile-proof",
+      "surface": "product",
+      "cost": "unmeasured",
+      "edges": [
+        {
+          "kind": "test-execution",
+          "to": "test:compile-proof-tests"
+        }
+      ]
+    },
+    {
+      "path": "compile-proof/Cargo.toml",
+      "owner": "compile-proof",
+      "surface": "product",
+      "cost": "unmeasured",
+      "edges": [
+        {
+          "kind": "test-execution",
+          "to": "test:compile-proof-tests"
+        }
+      ]
+    },
+    {
+      "path": "compile-proof/README.md",
+      "owner": "host",
+      "surface": "documentation",
+      "cost": "unmeasured",
+      "edges": []
+    },
+    {
+      "path": "compile-proof/rust-toolchain.toml",
+      "owner": "compile-proof",
+      "surface": "product",
+      "cost": "unmeasured",
+      "edges": [
+        {
+          "kind": "test-execution",
+          "to": "test:compile-proof-tests"
+        }
+      ]
+    },
+    {
+      "path": "compile-proof/src/bin/package-compile-proof.rs",
+      "owner": "compile-proof",
+      "surface": "product",
+      "cost": "unmeasured",
+      "edges": [
+        {
+          "kind": "test-execution",
+          "to": "test:compile-proof-tests"
+        }
+      ]
+    },
+    {
+      "path": "compile-proof/src/bin/resolve-framework.rs",
+      "owner": "compile-proof",
+      "surface": "product",
+      "cost": "unmeasured",
+      "edges": [
+        {
+          "kind": "test-execution",
+          "to": "test:compile-proof-tests"
+        }
+      ]
+    },
+    {
+      "path": "compile-proof/src/capture.rs",
+      "owner": "compile-proof",
+      "surface": "product",
+      "cost": "unmeasured",
+      "edges": [
+        {
+          "kind": "test-execution",
+          "to": "test:compile-proof-tests"
+        }
+      ]
+    },
+    {
+      "path": "compile-proof/src/darwin.rs",
+      "owner": "compile-proof",
+      "surface": "product",
+      "cost": "unmeasured",
+      "edges": [
+        {
+          "kind": "test-execution",
+          "to": "test:compile-proof-tests"
+        }
+      ]
+    },
+    {
+      "path": "compile-proof/src/inputs.rs",
+      "owner": "compile-proof",
+      "surface": "product",
+      "cost": "unmeasured",
+      "edges": [
+        {
+          "kind": "test-execution",
+          "to": "test:compile-proof-tests"
+        }
+      ]
+    },
+    {
+      "path": "compile-proof/src/main.rs",
+      "owner": "compile-proof",
+      "surface": "product",
+      "cost": "unmeasured",
+      "edges": [
+        {
+          "kind": "test-execution",
+          "to": "test:compile-proof-tests"
+        }
+      ]
+    },
+    {
+      "path": "compile-proof/src/policy.rs",
+      "owner": "compile-proof",
+      "surface": "product",
+      "cost": "unmeasured",
+      "edges": [
+        {
+          "kind": "test-execution",
+          "to": "test:compile-proof-tests"
+        }
+      ]
+    },
+    {
+      "path": "compile-proof/tests/command.rs",
+      "owner": "compile-proof-tests",
+      "surface": "product",
+      "cost": "unmeasured",
+      "edges": [
+        {
+          "kind": "test-execution",
+          "to": "test:compile-proof-tests"
+        }
+      ]
+    },
+    {
       "path": "transcript-selfaudit/.gitignore",
       "owner": "host",
       "surface": "product",
@@ -1487,6 +1640,14 @@
         {
           "kind": "test-execution",
           "to": "test:ci-detect-tests"
+        },
+        {
+          "kind": "test-execution",
+          "to": "test:architecture-cold-build-tests"
+        },
+        {
+          "kind": "test-execution",
+          "to": "test:architecture-project-tests"
         }
       ]
     },
@@ -1698,6 +1859,14 @@
         {
           "kind": "test-execution",
           "to": "test:ci-detect-tests"
+        },
+        {
+          "kind": "test-execution",
+          "to": "test:architecture-cold-build-tests"
+        },
+        {
+          "kind": "test-execution",
+          "to": "test:architecture-project-tests"
         }
       ]
     },
@@ -1710,6 +1879,14 @@
         {
           "kind": "test-execution",
           "to": "test:ci-detect-tests"
+        },
+        {
+          "kind": "test-execution",
+          "to": "test:architecture-cold-build-tests"
+        },
+        {
+          "kind": "test-execution",
+          "to": "test:architecture-project-tests"
         }
       ]
     },
@@ -1722,6 +1899,14 @@
         {
           "kind": "test-execution",
           "to": "test:ci-detect-tests"
+        },
+        {
+          "kind": "test-execution",
+          "to": "test:architecture-cold-build-tests"
+        },
+        {
+          "kind": "test-execution",
+          "to": "test:architecture-project-tests"
         }
       ]
     },
@@ -1734,6 +1919,14 @@
         {
           "kind": "test-execution",
           "to": "test:ci-detect-tests"
+        },
+        {
+          "kind": "test-execution",
+          "to": "test:architecture-cold-build-tests"
+        },
+        {
+          "kind": "test-execution",
+          "to": "test:architecture-project-tests"
         }
       ]
     },
@@ -1746,6 +1939,14 @@
         {
           "kind": "test-execution",
           "to": "test:ci-detect-tests"
+        },
+        {
+          "kind": "test-execution",
+          "to": "test:architecture-cold-build-tests"
+        },
+        {
+          "kind": "test-execution",
+          "to": "test:architecture-project-tests"
         }
       ]
     },
@@ -1770,6 +1971,14 @@
         {
           "kind": "test-execution",
           "to": "test:ci-detect-tests"
+        },
+        {
+          "kind": "test-execution",
+          "to": "test:architecture-cold-build-tests"
+        },
+        {
+          "kind": "test-execution",
+          "to": "test:architecture-project-tests"
         }
       ]
     },
@@ -1782,6 +1991,14 @@
         {
           "kind": "test-execution",
           "to": "test:ci-detect-tests"
+        },
+        {
+          "kind": "test-execution",
+          "to": "test:architecture-cold-build-tests"
+        },
+        {
+          "kind": "test-execution",
+          "to": "test:architecture-project-tests"
         }
       ]
     },
@@ -1794,6 +2011,14 @@
         {
           "kind": "test-execution",
           "to": "test:ci-detect-tests"
+        },
+        {
+          "kind": "test-execution",
+          "to": "test:architecture-cold-build-tests"
+        },
+        {
+          "kind": "test-execution",
+          "to": "test:architecture-project-tests"
         }
       ]
     },
@@ -1806,6 +2031,14 @@
         {
           "kind": "test-execution",
           "to": "test:ci-detect-tests"
+        },
+        {
+          "kind": "test-execution",
+          "to": "test:architecture-cold-build-tests"
+        },
+        {
+          "kind": "test-execution",
+          "to": "test:architecture-project-tests"
         }
       ]
     },
@@ -2604,6 +2837,10 @@
         {
           "kind": "test-execution",
           "to": "test:architecture-copy-policy-tests"
+        },
+        {
+          "kind": "test-execution",
+          "to": "test:architecture-project-tests"
         }
       ]
     },
@@ -2654,6 +2891,10 @@
         {
           "kind": "test-execution",
           "to": "test:architecture-copy-policy-tests"
+        },
+        {
+          "kind": "test-execution",
+          "to": "test:architecture-project-tests"
         }
       ]
     },
@@ -2666,6 +2907,10 @@
         {
           "kind": "test-execution",
           "to": "test:architecture-copy-policy-tests"
+        },
+        {
+          "kind": "test-execution",
+          "to": "test:architecture-project-tests"
         }
       ]
     },
@@ -2678,6 +2923,10 @@
         {
           "kind": "test-execution",
           "to": "test:architecture-copy-policy-tests"
+        },
+        {
+          "kind": "test-execution",
+          "to": "test:architecture-project-tests"
         }
       ]
     },
@@ -2690,6 +2939,162 @@
         {
           "kind": "test-execution",
           "to": "test:architecture-copy-policy-tests"
+        }
+      ]
+    },
+    {
+      "path": ".github/workflows/architecture-cold-build.yml",
+      "owner": "host",
+      "surface": "product",
+      "cost": "unmeasured",
+      "edges": []
+    },
+    {
+      "path": "architecture-cold-build/.gitignore",
+      "owner": "host",
+      "surface": "product",
+      "cost": "unmeasured",
+      "edges": []
+    },
+    {
+      "path": "architecture-cold-build/Cargo.lock",
+      "owner": "architecture-cold-build",
+      "surface": "product",
+      "cost": "unmeasured",
+      "edges": [
+        {
+          "kind": "test-execution",
+          "to": "test:architecture-cold-build-tests"
+        }
+      ]
+    },
+    {
+      "path": "architecture-cold-build/Cargo.toml",
+      "owner": "architecture-cold-build",
+      "surface": "product",
+      "cost": "unmeasured",
+      "edges": [
+        {
+          "kind": "test-execution",
+          "to": "test:architecture-cold-build-tests"
+        },
+        {
+          "kind": "test-execution",
+          "to": "test:architecture-project-tests"
+        }
+      ]
+    },
+    {
+      "path": "architecture-cold-build/LICENSE",
+      "owner": "host",
+      "surface": "documentation",
+      "cost": "unmeasured",
+      "edges": []
+    },
+    {
+      "path": "architecture-cold-build/NOTICE",
+      "owner": "architecture-cold-build",
+      "surface": "product",
+      "cost": "unmeasured",
+      "edges": [
+        {
+          "kind": "test-execution",
+          "to": "test:architecture-cold-build-tests"
+        }
+      ]
+    },
+    {
+      "path": "architecture-cold-build/README.md",
+      "owner": "host",
+      "surface": "documentation",
+      "cost": "unmeasured",
+      "edges": []
+    },
+    {
+      "path": "architecture-cold-build/rust-toolchain.toml",
+      "owner": "architecture-cold-build",
+      "surface": "product",
+      "cost": "unmeasured",
+      "edges": [
+        {
+          "kind": "test-execution",
+          "to": "test:architecture-cold-build-tests"
+        }
+      ]
+    },
+    {
+      "path": "architecture-cold-build/src/lib.rs",
+      "owner": "architecture-cold-build",
+      "surface": "product",
+      "cost": "unmeasured",
+      "edges": [
+        {
+          "kind": "test-execution",
+          "to": "test:architecture-cold-build-tests"
+        },
+        {
+          "kind": "test-execution",
+          "to": "test:architecture-project-tests"
+        }
+      ]
+    },
+    {
+      "path": "architecture-cold-build/src/candidate.rs",
+      "owner": "architecture-cold-build",
+      "surface": "product",
+      "cost": "unmeasured",
+      "edges": [
+        {
+          "kind": "test-execution",
+          "to": "test:architecture-cold-build-tests"
+        },
+        {
+          "kind": "test-execution",
+          "to": "test:architecture-project-tests"
+        }
+      ]
+    },
+    {
+      "path": "architecture-cold-build/src/budget.rs",
+      "owner": "architecture-cold-build",
+      "surface": "product",
+      "cost": "unmeasured",
+      "edges": [
+        {
+          "kind": "test-execution",
+          "to": "test:architecture-cold-build-tests"
+        },
+        {
+          "kind": "test-execution",
+          "to": "test:architecture-project-tests"
+        }
+      ]
+    },
+    {
+      "path": "architecture-cold-build/src/policy.rs",
+      "owner": "architecture-cold-build",
+      "surface": "product",
+      "cost": "unmeasured",
+      "edges": [
+        {
+          "kind": "test-execution",
+          "to": "test:architecture-cold-build-tests"
+        },
+        {
+          "kind": "test-execution",
+          "to": "test:architecture-project-tests"
+        }
+      ]
+    },
+    {
+      "path": "architecture-cold-build/tests/production.rs",
+      "owner": "architecture-cold-build-tests",
+      "surface": "product",
+      "cost": "unmeasured",
+      "edges": [
+        {
+          "kind": "test-execution",
+          "to": "test:architecture-cold-build-tests"
         }
       ]
     },
@@ -2729,6 +3134,10 @@
       "surface": "product",
       "cost": "unmeasured",
       "edges": [
+        {
+          "kind": "test-execution",
+          "to": "test:architecture-cold-build-tests"
+        },
         {
           "kind": "test-execution",
           "to": "test:architecture-policy-tests"
@@ -2801,6 +3210,10 @@
       "edges": [
         {
           "kind": "test-execution",
+          "to": "test:architecture-cold-build-tests"
+        },
+        {
+          "kind": "test-execution",
           "to": "test:architecture-policy-tests"
         },
         {
@@ -2819,6 +3232,34 @@
       "surface": "product",
       "cost": "unmeasured",
       "edges": [
+        {
+          "kind": "test-execution",
+          "to": "test:architecture-cold-build-tests"
+        },
+        {
+          "kind": "test-execution",
+          "to": "test:architecture-policy-tests"
+        },
+        {
+          "kind": "test-execution",
+          "to": "test:architecture-project-tests"
+        },
+        {
+          "kind": "test-execution",
+          "to": "test:architecture-entries-tests"
+        }
+      ]
+    },
+    {
+      "path": "architecture-policy/src/dispatch.rs",
+      "owner": "architecture-policy",
+      "surface": "product",
+      "cost": "unmeasured",
+      "edges": [
+        {
+          "kind": "test-execution",
+          "to": "test:architecture-cold-build-tests"
+        },
         {
           "kind": "test-execution",
           "to": "test:architecture-policy-tests"
@@ -2841,6 +3282,10 @@
       "edges": [
         {
           "kind": "test-execution",
+          "to": "test:architecture-cold-build-tests"
+        },
+        {
+          "kind": "test-execution",
           "to": "test:architecture-policy-tests"
         },
         {
@@ -2859,6 +3304,10 @@
       "surface": "product",
       "cost": "unmeasured",
       "edges": [
+        {
+          "kind": "test-execution",
+          "to": "test:architecture-cold-build-tests"
+        },
         {
           "kind": "test-execution",
           "to": "test:architecture-policy-tests"
@@ -2881,6 +3330,10 @@
       "edges": [
         {
           "kind": "test-execution",
+          "to": "test:architecture-cold-build-tests"
+        },
+        {
+          "kind": "test-execution",
           "to": "test:architecture-policy-tests"
         },
         {
@@ -2899,6 +3352,10 @@
       "surface": "product",
       "cost": "unmeasured",
       "edges": [
+        {
+          "kind": "test-execution",
+          "to": "test:architecture-cold-build-tests"
+        },
         {
           "kind": "test-execution",
           "to": "test:architecture-policy-tests"
@@ -2921,6 +3378,10 @@
       "edges": [
         {
           "kind": "test-execution",
+          "to": "test:architecture-cold-build-tests"
+        },
+        {
+          "kind": "test-execution",
           "to": "test:architecture-policy-tests"
         },
         {
@@ -2939,6 +3400,10 @@
       "surface": "product",
       "cost": "unmeasured",
       "edges": [
+        {
+          "kind": "test-execution",
+          "to": "test:architecture-cold-build-tests"
+        },
         {
           "kind": "test-execution",
           "to": "test:architecture-policy-tests"
@@ -2961,6 +3426,10 @@
       "edges": [
         {
           "kind": "test-execution",
+          "to": "test:architecture-cold-build-tests"
+        },
+        {
+          "kind": "test-execution",
           "to": "test:architecture-policy-tests"
         },
         {
@@ -2979,6 +3448,10 @@
       "surface": "product",
       "cost": "unmeasured",
       "edges": [
+        {
+          "kind": "test-execution",
+          "to": "test:architecture-cold-build-tests"
+        },
         {
           "kind": "test-execution",
           "to": "test:architecture-policy-tests"
@@ -3001,6 +3474,10 @@
       "edges": [
         {
           "kind": "test-execution",
+          "to": "test:architecture-cold-build-tests"
+        },
+        {
+          "kind": "test-execution",
           "to": "test:architecture-policy-tests"
         },
         {
@@ -3015,6 +3492,18 @@
     },
     {
       "path": "architecture-policy/tests/dependencies.rs",
+      "owner": "architecture-policy-tests",
+      "surface": "product",
+      "cost": "unmeasured",
+      "edges": [
+        {
+          "kind": "test-execution",
+          "to": "test:architecture-policy-tests"
+        }
+      ]
+    },
+    {
+      "path": "architecture-policy/tests/dispatch.rs",
       "owner": "architecture-policy-tests",
       "surface": "product",
       "cost": "unmeasured",
@@ -3178,6 +3667,102 @@
       ]
     },
     {
+      "path": "architecture-source-graph/src/binding.rs",
+      "owner": "architecture-source-graph",
+      "surface": "product",
+      "cost": "unmeasured",
+      "edges": [
+        {
+          "kind": "test-execution",
+          "to": "test:architecture-source-graph-tests"
+        },
+        {
+          "kind": "test-execution",
+          "to": "test:architecture-entries-tests"
+        }
+      ]
+    },
+    {
+      "path": "architecture-source-graph/src/binding/entries.rs",
+      "owner": "architecture-source-graph",
+      "surface": "product",
+      "cost": "unmeasured",
+      "edges": [
+        {
+          "kind": "test-execution",
+          "to": "test:architecture-source-graph-tests"
+        },
+        {
+          "kind": "test-execution",
+          "to": "test:architecture-entries-tests"
+        }
+      ]
+    },
+    {
+      "path": "architecture-source-graph/src/binding/members.rs",
+      "owner": "architecture-source-graph",
+      "surface": "product",
+      "cost": "unmeasured",
+      "edges": [
+        {
+          "kind": "test-execution",
+          "to": "test:architecture-source-graph-tests"
+        },
+        {
+          "kind": "test-execution",
+          "to": "test:architecture-entries-tests"
+        }
+      ]
+    },
+    {
+      "path": "architecture-source-graph/src/binding/parse.rs",
+      "owner": "architecture-source-graph",
+      "surface": "product",
+      "cost": "unmeasured",
+      "edges": [
+        {
+          "kind": "test-execution",
+          "to": "test:architecture-source-graph-tests"
+        },
+        {
+          "kind": "test-execution",
+          "to": "test:architecture-entries-tests"
+        }
+      ]
+    },
+    {
+      "path": "architecture-source-graph/src/binding/recovery.rs",
+      "owner": "architecture-source-graph",
+      "surface": "product",
+      "cost": "unmeasured",
+      "edges": [
+        {
+          "kind": "test-execution",
+          "to": "test:architecture-source-graph-tests"
+        },
+        {
+          "kind": "test-execution",
+          "to": "test:architecture-entries-tests"
+        }
+      ]
+    },
+    {
+      "path": "architecture-source-graph/src/binding/resolve.rs",
+      "owner": "architecture-source-graph",
+      "surface": "product",
+      "cost": "unmeasured",
+      "edges": [
+        {
+          "kind": "test-execution",
+          "to": "test:architecture-source-graph-tests"
+        },
+        {
+          "kind": "test-execution",
+          "to": "test:architecture-entries-tests"
+        }
+      ]
+    },
+    {
       "path": "architecture-source-graph/src/graph.rs",
       "owner": "architecture-source-graph",
       "surface": "product",
@@ -3270,6 +3855,42 @@
         {
           "kind": "test-execution",
           "to": "test:architecture-entries-tests"
+        }
+      ]
+    },
+    {
+      "path": "architecture-source-graph/tests/recovery.rs",
+      "owner": "architecture-source-graph-tests",
+      "surface": "product",
+      "cost": "unmeasured",
+      "edges": [
+        {
+          "kind": "test-execution",
+          "to": "test:architecture-source-graph-tests"
+        }
+      ]
+    },
+    {
+      "path": "architecture-source-graph/tests/binding.rs",
+      "owner": "architecture-source-graph-tests",
+      "surface": "product",
+      "cost": "unmeasured",
+      "edges": [
+        {
+          "kind": "test-execution",
+          "to": "test:architecture-source-graph-tests"
+        }
+      ]
+    },
+    {
+      "path": "architecture-source-graph/tests/entry_sites.rs",
+      "owner": "architecture-source-graph-tests",
+      "surface": "product",
+      "cost": "unmeasured",
+      "edges": [
+        {
+          "kind": "test-execution",
+          "to": "test:architecture-source-graph-tests"
         }
       ]
     },
@@ -3422,6 +4043,18 @@
       ]
     },
     {
+      "path": "architecture-entries/tests/references.txt",
+      "owner": "architecture-entries-tests",
+      "surface": "product",
+      "cost": "unmeasured",
+      "edges": [
+        {
+          "kind": "test-execution",
+          "to": "test:architecture-entries-tests"
+        }
+      ]
+    },
+    {
       "path": ".github/workflows/architecture-inputs.yml",
       "owner": "host",
       "surface": "product",
@@ -3460,6 +4093,10 @@
         {
           "kind": "test-execution",
           "to": "test:admission-check-fast-tests"
+        },
+        {
+          "kind": "test-execution",
+          "to": "test:architecture-project-tests"
         }
       ]
     },
@@ -3502,6 +4139,10 @@
         {
           "kind": "test-execution",
           "to": "test:admission-check-fast-tests"
+        },
+        {
+          "kind": "test-execution",
+          "to": "test:architecture-project-tests"
         }
       ]
     },
@@ -3518,6 +4159,10 @@
         {
           "kind": "test-execution",
           "to": "test:admission-check-fast-tests"
+        },
+        {
+          "kind": "test-execution",
+          "to": "test:architecture-project-tests"
         }
       ]
     },
@@ -3534,6 +4179,10 @@
         {
           "kind": "test-execution",
           "to": "test:admission-check-fast-tests"
+        },
+        {
+          "kind": "test-execution",
+          "to": "test:architecture-project-tests"
         }
       ]
     },
@@ -3672,6 +4321,302 @@
       ]
     },
     {
+      "path": ".github/workflows/architecture-checkout.yml",
+      "owner": "host",
+      "surface": "product",
+      "cost": "unmeasured",
+      "edges": []
+    },
+    {
+      "path": "architecture-checkout/.gitignore",
+      "owner": "host",
+      "surface": "product",
+      "cost": "unmeasured",
+      "edges": []
+    },
+    {
+      "path": "architecture-checkout/Cargo.lock",
+      "owner": "architecture-checkout",
+      "surface": "product",
+      "cost": "unmeasured",
+      "edges": [
+        {
+          "kind": "test-execution",
+          "to": "test:architecture-checkout-tests"
+        }
+      ]
+    },
+    {
+      "path": "architecture-checkout/Cargo.toml",
+      "owner": "architecture-checkout",
+      "surface": "product",
+      "cost": "unmeasured",
+      "edges": [
+        {
+          "kind": "test-execution",
+          "to": "test:architecture-checkout-tests"
+        }
+      ]
+    },
+    {
+      "path": "architecture-checkout/LICENSE",
+      "owner": "host",
+      "surface": "documentation",
+      "cost": "unmeasured",
+      "edges": []
+    },
+    {
+      "path": "architecture-checkout/NOTICE",
+      "owner": "architecture-checkout",
+      "surface": "product",
+      "cost": "unmeasured",
+      "edges": [
+        {
+          "kind": "test-execution",
+          "to": "test:architecture-checkout-tests"
+        }
+      ]
+    },
+    {
+      "path": "architecture-checkout/README.md",
+      "owner": "host",
+      "surface": "documentation",
+      "cost": "unmeasured",
+      "edges": []
+    },
+    {
+      "path": "architecture-checkout/rust-toolchain.toml",
+      "owner": "architecture-checkout",
+      "surface": "product",
+      "cost": "unmeasured",
+      "edges": [
+        {
+          "kind": "test-execution",
+          "to": "test:architecture-checkout-tests"
+        }
+      ]
+    },
+    {
+      "path": "architecture-checkout/src/git.rs",
+      "owner": "architecture-checkout",
+      "surface": "product",
+      "cost": "unmeasured",
+      "edges": [
+        {
+          "kind": "test-execution",
+          "to": "test:architecture-checkout-tests"
+        }
+      ]
+    },
+    {
+      "path": "architecture-checkout/src/lib.rs",
+      "owner": "architecture-checkout",
+      "surface": "product",
+      "cost": "unmeasured",
+      "edges": [
+        {
+          "kind": "test-execution",
+          "to": "test:architecture-checkout-tests"
+        }
+      ]
+    },
+    {
+      "path": "architecture-checkout/src/links.rs",
+      "owner": "architecture-checkout",
+      "surface": "product",
+      "cost": "unmeasured",
+      "edges": [
+        {
+          "kind": "test-execution",
+          "to": "test:architecture-checkout-tests"
+        }
+      ]
+    },
+    {
+      "path": "architecture-checkout/src/policy.rs",
+      "owner": "architecture-checkout",
+      "surface": "product",
+      "cost": "unmeasured",
+      "edges": [
+        {
+          "kind": "test-execution",
+          "to": "test:architecture-checkout-tests"
+        }
+      ]
+    },
+    {
+      "path": "architecture-checkout/src/projection.rs",
+      "owner": "architecture-checkout",
+      "surface": "product",
+      "cost": "unmeasured",
+      "edges": [
+        {
+          "kind": "test-execution",
+          "to": "test:architecture-checkout-tests"
+        }
+      ]
+    },
+    {
+      "path": "architecture-checkout/src/release.rs",
+      "owner": "architecture-checkout",
+      "surface": "product",
+      "cost": "unmeasured",
+      "edges": [
+        {
+          "kind": "test-execution",
+          "to": "test:architecture-checkout-tests"
+        }
+      ]
+    },
+    {
+      "path": "architecture-checkout/tests/cases/mod.rs",
+      "owner": "architecture-checkout-tests",
+      "surface": "product",
+      "cost": "unmeasured",
+      "edges": [
+        {
+          "kind": "test-execution",
+          "to": "test:architecture-checkout-tests"
+        }
+      ]
+    },
+    {
+      "path": ".github/workflows/architecture-type-census.yml",
+      "owner": "host",
+      "surface": "product",
+      "cost": "unmeasured",
+      "edges": []
+    },
+    {
+      "path": "architecture-type-census/.gitignore",
+      "owner": "host",
+      "surface": "product",
+      "cost": "unmeasured",
+      "edges": []
+    },
+    {
+      "path": "architecture-type-census/Cargo.lock",
+      "owner": "architecture-type-census",
+      "surface": "product",
+      "cost": "unmeasured",
+      "edges": [
+        {
+          "kind": "test-execution",
+          "to": "test:architecture-type-census-tests"
+        }
+      ]
+    },
+    {
+      "path": "architecture-type-census/Cargo.toml",
+      "owner": "architecture-type-census",
+      "surface": "product",
+      "cost": "unmeasured",
+      "edges": [
+        {
+          "kind": "test-execution",
+          "to": "test:architecture-type-census-tests"
+        }
+      ]
+    },
+    {
+      "path": "architecture-type-census/LICENSE",
+      "owner": "host",
+      "surface": "documentation",
+      "cost": "unmeasured",
+      "edges": []
+    },
+    {
+      "path": "architecture-type-census/NOTICE",
+      "owner": "architecture-type-census",
+      "surface": "product",
+      "cost": "unmeasured",
+      "edges": [
+        {
+          "kind": "test-execution",
+          "to": "test:architecture-type-census-tests"
+        }
+      ]
+    },
+    {
+      "path": "architecture-type-census/README.md",
+      "owner": "host",
+      "surface": "documentation",
+      "cost": "unmeasured",
+      "edges": []
+    },
+    {
+      "path": "architecture-type-census/rust-toolchain.toml",
+      "owner": "architecture-type-census",
+      "surface": "product",
+      "cost": "unmeasured",
+      "edges": [
+        {
+          "kind": "test-execution",
+          "to": "test:architecture-type-census-tests"
+        }
+      ]
+    },
+    {
+      "path": "architecture-type-census/src/census.rs",
+      "owner": "architecture-type-census",
+      "surface": "product",
+      "cost": "unmeasured",
+      "edges": [
+        {
+          "kind": "test-execution",
+          "to": "test:architecture-type-census-tests"
+        }
+      ]
+    },
+    {
+      "path": "architecture-type-census/src/lib.rs",
+      "owner": "architecture-type-census",
+      "surface": "product",
+      "cost": "unmeasured",
+      "edges": [
+        {
+          "kind": "test-execution",
+          "to": "test:architecture-type-census-tests"
+        }
+      ]
+    },
+    {
+      "path": "architecture-type-census/src/source.rs",
+      "owner": "architecture-type-census",
+      "surface": "product",
+      "cost": "unmeasured",
+      "edges": [
+        {
+          "kind": "test-execution",
+          "to": "test:architecture-type-census-tests"
+        }
+      ]
+    },
+    {
+      "path": "architecture-type-census/src/policy.rs",
+      "owner": "architecture-type-census",
+      "surface": "product",
+      "cost": "unmeasured",
+      "edges": [
+        {
+          "kind": "test-execution",
+          "to": "test:architecture-type-census-tests"
+        }
+      ]
+    },
+    {
+      "path": "architecture-type-census/tests/production.rs",
+      "owner": "architecture-type-census-tests",
+      "surface": "product",
+      "cost": "unmeasured",
+      "edges": [
+        {
+          "kind": "test-execution",
+          "to": "test:architecture-type-census-tests"
+        }
+      ]
+    },
+    {
       "path": ".github/workflows/admission-selftest.yml",
       "owner": "host",
       "surface": "product",
@@ -3710,6 +4655,14 @@
         {
           "kind": "test-execution",
           "to": "test:admission-check-fast-tests"
+        },
+        {
+          "kind": "test-execution",
+          "to": "test:architecture-cold-build-tests"
+        },
+        {
+          "kind": "test-execution",
+          "to": "test:architecture-project-tests"
         }
       ]
     },
@@ -3752,6 +4705,14 @@
         {
           "kind": "test-execution",
           "to": "test:admission-check-fast-tests"
+        },
+        {
+          "kind": "test-execution",
+          "to": "test:architecture-cold-build-tests"
+        },
+        {
+          "kind": "test-execution",
+          "to": "test:architecture-project-tests"
         }
       ]
     },
@@ -3768,6 +4729,14 @@
         {
           "kind": "test-execution",
           "to": "test:admission-check-fast-tests"
+        },
+        {
+          "kind": "test-execution",
+          "to": "test:architecture-cold-build-tests"
+        },
+        {
+          "kind": "test-execution",
+          "to": "test:architecture-project-tests"
         }
       ]
     },
@@ -3784,6 +4753,14 @@
         {
           "kind": "test-execution",
           "to": "test:admission-check-fast-tests"
+        },
+        {
+          "kind": "test-execution",
+          "to": "test:architecture-cold-build-tests"
+        },
+        {
+          "kind": "test-execution",
+          "to": "test:architecture-project-tests"
         }
       ]
     },
@@ -3800,6 +4777,14 @@
         {
           "kind": "test-execution",
           "to": "test:admission-check-fast-tests"
+        },
+        {
+          "kind": "test-execution",
+          "to": "test:architecture-cold-build-tests"
+        },
+        {
+          "kind": "test-execution",
+          "to": "test:architecture-project-tests"
         }
       ]
     },
@@ -3816,6 +4801,14 @@
         {
           "kind": "test-execution",
           "to": "test:admission-check-fast-tests"
+        },
+        {
+          "kind": "test-execution",
+          "to": "test:architecture-cold-build-tests"
+        },
+        {
+          "kind": "test-execution",
+          "to": "test:architecture-project-tests"
         }
       ]
     },
@@ -3832,6 +4825,14 @@
         {
           "kind": "test-execution",
           "to": "test:admission-check-fast-tests"
+        },
+        {
+          "kind": "test-execution",
+          "to": "test:architecture-cold-build-tests"
+        },
+        {
+          "kind": "test-execution",
+          "to": "test:architecture-project-tests"
         }
       ]
     },
@@ -3848,6 +4849,14 @@
         {
           "kind": "test-execution",
           "to": "test:admission-check-fast-tests"
+        },
+        {
+          "kind": "test-execution",
+          "to": "test:architecture-cold-build-tests"
+        },
+        {
+          "kind": "test-execution",
+          "to": "test:architecture-project-tests"
         }
       ]
     },
@@ -3864,6 +4873,14 @@
         {
           "kind": "test-execution",
           "to": "test:admission-check-fast-tests"
+        },
+        {
+          "kind": "test-execution",
+          "to": "test:architecture-cold-build-tests"
+        },
+        {
+          "kind": "test-execution",
+          "to": "test:architecture-project-tests"
         }
       ]
     },
@@ -3880,6 +4897,14 @@
         {
           "kind": "test-execution",
           "to": "test:admission-check-fast-tests"
+        },
+        {
+          "kind": "test-execution",
+          "to": "test:architecture-cold-build-tests"
+        },
+        {
+          "kind": "test-execution",
+          "to": "test:architecture-project-tests"
         }
       ]
     },
@@ -3896,6 +4921,14 @@
         {
           "kind": "test-execution",
           "to": "test:admission-check-fast-tests"
+        },
+        {
+          "kind": "test-execution",
+          "to": "test:architecture-cold-build-tests"
+        },
+        {
+          "kind": "test-execution",
+          "to": "test:architecture-project-tests"
         }
       ]
     },
@@ -4860,6 +5893,18 @@
       ]
     },
     {
+      "path": "architecture-project/src/filter.rs",
+      "owner": "architecture-project",
+      "surface": "product",
+      "cost": "unmeasured",
+      "edges": [
+        {
+          "kind": "test-execution",
+          "to": "test:architecture-project-tests"
+        }
+      ]
+    },
+    {
       "path": "architecture-project/src/lib.rs",
       "owner": "architecture-project",
       "surface": "product",
@@ -4873,6 +5918,18 @@
     },
     {
       "path": "architecture-project/src/main.rs",
+      "owner": "architecture-project",
+      "surface": "product",
+      "cost": "unmeasured",
+      "edges": [
+        {
+          "kind": "test-execution",
+          "to": "test:architecture-project-tests"
+        }
+      ]
+    },
+    {
+      "path": "architecture-project/src/native.rs",
       "owner": "architecture-project",
       "surface": "product",
       "cost": "unmeasured",
@@ -4920,7 +5977,31 @@
       ]
     },
     {
+      "path": "architecture-project/tests/filter.rs",
+      "owner": "architecture-project-tests",
+      "surface": "product",
+      "cost": "unmeasured",
+      "edges": [
+        {
+          "kind": "test-execution",
+          "to": "test:architecture-project-tests"
+        }
+      ]
+    },
+    {
       "path": "architecture-project/tests/installed.rs",
+      "owner": "architecture-project-tests",
+      "surface": "product",
+      "cost": "unmeasured",
+      "edges": [
+        {
+          "kind": "test-execution",
+          "to": "test:architecture-project-tests"
+        }
+      ]
+    },
+    {
+      "path": "architecture-project/tests/unit/native.rs",
       "owner": "architecture-project-tests",
       "surface": "product",
       "cost": "unmeasured",
@@ -4976,6 +6057,14 @@
         {
           "kind": "test-execution",
           "to": "test:ci-detect-tests"
+        },
+        {
+          "kind": "test-execution",
+          "to": "test:architecture-cold-build-tests"
+        },
+        {
+          "kind": "test-execution",
+          "to": "test:architecture-project-tests"
         }
       ]
     },
@@ -4988,6 +6077,14 @@
         {
           "kind": "test-execution",
           "to": "test:ci-detect-tests"
+        },
+        {
+          "kind": "test-execution",
+          "to": "test:architecture-cold-build-tests"
+        },
+        {
+          "kind": "test-execution",
+          "to": "test:architecture-project-tests"
         }
       ]
     },
@@ -5000,6 +6097,14 @@
         {
           "kind": "test-execution",
           "to": "test:ci-detect-tests"
+        },
+        {
+          "kind": "test-execution",
+          "to": "test:architecture-cold-build-tests"
+        },
+        {
+          "kind": "test-execution",
+          "to": "test:architecture-project-tests"
         }
       ]
     },
@@ -5012,6 +6117,14 @@
         {
           "kind": "test-execution",
           "to": "test:ci-detect-tests"
+        },
+        {
+          "kind": "test-execution",
+          "to": "test:architecture-cold-build-tests"
+        },
+        {
+          "kind": "test-execution",
+          "to": "test:architecture-project-tests"
         }
       ]
     },
@@ -5024,6 +6137,14 @@
         {
           "kind": "test-execution",
           "to": "test:ci-detect-tests"
+        },
+        {
+          "kind": "test-execution",
+          "to": "test:architecture-cold-build-tests"
+        },
+        {
+          "kind": "test-execution",
+          "to": "test:architecture-project-tests"
         }
       ]
     },
@@ -5036,6 +6157,14 @@
         {
           "kind": "test-execution",
           "to": "test:ci-detect-tests"
+        },
+        {
+          "kind": "test-execution",
+          "to": "test:architecture-cold-build-tests"
+        },
+        {
+          "kind": "test-execution",
+          "to": "test:architecture-project-tests"
         }
       ]
     },
@@ -5096,6 +6225,14 @@
         {
           "kind": "test-execution",
           "to": "test:ci-detect-tests"
+        },
+        {
+          "kind": "test-execution",
+          "to": "test:architecture-cold-build-tests"
+        },
+        {
+          "kind": "test-execution",
+          "to": "test:architecture-project-tests"
         }
       ]
     },
@@ -5108,6 +6245,14 @@
         {
           "kind": "test-execution",
           "to": "test:ci-detect-tests"
+        },
+        {
+          "kind": "test-execution",
+          "to": "test:architecture-cold-build-tests"
+        },
+        {
+          "kind": "test-execution",
+          "to": "test:architecture-project-tests"
         }
       ]
     },
@@ -5120,6 +6265,14 @@
         {
           "kind": "test-execution",
           "to": "test:ci-detect-tests"
+        },
+        {
+          "kind": "test-execution",
+          "to": "test:architecture-cold-build-tests"
+        },
+        {
+          "kind": "test-execution",
+          "to": "test:architecture-project-tests"
         }
       ]
     },
@@ -5132,6 +6285,14 @@
         {
           "kind": "test-execution",
           "to": "test:ci-detect-tests"
+        },
+        {
+          "kind": "test-execution",
+          "to": "test:architecture-cold-build-tests"
+        },
+        {
+          "kind": "test-execution",
+          "to": "test:architecture-project-tests"
         }
       ]
     },
@@ -5144,6 +6305,14 @@
         {
           "kind": "test-execution",
           "to": "test:ci-detect-tests"
+        },
+        {
+          "kind": "test-execution",
+          "to": "test:architecture-cold-build-tests"
+        },
+        {
+          "kind": "test-execution",
+          "to": "test:architecture-project-tests"
         }
       ]
     },
@@ -5156,6 +6325,14 @@
         {
           "kind": "test-execution",
           "to": "test:ci-detect-tests"
+        },
+        {
+          "kind": "test-execution",
+          "to": "test:architecture-cold-build-tests"
+        },
+        {
+          "kind": "test-execution",
+          "to": "test:architecture-project-tests"
         }
       ]
     },
@@ -5168,6 +6345,14 @@
         {
           "kind": "test-execution",
           "to": "test:ci-detect-tests"
+        },
+        {
+          "kind": "test-execution",
+          "to": "test:architecture-cold-build-tests"
+        },
+        {
+          "kind": "test-execution",
+          "to": "test:architecture-project-tests"
         }
       ]
     },
@@ -5180,6 +6365,14 @@
         {
           "kind": "test-execution",
           "to": "test:ci-detect-tests"
+        },
+        {
+          "kind": "test-execution",
+          "to": "test:architecture-cold-build-tests"
+        },
+        {
+          "kind": "test-execution",
+          "to": "test:architecture-project-tests"
         }
       ]
     },
@@ -5192,6 +6385,14 @@
         {
           "kind": "test-execution",
           "to": "test:ci-detect-tests"
+        },
+        {
+          "kind": "test-execution",
+          "to": "test:architecture-cold-build-tests"
+        },
+        {
+          "kind": "test-execution",
+          "to": "test:architecture-project-tests"
         }
       ]
     },
@@ -5204,6 +6405,14 @@
         {
           "kind": "test-execution",
           "to": "test:ci-detect-tests"
+        },
+        {
+          "kind": "test-execution",
+          "to": "test:architecture-cold-build-tests"
+        },
+        {
+          "kind": "test-execution",
+          "to": "test:architecture-project-tests"
         }
       ]
     },
@@ -5216,6 +6425,14 @@
         {
           "kind": "test-execution",
           "to": "test:ci-detect-tests"
+        },
+        {
+          "kind": "test-execution",
+          "to": "test:architecture-cold-build-tests"
+        },
+        {
+          "kind": "test-execution",
+          "to": "test:architecture-project-tests"
         }
       ]
     },
@@ -5228,6 +6445,14 @@
         {
           "kind": "test-execution",
           "to": "test:ci-detect-tests"
+        },
+        {
+          "kind": "test-execution",
+          "to": "test:architecture-cold-build-tests"
+        },
+        {
+          "kind": "test-execution",
+          "to": "test:architecture-project-tests"
         }
       ]
     },
@@ -5240,6 +6465,14 @@
         {
           "kind": "test-execution",
           "to": "test:ci-detect-tests"
+        },
+        {
+          "kind": "test-execution",
+          "to": "test:architecture-cold-build-tests"
+        },
+        {
+          "kind": "test-execution",
+          "to": "test:architecture-project-tests"
         }
       ]
     },
@@ -5252,6 +6485,14 @@
         {
           "kind": "test-execution",
           "to": "test:ci-detect-tests"
+        },
+        {
+          "kind": "test-execution",
+          "to": "test:architecture-cold-build-tests"
+        },
+        {
+          "kind": "test-execution",
+          "to": "test:architecture-project-tests"
         }
       ]
     },
@@ -5264,6 +6505,14 @@
         {
           "kind": "test-execution",
           "to": "test:ci-detect-tests"
+        },
+        {
+          "kind": "test-execution",
+          "to": "test:architecture-cold-build-tests"
+        },
+        {
+          "kind": "test-execution",
+          "to": "test:architecture-project-tests"
         }
       ]
     },
@@ -5276,6 +6525,14 @@
         {
           "kind": "test-execution",
           "to": "test:ci-detect-tests"
+        },
+        {
+          "kind": "test-execution",
+          "to": "test:architecture-cold-build-tests"
+        },
+        {
+          "kind": "test-execution",
+          "to": "test:architecture-project-tests"
         }
       ]
     },
@@ -5288,6 +6545,14 @@
         {
           "kind": "test-execution",
           "to": "test:ci-detect-tests"
+        },
+        {
+          "kind": "test-execution",
+          "to": "test:architecture-cold-build-tests"
+        },
+        {
+          "kind": "test-execution",
+          "to": "test:architecture-project-tests"
         }
       ]
     },
@@ -5300,6 +6565,14 @@
         {
           "kind": "test-execution",
           "to": "test:ci-detect-tests"
+        },
+        {
+          "kind": "test-execution",
+          "to": "test:architecture-cold-build-tests"
+        },
+        {
+          "kind": "test-execution",
+          "to": "test:architecture-project-tests"
         }
       ]
     },
@@ -5312,6 +6585,14 @@
         {
           "kind": "test-execution",
           "to": "test:ci-detect-tests"
+        },
+        {
+          "kind": "test-execution",
+          "to": "test:architecture-cold-build-tests"
+        },
+        {
+          "kind": "test-execution",
+          "to": "test:architecture-project-tests"
         }
       ]
     },
@@ -5324,6 +6605,14 @@
         {
           "kind": "test-execution",
           "to": "test:ci-detect-tests"
+        },
+        {
+          "kind": "test-execution",
+          "to": "test:architecture-cold-build-tests"
+        },
+        {
+          "kind": "test-execution",
+          "to": "test:architecture-project-tests"
         }
       ]
     },
@@ -5336,6 +6625,14 @@
         {
           "kind": "test-execution",
           "to": "test:ci-detect-tests"
+        },
+        {
+          "kind": "test-execution",
+          "to": "test:architecture-cold-build-tests"
+        },
+        {
+          "kind": "test-execution",
+          "to": "test:architecture-project-tests"
         }
       ]
     },
@@ -5348,6 +6645,14 @@
         {
           "kind": "test-execution",
           "to": "test:ci-detect-tests"
+        },
+        {
+          "kind": "test-execution",
+          "to": "test:architecture-cold-build-tests"
+        },
+        {
+          "kind": "test-execution",
+          "to": "test:architecture-project-tests"
         }
       ]
     },
@@ -5360,6 +6665,14 @@
         {
           "kind": "test-execution",
           "to": "test:ci-detect-tests"
+        },
+        {
+          "kind": "test-execution",
+          "to": "test:architecture-cold-build-tests"
+        },
+        {
+          "kind": "test-execution",
+          "to": "test:architecture-project-tests"
         }
       ]
     },
@@ -5372,6 +6685,14 @@
         {
           "kind": "test-execution",
           "to": "test:ci-detect-tests"
+        },
+        {
+          "kind": "test-execution",
+          "to": "test:architecture-cold-build-tests"
+        },
+        {
+          "kind": "test-execution",
+          "to": "test:architecture-project-tests"
         }
       ]
     },
@@ -5384,6 +6705,14 @@
         {
           "kind": "test-execution",
           "to": "test:ci-detect-tests"
+        },
+        {
+          "kind": "test-execution",
+          "to": "test:architecture-cold-build-tests"
+        },
+        {
+          "kind": "test-execution",
+          "to": "test:architecture-project-tests"
         }
       ]
     },
@@ -5396,6 +6725,14 @@
         {
           "kind": "test-execution",
           "to": "test:ci-detect-tests"
+        },
+        {
+          "kind": "test-execution",
+          "to": "test:architecture-cold-build-tests"
+        },
+        {
+          "kind": "test-execution",
+          "to": "test:architecture-project-tests"
         }
       ]
     },
@@ -5408,6 +6745,14 @@
         {
           "kind": "test-execution",
           "to": "test:ci-detect-tests"
+        },
+        {
+          "kind": "test-execution",
+          "to": "test:architecture-cold-build-tests"
+        },
+        {
+          "kind": "test-execution",
+          "to": "test:architecture-project-tests"
         }
       ]
     },
@@ -5420,6 +6765,14 @@
         {
           "kind": "test-execution",
           "to": "test:ci-detect-tests"
+        },
+        {
+          "kind": "test-execution",
+          "to": "test:architecture-cold-build-tests"
+        },
+        {
+          "kind": "test-execution",
+          "to": "test:architecture-project-tests"
         }
       ]
     },
@@ -5432,6 +6785,14 @@
         {
           "kind": "test-execution",
           "to": "test:ci-detect-tests"
+        },
+        {
+          "kind": "test-execution",
+          "to": "test:architecture-cold-build-tests"
+        },
+        {
+          "kind": "test-execution",
+          "to": "test:architecture-project-tests"
         }
       ]
     },
@@ -5444,6 +6805,14 @@
         {
           "kind": "test-execution",
           "to": "test:ci-detect-tests"
+        },
+        {
+          "kind": "test-execution",
+          "to": "test:architecture-cold-build-tests"
+        },
+        {
+          "kind": "test-execution",
+          "to": "test:architecture-project-tests"
         }
       ]
     },
@@ -5456,6 +6825,14 @@
         {
           "kind": "test-execution",
           "to": "test:ci-detect-tests"
+        },
+        {
+          "kind": "test-execution",
+          "to": "test:architecture-cold-build-tests"
+        },
+        {
+          "kind": "test-execution",
+          "to": "test:architecture-project-tests"
         }
       ]
     },
@@ -5468,6 +6845,14 @@
         {
           "kind": "test-execution",
           "to": "test:ci-detect-tests"
+        },
+        {
+          "kind": "test-execution",
+          "to": "test:architecture-cold-build-tests"
+        },
+        {
+          "kind": "test-execution",
+          "to": "test:architecture-project-tests"
         }
       ]
     },
@@ -5480,6 +6865,14 @@
         {
           "kind": "test-execution",
           "to": "test:ci-detect-tests"
+        },
+        {
+          "kind": "test-execution",
+          "to": "test:architecture-cold-build-tests"
+        },
+        {
+          "kind": "test-execution",
+          "to": "test:architecture-project-tests"
         }
       ]
     },
@@ -5492,6 +6885,14 @@
         {
           "kind": "test-execution",
           "to": "test:ci-detect-tests"
+        },
+        {
+          "kind": "test-execution",
+          "to": "test:architecture-cold-build-tests"
+        },
+        {
+          "kind": "test-execution",
+          "to": "test:architecture-project-tests"
         }
       ]
     },
@@ -5504,6 +6905,14 @@
         {
           "kind": "test-execution",
           "to": "test:ci-detect-tests"
+        },
+        {
+          "kind": "test-execution",
+          "to": "test:architecture-cold-build-tests"
+        },
+        {
+          "kind": "test-execution",
+          "to": "test:architecture-project-tests"
         }
       ]
     },
@@ -5516,6 +6925,14 @@
         {
           "kind": "test-execution",
           "to": "test:ci-detect-tests"
+        },
+        {
+          "kind": "test-execution",
+          "to": "test:architecture-cold-build-tests"
+        },
+        {
+          "kind": "test-execution",
+          "to": "test:architecture-project-tests"
         }
       ]
     },
@@ -5528,6 +6945,14 @@
         {
           "kind": "test-execution",
           "to": "test:ci-detect-tests"
+        },
+        {
+          "kind": "test-execution",
+          "to": "test:architecture-cold-build-tests"
+        },
+        {
+          "kind": "test-execution",
+          "to": "test:architecture-project-tests"
         }
       ]
     },
@@ -5540,6 +6965,14 @@
         {
           "kind": "test-execution",
           "to": "test:ci-detect-tests"
+        },
+        {
+          "kind": "test-execution",
+          "to": "test:architecture-cold-build-tests"
+        },
+        {
+          "kind": "test-execution",
+          "to": "test:architecture-project-tests"
         }
       ]
     },
@@ -5552,6 +6985,14 @@
         {
           "kind": "test-execution",
           "to": "test:ci-detect-tests"
+        },
+        {
+          "kind": "test-execution",
+          "to": "test:architecture-cold-build-tests"
+        },
+        {
+          "kind": "test-execution",
+          "to": "test:architecture-project-tests"
         }
       ]
     },
@@ -5564,6 +7005,14 @@
         {
           "kind": "test-execution",
           "to": "test:ci-detect-tests"
+        },
+        {
+          "kind": "test-execution",
+          "to": "test:architecture-cold-build-tests"
+        },
+        {
+          "kind": "test-execution",
+          "to": "test:architecture-project-tests"
         }
       ]
     },
@@ -5576,6 +7025,14 @@
         {
           "kind": "test-execution",
           "to": "test:ci-detect-tests"
+        },
+        {
+          "kind": "test-execution",
+          "to": "test:architecture-cold-build-tests"
+        },
+        {
+          "kind": "test-execution",
+          "to": "test:architecture-project-tests"
         }
       ]
     },
@@ -5588,6 +7045,14 @@
         {
           "kind": "test-execution",
           "to": "test:ci-detect-tests"
+        },
+        {
+          "kind": "test-execution",
+          "to": "test:architecture-cold-build-tests"
+        },
+        {
+          "kind": "test-execution",
+          "to": "test:architecture-project-tests"
         }
       ]
     },
@@ -5600,6 +7065,14 @@
         {
           "kind": "test-execution",
           "to": "test:ci-detect-tests"
+        },
+        {
+          "kind": "test-execution",
+          "to": "test:architecture-cold-build-tests"
+        },
+        {
+          "kind": "test-execution",
+          "to": "test:architecture-project-tests"
         }
       ]
     },
@@ -5612,6 +7085,14 @@
         {
           "kind": "test-execution",
           "to": "test:ci-detect-tests"
+        },
+        {
+          "kind": "test-execution",
+          "to": "test:architecture-cold-build-tests"
+        },
+        {
+          "kind": "test-execution",
+          "to": "test:architecture-project-tests"
         }
       ]
     },
@@ -5624,6 +7105,14 @@
         {
           "kind": "test-execution",
           "to": "test:ci-detect-tests"
+        },
+        {
+          "kind": "test-execution",
+          "to": "test:architecture-cold-build-tests"
+        },
+        {
+          "kind": "test-execution",
+          "to": "test:architecture-project-tests"
         }
       ]
     },
@@ -5636,6 +7125,14 @@
         {
           "kind": "test-execution",
           "to": "test:ci-detect-tests"
+        },
+        {
+          "kind": "test-execution",
+          "to": "test:architecture-cold-build-tests"
+        },
+        {
+          "kind": "test-execution",
+          "to": "test:architecture-project-tests"
         }
       ]
     },
@@ -5648,6 +7145,14 @@
         {
           "kind": "test-execution",
           "to": "test:ci-detect-tests"
+        },
+        {
+          "kind": "test-execution",
+          "to": "test:architecture-cold-build-tests"
+        },
+        {
+          "kind": "test-execution",
+          "to": "test:architecture-project-tests"
         }
       ]
     },
@@ -5660,6 +7165,14 @@
         {
           "kind": "test-execution",
           "to": "test:ci-detect-tests"
+        },
+        {
+          "kind": "test-execution",
+          "to": "test:architecture-cold-build-tests"
+        },
+        {
+          "kind": "test-execution",
+          "to": "test:architecture-project-tests"
         }
       ]
     },
@@ -5672,6 +7185,14 @@
         {
           "kind": "test-execution",
           "to": "test:ci-detect-tests"
+        },
+        {
+          "kind": "test-execution",
+          "to": "test:architecture-cold-build-tests"
+        },
+        {
+          "kind": "test-execution",
+          "to": "test:architecture-project-tests"
         }
       ]
     },
@@ -5684,6 +7205,14 @@
         {
           "kind": "test-execution",
           "to": "test:ci-detect-tests"
+        },
+        {
+          "kind": "test-execution",
+          "to": "test:architecture-cold-build-tests"
+        },
+        {
+          "kind": "test-execution",
+          "to": "test:architecture-project-tests"
         }
       ]
     },
@@ -5696,6 +7225,14 @@
         {
           "kind": "test-execution",
           "to": "test:ci-detect-tests"
+        },
+        {
+          "kind": "test-execution",
+          "to": "test:architecture-cold-build-tests"
+        },
+        {
+          "kind": "test-execution",
+          "to": "test:architecture-project-tests"
         }
       ]
     },
@@ -5708,6 +7245,14 @@
         {
           "kind": "test-execution",
           "to": "test:ci-detect-tests"
+        },
+        {
+          "kind": "test-execution",
+          "to": "test:architecture-cold-build-tests"
+        },
+        {
+          "kind": "test-execution",
+          "to": "test:architecture-project-tests"
         }
       ]
     },
@@ -5720,6 +7265,14 @@
         {
           "kind": "test-execution",
           "to": "test:ci-detect-tests"
+        },
+        {
+          "kind": "test-execution",
+          "to": "test:architecture-cold-build-tests"
+        },
+        {
+          "kind": "test-execution",
+          "to": "test:architecture-project-tests"
         }
       ]
     },
@@ -5732,6 +7285,14 @@
         {
           "kind": "test-execution",
           "to": "test:ci-detect-tests"
+        },
+        {
+          "kind": "test-execution",
+          "to": "test:architecture-cold-build-tests"
+        },
+        {
+          "kind": "test-execution",
+          "to": "test:architecture-project-tests"
         }
       ]
     },
@@ -5744,6 +7305,14 @@
         {
           "kind": "test-execution",
           "to": "test:ci-detect-tests"
+        },
+        {
+          "kind": "test-execution",
+          "to": "test:architecture-cold-build-tests"
+        },
+        {
+          "kind": "test-execution",
+          "to": "test:architecture-project-tests"
         }
       ]
     },
@@ -5756,6 +7325,14 @@
         {
           "kind": "test-execution",
           "to": "test:ci-detect-tests"
+        },
+        {
+          "kind": "test-execution",
+          "to": "test:architecture-cold-build-tests"
+        },
+        {
+          "kind": "test-execution",
+          "to": "test:architecture-project-tests"
         }
       ]
     },
@@ -5768,6 +7345,14 @@
         {
           "kind": "test-execution",
           "to": "test:ci-detect-tests"
+        },
+        {
+          "kind": "test-execution",
+          "to": "test:architecture-cold-build-tests"
+        },
+        {
+          "kind": "test-execution",
+          "to": "test:architecture-project-tests"
         }
       ]
     },
@@ -5780,6 +7365,14 @@
         {
           "kind": "test-execution",
           "to": "test:ci-detect-tests"
+        },
+        {
+          "kind": "test-execution",
+          "to": "test:architecture-cold-build-tests"
+        },
+        {
+          "kind": "test-execution",
+          "to": "test:architecture-project-tests"
         }
       ]
     },
@@ -5792,6 +7385,14 @@
         {
           "kind": "test-execution",
           "to": "test:ci-detect-tests"
+        },
+        {
+          "kind": "test-execution",
+          "to": "test:architecture-cold-build-tests"
+        },
+        {
+          "kind": "test-execution",
+          "to": "test:architecture-project-tests"
         }
       ]
     },
@@ -5804,6 +7405,14 @@
         {
           "kind": "test-execution",
           "to": "test:ci-detect-tests"
+        },
+        {
+          "kind": "test-execution",
+          "to": "test:architecture-cold-build-tests"
+        },
+        {
+          "kind": "test-execution",
+          "to": "test:architecture-project-tests"
         }
       ]
     },
@@ -5816,6 +7425,14 @@
         {
           "kind": "test-execution",
           "to": "test:ci-detect-tests"
+        },
+        {
+          "kind": "test-execution",
+          "to": "test:architecture-cold-build-tests"
+        },
+        {
+          "kind": "test-execution",
+          "to": "test:architecture-project-tests"
         }
       ]
     },
@@ -5828,6 +7445,14 @@
         {
           "kind": "test-execution",
           "to": "test:ci-detect-tests"
+        },
+        {
+          "kind": "test-execution",
+          "to": "test:architecture-cold-build-tests"
+        },
+        {
+          "kind": "test-execution",
+          "to": "test:architecture-project-tests"
         }
       ]
     },
@@ -5840,6 +7465,14 @@
         {
           "kind": "test-execution",
           "to": "test:ci-detect-tests"
+        },
+        {
+          "kind": "test-execution",
+          "to": "test:architecture-cold-build-tests"
+        },
+        {
+          "kind": "test-execution",
+          "to": "test:architecture-project-tests"
         }
       ]
     },
@@ -5852,6 +7485,14 @@
         {
           "kind": "test-execution",
           "to": "test:ci-detect-tests"
+        },
+        {
+          "kind": "test-execution",
+          "to": "test:architecture-cold-build-tests"
+        },
+        {
+          "kind": "test-execution",
+          "to": "test:architecture-project-tests"
         }
       ]
     },
@@ -5864,6 +7505,14 @@
         {
           "kind": "test-execution",
           "to": "test:ci-detect-tests"
+        },
+        {
+          "kind": "test-execution",
+          "to": "test:architecture-cold-build-tests"
+        },
+        {
+          "kind": "test-execution",
+          "to": "test:architecture-project-tests"
         }
       ]
     },
@@ -5876,6 +7525,14 @@
         {
           "kind": "test-execution",
           "to": "test:ci-detect-tests"
+        },
+        {
+          "kind": "test-execution",
+          "to": "test:architecture-cold-build-tests"
+        },
+        {
+          "kind": "test-execution",
+          "to": "test:architecture-project-tests"
         }
       ]
     },
@@ -5888,6 +7545,14 @@
         {
           "kind": "test-execution",
           "to": "test:ci-detect-tests"
+        },
+        {
+          "kind": "test-execution",
+          "to": "test:architecture-cold-build-tests"
+        },
+        {
+          "kind": "test-execution",
+          "to": "test:architecture-project-tests"
         }
       ]
     },
@@ -5900,6 +7565,14 @@
         {
           "kind": "test-execution",
           "to": "test:ci-detect-tests"
+        },
+        {
+          "kind": "test-execution",
+          "to": "test:architecture-cold-build-tests"
+        },
+        {
+          "kind": "test-execution",
+          "to": "test:architecture-project-tests"
         }
       ]
     },
@@ -5912,6 +7585,14 @@
         {
           "kind": "test-execution",
           "to": "test:ci-detect-tests"
+        },
+        {
+          "kind": "test-execution",
+          "to": "test:architecture-cold-build-tests"
+        },
+        {
+          "kind": "test-execution",
+          "to": "test:architecture-project-tests"
         }
       ]
     },
@@ -5924,6 +7605,14 @@
         {
           "kind": "test-execution",
           "to": "test:ci-detect-tests"
+        },
+        {
+          "kind": "test-execution",
+          "to": "test:architecture-cold-build-tests"
+        },
+        {
+          "kind": "test-execution",
+          "to": "test:architecture-project-tests"
         }
       ]
     },
@@ -5936,6 +7625,14 @@
         {
           "kind": "test-execution",
           "to": "test:ci-detect-tests"
+        },
+        {
+          "kind": "test-execution",
+          "to": "test:architecture-cold-build-tests"
+        },
+        {
+          "kind": "test-execution",
+          "to": "test:architecture-project-tests"
         }
       ]
     },
@@ -5948,6 +7645,14 @@
         {
           "kind": "test-execution",
           "to": "test:ci-detect-tests"
+        },
+        {
+          "kind": "test-execution",
+          "to": "test:architecture-cold-build-tests"
+        },
+        {
+          "kind": "test-execution",
+          "to": "test:architecture-project-tests"
         }
       ]
     },
@@ -5960,6 +7665,14 @@
         {
           "kind": "test-execution",
           "to": "test:ci-detect-tests"
+        },
+        {
+          "kind": "test-execution",
+          "to": "test:architecture-cold-build-tests"
+        },
+        {
+          "kind": "test-execution",
+          "to": "test:architecture-project-tests"
         }
       ]
     },
@@ -5972,6 +7685,14 @@
         {
           "kind": "test-execution",
           "to": "test:ci-detect-tests"
+        },
+        {
+          "kind": "test-execution",
+          "to": "test:architecture-cold-build-tests"
+        },
+        {
+          "kind": "test-execution",
+          "to": "test:architecture-project-tests"
         }
       ]
     },
@@ -5984,6 +7705,14 @@
         {
           "kind": "test-execution",
           "to": "test:ci-detect-tests"
+        },
+        {
+          "kind": "test-execution",
+          "to": "test:architecture-cold-build-tests"
+        },
+        {
+          "kind": "test-execution",
+          "to": "test:architecture-project-tests"
         }
       ]
     },
@@ -5996,6 +7725,14 @@
         {
           "kind": "test-execution",
           "to": "test:ci-detect-tests"
+        },
+        {
+          "kind": "test-execution",
+          "to": "test:architecture-cold-build-tests"
+        },
+        {
+          "kind": "test-execution",
+          "to": "test:architecture-project-tests"
         }
       ]
     },
@@ -6020,6 +7757,14 @@
         {
           "kind": "test-execution",
           "to": "test:ci-detect-tests"
+        },
+        {
+          "kind": "test-execution",
+          "to": "test:architecture-cold-build-tests"
+        },
+        {
+          "kind": "test-execution",
+          "to": "test:architecture-project-tests"
         }
       ]
     },
@@ -6044,6 +7789,14 @@
         {
           "kind": "test-execution",
           "to": "test:ci-detect-tests"
+        },
+        {
+          "kind": "test-execution",
+          "to": "test:architecture-cold-build-tests"
+        },
+        {
+          "kind": "test-execution",
+          "to": "test:architecture-project-tests"
         }
       ]
     },
@@ -6056,6 +7809,14 @@
         {
           "kind": "test-execution",
           "to": "test:ci-detect-tests"
+        },
+        {
+          "kind": "test-execution",
+          "to": "test:architecture-cold-build-tests"
+        },
+        {
+          "kind": "test-execution",
+          "to": "test:architecture-project-tests"
         }
       ]
     },
@@ -6068,6 +7829,14 @@
         {
           "kind": "test-execution",
           "to": "test:ci-detect-tests"
+        },
+        {
+          "kind": "test-execution",
+          "to": "test:architecture-cold-build-tests"
+        },
+        {
+          "kind": "test-execution",
+          "to": "test:architecture-project-tests"
         }
       ]
     },
@@ -6092,6 +7861,14 @@
         {
           "kind": "test-execution",
           "to": "test:ci-detect-tests"
+        },
+        {
+          "kind": "test-execution",
+          "to": "test:architecture-cold-build-tests"
+        },
+        {
+          "kind": "test-execution",
+          "to": "test:architecture-project-tests"
         }
       ]
     },
@@ -6104,6 +7881,14 @@
         {
           "kind": "test-execution",
           "to": "test:ci-detect-tests"
+        },
+        {
+          "kind": "test-execution",
+          "to": "test:architecture-cold-build-tests"
+        },
+        {
+          "kind": "test-execution",
+          "to": "test:architecture-project-tests"
         }
       ]
     },
@@ -6116,6 +7901,14 @@
         {
           "kind": "test-execution",
           "to": "test:ci-detect-tests"
+        },
+        {
+          "kind": "test-execution",
+          "to": "test:architecture-cold-build-tests"
+        },
+        {
+          "kind": "test-execution",
+          "to": "test:architecture-project-tests"
         }
       ]
     },
@@ -6140,6 +7933,14 @@
         {
           "kind": "test-execution",
           "to": "test:ci-detect-tests"
+        },
+        {
+          "kind": "test-execution",
+          "to": "test:architecture-cold-build-tests"
+        },
+        {
+          "kind": "test-execution",
+          "to": "test:architecture-project-tests"
         }
       ]
     },
@@ -6152,6 +7953,14 @@
         {
           "kind": "test-execution",
           "to": "test:ci-detect-tests"
+        },
+        {
+          "kind": "test-execution",
+          "to": "test:architecture-cold-build-tests"
+        },
+        {
+          "kind": "test-execution",
+          "to": "test:architecture-project-tests"
         }
       ]
     },
@@ -6164,6 +7973,14 @@
         {
           "kind": "test-execution",
           "to": "test:ci-detect-tests"
+        },
+        {
+          "kind": "test-execution",
+          "to": "test:architecture-cold-build-tests"
+        },
+        {
+          "kind": "test-execution",
+          "to": "test:architecture-project-tests"
         }
       ]
     },
@@ -6176,6 +7993,14 @@
         {
           "kind": "test-execution",
           "to": "test:ci-detect-tests"
+        },
+        {
+          "kind": "test-execution",
+          "to": "test:architecture-cold-build-tests"
+        },
+        {
+          "kind": "test-execution",
+          "to": "test:architecture-project-tests"
         }
       ]
     },
@@ -6188,6 +8013,14 @@
         {
           "kind": "test-execution",
           "to": "test:ci-detect-tests"
+        },
+        {
+          "kind": "test-execution",
+          "to": "test:architecture-cold-build-tests"
+        },
+        {
+          "kind": "test-execution",
+          "to": "test:architecture-project-tests"
         }
       ]
     },
@@ -6200,6 +8033,14 @@
         {
           "kind": "test-execution",
           "to": "test:ci-detect-tests"
+        },
+        {
+          "kind": "test-execution",
+          "to": "test:architecture-cold-build-tests"
+        },
+        {
+          "kind": "test-execution",
+          "to": "test:architecture-project-tests"
         }
       ]
     },
@@ -6212,6 +8053,14 @@
         {
           "kind": "test-execution",
           "to": "test:ci-detect-tests"
+        },
+        {
+          "kind": "test-execution",
+          "to": "test:architecture-cold-build-tests"
+        },
+        {
+          "kind": "test-execution",
+          "to": "test:architecture-project-tests"
         }
       ]
     },
@@ -6224,6 +8073,14 @@
         {
           "kind": "test-execution",
           "to": "test:ci-detect-tests"
+        },
+        {
+          "kind": "test-execution",
+          "to": "test:architecture-cold-build-tests"
+        },
+        {
+          "kind": "test-execution",
+          "to": "test:architecture-project-tests"
         }
       ]
     },
@@ -6236,6 +8093,14 @@
         {
           "kind": "test-execution",
           "to": "test:ci-detect-tests"
+        },
+        {
+          "kind": "test-execution",
+          "to": "test:architecture-cold-build-tests"
+        },
+        {
+          "kind": "test-execution",
+          "to": "test:architecture-project-tests"
         }
       ]
     },
@@ -6248,6 +8113,14 @@
         {
           "kind": "test-execution",
           "to": "test:ci-detect-tests"
+        },
+        {
+          "kind": "test-execution",
+          "to": "test:architecture-cold-build-tests"
+        },
+        {
+          "kind": "test-execution",
+          "to": "test:architecture-project-tests"
         }
       ]
     },
@@ -6260,6 +8133,14 @@
         {
           "kind": "test-execution",
           "to": "test:ci-detect-tests"
+        },
+        {
+          "kind": "test-execution",
+          "to": "test:architecture-cold-build-tests"
+        },
+        {
+          "kind": "test-execution",
+          "to": "test:architecture-project-tests"
         }
       ]
     },
@@ -6272,6 +8153,14 @@
         {
           "kind": "test-execution",
           "to": "test:ci-detect-tests"
+        },
+        {
+          "kind": "test-execution",
+          "to": "test:architecture-cold-build-tests"
+        },
+        {
+          "kind": "test-execution",
+          "to": "test:architecture-project-tests"
         }
       ]
     },
@@ -6284,6 +8173,14 @@
         {
           "kind": "test-execution",
           "to": "test:ci-detect-tests"
+        },
+        {
+          "kind": "test-execution",
+          "to": "test:architecture-cold-build-tests"
+        },
+        {
+          "kind": "test-execution",
+          "to": "test:architecture-project-tests"
         }
       ]
     },
@@ -6296,6 +8193,14 @@
         {
           "kind": "test-execution",
           "to": "test:ci-detect-tests"
+        },
+        {
+          "kind": "test-execution",
+          "to": "test:architecture-cold-build-tests"
+        },
+        {
+          "kind": "test-execution",
+          "to": "test:architecture-project-tests"
         }
       ]
     },
@@ -6308,6 +8213,14 @@
         {
           "kind": "test-execution",
           "to": "test:ci-detect-tests"
+        },
+        {
+          "kind": "test-execution",
+          "to": "test:architecture-cold-build-tests"
+        },
+        {
+          "kind": "test-execution",
+          "to": "test:architecture-project-tests"
         }
       ]
     },
@@ -6320,6 +8233,14 @@
         {
           "kind": "test-execution",
           "to": "test:ci-detect-tests"
+        },
+        {
+          "kind": "test-execution",
+          "to": "test:architecture-cold-build-tests"
+        },
+        {
+          "kind": "test-execution",
+          "to": "test:architecture-project-tests"
         }
       ]
     },
@@ -6332,6 +8253,14 @@
         {
           "kind": "test-execution",
           "to": "test:ci-detect-tests"
+        },
+        {
+          "kind": "test-execution",
+          "to": "test:architecture-cold-build-tests"
+        },
+        {
+          "kind": "test-execution",
+          "to": "test:architecture-project-tests"
         }
       ]
     },
@@ -6344,6 +8273,14 @@
         {
           "kind": "test-execution",
           "to": "test:ci-detect-tests"
+        },
+        {
+          "kind": "test-execution",
+          "to": "test:architecture-cold-build-tests"
+        },
+        {
+          "kind": "test-execution",
+          "to": "test:architecture-project-tests"
         }
       ]
     },
@@ -6356,6 +8293,14 @@
         {
           "kind": "test-execution",
           "to": "test:ci-detect-tests"
+        },
+        {
+          "kind": "test-execution",
+          "to": "test:architecture-cold-build-tests"
+        },
+        {
+          "kind": "test-execution",
+          "to": "test:architecture-project-tests"
         }
       ]
     },
@@ -6368,6 +8313,14 @@
         {
           "kind": "test-execution",
           "to": "test:ci-detect-tests"
+        },
+        {
+          "kind": "test-execution",
+          "to": "test:architecture-cold-build-tests"
+        },
+        {
+          "kind": "test-execution",
+          "to": "test:architecture-project-tests"
         }
       ]
     },
@@ -6380,6 +8333,14 @@
         {
           "kind": "test-execution",
           "to": "test:ci-detect-tests"
+        },
+        {
+          "kind": "test-execution",
+          "to": "test:architecture-cold-build-tests"
+        },
+        {
+          "kind": "test-execution",
+          "to": "test:architecture-project-tests"
         }
       ]
     },
@@ -6392,6 +8353,14 @@
         {
           "kind": "test-execution",
           "to": "test:ci-detect-tests"
+        },
+        {
+          "kind": "test-execution",
+          "to": "test:architecture-cold-build-tests"
+        },
+        {
+          "kind": "test-execution",
+          "to": "test:architecture-project-tests"
         }
       ]
     },
@@ -6404,6 +8373,14 @@
         {
           "kind": "test-execution",
           "to": "test:ci-detect-tests"
+        },
+        {
+          "kind": "test-execution",
+          "to": "test:architecture-cold-build-tests"
+        },
+        {
+          "kind": "test-execution",
+          "to": "test:architecture-project-tests"
         }
       ]
     },
@@ -6416,6 +8393,14 @@
         {
           "kind": "test-execution",
           "to": "test:ci-detect-tests"
+        },
+        {
+          "kind": "test-execution",
+          "to": "test:architecture-cold-build-tests"
+        },
+        {
+          "kind": "test-execution",
+          "to": "test:architecture-project-tests"
         }
       ]
     },
@@ -6428,6 +8413,14 @@
         {
           "kind": "test-execution",
           "to": "test:ci-detect-tests"
+        },
+        {
+          "kind": "test-execution",
+          "to": "test:architecture-cold-build-tests"
+        },
+        {
+          "kind": "test-execution",
+          "to": "test:architecture-project-tests"
         }
       ]
     },
@@ -6440,6 +8433,14 @@
         {
           "kind": "test-execution",
           "to": "test:ci-detect-tests"
+        },
+        {
+          "kind": "test-execution",
+          "to": "test:architecture-cold-build-tests"
+        },
+        {
+          "kind": "test-execution",
+          "to": "test:architecture-project-tests"
         }
       ]
     },
@@ -6452,6 +8453,14 @@
         {
           "kind": "test-execution",
           "to": "test:ci-detect-tests"
+        },
+        {
+          "kind": "test-execution",
+          "to": "test:architecture-cold-build-tests"
+        },
+        {
+          "kind": "test-execution",
+          "to": "test:architecture-project-tests"
         }
       ]
     },
@@ -6464,6 +8473,14 @@
         {
           "kind": "test-execution",
           "to": "test:ci-detect-tests"
+        },
+        {
+          "kind": "test-execution",
+          "to": "test:architecture-cold-build-tests"
+        },
+        {
+          "kind": "test-execution",
+          "to": "test:architecture-project-tests"
         }
       ]
     },
@@ -6488,6 +8505,14 @@
         {
           "kind": "test-execution",
           "to": "test:ci-detect-tests"
+        },
+        {
+          "kind": "test-execution",
+          "to": "test:architecture-cold-build-tests"
+        },
+        {
+          "kind": "test-execution",
+          "to": "test:architecture-project-tests"
         }
       ]
     },
@@ -6500,6 +8525,14 @@
         {
           "kind": "test-execution",
           "to": "test:ci-detect-tests"
+        },
+        {
+          "kind": "test-execution",
+          "to": "test:architecture-cold-build-tests"
+        },
+        {
+          "kind": "test-execution",
+          "to": "test:architecture-project-tests"
         }
       ]
     },
@@ -6512,6 +8545,14 @@
         {
           "kind": "test-execution",
           "to": "test:ci-detect-tests"
+        },
+        {
+          "kind": "test-execution",
+          "to": "test:architecture-cold-build-tests"
+        },
+        {
+          "kind": "test-execution",
+          "to": "test:architecture-project-tests"
         }
       ]
     },
@@ -6536,6 +8577,14 @@
         {
           "kind": "test-execution",
           "to": "test:ci-detect-tests"
+        },
+        {
+          "kind": "test-execution",
+          "to": "test:architecture-cold-build-tests"
+        },
+        {
+          "kind": "test-execution",
+          "to": "test:architecture-project-tests"
         }
       ]
     },
@@ -6548,6 +8597,14 @@
         {
           "kind": "test-execution",
           "to": "test:ci-detect-tests"
+        },
+        {
+          "kind": "test-execution",
+          "to": "test:architecture-cold-build-tests"
+        },
+        {
+          "kind": "test-execution",
+          "to": "test:architecture-project-tests"
         }
       ]
     },
@@ -6560,6 +8617,14 @@
         {
           "kind": "test-execution",
           "to": "test:ci-detect-tests"
+        },
+        {
+          "kind": "test-execution",
+          "to": "test:architecture-cold-build-tests"
+        },
+        {
+          "kind": "test-execution",
+          "to": "test:architecture-project-tests"
         }
       ]
     },
@@ -6584,6 +8649,14 @@
         {
           "kind": "test-execution",
           "to": "test:ci-detect-tests"
+        },
+        {
+          "kind": "test-execution",
+          "to": "test:architecture-cold-build-tests"
+        },
+        {
+          "kind": "test-execution",
+          "to": "test:architecture-project-tests"
         }
       ]
     },
@@ -6596,6 +8669,14 @@
         {
           "kind": "test-execution",
           "to": "test:ci-detect-tests"
+        },
+        {
+          "kind": "test-execution",
+          "to": "test:architecture-cold-build-tests"
+        },
+        {
+          "kind": "test-execution",
+          "to": "test:architecture-project-tests"
         }
       ]
     },
@@ -6608,6 +8689,14 @@
         {
           "kind": "test-execution",
           "to": "test:ci-detect-tests"
+        },
+        {
+          "kind": "test-execution",
+          "to": "test:architecture-cold-build-tests"
+        },
+        {
+          "kind": "test-execution",
+          "to": "test:architecture-project-tests"
         }
       ]
     },
@@ -6620,6 +8709,14 @@
         {
           "kind": "test-execution",
           "to": "test:ci-detect-tests"
+        },
+        {
+          "kind": "test-execution",
+          "to": "test:architecture-cold-build-tests"
+        },
+        {
+          "kind": "test-execution",
+          "to": "test:architecture-project-tests"
         }
       ]
     },
@@ -6632,6 +8729,14 @@
         {
           "kind": "test-execution",
           "to": "test:ci-detect-tests"
+        },
+        {
+          "kind": "test-execution",
+          "to": "test:architecture-cold-build-tests"
+        },
+        {
+          "kind": "test-execution",
+          "to": "test:architecture-project-tests"
         }
       ]
     },
@@ -6656,6 +8761,14 @@
         {
           "kind": "test-execution",
           "to": "test:ci-detect-tests"
+        },
+        {
+          "kind": "test-execution",
+          "to": "test:architecture-cold-build-tests"
+        },
+        {
+          "kind": "test-execution",
+          "to": "test:architecture-project-tests"
         }
       ]
     },
@@ -6668,6 +8781,14 @@
         {
           "kind": "test-execution",
           "to": "test:ci-detect-tests"
+        },
+        {
+          "kind": "test-execution",
+          "to": "test:architecture-cold-build-tests"
+        },
+        {
+          "kind": "test-execution",
+          "to": "test:architecture-project-tests"
         }
       ]
     },
@@ -6692,6 +8813,14 @@
         {
           "kind": "test-execution",
           "to": "test:ci-detect-tests"
+        },
+        {
+          "kind": "test-execution",
+          "to": "test:architecture-cold-build-tests"
+        },
+        {
+          "kind": "test-execution",
+          "to": "test:architecture-project-tests"
         }
       ]
     },
@@ -6716,6 +8845,14 @@
         {
           "kind": "test-execution",
           "to": "test:ci-detect-tests"
+        },
+        {
+          "kind": "test-execution",
+          "to": "test:architecture-cold-build-tests"
+        },
+        {
+          "kind": "test-execution",
+          "to": "test:architecture-project-tests"
         }
       ]
     },
@@ -6728,6 +8865,14 @@
         {
           "kind": "test-execution",
           "to": "test:ci-detect-tests"
+        },
+        {
+          "kind": "test-execution",
+          "to": "test:architecture-cold-build-tests"
+        },
+        {
+          "kind": "test-execution",
+          "to": "test:architecture-project-tests"
         }
       ]
     },
@@ -6752,6 +8897,14 @@
         {
           "kind": "test-execution",
           "to": "test:ci-detect-tests"
+        },
+        {
+          "kind": "test-execution",
+          "to": "test:architecture-cold-build-tests"
+        },
+        {
+          "kind": "test-execution",
+          "to": "test:architecture-project-tests"
         }
       ]
     },
@@ -6764,6 +8917,14 @@
         {
           "kind": "test-execution",
           "to": "test:ci-detect-tests"
+        },
+        {
+          "kind": "test-execution",
+          "to": "test:architecture-cold-build-tests"
+        },
+        {
+          "kind": "test-execution",
+          "to": "test:architecture-project-tests"
         }
       ]
     },
@@ -6776,6 +8937,14 @@
         {
           "kind": "test-execution",
           "to": "test:ci-detect-tests"
+        },
+        {
+          "kind": "test-execution",
+          "to": "test:architecture-cold-build-tests"
+        },
+        {
+          "kind": "test-execution",
+          "to": "test:architecture-project-tests"
         }
       ]
     },
@@ -6788,6 +8957,14 @@
         {
           "kind": "test-execution",
           "to": "test:ci-detect-tests"
+        },
+        {
+          "kind": "test-execution",
+          "to": "test:architecture-cold-build-tests"
+        },
+        {
+          "kind": "test-execution",
+          "to": "test:architecture-project-tests"
         }
       ]
     },
@@ -6800,6 +8977,14 @@
         {
           "kind": "test-execution",
           "to": "test:ci-detect-tests"
+        },
+        {
+          "kind": "test-execution",
+          "to": "test:architecture-cold-build-tests"
+        },
+        {
+          "kind": "test-execution",
+          "to": "test:architecture-project-tests"
         }
       ]
     },
@@ -6812,6 +8997,14 @@
         {
           "kind": "test-execution",
           "to": "test:ci-detect-tests"
+        },
+        {
+          "kind": "test-execution",
+          "to": "test:architecture-cold-build-tests"
+        },
+        {
+          "kind": "test-execution",
+          "to": "test:architecture-project-tests"
         }
       ]
     },
@@ -6836,6 +9029,14 @@
         {
           "kind": "test-execution",
           "to": "test:ci-detect-tests"
+        },
+        {
+          "kind": "test-execution",
+          "to": "test:architecture-cold-build-tests"
+        },
+        {
+          "kind": "test-execution",
+          "to": "test:architecture-project-tests"
         }
       ]
     },
@@ -6848,6 +9049,14 @@
         {
           "kind": "test-execution",
           "to": "test:ci-detect-tests"
+        },
+        {
+          "kind": "test-execution",
+          "to": "test:architecture-cold-build-tests"
+        },
+        {
+          "kind": "test-execution",
+          "to": "test:architecture-project-tests"
         }
       ]
     },
@@ -6860,6 +9069,14 @@
         {
           "kind": "test-execution",
           "to": "test:ci-detect-tests"
+        },
+        {
+          "kind": "test-execution",
+          "to": "test:architecture-cold-build-tests"
+        },
+        {
+          "kind": "test-execution",
+          "to": "test:architecture-project-tests"
         }
       ]
     },
@@ -6872,6 +9089,14 @@
         {
           "kind": "test-execution",
           "to": "test:ci-detect-tests"
+        },
+        {
+          "kind": "test-execution",
+          "to": "test:architecture-cold-build-tests"
+        },
+        {
+          "kind": "test-execution",
+          "to": "test:architecture-project-tests"
         }
       ]
     },
@@ -6884,6 +9109,14 @@
         {
           "kind": "test-execution",
           "to": "test:ci-detect-tests"
+        },
+        {
+          "kind": "test-execution",
+          "to": "test:architecture-cold-build-tests"
+        },
+        {
+          "kind": "test-execution",
+          "to": "test:architecture-project-tests"
         }
       ]
     },
@@ -6896,6 +9129,14 @@
         {
           "kind": "test-execution",
           "to": "test:ci-detect-tests"
+        },
+        {
+          "kind": "test-execution",
+          "to": "test:architecture-cold-build-tests"
+        },
+        {
+          "kind": "test-execution",
+          "to": "test:architecture-project-tests"
         }
       ]
     },
@@ -6908,6 +9149,14 @@
         {
           "kind": "test-execution",
           "to": "test:ci-detect-tests"
+        },
+        {
+          "kind": "test-execution",
+          "to": "test:architecture-cold-build-tests"
+        },
+        {
+          "kind": "test-execution",
+          "to": "test:architecture-project-tests"
         }
       ]
     },
@@ -6920,6 +9169,14 @@
         {
           "kind": "test-execution",
           "to": "test:ci-detect-tests"
+        },
+        {
+          "kind": "test-execution",
+          "to": "test:architecture-cold-build-tests"
+        },
+        {
+          "kind": "test-execution",
+          "to": "test:architecture-project-tests"
         }
       ]
     },
@@ -6944,6 +9201,14 @@
         {
           "kind": "test-execution",
           "to": "test:ci-detect-tests"
+        },
+        {
+          "kind": "test-execution",
+          "to": "test:architecture-cold-build-tests"
+        },
+        {
+          "kind": "test-execution",
+          "to": "test:architecture-project-tests"
         }
       ]
     },
@@ -6956,6 +9221,14 @@
         {
           "kind": "test-execution",
           "to": "test:ci-detect-tests"
+        },
+        {
+          "kind": "test-execution",
+          "to": "test:architecture-cold-build-tests"
+        },
+        {
+          "kind": "test-execution",
+          "to": "test:architecture-project-tests"
         }
       ]
     },
@@ -6968,6 +9241,14 @@
         {
           "kind": "test-execution",
           "to": "test:ci-detect-tests"
+        },
+        {
+          "kind": "test-execution",
+          "to": "test:architecture-cold-build-tests"
+        },
+        {
+          "kind": "test-execution",
+          "to": "test:architecture-project-tests"
         }
       ]
     },
@@ -6980,6 +9261,14 @@
         {
           "kind": "test-execution",
           "to": "test:ci-detect-tests"
+        },
+        {
+          "kind": "test-execution",
+          "to": "test:architecture-cold-build-tests"
+        },
+        {
+          "kind": "test-execution",
+          "to": "test:architecture-project-tests"
         }
       ]
     },
@@ -6992,6 +9281,14 @@
         {
           "kind": "test-execution",
           "to": "test:ci-detect-tests"
+        },
+        {
+          "kind": "test-execution",
+          "to": "test:architecture-cold-build-tests"
+        },
+        {
+          "kind": "test-execution",
+          "to": "test:architecture-project-tests"
         }
       ]
     },
@@ -7004,6 +9301,14 @@
         {
           "kind": "test-execution",
           "to": "test:ci-detect-tests"
+        },
+        {
+          "kind": "test-execution",
+          "to": "test:architecture-cold-build-tests"
+        },
+        {
+          "kind": "test-execution",
+          "to": "test:architecture-project-tests"
         }
       ]
     },
@@ -7016,6 +9321,14 @@
         {
           "kind": "test-execution",
           "to": "test:ci-detect-tests"
+        },
+        {
+          "kind": "test-execution",
+          "to": "test:architecture-cold-build-tests"
+        },
+        {
+          "kind": "test-execution",
+          "to": "test:architecture-project-tests"
         }
       ]
     },
@@ -7028,6 +9341,14 @@
         {
           "kind": "test-execution",
           "to": "test:ci-detect-tests"
+        },
+        {
+          "kind": "test-execution",
+          "to": "test:architecture-cold-build-tests"
+        },
+        {
+          "kind": "test-execution",
+          "to": "test:architecture-project-tests"
         }
       ]
     },
@@ -7040,6 +9361,14 @@
         {
           "kind": "test-execution",
           "to": "test:ci-detect-tests"
+        },
+        {
+          "kind": "test-execution",
+          "to": "test:architecture-cold-build-tests"
+        },
+        {
+          "kind": "test-execution",
+          "to": "test:architecture-project-tests"
         }
       ]
     },
@@ -7052,6 +9381,14 @@
         {
           "kind": "test-execution",
           "to": "test:ci-detect-tests"
+        },
+        {
+          "kind": "test-execution",
+          "to": "test:architecture-cold-build-tests"
+        },
+        {
+          "kind": "test-execution",
+          "to": "test:architecture-project-tests"
         }
       ]
     },
@@ -7064,6 +9401,14 @@
         {
           "kind": "test-execution",
           "to": "test:ci-detect-tests"
+        },
+        {
+          "kind": "test-execution",
+          "to": "test:architecture-cold-build-tests"
+        },
+        {
+          "kind": "test-execution",
+          "to": "test:architecture-project-tests"
         }
       ]
     },
@@ -7076,6 +9421,14 @@
         {
           "kind": "test-execution",
           "to": "test:ci-detect-tests"
+        },
+        {
+          "kind": "test-execution",
+          "to": "test:architecture-cold-build-tests"
+        },
+        {
+          "kind": "test-execution",
+          "to": "test:architecture-project-tests"
         }
       ]
     },
@@ -7100,6 +9453,14 @@
         {
           "kind": "test-execution",
           "to": "test:ci-detect-tests"
+        },
+        {
+          "kind": "test-execution",
+          "to": "test:architecture-cold-build-tests"
+        },
+        {
+          "kind": "test-execution",
+          "to": "test:architecture-project-tests"
         }
       ]
     },
@@ -7124,6 +9485,14 @@
         {
           "kind": "test-execution",
           "to": "test:ci-detect-tests"
+        },
+        {
+          "kind": "test-execution",
+          "to": "test:architecture-cold-build-tests"
+        },
+        {
+          "kind": "test-execution",
+          "to": "test:architecture-project-tests"
         }
       ]
     },
@@ -7136,6 +9505,14 @@
         {
           "kind": "test-execution",
           "to": "test:ci-detect-tests"
+        },
+        {
+          "kind": "test-execution",
+          "to": "test:architecture-cold-build-tests"
+        },
+        {
+          "kind": "test-execution",
+          "to": "test:architecture-project-tests"
         }
       ]
     },
@@ -7160,6 +9537,14 @@
         {
           "kind": "test-execution",
           "to": "test:ci-detect-tests"
+        },
+        {
+          "kind": "test-execution",
+          "to": "test:architecture-cold-build-tests"
+        },
+        {
+          "kind": "test-execution",
+          "to": "test:architecture-project-tests"
         }
       ]
     },
@@ -7172,6 +9557,14 @@
         {
           "kind": "test-execution",
           "to": "test:ci-detect-tests"
+        },
+        {
+          "kind": "test-execution",
+          "to": "test:architecture-cold-build-tests"
+        },
+        {
+          "kind": "test-execution",
+          "to": "test:architecture-project-tests"
         }
       ]
     },
@@ -7184,6 +9577,14 @@
         {
           "kind": "test-execution",
           "to": "test:ci-detect-tests"
+        },
+        {
+          "kind": "test-execution",
+          "to": "test:architecture-cold-build-tests"
+        },
+        {
+          "kind": "test-execution",
+          "to": "test:architecture-project-tests"
         }
       ]
     },
@@ -7196,6 +9597,14 @@
         {
           "kind": "test-execution",
           "to": "test:ci-detect-tests"
+        },
+        {
+          "kind": "test-execution",
+          "to": "test:architecture-cold-build-tests"
+        },
+        {
+          "kind": "test-execution",
+          "to": "test:architecture-project-tests"
         }
       ]
     },
@@ -7220,6 +9629,14 @@
         {
           "kind": "test-execution",
           "to": "test:ci-detect-tests"
+        },
+        {
+          "kind": "test-execution",
+          "to": "test:architecture-cold-build-tests"
+        },
+        {
+          "kind": "test-execution",
+          "to": "test:architecture-project-tests"
         }
       ]
     },
@@ -7232,6 +9649,14 @@
         {
           "kind": "test-execution",
           "to": "test:ci-detect-tests"
+        },
+        {
+          "kind": "test-execution",
+          "to": "test:architecture-cold-build-tests"
+        },
+        {
+          "kind": "test-execution",
+          "to": "test:architecture-project-tests"
         }
       ]
     },
@@ -7352,6 +9777,14 @@
         {
           "kind": "test-execution",
           "to": "test:ci-detect-tests"
+        },
+        {
+          "kind": "test-execution",
+          "to": "test:architecture-cold-build-tests"
+        },
+        {
+          "kind": "test-execution",
+          "to": "test:architecture-project-tests"
         }
       ]
     },
@@ -7376,6 +9809,14 @@
         {
           "kind": "test-execution",
           "to": "test:ci-detect-tests"
+        },
+        {
+          "kind": "test-execution",
+          "to": "test:architecture-cold-build-tests"
+        },
+        {
+          "kind": "test-execution",
+          "to": "test:architecture-project-tests"
         }
       ]
     },
@@ -7400,6 +9841,14 @@
         {
           "kind": "test-execution",
           "to": "test:ci-detect-tests"
+        },
+        {
+          "kind": "test-execution",
+          "to": "test:architecture-cold-build-tests"
+        },
+        {
+          "kind": "test-execution",
+          "to": "test:architecture-project-tests"
         }
       ]
     },
@@ -7412,6 +9861,14 @@
         {
           "kind": "test-execution",
           "to": "test:ci-detect-tests"
+        },
+        {
+          "kind": "test-execution",
+          "to": "test:architecture-cold-build-tests"
+        },
+        {
+          "kind": "test-execution",
+          "to": "test:architecture-project-tests"
         }
       ]
     },
@@ -7424,6 +9881,14 @@
         {
           "kind": "test-execution",
           "to": "test:ci-detect-tests"
+        },
+        {
+          "kind": "test-execution",
+          "to": "test:architecture-cold-build-tests"
+        },
+        {
+          "kind": "test-execution",
+          "to": "test:architecture-project-tests"
         }
       ]
     },
@@ -7436,6 +9901,14 @@
         {
           "kind": "test-execution",
           "to": "test:ci-detect-tests"
+        },
+        {
+          "kind": "test-execution",
+          "to": "test:architecture-cold-build-tests"
+        },
+        {
+          "kind": "test-execution",
+          "to": "test:architecture-project-tests"
         }
       ]
     },
@@ -7448,6 +9921,14 @@
         {
           "kind": "test-execution",
           "to": "test:ci-detect-tests"
+        },
+        {
+          "kind": "test-execution",
+          "to": "test:architecture-cold-build-tests"
+        },
+        {
+          "kind": "test-execution",
+          "to": "test:architecture-project-tests"
         }
       ]
     },
@@ -7472,6 +9953,14 @@
         {
           "kind": "test-execution",
           "to": "test:ci-detect-tests"
+        },
+        {
+          "kind": "test-execution",
+          "to": "test:architecture-cold-build-tests"
+        },
+        {
+          "kind": "test-execution",
+          "to": "test:architecture-project-tests"
         }
       ]
     },
@@ -7484,6 +9973,14 @@
         {
           "kind": "test-execution",
           "to": "test:ci-detect-tests"
+        },
+        {
+          "kind": "test-execution",
+          "to": "test:architecture-cold-build-tests"
+        },
+        {
+          "kind": "test-execution",
+          "to": "test:architecture-project-tests"
         }
       ]
     },
@@ -7508,6 +10005,14 @@
         {
           "kind": "test-execution",
           "to": "test:ci-detect-tests"
+        },
+        {
+          "kind": "test-execution",
+          "to": "test:architecture-cold-build-tests"
+        },
+        {
+          "kind": "test-execution",
+          "to": "test:architecture-project-tests"
         }
       ]
     },
@@ -7520,6 +10025,14 @@
         {
           "kind": "test-execution",
           "to": "test:ci-detect-tests"
+        },
+        {
+          "kind": "test-execution",
+          "to": "test:architecture-cold-build-tests"
+        },
+        {
+          "kind": "test-execution",
+          "to": "test:architecture-project-tests"
         }
       ]
     },
@@ -7544,6 +10057,14 @@
         {
           "kind": "test-execution",
           "to": "test:ci-detect-tests"
+        },
+        {
+          "kind": "test-execution",
+          "to": "test:architecture-cold-build-tests"
+        },
+        {
+          "kind": "test-execution",
+          "to": "test:architecture-project-tests"
         }
       ]
     },
@@ -7556,6 +10077,14 @@
         {
           "kind": "test-execution",
           "to": "test:ci-detect-tests"
+        },
+        {
+          "kind": "test-execution",
+          "to": "test:architecture-cold-build-tests"
+        },
+        {
+          "kind": "test-execution",
+          "to": "test:architecture-project-tests"
         }
       ]
     },
@@ -7592,6 +10121,14 @@
         {
           "kind": "test-execution",
           "to": "test:ci-detect-tests"
+        },
+        {
+          "kind": "test-execution",
+          "to": "test:architecture-cold-build-tests"
+        },
+        {
+          "kind": "test-execution",
+          "to": "test:architecture-project-tests"
         }
       ]
     },
@@ -7616,6 +10153,14 @@
         {
           "kind": "test-execution",
           "to": "test:ci-detect-tests"
+        },
+        {
+          "kind": "test-execution",
+          "to": "test:architecture-cold-build-tests"
+        },
+        {
+          "kind": "test-execution",
+          "to": "test:architecture-project-tests"
         }
       ]
     },
@@ -7628,6 +10173,14 @@
         {
           "kind": "test-execution",
           "to": "test:ci-detect-tests"
+        },
+        {
+          "kind": "test-execution",
+          "to": "test:architecture-cold-build-tests"
+        },
+        {
+          "kind": "test-execution",
+          "to": "test:architecture-project-tests"
         }
       ]
     },
@@ -7652,6 +10205,14 @@
         {
           "kind": "test-execution",
           "to": "test:ci-detect-tests"
+        },
+        {
+          "kind": "test-execution",
+          "to": "test:architecture-cold-build-tests"
+        },
+        {
+          "kind": "test-execution",
+          "to": "test:architecture-project-tests"
         }
       ]
     },
@@ -7688,6 +10249,14 @@
         {
           "kind": "test-execution",
           "to": "test:ci-detect-tests"
+        },
+        {
+          "kind": "test-execution",
+          "to": "test:architecture-cold-build-tests"
+        },
+        {
+          "kind": "test-execution",
+          "to": "test:architecture-project-tests"
         }
       ]
     },
@@ -7712,6 +10281,14 @@
         {
           "kind": "test-execution",
           "to": "test:ci-detect-tests"
+        },
+        {
+          "kind": "test-execution",
+          "to": "test:architecture-cold-build-tests"
+        },
+        {
+          "kind": "test-execution",
+          "to": "test:architecture-project-tests"
         }
       ]
     },
@@ -7724,6 +10301,14 @@
         {
           "kind": "test-execution",
           "to": "test:ci-detect-tests"
+        },
+        {
+          "kind": "test-execution",
+          "to": "test:architecture-cold-build-tests"
+        },
+        {
+          "kind": "test-execution",
+          "to": "test:architecture-project-tests"
         }
       ]
     },
@@ -7736,6 +10321,14 @@
         {
           "kind": "test-execution",
           "to": "test:ci-detect-tests"
+        },
+        {
+          "kind": "test-execution",
+          "to": "test:architecture-cold-build-tests"
+        },
+        {
+          "kind": "test-execution",
+          "to": "test:architecture-project-tests"
         }
       ]
     },
@@ -7760,6 +10353,14 @@
         {
           "kind": "test-execution",
           "to": "test:ci-detect-tests"
+        },
+        {
+          "kind": "test-execution",
+          "to": "test:architecture-cold-build-tests"
+        },
+        {
+          "kind": "test-execution",
+          "to": "test:architecture-project-tests"
         }
       ]
     },
@@ -7772,6 +10373,14 @@
         {
           "kind": "test-execution",
           "to": "test:ci-detect-tests"
+        },
+        {
+          "kind": "test-execution",
+          "to": "test:architecture-cold-build-tests"
+        },
+        {
+          "kind": "test-execution",
+          "to": "test:architecture-project-tests"
         }
       ]
     },
@@ -7784,6 +10393,14 @@
         {
           "kind": "test-execution",
           "to": "test:ci-detect-tests"
+        },
+        {
+          "kind": "test-execution",
+          "to": "test:architecture-cold-build-tests"
+        },
+        {
+          "kind": "test-execution",
+          "to": "test:architecture-project-tests"
         }
       ]
     },
@@ -7796,6 +10413,14 @@
         {
           "kind": "test-execution",
           "to": "test:ci-detect-tests"
+        },
+        {
+          "kind": "test-execution",
+          "to": "test:architecture-cold-build-tests"
+        },
+        {
+          "kind": "test-execution",
+          "to": "test:architecture-project-tests"
         }
       ]
     },
@@ -7820,6 +10445,14 @@
         {
           "kind": "test-execution",
           "to": "test:ci-detect-tests"
+        },
+        {
+          "kind": "test-execution",
+          "to": "test:architecture-cold-build-tests"
+        },
+        {
+          "kind": "test-execution",
+          "to": "test:architecture-project-tests"
         }
       ]
     },
@@ -7832,6 +10465,14 @@
         {
           "kind": "test-execution",
           "to": "test:ci-detect-tests"
+        },
+        {
+          "kind": "test-execution",
+          "to": "test:architecture-cold-build-tests"
+        },
+        {
+          "kind": "test-execution",
+          "to": "test:architecture-project-tests"
         }
       ]
     },
@@ -7868,6 +10509,14 @@
         {
           "kind": "test-execution",
           "to": "test:ci-detect-tests"
+        },
+        {
+          "kind": "test-execution",
+          "to": "test:architecture-cold-build-tests"
+        },
+        {
+          "kind": "test-execution",
+          "to": "test:architecture-project-tests"
         }
       ]
     },
@@ -7880,6 +10529,14 @@
         {
           "kind": "test-execution",
           "to": "test:ci-detect-tests"
+        },
+        {
+          "kind": "test-execution",
+          "to": "test:architecture-cold-build-tests"
+        },
+        {
+          "kind": "test-execution",
+          "to": "test:architecture-project-tests"
         }
       ]
     },
@@ -7892,6 +10549,14 @@
         {
           "kind": "test-execution",
           "to": "test:ci-detect-tests"
+        },
+        {
+          "kind": "test-execution",
+          "to": "test:architecture-cold-build-tests"
+        },
+        {
+          "kind": "test-execution",
+          "to": "test:architecture-project-tests"
         }
       ]
     },
@@ -7904,6 +10569,14 @@
         {
           "kind": "test-execution",
           "to": "test:ci-detect-tests"
+        },
+        {
+          "kind": "test-execution",
+          "to": "test:architecture-cold-build-tests"
+        },
+        {
+          "kind": "test-execution",
+          "to": "test:architecture-project-tests"
         }
       ]
     },
@@ -7916,6 +10589,14 @@
         {
           "kind": "test-execution",
           "to": "test:ci-detect-tests"
+        },
+        {
+          "kind": "test-execution",
+          "to": "test:architecture-cold-build-tests"
+        },
+        {
+          "kind": "test-execution",
+          "to": "test:architecture-project-tests"
         }
       ]
     },
@@ -7928,6 +10609,14 @@
         {
           "kind": "test-execution",
           "to": "test:ci-detect-tests"
+        },
+        {
+          "kind": "test-execution",
+          "to": "test:architecture-cold-build-tests"
+        },
+        {
+          "kind": "test-execution",
+          "to": "test:architecture-project-tests"
         }
       ]
     },
@@ -7940,6 +10629,14 @@
         {
           "kind": "test-execution",
           "to": "test:ci-detect-tests"
+        },
+        {
+          "kind": "test-execution",
+          "to": "test:architecture-cold-build-tests"
+        },
+        {
+          "kind": "test-execution",
+          "to": "test:architecture-project-tests"
         }
       ]
     },
@@ -7952,6 +10649,14 @@
         {
           "kind": "test-execution",
           "to": "test:ci-detect-tests"
+        },
+        {
+          "kind": "test-execution",
+          "to": "test:architecture-cold-build-tests"
+        },
+        {
+          "kind": "test-execution",
+          "to": "test:architecture-project-tests"
         }
       ]
     },
@@ -7964,6 +10669,14 @@
         {
           "kind": "test-execution",
           "to": "test:ci-detect-tests"
+        },
+        {
+          "kind": "test-execution",
+          "to": "test:architecture-cold-build-tests"
+        },
+        {
+          "kind": "test-execution",
+          "to": "test:architecture-project-tests"
         }
       ]
     },
@@ -7976,6 +10689,14 @@
         {
           "kind": "test-execution",
           "to": "test:ci-detect-tests"
+        },
+        {
+          "kind": "test-execution",
+          "to": "test:architecture-cold-build-tests"
+        },
+        {
+          "kind": "test-execution",
+          "to": "test:architecture-project-tests"
         }
       ]
     },
@@ -7988,6 +10709,14 @@
         {
           "kind": "test-execution",
           "to": "test:ci-detect-tests"
+        },
+        {
+          "kind": "test-execution",
+          "to": "test:architecture-cold-build-tests"
+        },
+        {
+          "kind": "test-execution",
+          "to": "test:architecture-project-tests"
         }
       ]
     },
@@ -8000,6 +10729,14 @@
         {
           "kind": "test-execution",
           "to": "test:ci-detect-tests"
+        },
+        {
+          "kind": "test-execution",
+          "to": "test:architecture-cold-build-tests"
+        },
+        {
+          "kind": "test-execution",
+          "to": "test:architecture-project-tests"
         }
       ]
     },
@@ -8012,6 +10749,14 @@
         {
           "kind": "test-execution",
           "to": "test:ci-detect-tests"
+        },
+        {
+          "kind": "test-execution",
+          "to": "test:architecture-cold-build-tests"
+        },
+        {
+          "kind": "test-execution",
+          "to": "test:architecture-project-tests"
         }
       ]
     },
@@ -8024,6 +10769,14 @@
         {
           "kind": "test-execution",
           "to": "test:ci-detect-tests"
+        },
+        {
+          "kind": "test-execution",
+          "to": "test:architecture-cold-build-tests"
+        },
+        {
+          "kind": "test-execution",
+          "to": "test:architecture-project-tests"
         }
       ]
     },
@@ -8036,6 +10789,14 @@
         {
           "kind": "test-execution",
           "to": "test:ci-detect-tests"
+        },
+        {
+          "kind": "test-execution",
+          "to": "test:architecture-cold-build-tests"
+        },
+        {
+          "kind": "test-execution",
+          "to": "test:architecture-project-tests"
         }
       ]
     },
@@ -8048,6 +10809,14 @@
         {
           "kind": "test-execution",
           "to": "test:ci-detect-tests"
+        },
+        {
+          "kind": "test-execution",
+          "to": "test:architecture-cold-build-tests"
+        },
+        {
+          "kind": "test-execution",
+          "to": "test:architecture-project-tests"
         }
       ]
     },
@@ -8060,6 +10829,14 @@
         {
           "kind": "test-execution",
           "to": "test:ci-detect-tests"
+        },
+        {
+          "kind": "test-execution",
+          "to": "test:architecture-cold-build-tests"
+        },
+        {
+          "kind": "test-execution",
+          "to": "test:architecture-project-tests"
         }
       ]
     },
@@ -8242,10 +11019,466 @@
           "to": "test:ci-detect-tests"
         }
       ]
+    },
+    {
+      "path": "admission-partition/.gitignore",
+      "owner": "host",
+      "surface": "product",
+      "cost": "unmeasured",
+      "edges": []
+    },
+    {
+      "path": "admission-partition/Cargo.lock",
+      "owner": "admission-partition",
+      "surface": "product",
+      "cost": "unmeasured",
+      "edges": [
+        {
+          "kind": "test-execution",
+          "to": "test:admission-partition-tests"
+        }
+      ]
+    },
+    {
+      "path": "admission-partition/Cargo.toml",
+      "owner": "admission-partition",
+      "surface": "product",
+      "cost": "unmeasured",
+      "edges": [
+        {
+          "kind": "test-execution",
+          "to": "test:admission-partition-tests"
+        }
+      ]
+    },
+    {
+      "path": "admission-partition/LICENSE",
+      "owner": "host",
+      "surface": "documentation",
+      "cost": "unmeasured",
+      "edges": []
+    },
+    {
+      "path": "admission-partition/README.md",
+      "owner": "host",
+      "surface": "documentation",
+      "cost": "unmeasured",
+      "edges": []
+    },
+    {
+      "path": "admission-partition/build.rs",
+      "owner": "admission-partition",
+      "surface": "product",
+      "cost": "unmeasured",
+      "edges": [
+        {
+          "kind": "test-execution",
+          "to": "test:admission-partition-tests"
+        }
+      ]
+    },
+    {
+      "path": "admission-partition/rust-toolchain.toml",
+      "owner": "admission-partition",
+      "surface": "product",
+      "cost": "unmeasured",
+      "edges": [
+        {
+          "kind": "test-execution",
+          "to": "test:admission-partition-tests"
+        }
+      ]
+    },
+    {
+      "path": "admission-partition/src/fixture.rs",
+      "owner": "admission-partition",
+      "surface": "product",
+      "cost": "unmeasured",
+      "edges": [
+        {
+          "kind": "test-execution",
+          "to": "test:admission-partition-tests"
+        }
+      ]
+    },
+    {
+      "path": "admission-partition/src/main.rs",
+      "owner": "admission-partition",
+      "surface": "product",
+      "cost": "unmeasured",
+      "edges": [
+        {
+          "kind": "test-execution",
+          "to": "test:admission-partition-tests"
+        }
+      ]
+    },
+    {
+      "path": "admission-partition/src/policy.rs",
+      "owner": "admission-partition",
+      "surface": "product",
+      "cost": "unmeasured",
+      "edges": [
+        {
+          "kind": "test-execution",
+          "to": "test:admission-partition-tests"
+        }
+      ]
+    },
+    {
+      "path": "admission-partition/src/process.rs",
+      "owner": "admission-partition",
+      "surface": "product",
+      "cost": "unmeasured",
+      "edges": [
+        {
+          "kind": "test-execution",
+          "to": "test:admission-partition-tests"
+        }
+      ]
+    },
+    {
+      "path": "admission-partition/src/subject.rs",
+      "owner": "admission-partition",
+      "surface": "product",
+      "cost": "unmeasured",
+      "edges": [
+        {
+          "kind": "test-execution",
+          "to": "test:admission-partition-tests"
+        }
+      ]
+    },
+    {
+      "path": "admission-partition/tests/suite.rs",
+      "owner": "admission-partition-tests",
+      "surface": "product",
+      "cost": "unmeasured",
+      "edges": [
+        {
+          "kind": "test-execution",
+          "to": "test:admission-partition-tests"
+        }
+      ]
+    },
+    {
+      "path": ".github/workflows/admission-build-lock.yml",
+      "owner": "host",
+      "surface": "product",
+      "cost": "unmeasured",
+      "edges": []
+    },
+    {
+      "path": "admission-build-lock/.gitignore",
+      "owner": "host",
+      "surface": "product",
+      "cost": "unmeasured",
+      "edges": []
+    },
+    {
+      "path": "admission-build-lock/Cargo.lock",
+      "owner": "admission-build-lock",
+      "surface": "product",
+      "cost": "unmeasured",
+      "edges": [
+        {
+          "kind": "test-execution",
+          "to": "test:admission-build-lock-tests"
+        }
+      ]
+    },
+    {
+      "path": "admission-build-lock/Cargo.toml",
+      "owner": "admission-build-lock",
+      "surface": "product",
+      "cost": "unmeasured",
+      "edges": [
+        {
+          "kind": "test-execution",
+          "to": "test:admission-build-lock-tests"
+        }
+      ]
+    },
+    {
+      "path": "admission-build-lock/LICENSE",
+      "owner": "host",
+      "surface": "documentation",
+      "cost": "unmeasured",
+      "edges": []
+    },
+    {
+      "path": "admission-build-lock/README.md",
+      "owner": "host",
+      "surface": "documentation",
+      "cost": "unmeasured",
+      "edges": []
+    },
+    {
+      "path": "admission-build-lock/rust-toolchain.toml",
+      "owner": "admission-build-lock",
+      "surface": "product",
+      "cost": "unmeasured",
+      "edges": [
+        {
+          "kind": "test-execution",
+          "to": "test:admission-build-lock-tests"
+        }
+      ]
+    },
+    {
+      "path": "admission-build-lock/src/fixture.rs",
+      "owner": "admission-build-lock",
+      "surface": "product",
+      "cost": "unmeasured",
+      "edges": [
+        {
+          "kind": "test-execution",
+          "to": "test:admission-build-lock-tests"
+        }
+      ]
+    },
+    {
+      "path": "admission-build-lock/src/main.rs",
+      "owner": "admission-build-lock",
+      "surface": "product",
+      "cost": "unmeasured",
+      "edges": [
+        {
+          "kind": "test-execution",
+          "to": "test:admission-build-lock-tests"
+        }
+      ]
+    },
+    {
+      "path": "admission-build-lock/src/policy.rs",
+      "owner": "admission-build-lock",
+      "surface": "product",
+      "cost": "unmeasured",
+      "edges": [
+        {
+          "kind": "test-execution",
+          "to": "test:admission-build-lock-tests"
+        }
+      ]
+    },
+    {
+      "path": "admission-build-lock/src/process.rs",
+      "owner": "admission-build-lock",
+      "surface": "product",
+      "cost": "unmeasured",
+      "edges": [
+        {
+          "kind": "test-execution",
+          "to": "test:admission-build-lock-tests"
+        }
+      ]
+    },
+    {
+      "path": "admission-build-lock/src/builds.rs",
+      "owner": "admission-build-lock",
+      "surface": "product",
+      "cost": "unmeasured",
+      "edges": [
+        {
+          "kind": "test-execution",
+          "to": "test:admission-build-lock-tests"
+        }
+      ]
+    },
+    {
+      "path": "admission-build-lock/src/reader.rs",
+      "owner": "admission-build-lock",
+      "surface": "product",
+      "cost": "unmeasured",
+      "edges": [
+        {
+          "kind": "test-execution",
+          "to": "test:admission-build-lock-tests"
+        }
+      ]
+    },
+    {
+      "path": "admission-build-lock/tests/build_lock.rs",
+      "owner": "admission-build-lock-tests",
+      "surface": "product",
+      "cost": "unmeasured",
+      "edges": [
+        {
+          "kind": "test-execution",
+          "to": "test:admission-build-lock-tests"
+        }
+      ]
+    },
+    {
+      "path": "admission-build-lock/tests/named.rs",
+      "owner": "admission-build-lock-tests",
+      "surface": "product",
+      "cost": "unmeasured",
+      "edges": [
+        {
+          "kind": "test-execution",
+          "to": "test:admission-build-lock-tests"
+        }
+      ]
+    },
+    {
+      "path": "admission-build-lock/tests/suite.rs",
+      "owner": "admission-build-lock-tests",
+      "surface": "product",
+      "cost": "unmeasured",
+      "edges": [
+        {
+          "kind": "test-execution",
+          "to": "test:admission-build-lock-tests"
+        }
+      ]
+    },
+    {
+      "path": "admission-build-lock/tests/skip_lock.rs",
+      "owner": "admission-build-lock-tests",
+      "surface": "product",
+      "cost": "unmeasured",
+      "edges": [
+        {
+          "kind": "test-execution",
+          "to": "test:admission-build-lock-tests"
+        }
+      ]
+    },
+    {
+      "path": ".github/workflows/admission-judge-producer.yml",
+      "owner": "host",
+      "surface": "product",
+      "cost": "unmeasured",
+      "edges": []
+    },
+    {
+      "path": "admission-judge-producer/.gitignore",
+      "owner": "host",
+      "surface": "product",
+      "cost": "unmeasured",
+      "edges": []
+    },
+    {
+      "path": "admission-judge-producer/Cargo.lock",
+      "owner": "admission-judge-producer",
+      "surface": "product",
+      "cost": "unmeasured",
+      "edges": [
+        {
+          "kind": "test-execution",
+          "to": "test:admission-judge-producer-tests"
+        }
+      ]
+    },
+    {
+      "path": "admission-judge-producer/Cargo.toml",
+      "owner": "admission-judge-producer",
+      "surface": "product",
+      "cost": "unmeasured",
+      "edges": [
+        {
+          "kind": "test-execution",
+          "to": "test:admission-judge-producer-tests"
+        }
+      ]
+    },
+    {
+      "path": "admission-judge-producer/LICENSE",
+      "owner": "host",
+      "surface": "documentation",
+      "cost": "unmeasured",
+      "edges": []
+    },
+    {
+      "path": "admission-judge-producer/README.md",
+      "owner": "host",
+      "surface": "documentation",
+      "cost": "unmeasured",
+      "edges": []
+    },
+    {
+      "path": "admission-judge-producer/rust-toolchain.toml",
+      "owner": "admission-judge-producer",
+      "surface": "product",
+      "cost": "unmeasured",
+      "edges": [
+        {
+          "kind": "test-execution",
+          "to": "test:admission-judge-producer-tests"
+        }
+      ]
+    },
+    {
+      "path": "admission-judge-producer/src/fixture.rs",
+      "owner": "admission-judge-producer",
+      "surface": "product",
+      "cost": "unmeasured",
+      "edges": [
+        {
+          "kind": "test-execution",
+          "to": "test:admission-judge-producer-tests"
+        }
+      ]
+    },
+    {
+      "path": "admission-judge-producer/src/main.rs",
+      "owner": "admission-judge-producer",
+      "surface": "product",
+      "cost": "unmeasured",
+      "edges": [
+        {
+          "kind": "test-execution",
+          "to": "test:admission-judge-producer-tests"
+        }
+      ]
+    },
+    {
+      "path": "admission-judge-producer/src/policy.rs",
+      "owner": "admission-judge-producer",
+      "surface": "product",
+      "cost": "unmeasured",
+      "edges": [
+        {
+          "kind": "test-execution",
+          "to": "test:admission-judge-producer-tests"
+        }
+      ]
+    },
+    {
+      "path": "admission-judge-producer/src/process.rs",
+      "owner": "admission-judge-producer",
+      "surface": "product",
+      "cost": "unmeasured",
+      "edges": [
+        {
+          "kind": "test-execution",
+          "to": "test:admission-judge-producer-tests"
+        }
+      ]
+    },
+    {
+      "path": "admission-judge-producer/tests/suite.rs",
+      "owner": "admission-judge-producer-tests",
+      "surface": "product",
+      "cost": "unmeasured",
+      "edges": [
+        {
+          "kind": "test-execution",
+          "to": "test:admission-judge-producer-tests"
+        }
+      ]
     }
   ],
   "project_edges": [],
   "execution_plans": {
+    "test:compile-proof-tests": {
+      "operations": [
+        "test.compile-proof"
+      ],
+      "timeout_seconds": 600,
+      "output_limit_bytes": 2097152
+    },
     "test:readings-tests": {
       "operations": [
         "test.readings"
@@ -8358,9 +11591,9 @@
       "timeout_seconds": 600,
       "output_limit_bytes": 2097152
     },
-    "test:architecture-entries-tests": {
+    "test:architecture-cold-build-tests": {
       "operations": [
-        "test.architecture-entries"
+        "test.architecture-cold-build"
       ],
       "timeout_seconds": 600,
       "output_limit_bytes": 2097152
@@ -8368,6 +11601,20 @@
     "test:architecture-inputs-tests": {
       "operations": [
         "test.architecture-inputs"
+      ],
+      "timeout_seconds": 600,
+      "output_limit_bytes": 2097152
+    },
+    "test:architecture-checkout-tests": {
+      "operations": [
+        "test.architecture-checkout"
+      ],
+      "timeout_seconds": 600,
+      "output_limit_bytes": 2097152
+    },
+    "test:architecture-type-census-tests": {
+      "operations": [
+        "test.architecture-type-census"
       ],
       "timeout_seconds": 600,
       "output_limit_bytes": 2097152
@@ -8403,6 +11650,34 @@
     "test:architecture-project-tests": {
       "operations": [
         "test.architecture-project"
+      ],
+      "timeout_seconds": 600,
+      "output_limit_bytes": 2097152
+    },
+    "test:admission-partition-tests": {
+      "operations": [
+        "test.admission-partition"
+      ],
+      "timeout_seconds": 600,
+      "output_limit_bytes": 2097152
+    },
+    "test:admission-build-lock-tests": {
+      "operations": [
+        "test.admission-build-lock"
+      ],
+      "timeout_seconds": 600,
+      "output_limit_bytes": 2097152
+    },
+    "test:admission-judge-producer-tests": {
+      "operations": [
+        "test.admission-judge-producer"
+      ],
+      "timeout_seconds": 600,
+      "output_limit_bytes": 2097152
+    },
+    "test:architecture-entries-tests": {
+      "operations": [
+        "test.architecture-entries"
       ],
       "timeout_seconds": 600,
       "output_limit_bytes": 2097152
@@ -8467,6 +11742,10 @@
       "cost": "unmeasured"
     },
     {
+      "test": "compile-proof-tests",
+      "cost": "unmeasured"
+    },
+    {
       "test": "trx-writer-tests",
       "cost": "unmeasured"
     },
@@ -8487,7 +11766,19 @@
       "cost": "unmeasured"
     },
     {
+      "test": "architecture-cold-build-tests",
+      "cost": "unmeasured"
+    },
+    {
       "test": "architecture-inputs-tests",
+      "cost": "unmeasured"
+    },
+    {
+      "test": "architecture-checkout-tests",
+      "cost": "unmeasured"
+    },
+    {
+      "test": "architecture-type-census-tests",
       "cost": "unmeasured"
     },
     {
@@ -8508,6 +11799,18 @@
     },
     {
       "test": "architecture-project-tests",
+      "cost": "unmeasured"
+    },
+    {
+      "test": "admission-partition-tests",
+      "cost": "unmeasured"
+    },
+    {
+      "test": "admission-build-lock-tests",
+      "cost": "unmeasured"
+    },
+    {
+      "test": "admission-judge-producer-tests",
       "cost": "unmeasured"
     }
   ]

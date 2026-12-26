@@ -203,4 +203,300 @@ pub fn failed(paths: &[&[u8]], wanted: &[u8], positive: bool) -> (failure: bool)
     positive
 }
 
+// "class_declaration" in the parser's node-kind vocabulary.
+pub open spec fn class_kind() -> Seq<u8> {
+    seq![99, 108, 97, 115, 115, 95, 100, 101, 99, 108, 97, 114, 97, 116, 105, 111, 110]
+}
+
+/// The index has already checked the namespace or containing definition,
+/// file identity, decoded name and arity. Ordinary classes share a symbol
+/// even when the compiler diagnoses a missing partial modifier.
+pub fn merge_parts(a: bool, b: bool, kind: &[u8], other: &[u8], parameters_match: bool)
+    -> (merge: bool)
+    ensures merge == (kind@ == other@ && parameters_match
+        && ((a && b) || kind@ == class_kind())),
+{
+    let class = [99, 108, 97, 115, 115, 95, 100, 101, 99, 108, 97, 114, 97, 116, 105, 111, 110];
+    assert(class@ =~= class_kind());
+    parameters_match && equal(kind, other) && ((a && b) || equal(kind, &class))
+}
+
+/// Declaration grouping precedes visibility. Once a source has a local
+/// group, its subsequent declarations join that group. A file declaration
+/// can join an ordinary group only when its first part is in this source.
+pub fn declaration_group(
+    local: Option<usize>, ordinary: Option<usize>, file: bool, same_source: bool,
+) -> (prior: Option<usize>)
+    ensures
+        local.is_some() ==> prior == local,
+        local.is_none() && file && !same_source ==> prior.is_none(),
+        local.is_none() && (!file || same_source) ==> prior == ordinary,
+{
+    if local.is_some() { local }
+    else if file && !same_source { None }
+    else { ordinary }
+}
+
+/// A group that acquired file scope can no longer shadow metadata globally.
+pub fn ordinary_slot(source: usize, local: bool, metadata: Option<usize>) -> (slot: Option<usize>)
+    ensures slot == (if local { metadata } else { Some(source) }),
+{
+    if local { metadata } else { Some(source) }
+}
+
+/// A file definition shadows the ordinary name only in its own source.
+pub fn visible(local: Option<usize>, ordinary: Option<usize>) -> (result: Option<usize>)
+    ensures result == (if local.is_some() { local } else { ordinary }),
+{
+    if local.is_some() { local } else { ordinary }
+}
+
+/// Project exact matches to the input order without collapsing any sites.
+pub fn occurrences(exact: &[bool]) -> (out: Vec<usize>)
+    ensures
+        forall|i: int| #![trigger out@[i]] 0 <= i < out.len() ==>
+            out@[i] < exact.len() && exact@[out@[i] as int],
+        forall|i: int, j: int| 0 <= i < j < out.len() ==> out@[i] < out@[j],
+        forall|i: int| #![trigger exact@[i]] 0 <= i < exact.len() ==> (exact@[i] ==> out@.contains(i as usize)),
+{
+    let mut found = Vec::<usize>::new();
+    let mut n = 0;
+    while n < exact.len()
+        invariant
+            n <= exact.len(),
+            forall|i: int| #![trigger found@[i]] 0 <= i < found.len() ==>
+                found@[i] < n && exact@[found@[i] as int],
+            forall|i: int, j: int| 0 <= i < j < found.len() ==> found@[i] < found@[j],
+            forall|i: int| #![trigger exact@[i]] 0 <= i < n ==> (exact@[i] ==> found@.contains(i as usize)),
+        decreases exact.len() - n,
+    {
+        if exact[n] {
+            let ghost before = found@;
+            found.push(n);
+            assert(found@[before.len() as int] == n);
+            assert forall|j: int| #![trigger exact@[j]] 0 <= j < n && exact@[j]
+                implies found@.contains(j as usize) by {
+                assert(before.contains(j as usize));
+                let k = choose|k: int| 0 <= k < before.len() && before[k] == j;
+                assert(found@[k] == j);
+            }
+            assert(found@.contains(n));
+        }
+        n += 1;
+    }
+    found
+}
+
+/// Count occurrences, never distinct signatures. Missing or unsupported
+/// applicability information cannot imply a null symbol.
+pub fn exact_member(indices: &[usize], complete: bool) -> (resolution: Option<Option<usize>>)
+    ensures
+        resolution.is_some() == (complete && indices.len() > 0),
+        resolution.is_some() ==> (resolution.unwrap().is_none() == (indices.len() > 1)),
+        resolution.is_some() && resolution.unwrap().is_some() ==>
+            resolution.unwrap().unwrap() == indices@[0],
+{
+    if !complete || indices.is_empty() { None } else { Some(unique(indices)) }
+}
+
+pub fn import_target(alias: bool, is_static: bool, namespace: bool) -> (ok: bool)
+    ensures ok == (if alias { !is_static } else { is_static != namespace }),
+{
+    if alias { !is_static } else { namespace != is_static }
+}
+
+/// At one lookup level, repeated imports of one symbol are harmless.
+/// No choice is permitted between distinct identities.
+pub fn one_symbol(candidates: &[usize]) -> (out: Option<usize>)
+    ensures
+        out.is_some() == (candidates.len() > 0 &&
+            forall|j: int| 0 <= j < candidates.len() ==> #[trigger] candidates@[j] == candidates@[0]),
+        out.is_some() ==> out.unwrap() == candidates@[0],
+{
+    if candidates.is_empty() { return None; }
+    let first = candidates[0];
+    let mut i = 1;
+    while i < candidates.len()
+        invariant
+            1 <= i <= candidates.len(), first == candidates@[0],
+            forall|j: int| 0 <= j < i ==> #[trigger] candidates@[j] == first,
+        decreases candidates.len() - i,
+    {
+        if candidates[i] != first {
+            assert(candidates@[i as int] != candidates@[0]);
+            return None;
+        }
+        i += 1;
+    }
+    Some(first)
+}
+
+/// The census inspects the direct element type, independently of array rank.
+pub fn string_array(framework_string: bool, array_layers: usize) -> (yes: bool)
+    ensures yes == (framework_string && array_layers == 1),
+{
+    framework_string && array_layers == 1
+}
+
+/// Compare positions in the active type modifier list. An unsupported
+/// order must fail before it can supply a declaration identity.
+pub fn supported_file_order(first_partial: Option<usize>, last_file: Option<usize>)
+    -> (supported: bool)
+    ensures supported == (first_partial.is_none() || last_file.is_none()
+        || last_file.unwrap() < first_partial.unwrap()),
+{
+    match (first_partial, last_file) {
+        (Some(p), Some(f)) => f < p,
+        _ => true,
+    }
+}
+
+/// A modifier is active only when every enclosing literal condition holds.
+pub fn active_modifier(conditions: &[bool]) -> (active: bool)
+    ensures active == (forall|i: int| 0 <= i < conditions.len() ==> #[trigger] conditions@[i]),
+{
+    let mut n = 0;
+    while n < conditions.len()
+        invariant
+            n <= conditions.len(),
+            forall|i: int| 0 <= i < n ==> #[trigger] conditions@[i],
+        decreases conditions.len() - n,
+    {
+        if !conditions[n] {
+            assert(!conditions@[n as int]);
+            return false;
+        }
+        n += 1;
+    }
+    true
+}
+
+/// Only the exact unescaped contextual keyword designates the root.
+pub fn global_root(token: &[u8]) -> (root: bool)
+    ensures root == (token@ == seq![103u8,108,111,98,97,108]),
+{
+    let keyword = [103u8,108,111,98,97,108];
+    assert(keyword@ =~= seq![103u8,108,111,98,97,108]);
+    equal(token, &keyword)
+}
+
+/// The declaration query retains instance methods too.
+pub fn collect_main(entries_only: bool, is_static: bool) -> (keep: bool)
+    ensures keep == (!entries_only || is_static),
+{
+    !entries_only || is_static
+}
+
+/// Only the first parameter of a selected ordinary static method can
+/// introduce a traditional receiver in the entry projection.
+pub fn entry_receiver(entries_only: bool, first_ordinary: bool, count: usize, out: bool) -> (allow: bool)
+    ensures allow == (entries_only && first_ordinary && count == 1 && !out),
+{
+    entries_only && first_ordinary && count == 1 && !out
+}
+
+/// Only entry parameters with no other passing mode may unwrap a scoped value.
+pub fn scoped_value(entries_only: bool, wrapped: bool, has_mode: bool) -> (unwrap: bool)
+    ensures unwrap == (entries_only && wrapped && !has_mode),
+{
+    entries_only && wrapped && !has_mode
+}
+
+/// Distinguish an omitted modifier from each accessible declaration form.
+/// An inaccessible or conflicting part cannot be cleared by a later part.
+#[derive(Clone, Copy, Default)]
+pub struct NestedAccess {
+    pub public: bool,
+    pub internal: bool,
+    pub protected_internal: bool,
+    pub restricted: bool,
+}
+
+pub fn add_access(previous: NestedAccess, public: bool, internal: bool, protected: bool, private: bool)
+    -> (next: NestedAccess)
+    ensures
+        next.public == (previous.public || public),
+        next.internal == (previous.internal || (internal && !protected)),
+        next.protected_internal == (previous.protected_internal || (internal && protected)),
+        next.restricted == (previous.restricted || private || (protected && !internal)),
+        !public && !internal && !protected && !private ==> next == previous,
+{
+    NestedAccess {
+        public: previous.public || public,
+        internal: previous.internal || (internal && !protected),
+        protected_internal: previous.protected_internal || (internal && protected),
+        restricted: previous.restricted || private || (protected && !internal),
+    }
+}
+
+/// Interface members default to public only without explicit access.
+pub fn nested_visible(a: NestedAccess, interface_owner: bool) -> (visible: bool)
+    ensures
+        a.restricted ==> !visible,
+        a.public && (a.internal || a.protected_internal) ==> !visible,
+        a.internal && a.protected_internal ==> !visible,
+        !a.restricted ==> visible == (
+            (a.public && !a.internal && !a.protected_internal) ||
+            (!a.public && a.internal && !a.protected_internal) ||
+            (!a.public && !a.internal && a.protected_internal) ||
+            (!a.public && !a.internal && !a.protected_internal && interface_owner)
+        ),
+{
+    if a.restricted { return false; }
+    if a.public { return !a.internal && !a.protected_internal; }
+    if a.internal { return !a.protected_internal; }
+    a.protected_internal || interface_owner
+}
+
+/// The entry query must immediately validate all compilation-wide imports.
+pub fn defer_import(synthetic: bool, global: bool) -> (defer: bool)
+    ensures defer == !(synthetic || global),
+{
+    !synthetic && !global
+}
+
+/// Scope zero holds the compilation-wide imports. The local route starts
+/// at the declaration and reaches zero by following every parent edge.
+pub fn local_route(parents: &[usize], scope: usize) -> (out: Option<Vec<usize>>)
+    ensures
+        out.is_some() ==> ({
+            let path = out.unwrap()@;
+            &&& (path.len() == 0 <==> scope == 0)
+            &&& path.len() > 0 ==> path[0] == scope
+            &&& forall|k: int| 0 <= k < path.len() ==> {
+                let node = #[trigger] path[k];
+                &&& 0 < node < parents.len()
+                &&& parents@[node as int] < node
+                &&& parents@[node as int] == if k+1 < path.len() { path[k+1] } else { 0usize }
+            }
+        }),
+        out.is_none() ==> scope >= parents.len() ||
+            exists|k: int| 0 < k < parents.len() && #[trigger] parents@[k] >= k,
+{
+    let mut path: Vec<usize> = Vec::new();
+    let mut i = scope;
+    while i > 0
+        invariant
+            i <= scope,
+            path.len() == 0 ==> i == scope,
+            path.len() > 0 ==> path@[0] == scope && scope > 0,
+            forall|k: int| 0 <= k < path.len() ==> {
+                let node = #[trigger] path@[k];
+                &&& 0 < node < parents.len()
+                &&& parents@[node as int] < node
+                &&& parents@[node as int] == if k+1 < path.len() { path@[k+1] } else { i }
+            },
+        decreases i,
+    {
+        if i >= parents.len() { return None; }
+        if parents[i] >= i {
+            assert(parents@[i as int] >= i);
+            return None;
+        }
+        path.push(i);
+        i = parents[i];
+    }
+    Some(path)
+}
+
 } // verus!

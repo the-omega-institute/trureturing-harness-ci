@@ -8,9 +8,6 @@ publish = false
 [dependencies]
 roxmltree = "0.21.2"
 xmlparser = "=0.13.6"
-tree-sitter = "=0.27.3"
-tree-sitter-c-sharp = "=0.25.1"
-regex = "1"
 architecture-policy = { package = "trureturing-architecture-policy", path = "../architecture-policy" }
 architecture-source-graph = { path = "../architecture-source-graph" }
 verus_builtin_macros = "=0.0.0-2026-11-22-0344"

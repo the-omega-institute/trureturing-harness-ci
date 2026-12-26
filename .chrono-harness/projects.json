@@ -27,6 +27,8 @@
     "research-deposit-tests",
     "research-amend",
     "research-amend-tests",
+    "compile-proof",
+    "compile-proof-tests",
     "trx-writer",
     "trx-writer-tests",
     "architecture-copy-policy",
@@ -37,8 +39,14 @@
     "architecture-source-graph-tests",
     "architecture-entries",
     "architecture-entries-tests",
+    "architecture-cold-build",
+    "architecture-cold-build-tests",
     "architecture-inputs",
     "architecture-inputs-tests",
+    "architecture-checkout",
+    "architecture-checkout-tests",
+    "architecture-type-census",
+    "architecture-type-census-tests",
     "check-fast-capacity",
     "check-fast-capacity-tests",
     "admission-selftest",
@@ -48,9 +56,52 @@
     "admission-check-fast",
     "architecture-project",
     "admission-check-fast-tests",
-    "architecture-project-tests"
+    "architecture-project-tests",
+    "admission-partition",
+    "admission-partition-tests",
+    "admission-build-lock",
+    "admission-build-lock-tests",
+    "admission-judge-producer",
+    "admission-judge-producer-tests"
   ],
   "projects": [
+    {
+      "id": "compile-proof",
+      "kind": "production",
+      "language": "rust",
+      "root": "compile-proof",
+      "test_project": "compile-proof-tests",
+      "actions": {
+        "build": {
+          "operation": "build.compile-proof",
+          "tool": "sh",
+          "argv": [
+            "-c",
+            "cd compile-proof && exec cargo build --release --locked -j2"
+          ]
+        }
+      }
+    },
+    {
+      "id": "compile-proof-tests",
+      "kind": "test",
+      "language": "rust",
+      "root": "compile-proof/tests",
+      "tests_for": "compile-proof",
+      "test_groups": {
+        "compile-proof-tests": "execute"
+      },
+      "actions": {
+        "execute": {
+          "operation": "test.compile-proof",
+          "tool": "sh",
+          "argv": [
+            "-c",
+            "cd compile-proof && exec cargo test --locked -j2"
+          ]
+        }
+      }
+    },
     {
       "id": "readings",
       "kind": "production",
@@ -587,6 +638,23 @@
       }
     },
     {
+      "id": "architecture-cold-build",
+      "kind": "production",
+      "language": "rust",
+      "root": "architecture-cold-build",
+      "test_project": "architecture-cold-build-tests",
+      "actions": {
+        "build": {
+          "operation": "build.architecture-cold-build",
+          "tool": "sh",
+          "argv": [
+            "-c",
+            "cd architecture-cold-build && exec cargo build --release --locked -j2"
+          ]
+        }
+      }
+    },
+    {
       "id": "architecture-policy-tests",
       "kind": "test",
       "language": "rust",
@@ -681,6 +749,26 @@
       }
     },
     {
+      "id": "architecture-cold-build-tests",
+      "kind": "test",
+      "language": "rust",
+      "root": "architecture-cold-build/tests",
+      "tests_for": "architecture-cold-build",
+      "test_groups": {
+        "architecture-cold-build-tests": "execute"
+      },
+      "actions": {
+        "execute": {
+          "operation": "test.architecture-cold-build",
+          "tool": "sh",
+          "argv": [
+            "-c",
+            "cd architecture-cold-build && cargo test --locked -j2 && mkdir -p target && exec verus --crate-type=lib --no-cheating --no-external-by-default src/policy.rs -o target/libarchitecture_cold_build_proof.rlib"
+          ]
+        }
+      }
+    },
+    {
       "id": "architecture-inputs",
       "kind": "production",
       "language": "rust",
@@ -713,6 +801,80 @@
           "argv": [
             "-c",
             "cd architecture-inputs && exec cargo test --locked -j2"
+          ]
+        }
+      }
+    },
+    {
+      "id": "architecture-checkout",
+      "kind": "production",
+      "language": "rust",
+      "root": "architecture-checkout",
+      "test_project": "architecture-checkout-tests",
+      "actions": {
+        "build": {
+          "operation": "build.architecture-checkout",
+          "tool": "sh",
+          "argv": [
+            "-c",
+            "cd architecture-checkout && exec cargo build --release --locked -j2"
+          ]
+        }
+      }
+    },
+    {
+      "id": "architecture-checkout-tests",
+      "kind": "test",
+      "language": "rust",
+      "root": "architecture-checkout/tests",
+      "tests_for": "architecture-checkout",
+      "test_groups": {
+        "architecture-checkout-tests": "execute"
+      },
+      "actions": {
+        "execute": {
+          "operation": "test.architecture-checkout",
+          "tool": "sh",
+          "argv": [
+            "-c",
+            "cd architecture-checkout && exec cargo test --locked -j2"
+          ]
+        }
+      }
+    },
+    {
+      "id": "architecture-type-census",
+      "kind": "production",
+      "language": "rust",
+      "root": "architecture-type-census",
+      "test_project": "architecture-type-census-tests",
+      "actions": {
+        "build": {
+          "operation": "build.architecture-type-census",
+          "tool": "sh",
+          "argv": [
+            "-c",
+            "cd architecture-type-census && exec cargo build --release --locked -j2"
+          ]
+        }
+      }
+    },
+    {
+      "id": "architecture-type-census-tests",
+      "kind": "test",
+      "language": "rust",
+      "root": "architecture-type-census/tests",
+      "tests_for": "architecture-type-census",
+      "test_groups": {
+        "architecture-type-census-tests": "execute"
+      },
+      "actions": {
+        "execute": {
+          "operation": "test.architecture-type-census",
+          "tool": "sh",
+          "argv": [
+            "-c",
+            "cd architecture-type-census && exec cargo test --locked -j2"
           ]
         }
       }
@@ -898,6 +1060,117 @@
           "argv": [
             "-c",
             "cd architecture-project && exec cargo test --locked -j2"
+          ]
+        }
+      }
+    },
+    {
+      "id": "admission-partition",
+      "kind": "production",
+      "language": "rust",
+      "root": "admission-partition",
+      "test_project": "admission-partition-tests",
+      "actions": {
+        "build": {
+          "operation": "build.admission-partition",
+          "tool": "sh",
+          "argv": [
+            "-c",
+            "cd admission-partition && exec cargo build --release --locked -j2"
+          ]
+        }
+      }
+    },
+    {
+      "id": "admission-partition-tests",
+      "kind": "test",
+      "language": "rust",
+      "root": "admission-partition/tests",
+      "tests_for": "admission-partition",
+      "test_groups": {
+        "admission-partition-tests": "execute"
+      },
+      "actions": {
+        "execute": {
+          "operation": "test.admission-partition",
+          "tool": "sh",
+          "argv": [
+            "-c",
+            "cd admission-partition && exec cargo test --locked -j2"
+          ]
+        }
+      }
+    },
+    {
+      "id": "admission-build-lock",
+      "kind": "production",
+      "language": "rust",
+      "root": "admission-build-lock",
+      "test_project": "admission-build-lock-tests",
+      "actions": {
+        "build": {
+          "operation": "build.admission-build-lock",
+          "tool": "sh",
+          "argv": [
+            "-c",
+            "cd admission-build-lock && exec cargo build --release --locked -j2"
+          ]
+        }
+      }
+    },
+    {
+      "id": "admission-build-lock-tests",
+      "kind": "test",
+      "language": "rust",
+      "root": "admission-build-lock/tests",
+      "tests_for": "admission-build-lock",
+      "test_groups": {
+        "admission-build-lock-tests": "execute"
+      },
+      "actions": {
+        "execute": {
+          "operation": "test.admission-build-lock",
+          "tool": "sh",
+          "argv": [
+            "-c",
+            "cd admission-build-lock && exec cargo test --locked -j2"
+          ]
+        }
+      }
+    },
+    {
+      "id": "admission-judge-producer",
+      "kind": "production",
+      "language": "rust",
+      "root": "admission-judge-producer",
+      "test_project": "admission-judge-producer-tests",
+      "actions": {
+        "build": {
+          "operation": "build.admission-judge-producer",
+          "tool": "sh",
+          "argv": [
+            "-c",
+            "cd admission-judge-producer && exec cargo build --release --locked -j2"
+          ]
+        }
+      }
+    },
+    {
+      "id": "admission-judge-producer-tests",
+      "kind": "test",
+      "language": "rust",
+      "root": "admission-judge-producer/tests",
+      "tests_for": "admission-judge-producer",
+      "test_groups": {
+        "admission-judge-producer-tests": "execute"
+      },
+      "actions": {
+        "execute": {
+          "operation": "test.admission-judge-producer",
+          "tool": "sh",
+          "argv": [
+            "-c",
+            "cd admission-judge-producer && exec cargo test --locked -j2"
           ]
         }
       }

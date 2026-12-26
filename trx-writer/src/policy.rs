@@ -232,7 +232,29 @@ pub fn summarize(rows: &[State]) -> (s: Summary)
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub enum FailureKind { Assertion, InvalidOperation, ArgumentOutOfRange, UnsupportedSyntax, DecoderFallback }
+pub enum FailureKind {
+    Assertion,
+    InvalidOperation,
+    ArgumentOutOfRange,
+    UnsupportedSyntax,
+    DecoderFallback,
+    /// An ordinary xUnit fact or theory threw Xunit.SkipException. Supply its raw reason.
+    SkipException,
+    /// A failed Assert.True with an explicit, non-null string argument.
+    AssertTrueWithMessage,
+    /// Complete adapter message, including System.ComponentModel.Win32Exception.
+    Win32Exception,
+    /// Complete adapter message, including System.TimeoutException.
+    TimeoutException,
+    Argument,
+    DirectoryNotFound,
+    FileNotFound,
+    UnauthorizedAccess,
+    Io,
+    InvalidData,
+    Json,
+    KeyNotFound,
+}
 
 #[derive(Debug)]
 pub enum Outcome {
@@ -242,6 +264,83 @@ pub enum Outcome {
 }
 
 impl Outcome {
+    /// Preserve VSTest element spelling for explicit assertions and typed exceptions.
+    pub(crate) fn vstest_text(&self) -> (exact: bool)
+        ensures exact == match self {
+            Outcome::Failed { kind, .. } => kind is AssertTrueWithMessage
+                || kind is Win32Exception || kind is TimeoutException
+                || kind is Argument || kind is DirectoryNotFound || kind is FileNotFound
+                || kind is UnauthorizedAccess || kind is Io || kind is InvalidData
+                || kind is Json || kind is KeyNotFound,
+            _ => false,
+        },
+    {
+        matches!(self, Outcome::Failed {
+            kind: FailureKind::AssertTrueWithMessage | FailureKind::Win32Exception
+                | FailureKind::TimeoutException | FailureKind::Argument
+                | FailureKind::DirectoryNotFound | FailureKind::FileNotFound
+                | FailureKind::UnauthorizedAccess | FailureKind::Io | FailureKind::InvalidData
+                | FailureKind::Json | FailureKind::KeyNotFound, ..
+        })
+    }
+
+    pub(crate) fn explicit_assert_true(&self) -> (explicit: bool)
+        ensures explicit == (self matches Outcome::Failed {
+            kind: FailureKind::AssertTrueWithMessage, ..
+        }),
+    {
+        matches!(self, Outcome::Failed { kind: FailureKind::AssertTrueWithMessage, .. })
+    }
+
+    /// The caller computes blank using Rust's Unicode whitespace rules.
+    pub(crate) fn accepts_message(&self, blank: bool) -> (ok: bool)
+        ensures ok == (!blank || (self matches Outcome::Failed {
+            kind: FailureKind::AssertTrueWithMessage, ..
+        })),
+    {
+        !blank || self.explicit_assert_true()
+    }
+
+    /// An explicitly empty string has no Message element. Whitespace is data.
+    pub(crate) fn message(&self) -> (text: Option<&str>)
+        ensures
+            match self {
+                Outcome::Passed => text.is_none(),
+                Outcome::Failed { kind, message } => {
+                    &&& text.is_none() == (kind is AssertTrueWithMessage && message@.len() == 0)
+                    &&& match text { Some(s) => s@ == message@, None => true }
+                },
+                Outcome::Error { message } =>
+                    match text { Some(s) => s@ == message@, None => false },
+            },
+    {
+        match self {
+            Outcome::Passed => None,
+            Outcome::Failed { message, .. } | Outcome::Error { message } => {
+                if self.explicit_assert_true() && message.as_str().is_empty() {
+                    None
+                } else {
+                    Some(message.as_str())
+                }
+            }
+        }
+    }
+
+    /// The adapter includes the exception type for an unhandled skip.
+    pub(crate) fn message_prefix(&self) -> (prefix: &'static str)
+        ensures
+            match self {
+                Outcome::Failed { kind: FailureKind::SkipException, .. } =>
+                    prefix@ == "Xunit.SkipException : "@,
+                _ => prefix@ == ""@,
+            },
+    {
+        match self {
+            Outcome::Failed { kind: FailureKind::SkipException, .. } => "Xunit.SkipException : ",
+            _ => "",
+        }
+    }
+
     pub fn state(&self) -> (s: State)
         ensures
             (s is Passed) == (self is Passed),

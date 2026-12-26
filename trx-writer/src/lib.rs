@@ -72,7 +72,7 @@ impl Observation<'_> {
                 }
             }
             Outcome::Failed { message, .. } | Outcome::Error { message } => {
-                if message.trim().is_empty() {
+                if !self.outcome.accepts_message(message.trim().is_empty()) {
                     return Err(invalid("missing TRX failure message"));
                 }
             }

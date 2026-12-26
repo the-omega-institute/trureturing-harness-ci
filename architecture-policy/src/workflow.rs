@@ -72,9 +72,9 @@ pub fn surface(files: &[File<'_>]) -> Check {
     }
 }
 
-pub fn exemption(files: &[File<'_>]) -> Check {
+pub fn exemption(files: &[File<'_>], scanned: &[File<'_>]) -> Check {
     let paths = tracked(files);
-    let hits = scan(files, reference)?;
+    let hits = scan(scanned, reference)?;
     let reason = match policy::first_failure(&[
         paths.contains(&EXEMPT),
         hits.iter().any(|&(path, _)| path == EXEMPT),

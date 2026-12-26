@@ -6,6 +6,10 @@ license = "Apache-2.0"
 publish = false
 
 [dependencies]
+architecture-copy-policy = { path = "../architecture-copy-policy" }
+trureturing-architecture-cold-build = { path = "../architecture-cold-build" }
+trureturing-architecture-policy = { path = "../architecture-policy" }
+trx-writer = { path = "../trx-writer" }
 regex = "1"
 serde = { version = "1", features = ["derive"] }
 serde_json = { version = "1", features = ["raw_value", "preserve_order"] }
@@ -26,4 +30,4 @@ path = "tests/installed.rs"
 harness = false
 
 [dev-dependencies]
-trureturing-architecture-policy = { path = "../architecture-policy" }
+roxmltree = "=0.21.2"
