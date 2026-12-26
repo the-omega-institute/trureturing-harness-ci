@@ -296,6 +296,29 @@ pub fn verdict(single: bool, count: usize, same_path: bool, same_line: bool, det
     else { Verdict::Pass }
 }
 
+/// C# treats the literal ASCII substitute character as whitespace. Map it
+/// before lexing, leaving every other byte (including escapes) in place.
+pub fn project_sub(bytes: &mut [u8])
+    ensures
+        bytes.len() == old(bytes).len(),
+        forall|i:int| 0 <= i < bytes.len() ==> #[trigger] bytes@[i] ==
+            if old(bytes)@[i] == 26 { 32u8 } else { old(bytes)@[i] },
+{
+    let mut i = 0;
+    while i < bytes.len()
+        invariant
+            i <= bytes.len(),
+            bytes.len() == old(bytes).len(),
+            forall|j:int| 0 <= j < i ==> #[trigger] bytes@[j] ==
+                if old(bytes)@[j] == 26 { 32u8 } else { old(bytes)@[j] },
+            forall|j:int| i <= j < bytes.len() ==> #[trigger] bytes@[j] == old(bytes)@[j],
+        decreases bytes.len() - i,
+    {
+        if bytes[i] == 26 { bytes[i] = 32; }
+        i += 1;
+    }
+}
+
 /// Directive keywords consist of literal lower-case ASCII letters. Scan
 /// before projecting any Unicode whitespace or decoding any escapes.
 pub fn keyword_prefix(line: &[u8]) -> (end: usize)

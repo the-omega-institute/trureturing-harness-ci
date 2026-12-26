@@ -1472,3 +1472,98 @@ fn file_directive_requires_an_adjacent_colon_in_excluded_text() {
         assert_eq!(inspect(WORKTREE, source)[0].operation, "unrecognized C#");
     }
 }
+
+#[test]
+fn literal_sub_separates_directive_tokens_in_live_and_excluded_text() {
+    for gap in [" ", "\t", "\u{1a}", "\u{1a}\u{1a}", " \u{1a}\t"] {
+        for source in [
+            format!("#if false\n#if{gap}true\n#endif\n#endif\nclass T {{}}"),
+            format!("#if false\n#define{gap}A\n#endif\nclass T {{}}"),
+            format!("{gap}#{gap}if{gap}false\n{FETCH}\n#endif{gap}"),
+            format!("#define{gap}A\n#undef{gap}A\n#if A\n{FETCH}\n#endif"),
+            format!("#if true\n#elif{gap}true\n{FETCH}\n#else{gap}// tail\n#endif"),
+            format!("#if false{gap}||{gap}false\n{FETCH}\n#endif"),
+        ] {
+            assert!(inspect(WORKTREE, &source).is_empty(), "{source:?}");
+        }
+        let source = format!(
+            "#define{gap}\u{feff}AB\n#nullable{gap}enable\n#if{gap}!false{gap}&&{gap}A\u{feff}B{gap}// live\n{FETCH}\n#endif"
+        );
+        let hits = inspect(WORKTREE, &source);
+        assert_eq!(hits.len(), 1, "{source:?}: {hits:?}");
+        assert_eq!(
+            (hits[0].operation.as_str(), hits[0].line),
+            ("git fetch", 4),
+            "{source:?}"
+        );
+    }
+}
+
+#[test]
+fn sub_is_a_separator_and_cannot_join_names_or_be_supplied_by_an_escape() {
+    for gap in [r"\u001a", r"\U0000001A", "\u{19}", "\u{1b}", "\u{feff}"] {
+        for source in [
+            format!("#if false\n#if{gap}true\n#endif\n#endif"),
+            format!("#define{gap}A\nclass T {{}}"),
+            format!("#if true\n#else{gap}\n#endif"),
+        ] {
+            let hits = inspect(WORKTREE, &source);
+            assert_eq!(
+                hits.first().map(|f| f.operation.as_str()),
+                Some("unrecognized C#"),
+                "{source:?}"
+            );
+        }
+    }
+    for source in [
+        "#if\x1afalse\n#if\x1btrue\n#endif\n#endif\nclass T {}",
+        "#define\x1aA\n#if A\x1b&& true\n#endif\nclass T {}",
+        "#define A\u{1a}B\nclass T {}",
+        "#if false\n#def\u{1a}ine A\n#endif",
+        "#if tr\u{1a}ue\n#endif",
+    ] {
+        assert_eq!(inspect(WORKTREE, source)[0].operation, "unrecognized C#");
+    }
+}
+
+#[test]
+fn sub_in_a_directive_preserves_subsequent_literal_values_and_lines() {
+    let source = format!(
+        "#if\u{1a}true\nclass T {{ void M() {{\nRunGit(TestRepositoryLayout.FindRoot(), \"fe\u{1a}tch\");\n}} }}\n{FETCH}\n#endif"
+    );
+    let hits = inspect(WORKTREE, &source);
+    assert_eq!(hits.len(), 1, "{hits:?}");
+    assert_eq!((hits[0].line, hits[0].operation.as_str()), (5, "git fetch"));
+}
+
+#[test]
+fn selected_file_reloads_literal_sub_after_an_invalid_escape() -> std::io::Result<()> {
+    let dir = tempfile::tempdir()?;
+    let path = dir.path().join("WorktreeCommandTests.cs");
+    let input = "#if false\n#if\u{1a}true\n#endif\n#endif\nclass T {}\n";
+    fs::write(&path, input)?;
+    let expected = evaluate(&path);
+    assert!(expected.iter().all(|row| row.outcome == Outcome::Passed));
+    let id = "f67f0615-6c77-bf42-d136-e4892be0764c";
+    let selected = CASES.iter().position(|case| case.test_id == id).unwrap();
+    for gap in [r"\u001A", "\u{feff}", "\u{1b}"] {
+        let invalid = input.replace('\u{1a}', gap);
+        fs::write(&path, &invalid)?;
+        let rows = evaluate(&path);
+        assert_eq!(rows[selected], CASES[selected].execute(&path));
+        assert!(matches!(&rows[selected].outcome,
+            Outcome::Failed { kind: FailureKind::Assertion, message }
+                if message.contains(":2: unrecognized C#")
+        ));
+        for (i, row) in rows.iter().enumerate() {
+            if i != selected {
+                assert_eq!(*row, expected[i]);
+            }
+        }
+        assert_eq!(fs::read_to_string(&path)?, invalid);
+        fs::write(&path, input)?;
+        assert_eq!(evaluate(&path), expected);
+        assert_eq!(fs::read_to_string(&path)?, input);
+    }
+    Ok(())
+}

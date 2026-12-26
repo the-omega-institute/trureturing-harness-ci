@@ -603,6 +603,16 @@ fn active_view(
 }
 
 pub fn parse(source: &str) -> Result<Tree, (usize, String)> {
+    // Directive discovery, operand parsing and the final grammar share
+    // the same whitespace view. Callers still read literals from the source.
+    let mut projected;
+    let source = if source.as_bytes().contains(&0x1a) {
+        projected = source.as_bytes().to_vec();
+        policy::project_sub(&mut projected);
+        std::str::from_utf8(&projected).map_err(|err| (1, err.to_string()))?
+    } else {
+        source
+    };
     let mut parser = Parser::new();
     parser
         .set_language(&tree_sitter_c_sharp::LANGUAGE.into())

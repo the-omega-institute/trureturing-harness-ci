@@ -38,3 +38,16 @@ fn original_assertions_stop_at_the_first_failure() {
     );
     assert!(error("Test.cs", &hits, None).contains("Test.cs:1: git fetch"));
 }
+
+#[test]
+fn sub_in_the_parser_view_keeps_literal_offsets_and_values() {
+    let source = "#if\x1atrue\nclass T { string π = \"a\x1ab\"; }\n#endif";
+    let tree = syntax::parse(source).unwrap();
+    let mut values = Vec::new();
+    syntax::walk(tree.root_node(), |node| {
+        if let Some(value) = syntax::literal(source, node) {
+            values.push((node.start_byte(), value));
+        }
+    });
+    assert_eq!(values, [(source.find('"').unwrap(), "a\x1ab".to_owned())]);
+}

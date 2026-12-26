@@ -50,6 +50,10 @@ even in excluded text. For example, U+FEFF directly after `#define`
 continues the word. After a space it separates tokens. Punctuation can
 start an expression directly, as in `#if(false)` and `#if!false`.
 The parser keeps the original separator when parsing an operand.
+Literal ASCII SUB (U+001A) occupies one space in the parser view used
+for directive discovery, active and excluded operands and the final tree.
+The spelling `\u001A` remains an escape. Literal values and findings
+use the original source spans.
 
 In directive names supplied to `#define`, `#undef`, `#if` and `#elif`,
 each decoded character must fit a single non-surrogate UTF-16 code unit.
@@ -100,7 +104,9 @@ revisions, dispatch and minimum arity, command sets, the operand scan up to
 count, location and detail checks. It also verifies the first comment
 delimiter in a symbol argument, the choice between else and elif, a region
 depth transition and direct name eligibility for the projected syntax role.
-It verifies the maximal lowercase ASCII prefix and the boundary check
+It verifies that SUB projection preserves length, changes each literal
+0x1A to 0x20 and leaves every other byte unchanged. It verifies the
+maximal lowercase ASCII prefix and the boundary check
 given the next character's identifier eligibility. It also verifies
 the adjacent colon rule for excluded file directives.
 For supplied lexical facts it verifies directive visibility, arm selection,
