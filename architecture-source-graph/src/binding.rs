@@ -284,9 +284,8 @@ fn key(name: &str, arity: usize) -> String {
     }
 }
 
-fn escaped(name: &str) -> String {
-    // Reserved words require verbatim spelling in CSharpErrorMessageFormat.
-    if matches!(
+fn reserved(name: &str) -> bool {
+    matches!(
         name,
         "abstract"
             | "as"
@@ -365,7 +364,12 @@ fn escaped(name: &str) -> String {
             | "void"
             | "volatile"
             | "while"
-    ) {
+    )
+}
+
+fn escaped(name: &str) -> String {
+    // Reserved words require verbatim spelling in CSharpErrorMessageFormat.
+    if reserved(name) {
         format!("@{name}")
     } else {
         name.to_owned()
@@ -434,7 +438,7 @@ fn query<'a>(
     references: &[&str],
     entry_plan: Option<entries::Plan<'a>>,
 ) -> Result<Declarations<'a>, Diagnostics<'a>> {
-    compile(sources, implicit_usings, references, entry_plan, |_, _| {})
+    compile(sources, implicit_usings, references, entry_plan, None)
 }
 
 fn compile<'a>(
@@ -442,7 +446,7 @@ fn compile<'a>(
     implicit_usings: &str,
     references: &[&str],
     entry_plan: Option<entries::Plan<'a>>,
-    before_imports: impl FnOnce(&mut Declarations<'a>, &mut tree_sitter::Parser),
+    census: Option<(&std::collections::BTreeSet<String>, &mut Vec<NoSymbol<'a>>)>,
 ) -> Result<Declarations<'a>, Diagnostics<'a>> {
     let mut c = Declarations {
         entry_plan,
@@ -498,14 +502,28 @@ fn compile<'a>(
                 },
             );
         }
-        c.parse(&mut parser, source.relative_path, source.text, false);
+        c.parse(
+            &mut parser,
+            source.relative_path,
+            source.text,
+            false,
+            census.is_some(),
+        );
     }
-    c.parse(&mut parser, "ImplicitUsings.g.cs", implicit_usings, true);
+    c.parse(
+        &mut parser,
+        "ImplicitUsings.g.cs",
+        implicit_usings,
+        true,
+        census.is_some(),
+    );
     c.finish_visibility();
     if let Some(plan) = &c.entry_plan {
         plan.finish_access(&mut c.restricted);
     }
-    before_imports(&mut c, &mut parser);
+    if let Some((roots, missing)) = census {
+        c.classify_imports(&mut parser, roots, missing);
+    }
     let pending = c.bind_imports();
     if let Some(plan) = c.entry_plan.take() {
         plan.bind(&mut c, pending);
@@ -666,9 +684,13 @@ pub fn census_declarations<'a>(
         }]));
     }
     let mut missing = Vec::new();
-    let graph = compile(sources, implicit_usings, &names, None, |graph, parser| {
-        graph.classify_imports(parser, roots, &mut missing);
-    })?;
+    let graph = compile(
+        sources,
+        implicit_usings,
+        &names,
+        None,
+        Some((roots, &mut missing)),
+    )?;
     let by_site = missing
         .iter()
         .enumerate()

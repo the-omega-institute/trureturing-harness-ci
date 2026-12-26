@@ -590,6 +590,28 @@ pub fn reference_coverage(names: usize, roots: usize, well_formed: bool, covered
     names != 0 && roots != 0 && well_formed && covered
 }
 
+/// In decoded UTF-8 only supplementary scalars contain a byte >= 0xf0.
+/// Syntax supplies the keyword classification of the original token.
+pub fn census_identifier(decoded: &[u8], keyword: bool) -> (accepted: bool)
+    ensures accepted == (!keyword && (forall|i: int| 0 <= i < decoded.len() ==> #[trigger] decoded@[i] < 0xf0)),
+{
+    if keyword { return false; }
+    let mut i = 0;
+    while i < decoded.len()
+        invariant
+            i <= decoded.len(),
+            forall|j: int| 0 <= j < i ==> #[trigger] decoded@[j] < 0xf0,
+        decreases decoded.len() - i,
+    {
+        if decoded[i] >= 0xf0 {
+            assert(decoded@[i as int] >= 0xf0);
+            return false;
+        }
+        i += 1;
+    }
+    true
+}
+
 /// Only a plain file-level namespace import can use a negative lookup.
 pub fn missing_import(
     file_level: bool, global: bool, is_static: bool, alias: bool,

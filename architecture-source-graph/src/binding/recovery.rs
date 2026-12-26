@@ -251,6 +251,24 @@ impl<'a> Declarations<'a> {
     }
 }
 
+/// Roslyn scans UTF-16 code units. Check escapes before format characters
+/// are removed, and test keywords on the raw spelling so @ and escapes work.
+pub(super) fn check_identifier(
+    source: Source<'_>,
+    node: tree_sitter::Node<'_>,
+) -> Result<(), String> {
+    let raw = source.text(node);
+    let keyword =
+        reserved(raw) || matches!(raw, "__arglist" | "__makeref" | "__reftype" | "__refvalue");
+    let decoded = source
+        .decoded_identifier(node)
+        .map_err(|_| "unsupported census identifier")?;
+    if !policy::census_identifier(decoded.as_bytes(), keyword) {
+        return Err(format!("unsupported census identifier {raw}"));
+    }
+    Ok(())
+}
+
 fn segments<'a>(
     tree: &tree_sitter::Tree,
     source: Source<'a>,
@@ -282,10 +300,8 @@ fn segments<'a>(
         } else {
             name
         };
-        if leaf.kind() != "identifier"
-            || parse::id(source, leaf)? != part.ident
-            || (source.text(leaf) == part.ident && escaped(&part.ident) != part.ident)
-        {
+        check_identifier(source, leaf)?;
+        if parse::id(source, leaf)? != part.ident {
             return Err("mismatched namespace import".into());
         }
         out.push(NoSymbol {

@@ -1363,6 +1363,82 @@ mod uses {
         }
 
         #[test]
+        fn a_compiler_token_boundary_cannot_hide_a_type_use() {
+            let kept = file("tools/StrataLint.Engine/Kept.cs", "public class Kept {}");
+            let refs = inventory();
+            for spelling in ["𝐀", r"\U0001D400", "\u{E0001}", r"\U000E0001"] {
+                for text in [
+                    format!("using Kept{spelling}bc.T;"),
+                    format!("using @Kept{spelling}bc.T;"),
+                    format!("using Missing.Kept{spelling}bc;"),
+                    format!("using Missing.{spelling}bc;"),
+                ] {
+                    let user = file("tools/StrataLint.Cli/Use.cs", &text);
+                    for files in [[user, kept], [kept, user]] {
+                        assert!(census_declarations(&files, "", &refs).is_err(), "{text}");
+                    }
+                }
+                let use_site = file("app.cs", "using Kept.T;");
+                for text in [
+                    format!("public class Kept{spelling}bc {{}}"),
+                    format!("namespace Kept{spelling}bc.Child {{}}"),
+                    format!("global using Kept{spelling}bc = System;"),
+                ] {
+                    let decl = file("decl.cs", &text);
+                    for files in [[decl, use_site], [use_site, decl]] {
+                        assert!(census_declarations(&files, "", &refs).is_err(), "{text}");
+                    }
+                }
+            }
+        }
+
+        #[test]
+        fn special_keywords_require_identifier_spelling_in_every_segment() {
+            let refs = inventory();
+            for keyword in ["__arglist", "__makeref", "__reftype", "__refvalue"] {
+                for name in [format!("{keyword}.T"), format!("Missing.{keyword}")] {
+                    let text = format!("using {name};");
+                    assert!(
+                        census_declarations(&[file("app.cs", &text)], "", &refs).is_err(),
+                        "{text}"
+                    );
+                }
+                for token in [format!("@{keyword}"), keyword.replacen('_', r"\u005f", 1)] {
+                    let text = format!("using {token}.Missing.{token};");
+                    let source = file("app.cs", &text);
+                    let q = census_declarations(&[source], "", &refs).unwrap();
+                    let names = q
+                        .no_symbols()
+                        .iter()
+                        .map(|s| &text[s.site.byte..s.end_byte])
+                        .collect::<Vec<_>>();
+                    assert_eq!(names, [token.as_str(), "Missing", token.as_str()]);
+                }
+            }
+        }
+
+        #[test]
+        fn bmp_segments_and_supplementary_text_outside_names_keep_their_sites() {
+            let refs = inventory();
+            let source = file(
+                "app.cs",
+                r#"/* 𝐀 */ using Lost.Δ.One; using Kept\U00007532bc.T; class App { string s = "𝐀"; }"#,
+            );
+            let kept = file("kept.cs", "public class Kept {}");
+            let q = census_declarations(&[source, kept], "", &refs).unwrap();
+            let spans = q
+                .no_symbols()
+                .iter()
+                .map(|row| &source.text[row.site.byte..row.end_byte])
+                .collect::<Vec<_>>();
+            assert_eq!(spans, ["Lost", "Δ", "One", r"Kept\U00007532bc", "T"]);
+            let invalid = file("app.cs", r"using Kept\U0001D400bc.T;");
+            assert!(census_declarations(&[invalid, kept], "", &refs).is_err());
+            let again = census_declarations(&[source, kept], "", &refs).unwrap();
+            assert_eq!(q.no_symbols(), again.no_symbols());
+        }
+
+        #[test]
         fn only_the_census_may_accept_a_missing_import() {
             let s = file("a.cs", "using Q.S; class C { static void Main(){} }");
             let before = declarations(&[s], "", REFS).unwrap_err();

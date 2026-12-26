@@ -301,6 +301,7 @@ impl<'a> Declarations<'a> {
         path: &'a str,
         text: &str,
         synthetic: bool,
+        census: bool,
     ) {
         let input = Input {
             path,
@@ -325,6 +326,21 @@ impl<'a> Declarations<'a> {
                 pending.extend(n.children(&mut n.walk()).filter(|c| c.has_error()));
             }
             return;
+        }
+        if census {
+            // A split declaration or alias can occupy an otherwise absent root
+            // in another file. Only the first name of a namespace is a root.
+            for item in children(root) {
+                let Some(mut name) = item.child_by_field_name("name") else {
+                    continue;
+                };
+                while let Some(first) = name.child_by_field_name("qualifier") {
+                    name = first;
+                }
+                if let Err(detail) = recovery::check_identifier(input.source, name) {
+                    self.error(input.site(name), detail);
+                }
+            }
         }
         let scope = self.scopes.len();
         self.scopes.push(Scope {

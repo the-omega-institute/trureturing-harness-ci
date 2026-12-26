@@ -230,6 +230,14 @@ Global, static, alias, nested and qualified-root directives keep their
 ordinary binding requirements. A bound prefix followed by an unknown
 suffix cannot establish root absence. Unknown bindings still fail.
 
+The census checks each candidate segment and the spelling of top-level
+declaration roots and aliases. A supplementary Unicode scalar, literal
+or escaped, can split an identifier in the compiler and leave a binding
+on its prefix. Reject it before dropping format characters. Reject bare
+`__arglist`, `__makeref`, `__reftype` and `__refvalue` as identifiers.
+Verbatim spellings such as `@__arglist` and supported BMP identifiers
+such as `Lost.Δ.One` retain their original UTF-8 spans.
+
 Read bound directives from `declarations().imports`. A proven absent
 directive appears only in `no_symbols()`, once per identifier in file
 and byte order. Match each record exactly once using `no_symbol` with
@@ -386,8 +394,10 @@ encoded literal arguments. Verus also checks exact backing field spelling
 in the supplied property context and which body to skip for a primary
 parameter. The syntax walk supplies the contexts and enclosing type IDs.
 For census imports Verus checks the reference coverage decision, the
-missing-root decision and the directive and end offsets of a selected
-segment. The construction of the root sets, path and start lookup, and
+missing-root decision, rejection of reserved tokens and four-byte UTF-8
+sequences in decoded names, and the directive and end offsets of a
+selected segment. Keyword classification and decoding are trusted.
+The construction of the root sets, path and start lookup, and
 source and metadata authentication are outside these proofs.
 
 The proof trusts parsing, node and buffer pairing, shadow and literal
