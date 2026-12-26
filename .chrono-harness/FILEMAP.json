@@ -9848,6 +9848,130 @@
           "to": "test:admission-build-lock-tests"
         }
       ]
+    },
+    {
+      "path": ".github/workflows/admission-judge-producer.yml",
+      "owner": "host",
+      "surface": "product",
+      "cost": "unmeasured",
+      "edges": []
+    },
+    {
+      "path": "admission-judge-producer/.gitignore",
+      "owner": "host",
+      "surface": "product",
+      "cost": "unmeasured",
+      "edges": []
+    },
+    {
+      "path": "admission-judge-producer/Cargo.lock",
+      "owner": "admission-judge-producer",
+      "surface": "product",
+      "cost": "unmeasured",
+      "edges": [
+        {
+          "kind": "test-execution",
+          "to": "test:admission-judge-producer-tests"
+        }
+      ]
+    },
+    {
+      "path": "admission-judge-producer/Cargo.toml",
+      "owner": "admission-judge-producer",
+      "surface": "product",
+      "cost": "unmeasured",
+      "edges": [
+        {
+          "kind": "test-execution",
+          "to": "test:admission-judge-producer-tests"
+        }
+      ]
+    },
+    {
+      "path": "admission-judge-producer/LICENSE",
+      "owner": "host",
+      "surface": "documentation",
+      "cost": "unmeasured",
+      "edges": []
+    },
+    {
+      "path": "admission-judge-producer/README.md",
+      "owner": "host",
+      "surface": "documentation",
+      "cost": "unmeasured",
+      "edges": []
+    },
+    {
+      "path": "admission-judge-producer/rust-toolchain.toml",
+      "owner": "admission-judge-producer",
+      "surface": "product",
+      "cost": "unmeasured",
+      "edges": [
+        {
+          "kind": "test-execution",
+          "to": "test:admission-judge-producer-tests"
+        }
+      ]
+    },
+    {
+      "path": "admission-judge-producer/src/fixture.rs",
+      "owner": "admission-judge-producer",
+      "surface": "product",
+      "cost": "unmeasured",
+      "edges": [
+        {
+          "kind": "test-execution",
+          "to": "test:admission-judge-producer-tests"
+        }
+      ]
+    },
+    {
+      "path": "admission-judge-producer/src/main.rs",
+      "owner": "admission-judge-producer",
+      "surface": "product",
+      "cost": "unmeasured",
+      "edges": [
+        {
+          "kind": "test-execution",
+          "to": "test:admission-judge-producer-tests"
+        }
+      ]
+    },
+    {
+      "path": "admission-judge-producer/src/policy.rs",
+      "owner": "admission-judge-producer",
+      "surface": "product",
+      "cost": "unmeasured",
+      "edges": [
+        {
+          "kind": "test-execution",
+          "to": "test:admission-judge-producer-tests"
+        }
+      ]
+    },
+    {
+      "path": "admission-judge-producer/src/process.rs",
+      "owner": "admission-judge-producer",
+      "surface": "product",
+      "cost": "unmeasured",
+      "edges": [
+        {
+          "kind": "test-execution",
+          "to": "test:admission-judge-producer-tests"
+        }
+      ]
+    },
+    {
+      "path": "admission-judge-producer/tests/suite.rs",
+      "owner": "admission-judge-producer-tests",
+      "surface": "product",
+      "cost": "unmeasured",
+      "edges": [
+        {
+          "kind": "test-execution",
+          "to": "test:admission-judge-producer-tests"
+        }
+      ]
     }
   ],
   "project_edges": [],
@@ -10040,6 +10164,13 @@
       ],
       "timeout_seconds": 600,
       "output_limit_bytes": 2097152
+    },
+    "test:admission-judge-producer-tests": {
+      "operations": [
+        "test.admission-judge-producer"
+      ],
+      "timeout_seconds": 600,
+      "output_limit_bytes": 2097152
     }
   },
   "cost_models": {
@@ -10158,6 +10289,10 @@
     },
     {
       "test": "admission-build-lock-tests",
+      "cost": "unmeasured"
+    },
+    {
+      "test": "admission-judge-producer-tests",
       "cost": "unmeasured"
     }
   ]

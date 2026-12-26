@@ -43,7 +43,8 @@
       "check-fast-policy-tests",
       "admission-check-fast-tests",
       "architecture-project-tests",
-      "admission-build-lock-tests"
+      "admission-build-lock-tests",
+      "admission-judge-producer-tests"
     ],
     "bind": [
       "base",

@@ -362,6 +362,12 @@
       "owner": "admission-build-lock",
       "kind": "build-output",
       "tracked": false
+    },
+    {
+      "path": "admission-judge-producer/target/",
+      "owner": "admission-judge-producer",
+      "kind": "build-output",
+      "tracked": false
     }
   ]
 }
