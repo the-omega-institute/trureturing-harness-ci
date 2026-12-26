@@ -105,6 +105,74 @@ pub(super) fn name(s: Source<'_>, n: Node<'_>) -> Result<Name, String> {
     Ok(out)
 }
 
+/// Only the selected identifier can supply the witness. In particular,
+/// a receiver does not establish the identity of its invoked method.
+pub(super) enum TypeUse {
+    Field,
+    Parameter,
+    Construction(String),
+    Pattern(String),
+    Receiver(String),
+}
+
+pub(super) fn type_use(s: Source<'_>, n: Node<'_>) -> Result<(String, TypeUse), String> {
+    let ident = |v: Node<'_>| {
+        if v.kind() != "identifier" {
+            return Err("expected a plain identifier".into());
+        }
+        recovery::check_identifier(s, v)?;
+        id(s, v)
+    };
+    let parent = n.parent().ok_or("missing type context")?;
+    let above = parent.parent().ok_or("missing declaration context")?;
+    match parent.kind() {
+        "variable_declaration"
+            if field(parent, "type")? == n && above.kind() == "field_declaration" =>
+        {
+            Ok((ident(n)?, TypeUse::Field))
+        }
+        "nullable_type"
+            if field(parent, "type")? == n
+                && above.kind() == "parameter"
+                && field(above, "type")? == parent =>
+        {
+            Ok((ident(n)?, TypeUse::Parameter))
+        }
+        "qualified_name"
+            if field(parent, "name")? == n
+                && above.kind() == "object_creation_expression"
+                && field(above, "type")? == parent =>
+        {
+            Ok((
+                ident(field(parent, "qualifier")?)?,
+                TypeUse::Construction(ident(n)?),
+            ))
+        }
+        "member_access_expression" if token(parent, ".") => {
+            let head = field(parent, "expression")?;
+            let member = field(parent, "name")?;
+            let position = if head == n
+                && (above.kind() == "invocation_expression" && field(above, "function")? == parent
+                    || above.kind() == "switch_expression_arm"
+                        && children(above).last() == Some(parent))
+            {
+                TypeUse::Receiver(ident(member)?)
+            } else if member == n
+                && above.kind() == "constant_pattern"
+                && above
+                    .parent()
+                    .is_some_and(|arm| arm.kind() == "switch_expression_arm")
+            {
+                TypeUse::Pattern(ident(member)?)
+            } else {
+                return Err("unsupported member witness".into());
+            };
+            Ok((ident(head)?, position))
+        }
+        _ => Err("unsupported type witness position".into()),
+    }
+}
+
 struct Input<'a, 's> {
     path: &'a str,
     source: Source<'s>,
@@ -530,6 +598,7 @@ impl<'a> Declarations<'a> {
                         } else {
                             self.bases.entry(index).or_default().push(Base {
                                 scope,
+                                syntax: name(s, base).ok(),
                                 name: id(s, base),
                             });
                         }

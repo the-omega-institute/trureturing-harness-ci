@@ -137,6 +137,216 @@ impl Symbol {
     }
 }
 
+impl Declarations<'_> {
+    /// Positive evidence for an individual type name in a selected file.
+    /// Supply a node from this exact source buffer. An error provides no
+    /// evidence either way. Path eligibility belongs to the census.
+    pub fn type_witness(
+        &self,
+        source: Source<'_>,
+        node: tree_sitter::Node<'_>,
+    ) -> Result<u64, String> {
+        use parse::TypeUse::*;
+        let file = self
+            .files
+            .get(source.relative_path)
+            .filter(|f| std::ptr::eq(f.text, source.text))
+            .ok_or("unknown or replaced witness source")?;
+        if self.misplaced.is_some()
+            || node.kind() != "identifier"
+            || source.text.get(node.byte_range()).is_none()
+        {
+            return Err("invalid witness site".into());
+        }
+        let (head, position) = parse::type_use(source, node)?;
+        let expression = matches!(position, Receiver(_) | Pattern(_));
+        let mut routine = false;
+        let mut root = node;
+        let mut part = None;
+        while let Some(parent) = root.parent() {
+            root = parent;
+            match root.kind() {
+                "class_declaration" | "record_declaration" if part.is_none() => {
+                    part = Some(
+                        *file
+                            .parts
+                            .get(&root.start_byte())
+                            .ok_or("unknown type part")?,
+                    );
+                }
+                "method_declaration" | "constructor_declaration" if part.is_none() => {
+                    if root.child_by_field_name("type_parameters").is_some()
+                        || root.child_by_field_name("body").is_none()
+                    {
+                        return Err("unsupported routine".into());
+                    }
+                    routine = true;
+                }
+                "struct_declaration"
+                | "interface_declaration"
+                | "extension_declaration"
+                | "enum_declaration"
+                | "delegate_declaration"
+                | "local_function_statement"
+                | "lambda_expression"
+                | "anonymous_method_expression"
+                | "query_expression"
+                | "attribute"
+                | "preproc_if"
+                | "preproc_elif"
+                | "preproc_else" => return Err("unsupported witness scope".into()),
+                _ => {}
+            }
+        }
+        if root.kind() != "compilation_unit"
+            || root.has_error()
+            || root.end_byte() != source.text.len()
+        {
+            return Err("invalid witness tree".into());
+        }
+        let (scope, owner) = part.ok_or("expected a declaring type")?;
+        if !matches!(position, Field) && !routine {
+            return Err("expected a method or constructor".into());
+        }
+        let locals = file
+            .locals
+            .get_or_init(|| parse::local_names(source, root))
+            .as_ref()
+            .map_err(Clone::clone)?;
+        let outer = self.types[owner].enclosing;
+        self.witness_scope(owner, &head, expression, matches!(position, Field))?;
+        // Bound the search to the immediate namespace. In particular,
+        // an outer using static is never used as proof of a missing value.
+        let here = &self.scopes[scope];
+        if here.prefix.is_empty()
+            || self.alias(scope, &head).is_some()
+            || matches!(
+                head.as_str(),
+                "var" | "dynamic" | "nint" | "nuint" | "field" | "_" | "unmanaged" | "notnull"
+            )
+        {
+            return Err("expected a direct namespace type or self field".into());
+        }
+        let target = if matches!(position, Field) {
+            let parent = outer.ok_or("expected nested field owner")?;
+            self.nested_type(parent, &head)
+        } else {
+            self.get(scope, &qualify(&here.prefix, &head))
+        };
+        let Some(Symbol {
+            target: Target::Source(id),
+            ..
+        }) = target
+        else {
+            return Err("missing source type".into());
+        };
+        let def = &self.types[*id as usize];
+        let (target, exact) = match position {
+            Field => (*id, *id == owner as u64),
+            Parameter => (*id, def.kind == "interface_declaration"),
+            Receiver(name) => (
+                *id,
+                def.members.iter().any(|m| {
+                    m.name == name
+                        && matches!(
+                            m.kind.as_str(),
+                            "enum_member_declaration" | "method_declaration"
+                        )
+                }),
+            ),
+            Construction(name) | Pattern(name) => {
+                let Some(Symbol {
+                    target: Target::Source(child),
+                    ..
+                }) = self.nested_type(*id, &name)
+                else {
+                    return Err("unresolved nested type".into());
+                };
+                let unique = def.members.iter().filter(|m| m.name == name).count() == 1;
+                (
+                    *child,
+                    unique && !self.restricted.contains(&(*child as usize)) && !def.has_bases,
+                )
+            }
+        };
+        policy::witness_target(target, exact, expression, locals.contains(&head))
+            .ok_or_else(|| "uncertain type reference".into())
+    }
+
+    fn witness_scope(
+        &self,
+        owner: usize,
+        head: &str,
+        expression: bool,
+        self_field: bool,
+    ) -> Result<(), String> {
+        let outer = self.types[owner].enclosing;
+        // Check every part. Only an implemented interface or the direct
+        // enclosing record without further bases can be skipped here.
+        let mut current = Some(owner as u64);
+        while let Some(id) = current {
+            let def = &self.types[id as usize];
+            if !def.parameters.is_empty()
+                || self.nested_type(id, head).is_some() && !(self_field && Some(id) == outer)
+                || !matches!(
+                    def.kind.as_str(),
+                    "class_declaration" | "record_declaration"
+                )
+            {
+                return Err("unsupported containing or nested type".into());
+            }
+            if expression
+                && (def
+                    .members
+                    .iter()
+                    .any(|m| m.name == head || m.kind == "extension_declaration")
+                    || self
+                        .primary
+                        .get(&(id as usize))
+                        .is_some_and(|p| p.as_ref().is_none_or(|names| names.contains(head))))
+            {
+                return Err("value or member shadows witness".into());
+            }
+            if let Some(bases) = self.bases.get(&(id as usize)) {
+                for base in bases {
+                    let syntax = base.syntax.as_ref().ok_or("unsupported base syntax")?;
+                    let symbol =
+                        self.ty(syntax, base.scope, def.enclosing.map(|e| e as usize), false)?;
+                    let interface = match symbol.target.original_definition() {
+                        Target::Metadata(k) => self
+                            .references
+                            .get(k)
+                            .is_some_and(|slot| self.interfaces.contains(slot)),
+                        Target::Source(i) => {
+                            self.types[*i as usize].kind == "interface_declaration"
+                        }
+                        _ => false,
+                    };
+                    let base_record = match symbol.target {
+                        Target::Source(i)
+                            if self.types[i as usize].kind == "record_declaration"
+                                && !self.types[i as usize].has_bases =>
+                        {
+                            Some(i)
+                        }
+                        _ => None,
+                    };
+                    if !policy::witness_base(
+                        interface,
+                        def.kind == "record_declaration",
+                        base_record,
+                        def.enclosing,
+                    ) {
+                        return Err("unresolved inherited scope".into());
+                    }
+                }
+            }
+            current = def.enclosing;
+        }
+        Ok(())
+    }
+}
+
 impl Target {
     fn is_string_array(&self) -> bool {
         let mut current = self;
@@ -184,7 +394,7 @@ impl<'a> Declarations<'a> {
         if t.enclosing.is_some() || t.kind != "class_declaration" {
             return Err(format!("unsupported bases of {}", t.qualified_name));
         }
-        for Base { scope, name } in bases {
+        for Base { scope, name, .. } in bases {
             let name = name
                 .as_ref()
                 .map_err(|e| format!("unsupported base of {} ({e})", t.qualified_name))?;
