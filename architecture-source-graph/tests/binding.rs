@@ -152,7 +152,7 @@ namespace Types { class Value {} static class Outer { public class Inner {} } }"
 fn report_every_conflict_and_every_bad_signature_in_source_order() {
     let files = [
         file("first.cs", "class D {} class E {}"),
-        file("second.cs", "using Absent; class D {} class E {}"),
+        file("second.cs", "using Absent; struct D {} struct E {}"),
         file(
             "third.cs",
             "class P { static Missing Main(Unknown x, Other y) => null; }",

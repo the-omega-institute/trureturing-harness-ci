@@ -5,22 +5,22 @@ use regex::Regex;
 use std::sync::LazyLock;
 use tree_sitter::{Node, Parser};
 
-fn children(node: Node<'_>) -> impl Iterator<Item = Node<'_>> {
+pub(super) fn children(node: Node<'_>) -> impl Iterator<Item = Node<'_>> {
     (0..node.named_child_count())
         .filter_map(move |i| node.named_child(i as _))
         .filter(|c| !matches!(c.kind(), "comment" | "documentation_comment"))
 }
 
-fn token(node: Node<'_>, kind: &str) -> bool {
+pub(super) fn token(node: Node<'_>, kind: &str) -> bool {
     node.children(&mut node.walk()).any(|n| n.kind() == kind)
 }
 
-fn field<'t>(node: Node<'t>, key: &str) -> Result<Node<'t>, String> {
+pub(super) fn field<'t>(node: Node<'t>, key: &str) -> Result<Node<'t>, String> {
     node.child_by_field_name(key)
         .ok_or_else(|| format!("missing {key} on {}", node.kind()))
 }
 
-fn id(s: Source<'_>, n: Node<'_>) -> Result<String, String> {
+pub(super) fn id(s: Source<'_>, n: Node<'_>) -> Result<String, String> {
     // Decode escapes first. Identifier comparison ignores Unicode format
     // characters but retains combining marks and case.
     static IDENTIFIER: LazyLock<Regex> = LazyLock::new(|| {
@@ -40,7 +40,7 @@ fn id(s: Source<'_>, n: Node<'_>) -> Result<String, String> {
     Ok(value)
 }
 
-fn name(s: Source<'_>, n: Node<'_>) -> Result<Name, String> {
+pub(super) fn name(s: Source<'_>, n: Node<'_>) -> Result<Name, String> {
     let mut out = Name::default();
     match n.kind() {
         "identifier" | "predefined_type" | "generic_name" => {
@@ -263,6 +263,7 @@ impl<'a> Compilation<'a> {
         }
         let scope = self.scopes.len();
         self.scopes.push(Scope {
+            source: scope,
             parent: Some(0),
             ..Default::default()
         });
@@ -273,6 +274,12 @@ impl<'a> Compilation<'a> {
         for n in children(body) {
             if body.child_by_field_name("name") == Some(n) {
                 continue;
+            }
+            if let Some(id) = owner
+                && !n.kind().starts_with("preproc_")
+                && let Err(detail) = self.record_member(input.path, input.source, id, scope, n)
+            {
+                self.error(input.site(n), detail);
             }
             if let Err(detail) = self.item(input, n, scope, owner) {
                 self.error(input.site(n), detail);
@@ -317,6 +324,7 @@ impl<'a> Compilation<'a> {
                 let child = self.scopes.len();
                 self.scopes.push(Scope {
                     prefix,
+                    source: self.scopes[scope].source,
                     parent: Some(scope),
                     ..Default::default()
                 });
@@ -333,9 +341,14 @@ impl<'a> Compilation<'a> {
             | "record_declaration"
             | "delegate_declaration"
             | "enum_declaration" => {
-                if input.modifier(n, "file") {
-                    return Err("file-local type requires file identity".into());
-                }
+                let file_scope = if input.modifier(n, "file") {
+                    if owner.is_some() {
+                        return Err("nested file-local declaration".into());
+                    }
+                    Some(input.path)
+                } else {
+                    owner.and_then(|i| self.output.types[i].file_scope)
+                };
                 let simple = id(s, field(n, "name")?)?;
                 let mut parameters = Vec::new();
                 if let Some(list) = children(n).find(|c| c.kind() == "type_parameter_list") {
@@ -369,10 +382,14 @@ impl<'a> Compilation<'a> {
                         qualified_name,
                         parameters,
                         partial: input.modifier(n, "partial"),
+                        file_scope,
+                        members: Vec::new(),
+                        has_bases: false,
                         parts: vec![site],
                     },
                 )?;
                 if let Some(list) = children(n).find(|c| c.kind() == "base_list") {
+                    self.output.types[index].has_bases = true;
                     let bases = self.bases.entry(index).or_default();
                     for base in children(list) {
                         bases.push(Base {

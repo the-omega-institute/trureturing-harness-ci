@@ -90,10 +90,6 @@ impl Target {
 }
 
 impl<'a> Compilation<'a> {
-    fn get(&self, key: &str) -> Option<&Symbol> {
-        self.index.get(key).map(|&i| &self.symbols[i])
-    }
-
     fn alias(&self, scope: usize, head: &str) -> Option<&Symbol> {
         self.scopes[scope].aliases.get(head).or_else(|| {
             (self.scopes[scope].parent == Some(0))
@@ -153,7 +149,7 @@ impl<'a> Compilation<'a> {
                     },
                 });
             }
-            if let Some(found) = self.get(&qualify(&self.keys[id], head)) {
+            if let Some(found) = self.nested_type(id as u64, head) {
                 // A bare nested type inside a generic owner would need
                 // the enclosing type arguments from the declaration scope.
                 let mut parent = Some(id);
@@ -172,7 +168,7 @@ impl<'a> Compilation<'a> {
         let mut siblings = using;
         loop {
             let here = &self.scopes[scope];
-            let direct = self.get(&qualify(&here.prefix, head));
+            let direct = self.get(scope, &qualify(&here.prefix, head));
             if !siblings {
                 if let Some(alias) = self.alias(scope, head) {
                     if direct.is_some() {
@@ -192,7 +188,7 @@ impl<'a> Compilation<'a> {
                 // The same member name is sought on every import. Repeated
                 // occurrences of one complete owner are the same candidate.
                 for &id in imports {
-                    if let Some(found) = self.get(&qualify(&self.opens[id].key, head))
+                    if let Some(found) = self.child(scope, &self.opens[id], head)
                         && !matches!(found.target, Target::Namespace(_))
                     {
                         candidates.push(id);
@@ -201,7 +197,7 @@ impl<'a> Compilation<'a> {
                 if !candidates.is_empty() {
                     let id = policy::one_symbol(&candidates)
                         .ok_or_else(|| format!("ambiguous imported type {head}"))?;
-                    return self.member(&self.opens[id], head);
+                    return self.member(scope, &self.opens[id], head);
                 }
             } else if let Some(found) = direct {
                 return Ok(found.clone());
@@ -216,7 +212,7 @@ impl<'a> Compilation<'a> {
                 if p == self.scopes[parent].prefix {
                     break;
                 }
-                if let Some(found) = self.get(&qualify(p, head)) {
+                if let Some(found) = self.get(scope, &qualify(p, head)) {
                     return Ok(found.clone());
                 }
                 ns = p;
@@ -227,7 +223,7 @@ impl<'a> Compilation<'a> {
         Err(format!("unresolved name {head}"))
     }
 
-    fn member(&self, parent: &Symbol, key: &str) -> Result<Symbol, String> {
+    fn member(&self, scope: usize, parent: &Symbol, key: &str) -> Result<Symbol, String> {
         if matches!(
             parent.target,
             Target::Parameter { .. } | Target::Array { .. }
@@ -236,7 +232,7 @@ impl<'a> Compilation<'a> {
         }
         let path = qualify(&parent.key, key);
         let mut next = self
-            .get(&path)
+            .child(scope, parent, key)
             .ok_or_else(|| format!("unresolved name {path}"))?
             .clone();
         if matches!(parent.target, Target::Constructed { .. }) {
@@ -284,7 +280,7 @@ impl<'a> Compilation<'a> {
         }
         match &n.root {
             Some(Root::Global) => self
-                .get(&head)
+                .get(scope, &head)
                 .cloned()
                 .ok_or_else(|| format!("unresolved global name {head}")),
             Some(Root::Alias(alias)) => {
@@ -298,7 +294,7 @@ impl<'a> Compilation<'a> {
                         if !matches!(prefix.target, Target::Namespace(_)) {
                             return Err(format!("expected namespace alias {alias}"));
                         }
-                        return self.member(prefix, &head);
+                        return self.member(scope, prefix, &head);
                     }
                     current = self.scopes[i].parent;
                 }
@@ -318,7 +314,7 @@ impl<'a> Compilation<'a> {
         let mut s = self.first(n, scope, owner, using)?;
         for (index, part) in n.parts.iter().enumerate() {
             if index > 0 {
-                s = self.member(&s, &part.key())?;
+                s = self.member(scope, &s, &part.key())?;
             }
             if let Target::Source(id) = s.target.original_definition() {
                 let mut current = Some(*id as usize);
@@ -365,7 +361,7 @@ impl<'a> Compilation<'a> {
         Ok(s)
     }
 
-    fn ty(
+    pub(super) fn ty(
         &self,
         n: &Name,
         scope: usize,
@@ -381,6 +377,9 @@ impl<'a> Compilation<'a> {
 
     fn import(&mut self, d: Directive<'a>) -> Result<(), String> {
         let symbol = self.resolve(&d.name, d.scope, None, true)?;
+        if d.global && self.contains_local(&symbol.target) {
+            return Err("file-local type in global import".into());
+        }
         let ns = matches!(symbol.target, Target::Namespace(_));
         if !policy::import_target(d.alias.is_some(), d.is_static, ns) {
             return Err(format!("invalid using target {}", symbol.key));
