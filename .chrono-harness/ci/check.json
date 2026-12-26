@@ -37,6 +37,7 @@
       "architecture-source-graph/target/",
       "architecture-cold-build/target/",
       "architecture-inputs/target/",
+      "architecture-checkout/target/",
       "architecture-type-census/target/",
       "check-fast-capacity/target/",
       "admission-selftest/target/",
@@ -170,6 +171,12 @@
           "test:architecture-inputs-tests"
         ],
         "report_path": ".chrono-harness/state/architecture-inputs-tests/check.json"
+      },
+      "architecture-checkout-tests": {
+        "tests": [
+          "test:architecture-checkout-tests"
+        ],
+        "report_path": ".chrono-harness/state/architecture-checkout-tests/check.json"
       },
       "architecture-type-census-tests": {
         "tests": [

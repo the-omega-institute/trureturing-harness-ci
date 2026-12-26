@@ -3993,6 +3993,166 @@
       ]
     },
     {
+      "path": ".github/workflows/architecture-checkout.yml",
+      "owner": "host",
+      "surface": "product",
+      "cost": "unmeasured",
+      "edges": []
+    },
+    {
+      "path": "architecture-checkout/.gitignore",
+      "owner": "host",
+      "surface": "product",
+      "cost": "unmeasured",
+      "edges": []
+    },
+    {
+      "path": "architecture-checkout/Cargo.lock",
+      "owner": "architecture-checkout",
+      "surface": "product",
+      "cost": "unmeasured",
+      "edges": [
+        {
+          "kind": "test-execution",
+          "to": "test:architecture-checkout-tests"
+        }
+      ]
+    },
+    {
+      "path": "architecture-checkout/Cargo.toml",
+      "owner": "architecture-checkout",
+      "surface": "product",
+      "cost": "unmeasured",
+      "edges": [
+        {
+          "kind": "test-execution",
+          "to": "test:architecture-checkout-tests"
+        }
+      ]
+    },
+    {
+      "path": "architecture-checkout/LICENSE",
+      "owner": "host",
+      "surface": "documentation",
+      "cost": "unmeasured",
+      "edges": []
+    },
+    {
+      "path": "architecture-checkout/NOTICE",
+      "owner": "architecture-checkout",
+      "surface": "product",
+      "cost": "unmeasured",
+      "edges": [
+        {
+          "kind": "test-execution",
+          "to": "test:architecture-checkout-tests"
+        }
+      ]
+    },
+    {
+      "path": "architecture-checkout/README.md",
+      "owner": "host",
+      "surface": "documentation",
+      "cost": "unmeasured",
+      "edges": []
+    },
+    {
+      "path": "architecture-checkout/rust-toolchain.toml",
+      "owner": "architecture-checkout",
+      "surface": "product",
+      "cost": "unmeasured",
+      "edges": [
+        {
+          "kind": "test-execution",
+          "to": "test:architecture-checkout-tests"
+        }
+      ]
+    },
+    {
+      "path": "architecture-checkout/src/git.rs",
+      "owner": "architecture-checkout",
+      "surface": "product",
+      "cost": "unmeasured",
+      "edges": [
+        {
+          "kind": "test-execution",
+          "to": "test:architecture-checkout-tests"
+        }
+      ]
+    },
+    {
+      "path": "architecture-checkout/src/lib.rs",
+      "owner": "architecture-checkout",
+      "surface": "product",
+      "cost": "unmeasured",
+      "edges": [
+        {
+          "kind": "test-execution",
+          "to": "test:architecture-checkout-tests"
+        }
+      ]
+    },
+    {
+      "path": "architecture-checkout/src/links.rs",
+      "owner": "architecture-checkout",
+      "surface": "product",
+      "cost": "unmeasured",
+      "edges": [
+        {
+          "kind": "test-execution",
+          "to": "test:architecture-checkout-tests"
+        }
+      ]
+    },
+    {
+      "path": "architecture-checkout/src/policy.rs",
+      "owner": "architecture-checkout",
+      "surface": "product",
+      "cost": "unmeasured",
+      "edges": [
+        {
+          "kind": "test-execution",
+          "to": "test:architecture-checkout-tests"
+        }
+      ]
+    },
+    {
+      "path": "architecture-checkout/src/projection.rs",
+      "owner": "architecture-checkout",
+      "surface": "product",
+      "cost": "unmeasured",
+      "edges": [
+        {
+          "kind": "test-execution",
+          "to": "test:architecture-checkout-tests"
+        }
+      ]
+    },
+    {
+      "path": "architecture-checkout/src/release.rs",
+      "owner": "architecture-checkout",
+      "surface": "product",
+      "cost": "unmeasured",
+      "edges": [
+        {
+          "kind": "test-execution",
+          "to": "test:architecture-checkout-tests"
+        }
+      ]
+    },
+    {
+      "path": "architecture-checkout/tests/cases/mod.rs",
+      "owner": "architecture-checkout-tests",
+      "surface": "product",
+      "cost": "unmeasured",
+      "edges": [
+        {
+          "kind": "test-execution",
+          "to": "test:architecture-checkout-tests"
+        }
+      ]
+    },
+    {
       "path": ".github/workflows/architecture-type-census.yml",
       "owner": "host",
       "surface": "product",
@@ -11117,6 +11277,13 @@
       "timeout_seconds": 600,
       "output_limit_bytes": 2097152
     },
+    "test:architecture-checkout-tests": {
+      "operations": [
+        "test.architecture-checkout"
+      ],
+      "timeout_seconds": 600,
+      "output_limit_bytes": 2097152
+    },
     "test:architecture-type-census-tests": {
       "operations": [
         "test.architecture-type-census"
@@ -11265,6 +11432,10 @@
     },
     {
       "test": "architecture-inputs-tests",
+      "cost": "unmeasured"
+    },
+    {
+      "test": "architecture-checkout-tests",
       "cost": "unmeasured"
     },
     {
