@@ -1441,3 +1441,163 @@ fn fast_exceptions_have_one_type_and_graph_failures_stay_executed() {
     assert_eq!(result, CaseResult::UnsupportedSyntax("syntax".into()));
     assert_eq!(result.verdict(), Outcome::Failed);
 }
+
+#[test]
+fn only_the_file_theory_can_request_the_registered_source() {
+    for method in remote::CASES {
+        let id = method.test_id.as_bytes();
+        let file = method.test_id.starts_with("f67f0615");
+        assert_eq!(policy::valid_remote_input(id, None), !file);
+        assert_eq!(
+            policy::valid_remote_input(id, Some(remote::WORKTREE.as_bytes())),
+            file
+        );
+        assert!(!policy::valid_remote_input(
+            id,
+            Some(b"WorktreeCommandTests.cs")
+        ));
+    }
+}
+
+#[test]
+fn remote_literals_and_revision_arguments_run_without_any_repository() {
+    let temp = tempfile::tempdir().unwrap();
+    let absent = temp.path().join("missing");
+    let inputs = ProjectInputs {
+        commands: invalid(&absent),
+        registered: &[],
+        assemblies: &absent,
+    };
+    let plan = Plan::select(|i| {
+        i.class_name
+            .ends_with(".RemoteStateEarlyFeedbackPolicyTests")
+            && !i.test_id.starts_with("f67f0615")
+    });
+    let run = execute_project(&plan, inputs, None).unwrap();
+    assert_eq!(
+        (run.summary.executed, run.summary.methods, run.summary.exit),
+        (15, 12, 0)
+    );
+    assert!(
+        run.results
+            .iter()
+            .all(|result| matches!(result, CaseResult::Passed))
+    );
+    assert!(!absent.exists());
+    for id in plan.cases() {
+        let single = Plan::select(|i| i.test_id == id.test_id);
+        let run = execute_project(&single, inputs, None).unwrap();
+        assert_eq!(run.results, [CaseResult::Passed]);
+    }
+    assert!(execute(&plan, inputs.commands, None).is_err());
+}
+
+#[test]
+fn remote_file_uses_original_key_reports_the_failure_and_recovers() {
+    let dir = tempfile::tempdir().unwrap();
+    let root = dir.path();
+    let source = root.join(remote::WORKTREE);
+    let registered = root.join("registered");
+    fs::create_dir_all(source.parent().unwrap()).unwrap();
+    fs::write(&source, "class OK {}").unwrap();
+    let fallback = ProjectInputs {
+        commands: invalid(root),
+        registered: &[],
+        assemblies: root,
+    };
+    let map = [checkout::File {
+        relative_path: remote::WORKTREE.into(),
+        full_path: registered.clone(),
+    }];
+    let selected = ProjectInputs {
+        registered: &map,
+        ..fallback
+    };
+    let plan = Plan::select(|i| i.test_id.starts_with("f67f0615"));
+    let run = |context| execute_project(&plan, context, None).unwrap().results;
+    assert_eq!(run(fallback), [CaseResult::Passed]);
+    assert!(matches!(&run(selected)[..], [CaseResult::FileNotFound(_)]));
+    fs::write(&registered, "class {").unwrap();
+    assert!(
+        matches!(&run(selected)[..],[CaseResult::Assertion(msg)] if msg.contains("Assert.Empty()") && msg.contains(remote::WORKTREE))
+    );
+    let all = Plan::select(|i| {
+        i.class_name
+            .ends_with(".RemoteStateEarlyFeedbackPolicyTests")
+    });
+    let report = root.join("reports");
+    let bad = execute_project(&all, selected, Some(&report)).unwrap();
+    assert_eq!(
+        (bad.summary.executed, bad.summary.methods, bad.summary.exit),
+        (16, 13, 1)
+    );
+    assert_eq!(
+        bad.results
+            .iter()
+            .filter(|r| **r == CaseResult::Passed)
+            .count(),
+        15
+    );
+    let prior = bad.directory.unwrap().join("canonical.trx");
+    let bytes = fs::read(&prior).unwrap();
+    fs::write(&registered, "class Recovered {}").unwrap();
+    let good = execute_project(&all, selected, Some(&report)).unwrap();
+    assert_eq!(
+        (
+            good.summary.executed,
+            good.summary.methods,
+            good.summary.exit
+        ),
+        (16, 13, 0)
+    );
+    assert_ne!(prior, good.directory.unwrap().join("canonical.trx"));
+    assert_eq!(fs::read(prior).unwrap(), bytes);
+}
+
+#[test]
+fn empty_remote_file_name_is_an_executed_failure_with_or_without_export() {
+    let dir = tempfile::tempdir().unwrap();
+    let map = [checkout::File {
+        relative_path: remote::WORKTREE.into(),
+        full_path: PathBuf::new(),
+    }];
+    let plan = Plan::select(|i| i.test_id.starts_with("f67f0615"));
+    let input = ProjectInputs {
+        commands: invalid(dir.path()),
+        registered: &map,
+        assemblies: dir.path(),
+    };
+    let plain = execute_project(&plan, input, None).unwrap();
+    assert!(matches!(&plain.results[..], [CaseResult::Io(_)]));
+    let reports = dir.path().join("reports");
+    for _ in 0..2 {
+        let run = execute_project(&plan, input, Some(&reports)).unwrap();
+        assert_eq!((run.summary.executed, run.summary.exit), (1, 1));
+        assert_eq!(run.results, plain.results);
+        assert!(run.directory.unwrap().join("canonical.trx").is_file());
+    }
+}
+
+#[test]
+fn reports_cannot_replace_missing_remote_inputs() {
+    let dir = tempfile::tempdir().unwrap();
+    let absent = dir.path().join("missing");
+    let map = [checkout::File {
+        relative_path: remote::WORKTREE.into(),
+        full_path: absent.join("member"),
+    }];
+    let plan = Plan::select(|i| i.test_id.starts_with("f67f0615"));
+    for registered in [&map[..], &[][..]] {
+        let args = ProjectInputs {
+            commands: invalid(&absent),
+            registered,
+            assemblies: dir.path(),
+        };
+        for path in [absent.join("reports"), absent.join("member/reports")] {
+            assert!(execute_project(&plan, args, Some(&path)).is_err());
+            assert!(!absent.exists());
+        }
+        let run = execute_project(&plan, args, Some(&dir.path().join("reports"))).unwrap();
+        assert_eq!((run.summary.executed, run.summary.exit), (1, 1));
+    }
+}

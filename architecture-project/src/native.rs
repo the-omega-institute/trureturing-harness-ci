@@ -8,6 +8,7 @@ use architecture_checkout as checkout;
 use architecture_cold_build as cold;
 use architecture_copy_policy as copy;
 use architecture_policy::dispatch::{self, Cardinality};
+use architecture_remote_state as remote;
 use architecture_source_graph as graph;
 use check_fast_policy as fast;
 use rustix::io::Errno;
@@ -39,6 +40,31 @@ pub struct ProjectInputs<'a> {
 }
 
 impl ProjectInputs<'_> {
+    fn remote(self, method: remote::Case) -> Row {
+        let observed = method.execute_with(|name| {
+            let path = checkout::file_path(self.commands.checkout, self.registered, name)?;
+            checkout::read_input(&path)
+        });
+        match observed {
+            Ok(r) => Row {
+                assembly: r.assembly,
+                class_name: r.class_name,
+                method_name: r.method_name,
+                display_name: r.display_name,
+                test_id: r.test_id,
+                result: r.outcome.into(),
+            },
+            Err(error) => Row {
+                assembly: method.assembly,
+                class_name: method.class_name,
+                method_name: method.method_name,
+                display_name: method.display_name(),
+                test_id: method.test_id,
+                result: error.into(),
+            },
+        }
+    }
+
     fn fast(self, method: fast::ArchitectureCase) -> Row {
         let case = method.case();
         let (assembly, class_name, method_name, test_id) = case.identity();
@@ -190,6 +216,21 @@ impl From<fast::Outcome> for CaseResult {
     }
 }
 
+impl From<remote::Outcome> for CaseResult {
+    fn from(outcome: remote::Outcome) -> Self {
+        use remote::FailureKind as Kind;
+        match outcome {
+            remote::Outcome::Passed => Self::Passed,
+            remote::Outcome::Failed { kind, message } => match kind {
+                Kind::Assertion => Self::Assertion(message),
+                Kind::InvalidOperation => Self::InvalidOperation(message),
+                Kind::ArgumentOutOfRange => Self::ArgumentOutOfRange(message),
+                Kind::UnsupportedSyntax => Self::UnsupportedSyntax(message),
+            },
+        }
+    }
+}
+
 impl From<graph::Outcome> for CaseResult {
     fn from(outcome: graph::Outcome) -> Self {
         match outcome {
@@ -215,6 +256,7 @@ impl From<cold::TypedOutcome> for CaseResult {
 enum Case<'a> {
     Fast(fast::ArchitectureCase, ProjectInputs<'a>),
     Graph(graph::Method),
+    Remote(remote::Case, ProjectInputs<'a>),
     Project(dispatch::Producer, ProjectInputs<'a>),
     Copy(copy::Case),
     Cold(cold::Case),
@@ -225,6 +267,7 @@ impl Case<'_> {
         match self {
             Self::Fast(method, _) => method.case().test_id(),
             Self::Graph(method) => method.test_id(),
+            Self::Remote(method, _) => method.test_id,
             Self::Project(method, _) => method.identity().2,
             Self::Copy(c) => c.test_id(),
             Self::Cold(c) => c.test_id(),
@@ -234,6 +277,7 @@ impl Case<'_> {
     fn execute(self, inputs: Inputs<'_>) -> Row {
         match self {
             Self::Fast(method, context) => context.fast(method),
+            Self::Remote(method, context) => context.remote(method),
             Self::Graph(method) => {
                 let r = method.execute();
                 Row {
@@ -592,9 +636,33 @@ fn guard_export(output: &Path, input: &Path, selected: &[Case<'_>]) -> io::Resul
     }
     // Filters may change between attempts. A file-only invocation must not
     // create a directory that a later copy or cold-build case requires.
-    let project = selected
+    let mut project = selected
         .iter()
         .any(|case| matches!(case, Case::Project(..) | Case::Fast(..)));
+    for case in selected {
+        if let Case::Remote(method, context) = case
+            && let Some(name) = method.required_path()
+        {
+            project = true;
+            // On a missing fallback root, preserve the timed producer's
+            // error unless this export would supply that root.
+            if let Ok(path) = checkout::file_path(input, context.registered, name)
+                && !path.as_os_str().is_empty()
+            {
+                // No directory could turn an empty file name into a path.
+                // Preserve that read failure as an executed observation.
+                let path = checkout::probe_root(&path).map_err(io::Error::other)?;
+                let parent = path.parent().unwrap_or(&path);
+                if supplies_missing_directory(output, parent, Lookup::Direct)?
+                    || supplies_missing_directory(output, &path, Lookup::Direct)?
+                {
+                    return Err(io::Error::other(
+                        "report would create a remote-state input path",
+                    ));
+                }
+            }
+        }
+    }
     let copy = selected.iter().any(|case| matches!(case, Case::Copy(_)));
     let cold = selected
         .iter()
@@ -663,6 +731,7 @@ fn execute_plan(
         table.extend(dispatch::producers().map(|method| Case::Project(method, source)));
         table.extend(fast::ARCHITECTURE.map(|method| Case::Fast(method, source)));
         table.extend(graph::METHODS.map(Case::Graph));
+        table.extend(remote::CASES.map(|method| Case::Remote(method, source)));
     }
     let keys: Vec<_> = table.iter().map(|case| case.id()).collect();
     let mut selected = Vec::with_capacity(plan.cases().len());
@@ -673,6 +742,17 @@ fn execute_plan(
                 id.test_id
             )));
         };
+        if let Case::Remote(method, _) = table[index]
+            && !policy::valid_remote_input(
+                id.test_id.as_bytes(),
+                method.required_path().map(str::as_bytes),
+            )
+        {
+            return Err(io::Error::other(format!(
+                "unexpected remote-state input for {}",
+                id.test_id
+            )));
+        }
         selected.push(table[index]);
     }
     if let Some(root) = export_root.filter(|p| !p.as_os_str().is_empty()) {

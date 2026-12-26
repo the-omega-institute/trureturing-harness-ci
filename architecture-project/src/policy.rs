@@ -17,6 +17,22 @@ pub(crate) fn can_query(inventory: bool, absolute_git: bool) -> (ok: bool)
 }
 
 
+/// The four revision arguments and the other literal fixtures may not
+/// acquire a checkout read. Only the original file theory has that input.
+pub(crate) fn valid_remote_input(id: &[u8], path: Option<&[u8]>) -> (ok: bool)
+    ensures ok == (if id@ == "f67f0615-6c77-bf42-d136-e4892be0764c".spec_bytes() {
+        path is Some && path->Some_0@ == "tools/tests/StrataLint.Tests/Commands/WorktreeCommandTests.cs".spec_bytes()
+    } else {
+        path is None
+    }),
+{
+    let file = same_bytes(id, "f67f0615-6c77-bf42-d136-e4892be0764c".as_bytes());
+    match path {
+        Some(p) => file && same_bytes(p, "tools/tests/StrataLint.Tests/Commands/WorktreeCommandTests.cs".as_bytes()),
+        None => !file,
+    }
+}
+
 /// All checkout-dependent selections share the same protected roots.
 /// Running the independent assembly budget alone needs none of them.
 pub(crate) fn protect_roots(project: bool, copy: bool, cold: bool) -> (required: bool)

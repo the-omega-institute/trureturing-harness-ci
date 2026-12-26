@@ -65,9 +65,10 @@ the selected cases in plan order and checks all five identity fields.
 [architecture-policy](../architecture-policy/README.md). Supply the
 authenticated assembly directory and the ordered map of registered sources
 alongside the command inputs. The runner also selects four independent
-[check-fast assertions](../check-fast-policy/README.md) and three
-[source graph checks](../architecture-source-graph/README.md), for
-35 cases from 32 methods. The installed command still requires its own
+[check-fast assertions](../check-fast-policy/README.md), three
+[source graph checks](../architecture-source-graph/README.md) and 16
+[remote-state cases](../architecture-remote-state/README.md), for
+51 cases from 45 methods. The installed command still requires its own
 source selection, remaining methods and integration.
 
 The four shared checks look up a registered name before falling back to
@@ -75,6 +76,18 @@ the checkout. Open and decode only the selected file for each invocation,
 even when two assertions inspect the same proof. The three graph methods
 use their own embedded sources. They need neither a checkout nor Git.
 The Make assertion belongs to the workflow suite.
+
+The remote-state class contributes 13 methods. The four revision arguments
+have separate test IDs. Only the inert-literals theory can request the
+registered WorktreeCommandTests.cs file. Check its ID and exact input
+key before execution. The other 15 cases use their own text and require
+neither a repository nor a command. The selected read uses the regular
+file reader and returns lookup and read failures to the timed row. Keep
+reports outside the source paths. When exporting that theory, protect
+a missing checkout on fallback and the selected file and its parent
+against creation by the report. The proof covers the requested key
+and ID, while filesystem observations, text decoding and syntax
+recognition are tested separately.
 
 Each selected query reads the live checkout afresh. Inventory exceptions
 fail only the corresponding row. Preserve the original identity and record
