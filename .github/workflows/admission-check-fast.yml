@@ -70,6 +70,23 @@ jobs:
           TMPDIR="$RUNNER_TEMP/fast-alias" \
             target/release/package-check-fast "$source" "$RUNNER_TEMP/repeat.tar.gz"
           cmp "$archive" "$RUNNER_TEMP/repeat.tar.gz"
+      - name: Exercise the installed verdict and a read-only output descriptor
+        shell: bash
+        run: |
+          set -euo pipefail
+          mkdir "$RUNNER_TEMP/installed" "$RUNNER_TEMP/consumer"
+          tar -xzf "$RUNNER_TEMP/trureturing-admission-${{ matrix.platform }}.tar.gz" -C "$RUNNER_TEMP/installed"
+          cd "$RUNNER_TEMP/consumer"
+          printf 'CHECK_FAST_FILTER := %s\n' "$(cat ../installed/check-fast/filter)" > Makefile
+          verify() {
+            ../installed/trureturing-admission check-fast > result
+            grep -q 'Passed: 26$' result
+          }
+          verify
+          status=0
+          ../installed/trureturing-admission check-fast 1<Makefile || status=$?
+          test "$status" -eq 2
+          verify
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9
         with:
           name: trureturing-admission-${{ matrix.platform }}

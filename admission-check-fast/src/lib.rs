@@ -5,6 +5,7 @@ use rustix::fs::{Mode, OFlags, open};
 use std::{
     env, fs,
     io::{self, Read, Write},
+    os::fd::AsFd,
     path::Path,
 };
 use uuid::Uuid;
@@ -214,11 +215,10 @@ pub fn run() -> Result<i32> {
         .parent()
         .ok_or("missing admission installation")?;
     let sources = Sources::read(&host, install)?;
-    execute(
-        &sources.selected(),
-        &mut io::stdout().lock(),
-        &mut io::stderr().lock(),
-    )
+    // Stdout treats a bad descriptor as a successful write. Use a File so
+    // an undelivered verdict reaches the infrastructure error path.
+    let mut output = fs::File::from(io::stdout().as_fd().try_clone_to_owned()?);
+    execute(&sources.selected(), &mut output, &mut io::stderr().lock())
 }
 
 #[cfg(test)]
