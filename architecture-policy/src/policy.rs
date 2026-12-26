@@ -176,6 +176,28 @@ pub fn solution_line(project: bool, truth: bool) -> (hit: bool)
     project && truth
 }
 
+/// Form the input to single() from the actual method table. A method name
+/// or prefix cannot select a different test with a similar identifier.
+pub fn matching_ids(keys: &[&str], id: &str) -> (matches: Vec<bool>)
+    ensures
+        matches.len() == keys.len(),
+        forall|i: int| 0 <= i < keys.len() ==>
+            #[trigger] matches@[i] == (keys@[i].spec_bytes() == id.spec_bytes()),
+{
+    let mut matches = Vec::new();
+    let mut i = 0usize;
+    while i < keys.len()
+        invariant i <= keys.len(), matches.len() == i,
+            forall|j: int| 0 <= j < i ==>
+                #[trigger] matches@[j] == (keys@[j].spec_bytes() == id.spec_bytes()),
+        decreases keys.len() - i,
+    {
+        matches.push(equal(keys[i].as_bytes(), id.as_bytes()));
+        i += 1;
+    }
+    matches
+}
+
 /// Saturate at two matches. The exact count is used only for diagnostics.
 #[derive(Debug, PartialEq, Eq)]
 pub enum Cardinality { Empty, One(usize), Multiple }

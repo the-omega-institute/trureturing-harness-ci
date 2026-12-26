@@ -34,6 +34,7 @@ pub struct Method {
     pub class_name: &'static str,
     pub method_name: &'static str,
     pub test_id: &'static str,
+    pub(crate) query: crate::dispatch::Query,
     check: fn(Inputs<'_>) -> Check,
 }
 impl Method {
@@ -53,19 +54,22 @@ pub const METHODS: [Method; 3] = [
         "DependencyDirectionTests",
         "RegisteredProgramCompileInputsExcludeBlueprintDefinitions",
         "13c72fc9-998a-ff41-3611-4a66c5939242",
-        compile_inputs
+        compile_inputs,
+        crate::dispatch::Query::Current
     ),
     method!(
         "EngineeringProjectRegistrationTests",
         "RepositoryRegistrationKeepsScriptCiExclusionAndBothProofProjects",
         "32dca3ad-29ce-953b-d5e3-331113ef3054",
-        registrations
+        registrations,
+        crate::dispatch::Query::Tracked
     ),
     method!(
         "TestProjectTopologyPolicyTests",
         "CurrentRepositoryTopologyContainsKnownDebtAndOwnedPairs",
         "03df5c62-d98c-e5f7-d4c6-b72a72040aff",
-        |i| topology::evaluate(&tracked(i)?.0)
+        |i| topology::evaluate(&tracked(i)?.0),
+        crate::dispatch::Query::Tracked
     ),
 ];
 
