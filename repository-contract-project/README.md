@@ -1,9 +1,9 @@
-# Installed RepositoryContract project
+# RepositoryContract selector
 
 Run this Unix selector in the consumer checkout. The [registered project](https://github.com/the-omega-institute/trureturing/blob/31fce4e1080a33d074235c060d97c0cdb0a4079c/Meta/engineering-projects.json#L590-L610)
 has four [linkage assertions](https://github.com/the-omega-institute/trureturing-tools/blob/0fec2a109572746575deca258deb22cbe4aa9116/tools/tests/StrataLint.RepositoryContract.Tests/CliVerbLinkageTests.cs).
-Use the `trureturing-admission` executable and `callers.json` from the same
-package. Keep both files in the installation directory.
+For a historical run, use the matching `trureturing-admission` executable
+and `callers.json` in the same directory.
 
 ```sh
 project=StrataLint.RepositoryContract.Tests
@@ -41,13 +41,15 @@ FIFO writer. Directory cycles fail the scan. The command vocabulary and case ide
 follow the pinned version. This is a static reference check with a specific
 grammar.
 
-## Packaging and provenance
+## Historical inputs
 
 The [allowlist](inputs.sha256) names each file with its SHA-256 at
 [the sole source revision](https://github.com/the-omega-institute/trureturing-tools/tree/0fec2a109572746575deca258deb22cbe4aa9116)
 under [Apache-2.0](LICENSE). The [workflow](../.github/workflows/repository-contract-project.yml)
-passes the source archive as data to `prepare-callers`. Only the following
-three files belong in the platform package.
+runs the native checks without fetching Tools or publishing a selector.
+For offline replay, `prepare-callers` reads an existing source archive as
+data and verifies the listed inputs before writing a new `callers.json`.
+The original installation contains three files.
 
 | File | Purpose |
 | --- | --- |
@@ -80,5 +82,5 @@ filter predicates, selector shape, fallback, BOM selection, checksum characters,
 invocation alternatives, linkage counts and verdicts. The proof assumes
 the observations supplied by the Rust parser and runner. It does not cover
 source acquisition, I/O, text decoding, extraction, dispatch parsing, the Make process,
-the real consumer or report serialization. For rollback restore the prior
-private profile and its matching installation as a unit.
+the real consumer or report serialization. For rollback, restore the
+executable and its matching caller inventory together.
