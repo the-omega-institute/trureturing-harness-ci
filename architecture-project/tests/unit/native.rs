@@ -990,3 +990,76 @@ fn every_copy_fixture_protects_the_physical_checkout() {
             .is_none()
     );
 }
+
+// An invocation with a narrower filter can run between attempts at the
+// cold build. Its export must leave the same roots missing for the retry.
+#[test]
+fn changing_selection_cannot_supply_a_physical_checkout() {
+    let temp = tempfile::tempdir().unwrap();
+    let base = temp.path();
+    let lex = base.join("lex");
+    let real = base.join("real");
+    fs::create_dir_all(lex.join("new")).unwrap();
+    fs::create_dir_all(real.join("sub")).unwrap();
+    std::os::unix::fs::symlink("../real/sub", lex.join("via")).unwrap();
+    let spelling = format!("{}/{}via/../new", lex.display(), "/".repeat(4096));
+    let root = Path::new(&spelling);
+    let mut commands = invalid(root);
+    commands.git = Path::new("/absolute/unused/git");
+    let project = ProjectInputs {
+        commands,
+        assemblies: base,
+        registered: &[],
+    };
+    let out = real.join("new/report");
+    let cold = Plan::select(|id| id.test_id.starts_with("50f3a152"));
+    let control = execute(&cold, commands, None).unwrap();
+    assert_eq!(control.summary.exit, 2);
+    let checkout = Plan::select(|id| id.test_id.starts_with("96599045"));
+    let files = Plan::select(|id| {
+        ["5ef3592d", "b361f0e6", "e0cc2785"]
+            .iter()
+            .any(|p| id.test_id.starts_with(p))
+    });
+    for result in [
+        execute(&checkout, commands, Some(&out)),
+        execute_project(&files, project, Some(&out)),
+    ] {
+        assert!(result.unwrap_err().to_string().contains("missing checkout"));
+        assert!(!real.join("new").exists());
+    }
+    assert_eq!(
+        execute(&cold, commands, None).unwrap().results,
+        control.results
+    );
+}
+
+#[test]
+fn report_cannot_supply_the_next_selections_scratch_parent() {
+    let dir = tempfile::tempdir().unwrap();
+    let root = dir.path();
+    let temp = root.join("missing");
+    let output = temp.join("report");
+    let external = root.join("separate");
+    assert!(
+        guard_roots(&output, root, &temp)
+            .unwrap_err()
+            .to_string()
+            .contains("fixture directory")
+    );
+    guard_roots(&external, root, &temp).unwrap();
+    assert!(!temp.exists());
+    fs::create_dir(&temp).unwrap();
+    guard_roots(&output, root, &temp).unwrap();
+    assert!(!output.exists());
+    for project in [false, true] {
+        for copy in [false, true] {
+            for cold in [false, true] {
+                assert_eq!(
+                    policy::protect_roots(project, copy, cold),
+                    project || copy || cold
+                );
+            }
+        }
+    }
+}

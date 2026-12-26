@@ -433,35 +433,30 @@ fn guard_export(output: &Path, input: &Path, selected: &[Case<'_>]) -> io::Resul
     if output.is_dir() {
         return Ok(());
     }
+    // Filters may change between attempts. A file-only invocation must not
+    // create a directory that a later copy or cold-build case requires.
     let project = selected
         .iter()
         .any(|case| matches!(case, Case::Project(..)));
-    // Both fixture producers compare the canonical scratch parent with
-    // the physical checkout, even when Git runs only in the fixture.
+    let copy = selected.iter().any(|case| matches!(case, Case::Copy(_)));
     let cold = selected
         .iter()
         .any(|case| matches!(case, Case::Cold(cold::Case::Candidate)));
-    let copy_fixture = selected
-        .iter()
-        .any(|case| matches!(case, Case::Copy(c) if !matches!(c, copy::Case::Checkout)));
-    let fixture = policy::needs_fixture_paths(cold, copy_fixture);
-    let direct = project
-        || selected
-            .iter()
-            .any(|case| matches!(case, Case::Copy(copy::Case::Checkout)));
-    let working = direct && supplies_missing_directory(output, input, Lookup::Direct)?;
-    let canonical = fixture && supplies_missing_directory(output, input, Lookup::Canonical)?;
-    let scratch =
-        fixture && supplies_missing_directory(output, &std::env::temp_dir(), Lookup::Canonical)?;
-    let lookup = if project {
-        let base = checkout::probe_root(input).map_err(io::Error::other)?;
-        // Path equality collapses repeated separators and dot components.
-        // The original lookup can be overlong while the lexical one fits.
-        base.as_os_str() != input.as_os_str()
-            && supplies_missing_directory(output, &base, Lookup::Direct)?
-    } else {
-        false
-    };
+    if !policy::protect_roots(project, copy, cold) {
+        return Ok(());
+    }
+    guard_roots(output, input, &std::env::temp_dir())
+}
+
+fn guard_roots(output: &Path, input: &Path, temp: &Path) -> io::Result<()> {
+    let working = supplies_missing_directory(output, input, Lookup::Direct)?;
+    let canonical = supplies_missing_directory(output, input, Lookup::Canonical)?;
+    let scratch = supplies_missing_directory(output, temp, Lookup::Canonical)?;
+    let base = checkout::probe_root(input).map_err(io::Error::other)?;
+    // Path equality collapses repeated separators and dot components.
+    // The original lookup can be overlong while the lexical one fits.
+    let lookup = base.as_os_str() != input.as_os_str()
+        && supplies_missing_directory(output, &base, Lookup::Direct)?;
     if !policy::export_allowed(working, lookup, canonical, scratch) {
         let message = if scratch {
             "report would create the missing fixture directory"

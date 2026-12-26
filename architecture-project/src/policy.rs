@@ -17,14 +17,19 @@ pub(crate) fn can_query(inventory: bool, absolute_git: bool) -> (ok: bool)
 }
 
 
-/// Both fixture families depend on the same pair of physical directories.
-pub(crate) fn needs_fixture_paths(cold: bool, copy_fixture: bool) -> (required: bool)
-    ensures required == (cold || copy_fixture),
+/// All checkout-dependent selections share the same protected roots.
+/// Running the independent assembly budget alone needs none of them.
+pub(crate) fn protect_roots(project: bool, copy: bool, cold: bool) -> (required: bool)
+    ensures
+        project ==> required,
+        copy ==> required,
+        cold ==> required,
+        required ==> project || copy || cold,
 {
-    cold || copy_fixture
+    project || copy || cold
 }
 
-/// No selected producer may gain a required directory from a previous export.
+/// Export must preserve the roots for the next selection as well.
 pub(crate) fn export_allowed(
     working: bool, lexical: bool, canonical: bool, scratch: bool,
 ) -> (ok: bool)

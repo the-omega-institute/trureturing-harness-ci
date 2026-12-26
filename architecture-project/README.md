@@ -85,8 +85,10 @@ as a relative Git executable can yield an error without executing a test.
 A missing or empty export path skips the writer. A nonempty path requests
 one new invocation directory. Each timed callback runs the same producer
 once. Create the directory only after validation of every observation.
-An export that would supply a missing checkout for a selected checkout
-or inventory check fails before directory creation. Check the working
+An invocation that selects any checkout-dependent case protects the
+checkout and scratch parent across changes of filter. The assembly
+budget alone needs neither directory. Before creating a report, reject
+any destination that would create one of these roots. Check the working
 directory traversed by Git and the absolute file lookup path that cancels
 parent components before following links. Both copy and cold-build
 fixtures compare the canonical scratch parent with the physical checkout.
