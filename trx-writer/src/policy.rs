@@ -246,6 +246,14 @@ pub enum FailureKind {
     Win32Exception,
     /// Complete adapter message, including System.TimeoutException.
     TimeoutException,
+    Argument,
+    DirectoryNotFound,
+    FileNotFound,
+    UnauthorizedAccess,
+    Io,
+    InvalidData,
+    Json,
+    KeyNotFound,
 }
 
 #[derive(Debug)]
@@ -256,17 +264,23 @@ pub enum Outcome {
 }
 
 impl Outcome {
-    /// Select VSTest element text for supplied assertions and process exceptions.
+    /// Preserve VSTest element spelling for explicit assertions and typed exceptions.
     pub(crate) fn vstest_text(&self) -> (exact: bool)
         ensures exact == match self {
             Outcome::Failed { kind, .. } => kind is AssertTrueWithMessage
-                || kind is Win32Exception || kind is TimeoutException,
+                || kind is Win32Exception || kind is TimeoutException
+                || kind is Argument || kind is DirectoryNotFound || kind is FileNotFound
+                || kind is UnauthorizedAccess || kind is Io || kind is InvalidData
+                || kind is Json || kind is KeyNotFound,
             _ => false,
         },
     {
         matches!(self, Outcome::Failed {
             kind: FailureKind::AssertTrueWithMessage | FailureKind::Win32Exception
-                | FailureKind::TimeoutException, ..
+                | FailureKind::TimeoutException | FailureKind::Argument
+                | FailureKind::DirectoryNotFound | FailureKind::FileNotFound
+                | FailureKind::UnauthorizedAccess | FailureKind::Io | FailureKind::InvalidData
+                | FailureKind::Json | FailureKind::KeyNotFound, ..
         })
     }
 
