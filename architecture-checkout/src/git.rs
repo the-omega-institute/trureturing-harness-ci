@@ -1,10 +1,10 @@
-//! Stream the stage listing. Only diagnostics and the separate untracked read are capped.
+//! Stream the stage listing. Cap diagnostics and the untracked inventory read.
 use crate::{Failure, FailureKind, Result, policy};
 use rustix::{
     event::{PollFd, PollFlags, poll},
     process::{Pid, Signal, kill_process_group},
 };
-use std::collections::HashMap;
+use std::collections::{BTreeSet, HashMap};
 use std::io::{self, Read};
 use std::os::unix::process::CommandExt;
 use std::path::Path;
@@ -35,79 +35,141 @@ fn bounded(buffer: &mut Vec<u8>, chunk: &[u8]) -> Result<()> {
 
 impl Git for System<'_> {
     fn run(&self, root: &Path, args: &[&str], receive: &mut Sink<'_>) -> Result<(bool, Vec<u8>)> {
-        let mut child = Command::new(self.0)
-            .current_dir(root)
-            .args(args)
-            .stdin(Stdio::null())
-            .stdout(Stdio::piped())
-            .stderr(Stdio::piped())
-            .process_group(0)
-            .spawn()
-            .map_err(|e| {
-                Failure::new(
-                    FailureKind::Process,
-                    format!("git in '{}': {e}", root.display()),
-                )
-            })?;
-        let deadline = Instant::now() + Duration::from_secs(120);
-        let mut output = child.stdout.take().unwrap();
-        let mut error = child.stderr.take().unwrap();
-        let mut diagnostic = Vec::new();
-        let mut done = [false; 2];
-        let mut buffer = [0u8; 65536];
-        let result = (|| loop {
-            if Instant::now() >= deadline {
-                return Err(Failure::new(
-                    FailureKind::Timeout,
-                    "git timed out after 120 seconds",
-                ));
-            }
-            if done == [true, true] {
-                if let Some(status) = child.try_wait().map_err(io_error)? {
-                    return Ok((status.success(), diagnostic));
-                }
-                std::thread::sleep(Duration::from_millis(2));
-                continue;
-            }
-            let mut fds = Vec::with_capacity(2);
-            if !done[0] {
-                fds.push(PollFd::new(&output, PollFlags::IN));
-            }
-            if !done[1] {
-                fds.push(PollFd::new(&error, PollFlags::IN));
-            }
-            let wait = Duration::from_millis(100).try_into().unwrap();
-            match poll(&mut fds, Some(&wait)) {
-                Err(rustix::io::Errno::INTR) => continue,
-                Err(e) => return Err(io_error(e.into())),
-                Ok(0) => continue,
-                Ok(_) => {}
-            }
-            let stdout = !done[0] && !fds[0].revents().is_empty();
-            let stderr = !done[1] && !fds.last().unwrap().revents().is_empty();
-            if stdout {
-                let n = output.read(&mut buffer).map_err(io_error)?;
-                if n == 0 {
-                    done[0] = true;
-                } else {
-                    receive(&buffer[..n])?;
-                }
-            }
-            if stderr {
-                let n = error.read(&mut buffer).map_err(io_error)?;
-                done[1] = n == 0;
-                bounded(&mut diagnostic, &buffer[..n])?;
-            }
-        })();
-        if result.is_err() {
-            if let Some(pid) = Pid::from_raw(child.id() as i32) {
-                let _ = kill_process_group(pid, Signal::KILL);
-            }
-            let _ = child.kill();
-            let _ = child.wait();
-        }
-        result
+        capture(
+            Command::new(self.0).current_dir(root).args(args),
+            root,
+            receive,
+        )
     }
+}
+
+/// The three queries precede the per-case inventories. In particular a
+/// path staged for deletion may also appear in the untracked listing.
+#[derive(Clone, Copy, Debug)]
+pub enum ToolListing {
+    Cached,
+    Removed,
+    Untracked,
+}
+
+impl ToolListing {
+    /// Keep the original -C invocation, including the caller's working
+    /// directory. Consume stdout only after a successful exit.
+    pub fn paths(self, git: &Path, root: &Path) -> Result<BTreeSet<String>> {
+        let args: &[&str] = match self {
+            Self::Cached => &["ls-files", "--cached", "-z", "--", "tools"],
+            Self::Removed => &[
+                "diff",
+                "--cached",
+                "--no-renames",
+                "--diff-filter=D",
+                "--name-only",
+                "-z",
+                "--",
+                "tools",
+            ],
+            Self::Untracked => &[
+                "ls-files",
+                "--others",
+                "--exclude-standard",
+                "-z",
+                "--",
+                "tools",
+            ],
+        };
+        let mut bytes = Vec::new();
+        let (ok, stderr) = capture(
+            Command::new(git).arg("-C").arg(root).args(args),
+            root,
+            &mut |part| {
+                bytes.extend_from_slice(part);
+                Ok(())
+            },
+        )?;
+        if !ok {
+            return Err(Failure::invalid(
+                String::from_utf8_lossy(&stderr).into_owned(),
+            ));
+        }
+        bytes
+            .split(|byte| *byte == 0)
+            .filter(|record| !record.is_empty())
+            .map(|record| strict(record).map(String::from))
+            .collect()
+    }
+}
+
+fn capture(command: &mut Command, root: &Path, receive: &mut Sink<'_>) -> Result<(bool, Vec<u8>)> {
+    let mut child = command
+        .stdin(Stdio::null())
+        .stdout(Stdio::piped())
+        .stderr(Stdio::piped())
+        .process_group(0)
+        .spawn()
+        .map_err(|e| {
+            Failure::new(
+                FailureKind::Process,
+                format!("git in '{}': {e}", root.display()),
+            )
+        })?;
+    let deadline = Instant::now() + Duration::from_secs(120);
+    let mut output = child.stdout.take().unwrap();
+    let mut error = child.stderr.take().unwrap();
+    let mut diagnostic = Vec::new();
+    let mut done = [false; 2];
+    let mut buffer = [0u8; 65536];
+    let result = (|| loop {
+        if Instant::now() >= deadline {
+            return Err(Failure::new(
+                FailureKind::Timeout,
+                "git timed out after 120 seconds",
+            ));
+        }
+        if done == [true, true] {
+            if let Some(status) = child.try_wait().map_err(io_error)? {
+                return Ok((status.success(), diagnostic));
+            }
+            std::thread::sleep(Duration::from_millis(2));
+            continue;
+        }
+        let mut fds = Vec::with_capacity(2);
+        if !done[0] {
+            fds.push(PollFd::new(&output, PollFlags::IN));
+        }
+        if !done[1] {
+            fds.push(PollFd::new(&error, PollFlags::IN));
+        }
+        let wait = Duration::from_millis(100).try_into().unwrap();
+        match poll(&mut fds, Some(&wait)) {
+            Err(rustix::io::Errno::INTR) => continue,
+            Err(e) => return Err(io_error(e.into())),
+            Ok(0) => continue,
+            Ok(_) => {}
+        }
+        let stdout = !done[0] && !fds[0].revents().is_empty();
+        let stderr = !done[1] && !fds.last().unwrap().revents().is_empty();
+        if stdout {
+            let n = output.read(&mut buffer).map_err(io_error)?;
+            if n == 0 {
+                done[0] = true;
+            } else {
+                receive(&buffer[..n])?;
+            }
+        }
+        if stderr {
+            let n = error.read(&mut buffer).map_err(io_error)?;
+            done[1] = n == 0;
+            bounded(&mut diagnostic, &buffer[..n])?;
+        }
+    })();
+    if result.is_err() {
+        if let Some(pid) = Pid::from_raw(child.id() as i32) {
+            let _ = kill_process_group(pid, Signal::KILL);
+        }
+        let _ = child.kill();
+        let _ = child.wait();
+    }
+    result
 }
 
 fn strict(bytes: &[u8]) -> Result<&str> {

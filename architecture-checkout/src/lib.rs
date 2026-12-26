@@ -2,6 +2,7 @@
 #![forbid(unsafe_code)]
 
 mod git;
+pub use git::ToolListing;
 mod links;
 mod policy;
 mod projection;
@@ -313,7 +314,8 @@ fn supports_file(meta: &fs::Metadata, body: bool) -> bool {
 
 // Reject special files before open. O_NONBLOCK and a descriptor check also
 // prevent a pipe substituted between the probe and open from stalling a read.
-fn read_body(path: &Path) -> Result<Vec<u8>> {
+/// Open an explicit path for streaming, preserving kernel path resolution.
+pub fn open_regular(path: &Path) -> Result<fs::File> {
     let error = |e| Failure::io(path, e);
     let check = |meta: fs::Metadata| {
         if meta.is_dir() {
@@ -328,12 +330,18 @@ fn read_body(path: &Path) -> Result<Vec<u8>> {
         Ok(())
     };
     check(fs::metadata(path).map_err(error)?)?;
-    let mut input = fs::OpenOptions::new()
+    let input = fs::OpenOptions::new()
         .read(true)
         .custom_flags(rustix::fs::OFlags::NONBLOCK.bits() as i32)
         .open(path)
         .map_err(error)?;
     check(input.metadata().map_err(error)?)?;
+    Ok(input)
+}
+
+fn read_body(path: &Path) -> Result<Vec<u8>> {
+    let mut input = open_regular(path)?;
+    let error = |e| Failure::io(path, e);
     let mut bytes = Vec::new();
     input.read_to_end(&mut bytes).map_err(error)?;
     Ok(bytes)

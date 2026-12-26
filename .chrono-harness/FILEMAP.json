@@ -264,6 +264,10 @@
         {
           "kind": "test-execution",
           "to": "test:repository-configuration-project-tests"
+        },
+        {
+          "kind": "test-execution",
+          "to": "test:runtime-project-tests"
         }
       ]
     },
@@ -409,6 +413,10 @@
         {
           "kind": "test-execution",
           "to": "test:repository-configuration-project-tests"
+        },
+        {
+          "kind": "test-execution",
+          "to": "test:runtime-project-tests"
         }
       ]
     },
@@ -4991,6 +4999,10 @@
         {
           "kind": "test-execution",
           "to": "test:repository-configuration-project-tests"
+        },
+        {
+          "kind": "test-execution",
+          "to": "test:runtime-project-tests"
         }
       ]
     },
@@ -5049,6 +5061,10 @@
         {
           "kind": "test-execution",
           "to": "test:repository-configuration-project-tests"
+        },
+        {
+          "kind": "test-execution",
+          "to": "test:runtime-project-tests"
         }
       ]
     },
@@ -5081,6 +5097,10 @@
         {
           "kind": "test-execution",
           "to": "test:repository-configuration-project-tests"
+        },
+        {
+          "kind": "test-execution",
+          "to": "test:runtime-project-tests"
         }
       ]
     },
@@ -5113,6 +5133,10 @@
         {
           "kind": "test-execution",
           "to": "test:repository-configuration-project-tests"
+        },
+        {
+          "kind": "test-execution",
+          "to": "test:runtime-project-tests"
         }
       ]
     },
@@ -13587,6 +13611,159 @@
           "to": "test:admission-build-work-tests"
         }
       ]
+    },
+    {
+      "path": ".github/workflows/runtime-project.yml",
+      "owner": "host",
+      "surface": "product",
+      "cost": "unmeasured",
+      "edges": []
+    },
+    {
+      "path": "runtime-project/.gitignore",
+      "owner": "host",
+      "surface": "product",
+      "cost": "unmeasured",
+      "edges": []
+    },
+    {
+      "path": "runtime-project/Cargo.toml",
+      "owner": "runtime-project",
+      "surface": "product",
+      "cost": "unmeasured",
+      "edges": [
+        {
+          "kind": "test-execution",
+          "to": "test:runtime-project-tests"
+        }
+      ]
+    },
+    {
+      "path": "runtime-project/Cargo.lock",
+      "owner": "runtime-project",
+      "surface": "product",
+      "cost": "unmeasured",
+      "edges": [
+        {
+          "kind": "test-execution",
+          "to": "test:runtime-project-tests"
+        }
+      ]
+    },
+    {
+      "path": "runtime-project/LICENSE",
+      "owner": "runtime-project",
+      "surface": "product",
+      "cost": "unmeasured",
+      "edges": [
+        {
+          "kind": "test-execution",
+          "to": "test:runtime-project-tests"
+        }
+      ]
+    },
+    {
+      "path": "runtime-project/README.md",
+      "owner": "host",
+      "surface": "documentation",
+      "cost": "unmeasured",
+      "edges": []
+    },
+    {
+      "path": "runtime-project/rust-toolchain.toml",
+      "owner": "runtime-project",
+      "surface": "product",
+      "cost": "unmeasured",
+      "edges": [
+        {
+          "kind": "test-execution",
+          "to": "test:runtime-project-tests"
+        }
+      ]
+    },
+    {
+      "path": "runtime-project/src/main.rs",
+      "owner": "runtime-project",
+      "surface": "product",
+      "cost": "unmeasured",
+      "edges": [
+        {
+          "kind": "test-execution",
+          "to": "test:runtime-project-tests"
+        }
+      ]
+    },
+    {
+      "path": "runtime-project/src/entry.rs",
+      "owner": "runtime-project",
+      "surface": "product",
+      "cost": "unmeasured",
+      "edges": [
+        {
+          "kind": "test-execution",
+          "to": "test:runtime-project-tests"
+        }
+      ]
+    },
+    {
+      "path": "runtime-project/src/policy.rs",
+      "owner": "runtime-project",
+      "surface": "product",
+      "cost": "unmeasured",
+      "edges": [
+        {
+          "kind": "test-execution",
+          "to": "test:runtime-project-tests"
+        }
+      ]
+    },
+    {
+      "path": "runtime-project/src/runner.rs",
+      "owner": "runtime-project",
+      "surface": "product",
+      "cost": "unmeasured",
+      "edges": [
+        {
+          "kind": "test-execution",
+          "to": "test:runtime-project-tests"
+        }
+      ]
+    },
+    {
+      "path": "runtime-project/src/report.rs",
+      "owner": "runtime-project",
+      "surface": "product",
+      "cost": "unmeasured",
+      "edges": [
+        {
+          "kind": "test-execution",
+          "to": "test:runtime-project-tests"
+        }
+      ]
+    },
+    {
+      "path": "runtime-project/src/cases.rs",
+      "owner": "runtime-project",
+      "surface": "product",
+      "cost": "unmeasured",
+      "edges": [
+        {
+          "kind": "test-execution",
+          "to": "test:runtime-project-tests"
+        }
+      ]
+    },
+    {
+      "path": "runtime-project/tests/command.rs",
+      "owner": "runtime-project-tests",
+      "surface": "product",
+      "cost": "unmeasured",
+      "edges": [
+        {
+          "kind": "test-execution",
+          "to": "test:runtime-project-tests"
+        }
+      ]
     }
   ],
   "project_edges": [],
@@ -13835,6 +14012,13 @@
       ],
       "timeout_seconds": 600,
       "output_limit_bytes": 2097152
+    },
+    "test:runtime-project-tests": {
+      "operations": [
+        "test.runtime-project"
+      ],
+      "timeout_seconds": 600,
+      "output_limit_bytes": 2097152
     }
   },
   "cost_models": {
@@ -13985,6 +14169,10 @@
     },
     {
       "test": "admission-build-work-tests",
+      "cost": "unmeasured"
+    },
+    {
+      "test": "runtime-project-tests",
       "cost": "unmeasured"
     }
   ]
