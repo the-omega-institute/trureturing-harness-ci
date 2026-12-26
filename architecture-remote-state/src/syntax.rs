@@ -7,30 +7,80 @@ fn text<'a>(source: &'a str, node: Node<'_>) -> &'a str {
 }
 static FORMAT: LazyLock<Regex> = LazyLock::new(|| Regex::new(r"\p{Cf}").unwrap());
 
-fn identifier_value(raw: &str) -> Cow<'_, str> {
-    let raw = raw.strip_prefix('@').unwrap_or(raw);
-    if !raw.contains('\\') {
-        return FORMAT.replace_all(raw, "");
+// Unicode categories classify one decoded character. The C# grammar supplies
+// the token boundaries and expression structure.
+static LETTER: LazyLock<Regex> = LazyLock::new(|| Regex::new(r"[\p{L}\p{Nl}]").unwrap());
+static PART: LazyLock<Regex> =
+    LazyLock::new(|| Regex::new(r"[\p{Nd}\p{Mn}\p{Mc}\p{Pc}\p{Cf}]").unwrap());
+
+fn escaped_char(chars: &mut std::str::Chars<'_>) -> Option<char> {
+    let width = match chars.next()? {
+        'u' => 4,
+        'U' => 8,
+        _ => return None,
+    };
+    let mut value = 0;
+    for _ in 0..width {
+        value = (value << 4) | chars.next()?.to_digit(16)?;
     }
-    let mut value = String::new();
+    char::from_u32(value)
+}
+
+// Report the offset of a malformed escape in the decoded prefix.
+fn decode_identifier(raw: &str) -> Result<Cow<'_, str>, usize> {
+    if !raw.contains('\\') {
+        return Ok(raw.into());
+    }
+    let mut value = String::with_capacity(raw.len());
     let mut chars = raw.chars();
     while let Some(ch) = chars.next() {
-        if ch != '\\' {
-            value.push(ch);
-            continue;
-        }
-        let digits = match chars.next() {
-            Some('u') => 4,
-            Some('U') => 8,
-            _ => return raw.into(),
-        };
-        let hex = chars.by_ref().take(digits).collect::<String>();
-        let Some(c) = u32::from_str_radix(&hex, 16).ok().and_then(char::from_u32) else {
-            return raw.into();
-        };
-        value.push(c);
+        value.push(if ch == '\\' {
+            escaped_char(&mut chars).ok_or(value.len())?
+        } else {
+            ch
+        });
     }
-    Cow::Owned(FORMAT.replace_all(&value, "").into_owned())
+    Ok(Cow::Owned(value))
+}
+
+fn remove_format(value: Cow<'_, str>) -> Cow<'_, str> {
+    match value {
+        Cow::Borrowed(raw) => FORMAT.replace_all(raw, ""),
+        Cow::Owned(raw) if FORMAT.is_match(&raw) => {
+            Cow::Owned(FORMAT.replace_all(&raw, "").into_owned())
+        }
+        owned => owned,
+    }
+}
+
+fn identifier_value(raw: &str) -> Cow<'_, str> {
+    let raw = raw.strip_prefix('@').unwrap_or(raw);
+    decode_identifier(raw)
+        .map(remove_format)
+        .unwrap_or_else(|_| raw.into())
+}
+
+fn directive_identifier(raw: &str, symbol: bool) -> Result<Cow<'_, str>, &'static str> {
+    let invalid = |offset| match (offset, symbol) {
+        (0, true) => MISSING_SYMBOL,
+        (0, false) => "CS1517: Invalid preprocessor expression",
+        _ => TRAILING,
+    };
+    let decoded = decode_identifier(raw).map_err(invalid)?;
+    for (offset, ch) in decoded.char_indices() {
+        let mut bytes = [0; 4];
+        let unit = ch.encode_utf8(&mut bytes);
+        if !policy::identifier_unit(
+            ch as u32,
+            offset == 0,
+            !ch.is_ascii() && LETTER.is_match(unit),
+            !ch.is_ascii() && PART.is_match(unit),
+        ) {
+            return Err(invalid(offset));
+        }
+    }
+    // A format character can continue a name but cannot start one.
+    Ok(remove_format(decoded))
 }
 
 // A directive can occur on either side of an expression. The grammar
@@ -220,30 +270,41 @@ fn condition(
     node: Node<'_>,
     defined: &HashSet<String>,
     depth: usize,
-) -> Option<bool> {
-    let eval = |n| condition(source, n, defined, depth.checked_sub(1)?);
+) -> Result<bool, &'static str> {
+    let eval = |child: Option<Node<'_>>| {
+        condition(
+            source,
+            child.ok_or(UNEXPECTED)?,
+            defined,
+            depth.checked_sub(1).ok_or(UNEXPECTED)?,
+        )
+    };
     match node.kind() {
         "identifier" | "boolean_literal" => {
-            let value = identifier_value(text(source, node));
-            Some(policy::condition_value(
+            let value = directive_identifier(text(source, node), false)?;
+            Ok(policy::condition_value(
                 value.as_bytes(),
                 defined.contains(value.as_ref()),
             ))
         }
-        "parenthesized_expression" if node.child(2)?.kind() == ")" => eval(node.named_child(0)?),
-        "unary_expression" => Some(!eval(node.child_by_field_name("argument")?)?),
+        "parenthesized_expression" if node.child(2).is_some_and(|n| n.kind() == ")") => {
+            eval(node.named_child(0))
+        }
+        "unary_expression" => Ok(!eval(node.child_by_field_name("argument"))?),
         "binary_expression" => {
-            let left = eval(node.child_by_field_name("left")?)?;
-            let right = eval(node.child_by_field_name("right")?)?;
-            Some(match node.child_by_field_name("operator")?.kind() {
+            // Both operands must be syntactically valid even for && and ||.
+            let left = eval(node.child_by_field_name("left"))?;
+            let right = eval(node.child_by_field_name("right"))?;
+            let operator = node.child_by_field_name("operator").ok_or(UNEXPECTED)?;
+            Ok(match operator.kind() {
                 "==" => left == right,
                 "!=" => left != right,
                 "&&" => left && right,
                 "||" => left || right,
-                _ => return None,
+                _ => return Err(UNEXPECTED),
             })
         }
-        _ => None,
+        _ => Err(UNEXPECTED),
     }
 }
 
@@ -264,12 +325,12 @@ fn parse_view(parser: &mut Parser, view: &str) -> Result<Tree, &'static str> {
 
 // Parse conditions separately. The grammar normally consumes the alternatives
 // as one raw node and can recover a partial expression without an error node.
-fn argument(
+fn argument<T>(
     parser: &mut Parser,
     arg: &str,
-    defined: &HashSet<String>,
     symbol: bool,
-) -> Result<bool, &'static str> {
+    project: impl FnOnce(&str, Node<'_>) -> Result<T, &'static str>,
+) -> Result<T, &'static str> {
     let source = format!("#if {arg}\n");
     let tree = parse_view(parser, &source)?;
     let root = tree.root_node();
@@ -290,7 +351,7 @@ fn argument(
             MISSING_SYMBOL
         });
     }
-    condition(&source, expr, defined, 128).ok_or(UNEXPECTED)
+    project(&source, expr)
 }
 
 #[derive(Default)]
@@ -307,6 +368,16 @@ struct Directives {
     defined: HashSet<String>,
 }
 
+fn evaluate_condition(
+    parser: &mut Parser,
+    arg: &str,
+    defined: &HashSet<String>,
+) -> Result<bool, &'static str> {
+    argument(parser, arg, false, |source, expr| {
+        condition(source, expr, defined, 128)
+    })
+}
+
 impl Directives {
     // Retain live, non-conditional directives for the final syntax walk.
     fn apply(
@@ -319,7 +390,7 @@ impl Directives {
         let arg = rest[..policy::before_comment(rest.as_bytes())].trim();
         match word {
             "if" => {
-                let test = argument(parser, arg, &self.defined, false)?;
+                let test = evaluate_condition(parser, arg, &self.defined)?;
                 let parent = *active;
                 *active = policy::select_arm(parent, false, test);
                 self.stack.push(Arm {
@@ -350,7 +421,7 @@ impl Directives {
                     *active = arm.parent;
                     self.stack.pop();
                 } else {
-                    let test = !conditional || argument(parser, arg, &self.defined, false)?;
+                    let test = !conditional || evaluate_condition(parser, arg, &self.defined)?;
                     *active = policy::select_arm(arm.parent, arm.taken, test);
                     arm.taken |= *active;
                     arm.had_else = matches!(alt, Alternative::Else);
@@ -363,14 +434,14 @@ impl Directives {
                 return Ok(*active);
             }
             "define" | "undef" => {
-                argument(parser, arg, &self.defined, true)?;
+                let name = argument(parser, arg, true, |_, _| directive_identifier(arg, true))?;
                 match policy::symbol_change(*active, word == "define") {
                     SymbolChange::Ignore => return Ok(false),
                     SymbolChange::Define => {
-                        self.defined.insert(identifier_value(arg).into_owned());
+                        self.defined.insert(name.into_owned());
                     }
                     SymbolChange::Undefine => {
-                        self.defined.remove(identifier_value(arg).as_ref());
+                        self.defined.remove(name.as_ref());
                     }
                 }
                 return Ok(true);

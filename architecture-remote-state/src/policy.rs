@@ -441,4 +441,29 @@ pub fn passive_directive(word: &[u8]) -> (known: bool)
     || equal(word, "pragma".as_bytes()) || equal(word, "r".as_bytes())
     || equal(word, "load".as_bytes())
 }
+
+fn in_range(code: u32, lower: u32, upper: u32) -> (inside: bool)
+    ensures inside == (lower <= code <= upper),
+{
+    lower <= code && code <= upper
+}
+
+/// Roslyn classifies one UTF-16 code unit at a time. The two category
+/// inputs cover Unicode letters (including Nl) and the additional parts
+/// Nd, Mn, Mc, Pc and Cf. ASCII eligibility is independent of those inputs.
+pub fn identifier_unit(code: u32, first: bool, letter: bool, part: bool) -> (ok: bool)
+    ensures ok == (
+        code == 95 || 65 <= code <= 90 || 97 <= code <= 122
+        || (!first && 48 <= code <= 57)
+        || (128 <= code <= 0xffff && !(0xd800 <= code <= 0xdfff)
+            && (letter || (!first && part)))),
+{
+    if code < 128 {
+        code == 95 || in_range(code, 65, 90) || in_range(code, 97, 122)
+            || (!first && in_range(code, 48, 57))
+    } else {
+        code <= 0xffff && !in_range(code, 0xd800, 0xdfff)
+            && (letter || (part && !first))
+    }
+}
 } // verus!

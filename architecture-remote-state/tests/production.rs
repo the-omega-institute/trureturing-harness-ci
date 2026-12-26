@@ -937,3 +937,122 @@ RunGit(root, "fetch");
     }
     Ok(())
 }
+
+#[test]
+fn escaped_directive_identifiers_reject_invalid_starts_and_parts_in_both_arms() {
+    for (name, first) in [
+        (r"A\u0020B", false),
+        (r"\u0031A", true),
+        (r"\u0301A", true),
+        (r"\u203FA", true),
+        (r"\u200DA", true),
+        (r"A\u002DB", false),
+        (r"A\u002fB", false),
+        (r"A\u000AB", false),
+        (r"A\U00000020B", false),
+        (r"A\u00B7B", false),
+        (r"\uD800", true),
+        (r"A\uDC00", false),
+        (r"\U00110000", true),
+        (r"\U0001F600", true),
+        (r"A\U00010400", false),
+    ] {
+        for directive in ["define", "undef"] {
+            let code = if first { "CS1001" } else { "CS1025" };
+            for guard in ["true", "false"] {
+                let source = format!("#if {guard}\n#{directive} {name}\n#endif\nclass T {{}}\n");
+                let hits = inspect(WORKTREE, &source);
+                assert_eq!(hits.len(), 1, "{source}: {hits:?}");
+                assert_eq!(hits[0].line, 2);
+                assert_eq!(hits[0].operation, "unrecognized C#");
+                assert!(hits[0].message.contains(code), "{source}: {hits:?}");
+            }
+        }
+    }
+}
+
+#[test]
+fn escaped_names_in_conditions_are_checked_even_when_the_value_is_unused() {
+    for (name, code) in [
+        (r"\u0031A", "CS1517"),
+        (r"\u0000", "CS1517"),
+        (r"A\u003dB", "CS1025"),
+        (r"A\u00A0B", "CS1025"),
+    ] {
+        for (source, line) in [
+            (format!("#if {name}\n#endif"), 1),
+            (format!("#if true\n#elif {name}\n#endif"), 2),
+            (format!("#if false\n#if !({name})\n#endif\n#endif"), 2),
+            (format!("#if true || (false && {name})\n#endif"), 1),
+        ] {
+            let hits = inspect(WORKTREE, &source);
+            assert_eq!(hits.len(), 1, "{source}: {hits:?}");
+            assert_eq!(hits[0].line, line);
+            assert_eq!(hits[0].operation, "unrecognized C#");
+            assert!(hits[0].message.contains(code), "{source}: {hits:?}");
+        }
+    }
+}
+
+#[test]
+fn escaped_identifier_categories_preserve_lookup_and_removal() {
+    for (escaped, equivalent) in [
+        (r"A\u0031", "A1"),
+        (r"\U0000005F1", "_1"),
+        (r"\u4E00", "一"),
+        (r"\u2160", "Ⅰ"),
+        (r"\u03B1\u0663", "α٣"),
+        (r"A\u0301", "A\u{0301}"),
+        (r"A\u093E", "A\u{093e}"),
+        (r"A\u203F", "A\u{203f}"),
+        (r"X\u200DY", "XY"),
+        (r"A\uFEFFB", "AB"),
+    ] {
+        for (defined, tested) in [(escaped, equivalent), (equivalent, escaped)] {
+            let source = format!("#define {defined}\n#if {tested}\n{FETCH}\n#endif");
+            let hits = inspect(WORKTREE, &source);
+            assert_eq!(hits.len(), 1, "{source}: {hits:?}");
+            assert_eq!(
+                (hits[0].line, hits[0].operation.as_str()),
+                (3, "git fetch"),
+                "{source}"
+            );
+            let removed =
+                format!("#define {defined}\n#undef {tested}\n#if {defined}\n{FETCH}\n#endif");
+            assert!(inspect(WORKTREE, &removed).is_empty(), "{removed}");
+        }
+    }
+}
+
+#[test]
+fn invalid_escaped_symbol_fails_only_the_selected_row_and_recovers() -> std::io::Result<()> {
+    let dir = tempfile::tempdir()?;
+    let path = dir.path().join("WorktreeCommandTests.cs");
+    let clean = "class T {}\n";
+    for (prefix, witness) in [
+        (
+            "#if false\n#define A\\u0020B\n#endif\n",
+            ":2: unrecognized C#",
+        ),
+        ("#undef \\u0031A\n", ":1: unrecognized C#"),
+        ("#if true\n#elif A\\u0020B\n#endif\n", ":2: unrecognized C#"),
+    ] {
+        let source = format!("{prefix}{clean}");
+        fs::write(&path, &source)?;
+        for row in evaluate(&path) {
+            if row.test_id == "f67f0615-6c77-bf42-d136-e4892be0764c" {
+                assert!(
+                    matches!(row.outcome, Outcome::Failed {kind: FailureKind::Assertion, ref message}
+                    if message.contains(witness) && message.contains(WORKTREE)),
+                    "{row:?}"
+                );
+            } else {
+                assert_eq!(row.outcome, Outcome::Passed);
+            }
+        }
+        assert_eq!(fs::read_to_string(&path)?, source);
+        fs::write(&path, clean)?;
+        assert!(evaluate(&path).iter().all(|o| o.outcome == Outcome::Passed));
+    }
+    Ok(())
+}

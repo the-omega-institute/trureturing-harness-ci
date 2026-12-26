@@ -41,10 +41,17 @@ required. Restoring the input takes effect on the next call.
 
 ## Syntax and verification
 
-The parser uses the same tree-sitter C# grammar and identifier decoding as
-[check-fast-policy](../check-fast-policy/src/csharp.rs), with local syntax
-projection for these shapes. A Unicode category match removes format
-characters from identifier values. Invocation recognition follows syntax
+The parser uses the tree-sitter C# grammar and adapts identifier decoding
+from [check-fast-policy](../check-fast-policy/src/csharp.rs).
+In directive names supplied to `#define`, `#undef`, `#if` and `#elif`,
+each decoded character must fit a single non-surrogate UTF-16 code unit.
+Letters, letter numbers and underscore can start a name. Decimal digits,
+nonspacing and spacing combining marks, connector punctuation and format
+characters can also continue one. The parser checks each identifier before
+removing format characters or looking up its value. Both operands of a
+condition are checked even when the first determines the result.
+
+Invocation recognition follows syntax
 nodes, method-local declarations and initializer chains with cycle detection.
 The parser uses the C# grammar for conditional expressions and to tell
 live directives from lines inside comments or strings. It evaluates
@@ -78,13 +85,16 @@ depth transition and direct name eligibility for the projected syntax role.
 For supplied lexical facts it verifies directive visibility, arm selection,
 boundary checks, argument eligibility, symbol position, value selection,
 decoded boolean precedence, symbol changes and passive directive names.
+For directive identifiers it verifies ASCII eligibility and the UTF-16
+range and position rules given the non-ASCII character categories.
 
 Run locked Rust tests in this directory
 and use the [strict workflow command](../.github/workflows/architecture-remote-state.yml)
 from the repository root. The native grammar needs a C compiler at build time.
 
 File selection and decoding, tree-sitter parsing and recovery, directive
-discovery, stack updates and masking, names and literal decoding, alias
+discovery, stack updates and masking, Unicode category data, escape
+decoding, name and literal projection, alias
 traversal, URI projection, finding order, comparison inputs and diagnostic
 rendering are trusted.
 The parser uses syntax only. Symbol binding, helper bodies reached through
