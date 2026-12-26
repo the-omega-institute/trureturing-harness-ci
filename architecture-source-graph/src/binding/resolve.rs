@@ -3,6 +3,13 @@
 //! cannot retry a less local first component.
 use super::*;
 
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum Lookup {
+    Ordinary,
+    Import,
+    PrimaryParameter,
+}
+
 const SPECIAL: &[(&str, &str)] = &[
     ("string", "System.String"),
     ("int", "System.Int32"),
@@ -132,7 +139,7 @@ impl<'a> Declarations<'a> {
             let name = name
                 .as_ref()
                 .map_err(|e| format!("unsupported base of {} ({e})", t.qualified_name))?;
-            let bound = self.lookup(*scope, None, name, false)?;
+            let bound = self.lookup(*scope, None, name, Lookup::Ordinary)?;
             if matches!(bound.target, Target::Namespace(_)) || bound.target == Target::Source(t.id)
             {
                 return Err(format!("invalid base {name} of {}", t.qualified_name));
@@ -153,10 +160,11 @@ impl<'a> Declarations<'a> {
     fn lookup(
         &self,
         mut scope: usize,
-        mut owner: Option<usize>,
+        declaring: Option<usize>,
         head: &str,
-        using: bool,
+        context: Lookup,
     ) -> Result<Symbol, String> {
+        let mut owner = declaring;
         while let Some(id) = owner {
             let t = &self.types[id];
             if let Some(ordinal) = t.parameters.iter().position(|p| p == head) {
@@ -169,6 +177,12 @@ impl<'a> Declarations<'a> {
                         ordinal,
                     },
                 });
+            }
+            // A primary parameter sees its type parameters, then the
+            // containing scope. Its own members and bases are not in scope.
+            if policy::skip_body(context == Lookup::PrimaryParameter, declaring, id) {
+                owner = t.enclosing.map(|i| i as usize);
+                continue;
             }
             if let Some(found) = self.nested_type(id as u64, head) {
                 // A bare nested type inside a generic owner would need
@@ -194,7 +208,7 @@ impl<'a> Declarations<'a> {
             }
             owner = t.enclosing.map(|i| i as usize);
         }
-        let mut siblings = using;
+        let mut siblings = context == Lookup::Import;
         loop {
             let here = &self.scopes[scope];
             let direct = self.get(scope, &qualify(&here.prefix, head));
@@ -294,7 +308,7 @@ impl<'a> Declarations<'a> {
         n: &Name,
         scope: usize,
         owner: Option<usize>,
-        using: bool,
+        context: Lookup,
     ) -> Result<Symbol, String> {
         let head = n.parts.first().ok_or("empty name")?.key();
         if n.predefined {
@@ -319,7 +333,7 @@ impl<'a> Declarations<'a> {
                 .cloned()
                 .ok_or_else(|| format!("unresolved global name {head}")),
             Some(Root::Alias(alias)) => {
-                let mut current = if using {
+                let mut current = if context == Lookup::Import {
                     self.scopes[scope].parent.filter(|&p| p != 0)
                 } else {
                     Some(scope)
@@ -337,7 +351,7 @@ impl<'a> Declarations<'a> {
                 }
                 Err(format!("unknown alias {alias}"))
             }
-            None => self.lookup(scope, owner, &head, using),
+            None => self.lookup(scope, owner, &head, context),
         }
     }
 
@@ -346,10 +360,10 @@ impl<'a> Declarations<'a> {
         n: &Name,
         scope: usize,
         owner: Option<usize>,
-        using: bool,
+        context: Lookup,
         mut observe: Option<&mut dyn FnMut(&Target)>,
     ) -> Result<Symbol, String> {
-        let mut s = self.first(n, scope, owner, using)?;
+        let mut s = self.first(n, scope, owner, context)?;
         for (index, part) in n.parts.iter().enumerate() {
             if index > 0 {
                 s = self.member(scope, &s, &part.key())?;
@@ -369,11 +383,12 @@ impl<'a> Declarations<'a> {
                 report(&s.target);
             }
             if !part.arguments.is_empty() {
-                let arguments = part.arguments.iter().map(|arg| match &mut observe {
-                    Some(report) => self
-                        .resolve(arg, scope, owner, using, Some(*report))
-                        .and_then(Symbol::require_type),
-                    None => self.ty(arg, scope, owner, using),
+                let arguments = part.arguments.iter().map(|arg| {
+                    match &mut observe {
+                        Some(report) => self.resolve(arg, scope, owner, context, Some(*report)),
+                        None => self.resolve(arg, scope, owner, context, None),
+                    }
+                    .and_then(Symbol::require_type)
                 });
                 s = s.apply(arguments)?;
             }
@@ -413,7 +428,12 @@ impl<'a> Declarations<'a> {
         owner: Option<usize>,
         using: bool,
     ) -> Result<Symbol, String> {
-        self.resolve(n, scope, owner, using, None)
+        let context = if using {
+            Lookup::Import
+        } else {
+            Lookup::Ordinary
+        };
+        self.resolve(n, scope, owner, context, None)
             .and_then(Symbol::require_type)
     }
 
@@ -424,7 +444,7 @@ impl<'a> Declarations<'a> {
         owner: Option<usize>,
         observe: &mut dyn FnMut(&Target),
     ) -> Result<Symbol, String> {
-        self.resolve(n, scope, owner, false, Some(observe))
+        self.resolve(n, scope, owner, Lookup::Ordinary, Some(observe))
             .and_then(Symbol::require_type)
     }
 
@@ -441,13 +461,13 @@ impl<'a> Declarations<'a> {
                 &d.name,
                 d.scope,
                 None,
-                true,
+                Lookup::Import,
                 Some(&mut |target| entries::dependencies(target, queue)),
             )?;
             queue.truncate(start);
             resolved
         } else {
-            self.resolve(&d.name, d.scope, None, true, None)?
+            self.resolve(&d.name, d.scope, None, Lookup::Import, None)?
         };
         if d.global
             && policy::reject_global_import(d.alias.is_some(), self.contains_local(&symbol.target))
@@ -677,7 +697,22 @@ impl<'a> Declarations<'a> {
         let mut root = node;
         let mut part = None;
         let mut in_bases = false;
+        let mut primary = false;
+        let mut property_expression = false;
         while let Some(parent) = root.parent() {
+            if root.kind() == "parameter_list"
+                && matches!(
+                    parent.kind(),
+                    "class_declaration" | "struct_declaration" | "record_declaration"
+                )
+            {
+                primary = true;
+            }
+            if parent.kind() == "property_declaration"
+                && matches!(root.kind(), "accessor_list" | "arrow_expression_clause")
+            {
+                property_expression = true;
+            }
             root = parent;
             if root.kind() == "base_list" {
                 in_bases = true;
@@ -721,7 +756,11 @@ impl<'a> Declarations<'a> {
             Use::Type(segment) | Use::Receiver(segment) | Use::Import(segment, _) => segment,
         };
         let receiver = matches!(kind, Use::Receiver(_));
-        let using = matches!(kind, Use::Import(_, _));
+        let context = match kind {
+            Use::Import(_, _) => Lookup::Import,
+            _ if primary => Lookup::PrimaryParameter,
+            _ => Lookup::Ordinary,
+        };
         let (scope, mut owner) = if let Use::Import(_, byte) = kind {
             (
                 *file.directives.get(&byte).ok_or("missing using scope")?,
@@ -732,7 +771,7 @@ impl<'a> Declarations<'a> {
             (scope, Some(id))
         };
         let name = if receiver {
-            parse::receiver_name(source, segment)?
+            parse::receiver_name(source, segment, property_expression)?
         } else {
             parse::name(source, segment)?
         };
@@ -760,7 +799,7 @@ impl<'a> Declarations<'a> {
         // A source or metadata type in a non-final position would require
         // value-member lookup. Do not reinterpret its members as namespaces.
         if receiver && name.parts.len() > 1 {
-            let mut prefix = self.first(&name, scope, owner, false)?;
+            let mut prefix = self.first(&name, scope, owner, context)?;
             for part in name.parts.iter().skip(1) {
                 if !matches!(prefix.target, Target::Namespace(_)) {
                     return Err(format!("unsupported value qualifier {}", prefix.key));
@@ -768,11 +807,11 @@ impl<'a> Declarations<'a> {
                 prefix = self.member(scope, &prefix, &part.key())?;
             }
         }
-        let symbol = self.resolve(&name, scope, owner, using, None)?;
+        let symbol = self.resolve(&name, scope, owner, context, None)?;
         Ok(match symbol.target {
             Target::Namespace(ns)
                 if receiver
-                    || using
+                    || context == Lookup::Import
                     || segment
                         .parent()
                         .is_some_and(|p| p.kind() == "qualified_name") =>

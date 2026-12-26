@@ -690,7 +690,11 @@ fn is_receiver(n: Node<'_>) -> bool {
 
 /// In an expression a dotted chain can cross from namespaces into values.
 /// Only namespace prefixes are eligible for the type-only lookup below.
-pub(super) fn receiver_name(s: Source<'_>, mut n: Node<'_>) -> Result<Name, String> {
+pub(super) fn receiver_name(
+    s: Source<'_>,
+    mut n: Node<'_>,
+    property_expression: bool,
+) -> Result<Name, String> {
     let mut tail = Vec::new();
     while n.kind() == "member_access_expression" {
         if !token(n, ".") {
@@ -708,6 +712,11 @@ pub(super) fn receiver_name(s: Source<'_>, mut n: Node<'_>) -> Result<Name, Stri
     }
     if !matches!(n.kind(), "identifier" | "alias_qualified_name") {
         return Err("unsupported receiver expression".into());
+    }
+    // Check the raw head before identifier decoding. An escaped identifier
+    // or the alias in field::Api does not name a property backing field.
+    if policy::backing_field(property_expression, s.text(n).as_bytes()) {
+        return Err("unsupported property backing field receiver".into());
     }
     let mut out = name(s, n)?;
     out.parts.extend(tail.into_iter().rev());

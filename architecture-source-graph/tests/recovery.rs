@@ -916,4 +916,227 @@ mod uses {
             Ok(StaticBinding::Bound(site(s, "internal static")))
         );
     }
+
+    #[test]
+    fn an_accessor_field_cannot_supply_a_static_type_or_call() {
+        let types = file(
+            "types.cs",
+            "public class field { public static V Read(int n) => new V(); }
+            public class V { public V Read(int n) => this; }",
+        );
+        for property in [
+            "V P { get => field.Read(1); }",
+            "V P { get { return field.Read(1); } }",
+            "V P { get; set { field.Read(1); } }",
+            "V P { get; init => field.Read(1); }",
+            "V P => field.Read(1);",
+            "static V P { get => field.Read(1); }",
+            "V P { get { V F() => field.Read(1); return F(); } }",
+            "V P { get { System.Func<V> f = () => field.Read(1); return f(); } }",
+        ] {
+            let text = format!("class C {{ {property} }}");
+            let s = file("use.cs", &text);
+            let tree = parse(s);
+            let d = declarations(&[types, s], "", REFS).unwrap();
+            for needle in ["field.Read", "Read(1)"] {
+                assert!(
+                    d.simple_name(s, at(&tree, s, needle, "identifier"))
+                        .is_err(),
+                    "{property}"
+                );
+            }
+            assert!(
+                d.invocation(s, at(&tree, s, "field.Read", "invocation_expression"))
+                    .is_err(),
+                "{property}"
+            );
+        }
+    }
+
+    #[test]
+    fn field_is_contextual_only_at_an_unescaped_property_expression_head() {
+        let types = file(
+            "types.cs",
+            "public class field { public static V Read(int n) => new V(); }
+            public class V { public V Read(int n) => this; }",
+        );
+        for (member, needle) in [
+            ("V P { get => @field.Read(1); }", "@field"),
+            (r"V P { get => f\u0069eld.Read(1); }", r"f\u0069eld"),
+            (r"V P { get => fi\u200Celd.Read(1); }", r"fi\u200Celd"),
+            ("V P { get => global::field.Read(1); }", "global::field"),
+            ("V P { get; set; } = field.Read(1);", "field"),
+            ("V M() => field.Read(1);", "field"),
+            ("V this[int i] { get => field.Read(1); }", "field"),
+            (
+                "event System.Action E { add { field.Read(1); } remove {} }",
+                "field",
+            ),
+        ] {
+            let text = format!("class C {{ {member} }}");
+            let s = file("use.cs", &text);
+            let tree = parse(s);
+            let d = declarations(&[types, s], "", REFS).unwrap();
+            assert_eq!(
+                d.invocation(s, at(&tree, s, needle, "invocation_expression")),
+                Ok(StaticBinding::Bound(site(types, "public static V"))),
+                "{member}"
+            );
+        }
+        let s = file(
+            "use.cs",
+            "class C { V P { get { field local = null; return field.Read(1); } } }",
+        );
+        let d = declarations(&[types, s], "", REFS).unwrap();
+        let tree = parse(s);
+        assert_eq!(
+            d.simple_name(s, at(&tree, s, "field local", "identifier")),
+            Ok(NameBinding::Type(Target::Source(0)))
+        );
+        assert!(
+            d.simple_name(s, at(&tree, s, "field.Read", "identifier"))
+                .is_err()
+        );
+    }
+
+    #[test]
+    fn backing_field_precedes_alias_or_namespace_lookup_on_every_segment() {
+        for text in [
+            "using field=N.Api; class C { int P => field.Read(1); }",
+            "using field=N; class C { int P => field.Api.Read(1); }",
+        ] {
+            let s = file("use.cs", text);
+            let d = declarations(&[LIB, s], "", REFS).unwrap();
+            let tree = parse(s);
+            for needle in ["field.", "Api.Read", "Read(1)"] {
+                if text.contains(needle) {
+                    assert!(
+                        d.simple_name(s, at(&tree, s, needle, "identifier"))
+                            .is_err(),
+                        "{text}"
+                    );
+                }
+            }
+            assert!(
+                d.invocation(s, at(&tree, s, "field.", "invocation_expression"))
+                    .is_err()
+            );
+        }
+        for (text, needle) in [
+            (
+                "using field=N.Api; class C { int P => @field.Read(1); }",
+                "@field",
+            ),
+            (
+                "using field=N; class C { int P => field::Api.Read(1); }",
+                "field::",
+            ),
+        ] {
+            let s = file("use.cs", text);
+            let d = declarations(&[LIB, s], "", REFS).unwrap();
+            assert_eq!(
+                d.invocation(s, at(&parse(s), s, needle, "invocation_expression")),
+                Ok(StaticBinding::Bound(site(
+                    LIB,
+                    "public static int Read(int"
+                )))
+            );
+        }
+    }
+
+    #[test]
+    fn primary_parameter_types_precede_the_body_but_constructor_parameters_do_not() {
+        let outer = file("def.cs", "public class K {}");
+        for kind in ["class", "struct", "record", "record struct"] {
+            let text = format!("{kind} C(K k, K[] other) {{public class K {{}} K member;}}");
+            let s = file("use.cs", &text);
+            let d = declarations(&[outer, s], "", REFS).unwrap();
+            let tree = parse(s);
+            for (needle, id) in [("K k", 0), ("K[]", 0), ("K member", 2)] {
+                assert_eq!(
+                    d.simple_name(s, at(&tree, s, needle, "identifier")),
+                    Ok(NameBinding::Type(Target::Source(id))),
+                    "{text}"
+                );
+            }
+        }
+        let s = file("use.cs", "class C { C(K k){} public class K{} }");
+        let d = declarations(&[outer, s], "", REFS).unwrap();
+        assert_eq!(
+            d.simple_name(s, at(&parse(s), s, "K k", "identifier")),
+            Ok(NameBinding::Type(Target::Source(2)))
+        );
+    }
+
+    #[test]
+    fn primary_scope_preserves_parameters_outer_types_and_aliases_through_type_arguments() {
+        let defs = file(
+            "def.cs",
+            "namespace N; public class K {} public class Box<T,U> {}",
+        );
+        let s = file(
+            "use.cs",
+            "using K=N.K; class C<T>(T a, N.Box<T,K> b, K c) { public class K{} }",
+        );
+        let d = declarations(&[defs, s], "", REFS).unwrap();
+        let tree = parse(s);
+        let param = Target::Parameter {
+            owner: 2,
+            ordinal: 0,
+        };
+        for needle in ["T a", "T,K"] {
+            assert_eq!(
+                d.simple_name(s, at(&tree, s, needle, "identifier")),
+                Ok(NameBinding::Type(param.clone()))
+            );
+        }
+        for needle in ["K>", "K c"] {
+            assert_eq!(
+                d.simple_name(s, at(&tree, s, needle, "identifier")),
+                Ok(NameBinding::Alias(Target::Source(0)))
+            );
+        }
+        assert_eq!(
+            d.simple_name(s, at(&tree, s, "Box<T,K>", "generic_name")),
+            Ok(NameBinding::Type(Target::Constructed {
+                definition: Box::new(Target::Source(1)),
+                containing: None,
+                arguments: vec![param, Target::Source(0)]
+            }))
+        );
+        let s = file(
+            "use.cs",
+            "class O { public class K {} public class C(K k) {public class K {}} }",
+        );
+        let d = declarations(&[s], "", REFS).unwrap();
+        assert_eq!(
+            d.simple_name(s, at(&parse(s), s, "K k", "identifier")),
+            Ok(NameBinding::Type(Target::Source(1)))
+        );
+    }
+
+    #[test]
+    fn a_missing_primary_type_cannot_fall_back_to_another_part_or_base() {
+        let s = file("use.cs", "partial class C(K k) : Parent {}");
+        let part = file(
+            "part.cs",
+            "partial class C {public class K {} } class Parent {public class K {} }",
+        );
+        let def = file("def.cs", "public class K {}");
+        let tree = parse(s);
+        let param = at(&tree, s, "K k", "identifier");
+        for pair in [[s, part], [part, s]] {
+            let d = declarations(&pair, "", REFS).unwrap();
+            assert!(
+                d.simple_name(s, param)
+                    .unwrap_err()
+                    .contains("unresolved name K")
+            );
+            let restored = declarations(&[def, pair[0], pair[1]], "", REFS).unwrap();
+            assert_eq!(
+                restored.simple_name(s, param),
+                Ok(NameBinding::Type(Target::Source(0)))
+            );
+        }
+    }
 }

@@ -235,6 +235,15 @@ syntax in that scope and cannot identify the symbol on its own.
   contribute a type reference through `F`. The ordinary method contributes
   no extension edge. An exact collision retains all equally good candidates
   and contributes no method edge.
+* A primary constructor parameter type sees the declaring type's own
+  type parameters, then the enclosing scopes. This order also applies
+  inside constructed arguments. Lookup skips the declaring type's body
+  and bases. An ordinary constructor belongs to the body.
+* An unescaped `field` at the start of a receiver in a property accessor
+  or expression-bodied property requires backing field lookup. The
+  query reports an unsupported value receiver before type or alias
+  lookup. An escaped `@field`, a qualified type such as `N.field` and
+  a property initializer retain ordinary lookup.
 * In expression context the graph conservatively checks possible local
   declarations across the file, members of enclosing types, primary
   parameters on other parts and open static imports. An unrelated local
@@ -341,7 +350,9 @@ accessibility across parts, visibility from those facts, global import
 retention and the complete path from each chosen lexical scope to the
 root. For use queries the production checks require both local and member
 clearance for an unqualified receiver and reject named, by-reference or
-encoded literal arguments. Verus checks these decisions on supplied facts.
+encoded literal arguments. Verus also checks exact backing field spelling
+in the supplied property context and which body to skip for a primary
+parameter. The syntax walk supplies the contexts and enclosing type IDs.
 
 The proof trusts parsing, node and buffer pairing, shadow and literal
 classification, modifier extraction and position collection,
