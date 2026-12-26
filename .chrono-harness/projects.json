@@ -60,7 +60,9 @@
     "admission-build-lock",
     "admission-build-lock-tests",
     "admission-judge-producer",
-    "admission-judge-producer-tests"
+    "admission-judge-producer-tests",
+    "admission-runner-diagnostics",
+    "admission-runner-diagnostics-tests"
   ],
   "projects": [
     {
@@ -1132,6 +1134,43 @@
           "argv": [
             "-c",
             "cd admission-judge-producer && exec cargo test --locked -j2"
+          ]
+        }
+      }
+    },
+    {
+      "id": "admission-runner-diagnostics",
+      "kind": "production",
+      "language": "rust",
+      "root": "admission-runner-diagnostics",
+      "test_project": "admission-runner-diagnostics-tests",
+      "actions": {
+        "build": {
+          "operation": "build.admission-runner-diagnostics",
+          "tool": "sh",
+          "argv": [
+            "-c",
+            "cd admission-runner-diagnostics && exec cargo build --release --locked -j2"
+          ]
+        }
+      }
+    },
+    {
+      "id": "admission-runner-diagnostics-tests",
+      "kind": "test",
+      "language": "rust",
+      "root": "admission-runner-diagnostics/tests",
+      "tests_for": "admission-runner-diagnostics",
+      "test_groups": {
+        "admission-runner-diagnostics-tests": "execute"
+      },
+      "actions": {
+        "execute": {
+          "operation": "test.admission-runner-diagnostics",
+          "tool": "sh",
+          "argv": [
+            "-c",
+            "cd admission-runner-diagnostics && exec cargo test --locked -j2"
           ]
         }
       }

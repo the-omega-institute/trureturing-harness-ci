@@ -11176,6 +11176,159 @@
           "to": "test:admission-judge-producer-tests"
         }
       ]
+    },
+    {
+      "path": "admission-runner-diagnostics/.gitignore",
+      "owner": "host",
+      "surface": "product",
+      "cost": "unmeasured",
+      "edges": []
+    },
+    {
+      "path": "admission-runner-diagnostics/Cargo.lock",
+      "owner": "admission-runner-diagnostics",
+      "surface": "product",
+      "cost": "unmeasured",
+      "edges": [
+        {
+          "kind": "test-execution",
+          "to": "test:admission-runner-diagnostics-tests"
+        }
+      ]
+    },
+    {
+      "path": "admission-runner-diagnostics/Cargo.toml",
+      "owner": "admission-runner-diagnostics",
+      "surface": "product",
+      "cost": "unmeasured",
+      "edges": [
+        {
+          "kind": "test-execution",
+          "to": "test:admission-runner-diagnostics-tests"
+        }
+      ]
+    },
+    {
+      "path": "admission-runner-diagnostics/LICENSE",
+      "owner": "host",
+      "surface": "documentation",
+      "cost": "unmeasured",
+      "edges": []
+    },
+    {
+      "path": "admission-runner-diagnostics/README.md",
+      "owner": "host",
+      "surface": "documentation",
+      "cost": "unmeasured",
+      "edges": []
+    },
+    {
+      "path": "admission-runner-diagnostics/build.rs",
+      "owner": "admission-runner-diagnostics",
+      "surface": "product",
+      "cost": "unmeasured",
+      "edges": [
+        {
+          "kind": "test-execution",
+          "to": "test:admission-runner-diagnostics-tests"
+        }
+      ]
+    },
+    {
+      "path": "admission-runner-diagnostics/rust-toolchain.toml",
+      "owner": "admission-runner-diagnostics",
+      "surface": "product",
+      "cost": "unmeasured",
+      "edges": [
+        {
+          "kind": "test-execution",
+          "to": "test:admission-runner-diagnostics-tests"
+        }
+      ]
+    },
+    {
+      "path": "admission-runner-diagnostics/src/api.rs",
+      "owner": "admission-runner-diagnostics",
+      "surface": "product",
+      "cost": "unmeasured",
+      "edges": [
+        {
+          "kind": "test-execution",
+          "to": "test:admission-runner-diagnostics-tests"
+        }
+      ]
+    },
+    {
+      "path": "admission-runner-diagnostics/src/fixture.rs",
+      "owner": "admission-runner-diagnostics",
+      "surface": "product",
+      "cost": "unmeasured",
+      "edges": [
+        {
+          "kind": "test-execution",
+          "to": "test:admission-runner-diagnostics-tests"
+        }
+      ]
+    },
+    {
+      "path": "admission-runner-diagnostics/src/linux.rs",
+      "owner": "admission-runner-diagnostics",
+      "surface": "product",
+      "cost": "unmeasured",
+      "edges": [
+        {
+          "kind": "test-execution",
+          "to": "test:admission-runner-diagnostics-tests"
+        }
+      ]
+    },
+    {
+      "path": "admission-runner-diagnostics/src/main.rs",
+      "owner": "admission-runner-diagnostics",
+      "surface": "product",
+      "cost": "unmeasured",
+      "edges": [
+        {
+          "kind": "test-execution",
+          "to": "test:admission-runner-diagnostics-tests"
+        }
+      ]
+    },
+    {
+      "path": "admission-runner-diagnostics/src/policy.rs",
+      "owner": "admission-runner-diagnostics",
+      "surface": "product",
+      "cost": "unmeasured",
+      "edges": [
+        {
+          "kind": "test-execution",
+          "to": "test:admission-runner-diagnostics-tests"
+        }
+      ]
+    },
+    {
+      "path": "admission-runner-diagnostics/src/process.rs",
+      "owner": "admission-runner-diagnostics",
+      "surface": "product",
+      "cost": "unmeasured",
+      "edges": [
+        {
+          "kind": "test-execution",
+          "to": "test:admission-runner-diagnostics-tests"
+        }
+      ]
+    },
+    {
+      "path": "admission-runner-diagnostics/tests/suite.rs",
+      "owner": "admission-runner-diagnostics-tests",
+      "surface": "product",
+      "cost": "unmeasured",
+      "edges": [
+        {
+          "kind": "test-execution",
+          "to": "test:admission-runner-diagnostics-tests"
+        }
+      ]
     }
   ],
   "project_edges": [],
@@ -11382,6 +11535,13 @@
       ],
       "timeout_seconds": 600,
       "output_limit_bytes": 2097152
+    },
+    "test:admission-runner-diagnostics-tests": {
+      "operations": [
+        "test.admission-runner-diagnostics"
+      ],
+      "timeout_seconds": 600,
+      "output_limit_bytes": 2097152
     }
   },
   "cost_models": {
@@ -11508,6 +11668,10 @@
     },
     {
       "test": "admission-judge-producer-tests",
+      "cost": "unmeasured"
+    },
+    {
+      "test": "admission-runner-diagnostics-tests",
       "cost": "unmeasured"
     }
   ]
