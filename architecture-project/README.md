@@ -69,7 +69,12 @@ as a relative Git executable can yield an error without executing a test.
 
 A missing or empty export path skips the writer. A nonempty path requests
 one new invocation directory. Each timed callback runs the same producer
-once. Compare exported counts with the run before retaining the report.
+once. Create the directory only after validation of every observation.
+An export that would supply a missing checkout for a selected checkout
+or inventory check fails before directory creation. Choose an output
+outside source paths searched by Git. Prior reports under those paths
+can become untracked inputs on the next invocation. Compare exported
+counts with the run before retaining the report.
 The caller must treat an I/O error as an infrastructure failure.
 
 Verus checks each position and identity comparison, the distinct method

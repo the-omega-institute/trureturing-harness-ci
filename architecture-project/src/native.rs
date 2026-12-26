@@ -162,6 +162,26 @@ impl Row {
     }
 }
 
+/// Resolve aliases in the existing prefix before comparing missing paths.
+/// A dangling link or `..` below a missing component has no stable target.
+fn prospective_path(path: &Path) -> io::Result<PathBuf> {
+    let absolute = std::path::absolute(path)?;
+    for ancestor in absolute.ancestors() {
+        match ancestor.canonicalize() {
+            Ok(mut prefix) => {
+                prefix.push(absolute.strip_prefix(ancestor).expect("path ancestor"));
+                return Ok(prefix);
+            }
+            Err(e)
+                if e.kind() == io::ErrorKind::NotFound
+                    && ancestor.file_name().is_some()
+                    && !ancestor.is_symlink() => {}
+            Err(e) => return Err(e),
+        }
+    }
+    Err(io::Error::other("cannot resolve report destination"))
+}
+
 /// Run a complete selection of supported Git and cold-build cases. Calling
 /// with an empty or unsupported plan cannot run a partial suite. A nonempty
 /// export root requests a fresh invocation directory for this call alone.
@@ -181,6 +201,20 @@ pub fn execute(plan: &Plan, inputs: Inputs<'_>, export_root: Option<&Path>) -> i
             )));
         };
         selected.push(table[index]);
+    }
+    // Never leave a directory that can turn a missing checkout into a
+    // successful Git lookup on retry. The budget reads only metadata.
+    if let Some(root) = export_root.filter(|p| !p.as_os_str().is_empty())
+        && selected.iter().any(|case| {
+            matches!(
+                case,
+                Case::Copy(copy::Case::Checkout) | Case::Cold(cold::Case::Candidate)
+            )
+        })
+        && !inputs.checkout.try_exists()?
+        && prospective_path(root)?.starts_with(prospective_path(inputs.checkout)?)
+    {
+        return Err(io::Error::other("report would create the missing checkout"));
     }
     run(
         plan,
@@ -202,13 +236,7 @@ fn run(
     }
     let mut export = match export_root.filter(|p| !p.as_os_str().is_empty()) {
         None => None,
-        Some(root) => {
-            fs::create_dir_all(root)?;
-            let dir = tempfile::Builder::new()
-                .prefix("invocation.")
-                .tempdir_in(root)?;
-            Some((trx_writer::Run::start(selected)?, dir))
-        }
+        Some(root) => Some((trx_writer::Run::start(selected)?, root)),
     };
     let mut execution = plan.start();
     let mut counts = Counts::default();
@@ -239,7 +267,13 @@ fn run(
     let summary = execution
         .finish()
         .ok_or_else(|| io::Error::other("incomplete or mismatched architecture execution"))?;
-    let directory = if let Some((writer, dir)) = export {
+    // Recording times is in-memory. Filesystem changes must follow every
+    // observation, including Git's enumeration of untracked paths.
+    let directory = if let Some((writer, root)) = export {
+        fs::create_dir_all(root)?;
+        let dir = tempfile::Builder::new()
+            .prefix("invocation.")
+            .tempdir_in(root)?;
         let report = writer.finish(dir.path())?;
         let actual = Counts {
             passed: report.passed,

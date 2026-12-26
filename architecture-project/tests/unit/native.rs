@@ -331,3 +331,86 @@ fn export_requires_the_correct_counts_even_on_errors() {
         0
     ));
 }
+
+#[test]
+fn reporting_cannot_supply_a_missing_checkout() {
+    let parent = tempfile::tempdir().unwrap();
+    let missing = parent.path().join("missing");
+    let mut inputs = invalid(&missing);
+    inputs.git = Path::new("/absolute/unused/git");
+    let plan =
+        Plan::select(|id| id.method_name == "ExecutableSourcesUseTheCanonicalCopyImplementation");
+    let external = parent.path().join("outside");
+    let control = execute(&plan, inputs, None).unwrap();
+    assert_eq!(control.summary.exit, 2);
+    let report = execute(&plan, inputs, Some(&external)).unwrap();
+    assert_eq!(report.results, control.results);
+    assert!(report.directory.unwrap().join("canonical.trx").is_file());
+    let alias = parent.path().join("alias");
+    std::os::unix::fs::symlink(parent.path(), &alias).unwrap();
+    for output in [
+        missing.clone(),
+        missing.join("reports"),
+        alias.join("missing/reports"),
+        external.join("../missing/reports"),
+    ] {
+        assert!(execute(&plan, inputs, Some(&output)).is_err());
+        assert!(!missing.exists());
+        assert_eq!(
+            execute(&plan, inputs, None).unwrap().results,
+            control.results
+        );
+    }
+    fs::create_dir(&missing).unwrap();
+    let recovered = execute(&plan, inputs, Some(&missing.join("results"))).unwrap();
+    assert!(recovered.directory.unwrap().join("canonical.trx").exists());
+}
+
+#[test]
+fn neither_producer_can_convert_an_assertion_to_success() {
+    let message = "git init exited 17";
+    for result in [
+        CaseResult::from(copy::Outcome::Failed {
+            kind: copy::FailureKind::Assertion,
+            message: message.into(),
+        }),
+        CaseResult::from(cold::Outcome::Failed {
+            kind: cold::FailureKind::Assertion,
+            message: message.into(),
+        }),
+    ] {
+        assert_eq!(result, CaseResult::Assertion(message.into()));
+        assert_eq!(result.verdict(), Outcome::Failed);
+        let Export::Failed {
+            kind: FailureKind::Assertion,
+            message: actual,
+        } = result.export()
+        else {
+            panic!("expected an assertion failure")
+        };
+        assert_eq!(actual, message);
+    }
+}
+
+#[test]
+fn creation_follows_the_last_observation_and_identity_check() {
+    let temp = tempfile::tempdir().unwrap();
+    let path = temp.path().join("reports");
+    let plan = seven();
+    for wrong_last_id in [true, false] {
+        let calls = plan.cases().iter().copied().enumerate().map(|(i, id)| {
+            let path = &path;
+            move || {
+                assert!(!path.exists());
+                let mut observed = row(id, CaseResult::Passed);
+                if wrong_last_id && i == 6 {
+                    observed.test_id = "unexpected";
+                }
+                observed
+            }
+        });
+        let result = run(&plan, calls, Some(&path));
+        assert_eq!(result.is_err(), wrong_last_id);
+        assert_eq!(path.is_dir(), !wrong_last_id);
+    }
+}
