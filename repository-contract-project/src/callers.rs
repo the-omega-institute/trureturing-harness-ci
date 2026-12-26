@@ -7,6 +7,7 @@ use regex::Regex;
 use std::{
     collections::{HashMap, HashSet},
     fs, io,
+    io::ErrorKind::{NotADirectory, NotFound},
     path::{Path, PathBuf},
     sync::LazyLock,
 };
@@ -30,28 +31,43 @@ macro_rules! pattern {
         static $name: LazyLock<Regex> = LazyLock::new(|| Regex::new($text).unwrap());
     };
 }
-// The original regex classifies a single UTF-16 code unit. Join controls,
-// spacing marks and surrogate units are outside its word categories.
-macro_rules! after_boundary {
-    ($name:ident,$tail:literal) => {
-        static $name: LazyLock<Regex> = LazyLock::new(|| {
-            Regex::new(concat!(
-                r"(?:^|[^\p{L}\p{Mn}\p{Nd}\p{Pc}-]|[\x{10000}-\x{10ffff}])",
-                $tail
-            ))
-            .unwrap()
-        });
-    };
-}
-after_boundary!(SEPARATOR, r"--\s+([a-z][a-z0-9-]*)");
+// Word characters in the original regex are single UTF-16 code units.
+pattern!(BLOCKED, r"[\p{L}\p{Mn}\p{Nd}\p{Pc}&&\x00-\x{ffff}]|-");
+pattern!(SEPARATOR, r"--\s+([a-z][a-z0-9-]*)");
 pattern!(
     ASSEMBLY,
     r#"dotnet\s+"?\$\{?[\p{L}\p{Mn}\p{Nd}\p{Pc}&&\x00-\x{ffff}]+\}?"?\s+([a-z][a-z0-9-]*)"#
 );
-after_boundary!(FORWARD, r"run_cli\s+([a-z][a-z0-9-]*)");
+pattern!(FORWARD, r"run_cli\s+([a-z][a-z0-9-]*)");
 pattern!(ASSIGNMENT, r"^\s*(?:local\s+)?([a-z_][a-z0-9_]*)=\(\s*$");
 pattern!(VALUE, r"^([a-z][a-z0-9-]*)(?:\s|$)");
-after_boundary!(ARRAY, r#"run_cli\s+"\$\{([a-z_][a-z0-9_]*)\[@\]\}""#);
+pattern!(ARRAY, r#"run_cli\s+"\$\{([a-z_][a-z0-9_]*)\[@\]\}""#);
+
+// Emulate the zero-width negative lookbehind. An accepted match may end
+// exactly where the next one starts. A rejected prefix must not swallow
+// a later match inside its tentative span.
+fn caller_matches<'a>(
+    pattern: &'static Regex,
+    text: &'a str,
+) -> impl Iterator<Item = regex::Captures<'a>> {
+    let mut cursor = 0;
+    std::iter::from_fn(move || {
+        loop {
+            let captures = pattern.captures_at(text, cursor)?;
+            let span = captures.get(0).unwrap();
+            let prefix = &text[..span.start()];
+            if let Some((index, _)) = prefix.char_indices().next_back()
+                && BLOCKED.is_match(&prefix[index..])
+            {
+                // All three nonempty patterns start with ASCII.
+                cursor = span.start() + 1;
+                continue;
+            }
+            cursor = span.end();
+            return Some(captures);
+        }
+    })
+}
 
 fn arrays<'a>(lines: &[&'a str]) -> HashMap<&'a str, (usize, &'a str)> {
     let mut result = HashMap::new();
@@ -118,17 +134,17 @@ fn scan(file: &str, source: &str, calls: &mut Vec<Call>) {
             if !named {
                 continue;
             }
-            if let Some(m) = SEPARATOR.captures_iter(&text).last() {
+            if let Some(m) = caller_matches(&SEPARATOR, &text).last() {
                 add(i + 1, &m[1], program);
             }
             for m in ASSEMBLY.captures_iter(&text) {
                 add(i + 1, &m[1], program);
             }
         }
-        for m in FORWARD.captures_iter(&text) {
+        for m in caller_matches(&FORWARD, &text) {
             add(i + 1, &m[1], StrataLint);
         }
-        for m in ARRAY.captures_iter(&text) {
+        for m in caller_matches(&ARRAY, &text) {
             if let Some(&(line, verb)) = arrays.get(&m[1]) {
                 add(line, verb, StrataLint);
             }
@@ -169,7 +185,8 @@ fn collect(root: &Path, inputs: &Inputs) -> io::Result<Vec<Call>> {
         match fs::symlink_metadata(&file) {
             Ok(_) if !file.is_dir() => files.push(file),
             Ok(_) => (),
-            Err(e) if e.kind() == io::ErrorKind::NotFound => (),
+            // A non-directory ancestor means this optional child cannot exist.
+            Err(e) if matches!(e.kind(), NotFound | NotADirectory) => (),
             Err(e) => return Err(io::Error::new(e.kind(), format!("{}: {e}", file.display()))),
         }
     }
@@ -294,6 +311,27 @@ pub fn check(root: &Path, inputs: &Inputs, case: crate::Case) -> Result<(), Stri
 #[cfg(test)]
 mod tests {
     use super::*;
+    #[test]
+    fn adjacent_array_matches_keep_both_value_locations() {
+        let mut calls = Vec::new();
+        scan(
+            "caller",
+            r#"ok=(
+ selftest
+)
+other=(
+ missing-verb
+)
+run_cli "${ok[@]}"run_cli "${other[@]}""#,
+            &mut calls,
+        );
+        let positions = calls
+            .iter()
+            .map(|c| (c.verb.as_str(), c.line))
+            .collect::<Vec<_>>();
+        assert_eq!(positions, [("selftest", 2), ("missing-verb", 5)]);
+    }
+
     #[test]
     fn original_word_categories_apply_to_each_caller_form() {
         let mut calls = Vec::new();

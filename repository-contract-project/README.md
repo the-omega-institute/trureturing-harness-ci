@@ -29,10 +29,13 @@ The scanner reads the root Makefile, `tools/Makefile` and shell callers under
 StrataLint and Scribe commands, and records the original line of each
 invocation, including forwarded array literals. It uses the producer fallback
 only when both producer paths are absent. An incomplete checkout stays visible.
-A dangling Makefile link is a caller read error. Valid file links are read
+A nondirectory at `tools` has neither optional child. A dangling link at
+`tools/Makefile` itself is a caller read error. Valid file links are read
 through their original names. Checkout text uses one UTF-8, UTF-16 or UTF-32
 signature when present and UTF-8 otherwise. The regex word categories apply
-to UTF-16 code units, so a join control is a delimiter. The reader checks
+to UTF-16 code units, so a join control is a delimiter. The scanner inspects
+the preceding character without consuming it, including between adjacent
+forwarded arrays. The reader checks
 the opened descriptor and rejects nonregular inputs without waiting for a
 FIFO writer. Directory cycles fail the scan. The command vocabulary and case identities
 follow the pinned version. This is a static reference check with a specific

@@ -486,6 +486,39 @@ fn main() {
     fs::remove_file(&fifo).unwrap();
     run("pass", "", 0, &all, commands, "");
 
+    // The previous match ends on the quote immediately before run_cli.
+    for separator in ["", " ", ";"] {
+        let caller = format!(
+            "ok=(\n selftest\n)\nother=(\n missing-verb\n)\nrun_cli \"${{ok[@]}}\"{separator}run_cli \"${{other[@]}}\""
+        );
+        write(&host, &caller);
+        run(
+            "pass",
+            LINK,
+            1,
+            &[(LINK, "Failed")],
+            "",
+            ".github/scripts/next.sh:5  StrataLint:missing-verb",
+        );
+    }
+    write(&host, "xrun_cli run_cli missing-verb");
+    run(
+        "pass",
+        LINK,
+        1,
+        &[(LINK, "Failed")],
+        "",
+        "StrataLint:missing-verb",
+    );
+    fs::remove_file(&host).unwrap();
+
+    let tools = dir.join("tools");
+    write(&tools, "regular file");
+    run("pass", "", 0, &all, commands, "");
+    fs::rename(&tools, dir.join("plain")).unwrap();
+    symlink("plain", &tools).unwrap();
+    run("pass", "", 0, &all, commands, "");
+    fs::remove_file(&tools).unwrap();
     let makefile = dir.join("tools/Makefile");
     fs::create_dir_all(makefile.parent().unwrap()).unwrap();
     symlink("missing", &makefile).unwrap();
