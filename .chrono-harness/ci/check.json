@@ -53,7 +53,8 @@
       "admission-build-lock/target/",
       "admission-judge-producer/target/",
       "admission-build-work/target/",
-      "runtime-project/target/"
+      "runtime-project/target/",
+      "instruction-contract-project/target/"
     ],
     "required_inputs": [
       ".chrono-harness/ci/check.json",
@@ -280,6 +281,12 @@
           "test:runtime-project-tests"
         ],
         "report_path": ".chrono-harness/state/runtime-project-tests/check.json"
+      },
+      "instruction-contract-project-tests": {
+        "tests": [
+          "test:instruction-contract-project-tests"
+        ],
+        "report_path": ".chrono-harness/state/instruction-contract-project-tests/check.json"
       }
     },
     "shared_operations": {}

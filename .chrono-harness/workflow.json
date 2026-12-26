@@ -51,7 +51,8 @@
       "architecture-project-tests",
       "admission-build-lock-tests",
       "admission-judge-producer-tests",
-      "runtime-project-tests"
+      "runtime-project-tests",
+      "instruction-contract-project-tests"
     ],
     "bind": [
       "base",
