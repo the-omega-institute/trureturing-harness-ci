@@ -320,6 +320,9 @@ fn try_run(
                 write!(out, "\n  {label} {sub} ... ")?;
                 summary.record(&format!("{label} {sub}"), result, out)
             } else {
+                if before != summary.errors.len() + summary.failures.len() {
+                    write!(out, "{label} ... ")?;
+                }
                 summary.record(&label, result, out)
             }
         });

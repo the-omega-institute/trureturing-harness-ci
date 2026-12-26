@@ -43,7 +43,13 @@ via PyO3, scopes environment and platform overrides to the call and reads
 fields in assertion order. The external tools supply observations. All
 fixtures, comparisons, subtests, reports and cleanup belong to Rust.
 
-A failed assertion stops its case. Remaining subtests and methods continue.
+Each platform has its own subtest, including its assertions. For a manual
+source defect, only the call runs inside the subtest. A raised call records
+an error and leaves the previous keys in scope. Reading and checking the
+two permissions happens at method scope in dependency then project order.
+A missing field or failed assertion stops this method immediately. The
+remaining methods still run after cleanup.
+
 The report goes to stderr. Success returns 0, a failure or error returns 1,
 invalid invocation returns 2 and a report write failure returns 120. A FIFO
 is rejected as an invalid registration file before reading. Error text does

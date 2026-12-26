@@ -274,20 +274,29 @@ pub fn run(
                 }
                 return Ok(());
             }
-            if let Err(e) = inputs.manual(&[]) {
-                return record(None, verdict(Err(e)));
+            let mut keys = match inputs.manual_keys(&[]) {
+                Ok(keys) => keys,
+                Err(error) => return record(None, Err(error)),
+            };
+            if let Err(problem) = permissions(&keys, 0) {
+                return record(None, verdict(Err(problem)));
             }
             for &defect in DEFECTS {
-                if let Err(e) = inputs.manual(defect) {
-                    let description = defect
-                        .iter()
-                        .map(|(k, v)| format!("'{k}': '{v}'"))
-                        .collect::<Vec<_>>()
-                        .join(", ");
-                    record(
-                        Some(&format!("(defect={{{description}}})")),
-                        verdict(Err(e)),
-                    )?;
+                // Only the assignment is inside the defect subtest. A raised
+                // call leaves the last successful result bound to keys.
+                match inputs.manual_keys(defect) {
+                    Ok(next) => keys = next,
+                    Err(error) => {
+                        let description = defect
+                            .iter()
+                            .map(|(k, v)| format!("'{k}': '{v}'"))
+                            .collect::<Vec<_>>()
+                            .join(", ");
+                        record(Some(&format!("(defect={{{description}}})")), Err(error))?;
+                    }
+                }
+                if let Err(problem) = permissions(&keys, defect.len()) {
+                    return record(None, verdict(Err(problem)));
                 }
             }
             return Ok(());
@@ -320,8 +329,19 @@ struct Inputs<'a, S> {
     subject: &'a mut S,
 }
 
+fn permissions(keys: &impl Fields, overrides: usize) -> Check {
+    for name in ["save_allowed", "project_save_allowed"] {
+        let observed = keys.truth(name)?;
+        require(
+            policy::manual(overrides, observed),
+            format!("unexpected {name}: {observed}"),
+        )?;
+    }
+    Ok(())
+}
+
 impl<S: Subject> Inputs<'_, S> {
-    fn manual(&mut self, defect: &[(&str, &str)]) -> Check {
+    fn manual_keys(&mut self, defect: &[(&str, &str)]) -> io::Result<S::Keys> {
         let mut env = BTreeMap::from([
             ("GITHUB_RUN_ID", "17"),
             ("GITHUB_RUN_ATTEMPT", "2"),
@@ -337,17 +357,8 @@ impl<S: Subject> Inputs<'_, S> {
             ("STRATALINT_CACHE_SOURCE_VALIDATED", "true"),
         ]);
         env.extend(defect.iter().copied());
-        let keys = self
-            .subject
-            .keys(self.root, &env.into_iter().collect::<Vec<_>>(), None)?;
-        for name in ["save_allowed", "project_save_allowed"] {
-            let observed = keys.truth(name)?;
-            require(
-                policy::manual(defect.len(), observed),
-                format!("unexpected {name}: {observed}"),
-            )?;
-        }
-        Ok(())
+        self.subject
+            .keys(self.root, &env.into_iter().collect::<Vec<_>>(), None)
     }
 
     fn platform(&mut self, system: &'static str, machine: &'static str, expected: &str) -> Check {

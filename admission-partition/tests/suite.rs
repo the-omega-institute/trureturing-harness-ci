@@ -57,6 +57,7 @@ struct Double {
     direct: Vec<(Option<Platform>, BTreeMap<String, String>)>,
     alter: Option<fn(&str, &mut Output)>,
     change: Option<fn(usize, &mut Value)>,
+    replies: BTreeMap<usize, io::Result<Value>>,
     fail_load: bool,
     fail_command: bool,
     restricted: bool,
@@ -278,7 +279,7 @@ impl Subject for Double {
         if let Some(change) = self.change {
             change(self.direct.len(), &mut reply);
         }
-        Ok(reply)
+        self.replies.remove(&self.direct.len()).unwrap_or(Ok(reply))
     }
 }
 
@@ -668,25 +669,40 @@ fn valid_pin_failure_short_circuits_defects_but_not_next_method() {
     assert!(log.ends_with("FAILED (failures=1)\n"));
 }
 
+fn assert_manual_stop(mock: &Double, calls: usize) {
+    assert_eq!(mock.direct.len(), 3 + calls);
+    assert_eq!(mock.events.iter().filter(|s| *s == "manual").count(), calls);
+    assert_eq!(mock.commands.len(), 14);
+    assert_eq!(mock.events.last().unwrap(), "upgraded");
+}
+
 #[test]
-fn each_manual_defect_must_deny_both_writes() {
-    let mut mock = Double {
-        change: Some(|i, row| {
-            if i > 4 {
-                row[if i % 2 == 0 {
-                    "project_save_allowed"
+fn each_defect_stops_the_method_at_the_first_grant_or_missing_permission() {
+    for defect in 1..=6 {
+        for name in ["save_allowed", "project_save_allowed"] {
+            for missing in [false, true] {
+                let mut mock = Double::default();
+                let mut row = json!({});
+                if name == "project_save_allowed" {
+                    row["save_allowed"] = json!(false);
+                }
+                if !missing {
+                    row[name] = json!(true);
+                }
+                mock.replies.insert(4 + defect, Ok(row));
+                let log = execute(&mut mock, 1);
+                assert_manual_stop(&mock, 1 + defect);
+                assert!(!log.contains("(defect="), "{log}");
+                if missing {
+                    assert!(log.contains(&format!("KeyError: '{name}'")));
+                    assert!(log.ends_with("FAILED (errors=1)\n"));
                 } else {
-                    "save_allowed"
-                }] = json!(true);
+                    assert!(log.contains(&format!("unexpected {name}: true")));
+                    assert!(log.ends_with("FAILED (failures=1)\n"));
+                }
             }
-        }),
-        ..Default::default()
-    };
-    let log = execute(&mut mock, 1);
-    assert_eq!(mock.direct.len(), 10);
-    assert_eq!(log.matches(" ... FAIL\n").count(), 6);
-    assert_eq!(log.matches("unexpected project_save_allowed").count(), 3);
-    assert!(log.ends_with("FAILED (failures=6)\n"));
+        }
+    }
 }
 
 #[test]
@@ -831,17 +847,56 @@ fn all_six_platform_fields_are_asserted_for_each_target() {
 }
 
 #[test]
-fn missing_first_permission_is_an_error_and_later_defects_still_run() {
-    let mut mock = Double {
-        change: Some(|i, row| {
-            if i == 6 {
-                *row = json!({"project_save_allowed":true});
-            }
-        }),
-        ..Default::default()
-    };
+fn manual_assertion_prevents_a_later_field_error() {
+    let mut mock = Double::default();
+    mock.replies.insert(5, Ok(json!({"save_allowed":true})));
+    mock.replies.insert(7, Ok(json!({"save_allowed":false})));
     let log = execute(&mut mock, 1);
-    assert_eq!(mock.direct.len(), 10);
-    assert!(log.contains("KeyError: 'save_allowed'"));
+    assert_manual_stop(&mock, 2);
+    assert!(mock.replies.contains_key(&7));
+    assert!(!log.contains("KeyError"));
+    assert!(log.ends_with("FAILED (failures=1)\n"));
+}
+
+#[test]
+fn manual_initial_call_error_stops_before_defects() {
+    let mut mock = Double::default();
+    mock.replies
+        .insert(4, Err(io::Error::other("initial call")));
+    let log = execute(&mut mock, 1);
+    assert_manual_stop(&mock, 1);
+    assert!(log.contains("initial call"));
+    assert!(!log.contains("(defect="));
     assert!(log.ends_with("FAILED (errors=1)\n"));
+}
+
+#[test]
+fn first_defect_call_error_leaves_the_valid_grant_for_the_method_assertion() {
+    let mut mock = Double::default();
+    mock.replies
+        .insert(5, Err(io::Error::other("first defect")));
+    let log = execute(&mut mock, 1);
+    assert_manual_stop(&mock, 2);
+    assert!(log.contains("(defect={'STRATALINT_CACHE_SOURCE_VALIDATED': 'false'}) ... ERROR"));
+    assert!(log.contains("first defect"));
+    assert!(log.contains("unexpected save_allowed: true"));
+    assert!(
+        log.lines()
+            .any(|line| line.starts_with("FAIL: test_manual_") && !line.contains("defect="))
+    );
+    assert!(log.ends_with("FAILED (failures=1, errors=1)\n"));
+}
+
+#[test]
+fn later_defect_call_errors_reuse_the_last_denial_and_continue() {
+    let mut mock = Double::default();
+    for i in [6, 7, 9] {
+        mock.replies
+            .insert(i, Err(io::Error::other("later defect")));
+    }
+    let log = execute(&mut mock, 1);
+    assert_manual_stop(&mock, 7);
+    assert!(mock.replies.is_empty());
+    assert_eq!(log.matches(") ... ERROR\n").count(), 3);
+    assert!(log.ends_with("FAILED (errors=3)\n"));
 }
