@@ -211,7 +211,19 @@ pub fn registered_sources(host: &Path, install: &Path, git: &Path) -> Result<Vec
         .components()
         .any(|c| c == std::path::Component::ParentDir)
     {
-        resolved = install.canonicalize()?;
+        use std::os::unix::fs::MetadataExt;
+        let actual = install.metadata()?;
+        let lexical = architecture_checkout::probe_root(install)?;
+        // A symlink can be the only spelling short enough to open the
+        // body. Keep it if lexical normalization reached the same root.
+        resolved = if lexical
+            .metadata()
+            .is_ok_and(|m| policy::same_parent(actual.dev(), actual.ino(), m.dev(), m.ino()))
+        {
+            lexical
+        } else {
+            install.canonicalize()?
+        };
         &resolved
     } else {
         install

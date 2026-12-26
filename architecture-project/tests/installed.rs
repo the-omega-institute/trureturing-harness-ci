@@ -474,6 +474,12 @@ fn main() {
     symlink(&install, &plain).unwrap();
     let linked = trureturing_architecture_project::registered_sources(&host, &plain, &git).unwrap();
     assert_eq!(linked, expected(plain.join(&leaf)));
+    // Expanding a short, valid link can push the body past PATH_MAX.
+    let back = plain.join("project-tests/..");
+    assert_eq!(
+        trureturing_architecture_project::registered_sources(&host, &back, &git).unwrap(),
+        linked
+    );
     assert_eq!(
         architecture_checkout::read_input(&linked[0].full_path).unwrap(),
         b"issued"
