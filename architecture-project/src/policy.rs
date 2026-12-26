@@ -61,6 +61,14 @@ pub(crate) fn protect_roots(project: bool, copy: bool, cold: bool) -> (required:
     project || copy || cold
 }
 
+/// The longest installation suffix is /architecture-sources/ and
+/// a 64-byte hash. Leave space for the kernel's final NUL byte.
+pub(crate) fn fits_installation(bytes: usize, limit: usize) -> (fits: bool)
+    ensures fits == (bytes as int + 86 < limit as int),
+{
+    limit > 86 && bytes < limit - 86
+}
+
 /// Identical missing suffixes collide only under the same directory.
 pub(crate) fn same_parent(
     input_device: u64, input_inode: u64, report_device: u64, report_inode: u64,
@@ -267,6 +275,35 @@ pub fn architecture_input(candidate: bool, checkout_file: bool) -> (input: Archi
     } else {
         ArchitectureInput::Issued
     }
+}
+
+/// The Git index and deletions both outrank re-created untracked files.
+pub fn registered_input(cached: bool, deleted: bool, installed: bool, untracked: bool)
+    -> (input: ArchitectureInput)
+    ensures
+        (input is Candidate) == (cached || deleted),
+        (input is CheckoutFile) == (!cached && !deleted && (installed || untracked)),
+        (input is Issued) == (!cached && !deleted && !installed && !untracked),
+{
+    architecture_input(cached || deleted, installed || untracked)
+}
+
+#[derive(Debug, PartialEq, Eq)]
+pub(crate) enum Catalog {
+    Selected,
+    Historical,
+    Absent,
+}
+
+pub(crate) fn catalog(selected: bool, historical: bool) -> (result: Catalog)
+    ensures
+        (result is Selected) == selected,
+        (result is Historical) == (!selected && historical),
+        (result is Absent) == (!selected && !historical),
+{
+    if selected { Catalog::Selected }
+    else if historical { Catalog::Historical }
+    else { Catalog::Absent }
 }
 
 pub type RegisteredName = &'static str;
