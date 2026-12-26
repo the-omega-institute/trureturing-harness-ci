@@ -12,6 +12,7 @@ use uuid::Uuid;
 const A: &str = "abcdef01-0000-0000-1122-000000000001";
 const B: &str = "abcdef01-0000-0000-1122-000000000002";
 const C: &str = "abcdef01-0000-0000-1122-000000000003";
+const HANG: &str = "infrastructure-hang-guard expired for git: git timed out after 300 seconds";
 const THEORY: &str = "Example.Cases.Check(value: \"a<&>\t\r\n'🦀···\")";
 
 fn example(id: &'static str, display: &str, outcome: Outcome) -> Observation<'static> {
@@ -106,6 +107,14 @@ fn rejects_invalid_or_inconsistent_identity_and_invalid_xml() {
             display_name: "Example.Cases.Check(\u{1a})".into(),
             ..check(A, -1)
         },
+        example(
+            A,
+            THEORY,
+            Outcome::Failed {
+                kind: FailureKind::SkipException,
+                message: "  ".into(),
+            },
+        ),
         check("00000000-0000-0000-0000-000000000000", 1),
         check("abcdef01-0000-0000-1122-00000000000z", 1),
         check("abcdef01000000001122000000000001", 1),
@@ -398,6 +407,99 @@ fn publication_honors_the_callers_file_creation_mask() {
         report.metadata().unwrap().permissions().mode() & 0o777,
         ordinary.metadata().unwrap().permissions().mode() & 0o777,
     );
+}
+
+#[test]
+fn identical_reasons_only_get_the_adapter_prefix_for_a_skip_exception() {
+    for (kind, expected) in [
+        (FailureKind::Assertion, HANG.to_owned()),
+        (
+            FailureKind::SkipException,
+            format!("Xunit.SkipException : {HANG}"),
+        ),
+    ] {
+        let dir = tempdir().unwrap();
+        let mut run = Run::start(1).unwrap();
+        run.execute(|| {
+            example(
+                A,
+                THEORY,
+                Outcome::Failed {
+                    kind,
+                    message: HANG.into(),
+                },
+            )
+        })
+        .unwrap();
+        let summary = run.finish(dir.path()).unwrap();
+        assert!(!summary.is_success());
+        assert_eq!(summary.failed, 1);
+        let xml = fs::read_to_string(dir.path().join("canonical.trx")).unwrap();
+        let doc = Document::parse(&xml).unwrap();
+        assert_eq!(nodes(&doc, "Message")[0].text(), Some(expected.as_str()));
+    }
+}
+
+#[test]
+fn a_hang_in_an_ordinary_fact_or_theory_is_an_executed_failure() {
+    let hang = |message: &str| Outcome::Failed {
+        kind: FailureKind::SkipException,
+        message: message.to_owned(),
+    };
+    let dir = tempdir().unwrap();
+    let mut run = Run::start(3).unwrap();
+    run.execute(|| example(A, "Example.Cases.Check", hang(HANG)))
+        .unwrap();
+    run.execute(|| {
+        example(
+            B,
+            THEORY,
+            hang(&format!("{HANG}; <&> \u{1a} 🪄\nLine 2\r\nLine 3  ")),
+        )
+    })
+    .unwrap();
+    run.execute(|| check(C, 1)).unwrap();
+    let summary = run.finish(dir.path()).unwrap();
+    assert_eq!(
+        (summary.total, summary.passed, summary.failed, summary.error),
+        (3, 1, 2, 0)
+    );
+    assert!(!summary.is_success());
+    let xml = fs::read_to_string(dir.path().join("canonical.trx")).unwrap();
+    let doc = Document::parse(&xml).unwrap();
+    assert_eq!(
+        nodes(&doc, "ResultSummary")[0].attribute("outcome"),
+        Some("Failed")
+    );
+    let counts = nodes(&doc, "Counters")[0];
+    for (name, expected) in [
+        ("total", "3"),
+        ("executed", "3"),
+        ("passed", "1"),
+        ("failed", "2"),
+        ("error", "0"),
+        ("timeout", "0"),
+        ("notExecuted", "0"),
+    ] {
+        assert_eq!(counts.attribute(name), Some(expected), "{name}");
+    }
+    let rows = nodes(&doc, "UnitTestResult");
+    assert_eq!(
+        rows.iter()
+            .map(|r| r.attribute("outcome").unwrap())
+            .collect::<Vec<_>>(),
+        ["Failed", "Failed", "Passed"]
+    );
+    assert_eq!(rows[1].attribute("testName"), Some(THEORY));
+    let messages = nodes(&doc, "Message");
+    assert_eq!(messages.len(), 2);
+    let expected = format!("Xunit.SkipException : {HANG}");
+    assert_eq!(messages[0].text().unwrap(), expected);
+    assert_eq!(
+        messages[1].text().unwrap(),
+        format!("{expected}; <&> \\u001a \\ud83e\\ude84\nLine 2\r\nLine 3  ")
+    );
+    assert!(nodes(&doc, "StackTrace").is_empty());
 }
 
 #[test]
