@@ -167,7 +167,20 @@ fn main() {
     call(dir, ROUTE, 0, 3, 0);
     write(domains, DOMAINS);
     // A noncanonical spelling alone changes the snapshot, not the route model.
+    let flow = |value: &str| format!("domains: {{A: {{stratum: S2, definition: {value}}}}}\n");
     for text in [
+        DOMAINS.replacen('\n', "\u{85}", 1),
+        DOMAINS.replacen('\n', "\u{2028}", 1),
+        DOMAINS.replacen('\n', "\u{2029}", 1),
+        DOMAINS.replace("text", "'text'#header"),
+        DOMAINS.replace("text", "'text' #header"),
+        flow("\"text\" # suffix\n  "),
+        flow("'text'#suffix\n  "),
+        flow("'| text'"),
+        flow("text | more"),
+        flow("\"> text\""),
+        flow("-value"),
+        flow("?value"),
         DOMAINS.replacen("domains:", "? domains\n:", 1),
         DOMAINS.replacen("domains:", "?\n  domains\n:", 1),
         DOMAINS.replace("    stratum:", "    ?\n      stratum\n    :"),
@@ -185,6 +198,13 @@ fn main() {
         DOMAINS.replace("text", "? extra"),
         DOMAINS.replace("text", "\"value\"#comment"),
         DOMAINS.replace("text", "value\u{85}    extra"),
+        DOMAINS.replace("text", "X\u{2028}    Products"),
+        DOMAINS.replace("text", "X\u{2029}    Products"),
+        flow("| text"),
+        flow("> text"),
+        flow("- text"),
+        flow("? text"),
+        flow("\"text\"#suffix\n  "),
         format!("--- {DOMAINS}"),
         format!("{DOMAINS}? extra\n"),
         format!("{DOMAINS}    ? extra\n"),

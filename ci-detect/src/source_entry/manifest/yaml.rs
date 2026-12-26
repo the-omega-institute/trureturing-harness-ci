@@ -72,13 +72,12 @@ impl Document {
     }
 
     pub(super) fn parse(text: &str, syntax: VocabularySyntax) -> Result<Self> {
-        let text = text.replace("\r\n", "\n");
-        let normalized = match syntax {
-            VocabularySyntax::Admission => text.replace('\r', "\n"),
-            VocabularySyntax::RepositoryConfiguration => text.replace(['\r', '\u{85}'], "\n"),
+        let (normalized, separators) = match syntax {
+            VocabularySyntax::Admission => (text.replace("\r\n", "\n").replace('\r', "\n"), vec![]),
+            VocabularySyntax::RepositoryConfiguration => yaml_lines(text),
         };
         let mut reader = Reader {
-            lines: Lines::new(normalized.trim_end_matches('\0')),
+            lines: Lines::new(&normalized, separators),
             actions: None,
             doc: Self {
                 syntax,
@@ -100,14 +99,28 @@ impl Document {
     }
 }
 
+// Split all recognized line breaks for indentation. Scalar folding still
+// needs to distinguish line and paragraph separators from normalized LF.
+fn yaml_lines(text: &str) -> (String, Vec<char>) {
+    let text = text.replace("\r\n", "\n").replace(['\r', '\u{85}'], "\n");
+    let separators = text
+        .chars()
+        .filter(|c| matches!(c, '\n' | '\u{2028}' | '\u{2029}'))
+        .collect();
+    let normalized = text.replace(['\u{2028}', '\u{2029}'], "\n");
+    (normalized, separators)
+}
+
 struct Lines<'a> {
+    separators: Vec<char>,
     input: Peekable<SplitInclusive<'a, char>>,
     number: usize,
 }
 impl<'a> Lines<'a> {
-    fn new(s: &'a str) -> Self {
+    fn new(s: &'a str, separators: Vec<char>) -> Self {
         Self {
-            input: s.split_inclusive('\n').peekable(),
+            separators,
+            input: s.trim_end_matches('\0').split_inclusive('\n').peekable(),
             number: 0,
         }
     }
@@ -499,9 +512,6 @@ impl<'a> Reader<'a> {
             b'[' | b'{' => self.flow(slot, s, parent)?,
             b'"' | b'\'' => {
                 let (value, tail) = self.quoted(s, parent)?;
-                if project && tail.starts_with('#') {
-                    return Err(BLOCK.into());
-                }
                 self.doc.nodes[slot] = Node::Scalar(value);
                 tail
             }
@@ -707,6 +717,12 @@ impl<'a> Reader<'a> {
                     rest = &rest[1..];
                     continue;
                 }
+                if self.doc.syntax == VocabularySyntax::RepositoryConfiguration
+                    && quote == b'"'
+                    && rest.starts_with('#')
+                {
+                    return Err("While scanning a flow sequence end, found invalid comment after double-quoted scalar.".into());
+                }
                 return Ok((result, rest));
             }
             let code = rest.chars().next().ok_or(QUOTE)?;
@@ -769,6 +785,7 @@ impl<'a> Reader<'a> {
             Implicit(usize, usize),
         }
         use Step::*;
+        let project = self.doc.syntax == VocabularySyntax::RepositoryConfiguration;
         let mut actions = vec![Value(slot)];
         while let Some(step) = actions.pop() {
             s = self.spacing(s, indent, false)?;
@@ -781,12 +798,16 @@ impl<'a> Reader<'a> {
                     let Some(first) = s.as_bytes().first() else {
                         return Err(NODE.into());
                     };
-                    if self.actions.is_some() && marker(s, "-") {
+                    if ((self.actions.is_some() || project) && marker(s, "-"))
+                        || (project && marker(s, "?"))
+                    {
                         return Err(NODE.into());
                     }
                     match first {
                         b'*' if self.actions.is_some() => s = self.alias(id, s)?,
-                        b'|'|b'>' if self.actions.is_some()=>return Err("While scanning for the next token, found character that cannot start any token.".into()),
+                        b'|' | b'>' if self.actions.is_some() || project => {
+                            return Err("While scanning for the next token, found character that cannot start any token.".into());
+                        }
                         b'[' | b'{' => {
                             self.doc.nodes[id] = if *first == b'[' {
                                 Node::Sequence(vec![])
@@ -797,7 +818,7 @@ impl<'a> Reader<'a> {
                             s = &s[1..];
                         }
                         b'\'' | b'"' => {
-                            let (value, tail) = self.quoted(s,indent)?;
+                            let (value, tail) = self.quoted(s, indent)?;
                             self.doc.nodes[id] = Node::Scalar(value);
                             s = tail;
                         }
@@ -832,7 +853,7 @@ impl<'a> Reader<'a> {
                                 if s.is_empty() || s.starts_with([',', '}', ']', ':']) {
                                     break;
                                 }
-                                if self.actions.is_some() {
+                                if self.actions.is_some() || project {
                                     self.folded(
                                         &mut value,
                                         self.lines.number - previous - 1,
@@ -946,6 +967,36 @@ mod tests {
     use super::super::domains::parse;
 
     const DEFINITION: &str = "domains:\n  Algebra:\n    stratum: S3\n    definition: ";
+
+    #[test]
+    fn configuration_and_actions_fold_scalars_using_the_original_break() {
+        use super::{Document, Node, VocabularySyntax, actions::Stream};
+        let has = |nodes: &[Node], text: &str| {
+            nodes
+                .iter()
+                .any(|node| matches!(node, Node::Scalar(s) if s == text))
+        };
+        for (line, folded) in [
+            ("\u{85}", " "),
+            ("\u{2028}", "\u{2028}"),
+            ("\u{2029}", "\u{2029}"),
+        ] {
+            for source in [
+                format!("key: first{line}  second"),
+                format!("key: \"first{line}  second\""),
+                format!("{{key: first{line}  second}}"),
+            ] {
+                let expected = format!("first{folded}second");
+                let config =
+                    Document::parse(&source, VocabularySyntax::RepositoryConfiguration).unwrap();
+                assert!(has(&config.nodes, &expected));
+                let actions = Stream::parse(&source).unwrap();
+                assert!(has(&actions.nodes, &expected));
+                let admission = Document::parse(&source, VocabularySyntax::Admission).unwrap();
+                assert!(has(&admission.nodes, &format!("first{line}  second")));
+            }
+        }
+    }
 
     #[test]
     fn reserved_indicators_cannot_start_plain_nodes_in_block_or_flow() {

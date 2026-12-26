@@ -15,7 +15,6 @@ pub(super) struct Metadata {
     aliases: HashMap<usize, usize>,
     forward: Vec<(usize, String)>,
     pub(super) handles: HashSet<String>,
-    separators: Vec<char>,
     keys: HashMap<(usize, String), usize>,
 }
 
@@ -110,11 +109,7 @@ impl<'a> Reader<'a> {
     }
 
     pub(super) fn separator(&self, n: usize) -> char {
-        self.actions
-            .as_ref()
-            .and_then(|a| a.separators.get(n - 1))
-            .copied()
-            .unwrap_or('\n')
+        self.lines.separators.get(n - 1).copied().unwrap_or('\n')
     }
 
     pub(super) fn folded(&self, out: &mut String, breaks: usize, continued: bool) {
@@ -218,19 +213,11 @@ impl Stream {
         self.meta.block.get(&id).copied().unwrap_or(1)
     }
     pub fn parse(text: &str) -> std::result::Result<Self, (usize, String)> {
-        let text = text.replace("\r\n", "\n").replace(['\r', '\u{85}'], "\n");
-        let separators = text
-            .chars()
-            .filter(|c| matches!(c, '\n' | '\u{2028}' | '\u{2029}'))
-            .collect();
-        let normalized = text.replace(['\u{2028}', '\u{2029}'], "\n");
+        let (normalized, separators) = super::yaml_lines(text);
         let mut reader = Reader {
-            lines: Lines::new(normalized.trim_end_matches('\0')),
+            lines: Lines::new(&normalized, separators),
             doc: Document::default(),
-            actions: Some(Metadata {
-                separators,
-                ..Metadata::default()
-            }),
+            actions: Some(Metadata::default()),
         };
         let result = reader.documents();
         let mut meta = reader.actions.unwrap_or_default();
