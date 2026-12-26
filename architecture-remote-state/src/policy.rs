@@ -296,6 +296,36 @@ pub fn verdict(single: bool, count: usize, same_path: bool, same_line: bool, det
     else { Verdict::Pass }
 }
 
+/// Directive keywords consist of literal lower-case ASCII letters. Scan
+/// before projecting any Unicode whitespace or decoding any escapes.
+pub fn keyword_prefix(line: &[u8]) -> (end: usize)
+    ensures
+        end <= line.len(),
+        forall|j:int| 0 <= j < end ==> 97 <= #[trigger] line@[j] <= 122,
+        end < line.len() ==> !(97 <= line@[end as int] <= 122),
+{
+    let mut i = 0;
+    while i < line.len()
+        invariant
+            i <= line.len(),
+            forall|j:int| 0 <= j < i ==> 97 <= #[trigger] line@[j] <= 122,
+        decreases line.len() - i,
+    {
+        if line[i] < 97 || line[i] > 122 { return i; }
+        i += 1;
+    }
+    i
+}
+
+/// A continuation or Unicode escape attached to a keyword prevents the
+/// prefix from being a directive. Punctuation can begin an operand directly.
+pub fn keyword_boundary(tail: &[u8], continuation: bool) -> (ok: bool)
+    ensures ok == (!continuation && !(tail@.len() >= 2 && tail@[0] == 92
+        && (tail@[1] == 117 || tail@[1] == 85))),
+{
+    !continuation && (tail.len() < 2 || tail[0] != 92 || (tail[1] != 117 && tail[1] != 85))
+}
+
 /// Find the first line-comment delimiter in a projected directive argument.
 pub open spec fn comment_at(arg: Seq<u8>, i: int) -> bool {
     0 <= i && i + 1 < arg.len() && arg[i] == 47 && arg[i+1] == 47
@@ -428,6 +458,14 @@ pub fn symbol_change(active: bool, define: bool) -> (change: SymbolChange)
     else { SymbolChange::Undefine }
 }
 
+/// A file directive is inert in excluded text. The selected file uses
+/// regular source parsing, which rejects an active file directive.
+pub fn excluded_file_directive(tail: &[u8], active: bool) -> (ignore: bool)
+    ensures ignore == (!active && tail@.len() > 0 && tail@[0] == 58),
+{
+    !tail.is_empty() && tail[0] == 58 && !active
+}
+
 /// Recognized non-structural directives have no effect in excluded text.
 pub fn passive_directive(word: &[u8]) -> (known: bool)
     ensures known == (
@@ -476,7 +514,7 @@ pub fn format_separator(feff: bool, directive: bool, after_part: bool, adjacent_
     feff && (!directive || !after_part || adjacent_space)
 }
 
-/// Keep each format character's UTF-8 width in the parser input.
+/// Keep each projected character's UTF-8 width in the parser input.
 pub fn format_mask(width: usize, separator: bool) -> (mask: &'static str)
     ensures
         2 <= width <= 4 ==> mask.spec_bytes().len() == width,

@@ -1289,3 +1289,186 @@ fn selected_file_distinguishes_literal_and_escaped_feff_and_recovers() -> std::i
     assert_eq!(fs::read_to_string(&path)?, input);
     Ok(())
 }
+
+#[test]
+fn directive_words_must_end_before_their_arguments_in_both_arms() {
+    for join in [
+        "\u{feff}",
+        "\u{feff} ",
+        "\u{feff}\u{feff}",
+        "\u{ad}",
+        "\u{200d}",
+        "\u{301}",
+        "\u{903}",
+        "\u{203f}",
+        "π",
+        "Ⅰ",
+        "०",
+        "0",
+        "_",
+        r"\uFEFF",
+        r"\U0000feff",
+        r"\u0041",
+        r"\u0020",
+    ] {
+        for (source, line) in [
+            (format!("#define{join}A\nclass T {{}}"), 1),
+            (format!("#if false\n#undef{join}A\n#endif"), 2),
+            (format!("#if{join}false\n{FETCH}\n#endif"), 1),
+            (format!("#if false\n#elif{join}true\n{FETCH}\n#endif"), 2),
+            (format!("#if true\n#else{join}\n{FETCH}\n#endif"), 2),
+            (format!("#if true\n#endif{join}// done"), 2),
+            (format!("#region{join}title\n#endregion"), 1),
+            (format!("#if false\n#warning{join}text\n#endif"), 2),
+            (format!("#pragma{join}warning disable"), 1),
+        ] {
+            let hits = inspect(WORKTREE, &source);
+            let first = hits
+                .first()
+                .unwrap_or_else(|| panic!("accepted {source:?}"));
+            assert_eq!(
+                (first.line, first.operation.as_str()),
+                (line, "unrecognized C#"),
+                "{source:?}: {hits:?}"
+            );
+        }
+    }
+}
+
+#[test]
+fn directive_words_preserve_separators_operators_and_symbol_continuations() {
+    for gap in [
+        " ",
+        "\t",
+        " \u{feff}",
+        "\t\u{feff}",
+        "\u{a0}",
+        "\u{2003}",
+        "\u{3000}",
+    ] {
+        let source = format!(
+            "#\u{feff}define{gap}A\u{feff}B\n#if!true\n#elif{gap}(A\\uFEFFB)\n{FETCH}\n#else{gap}// tail\n#endif{gap}"
+        );
+        let hits = inspect(WORKTREE, &source);
+        assert_eq!(hits.len(), 1, "{source:?}: {hits:?}");
+        assert_eq!(
+            (hits[0].line, hits[0].operation.as_str()),
+            (4, "git fetch"),
+            "{source:?}"
+        );
+        let disabled = format!("#define{gap}AB\n#undef{gap}A\\uFEFFB\n#if(AB)\n{FETCH}\n#endif");
+        assert!(inspect(WORKTREE, &disabled).is_empty(), "{disabled:?}");
+    }
+    for separator in ["!", "㊿", "²", "🙂", r"\x"] {
+        let source = format!("#if false\n#warning{separator}text\n#endif\nclass T {{}}");
+        assert!(inspect(WORKTREE, &source).is_empty(), "{source:?}");
+    }
+}
+
+#[test]
+fn directive_words_cannot_be_normalized_into_keywords_or_split_at_an_escape() {
+    for word in [
+        "i\u{feff}f",
+        r"i\u0066",
+        r"\u0069f",
+        "i\u{200b}f",
+        "ifA",
+        "ifα",
+        r"if\u0041",
+    ] {
+        let source = format!("#{word} false\n{FETCH}\n#endif");
+        let hits = inspect(WORKTREE, &source);
+        assert_eq!(
+            hits.first().map(|f| (f.line, f.operation.as_str())),
+            Some((1, "unrecognized C#")),
+            "{source:?}: {hits:?}"
+        );
+    }
+}
+
+#[test]
+fn joined_directive_words_fail_the_selected_case_and_recover_with_real_whitespace()
+-> std::io::Result<()> {
+    let dir = tempfile::tempdir()?;
+    let path = dir.path().join("WorktreeCommandTests.cs");
+    let id = "f67f0615-6c77-bf42-d136-e4892be0764c";
+    for (prefix, line) in [
+        ("#define\u{feff}A\nclass T {}".to_owned(), 1),
+        (
+            "#if false\n#define\u{feff}A\n#endif\nclass T {}".to_owned(),
+            2,
+        ),
+        (format!("#if\u{feff}false\n{FETCH}\n#endif"), 1),
+    ] {
+        let clean = prefix.replace('\u{feff}', " \u{feff}");
+        fs::write(&path, &clean)?;
+        let expected = evaluate(&path);
+        assert!(expected.iter().all(|row| row.outcome == Outcome::Passed));
+        fs::write(&path, &prefix)?;
+        let rows = evaluate(&path);
+        let selected = rows.iter().position(|row| row.test_id == id).unwrap();
+        assert_eq!(CASES[selected].execute(&path), rows[selected]);
+        assert!(
+            matches!(&rows[selected].outcome,
+                Outcome::Failed {kind: FailureKind::Assertion, message}
+                    if message.contains(&format!(":{line}: unrecognized C#")) && message.contains("CS1024")
+            ),
+            "{prefix:?}: {:?}",
+            rows[selected]
+        );
+        for (index, row) in rows.iter().enumerate() {
+            if index != selected {
+                assert_eq!(*row, expected[index]);
+            }
+        }
+        assert_eq!(fs::read_to_string(&path)?, prefix);
+        fs::write(&path, &clean)?;
+        assert_eq!(evaluate(&path), expected);
+    }
+    Ok(())
+}
+
+#[test]
+fn directive_text_can_begin_with_a_non_identifier_immediately_after_the_word() {
+    for first in ["፩", "㊿", "𝙰", "·", "🙂", "\u{e0001}", "!", r"\x"] {
+        let source = format!(
+            "#warning{first} text\n#pragma{first} text\n#region{first} name\n{FETCH}\n#endregion{first} name"
+        );
+        let hits = inspect(WORKTREE, &source);
+        assert_eq!(hits.len(), 1, "{source:?}: {hits:?}");
+        assert_eq!(
+            (hits[0].operation.as_str(), hits[0].line),
+            ("git fetch", 4),
+            "{source:?}"
+        );
+    }
+}
+
+#[test]
+fn unicode_letter_starts_a_symbol_only_after_a_real_boundary() {
+    for letter in ["\u{ff9e}", "π", "Ⅰ"] {
+        let symbol = format!("{letter}B");
+        let source = format!("#define {symbol}\n#if {symbol}\n{FETCH}\n#endif");
+        let hits = inspect(WORKTREE, &source);
+        assert_eq!(hits.len(), 1, "{source:?}: {hits:?}");
+        assert_eq!((hits[0].operation.as_str(), hits[0].line), ("git fetch", 3));
+        for directive in ["define", "if", "undef"] {
+            let joined = format!("#{directive}{symbol}\nclass T {{}}");
+            let hits = inspect(WORKTREE, &joined);
+            assert_eq!(hits[0].operation, "unrecognized C#", "{joined:?}");
+            assert!(hits[0].message.contains("CS1024"), "{hits:?}");
+        }
+    }
+}
+
+#[test]
+fn file_directive_requires_an_adjacent_colon_in_excluded_text() {
+    let inert = format!("#if false\n#:package example\n{FETCH}\n#endif\nclass T {{}}");
+    assert!(inspect(WORKTREE, &inert).is_empty());
+    for source in [
+        "#if false\n# :package example\n#endif",
+        "#:package example\nclass T {}",
+    ] {
+        assert_eq!(inspect(WORKTREE, source)[0].operation, "unrecognized C#");
+    }
+}

@@ -6,13 +6,18 @@ fn text<'a>(source: &'a str, node: Node<'_>) -> &'a str {
     &source[node.byte_range()]
 }
 static FORMAT: LazyLock<Regex> = LazyLock::new(|| Regex::new(r"\p{Cf}").unwrap());
+static NON_ASCII: LazyLock<Regex> = LazyLock::new(|| Regex::new(r"[^\x00-\x7f]").unwrap());
 
-// The grammar recognizes only a subset of format continuations. Preserve
-// byte offsets for the tree, then validate and look up names in the original.
+// The grammar's identifier categories differ from C#'s. Keep byte offsets
+// and validate and look up directive names in the original source.
 fn grammar_view(source: &str, directive: bool) -> Cow<'_, str> {
     let mut separator_end = None;
-    FORMAT.replace_all(source, |m: &regex::Captures<'_>| {
-        let ch = m.get(0).expect("the full format character match");
+    let units = if directive { &NON_ASCII } else { &FORMAT };
+    units.replace_all(source, |m: &regex::Captures<'_>| {
+        let ch = m.get(0).expect("the full character match");
+        if directive && !LETTER.is_match(ch.as_str()) && !PART.is_match(ch.as_str()) {
+            return &source[ch.range()];
+        }
         let feff = ch.as_str() == "\u{feff}";
         // The last hexadecimal digit of an escape also continues a name.
         // A run of literal separators must not start a new identifier.
@@ -339,6 +344,7 @@ fn condition(
 }
 
 const UNEXPECTED: &str = "CS1028: Unexpected preprocessor directive";
+const INVALID_WORD: &str = "CS1024: Preprocessor directive expected";
 const MISSING_SYMBOL: &str = "CS1001: Identifier expected";
 const TRAILING: &str = "CS1025: Single-line comment or end-of-line expected";
 pub const UNCLOSED: &str = "CS1038: #endregion directive expected";
@@ -361,10 +367,12 @@ fn argument<T>(
     symbol: bool,
     project: impl FnOnce(&str, Node<'_>) -> Result<T, &'static str>,
 ) -> Result<T, &'static str> {
-    let source = format!("#if {arg}\n");
+    // The raw suffix includes its own separator, if any. In particular
+    // `#if(false)` has none, and `#define A` has one.
+    let source = format!("#if{arg}\n");
     let view = grammar_view(&source, true);
     let tree = parse_view(parser, &view)?;
-    let operand = view["#if ".len()..].trim();
+    let operand = view["#if".len()..].trim();
     let root = tree.root_node();
     let expr = root
         .named_child(0)
@@ -410,6 +418,17 @@ fn evaluate_condition(
     })
 }
 
+// Only the original spelling can identify a directive. Splitting a prefix
+// before a continuation would convert part of the word into an operand.
+fn directive_parts(line: &str) -> Option<(&str, &str)> {
+    let (word, rest) = line.split_at(policy::keyword_prefix(line.as_bytes()));
+    let continuation = rest
+        .chars()
+        .next()
+        .is_some_and(|c| identifier_unit(c, false));
+    policy::keyword_boundary(rest.as_bytes(), continuation).then_some((word, rest))
+}
+
 impl Directives {
     // Retain live, non-conditional directives for the final syntax walk.
     fn apply(
@@ -419,7 +438,7 @@ impl Directives {
         rest: &str,
         active: &mut bool,
     ) -> Result<bool, &'static str> {
-        let arg = rest[..policy::before_comment(rest.as_bytes())].trim();
+        let arg = rest[..policy::before_comment(rest.as_bytes())].trim_end();
         match word {
             "if" => {
                 let test = evaluate_condition(parser, arg, &self.defined)?;
@@ -480,10 +499,8 @@ impl Directives {
                     Ok(true)
                 });
             }
-            _ if !*active && !policy::passive_directive(word.as_bytes()) => {
-                return Err("CS1024: Preprocessor directive expected");
-            }
-            _ => return Ok(*active),
+            _ if policy::passive_directive(word.as_bytes()) => return Ok(*active),
+            _ => return Err(INVALID_WORD),
         }
         Ok(false)
     }
@@ -542,14 +559,29 @@ fn active_view(
                 lexical = Some(parse_view(parser, view).map_err(|msg| (index + 1, msg))?);
             }
             let shielded = lexical.as_ref().is_some_and(|tree| in_text(tree, hash));
-            if policy::directive_visible(active, shielded) {
-                let rest = tail.trim_start_matches(directive_space);
-                let len = rest
-                    .find(|c: char| !c.is_alphanumeric() && c != '_')
-                    .unwrap_or(rest.len());
+            if policy::directive_visible(active, shielded)
+                && !policy::excluded_file_directive(tail.as_bytes(), active)
+            {
+                let (word, rest) = directive_parts(tail.trim_start_matches(directive_space))
+                    .ok_or((index + 1, INVALID_WORD))?;
                 keep = directives
-                    .apply(parser, &rest[..len], &rest[len..], &mut active)
+                    .apply(parser, word, rest, &mut active)
                     .map_err(|msg| (index + 1, msg))?;
+                // The grammar can absorb the first character of a label or
+                // message into the keyword. Keep the validated boundary as
+                // same-width punctuation in the tree's view of that text.
+                if keep
+                    && matches!(
+                        word,
+                        "region" | "endregion" | "warning" | "pragma" | "error"
+                    )
+                    && let Some(c) = rest.chars().next()
+                    && !c.is_ascii()
+                    && !directive_space(c)
+                {
+                    let offset = end - rest.len();
+                    view.replace_range(offset..offset + c.len_utf8(), &"...."[..c.len_utf8()]);
+                }
                 context = end;
             }
         }

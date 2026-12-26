@@ -43,6 +43,14 @@ required. Restoring the input takes effect on the next call.
 
 The parser uses the tree-sitter C# grammar and adapts identifier decoding
 from [check-fast-policy](../check-fast-policy/src/csharp.rs).
+It recognizes a directive word in the original text before processing
+its argument. The word must be literal lowercase ASCII. An attached
+identifier continuation or Unicode escape prevents a keyword match,
+even in excluded text. For example, U+FEFF directly after `#define`
+continues the word. After a space it separates tokens. Punctuation can
+start an expression directly, as in `#if(false)` and `#if!false`.
+The parser keeps the original separator when parsing an operand.
+
 In directive names supplied to `#define`, `#undef`, `#if` and `#elif`,
 each decoded character must fit a single non-surrogate UTF-16 code unit.
 Letters, letter numbers and underscore can start a name. Decimal digits,
@@ -52,8 +60,11 @@ view of both the full file and each separate directive argument. In an
 argument, literal U+FEFF between tokens acts as whitespace. After a name
 character it continues the name, including repeated U+FEFF characters.
 The ASCII escape `\uFEFF` is checked as part of an identifier and cannot
-start one. The grammar sees spaces for separators and underscores for
-other format characters. The resulting spans index the original text.
+start one. The grammar sees spaces for format separators and underscores
+for non-ASCII identifier units in operands. At the start of a directive
+message or region label, same-width punctuation preserves a validated
+boundary if the grammar could absorb the next character into the word.
+The resulting spans index the original text.
 The parser checks the decoded characters before removing format characters
 or looking up the name. Both operands of a condition are checked even
 when the first determines the result.
@@ -89,6 +100,9 @@ revisions, dispatch and minimum arity, command sets, the operand scan up to
 count, location and detail checks. It also verifies the first comment
 delimiter in a symbol argument, the choice between else and elif, a region
 depth transition and direct name eligibility for the projected syntax role.
+It verifies the maximal lowercase ASCII prefix and the boundary check
+given the next character's identifier eligibility. It also verifies
+the adjacent colon rule for excluded file directives.
 For supplied lexical facts it verifies directive visibility, arm selection,
 boundary checks, argument eligibility, symbol position, value selection,
 decoded boolean precedence, symbol changes and passive directive names.
