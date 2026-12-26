@@ -20,6 +20,71 @@ fn pattern(directory: &str, include: &str) -> Result<Vec<Part>> {
     ))
 }
 
+// roxmltree coalesces adjacent text and CDATA nodes. The XML reader applies
+// whitespace handling to the individual runs before concatenating their values.
+// Inspect only runs in a validated property, up to the next markup boundary.
+fn property(node: roxmltree::Node<'_, '_>, path: &str) -> Result<String> {
+    use xmlparser::{Reference, Stream, Token, Tokenizer};
+
+    let xml = node.document().input_text();
+    let mut out = String::new();
+    for text in node.descendants().filter(|n| n.is_text()) {
+        let preserve = text
+            .ancestors()
+            .find_map(|n| n.attribute((roxmltree::NS_XML_URI, "space")))
+            .is_some_and(|space| space.trim() == "preserve");
+        let span = text.range();
+        if !xml[span.clone()].starts_with("<![CDATA[") && !xml[span.end..].starts_with("<![CDATA[")
+        {
+            let value = text.text().unwrap_or_default();
+            if policy::keep_text(value.as_bytes(), preserve, false) {
+                out.push_str(value);
+            }
+            continue;
+        }
+        let invalid = || {
+            (
+                FailureKind::UnsupportedSyntax,
+                format!("{path}: invalid property text at byte {}", span.start),
+            )
+        };
+        for token in Tokenizer::from_fragment(xml, span.start..xml.len()) {
+            let start = out.len();
+            let cdata = match token.map_err(|_| invalid())? {
+                Token::Text { text } => {
+                    let mut stream = Stream::from(text.as_str());
+                    while !stream.at_end() {
+                        out.push_str(
+                            stream
+                                .consume_chars(|_, c| c != '&')
+                                .map_err(|_| invalid())?
+                                .as_str(),
+                        );
+                        if !stream.at_end() {
+                            let Reference::Char(c) =
+                                stream.consume_reference().map_err(|_| invalid())?
+                            else {
+                                return Err(invalid());
+                            };
+                            out.push(c);
+                        }
+                    }
+                    false
+                }
+                Token::Cdata { text, .. } => {
+                    out.push_str(text.as_str());
+                    true
+                }
+                _ => break,
+            };
+            if !policy::keep_text(&out.as_bytes()[start..], preserve, cdata) {
+                out.truncate(start);
+            }
+        }
+    }
+    Ok(out)
+}
+
 struct Project<'a> {
     path: &'a str,
     directory: &'a str,
@@ -41,17 +106,13 @@ impl<'a> Project<'a> {
         };
         document(file.full_path, |doc| {
             for node in doc.descendants().filter(|n| n.is_element()) {
-                let value = || {
-                    node.descendants()
-                        .filter(|n| n.is_text())
-                        .filter_map(|n| n.text())
-                        .collect::<String>()
-                };
                 match expanded_element(node).0 {
-                    "EnableDefaultCompileItems" if policy::disabled(value().trim().as_bytes()) => {
+                    "EnableDefaultCompileItems"
+                        if policy::disabled(property(node, path)?.trim().as_bytes()) =>
+                    {
                         project.defaults = false;
                     }
-                    "OutputType" if policy::executable(value().trim().as_bytes()) => {
+                    "OutputType" if policy::executable(property(node, path)?.trim().as_bytes()) => {
                         project.executable = true;
                     }
                     "Compile" => {

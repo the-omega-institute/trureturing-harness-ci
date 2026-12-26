@@ -17,11 +17,13 @@ version = "0.1.0-alpha.1"
 dependencies = [
  "architecture-source-graph",
  "regex",
+ "roxmltree",
  "tempfile",
  "tree-sitter",
  "tree-sitter-c-sharp",
  "trureturing-architecture-policy",
  "verus_builtin_macros",
+ "xmlparser",
 ]
 
 [[package]]

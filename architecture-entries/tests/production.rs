@@ -282,3 +282,51 @@ fn incomplete_or_conditional_declarations_report_the_source_and_recover() {
         repo.pass();
     }
 }
+
+#[test]
+fn project_values_respect_xml_reader_whitespace_boundaries() {
+    let mut repo = Repository::new();
+    for (attrs, text, executable) in [
+        ("", "E<!--x--> <!--y-->xe", true),
+        ("", "E<a/> <b/>xe", true),
+        ("", "E<!--x-->\t\r\n<?pi x?>xe", true),
+        ("", "E<!--x-->  xe", false),
+        ("", "E x<!--y-->e", false),
+        ("", "E<!--x-->\u{a0}<!--y-->xe", false),
+        ("", "E<![CDATA[ ]]>xe", false),
+        ("", "E<![CDATA[x]]>e", true),
+        ("", "E<!--x--> <![CDATA[x]]> <!--y-->e", true),
+        ("", "E<!--x-->&#x78;<!--y-->e", true),
+        ("xml:space='preserve'", "E<!--x--> <!--y-->xe", false),
+        (
+            "xml:space='preserve'",
+            "E<a xml:space='default'> </a>xe",
+            true,
+        ),
+        (
+            "xml:space='default'",
+            "E<a xml:space='preserve'> </a>xe",
+            false,
+        ),
+    ] {
+        repo.put(
+            CLI,
+            &format!("<P {attrs}><OutputType>{text}</OutputType></P>"),
+        );
+        if executable {
+            repo.pass();
+        } else {
+            repo.fails(FailureKind::Assertion, "Collections differ");
+        }
+    }
+    for (attrs, disabled) in [("", true), ("xml:space='preserve'", false)] {
+        repo.put(CLI,&format!("<P><OutputType>Exe</OutputType><EnableDefaultCompileItems {attrs}>fal<!--x--> \n<!--y-->se</EnableDefaultCompileItems></P>"));
+        if disabled {
+            repo.fails(FailureKind::InvalidOperation, CLI);
+        } else {
+            repo.pass();
+        }
+    }
+    repo.put(CLI, APP);
+    repo.pass();
+}

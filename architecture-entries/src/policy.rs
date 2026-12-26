@@ -128,6 +128,31 @@ pub fn included(defaults: bool, path: &[u8], directory: &[u8],
     false
 }
 
+/// LoadOptions.None drops ordinary all-XML-whitespace runs unless xml:space
+/// is preserve. A CDATA section is always significant, even between comments.
+pub fn keep_text(bytes: &[u8], preserve: bool, cdata: bool) -> (keep: bool)
+    ensures keep == (preserve || cdata || exists|i:int| 0 <= i < bytes.len()
+        && !xml_space(#[trigger] bytes@[i])),
+{
+    if preserve || cdata { return true; }
+    let mut i = 0;
+    while i < bytes.len()
+        invariant
+            i <= bytes.len(),
+            forall|k:int| 0 <= k < i ==> xml_space(#[trigger] bytes@[k]),
+        decreases bytes.len() - i,
+    {
+        let b = bytes[i];
+        if b != 9 && b != 10 && b != 13 && b != 32 { return true; }
+        i += 1;
+    }
+    false
+}
+
+pub open spec fn xml_space(b: u8) -> bool {
+    b == 9 || b == 10 || b == 13 || b == 32
+}
+
 pub fn executable(value: &[u8]) -> (take: bool)
     ensures take == (value@ == "Exe".spec_bytes() || value@ == "WinExe".spec_bytes()),
 {
