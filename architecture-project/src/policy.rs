@@ -8,6 +8,24 @@ use vstd::string::StringSliceAdditionalSpecFns;
 
 verus! {
 
+/// The caller fixes the representation before a file is read.
+#[derive(Clone, Copy, Debug)]
+pub(crate) enum ReferenceForm { Image, Tables }
+
+/// Never choose a different reader when the selected representation is
+/// damaged. The digest covers the complete bytes given to that reader.
+pub(crate) fn reference_allowed(form: ReferenceForm, prefix: &[u8], digest: &[u8], expected: &[u8]) -> (ok: bool)
+    ensures ok == (digest@ == expected@ && digest.len() == 64 &&
+        ((form is Tables) == (prefix@ == "BSJB".spec_bytes()))),
+{
+    let tables = match form {
+        ReferenceForm::Image => false,
+        ReferenceForm::Tables => true,
+    };
+    digest.len() == 64 && same_bytes(digest, expected) &&
+        tables == same_bytes(prefix, "BSJB".as_bytes())
+}
+
 /// Only the executable inventory may request the entry metadata capability.
 /// A producer registered against the wrong row must stop the entire plan.
 pub(crate) fn entry_route(id: &[u8], entries: bool) -> (ok: bool)

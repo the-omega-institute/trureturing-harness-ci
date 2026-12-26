@@ -1763,6 +1763,55 @@ fn inventory_exports_preserve_each_missing_file_and_its_parent() {
 }
 
 #[test]
+fn table_inputs_are_protected_before_report_creation() {
+    use crate::platform::{Assembly, ReferenceManifest};
+    let temp = tempfile::tempdir().unwrap();
+    let root = temp.path();
+    let budget = root.join("StrataLint.Lean.ecma335");
+    let engine = root.join("StrataLint.Engine.ecma335");
+    let files = [Assembly {
+        path: &engine,
+        identity: "",
+        mvid: "",
+        sha256: "",
+    }];
+    let group = ReferenceManifest {
+        root,
+        sha256: [0; 32],
+        files: &files,
+    };
+    let pins = PinnedReferences {
+        framework: group,
+        application: group,
+    };
+    let input = ProjectInputs {
+        commands: Inputs {
+            lean_assembly: &budget,
+            ..invalid(root)
+        },
+        assemblies: root,
+        registered: &[],
+    };
+    for (method, missing) in [
+        ("EngineReferencesExactlyDeclaredDependencies", &engine),
+        (
+            "CommandCutoffAndConfiguredFloorRemainIndependentlyPinned",
+            &budget,
+        ),
+    ] {
+        let plan = Plan::select(|id| id.method_name == method);
+        assert_eq!(plan.cases().len(), 1);
+        let collision = missing.join("reports");
+        let err = execute_metadata(&plan, input, pins, Some(&collision)).unwrap_err();
+        assert!(err.to_string().contains("input path"));
+        assert!(!missing.exists());
+        let run = execute_metadata(&plan, input, pins, None).unwrap();
+        assert_eq!(run.summary.exit, 2);
+        assert!(matches!(run.results.as_slice(), [CaseResult::Error(_)]));
+    }
+}
+
+#[test]
 fn census_requires_the_pinned_runner_and_keeps_independent_rows() {
     use crate::platform::{PinnedReferences, ReferenceManifest};
     let temp = tempfile::tempdir().unwrap();
