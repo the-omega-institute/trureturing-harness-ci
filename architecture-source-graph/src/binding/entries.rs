@@ -103,7 +103,7 @@ impl<'a> Plan<'a> {
         }
     }
 
-    pub(super) fn bind(mut self, c: &mut Compilation<'a>, mut pending: Vec<usize>) {
+    pub(super) fn bind(mut self, c: &mut Declarations<'a>, mut pending: Vec<usize>) {
         self.parents = c.scopes.iter().map(|s| s.parent.unwrap_or(0)).collect();
         for scope in std::mem::take(&mut self.statements) {
             self.activate(c, scope, &mut pending);
@@ -116,7 +116,7 @@ impl<'a> Plan<'a> {
         self.expand(c, &mut pending);
     }
 
-    fn activate(&mut self, c: &mut Compilation<'a>, scope: usize, pending: &mut Vec<usize>) {
+    fn activate(&mut self, c: &mut Declarations<'a>, scope: usize, pending: &mut Vec<usize>) {
         let Some(route) = policy::local_route(&self.parents, scope) else {
             c.error(
                 Site {
@@ -142,13 +142,13 @@ impl<'a> Plan<'a> {
         }
     }
 
-    fn expand(&mut self, c: &mut Compilation<'a>, pending: &mut Vec<usize>) {
+    fn expand(&mut self, c: &mut Declarations<'a>, pending: &mut Vec<usize>) {
         while let Some(id) = pending.pop() {
             // Removing the declaration's scopes visits every part exactly once.
             let Some(scopes) = self.parts.remove(&id) else {
                 continue;
             };
-            if let Some(outer) = c.output.types[id].enclosing {
+            if let Some(outer) = c.types[id].enclosing {
                 pending.push(outer as usize);
             }
             for scope in scopes {
@@ -169,14 +169,14 @@ impl<'a> Plan<'a> {
     }
 }
 
-impl Compilation<'_> {
+impl Declarations<'_> {
     fn entry_base(
         &mut self,
         id: usize,
         parent: &Parent<'_>,
         pending: &mut Vec<usize>,
     ) -> Result<(), String> {
-        let owner = &self.output.types[id];
+        let owner = &self.types[id];
         if owner.enclosing.is_some() || !owner.parameters.is_empty() {
             return Err(format!(
                 "unsupported bases of nested or generic type {}",
@@ -191,7 +191,7 @@ impl Compilation<'_> {
             return Err(format!("unknown inheritance through {}", bound.display));
         };
         let base = *base as usize;
-        let definition = &self.output.types[base];
+        let definition = &self.types[base];
         if definition.kind == "interface_declaration" && owner.kind != "interface_declaration" {
             return Ok(());
         }

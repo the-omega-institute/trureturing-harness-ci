@@ -96,7 +96,7 @@ impl Target {
     }
 }
 
-impl<'a> Compilation<'a> {
+impl<'a> Declarations<'a> {
     // Alias declarations still participate in conflicts even when the
     // target is hidden from an ordinary lookup in a different source.
     fn alias(&self, scope: usize, head: &str) -> Option<&Alias> {
@@ -111,7 +111,7 @@ impl<'a> Compilation<'a> {
         // The named definition determines lookup. A file-local argument
         // of an ordinary type remains bound to its original symbol.
         let local = matches!(alias.symbol.target.original_definition(),
-            Target::Source(id) if self.output.types[*id as usize].file_scope.is_some());
+            Target::Source(id) if self.types[*id as usize].file_scope.is_some());
         policy::alias_visible(local, alias.source, self.scopes[scope].source)
     }
 
@@ -124,7 +124,7 @@ impl<'a> Compilation<'a> {
         let Some(bases) = self.bases.get(&id) else {
             return Ok(());
         };
-        let t = &self.output.types[id];
+        let t = &self.types[id];
         if t.enclosing.is_some() || t.kind != "class_declaration" {
             return Err(format!("unsupported bases of {}", t.qualified_name));
         }
@@ -140,7 +140,7 @@ impl<'a> Compilation<'a> {
             // Interfaces implemented by a class do not supply inherited
             // nested types. Other bases require an inheritance query.
             if let Some(head) = lookup
-                && !matches!(bound.target, Target::Source(i) if self.output.types[i as usize].kind == "interface_declaration")
+                && !matches!(bound.target, Target::Source(i) if self.types[i as usize].kind == "interface_declaration")
             {
                 return Err(format!(
                     "inherited lookup required for {head} through {name}"
@@ -158,9 +158,10 @@ impl<'a> Compilation<'a> {
         using: bool,
     ) -> Result<Symbol, String> {
         while let Some(id) = owner {
-            let t = &self.output.types[id];
+            let t = &self.types[id];
             if let Some(ordinal) = t.parameters.iter().position(|p| p == head) {
                 return Ok(Symbol {
+                    via_alias: false,
                     key: head.into(),
                     display: escaped(head),
                     target: Target::Parameter {
@@ -174,7 +175,7 @@ impl<'a> Compilation<'a> {
                 // the enclosing type arguments from the declaration scope.
                 let mut parent = Some(id);
                 while let Some(i) = parent {
-                    let owner = &self.output.types[i];
+                    let owner = &self.types[i];
                     if !owner.parameters.is_empty() {
                         return Err(format!("implicit generic owner of {head}"));
                     }
@@ -203,7 +204,10 @@ impl<'a> Compilation<'a> {
                         return Err(format!("alias conflicts with {head}"));
                     }
                     if self.alias_visible(scope, alias) {
-                        return Ok(alias.symbol.clone());
+                        return Ok(Symbol {
+                            via_alias: true,
+                            ..alias.symbol.clone()
+                        });
                     }
                 }
                 if let Some(found) = direct {
@@ -269,7 +273,7 @@ impl<'a> Compilation<'a> {
             let Target::Source(id) = next.target else {
                 return Err(format!("unknown nested type {path}"));
             };
-            let definition = &self.output.types[id as usize];
+            let definition = &self.types[id as usize];
             let local = definition
                 .qualified_name
                 .rsplit('.')
@@ -303,6 +307,7 @@ impl<'a> Compilation<'a> {
                 return Err(format!("missing predefined type {k}"));
             }
             return Ok(Symbol {
+                via_alias: false,
                 key: k.into(),
                 display: head,
                 target: Target::Metadata(k.into()),
@@ -355,7 +360,7 @@ impl<'a> Compilation<'a> {
                     if self.restricted.contains(&i) {
                         return Err(format!("restricted nested type {}", s.key));
                     }
-                    current = self.output.types[i].enclosing.map(|i| i as usize);
+                    current = self.types[i].enclosing.map(|i| i as usize);
                 }
             }
             // Report each resolved component before application. If one
@@ -485,7 +490,7 @@ impl<'a> Compilation<'a> {
             }
         }
         if d.site.path != "ImplicitUsings.g.cs" {
-            self.output.imports.push(Import {
+            self.imports.push(Import {
                 site: d.site,
                 global: d.global,
                 is_static: d.is_static,
@@ -530,13 +535,12 @@ impl<'a> Compilation<'a> {
             .collect();
         let (owner, qualified_name) = match m.extension {
             None => {
-                let t = &self.output.types[m.owner];
+                let t = &self.types[m.owner];
                 (t.id, &t.qualified_name)
             }
             Some(index) => {
-                let id = (self.output.types.len() + index) as u64;
+                let id = (self.types.len() + index) as u64;
                 let group = self
-                    .output
                     .extensions
                     .get(index)
                     .filter(|g| g.id == id)
@@ -589,11 +593,11 @@ impl<'a> Compilation<'a> {
             std::mem::take(&mut self.receivers).into_iter().enumerate()
         {
             match self.signature_type(&receiver.ty, scope, Some(outer), &mut observe) {
-                Ok(s) => self.output.extensions.push(Extension {
-                    id: (self.output.types.len() + index) as u64,
+                Ok(s) => self.extensions.push(Extension {
+                    id: (self.types.len() + index) as u64,
                     qualified_name: format!(
                         "{}.extension({}{})",
-                        self.output.types[outer].qualified_name, receiver.prefix, s.display
+                        self.types[outer].qualified_name, receiver.prefix, s.display
                     ),
                     site,
                     container: outer as u64,
@@ -605,9 +609,180 @@ impl<'a> Compilation<'a> {
         for m in std::mem::take(&mut self.methods) {
             let site = m.site;
             match self.main_method(m, &mut observe) {
-                Ok(method) => self.output.mains.push(method),
+                Ok(method) => self.mains.push(method),
                 Err(detail) => self.error(site, detail),
             }
         }
+    }
+}
+
+impl<'a> Declarations<'a> {
+    fn value_scope_clear(&self, mut scope: usize, mut owner: Option<usize>, key: &str) -> bool {
+        while let Some(id) = owner {
+            let ty = &self.types[id];
+            if ty.members.iter().any(|m| m.name == key)
+                || self
+                    .primary
+                    .get(&id)
+                    .is_some_and(|names| names.as_ref().is_none_or(|set| set.contains(key)))
+            {
+                return false;
+            }
+            owner = ty.enclosing.map(|i| i as usize);
+        }
+        loop {
+            for &open in &self.scopes[scope].opens {
+                match self.opens[open].target.original_definition() {
+                    Target::Namespace(_) => {}
+                    Target::Source(i) => {
+                        let ty = &self.types[*i as usize];
+                        if ty.has_bases || ty.members.iter().any(|m| m.name == key) {
+                            return false;
+                        }
+                    }
+                    _ => return false,
+                }
+            }
+            let Some(parent) = self.scopes[scope].parent else {
+                return true;
+            };
+            scope = parent;
+        }
+    }
+
+    /// Query a node from the selected source's C# tree. As in the traversal,
+    /// the caller supplies the parser node and its original UTF-8 buffer.
+    /// Unsupported uses are errors even in a non-production source.
+    pub fn simple_name(
+        &self,
+        source: Source<'_>,
+        node: tree_sitter::Node<'_>,
+    ) -> Result<NameBinding<'a>, String> {
+        use parse::Use;
+        let file = self
+            .files
+            .get(source.relative_path)
+            .filter(|file| std::ptr::eq(file.text, source.text) || file.text == source.text)
+            .ok_or("unknown or changed source")?;
+        if source.text.get(node.byte_range()).is_none() {
+            return Err("invalid source span".into());
+        }
+        if let Some(site) = self.misplaced {
+            return Err(format!(
+                "{}: byte {}: misplaced using directive",
+                site.path, site.byte
+            ));
+        }
+        let kind = parse::use_kind(node)?;
+        let mut root = node;
+        let mut part = None;
+        let mut in_bases = false;
+        while let Some(parent) = root.parent() {
+            root = parent;
+            if root.kind() == "base_list" {
+                in_bases = true;
+            }
+            if matches!(
+                root.kind(),
+                "preproc_if" | "preproc_else" | "preproc_elif" | "extension_declaration"
+            ) {
+                return Err(format!("unsupported name scope ({})", root.kind()));
+            }
+            if matches!(
+                root.kind(),
+                "method_declaration" | "local_function_statement"
+            ) && root.child_by_field_name("type_parameters").is_some()
+            {
+                return Err("method type parameter scope".into());
+            }
+            if part.is_none()
+                && matches!(
+                    root.kind(),
+                    "class_declaration"
+                        | "struct_declaration"
+                        | "record_declaration"
+                        | "interface_declaration"
+                        | "delegate_declaration"
+                        | "enum_declaration"
+                )
+            {
+                part = file.parts.get(&root.start_byte()).copied();
+            }
+        }
+        if root.kind() != "compilation_unit"
+            || root.has_error()
+            || root.end_byte() != file.text.len()
+        {
+            return Err("invalid source tree".into());
+        }
+        let segment = match kind {
+            Use::Declaration => return Ok(NameBinding::Declaration),
+            Use::Method(call) => return self.invocation(source, call).map(NameBinding::Method),
+            Use::Type(segment) | Use::Receiver(segment) | Use::Import(segment, _) => segment,
+        };
+        let receiver = matches!(kind, Use::Receiver(_));
+        let using = matches!(kind, Use::Import(_, _));
+        let (scope, mut owner) = if let Use::Import(_, byte) = kind {
+            (
+                *file.directives.get(&byte).ok_or("missing using scope")?,
+                None,
+            )
+        } else {
+            let (scope, id) = part.ok_or("missing declaring scope")?;
+            (scope, Some(id))
+        };
+        let name = if receiver {
+            parse::receiver_name(source, segment)?
+        } else {
+            parse::name(source, segment)?
+        };
+        // Type arguments inside a base list also precede the type body.
+        if in_bases && let Some(id) = owner {
+            if self.types[id].enclosing.is_some() || !self.types[id].parameters.is_empty() {
+                return Err("unsupported base list scope".into());
+            }
+            owner = None;
+        }
+        if receiver && name.root.is_none() {
+            let head = &name.parts.first().ok_or("missing receiver")?.ident;
+            let locals = file
+                .locals
+                .get_or_init(|| parse::local_names(source, root))
+                .as_ref()
+                .map_err(Clone::clone)?;
+            if !policy::receiver_clear(
+                locals.contains(head),
+                self.value_scope_clear(scope, owner, head),
+            ) {
+                return Err(format!("possible value shadows {head}"));
+            }
+        }
+        // A source or metadata type in a non-final position would require
+        // value-member lookup. Do not reinterpret its members as namespaces.
+        if receiver && name.parts.len() > 1 {
+            let mut prefix = self.first(&name, scope, owner, false)?;
+            for part in name.parts.iter().skip(1) {
+                if !matches!(prefix.target, Target::Namespace(_)) {
+                    return Err(format!("unsupported value qualifier {}", prefix.key));
+                }
+                prefix = self.member(scope, &prefix, &part.key())?;
+            }
+        }
+        let symbol = self.resolve(&name, scope, owner, using, None)?;
+        Ok(match symbol.target {
+            Target::Namespace(ns)
+                if receiver
+                    || using
+                    || segment
+                        .parent()
+                        .is_some_and(|p| p.kind() == "qualified_name") =>
+            {
+                NameBinding::Namespace(ns)
+            }
+            Target::Namespace(ns) => return Err(format!("expected type, found namespace {ns}")),
+            Target::Parameter { .. } if receiver => return Err("type parameter receiver".into()),
+            ty if symbol.via_alias => NameBinding::Alias(ty),
+            ty => NameBinding::Type(ty),
+        })
     }
 }

@@ -2,7 +2,7 @@
 //! have a per-source namespace index. Nested types use the actual parent ID.
 use super::*;
 
-impl<'a> Compilation<'a> {
+impl<'a> Declarations<'a> {
     pub(super) fn get(&self, scope: usize, path: &str) -> Option<&Symbol> {
         let local = self
             .local
@@ -26,7 +26,7 @@ impl<'a> Compilation<'a> {
 
     pub(super) fn contains_local(&self, t: &Target) -> bool {
         match t {
-            Target::Source(i) => self.output.types[*i as usize].file_scope.is_some(),
+            Target::Source(i) => self.types[*i as usize].file_scope.is_some(),
             Target::Constructed {
                 definition,
                 containing,
@@ -47,7 +47,7 @@ impl<'a> Compilation<'a> {
     pub(super) fn finish_visibility(&mut self) {
         // A child can precede the part that gives its owner file scope.
         // IDs are allocated parent first, including for merged types.
-        let types = &mut self.output.types;
+        let types = &mut self.types;
         for i in 0..types.len() {
             if let Some(parent) = types[i].enclosing {
                 types[i].file_scope = types[parent as usize].file_scope;
@@ -92,14 +92,14 @@ impl<'a> Compilation<'a> {
             let ordinary = self.index.get(&path).copied();
             let same_source = ordinary.is_some_and(|i| {
                 matches!(self.symbols[i].target, Target::Source(id)
-                    if self.output.types[id as usize].parts[0].path == def.parts[0].path)
+                    if self.types[id as usize].parts[0].path == def.parts[0].path)
             });
             policy::declaration_group(local, ordinary, def.file_scope.is_some(), same_source)
         };
         if let Some(i) = prior {
             match self.symbols[i].target {
                 Target::Source(id) => {
-                    let other = &mut self.output.types[id as usize];
+                    let other = &mut self.types[id as usize];
                     if !policy::merge_parts(
                         other.partial,
                         def.partial,
@@ -132,7 +132,7 @@ impl<'a> Compilation<'a> {
                 _ => return Err(format!("invalid definition for {path}")),
             }
         }
-        let id = self.output.types.len();
+        let id = self.types.len();
         def.id = id as u64;
         let symbol = self.symbols.len();
         if let Some(parent) = def.enclosing {
@@ -149,12 +149,13 @@ impl<'a> Compilation<'a> {
             self.index.insert(path.clone(), symbol);
         }
         self.symbols.push(Symbol {
+            via_alias: false,
             key: path.clone(),
             display: def.qualified_name.clone(),
             target: Target::Source(def.id),
         });
         self.keys.push(path);
-        self.output.types.push(def);
+        self.types.push(def);
         Ok(id)
     }
 }

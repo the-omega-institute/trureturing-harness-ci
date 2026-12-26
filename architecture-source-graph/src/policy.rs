@@ -563,4 +563,16 @@ pub fn local_route(parents: &[usize], scope: usize) -> (out: Option<Vec<usize>>)
     Some(path)
 }
 
+pub fn receiver_clear(local: bool, members_clear: bool) -> (ok: bool)
+    ensures ok == (!local && members_clear),
+{
+    !local && members_clear
+}
+
+pub fn literal_value(named: bool, by_reference: bool, encoded: bool) -> (ok: bool)
+    ensures ok == (!named && !by_reference && !encoded),
+{
+    !(named || by_reference || encoded)
+}
+
 } // verus!

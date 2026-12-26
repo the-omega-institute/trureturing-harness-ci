@@ -294,7 +294,7 @@ impl<'a> Input<'a, '_> {
     }
 }
 
-impl<'a> Compilation<'a> {
+impl<'a> Declarations<'a> {
     pub(super) fn parse(
         &mut self,
         parser: &mut Parser,
@@ -336,9 +336,22 @@ impl<'a> Compilation<'a> {
     }
 
     fn visit(&mut self, input: &Input<'a, '_>, body: Node<'_>, scope: usize, owner: Option<usize>) {
+        let mut past_imports = false;
         for n in children(body) {
             if body.child_by_field_name("name") == Some(n) {
                 continue;
+            }
+            if owner.is_none() && self.entry_plan.is_none() {
+                if n.kind() == "using_directive" {
+                    if past_imports {
+                        self.misplaced.get_or_insert(input.site(n));
+                    }
+                    if let Some(file) = self.files.get_mut(input.path) {
+                        file.directives.insert(n.start_byte(), scope);
+                    }
+                } else if !n.kind().starts_with("preproc_") {
+                    past_imports = true;
+                }
             }
             if self.entry_plan.is_none()
                 && let Some(id) = owner
@@ -428,7 +441,7 @@ impl<'a> Compilation<'a> {
                     }
                     Some(input.path)
                 } else {
-                    owner.and_then(|i| self.output.types[i].file_scope)
+                    owner.and_then(|i| self.types[i].file_scope)
                 };
                 let simple = id(s, field(n, "name")?)?;
                 let mut parameters = Vec::new();
@@ -443,7 +456,7 @@ impl<'a> Compilation<'a> {
                 }
                 let parent = owner.map_or_else(
                     || display_path(&self.scopes[scope].prefix),
-                    |id| self.output.types[id].qualified_name.clone(),
+                    |id| self.types[id].qualified_name.clone(),
                 );
                 let parameter_names = parameters.iter().map(|p| escaped(p)).collect::<Vec<_>>();
                 let qualified_name =
@@ -472,9 +485,25 @@ impl<'a> Compilation<'a> {
                 )?;
                 if let Some(plan) = &mut self.entry_plan {
                     plan.parts.entry(index).or_default().push(scope);
+                } else if let Some(file) = self.files.get_mut(input.path) {
+                    file.parts.insert(n.start_byte(), (scope, index));
+                    if let Some(list) = children(n).find(|c| c.kind() == "parameter_list") {
+                        let names = self
+                            .primary
+                            .entry(index)
+                            .or_insert_with(|| Some(HashSet::new()));
+                        match local_names(s, list) {
+                            Ok(found) => {
+                                if let Some(set) = names {
+                                    set.extend(found);
+                                }
+                            }
+                            Err(_) => *names = None,
+                        }
+                    }
                 }
                 if let Some(list) = children(n).find(|c| c.kind() == "base_list") {
-                    self.output.types[index].has_bases = true;
+                    self.types[index].has_bases = true;
                     for base in children(list) {
                         if let Some(plan) = &mut self.entry_plan {
                             plan.bases.entry(index).or_default().push(entries::Parent {
@@ -496,8 +525,7 @@ impl<'a> Compilation<'a> {
                     let private = modifiers.contains(&"private");
                     if let Some(plan) = &mut self.entry_plan {
                         let access = plan.access.entry(index).or_default();
-                        access.interface_owner =
-                            self.output.types[outer].kind == "interface_declaration";
+                        access.interface_owner = self.types[outer].kind == "interface_declaration";
                         access.parts = policy::add_access(
                             access.parts,
                             public,
@@ -515,7 +543,7 @@ impl<'a> Compilation<'a> {
             }
             "method_declaration" => {
                 let owner = owner.ok_or("missing method owner")?;
-                let interface = self.output.types[owner].kind == "interface_declaration";
+                let interface = self.types[owner].kind == "interface_declaration";
                 if let Some(method) = input.method(n, scope, owner, interface, None)? {
                     self.methods.push(method);
                 }
@@ -558,7 +586,7 @@ impl<'a> Compilation<'a> {
                 }
             }
             "global_statement" => {
-                self.output.globals.push(site);
+                self.globals.push(site);
                 if let Some(plan) = &mut self.entry_plan {
                     plan.statements.push(scope);
                 }
@@ -587,4 +615,202 @@ impl<'a> Compilation<'a> {
         }
         Ok(())
     }
+}
+
+/// Keep value declarations separate from type lookup. A possible local
+/// shadow anywhere in this file makes the expression query conservative.
+/// A parameter list is also scanned separately for cross-part shadows.
+pub(super) fn local_names(s: Source<'_>, root: Node<'_>) -> Result<HashSet<String>, String> {
+    let mut names = HashSet::new();
+    let mut cursor = root.walk();
+    loop {
+        let n = cursor.node();
+        match n.kind() {
+            "implicit_parameter" => {
+                // This token is not an identifier node in the C# grammar.
+                let raw = s.text(n).trim_start_matches('@');
+                if !raw.is_ascii() || raw.contains('\\') {
+                    return Err("unsupported implicit lambda parameter".into());
+                }
+                names.insert(raw.to_owned());
+            }
+            "foreach_statement" | "query_expression" | "parenthesized_variable_designation" => {
+                // Some range and deconstruction variables do not have a
+                // dedicated name field. Treat each direct identifier as local.
+                for label in children(n).filter(|c| c.kind() == "identifier") {
+                    names.insert(id(s, label)?);
+                }
+            }
+            "parameter"
+            | "parameter_list"
+            | "bracketed_parameter_list"
+            | "variable_declarator"
+            | "local_function_statement"
+            | "catch_declaration"
+            | "declaration_expression"
+            | "declaration_pattern"
+            | "list_pattern"
+            | "var_pattern"
+            | "recursive_pattern"
+            | "from_clause"
+            | "join_clause"
+            | "join_into_clause"
+            | "let_clause"
+            | "receiver_parameter" => {
+                if let Some(label) = n.child_by_field_name("name") {
+                    names.insert(id(s, label)?);
+                }
+            }
+            "accessor_declaration" => {
+                names.insert("value".into());
+            }
+            "preproc_if" | "preproc_define" | "preproc_undef" => {
+                return Err("conditional local scope".into());
+            }
+            _ => {}
+        }
+        if cursor.goto_first_child() {
+            continue;
+        }
+        while !cursor.goto_next_sibling() {
+            if !cursor.goto_parent() {
+                return Ok(names);
+            }
+        }
+    }
+}
+
+fn is_receiver(n: Node<'_>) -> bool {
+    n.parent().is_some_and(|p| {
+        p.kind() == "member_access_expression"
+            && token(p, ".")
+            && p.child_by_field_name("expression") == Some(n)
+    })
+}
+
+/// In an expression a dotted chain can cross from namespaces into values.
+/// Only namespace prefixes are eligible for the type-only lookup below.
+pub(super) fn receiver_name(s: Source<'_>, mut n: Node<'_>) -> Result<Name, String> {
+    let mut tail = Vec::new();
+    while n.kind() == "member_access_expression" {
+        if !token(n, ".") {
+            return Err("unsupported qualifier operator".into());
+        }
+        let part = field(n, "name")?;
+        if part.kind() != "identifier" {
+            return Err("unsupported qualified type arguments".into());
+        }
+        tail.push(Part {
+            ident: id(s, part)?,
+            arguments: vec![],
+        });
+        n = field(n, "expression")?;
+    }
+    if !matches!(n.kind(), "identifier" | "alias_qualified_name") {
+        return Err("unsupported receiver expression".into());
+    }
+    let mut out = name(s, n)?;
+    out.parts.extend(tail.into_iter().rev());
+    Ok(out)
+}
+
+pub(super) enum Use<'t> {
+    Declaration,
+    Import(Node<'t>, usize),
+    Type(Node<'t>),
+
+    Receiver(Node<'t>),
+    Method(Node<'t>),
+}
+
+/// Classify the requested segment, not the last name of the entire chain.
+/// For N.Box<A>.Item the three type queries keep distinct syntax extents.
+pub(super) fn use_kind(n: Node<'_>) -> Result<Use<'_>, String> {
+    if !matches!(n.kind(), "identifier" | "generic_name") {
+        return Err(format!("unsupported simple name ({})", n.kind()));
+    }
+    let parent = n.parent().ok_or("missing name context")?;
+    let named = parent.child_by_field_name("name") == Some(n);
+    if named
+        && matches!(
+            parent.kind(),
+            "class_declaration"
+                | "struct_declaration"
+                | "interface_declaration"
+                | "enum_declaration"
+                | "record_declaration"
+                | "delegate_declaration"
+                | "method_declaration"
+                | "property_declaration"
+                | "constructor_declaration"
+                | "local_function_statement"
+                | "parameter"
+                | "type_parameter"
+                | "variable_declarator"
+                | "using_directive"
+                | "event_declaration"
+                | "enum_member_declaration"
+                | "tuple_element"
+        )
+    {
+        return Ok(Use::Declaration);
+    }
+    if parent.kind() == "member_access_expression" {
+        if !token(parent, ".") {
+            return Err("unsupported member access operator".into());
+        }
+        if parent.child_by_field_name("expression") == Some(n) {
+            return Ok(Use::Receiver(n));
+        }
+        if named
+            && let Some(call) = parent.parent()
+            && call.kind() == "invocation_expression"
+            && call.child_by_field_name("function") == Some(parent)
+        {
+            return Ok(Use::Method(call));
+        }
+        if named && is_receiver(parent) {
+            return Ok(Use::Receiver(parent));
+        }
+        return Err("unbound member name".into());
+    }
+    let segment = if named && matches!(parent.kind(), "qualified_name" | "alias_qualified_name") {
+        parent
+    } else {
+        n
+    };
+    if segment.kind() == "alias_qualified_name" && is_receiver(segment) {
+        return Ok(Use::Receiver(segment));
+    }
+    let mut current = segment;
+    while let Some(p) = current.parent() {
+        match p.kind() {
+            "qualified_name" if p.child_by_field_name("qualifier") == Some(current) => {}
+            "namespace_declaration" | "file_scoped_namespace_declaration"
+                if p.child_by_field_name("name") == Some(current) =>
+            {
+                return Ok(Use::Declaration);
+            }
+            // The census consumes a static or alias directive's terminal
+            // symbol from imports. Other segments need their own lookups.
+            "using_directive"
+                if segment != current
+                    || (p.child_by_field_name("name").is_none() && !token(p, "static")) =>
+            {
+                return Ok(Use::Import(segment, p.start_byte()));
+            }
+            "base_list" => return Ok(Use::Type(segment)),
+            "type_argument_list" => return Ok(Use::Type(segment)),
+            "array_type" | "nullable_type" | "pointer_type" | "ref_type" | "scoped_type"
+                if p.child_by_field_name("type") == Some(current) => {}
+            _ if p.child_by_field_name("type") == Some(current)
+                || p.child_by_field_name("returns") == Some(current) =>
+            {
+                return Ok(Use::Type(segment));
+            }
+            _ => break,
+        }
+        current = p;
+    }
+    Err(format!("unbound name in {}", parent.kind()))
 }

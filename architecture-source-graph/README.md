@@ -209,6 +209,46 @@ and receiver, including those outside the entry dependencies.
   have different domains. Do not use one to recover a failed query on the
   other.
 
+### Individual name and invocation queries
+
+The [type policy](https://github.com/the-omega-institute/trureturing-tools/blob/372fa6de8bc85967fceddb2be5e3226894c80fa1/tools/tests/StrataLint.ArchitectureTests/ProductionReachability/ProductionTestOnlyTypePolicy.cs#L120-L175)
+queries each simple name separately from each invocation. Keep the strict
+`Declarations` index unchanged while querying it. Pass the selected
+`Source` and a node parsed from that exact text with the same C# grammar.
+The caller owns this pairing. The graph checks the path, selected text,
+span and root. Each type part retains its lexical scope. A site locates
+syntax in that scope and cannot identify the symbol on its own.
+
+* `simple_name` takes an identifier or the entire generic name. It
+  distinguishes declaration tokens, namespaces, types, type aliases and
+  supported method names. Resolve each segment independently. In
+  `N.Box<X>.Item`, query `Box<X>` to retain the application and query
+  `Item` to retain its constructed owner. For either a type or an alias
+  to a type, project only `Target::Source` from `original_definition()`
+  into a source reference. The consumer takes the final source type of
+  a static or alias directive directly from `imports`.
+* `invocation` takes the whole invocation expression. It binds an ordinary
+  static method on a named source class, including access through a type
+  alias or namespace. Arguments must be positional string, character,
+  Boolean or decimal Int32 literals with known metadata and exact parameter
+  types. A call with no arguments is also supported. `F.Id("x")` can
+  contribute a type reference through `F`. The ordinary method contributes
+  no extension edge. An exact collision retains all equally good candidates
+  and contributes no method edge.
+* In expression context the graph conservatively checks possible local
+  declarations across the file, members of enclosing types, primary
+  parameters on other parts and open static imports. An unrelated local
+  with the same name can therefore cause an error. Type positions use
+  type lookup, including a separate scope for base lists. Conditional
+  scopes, unresolved method groups, general value or inherited lookup,
+  extension dispatch and implicit argument conversions remain outside
+  these queries. Propagate an error with the caller's original path and
+  byte offset. Never turn an unsupported query into a null symbol.
+
+The reference inventory is a caller input. Supplemental assemblies can
+change which imports bind. A successful comparison using extra metadata
+does not establish the historical runtime reference set.
+
 ### Static extension calls in a bound scope
 
 Use `Declarations::static_extension_call` for C# 14 static methods after
@@ -263,19 +303,20 @@ exact matches and unsupported receivers return an error. A failed member
 query cannot supply an empty reference set. A signature outside the
 supported subset does not invalidate unrelated declarations or Main sites.
 
-The strict query checks simple base names on a class that declares Main. It
-does not bind a general inheritance graph, arbitrary member signatures,
-method bodies, simple-name uses or invocation expressions. It rejects
-unsupported declaration contexts including conditional type declarations,
+The strict query checks simple base names on a class that declares Main.
+General inheritance, arbitrary member signatures and method bodies remain
+outside its scope. Use the individual queries above for supported
+occurrences. Unsupported contexts include conditional type declarations,
 nested file modifiers, inherited name lookup, restricted nested targets,
 implicit generic owners of nested types, unbound type arguments, array
 aliases, generic or partial Main methods and unsupported parameter
 modifiers.
-The declaration facts cannot populate complete `BoundFile` rows. General
-overload resolution, discovering extension scopes and determining lexical
-containment remain open under #1044. Until
-the full traversal is available the #1028 resolver must return an error.
-Keep that message on the observation that supplies the identity and status.
+
+The #1028 traversal owns lexical attribution and visits the entire input.
+It still needs general expression binding, overload resolution and
+extension scope discovery under #1044. An unresolved site invalidates the
+whole census. Keep the first error message on the observation that
+supplies the identity and status.
 
 ## Verification and delivery
 
@@ -298,9 +339,12 @@ direct array element condition. The entry projection verifies static
 filtering, receiver position, scoped value eligibility, aggregation of
 accessibility across parts, visibility from those facts, global import
 retention and the complete path from each chosen lexical scope to the
-root. Verus checks these decisions on supplied facts.
+root. For use queries the production checks require both local and member
+clearance for an unqualified receiver and reject named, by-reference or
+encoded literal arguments. Verus checks these decisions on supplied facts.
 
-The proof trusts parsing, modifier extraction and position collection,
+The proof trusts parsing, node and buffer pairing, shadow and literal
+classification, modifier extraction and position collection,
 escape decoding, scope and delegate lookup, member extraction,
 applicability flags, constructing and interning targets, propagating
 visibility to nested types, reference authority, selecting dependency

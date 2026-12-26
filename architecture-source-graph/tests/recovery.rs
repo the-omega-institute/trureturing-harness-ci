@@ -556,3 +556,364 @@ fn partial_then_file_cannot_supply_a_spurious_unique_member() {
         assert_eq!(receiver.exact_static_call("b.cs", "M", &[]), Ok(expected));
     }
 }
+
+mod uses {
+    use super::*;
+    use architecture_source_graph::binding::NameBinding;
+    use tree_sitter::{Node, Parser, Tree};
+
+    fn parse(source: Source<'_>) -> Tree {
+        let mut parser = Parser::new();
+        parser
+            .set_language(&tree_sitter_c_sharp::LANGUAGE.into())
+            .unwrap();
+        let tree = parser.parse(source.text, None).unwrap();
+        assert!(
+            !tree.root_node().has_error(),
+            "{}",
+            tree.root_node().to_sexp()
+        );
+        tree
+    }
+
+    fn at<'a>(tree: &'a Tree, source: Source<'_>, text: &str, kind: &str) -> Node<'a> {
+        let start = site(source, text).byte;
+        let mut n = tree
+            .root_node()
+            .named_descendant_for_byte_range(start, start + 1)
+            .unwrap();
+        while n.kind() != kind {
+            n = n
+                .parent()
+                .unwrap_or_else(|| panic!("missing {kind} at {text}"));
+        }
+        assert_eq!(n.start_byte(), start);
+        n
+    }
+
+    const LIB: Source<'_> = Source {
+        relative_path: "lib.cs",
+        text: "namespace N; public static class Api {
+            public static int Read(string s) => 0;
+            public static int Read(int n) => 1;
+        }",
+    };
+
+    #[test]
+    fn the_same_occurrence_tracks_the_selected_alias_and_signature() {
+        let other = file(
+            "other.cs",
+            "namespace M; public static class Api {
+            public static int Read(int n) => 2; }",
+        );
+        let s = file("use.cs", "class C { int π() => F.Read(42); }");
+        let tree = parse(s);
+        let receiver = at(&tree, s, "F.Read", "identifier");
+        let method = at(&tree, s, "Read", "identifier");
+        let call = at(&tree, s, "F.Read", "invocation_expression");
+        for (ns, def, expected) in [("N", 0, LIB), ("M", 1, other), ("N", 0, LIB)] {
+            let alias = format!("global using F={ns}.Api;");
+            let d = declarations(&[LIB, other, s, file("aliases.cs", &alias)], "", REFS).unwrap();
+            assert_eq!(
+                d.simple_name(s, receiver),
+                Ok(NameBinding::Alias(Target::Source(def)))
+            );
+            let target = site(expected, "public static int Read(int");
+            assert_eq!(
+                d.simple_name(s, method),
+                Ok(NameBinding::Method(StaticBinding::Bound(target)))
+            );
+            assert_eq!(d.invocation(s, call), Ok(StaticBinding::Bound(target)));
+            assert!(d.simple_name(file("wrong.cs", s.text), receiver).is_err());
+            assert!(d.invocation(file("use.cs", "class C {}"), call).is_err());
+        }
+    }
+
+    #[test]
+    fn each_partial_declaration_uses_its_own_scope_and_closed_types() {
+        let defs = file(
+            "defs.cs",
+            "namespace N; class Box<T>{public class Item{}} class A{} class B{}",
+        );
+        let a = file("a.cs", "using X=N.A; partial class Q { N.Box<X>.Item a; }");
+        let b = file("b.cs", "using X=N.B; partial class Q { N.Box<X>.Item b; }");
+        let d = declarations(&[defs, a, b], "", REFS).unwrap();
+        for (s, id) in [(a, 2), (b, 3)] {
+            let tree = parse(s);
+            let query = |needle, kind| d.simple_name(s, at(&tree, s, needle, kind));
+            assert_eq!(
+                query("N.Box", "identifier"),
+                Ok(NameBinding::Namespace("N".into()))
+            );
+            assert_eq!(
+                query("X>", "identifier"),
+                Ok(NameBinding::Alias(Target::Source(id)))
+            );
+            let applied = Target::Constructed {
+                definition: Box::new(Target::Source(0)),
+                containing: None,
+                arguments: vec![Target::Source(id)],
+            };
+            assert_eq!(
+                query("Box<X>", "generic_name"),
+                Ok(NameBinding::Type(applied.clone()))
+            );
+            assert_eq!(
+                query("Item", "identifier"),
+                Ok(NameBinding::Type(Target::Constructed {
+                    definition: Box::new(Target::Source(1)),
+                    containing: Some(Box::new(applied)),
+                    arguments: vec![]
+                }))
+            );
+            assert!(query("Box<X>", "identifier").is_err());
+        }
+    }
+
+    #[test]
+    fn only_type_tokens_supply_type_edges() {
+        let s = file(
+            "a.cs",
+            "class Read {} class C { (int Read, Read x) field; object p = N.Api.Read; }",
+        );
+        let d = declarations(&[LIB, s], "", REFS).unwrap();
+        let tree = parse(s);
+        let query = |text| d.simple_name(s, at(&tree, s, text, "identifier"));
+        for token in ["Read {}", "Read,", "x)", "field;"] {
+            assert_eq!(query(token), Ok(NameBinding::Declaration));
+        }
+        assert_eq!(query("Read x"), Ok(NameBinding::Type(Target::Source(1))));
+        assert_eq!(query("Api.Read"), Ok(NameBinding::Type(Target::Source(0))));
+        assert!(query("Read;").is_err());
+    }
+
+    #[test]
+    fn possible_values_do_not_become_type_receivers() {
+        for body in [
+            "void M(object @F) { F.Read(1); }",
+            "void M(object F\\u200C) { F.Read(1); }",
+            "void M() { var F = x; F.Read(1); }",
+            "void M() { foreach(var F in xs) F.Read(1); }",
+            "void M() { var q = xs.Select(F => F.Read(1)); }",
+            "void M() { var q = from F in xs select F.Read(1); }",
+            "void M() { if (x is V F) F.Read(1); }",
+            "void M<F>() { F.Read(1); }",
+        ] {
+            let text = format!("using F=N.Api; class C {{ {body} }}");
+            let s = file("use.cs", &text);
+            let tree = parse(s);
+            let d = declarations(&[LIB, s], "", REFS).unwrap();
+            assert!(
+                d.simple_name(s, at(&tree, s, "F.Read", "identifier"))
+                    .is_err(),
+                "{body}"
+            );
+            assert!(
+                d.invocation(s, at(&tree, s, "F.Read", "invocation_expression"))
+                    .is_err(),
+                "{body}"
+            );
+        }
+    }
+
+    #[test]
+    fn value_members_on_other_parts_block_a_type_receiver() {
+        let s = file(
+            "use.cs",
+            "using F=N.Api; partial class C { int M() => F.Read(1); }",
+        );
+        let tree = parse(s);
+        let call = at(&tree, s, "F.Read", "invocation_expression");
+        for shadow in [
+            "partial class C { object F; }",
+            "partial class C(object F) {}",
+        ] {
+            let d = declarations(&[LIB, s, file("part.cs", shadow)], "", REFS).unwrap();
+            assert!(d.invocation(s, call).is_err(), "{shadow}");
+        }
+        let d = declarations(&[LIB, s], "", REFS).unwrap();
+        assert_eq!(
+            d.invocation(s, call),
+            Ok(StaticBinding::Bound(site(
+                LIB,
+                "public static int Read(int"
+            )))
+        );
+    }
+
+    #[test]
+    fn unbound_arguments_and_absent_literal_metadata_are_not_null_symbols() {
+        for arg in [
+            "x",
+            "null",
+            "1L",
+            "2147483648",
+            "ref x",
+            "s: \"t\"",
+            "\"t\"u8",
+            "false",
+        ] {
+            let text = format!("class Q {{ int X() => N.Api.Read({arg}); }}");
+            let s = file("q.cs", &text);
+            let tree = parse(s);
+            let d = declarations(&[LIB, s], "", REFS).unwrap();
+            assert!(
+                d.invocation(s, at(&tree, s, "N.Api", "invocation_expression"))
+                    .is_err(),
+                "{arg}"
+            );
+        }
+        let s = file(
+            "q.cs",
+            r#"class Q { int X() => global::N.Api.Read(/*a*/ "hi"); }"#,
+        );
+        let tree = parse(s);
+        let call = at(&tree, s, "global", "invocation_expression");
+        let missing = declarations(&[LIB, s], "", &["System.Int32"]).unwrap();
+        assert!(
+            missing
+                .invocation(s, call)
+                .unwrap_err()
+                .contains("missing literal type System.String")
+        );
+        let d = declarations(&[LIB, s], "", REFS).unwrap();
+        assert_eq!(
+            d.invocation(s, call),
+            Ok(StaticBinding::Bound(site(
+                LIB,
+                "public static int Read(string"
+            )))
+        );
+    }
+
+    #[test]
+    fn recovered_overload_collision_preserves_both_candidates_and_recovers() {
+        let extra = file(
+            "dup.cs",
+            "namespace N; static class Api { public static int Read(int a) => a; }",
+        );
+        let s = file("use.cs", "class Q { int X() => N.Api.Read(1); }");
+        let tree = parse(s);
+        let call = at(&tree, s, "N.Api", "invocation_expression");
+        for (l, r) in [(LIB, extra), (extra, LIB)] {
+            let d = declarations(&[l, r, s], "", REFS).unwrap();
+            let candidates = [l, r].map(|f| site(f, "public static int Read(int"));
+            assert_eq!(
+                d.invocation(s, call),
+                Ok(StaticBinding::Ambiguous(candidates.into()))
+            );
+            let reduced = declarations(&[l, s], "", REFS).unwrap();
+            assert_eq!(
+                reduced.invocation(s, call),
+                Ok(StaticBinding::Bound(candidates[0]))
+            );
+        }
+    }
+
+    #[test]
+    fn a_misplaced_directive_cannot_establish_a_binding() {
+        let s = file(
+            "a.cs",
+            "class A {} using F=N.Api; class Q { int X() => F.Read(1); }",
+        );
+        let tree = parse(s);
+        let d = declarations(&[LIB, s], "", REFS).unwrap();
+        assert_eq!(d.imports[0].target, Target::Source(0));
+        assert!(
+            d.simple_name(s, at(&tree, s, "F.Read", "identifier"))
+                .unwrap_err()
+                .contains("misplaced using")
+        );
+    }
+
+    #[test]
+    fn a_base_argument_precedes_the_nested_type_scope() {
+        let s = file(
+            "a.cs",
+            "class K {} class Base<T>{} class C:Base<K>{ public class K{} K field; }",
+        );
+        let tree = parse(s);
+        let d = declarations(&[s], "", REFS).unwrap();
+        for (needle, id) in [("K>", 0), ("K field", 3)] {
+            assert_eq!(
+                d.simple_name(s, at(&tree, s, needle, "identifier")),
+                Ok(NameBinding::Type(Target::Source(id)))
+            );
+        }
+    }
+
+    #[test]
+    fn alias_visibility_is_checked_at_each_use() {
+        let local = file(
+            "a.cs",
+            "global using F=Hidden; file class Hidden{} class A { F first; }",
+        );
+        let foreign = file("b.cs", "class B { F second; }");
+        let d = declarations(&[local, foreign], "", REFS).unwrap();
+        assert_eq!(
+            d.simple_name(local, at(&parse(local), local, "F first", "identifier")),
+            Ok(NameBinding::Alias(Target::Source(0)))
+        );
+        assert!(
+            d.simple_name(
+                foreign,
+                at(&parse(foreign), foreign, "F second", "identifier")
+            )
+            .is_err()
+        );
+    }
+
+    #[test]
+    fn ordinary_lookup_must_not_infer_an_extension_tier() {
+        use architecture_source_graph::binding::ExtensionBinding;
+        let s = file(
+            "a.cs",
+            "class R {} static class E { extension(R) {public static int Get()=>0;} }
+                class C { int M()=>R.Get(); }",
+        );
+        let tree = parse(s);
+        let d = declarations(&[s], "", REFS).unwrap();
+        let receiver = Target::Source(0);
+        assert_eq!(
+            d.simple_name(s, at(&tree, s, "R.Get", "identifier")),
+            Ok(NameBinding::Type(receiver.clone()))
+        );
+        assert!(
+            d.invocation(s, at(&tree, s, "R.Get", "invocation_expression"))
+                .is_err()
+        );
+        assert!(matches!(
+            d.static_extension_call(s.relative_path,&[1],&receiver,"Get",&[]),
+            Ok(ExtensionBinding::Bound(site)) if site.group == d.extensions[0].id
+        ));
+    }
+
+    #[test]
+    fn checked_literal_kinds_select_only_identity_conversions() {
+        let s = file(
+            "a.cs",
+            r#"class Api {
+            internal static void Send(bool b, char c, string s){}
+            void M(){ Api.Send(false, 'a', @"xy"); }
+        }"#,
+        );
+        let refs = ["System.Boolean", "System.Char", "System.String"];
+        let tree = parse(s);
+        let call = at(&tree, s, "Api.Send", "invocation_expression");
+        for missing in 0..refs.len() {
+            let mut subset = refs.to_vec();
+            subset.remove(missing);
+            assert!(
+                declarations(&[s], "", &subset)
+                    .unwrap()
+                    .invocation(s, call)
+                    .is_err()
+            );
+        }
+        let d = declarations(&[s], "", &refs).unwrap();
+        assert_eq!(
+            d.invocation(s, call),
+            Ok(StaticBinding::Bound(site(s, "internal static")))
+        );
+    }
+}
