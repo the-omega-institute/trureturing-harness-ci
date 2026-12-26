@@ -1,7 +1,7 @@
 use crate::{
-    Failure, File, Result, exists, git, links, order,
+    Failure, File, Result, git, inventory_file, links, order,
     policy::{self, Probe},
-    read_body, release, supports_file,
+    probe_root, read_body, release, supports_file,
 };
 use std::{
     collections::{HashMap, HashSet},
@@ -43,7 +43,7 @@ pub(super) fn ancestors(root: &Path, path: &str, inspected: &mut HashSet<String>
 }
 
 pub(super) fn read(root: &Path, git: &dyn git::Git) -> Result<Vec<File>> {
-    let base = std::path::absolute(root).map_err(|e| Failure::io(root, e))?;
+    let base = probe_root(root)?;
     let index = git::index(&base, git)?;
     let mut names = git::others(&base, git)?;
     let release = release::members(&base)?;
@@ -134,13 +134,6 @@ pub(super) fn read(root: &Path, git: &dyn git::Git) -> Result<Vec<File>> {
     links::validate(&base, &names, &effective, &aliases, &docs, &mut inspected)?;
     Ok(names
         .iter()
-        .filter_map(|name| {
-            let full_path = root.join(name);
-            let live = effective.contains(name.as_str());
-            policy::present(live, live && exists(&full_path)).then(|| File {
-                relative_path: name.clone(),
-                full_path,
-            })
-        })
+        .filter_map(|name| inventory_file(root, &base, name, effective.contains(name.as_str())))
         .collect())
 }

@@ -14,6 +14,19 @@ pub(super) fn members(root: &Path) -> Result<HashMap<String, bool>> {
         return Ok(files);
     }
     let data = read_body(&pin)?;
+    if let Some(i) = policy::depth_error(&data) {
+        let container = if data[i] == b'[' { "array" } else { "object" };
+        let mut lines = data[..i].split(|&b| b == b'\n');
+        let column = lines.next_back().unwrap_or_default().len();
+        let line = lines.count();
+        return Err(Failure::new(
+            FailureKind::Json,
+            format!(
+                "{}: The maximum configured depth of 64 has been exceeded. Cannot read next JSON {container}. LineNumber: {line} | BytePositionInLine: {column}.",
+                pin.display()
+            ),
+        ));
+    }
     let value: serde_json::Value = serde_json::from_slice(&data)
         .map_err(|e| Failure::new(FailureKind::Json, format!("{}: {e}", pin.display())))?;
     let object = value

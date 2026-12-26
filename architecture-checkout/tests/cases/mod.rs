@@ -12,6 +12,7 @@ struct Listing {
     other: Vec<u8>,
     failure: Option<(usize, &'static [u8])>,
     calls: Cell<usize>,
+    expected_root: Option<PathBuf>,
 }
 
 impl Listing {
@@ -28,7 +29,15 @@ impl Listing {
 }
 
 impl git::Git for Listing {
-    fn run(&self, _: &Path, args: &[&str], receive: &mut git::Sink<'_>) -> Result<(bool, Vec<u8>)> {
+    fn run(
+        &self,
+        root: &Path,
+        args: &[&str],
+        receive: &mut git::Sink<'_>,
+    ) -> Result<(bool, Vec<u8>)> {
+        if let Some(expected) = &self.expected_root {
+            assert_eq!(root.as_os_str(), expected.as_os_str());
+        }
         let call = self.calls.get();
         self.calls.set(call + 1);
         let data = match call {
@@ -693,4 +702,123 @@ fn pipe_backed_pin_and_archive_cannot_supply_a_release_body() {
     fs::remove_file(&path).unwrap();
     archive(root, &["tools/x"]);
     assert!(tracked(root, &Listing::default()).unwrap().is_empty());
+}
+
+#[test]
+fn pin_depth_counts_containers_before_selection_and_archive_access() {
+    let dir = tempdir().unwrap();
+    let root = dir.path();
+    let path = archive(root, &["tools/run"]);
+    write(root, "tools/run", b"body");
+    fs::set_permissions(root.join("tools/run"), fs::Permissions::from_mode(0o755)).unwrap();
+    let digest = path
+        .file_name()
+        .unwrap()
+        .to_str()
+        .unwrap()
+        .strip_suffix(".tar.gz")
+        .unwrap();
+    let body = fs::read(&path).unwrap();
+    let routes = || {
+        [
+            project(root, &Listing::default()),
+            declared(root, root, &[], "D5", &Listing::default()),
+            tracked(root, &Listing::default()),
+        ]
+    };
+    let normal = routes();
+    assert!(normal.iter().all(Result::is_ok));
+    // Duplicate property names still contribute to the depth of the original token stream.
+    let pin = |prefix: &str, suffix: &str, n: usize| {
+        let extra = format!("{}0{}", prefix.repeat(n), suffix.repeat(n));
+        let escaped = serde_json::to_string(&r#"["\\\"{}]"#.repeat(100)).unwrap();
+        write(
+            root,
+            PIN,
+            format!(r#"{{"text":{escaped},"sha256":"{digest}","extra":{extra},"extra":null}}"#)
+                .as_bytes(),
+        );
+    };
+    for (open, close, kind) in [("[", "]", "array"), (r#"{"k":"#, "}", "object")] {
+        pin(open, close, 63);
+        assert_eq!(routes(), normal);
+        pin(open, close, 64);
+        for r in routes() {
+            let error = r.unwrap_err();
+            assert_eq!(error.kind, FailureKind::Json);
+            assert!(error.message.contains("depth of 64"));
+            assert!(error.message.contains(kind));
+        }
+        fs::remove_file(&path).unwrap();
+        for r in routes() {
+            assert_eq!(r.unwrap_err().kind, FailureKind::Json);
+        }
+        pin(open, close, 63);
+        for r in routes() {
+            assert_eq!(r.unwrap_err().kind, FailureKind::FileNotFound);
+        }
+        fs::write(&path, &body).unwrap();
+        assert_eq!(routes(), normal);
+    }
+}
+
+#[test]
+fn dot_segments_are_lexical_for_probes_but_not_checkout_identity_or_returned_paths() {
+    let dir = tempdir().unwrap();
+    let alias = dir.path().join("alias");
+    let other = dir.path().join("elsewhere");
+    let name = "D5/input.lean";
+    let extra = "D5/new.lean";
+    write(&alias, name, b"");
+    write(&other, name, b"");
+    write(&other, extra, b"");
+    fs::create_dir(other.join("sub")).unwrap();
+    symlink("../elsewhere/sub", alias.join("via")).unwrap();
+    let issued = [file(Path::new("/catalog"), "D5/issued.lean")];
+    let input = |at: &Path| Listing {
+        expected_root: Some(at.to_owned()),
+        ..Listing::files(&[name, extra])
+    };
+    for root in [alias.join("via/.."), alias.join("absent/..")] {
+        assert_eq!(find_root(&root).unwrap().as_os_str(), root.as_os_str());
+        let expected = file(&root, name);
+        assert_eq!(
+            file_path(&root, &[], name).unwrap().as_os_str(),
+            expected.full_path.as_os_str()
+        );
+        for rows in [
+            current(&root, &alias, &issued, &input(&alias)),
+            declared(&root, &alias, &issued, "D5", &input(&alias)),
+            tracked(&root, &input(&root)),
+        ] {
+            let rows = rows.unwrap();
+            assert_eq!(rows, std::slice::from_ref(&expected));
+            assert_eq!(
+                rows[0].full_path.as_os_str(),
+                expected.full_path.as_os_str()
+            );
+        }
+        assert_eq!(
+            current(&root, &root, &issued, &input(&alias)).unwrap(),
+            [expected, issued[0].clone()]
+        );
+    }
+}
+
+#[test]
+fn lexical_parent_clamps_at_root_and_preserves_uncancelled_links() {
+    assert_eq!(
+        probe_root(Path::new("/../../one/./two/../../..")).unwrap(),
+        Path::new("/")
+    );
+    let dir = tempdir().unwrap();
+    let link = dir.path().join("via");
+    let target = dir.path().join("target");
+    fs::create_dir(&target).unwrap();
+    symlink(&target, &link).unwrap();
+    assert_eq!(probe_root(&link.join("absent/..")).unwrap(), link);
+    assert_eq!(
+        probe_root(Path::new("absent/..")).unwrap(),
+        std::env::current_dir().unwrap()
+    );
 }

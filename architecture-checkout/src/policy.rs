@@ -235,6 +235,93 @@ pub fn release_entry(regular: bool, tool: bool, valid: bool) -> (ok: bool)
     ensures ok == (regular && tool && valid)
 { regular && tool && valid }
 
+// Parent flags describe the normal and parent components of an absolute
+// path after the Unix root. A parent at the root leaves the root unchanged.
+pub open spec fn normalized(parts: Seq<bool>, n: nat) -> Seq<usize>
+    decreases n
+{
+    if n == 0 { Seq::empty() }
+    else {
+        let kept = normalized(parts, (n - 1) as nat);
+        if !parts[n - 1] { kept.push((n - 1) as usize) }
+        else if kept.len() > 0 { kept.drop_last() }
+        else { kept }
+    }
+}
+
+pub fn root_parts(parents: &[bool]) -> (kept: Vec<usize>)
+    ensures kept@ == normalized(parents@, parents.len() as nat),
+        forall|j:int| 0 <= j < kept@.len() ==> #[trigger] kept@[j] < parents.len(),
+        forall|j:int| 0 <= j < kept@.len() ==> !parents@[#[trigger] kept@[j] as int],
+{
+    let mut kept: Vec<usize> = Vec::new();
+    let mut i = 0;
+    while i < parents.len()
+        invariant i <= parents.len(), kept@ == normalized(parents@, i as nat),
+            forall|j:int| 0 <= j < kept@.len() ==> #[trigger] kept@[j] < i,
+            forall|j:int| 0 <= j < kept@.len() ==> !parents@[#[trigger] kept@[j] as int],
+        decreases parents.len() - i,
+    {
+        if !parents[i] { kept.push(i); }
+        else if !kept.is_empty() { kept.pop(); }
+        proof { reveal_with_fuel(normalized, 2); }
+        i += 1;
+    }
+    kept
+}
+
+// Count JSON container levels in the original bytes, before duplicate keys
+// are collapsed. JSON grammar and decoding are checked by serde_json.
+pub open spec fn depth_step(state: (nat, bool, bool), b: u8) -> (nat, bool, bool) {
+    let (n, quoted, escaped) = state;
+    if quoted && escaped { (n, true, false) }
+    else if b == 34 { (n, !quoted, false) }
+    else if quoted { (n, true, b == 92) }
+    else if b == 91 || b == 123 { (n + 1, false, false) }
+    else if (b == 93 || b == 125) && n > 0 { ((n - 1) as nat, false, false) }
+    else { (n, false, false) }
+}
+
+pub open spec fn depth_at(input: Seq<u8>, n: nat) -> (nat, bool, bool)
+    decreases n
+{
+    if n == 0 { (0, false, false) }
+    else { depth_step(depth_at(input, (n - 1) as nat), input[n - 1]) }
+}
+
+pub fn depth_error(input: &[u8]) -> (at: Option<usize>)
+    ensures match at {
+        Some(i) => i < input.len() && depth_at(input@, i as nat + 1).0 > 64
+            && forall|j:nat| j <= i ==> #[trigger] depth_at(input@, j).0 <= 64,
+        None => forall|j:nat| j <= input.len() ==> #[trigger] depth_at(input@, j).0 <= 64,
+    }
+{
+    let mut i = 0;
+    let mut level: u8 = 0;
+    let mut quoted = false;
+    let mut escaped = false;
+    while i < input.len()
+        invariant i <= input.len(), level <= 64,
+            depth_at(input@, i as nat) == (level as nat, quoted, escaped),
+            forall|j:nat| j <= i ==> #[trigger] depth_at(input@, j).0 <= 64,
+        decreases input.len() - i,
+    {
+        let b = input[i];
+        proof { reveal_with_fuel(depth_at, 2); }
+        if quoted {
+            if escaped { escaped = false; }
+            else if b == 92 { escaped = true; }
+            else if b == 34 { quoted = false; }
+        } else if b == 34 { quoted = true; }
+        else if b == 91 || b == 123 {
+            if level == 64 { return Some(i); }
+            level += 1;
+        } else if (b == 93 || b == 125) && level > 0 { level -= 1; }
+        i += 1;
+    }
+    None
+}
+
 pub fn valid_digest(value: &[u8]) -> (ok: bool)
     ensures ok == (value.len() == 64 && forall|i:int| 0 <= i < value.len() ==>
         (48 <= #[trigger] value@[i] <= 57 || 97 <= value@[i] <= 102))

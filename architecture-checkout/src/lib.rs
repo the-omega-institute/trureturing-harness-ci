@@ -86,9 +86,44 @@ impl Failure {
     }
 }
 
+// Path.GetFullPath removes parent components lexically. Resolving the
+// symlink or requiring a cancelled directory to exist would change roots.
+fn probe_root(root: &Path) -> Result<PathBuf> {
+    let absolute = std::path::absolute(root).map_err(|e| Failure::io(root, e))?;
+    if !absolute
+        .components()
+        .any(|part| part == std::path::Component::ParentDir)
+    {
+        return Ok(absolute);
+    }
+    let parts: Vec<_> = absolute.components().skip(1).collect();
+    let parents: Vec<_> = parts
+        .iter()
+        .map(|part| *part == std::path::Component::ParentDir)
+        .collect();
+    let mut normalized = PathBuf::from("/");
+    for i in policy::root_parts(&parents) {
+        normalized.push(parts[i]);
+    }
+    Ok(normalized)
+}
+
+// Existence uses the full lexical path. Consumers receive the original spelling.
+fn inventory_file(root: &Path, base: &Path, name: &str, effective: bool) -> Option<File> {
+    let path = base.join(name);
+    policy::present(effective, effective && exists(&path)).then(|| File {
+        relative_path: name.to_owned(),
+        full_path: if root.as_os_str() == base.as_os_str() {
+            path
+        } else {
+            root.join(name)
+        },
+    })
+}
+
 /// Validate the caller's explicit checkout without canonicalizing its spelling.
 pub fn find_root(checkout: &Path) -> Result<PathBuf> {
-    if !checkout.is_absolute() || !checkout.is_dir() {
+    if !checkout.is_absolute() || !probe_root(checkout).is_ok_and(|base| base.is_dir()) {
         return Err(Failure::new(
             FailureKind::DirectoryNotFound,
             format!(
@@ -180,19 +215,15 @@ fn current(
 }
 
 fn tracked(root: &Path, git: &dyn git::Git) -> Result<Vec<File>> {
+    // The engine passes the unmodified working directory to the Git process.
     let mut names: Vec<_> = git::index(root, git)?.into_keys().collect();
+    let base = probe_root(root)?;
     // This route keeps index/release duplicates. It never asks Git for other files.
-    names.extend(release::members(root)?.into_keys());
+    names.extend(release::members(&base)?.into_keys());
     order(&mut names);
     Ok(names
-        .into_iter()
-        .filter_map(|relative_path| {
-            let full_path = root.join(&relative_path);
-            exists(&full_path).then_some(File {
-                relative_path,
-                full_path,
-            })
-        })
+        .iter()
+        .filter_map(|name| inventory_file(root, &base, name, true))
         .collect())
 }
 

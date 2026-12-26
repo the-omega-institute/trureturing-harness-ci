@@ -42,8 +42,13 @@ policy in the engine. The explicit checkout corresponds to the configured
 runner. Test assembly discovery, manifest deserialization, project selection,
 source filters and dispatch belong to the caller.
 
-The library runs Git directly in the requested root. Stage records are streamed
-and require a terminating NUL. Other files use Git's standard excludes. Each Git
+The current projection removes dot segments lexically before invoking Git,
+without following links. The topology route passes the original working directory
+to Git. Both routes probe file existence and the local pin using the lexical root.
+Checkout equality and returned paths preserve the supplied spelling.
+
+Stage records are streamed and require a terminating NUL. Other files use Git's
+standard excludes. Each Git
 invocation has a 120 second deadline. Diagnostics and the separate untracked
 output each have a 64 MiB limit. The current projection checks all supported
 paths and modes before prefix selection. It reads policy documents and native
@@ -51,14 +56,17 @@ link targets, validates exact declarations against the same snapshot and omits
 directory aliases. It does not open ordinary source bodies. Unix FIFOs and
 sockets can appear in metadata-only listings. Policy documents, the tools pin
 and the archive require regular bodies. A dangling tools pin fails the read
-even when Git ignores the path. The library authenticates the local archive
-against its SHA-256 pin on every read. Only inventory and execute mode are used
+even when Git ignores the path. JSON pins allow at most 64 nested containers,
+including the root and values of ignored or repeated keys. The library
+authenticates the local archive against its SHA-256 pin on every read.
+Only inventory and execute mode are used
 for ordinary release members. The library never installs files.
 The public fixture reader in `ci-detect` rejects links and lacks these release
 semantics. The repository path automaton follows that crate's policy.
 
 `src/policy.rs` is compiled into the library. Strict Verus checks first lookup,
-the comparator, prefix and segment rules, exact ordered additions given prior
+the comparator, lexical root reduction, JSON depth, prefix and segment rules,
+exact ordered additions given prior
 membership, record acceptance, file existence, the distinction between metadata
 and body reads, release decisions, target resolution steps, coverage and link
 outcomes. Git and OS observations, decoding,
