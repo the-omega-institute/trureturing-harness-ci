@@ -129,6 +129,103 @@ fn provider(
     plan.step(&call, reply, code);
 }
 
+// Exercise the operator through its public command. A directory may be known
+// before a first installation or remain after the program is withdrawn.
+fn header(plan: &mut Plan, tree: &str, mode: &str) -> (i32, &'static str) {
+    const PROFILE: &str = "Meta/research-header-check";
+    const PIN: &str = "0.1.0-alpha.1.pr.1137";
+    const INVALID: &str = "invalid research header installation selection\n";
+    let version = match mode {
+        "empty-pin" => "",
+        "alias" => "latest",
+        "prefix" => "0.1",
+        _ => PIN,
+    };
+    plan.step(
+        &[
+            "mise",
+            "--quiet",
+            "config",
+            "get",
+            "--file",
+            &format!("{PROFILE}/mise.toml"),
+            "tools.\"http:trureturing-admission\".version",
+        ],
+        &format!("{version}\n"),
+        0,
+    );
+    if version != PIN {
+        return (1, "expected a full research header release version\n");
+    }
+
+    let dir = format!("/selected tools/http-trureturing-admission/{PIN}");
+    let mut row = serde_json::json!({
+        "source": {"path": format!("{tree}/{PROFILE}/mise.toml")},
+        "requested_version": PIN,
+        "version": PIN,
+        "install_path": dir,
+        "installed": mode != "first-use"
+    });
+    match mode {
+        "other-profile" => row["source"]["path"] = "/elsewhere/mise.toml".into(),
+        "other-request" => row["requested_version"] = "latest".into(),
+        "other-version" => row["version"] = "0.1.0-alpha.1.pr.1013".into(),
+        "other-dir" => row["install_path"] = format!("{dir}0").into(),
+        "other-tool" => row["install_path"] = format!("/other/{PIN}").into(),
+        "relative" => row["install_path"] = dir[1..].into(),
+        "parent" => row["install_path"] = format!("/elsewhere/..{dir}").into(),
+        _ => {}
+    }
+    let reply = match mode {
+        "no-selection" => "[]".to_owned(),
+        "multiple" => format!("[{row},{row}]"),
+        "bad-json" => "[".to_owned(),
+        _ => format!("[{row}]"),
+    };
+    plan.step(
+        &[
+            "mise",
+            "--quiet",
+            "-C",
+            PROFILE,
+            "ls",
+            "--current",
+            "--json",
+            "http:trureturing-admission",
+        ],
+        &reply,
+        i32::from(mode == "lookup-failure"),
+    );
+    let code = match mode {
+        "lookup-failure" => return (1, "research header lookup failed\n"),
+        "other-profile" | "other-request" | "other-version" | "other-dir" | "other-tool"
+        | "relative" | "parent" | "no-selection" | "multiple" | "bad-json" => return (1, INVALID),
+        "withdrawn" => 127,
+        "header" => 1,
+        _ => 0,
+    };
+    plan.step(
+        &[
+            "mise",
+            "--quiet",
+            "-C",
+            PROFILE,
+            "exec",
+            &format!("http:trureturing-admission@{PIN}"),
+            "--",
+            "/usr/bin/env",
+            "-C",
+            tree,
+            &format!("{dir}/trureturing-admission"),
+            "header-check",
+            "Subject.lean",
+        ],
+        "",
+        code,
+    );
+    (code, "")
+}
+
 #[derive(Debug)]
 enum Caller {
     Worktree,
@@ -319,17 +416,11 @@ fn run(fixture: &Fixture, before: &BTreeMap<String, String>, anchor: &Path, mode
             break 'stages;
         }
         expected += "EMIT2_EXIT=0\nstable\n";
-        provider(
-            &mut plan,
-            "Meta/research-header-check",
-            "trureturing-admission",
-            tree,
-            &["header-check", "Subject.lean"],
-            "",
-            i32::from(mode == "header"),
-        );
-        if mode == "header" {
-            expected += "HEADER_EXIT=1\nLAND_ABORT_HEADER\n";
+        let (header_code, diagnostic) = header(&mut plan, tree, mode);
+        error += diagnostic;
+        expected += &format!("HEADER_EXIT={header_code}\n");
+        if header_code != 0 {
+            expected += "LAND_ABORT_HEADER\n";
             break 'stages;
         }
         let status = if retry_push {
@@ -372,7 +463,7 @@ fn run(fixture: &Fixture, before: &BTreeMap<String, String>, anchor: &Path, mode
             push,
         );
         plan.step(&["date", "+%T"], "11:12:19\n", 0);
-        expected += &format!("HEADER_EXIT=0\n{status}COMMIT_EXIT={commit} HEAD={DEPOSIT}\n\
+        expected += &format!("{status}COMMIT_EXIT={commit} HEAD={DEPOSIT}\n\
             abc5678 Deposit changes\nACCEPTED_STATE=Golden/Frozen/state/Subject.lean.json\nSTATEMENT_ID=subject\n");
         expected += if mode == "push" {
             "PUSH_EXIT=23\nrejected\n"
@@ -431,6 +522,26 @@ fn main() {
     ] {
         deposit(mode, code, Caller::Worktree);
         deposit(mode, code, Caller::External);
+    }
+    deposit("first-use", 0, Caller::External);
+    for mode in [
+        "empty-pin",
+        "alias",
+        "prefix",
+        "lookup-failure",
+        "no-selection",
+        "multiple",
+        "bad-json",
+        "other-profile",
+        "other-request",
+        "other-version",
+        "other-dir",
+        "other-tool",
+        "relative",
+        "parent",
+        "withdrawn",
+    ] {
+        deposit(mode, 6, Caller::External);
     }
     for (mode, code) in [("ancestry", 4), ("scoped", 19), ("push", 0)] {
         deposit(mode, code, Caller::External);
