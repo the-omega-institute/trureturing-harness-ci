@@ -144,8 +144,13 @@ writer cannot recreate its name as a file after parent removal.
 When the waiting launcher fails after its one confirmed muxer succeeds,
 retain its status and the bytes following the child's exit on both
 pipes. Check the same target inventory and framework even if the launcher
-cleared the trace environment. Complete the inner proof up to its real
-failure or final compiler result. As in the
+cleared the trace environment. If either resolver invocation fails to start,
+report its OS error on the target error stream before the trailing bytes.
+Only the first call can retire an inventory from trace evidence. After
+the reference list is consumed, a framework error leaves all remaining
+bytes intact. A pending caller signal takes precedence over the outer exit.
+Complete the inner proof up to its real failure or final compiler result.
+As in the
 [outer command](https://github.com/the-omega-institute/trureturing-harness-ci/blob/cd07cdc4f24aac872d58dbd34a0d99ba8933b07b/ci-detect/src/compile_proof.rs#L164-L178),
 forward a completed observation with `raw_exit`, `transcript`,
 `diagnostics` and `source` on the observed output route, then deliver

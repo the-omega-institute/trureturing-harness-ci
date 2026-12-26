@@ -244,6 +244,23 @@ impl Forwarding {
         }
     }
 
+    // A waiting launcher can write on either side of the child.
+    // Only the observed interval can contain the child's inventory.
+    fn retire_reference(&self, output: &mut Output, inventory: &[u8]) -> bool {
+        let Some(pipe) = destination(self.route, &mut output.stdout, &mut output.stderr) else {
+            return true;
+        };
+        let span = self.probe_span.clone().unwrap_or(0..pipe.len());
+        let Some(range) = pipe
+            .get(span.clone())
+            .and_then(|bytes| probe_range(bytes, inventory, self.probe_span.is_some()))
+        else {
+            return false;
+        };
+        pipe.drain(span.start + range.start..span.start + range.end);
+        true
+    }
+
     fn project_matches(&self, cwd: &Path) -> bool {
         crate::policy::project_bound(
             self.observed_host.is_some(),
@@ -1140,7 +1157,9 @@ impl Launcher {
 
 pub struct Launch {
     pub output: Output,
-    pub root: Option<PathBuf>,
+    // The launcher can complete even if a later resolver cannot start.
+    // Keep its captured output and status independent of that error.
+    pub resolution: Result<Option<PathBuf>>,
     pub forwarding: Forwarding,
 }
 
@@ -1206,14 +1225,14 @@ pub fn launch(cwd: &Path, engine: &Path, interrupted: &AtomicUsize) -> Result<La
         launcher.reject_children(&mut output, trace_dir, cwd, &resolver, interrupted);
         return Ok(Launch {
             output,
-            root: None,
+            resolution: Ok(None),
             forwarding: launcher.forwarding,
         });
     }
     if crate::policy::stop_at_launcher(output.status.success(), child.is_some()) {
         return Ok(Launch {
             output,
-            root: None,
+            resolution: Ok(None),
             forwarding: launcher.forwarding,
         });
     }
@@ -1236,7 +1255,7 @@ pub fn launch(cwd: &Path, engine: &Path, interrupted: &AtomicUsize) -> Result<La
             forwarding.route = OutputRoute::Unknown;
             return Ok(Launch {
                 output,
-                root,
+                resolution: Ok(root),
                 forwarding,
             });
         }
@@ -1247,7 +1266,7 @@ pub fn launch(cwd: &Path, engine: &Path, interrupted: &AtomicUsize) -> Result<La
             reject_probe(&mut output, forwarding.route, trace_dir);
             return Ok(Launch {
                 output,
-                root: None,
+                resolution: Ok(None),
                 forwarding,
             });
         }
@@ -1255,7 +1274,7 @@ pub fn launch(cwd: &Path, engine: &Path, interrupted: &AtomicUsize) -> Result<La
             retire(&mut output);
             return Ok(Launch {
                 output,
-                root: None,
+                resolution: Ok(None),
                 forwarding,
             });
         }
@@ -1265,44 +1284,38 @@ pub fn launch(cwd: &Path, engine: &Path, interrupted: &AtomicUsize) -> Result<La
             forwarding.configure(&mut cmd);
             cmd
         };
-        let inventory = capture(resolve().arg("--list-runtimes"), None, interrupted)?;
-        if !inventory.status.success() {
-            retire(&mut output);
-            forwarding.append(&mut output, inventory);
-            return Ok(Launch {
-                output,
-                root,
-                forwarding,
-            });
-        }
-        // A waiting launcher can write on either side of the child.
-        // Only the observed interval can contain the child's inventory.
+        let inventory = capture(resolve().arg("--list-runtimes"), None, interrupted);
         let mut matched = true;
-        if let Some(pipe) = destination(forwarding.route, &mut output.stdout, &mut output.stderr) {
-            let span = forwarding.probe_span.clone().unwrap_or(0..pipe.len());
-            if let Some(range) = pipe.get(span.clone()).and_then(|bytes| {
-                probe_range(bytes, &inventory.stdout, forwarding.probe_span.is_some())
-            }) {
-                pipe.drain(span.start + range.start..span.start + range.end);
-            } else {
-                matched = false;
+        let result = match inventory {
+            Ok(list) if list.status.success() => {
+                // This consumes the probe once. A later failure must never
+                // run trace-based retirement over the remaining public bytes.
+                matched = forwarding.retire_reference(&mut output, &list.stdout);
+                capture(&mut resolve(), None, interrupted)
             }
-        }
-        let resolved = capture(&mut resolve(), None, interrupted)?;
-        forwarding.append(&mut output, resolved);
-        if !matched && output.status.success() {
-            return Ok(Launch {
-                output,
-                root: None,
-                forwarding,
-            });
-        }
-    } else {
-        reject_probe(&mut output, forwarding.route, trace_dir);
+            failure => {
+                retire(&mut output);
+                failure
+            }
+        };
+        let resolution = result.map(|resolved| {
+            forwarding.append(&mut output, resolved);
+            if !matched && output.status.success() {
+                None
+            } else {
+                root
+            }
+        });
+        return Ok(Launch {
+            output,
+            resolution,
+            forwarding,
+        });
     }
+    reject_probe(&mut output, forwarding.route, trace_dir);
     Ok(Launch {
         output,
-        root,
+        resolution: Ok(None),
         forwarding,
     })
 }

@@ -33,6 +33,12 @@ fn main() {
         #[cfg(target_os = "linux")]
         check_roll_forward(&case);
         if env::args().nth(2).as_deref() == Some("--list-runtimes") {
+            // The first resolver runs successfully, then the same path
+            // is absent when the driver checks the framework.
+            if case == "waiting second resolver failure tail" {
+                let resolver = env::current_exe().unwrap();
+                fs::rename(&resolver, resolver.with_extension("saved")).unwrap();
+            }
             if case.starts_with("missing library") {
                 std::io::stderr().write_all(b"resolver\xfe").unwrap();
                 process::exit(2);
@@ -41,6 +47,10 @@ fn main() {
                 print!("{}", inventory(&root));
             }
             process::exit(0);
+        }
+        if case == "waiting cancelled resolver failure tail" {
+            fs::write(Path::new(&root).join("resolver.ready"), "").unwrap();
+            std::thread::sleep(Duration::from_secs(3));
         }
         if case.starts_with("no framework") {
             std::io::stdout().write_all(b"resolver stdout\xff").unwrap();
@@ -545,6 +555,13 @@ fn forwarded(cli: &Path, bin: &Path, host: &Path, scratch: &Path) {
                 child.wait().unwrap();
                 panic!("forwarded {case} did not finish");
             }
+            if case == "waiting cancelled resolver failure tail"
+                && bin.join("resolver.ready").exists()
+            {
+                fs::remove_file(bin.join("resolver.ready")).unwrap();
+                // SAFETY: signal only the live test driver, not the resolver.
+                assert_eq!(unsafe { libc::kill(child.id() as i32, libc::SIGTERM) }, 0);
+            }
             std::thread::sleep(Duration::from_millis(10));
         }
         let result = child.wait_with_output().unwrap();
@@ -563,7 +580,12 @@ fn forwarded(cli: &Path, bin: &Path, host: &Path, scratch: &Path) {
             // SAFETY: restore ordinary adoption after this private child.
             assert_eq!(unsafe { libc::prctl(libc::PR_SET_CHILD_SUBREAPER, 0) }, 0);
         }
-        assert_eq!(result.status.code(), Some(code), "{case}: {result:?}");
+        if code < 0 {
+            use std::os::unix::process::ExitStatusExt;
+            assert_eq!(result.status.signal(), Some(-code), "{case}: {result:?}");
+        } else {
+            assert_eq!(result.status.code(), Some(code), "{case}: {result:?}");
+        }
         assert_eq!(result.stdout, stdout, "{case}");
         assert_eq!(result.stderr, stderr, "{case}");
         if case == "missing interpreter cwd" {
@@ -663,6 +685,34 @@ fn forwarded(cli: &Path, bin: &Path, host: &Path, scratch: &Path) {
     run("waiting shifted", 2, b"", unidentified, "");
     let library_error = b"proxy\nresolver\xfe";
     let list = inventory(bin.to_str().unwrap());
+    let resolver = bin.join("native/resolve-framework");
+    let saved = resolver.with_extension("saved");
+    let start_error = |errno| {
+        format!(
+            "proxy\nINFRASTRUCTURE_FAILURE compile-proof: {}\n",
+            std::io::Error::from_raw_os_error(errno)
+        )
+    };
+    fs::rename(&resolver, &saved).unwrap();
+    run(
+        "missing source",
+        2,
+        b"outer\xff",
+        start_error(libc::ENOENT).as_bytes(),
+        "",
+    );
+    #[cfg(target_os = "linux")]
+    run(
+        "stderr to stdout",
+        2,
+        start_error(libc::ENOENT)
+            .strip_prefix("proxy\n")
+            .unwrap()
+            .as_bytes(),
+        b"proxy\n",
+        "",
+    );
+    fs::rename(&saved, &resolver).unwrap();
     run("missing library", 2, b"", library_error, "");
     run(
         "missing library prefix",
@@ -893,6 +943,44 @@ fn forwarded(cli: &Path, bin: &Path, host: &Path, scratch: &Path) {
     {
         run("unjoined late failed", 2, b"", unidentified, "");
         run("unjoined stalled", 41, b"outer\0\xff", b"proxy\n", "");
+        // Keep the outer failure and both binary tails even when the
+        // native resolver never starts. A second failure must not consume
+        // a public copy of the same inventory.
+        use std::os::unix::fs::PermissionsExt;
+        let check = |case, errno, out: &[u8]| {
+            let err = [start_error(errno).as_bytes(), b"tail\0\xfe"].concat();
+            run(case, 37, out, &err, "");
+        };
+        let public = b"before\xffafter\0\xfe";
+        fs::rename(&resolver, &saved).unwrap();
+        check("waiting resolver failure tail", libc::ENOENT, public);
+        let with_list = [b"before\xff".as_slice(), list.as_bytes(), b"after\0\xfe"].concat();
+        // No trace and no reference list can establish ownership.
+        run(
+            "waiting untraced failure tail",
+            37,
+            &with_list,
+            start_error(libc::ENOENT).as_bytes(),
+            "",
+        );
+        fs::rename(&saved, &resolver).unwrap();
+        let mode = resolver.metadata().unwrap().permissions();
+        fs::set_permissions(&resolver, fs::Permissions::from_mode(0o644)).unwrap();
+        check("waiting resolver failure tail", libc::EACCES, public);
+        fs::set_permissions(&resolver, mode).unwrap();
+        check(
+            "waiting second resolver failure tail",
+            libc::ENOENT,
+            &with_list,
+        );
+        fs::rename(&saved, &resolver).unwrap();
+        run(
+            "waiting cancelled resolver failure tail",
+            -libc::SIGTERM,
+            b"",
+            b"",
+            "",
+        );
         // A late shell failure forwards the real inner observation,
         // including the complete transcript, without a success record.
         let json = format!(
@@ -1708,8 +1796,14 @@ fn mock_compiler() -> ! {
                         Box::new(std::io::stderr())
                     };
                     pipe.write_all(b"before\xff").unwrap();
+                    if case == "waiting second resolver failure tail" {
+                        pipe.write_all(inventory(&bin).as_bytes()).unwrap();
+                    }
                     pipe.flush().unwrap();
                     let status = target.status().unwrap();
+                    if case.ends_with(" resolver failure tail") {
+                        std::io::stderr().write_all(b"tail\0\xfe").unwrap();
+                    }
                     pipe.write_all(b"after\0\xfe").unwrap();
                     if case == "waiting identical tail" {
                         pipe.write_all(inventory(&bin).as_bytes()).unwrap();

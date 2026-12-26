@@ -246,7 +246,7 @@ fn run(name: &str, interrupted: &AtomicUsize, response: &mut Response) -> Result
     let selected = root.metadata()?;
     let capture::Launch {
         output: launch,
-        root: sdk_root,
+        resolution,
         mut forwarding,
     } = capture::launch(cwd, &engine, interrupted)?;
     // Preserve the forwarding command's bytes on infrastructure failures.
@@ -255,6 +255,12 @@ fn run(name: &str, interrupted: &AtomicUsize, response: &mut Response) -> Result
     let prefix = response.stdout.len();
     response.stderr = launch.stderr;
     let stderr_prefix = response.stderr.len();
+    // Report resolver I/O errors on the confirmed target's error route,
+    // before considering the launcher's own status. Delivery still checks
+    // for interruption before writing any bytes or returning that status.
+    let sdk_root = resolution.inspect_err(|_| {
+        response.error_route = Some(forwarding.error_route);
+    })?;
     let action = policy::after_launch(launch.status.success(), capability);
     if let policy::InputAction::ForwardFailure = action {
         return Ok(launch.status.code().unwrap_or(2));
