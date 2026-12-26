@@ -582,6 +582,33 @@ pub fn skip_body(primary: bool, declaring: Option<usize>, current: usize) -> (sk
     }
 }
 
+/// The caller authenticates the inventories. Both projections must be
+/// present and the occupied roots must cover every positive public name.
+pub fn reference_coverage(names: usize, roots: usize, well_formed: bool, covered: bool) -> (ok: bool)
+    ensures ok == (names > 0 && roots > 0 && well_formed && covered),
+{
+    names != 0 && roots != 0 && well_formed && covered
+}
+
+/// Only a plain file-level namespace import can use a negative lookup.
+pub fn missing_import(
+    file_level: bool, global: bool, is_static: bool, alias: bool,
+    plain: bool, source: bool, metadata: bool,
+) -> (absent: bool)
+    ensures absent == (file_level && !global && !is_static && !alias && plain && !source && !metadata),
+{
+    file_level && plain && !(global || is_static || alias || source || metadata)
+}
+
+/// Path and identifier start have already selected a candidate record.
+pub fn exact_segment(
+    directive: usize, actual: usize, end: usize, actual_end: usize,
+) -> (matches: bool)
+    ensures matches == (directive == actual && end == actual_end),
+{
+    directive == actual && end == actual_end
+}
+
 pub fn receiver_clear(local: bool, members_clear: bool) -> (ok: bool)
     ensures ok == (!local && members_clear),
 {

@@ -159,3 +159,145 @@ impl<'a> Declarations<'a> {
         Ok(id)
     }
 }
+
+impl<'a> Declarations<'a> {
+    /// Run after indexing all parts, before any import can affect lookup.
+    /// Revisit only files with an absent root, keeping at most one tree.
+    pub(super) fn classify_imports(
+        &mut self,
+        parser: &mut tree_sitter::Parser,
+        metadata: &std::collections::BTreeSet<String>,
+        missing: &mut Vec<NoSymbol<'a>>,
+    ) {
+        if let Some(site) = self.misplaced {
+            self.error(site, "misplaced using directive");
+        }
+        if !self.errors.0.is_empty() {
+            return;
+        }
+
+        // Include file-local groups and different arities even if the ordinary
+        // visible index has hidden a candidate. All aliases block a negative.
+        let mut occupied: HashSet<_> = self
+            .symbols
+            .iter()
+            .filter(|s| !s.key.contains('.'))
+            .map(|s| {
+                s.key
+                    .split_once('`')
+                    .map_or(s.key.as_str(), |(name, _)| name)
+            })
+            .collect();
+        if !self.globals.is_empty() {
+            occupied.insert("Program");
+        }
+        let directives = std::mem::take(&mut self.directives);
+        let aliases: HashSet<_> = directives.iter().filter_map(|d| d.alias.clone()).collect();
+        let mut last = None;
+        let mut tree = None;
+        for d in directives {
+            let name = &d.name;
+            let Some(first) = name.parts.first() else {
+                self.errors.0.push(Diagnostic {
+                    site: d.site,
+                    detail: "empty import".into(),
+                });
+                continue;
+            };
+            let root = &first.ident;
+            let plain = name.root.is_none()
+                && !name.predefined
+                && name.parts.iter().all(|p| p.arguments.is_empty());
+            if !policy::missing_import(
+                self.scopes[d.scope].parent == Some(0),
+                d.global,
+                d.is_static,
+                d.alias.is_some(),
+                plain,
+                occupied.contains(root.as_str()) || aliases.contains(root),
+                metadata.contains(root),
+            ) {
+                self.directives.push(d);
+                continue;
+            }
+            let path = d.site.path;
+            let text = self.files[path].text;
+            if last != Some(path) {
+                tree = parser.parse(text, None);
+                last = Some(path);
+            }
+            let Some(tree) = tree.as_ref() else {
+                self.errors.0.push(Diagnostic {
+                    site: d.site,
+                    detail: "C# parser stopped".into(),
+                });
+                continue;
+            };
+            if let Err(detail) = segments(
+                tree,
+                Source {
+                    relative_path: path,
+                    text,
+                },
+                &d,
+                missing,
+            ) {
+                self.errors.0.push(Diagnostic {
+                    site: d.site,
+                    detail,
+                });
+            }
+        }
+    }
+}
+
+fn segments<'a>(
+    tree: &tree_sitter::Tree,
+    source: Source<'a>,
+    directive: &Directive<'a>,
+    out: &mut Vec<NoSymbol<'a>>,
+) -> Result<(), String> {
+    let site = directive.site;
+    let node = tree
+        .root_node()
+        .named_descendant_for_byte_range(site.byte, site.byte + 1)
+        .filter(|n| n.kind() == "using_directive" && n.start_byte() == site.byte)
+        .filter(|n| n.parent().is_some_and(|p| p.kind() == "compilation_unit"))
+        .ok_or("expected a top-level namespace import")?;
+    if !node.children(&mut node.walk()).all(|n| {
+        matches!(
+            n.kind(),
+            "using" | "identifier" | "qualified_name" | ";" | "comment" | "documentation_comment"
+        )
+    }) {
+        return Err("unsupported namespace import".into());
+    }
+    let mut name = parse::children(node).next().ok_or("missing import name")?;
+    let start = out.len();
+    for part in directive.name.parts.iter().rev() {
+        let leaf = if name.kind() == "qualified_name" {
+            let right = parse::field(name, "name")?;
+            name = parse::field(name, "qualifier")?;
+            right
+        } else {
+            name
+        };
+        if leaf.kind() != "identifier"
+            || parse::id(source, leaf)? != part.ident
+            || (source.text(leaf) == part.ident && escaped(&part.ident) != part.ident)
+        {
+            return Err("mismatched namespace import".into());
+        }
+        out.push(NoSymbol {
+            site: Site {
+                path: site.path,
+                byte: leaf.start_byte(),
+            },
+            end_byte: leaf.end_byte(),
+            directive: site,
+            reason: NoSymbolReason::MissingRoot,
+        });
+    }
+    out[start..].reverse();
+    Ok(())
+}

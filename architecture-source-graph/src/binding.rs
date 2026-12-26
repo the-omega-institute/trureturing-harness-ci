@@ -434,6 +434,16 @@ fn query<'a>(
     references: &[&str],
     entry_plan: Option<entries::Plan<'a>>,
 ) -> Result<Declarations<'a>, Diagnostics<'a>> {
+    compile(sources, implicit_usings, references, entry_plan, |_, _| {})
+}
+
+fn compile<'a>(
+    sources: &[Source<'a>],
+    implicit_usings: &str,
+    references: &[&str],
+    entry_plan: Option<entries::Plan<'a>>,
+    before_imports: impl FnOnce(&mut Declarations<'a>, &mut tree_sitter::Parser),
+) -> Result<Declarations<'a>, Diagnostics<'a>> {
     let mut c = Declarations {
         entry_plan,
         ..Declarations::default()
@@ -495,6 +505,7 @@ fn query<'a>(
     if let Some(plan) = &c.entry_plan {
         plan.finish_access(&mut c.restricted);
     }
+    before_imports(&mut c, &mut parser);
     let pending = c.bind_imports();
     if let Some(plan) = c.entry_plan.take() {
         plan.bind(&mut c, pending);
@@ -536,4 +547,136 @@ pub enum NameBinding<'a> {
     Type(Target),
     Alias(Target),
     Method(StaticBinding<'a>),
+}
+
+/// Both projections must come from the same complete, authenticated framework
+/// and application inventories. Include namespace roots and global types of
+/// every arity, including inaccessible definitions and forwarded types.
+/// A public type list alone cannot implement this contract.
+pub trait CensusReferences {
+    fn public_types(&self) -> &[String];
+    fn occupied_roots(&self) -> &std::collections::BTreeSet<String>;
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum NoSymbolReason {
+    /// The first component of this namespace import has no candidate.
+    MissingRoot,
+}
+
+/// One unbound identifier. Both offsets are UTF-8 bytes, end exclusive.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct NoSymbol<'a> {
+    pub site: Site<'a>,
+    pub end_byte: usize,
+    pub directive: Site<'a>,
+    pub reason: NoSymbolReason,
+}
+
+/// Keep the evidence and the declarations from a single compilation together.
+#[derive(Debug)]
+pub struct CensusDeclarations<'a> {
+    graph: Declarations<'a>,
+    missing: Vec<NoSymbol<'a>>,
+    by_site: HashMap<(&'a str, usize), usize>,
+}
+
+impl<'a> CensusDeclarations<'a> {
+    /// Bound imports only. Merge with the missing directives in source order.
+    pub fn declarations(&self) -> &Declarations<'a> {
+        &self.graph
+    }
+
+    /// In input file order, then directive and identifier byte order.
+    pub fn no_symbols(&self) -> &[NoSymbol<'a>] {
+        &self.missing
+    }
+
+    /// Query the original parser node paired with its original selected
+    /// source. None leaves this occurrence to ordinary semantic binding.
+    pub fn no_symbol(
+        &self,
+        source: Source<'_>,
+        node: tree_sitter::Node<'_>,
+    ) -> Result<Option<NoSymbol<'a>>, String> {
+        let file = self
+            .graph
+            .files
+            .get(source.relative_path)
+            .filter(|file| std::ptr::eq(file.text, source.text))
+            .ok_or("unknown or replaced census source")?;
+        if file.text.get(node.byte_range()).is_none() {
+            return Err("invalid census name span".into());
+        }
+        let Some(&index) = self.by_site.get(&(source.relative_path, node.start_byte())) else {
+            return Ok(None);
+        };
+        let record = self.missing[index];
+        let mut component = node;
+        while let Some(parent) = component.parent().filter(|p| p.kind() == "qualified_name") {
+            component = parent;
+        }
+        let directive = component
+            .parent()
+            .filter(|d| d.kind() == "using_directive")
+            .filter(|d| d.parent().is_some_and(|p| p.kind() == "compilation_unit"))
+            .ok_or("expected a top-level namespace import")?;
+        if node.kind() != "identifier"
+            || !policy::exact_segment(
+                record.directive.byte,
+                directive.start_byte(),
+                record.end_byte,
+                node.end_byte(),
+            )
+        {
+            return Err("mismatched missing import segment".into());
+        }
+        Ok(Some(record))
+    }
+}
+
+/// Compile the complete ordered census input. Only plain file-level
+/// namespace imports with a proven missing root can yield NoSymbol.
+/// The caller must still bind every other name and invocation.
+pub fn census_declarations<'a>(
+    sources: &[Source<'a>],
+    implicit_usings: &str,
+    references: &impl CensusReferences,
+) -> Result<CensusDeclarations<'a>, Diagnostics<'a>> {
+    let names: Vec<_> = references
+        .public_types()
+        .iter()
+        .map(String::as_str)
+        .collect();
+    let roots = references.occupied_roots();
+    let valid = roots
+        .iter()
+        .all(|r| !r.is_empty() && !r.contains(['.', '`']));
+    let covered = names.iter().all(|n| {
+        let head = n.split(['.', '`']).next().unwrap_or_default();
+        roots.contains(head)
+    });
+    if !policy::reference_coverage(names.len(), roots.len(), valid, covered) {
+        return Err(Diagnostics(vec![Diagnostic {
+            site: Site {
+                path: "<references>",
+                byte: 0,
+            },
+            detail: "incomplete census reference facts".into(),
+        }]));
+    }
+    let mut missing = Vec::new();
+    let graph = compile(sources, implicit_usings, &names, None, |graph, parser| {
+        graph.classify_imports(parser, roots, &mut missing);
+    })?;
+    let by_site = missing
+        .iter()
+        .enumerate()
+        .map(|(i, record)| ((record.site.path, record.site.byte), i))
+        .collect();
+    Ok(CensusDeclarations {
+        graph,
+        missing,
+        by_site,
+    })
 }

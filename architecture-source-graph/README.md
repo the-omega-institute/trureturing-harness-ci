@@ -209,6 +209,38 @@ and receiver, including those outside the entry dependencies.
   have different domains. Do not use one to recover a failed query on the
   other.
 
+### Missing namespace imports in a type census
+
+Use `binding::census_declarations` once for the entire ordered selection.
+Its `CensusReferences` provider supplies the public types and occupied
+roots from the **same authenticated framework and application files**.
+Include namespace roots and global names of every arity and accessibility,
+including exports and forwarders. Exclude nested names and mere type
+references. Preserve case. The graph rejects empty projections, malformed
+roots and missing coverage of public names. The caller must establish
+completeness. A public list cannot reveal a missing private definition,
+export or assembly. Neither strict declarations nor entry discovery uses
+this negative lookup.
+
+Only an unconditional, ordinary namespace import at file scope can
+produce `NoSymbolReason::MissingRoot`. The graph first indexes all
+selected sources. It conservatively excludes roots mentioned by aliases,
+types of any arity (including file-local types), namespaces or metadata.
+Global, static, alias, nested and qualified-root directives keep their
+ordinary binding requirements. A bound prefix followed by an unknown
+suffix cannot establish root absence. Unknown bindings still fail.
+
+Read bound directives from `declarations().imports`. A proven absent
+directive appears only in `no_symbols()`, once per identifier in file
+and byte order. Match each record exactly once using `no_symbol` with
+the original file path, borrowed text buffer and parser node from that
+buffer. The record identifies the directive and the half-open UTF-8 byte
+range of this identifier. The caller retains responsibility for pairing
+each node with its buffer. Reject mismatched, missing or unconsumed
+records. A match discharges only this identifier. `Ok(None)` leaves the
+name to ordinary binding. Continue querying later names and calls in the
+same file, including uses of the same spelling. Keep failures in order.
+
 ### Individual name and invocation queries
 
 The [type policy](https://github.com/the-omega-institute/trureturing-tools/blob/372fa6de8bc85967fceddb2be5e3226894c80fa1/tools/tests/StrataLint.ArchitectureTests/ProductionReachability/ProductionTestOnlyTypePolicy.cs#L120-L175)
@@ -353,6 +385,10 @@ clearance for an unqualified receiver and reject named, by-reference or
 encoded literal arguments. Verus also checks exact backing field spelling
 in the supplied property context and which body to skip for a primary
 parameter. The syntax walk supplies the contexts and enclosing type IDs.
+For census imports Verus checks the reference coverage decision, the
+missing-root decision and the directive and end offsets of a selected
+segment. The construction of the root sets, path and start lookup, and
+source and metadata authentication are outside these proofs.
 
 The proof trusts parsing, node and buffer pairing, shadow and literal
 classification, modifier extraction and position collection,

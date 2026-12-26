@@ -1139,4 +1139,239 @@ mod uses {
             );
         }
     }
+
+    mod census {
+        use super::*;
+        use architecture_source_graph::binding::{
+            CensusReferences, NoSymbolReason, census_declarations, entry_sites,
+        };
+        use std::collections::BTreeSet;
+
+        struct Inventory {
+            names: Vec<String>,
+            roots: BTreeSet<String>,
+        }
+
+        fn inventory() -> Inventory {
+            Inventory {
+                names: REFS.iter().map(|t| t.to_string()).collect(),
+                roots: ["System", "<PrivateImplementationDetails>"]
+                    .map(String::from)
+                    .into(),
+            }
+        }
+
+        impl CensusReferences for Inventory {
+            fn public_types(&self) -> &[String] {
+                &self.names
+            }
+            fn occupied_roots(&self) -> &BTreeSet<String> {
+                &self.roots
+            }
+        }
+
+        #[test]
+        fn evidence_is_scoped_to_each_selected_import_identifier() {
+            let z = file(
+                "z.cs",
+                "/*π*/ using @Missing /* gap */ . More.T; using Other; class Z { More x; }",
+            );
+            let a = file("a.cs", "using @Missing.More; class A {}");
+            for order in [[z, a], [a, z]] {
+                let c = census_declarations(&order, "", &inventory()).unwrap();
+                assert!(c.declarations().imports.is_empty());
+                let mut rows = c.no_symbols().iter();
+                for s in order {
+                    let tree = parse(s);
+                    let mut pieces = vec![("@Missing", "using @"), ("More", "using @")];
+                    if s == z {
+                        pieces.extend([("T;", "using @"), ("Other", "using Other")]);
+                    }
+                    for (needle, directive) in pieces {
+                        let node = at(&tree, s, needle, "identifier");
+                        let hit = c.no_symbol(s, node).unwrap().unwrap();
+                        assert_eq!(Some(&hit), rows.next());
+                        assert_eq!(hit.site, site(s, needle));
+                        assert_eq!(hit.directive, site(s, directive));
+                        assert_eq!(hit.end_byte, node.end_byte());
+                        assert_eq!(hit.reason, NoSymbolReason::MissingRoot);
+                    }
+                }
+                assert!(rows.next().is_none());
+                let tree = parse(z);
+                let later = at(&tree, z, "More x", "identifier");
+                assert_eq!(c.no_symbol(z, later), Ok(None));
+                assert!(c.declarations().simple_name(z, later).is_err());
+                let root = at(&tree, z, "@Missing", "identifier");
+                assert!(c.no_symbol(file("other.cs", z.text), root).is_err());
+                assert!(c.no_symbol(file("z.cs", "using Empty;"), root).is_err());
+                let copy = z.text.to_owned();
+                assert!(c.no_symbol(file("z.cs", &copy), root).is_err());
+                assert!(
+                    c.no_symbol(z, at(&tree, z, "@Missing", "qualified_name"))
+                        .is_err()
+                );
+                let changed = file("z.cs", "/*π*/ using Different.More.T;");
+                assert!(
+                    c.no_symbol(z, at(&parse(changed), changed, "Different", "identifier"))
+                        .is_err()
+                );
+            }
+        }
+
+        #[test]
+        fn import_absence_does_not_erase_neighbors_calls_or_unknowns() {
+            let s = file(
+                "app.cs",
+                "using N; using Q.Absent; using F=N.Api; class C { int M()=>F.Read(42); int U()=>F.Read(missing); }",
+            );
+            let tree = parse(s);
+            let alias = at(&tree, s, "F.Read(42)", "identifier");
+            let call = at(&tree, s, "F.Read(42)", "invocation_expression");
+            let unknown = at(&tree, s, "F.Read(missing)", "invocation_expression");
+            let c = census_declarations(&[LIB, s], "", &inventory()).unwrap();
+            assert_eq!(c.no_symbols().len(), 2);
+            let d = c.declarations();
+            assert_eq!(
+                d.imports.iter().map(|i| i.site).collect::<Vec<_>>(),
+                [site(s, "using N"), site(s, "using F")]
+            );
+            assert_eq!(c.no_symbol(s, alias), Ok(None));
+            assert_eq!(
+                d.simple_name(s, alias),
+                Ok(NameBinding::Alias(Target::Source(0)))
+            );
+            assert_eq!(
+                d.invocation(s, call),
+                Ok(StaticBinding::Bound(site(
+                    LIB,
+                    "public static int Read(int"
+                )))
+            );
+            assert!(d.invocation(s, unknown).is_err());
+            let extra = file("new.cs", "namespace Q.Absent { class Real{} }");
+            let bound = census_declarations(&[LIB, s, extra], "", &inventory()).unwrap();
+            assert!(bound.no_symbols().is_empty());
+            assert_eq!(
+                bound.declarations().imports[1].target,
+                Target::Namespace("Q.Absent".into())
+            );
+            let again = census_declarations(&[LIB, s], "", &inventory()).unwrap();
+            assert_eq!(c.no_symbols(), again.no_symbols());
+        }
+
+        #[test]
+        fn occupied_or_uncertain_roots_cannot_prove_absence() {
+            let s = file("app.cs", "using Q.S; class C {}");
+            for sibling in [
+                "class Q<T> {}",
+                "internal class Q {}",
+                "namespace Q {}",
+                "file class Q {}",
+                "namespace Q { public class S<T> {} }",
+                "global using Q = System;",
+                "class @Q {}",
+                r"class \u0051 {}",
+                "class Q {} struct Q {}",
+            ] {
+                let t = file("sibling.cs", sibling);
+                for order in [[s, t], [t, s]] {
+                    assert!(
+                        census_declarations(&order, "", &inventory()).is_err(),
+                        "{sibling}"
+                    );
+                }
+            }
+            for src in [
+                "using Q.S; using Q = System;",
+                "using Program.S; return;",
+                "using System.NotHere;",
+                "using static Q.S;",
+                "using T=Q.S;",
+                "global using Q.S;",
+                "using global::Q.S;",
+                "using Q<int>.S;",
+                "namespace N { using Q.S; }",
+                "namespace N; using Q.S;",
+                "extern alias Q; using Q.S;",
+                "class C {} using Q.S;",
+                "#if false\nusing Q.S;\n#endif",
+                "using Q.S;\n#if false\nclass Q {}\n#endif",
+                "using Q.S; class C { static void Main(Bad b) {} }",
+                "using Q.S; class C {",
+            ] {
+                assert!(
+                    census_declarations(&[file("app.cs", src)], "", &inventory()).is_err(),
+                    "{src}"
+                );
+            }
+            assert!(census_declarations(&[s, s], "", &inventory()).is_err());
+            assert!(census_declarations(&[s], "global using Q.S;", &inventory()).is_err());
+            let mut facts = inventory();
+            facts.roots.insert("Q".into());
+            assert!(census_declarations(&[s], "", &facts).is_err());
+            facts.roots.remove("Q");
+            facts.roots.insert("q".into());
+            assert_eq!(
+                census_declarations(&[s], "", &facts)
+                    .unwrap()
+                    .no_symbols()
+                    .len(),
+                2
+            );
+        }
+
+        #[test]
+        fn incomplete_reference_facts_and_unknown_signatures_fail_closed() {
+            let s = file("app.cs", "using Missing;");
+            for cut in 0..7 {
+                let mut catalog = inventory();
+                match cut {
+                    0 => catalog.names.clear(),
+                    1 => catalog.roots.clear(),
+                    2 => {
+                        catalog.roots.remove("System");
+                    }
+                    3 => catalog.names.push("Uncovered`1".into()),
+                    4 => catalog.names.push("System.String".into()),
+                    5 => {
+                        catalog.roots.insert("Hidden`2".into());
+                    }
+                    _ => {
+                        catalog.roots.insert("".into());
+                    }
+                }
+                let err = census_declarations(&[s], "", &catalog).unwrap_err();
+                assert!(err.0.iter().any(|d| d.site.path == "<references>"));
+            }
+            let err = census_declarations(
+                &[
+                    file("z.cs", "using Missing; using System.Bad;"),
+                    file("a.cs", "using A=Unknown;"),
+                ],
+                "",
+                &inventory(),
+            )
+            .unwrap_err();
+            assert_eq!(
+                err.0
+                    .iter()
+                    .map(|d| (d.site.path, d.site.byte))
+                    .collect::<Vec<_>>(),
+                [("z.cs", 15), ("a.cs", 0)]
+            );
+        }
+
+        #[test]
+        fn only_the_census_may_accept_a_missing_import() {
+            let s = file("a.cs", "using Q.S; class C { static void Main(){} }");
+            let before = declarations(&[s], "", REFS).unwrap_err();
+            let entry = entry_sites(&[s], "", REFS).unwrap_err();
+            let q = census_declarations(&[s], "", &inventory()).unwrap();
+            assert_eq!(q.declarations().mains.len(), 1);
+            assert_eq!(q.no_symbols().len(), 2);
+            assert_eq!(declarations(&[s], "", REFS).unwrap_err(), before);
+            assert_eq!(entry_sites(&[s], "", REFS).unwrap_err(), entry);
+        }
+    }
 }
