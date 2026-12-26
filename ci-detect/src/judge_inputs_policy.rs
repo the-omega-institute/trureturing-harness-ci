@@ -72,6 +72,91 @@ pub fn any(names: &[&[u16]]) -> (hit: bool)
     false
 }
 
+fn scanner(path: &[u16]) -> (mode: Step)
+    ensures
+        (mode == Step::Yaml) == yaml(path@),
+        (mode == Step::Shell) == !yaml(path@),
+{
+    let yml = [46u16, 121, 109, 108];
+    let yaml = [46u16, 121, 97, 109, 108];
+    if is_actions(path) && (matches(path, &yml, 2, false) || matches(path, &yaml, 2, false)) {
+        Step::Yaml
+    } else { Step::Shell }
+}
+
+// An author asks about all tracked surface paths, independent of the delta.
+pub fn author_step(path: &[u16]) -> (mode: Step)
+    ensures
+        (mode == Step::Done) == !surface(path@),
+        (mode == Step::Yaml) == (surface(path@) && yaml(path@)),
+        (mode == Step::Shell) == (surface(path@) && !yaml(path@)),
+{
+    match start(path) {
+        Step::Opaque => scanner(path),
+        _ => Step::Done,
+    }
+}
+
+// A completed record contributes one file even when it has no findings.
+pub fn add_record(files: u64, findings: u64, count: u64) -> (next: Option<(u64, u64)>)
+    ensures
+        next.is_some() == (files < u64::MAX && findings + count <= u64::MAX),
+        next.is_some() ==> next.unwrap().0 == files + 1 && next.unwrap().1 == findings + count,
+{
+    if files == u64::MAX || count > u64::MAX - findings {
+        None
+    } else {
+        Some((files + 1, findings + count))
+    }
+}
+
+#[derive(Clone, Copy, PartialEq, Eq)]
+pub enum Engine { Explicit, Built, Missing }
+
+// An unusable explicit candidate never falls through to a different build.
+pub fn select_engine(explicit: bool, supplied: bool, built: bool) -> (choice: Engine)
+    ensures
+        (choice == Engine::Explicit) == (explicit && supplied),
+        (choice == Engine::Built) == (!explicit && built),
+        (choice == Engine::Missing) == (if explicit { !supplied } else { !built }),
+{
+    if explicit {
+        if supplied { Engine::Explicit } else { Engine::Missing }
+    } else if built { Engine::Built } else { Engine::Missing }
+}
+
+// The initial predecessor is empty. Each subsequent path must strictly follow
+// the preceding path in the same ordinal order used by the author scanner.
+pub fn next_file(
+    files: u64, findings: u64, complete: bool, previous: &[u16], path: &[u16], count: u64,
+) -> (next: Option<(u64, u64)>)
+    ensures
+        next.is_some() == (!complete && super::finding::before(previous@, path@)
+            && files < u64::MAX && findings + count <= u64::MAX),
+        next.is_some() ==> next.unwrap().0 == files + 1 && next.unwrap().1 == findings + count,
+{
+    if complete || ordinal(previous, path) != -1 { None }
+    else { add_record(files, findings, count) }
+}
+
+pub fn finish_scan(complete: bool, files: u64, findings: u64, reported_files: u64, reported_findings: u64)
+    -> (ok: bool)
+    ensures ok == (!complete && files == reported_files && findings == reported_findings),
+{
+    !complete && files == reported_files && findings == reported_findings
+}
+
+// Only valid EOF plus a successful candidate process permits a result line.
+pub fn verdict(complete: bool, success: bool, findings: u64) -> (code: Option<u8>)
+    ensures
+        code.is_some() == (complete && success),
+        code == Some(0u8) <==> complete && success && findings == 0,
+        code == Some(1u8) <==> complete && success && findings > 0,
+{
+    if !complete || !success { None }
+    else if findings == 0 { Some(0) } else { Some(1) }
+}
+
 // Only a positive impact answer may request text. A scanner has no Boolean result.
 pub fn advance(path: &[u16], step: Step, reply: i32) -> (next: Step)
     ensures
@@ -89,13 +174,7 @@ pub fn advance(path: &[u16], step: Step, reply: i32) -> (next: Step)
     match step {
         Step::Opaque if reply == 0 => Step::Affected,
         Step::Opaque if reply == 1 => Step::Done,
-        Step::Affected if reply == 1 => {
-            let yml = [46u16, 121, 109, 108];
-            let yaml = [46u16, 121, 97, 109, 108];
-            if is_actions(path) && (matches(path, &yml, 2, false) || matches(path, &yaml, 2, false)) {
-                Step::Yaml
-            } else { Step::Shell }
-        },
+        Step::Affected if reply == 1 => scanner(path),
         Step::Affected if reply == 0 => Step::Done,
         Step::Shell if reply == 0 => Step::Done,
         Step::Yaml if reply == 0 => Step::Done,

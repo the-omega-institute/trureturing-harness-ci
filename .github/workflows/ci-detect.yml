@@ -174,6 +174,37 @@ jobs:
           path: ${{ runner.temp }}/trureturing-formalization-capacity-${{ matrix.platform }}.tar.gz
           if-no-files-found: error
 
+      - name: Package and exercise the SL-030 driver and candidate separately
+        working-directory: ci-detect
+        env:
+          PLATFORM: ${{ matrix.platform }}
+        run: |
+          export TZ=UTC COPYFILE_DISABLE=1
+          package=$(mktemp -d "$RUNNER_TEMP/surface-package.XXXXXXXX")
+          for name in trureturing-judge-surface trureturing-judge-surface-engine; do
+            install -m 755 "target/release/$name" "$package/$name"
+            touch -t 197001010000 "$package/$name"
+            archive="$RUNNER_TEMP/$name-$PLATFORM.tar.gz"
+            tar --format=ustar -cf - -C "$package" "$name" | gzip -n > "$archive"
+            tar --format=ustar -cf - -C "$package" "$name" | gzip -n > "$package/repeat.tar.gz"
+            cmp "$archive" "$package/repeat.tar.gz"
+            mkdir "$package/installed $name"
+            tar -xzf "$archive" -C "$package/installed $name"
+          done
+          export JUDGE_DRIVER_UNDER_TEST="$package/installed trureturing-judge-surface/trureturing-judge-surface"
+          export JUDGE_ENGINE_UNDER_TEST="$package/installed trureturing-judge-surface-engine/trureturing-judge-surface-engine"
+          cargo test --locked --test judge_surface
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9
+        with:
+          name: trureturing-judge-surface-${{ matrix.platform }}
+          path: ${{ runner.temp }}/trureturing-judge-surface-${{ matrix.platform }}.tar.gz
+          if-no-files-found: error
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9
+        with:
+          name: trureturing-judge-surface-engine-${{ matrix.platform }}
+          path: ${{ runner.temp }}/trureturing-judge-surface-engine-${{ matrix.platform }}.tar.gz
+          if-no-files-found: error
+
       - name: Package and exercise the research header check
         working-directory: ci-detect
         run: |

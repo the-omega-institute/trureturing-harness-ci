@@ -1,0 +1,5 @@
+namespace Synthetic;
+internal static class TargetType
+{
+    internal static bool Target(int value) => value > 0;
+}

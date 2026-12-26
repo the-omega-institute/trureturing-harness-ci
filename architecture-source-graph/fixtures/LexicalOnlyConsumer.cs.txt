@@ -1,0 +1,6 @@
+namespace Synthetic;
+internal static class LexicalOnlyConsumer
+{
+    // TargetType.Target
+    internal const string Text = "TargetType.Target";
+}

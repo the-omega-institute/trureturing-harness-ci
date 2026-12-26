@@ -24,3 +24,6 @@ path = "src/main.rs"
 name = "installed"
 path = "tests/installed.rs"
 harness = false
+
+[dev-dependencies]
+trureturing-architecture-policy = { path = "../architecture-policy" }

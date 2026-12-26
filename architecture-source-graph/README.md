@@ -1,0 +1,167 @@
+# Architecture source graph
+
+The Rust library executes the three
+[ProductionSourceGraphTests](https://github.com/the-omega-institute/trureturing-tools/blob/372fa6de8bc85967fceddb2be5e3226894c80fa1/tools/tests/StrataLint.ArchitectureTests/ProductionReachability/ProductionSourceGraphTests.cs#L5-L72)
+independently. Each method compiles its own two original text inputs into an
+in-memory index. The four files under `fixtures/` contain the concatenated
+string literals, including final LF. They are data. No input archive, XML
+report, external command, checkout, managed runtime or prior result is needed.
+
+## Runner contract
+
+Iterate `METHODS` in declaration order, select by `test_id()` against the
+runner's independent plan, and time each selected `execute()` separately.
+A call returns its original assembly, fully qualified class, method, display
+name and UUID together with `Passed` or `Failed { kind, message }`. Preserve
+the complete first error. Continue independent cases. Selection, timing,
+identity checks, export and exit belong to the project runner in #1030.
+Only `execute()` produces an observation. Use `check(sources)` to exercise
+the same assertion with changed inputs while keeping its expected path fixed.
+
+| Consumer under `tools/Synthetic/` | Assertion after selecting the sole Target |
+| --- | --- |
+| MethodGroupConsumer.cs | The explicit SomeDelegate cast binds the method and includes this path. |
+| LexicalOnlyConsumer.cs | The comment and literal contribute no bound site. Exclude this path. |
+| InvocationConsumer.cs | The static call with argument 1 binds the method and includes this path. |
+
+## Shared interface and limits
+
+```text
+Source { relative_path, text }[] -> Graph::from_sources -> methods()
+                                                        -> references()
+single_method(name) -> declaration index -> production_reference_paths(name)
+                                        -> consumer path membership
+```
+
+Pass the entire ordered selection with decoded text and slash-separated
+repository paths. Keep selection errors outside the graph. A method exposes
+its path, namespace-qualified owner, name, parameter, result and access.
+Each reference carries its source path, UTF-8 byte offset, invocation or
+method-group kind, and borrows of the caller and exact declaration. Identities are
+local to this selection. A matching simple name alone cannot bind a use.
+
+The implementation follows the original
+[declaration and reference queries](https://github.com/the-omega-institute/trureturing-tools/blob/372fa6de8bc85967fceddb2be5e3226894c80fa1/tools/tests/StrataLint.ArchitectureTests/ProductionReachability/ProductionSourceGraph.cs#L158-L201)
+for ordinary static methods. After parsing, zero or multiple non-`.scribe.cs`
+definitions fail `Assert.Single` before reference lookup. The suffix comparison
+is ordinal. All selected files contribute uses. Reference paths are distinct
+and sorted by UTF-16 ordinal order. Membership failures retain the xUnit
+assertion, collection and path. The failure formatter follows
+[xUnit 2.9.3](https://github.com/xunit/assert.xunit/tree/3603bc6083cfd3cba20071b840bf04c4380eec33/Sdk)
+and the sibling architecture policy's collection diagnostics.
+
+This binder handles simple namespaces, static classes, named delegates,
+ASCII identifier values including verbatim and Unicode escape spellings,
+zero or one `int` or `bool` parameter, literal string constants, and single
+return expressions. It resolves exact calls within the class or through a
+same-namespace type, and explicit delegate casts. It rejects unsupported
+syntax and uncertain bindings with `UnsupportedSyntax` and source context.
+The original model can use Roslyn candidate symbols on invalid calls. Here
+ambiguous, inaccessible, shadowed or inexact references fail the query.
+There is no general C# compiler or diagnostic equivalence guarantee.
+
+## Declaration and entry sites
+
+Call `binding::declarations(sources, implicit_usings, references)` once on
+the complete ordered selection. Pass decoded source texts and the caller's
+explicit synthetic global imports. [Entry discovery](https://github.com/the-omega-institute/trureturing-tools/blob/372fa6de8bc85967fceddb2be5e3226894c80fa1/tools/tests/StrataLint.ArchitectureTests/ProductionReachability/ProductionSourceGraph.cs#L315-L327)
+includes System.Collections.Immutable among eight imports. The
+[type census](https://github.com/the-omega-institute/trureturing-tools/blob/372fa6de8bc85967fceddb2be5e3226894c80fa1/tools/tests/StrataLint.ArchitectureTests/ProductionReachability/ProductionTestOnlyTypePolicy.cs#L225-L236)
+has seven. The synthetic tree supplies bindings only.
+
+The caller must supply the distinct visible top-level metadata type names,
+including CLR generic arity, from its authenticated reference set. An
+example is `System.Threading.Tasks.Task` followed by a backtick and `1`.
+Resolve assembly and reference conflicts before passing this list. The
+library rejects duplicate names and missing targets. It cannot detect a
+missing assembly that would introduce an additional candidate. Keyword
+types require the corresponding metadata entry. No machine search, archive
+or implicit framework catalog supplies missing facts.
+
+The declaration binder decodes verbatim and escaped identifiers, validates
+Unicode identifier categories and removes formatting characters for name
+comparison. It preserves case and combining marks.
+
+The first pass indexes declared classes, structs, records, interfaces,
+enums and delegates across all files. An original definition has a
+compilation-local ID, ordered parts, a containing ID when nested, a qualified
+display and type parameters. Compatible partial declarations share an ID.
+Conflicting declarations produce diagnostics with both locations. The
+second pass binds namespace, static, alias and global imports to those
+symbols or the supplied metadata. It resolves ordinary Main signatures and
+simple C# 14 extension receivers after import binding. Only a literal
+`global::` starts at the root. An escaped identifier such as `@global::`
+requires a namespace alias. A failed qualification cannot fall back to a
+different first component.
+
+Compare `Target` values within one compilation. Imports, receivers and
+Main's `return_type` and `parameter_types` retain each constructed
+containing type, ordered arguments, parameter owner and ordinal, and array
+layers and ranks. Use `original_definition()` to discard the construction
+of a named type only when the consumer asks for that projection. For
+example, `Box<int>.Elem` and `Box<string>.Elem` share a definition.
+Importing both boxes with `using static` makes an unqualified `Elem`
+ambiguous. Repeated imports of the same construction agree. Displays
+escape reserved identifiers and render multidimensional ranks as in
+`string[*,*]`. The display is never an identity key.
+
+* #1027 owns project inclusion, executable selection, ordering and the
+  assertion. Keep every static member in `mains` belonging to that
+  executable, including overloads. Use its normalized `display`. Keep
+  every `globals` site in the selected project. Offsets are UTF-8 bytes.
+  Within a Main modifier list, balanced literal `#if true` and `#if false`
+  regions contribute only active modifiers. Unsupported guards and
+  alternative branches in that list fail the query.
+* #1028 can associate all Main facts with any part by `owner`. A nested
+  source type and a framework type with the same simple name have distinct
+  identities. Only a direct System.String array element satisfies the
+  string-array fact. A Main in an extension block has a grouping ID after
+  the source definitions. Find this ID in `extensions` to recover the
+  receiver, qualified grouping display and source container. Groupings
+  are local to individual blocks and never source type candidates.
+* On failure the result contains ordered diagnostics and no partial index.
+  Keep the entire diagnostic text. The fixture graph and declaration query
+  have different domains. Do not use one to recover a failed query on the
+  other.
+
+The query checks simple base names on a class that declares Main. It
+does not bind a general inheritance graph, arbitrary member signatures,
+method bodies, simple-name uses or invocations. It rejects
+unsupported declaration contexts including conditional type declarations,
+file-local types, inherited name lookup, restricted nested targets,
+implicit generic owners of nested types, unbound type arguments, array
+aliases, generic or partial Main methods and unsupported parameter
+modifiers.
+The declaration facts cannot populate complete `BoundFile` rows. Reproducing
+compiler recovery for duplicate non-partial declarations, binding extension
+calls and determining lexical containment remain open under #1044. Until
+the full traversal is available the #1028 resolver must return an error.
+Keep that message on the observation that supplies the identity and status.
+
+## Verification and delivery
+
+The [workflow](../.github/workflows/architecture-source-graph.yml) runs
+formatting, Clippy, locked tests and a release build on Linux x64, Linux
+arm64 and macOS arm64. It runs strict Verus on Linux x64 and macOS arm64.
+The registered test unit is `architecture-source-graph-tests`.
+
+`src/policy.rs` is the production code for definition selection and suffix
+exclusion, exact receiver/name/parameter matching, uniqueness, result and
+access compatibility, projection of bound declaration indices to paths,
+and required or forbidden membership. For declaration binding it checks
+partial compatibility, literal global qualification, using target
+categories, agreement of imported candidate IDs at one lookup level,
+guarded modifiers and the direct array element condition. Verus checks
+these decisions on supplied facts. Parsing, escape decoding, scope and
+delegate lookup, constructing and interning targets, reference authority,
+sorting, diagnostic rendering and runner integration remain outside the
+proof. The small graph scans declarations per reference. Full reference
+census performance remains unverified.
+
+The [#459 evidence](https://github.com/the-omega-institute/trureturing-harness-ci/releases/tag/current-admission-v0.1.0-alpha.92.pr.459)
+is a fixed comparison only. The canonical 53-row TRX SHA-256 is
+`c18262b0844a9d6954a6ec61539521900f436d540a43ff1b0d84172bc8af4cfe`.
+It records three successes and supplies no failure or memory baseline.
+This library has no release or host selection. Before runner adoption,
+reverting this component and its registrations restores the previous
+build surface. Preserve unrelated registry entries.

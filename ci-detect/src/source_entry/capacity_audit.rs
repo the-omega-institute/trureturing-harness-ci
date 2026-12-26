@@ -195,8 +195,8 @@ fn parse_batch(
 }
 
 // StreamReader detects UTF-8/16/32 BOMs and replaces malformed content.
-// Only LF and the presence of a final unit matter to artifact_lines.
-fn text_units(bytes: &[u8]) -> Vec<u16> {
+// The capacity audit counts lines. The author scanner needs the decoded text.
+pub(super) fn text_units(bytes: &[u8]) -> Vec<u16> {
     if let [0xff, 0xfe, 0, 0, ..] | [0, 0, 0xfe, 0xff, ..] = bytes {
         let mut text = Vec::new();
         for chunk in bytes[4..].chunks(4) {

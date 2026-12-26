@@ -42,6 +42,30 @@ Run `trureturing-seat-gate NAME WORKTREE CAP SINCE` with the seat waiter's `ps -
 
 The production command calls the Verus-checked `seat_capacity`, `aged_seat` and `waiter_precedes` decisions. Process rows, runner argument rendering, waiter JSON and flight files, filesystem path resolution and the wall clock supply their inputs. The production tests include stale waiter PIDs, duplicate runner rows, a physical path alias and restoration of priority order.
 
+## Run the SL-030 preflight
+
+Build the author tools with `cargo build --locked --release --bin trureturing-judge-surface --bin trureturing-judge-surface-engine` from `ci-detect`. The driver and the candidate ship in separate, single-program archives.
+
+Run `trureturing-judge-surface TREE --engine PATH` when the rule source and scanned tree are separate. Choose the native engine you just built or explicitly installed. Relative paths start at the caller's directory. Only run a candidate you trust. The driver executes that file as a program with the logical worktree root as its sole argument.
+
+Without `--engine`, the only candidate is `TREE/ci-detect/target/release/trureturing-judge-surface-engine`. There is no PATH or adjacent-install fallback. Missing selections and obsolete DLLs exit 64. An invalid tree or execution error exits 1.
+
+Each finding prints `SL-030 PATH: MESSAGE`. A complete scan ends with `REAL_SURFACE_RESULT files=N findings=M` and returns 0 for a clean scan or 1 for findings. Earlier findings remain visible after failure. Malformed, truncated or unordered output, inconsistent counts, a failed process or a 300-second timeout suppress the summary and return 1. The candidate's stderr passes through.
+
+Literal CR and LF inside a name or diagnostic print as `\r` and `\n` so a finding always occupies one line. The candidate read and wait deadline does not bound writes to a blocked output destination.
+
+Verus checks selection, strict UTF-16 order using the previous path, count updates and agreement, and the exit decision. The scanner owns the inventory. The driver trusts path and process observations, JSON decoding and I/O.
+
+## SL-030 candidate scanner
+
+Build the rule author's candidate with `cargo build --release --locked --bin trureturing-judge-surface-engine` in `ci-detect`. Run `target/release/trureturing-judge-surface-engine TREE` with a Git worktree root. The executable contains the candidate's inventory policy and scanner. It needs an external Git executable on PATH. It does not load an installed judge or execute scanned commands.
+
+The index supplies tracked names. The scanner reads the working files in UTF-16 ordinal path order, including unstaged edits. It recognizes UTF-8, UTF-16 and UTF-32 byte order marks and replaces malformed text. Lowercase `.yml` and `.yaml` files under `.github/`, `tools/ci/actions/` and `tools/ci/workflows/` use the workflow parser. Other files there and all of `tools/scripts/workflow/` use the shell parser. Current admission still uses its own snapshot, opacity, impact and strict UTF-8 checks.
+
+Each stdout JSON line contains a `path` and an ordered `messages` array, including empty arrays. A final line gives `files` and `findings`. Exit 0 means enumeration finished, including when there are findings. A caller must validate the final counts and process status before announcing a result. Bad arguments return 64. Operational failures return 1 with a diagnostic on stderr. Earlier rows may already be visible. The scanner refuses `Meta/tools-release.json` in either the index or the worktree before writing any row. The index alone cannot account for packaged files.
+
+Verus checks the production path classification, ordinal comparator and count updates. Git, filesystem reads, decoding, sorting, the text parsers and JSON transport remain trusted Rust or external operations.
+
 ## Formalization directory preflight
 
 The `trureturing-formalization-capacity` archive installs `trureturing-admission`

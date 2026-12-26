@@ -27,7 +27,57 @@ pub fn equal(a: &[u8], b: &[u8]) -> (ok: bool)
     true
 }
 
-/// Compare ordered paths without dropping duplicates, including a missing tail.
+/// Only the exact shared framework names and the ordinal System. prefix are exempt.
+pub open spec fn non_platform_name(name: &str) -> bool {
+    let bytes = name.spec_bytes();
+    let prefix = "System.".spec_bytes();
+    &&& bytes != "System".spec_bytes()
+    &&& bytes != "mscorlib".spec_bytes()
+    &&& bytes != "netstandard".spec_bytes()
+    &&& bytes != "Microsoft.CSharp".spec_bytes()
+    &&& bytes != "Microsoft.Win32.Primitives".spec_bytes()
+    &&& !(prefix.len() <= bytes.len() && (forall|j: int| 0 <= j < prefix.len()
+        ==> bytes[j] == #[trigger] prefix[j]))
+}
+
+fn keep_dependency(name: &str) -> (keep: bool)
+    ensures keep == non_platform_name(name),
+{
+    let bytes = name.as_bytes();
+    !(equal(bytes, "System".as_bytes())
+        || equal(bytes, "mscorlib".as_bytes())
+        || equal(bytes, "netstandard".as_bytes())
+        || equal(bytes, "Microsoft.CSharp".as_bytes())
+        || equal(bytes, "Microsoft.Win32.Primitives".as_bytes())
+        || matches_at(bytes, "System.".as_bytes(), 0))
+}
+
+/// Preserve each occurrence before the caller sorts in UTF-16 ordinal order.
+pub fn non_platform<'a>(names: &[&'a str]) -> (kept: Vec<&'a str>)
+    ensures kept@ == names@.filter(|s: &str| non_platform_name(s)),
+{
+    let mut kept = Vec::new();
+    let mut i = 0;
+    while i < names.len()
+        invariant
+            i <= names.len(),
+            kept@ == names@.take(i as int).filter(|s: &str| non_platform_name(s)),
+        decreases names.len() - i,
+    {
+        let name = names[i];
+        proof {
+            let prefix = names@.take(i as int);
+            assert(names@.take(i + 1) =~= prefix.push(name));
+            prefix.lemma_filter_push(name, |s: &str| non_platform_name(s));
+        }
+        if keep_dependency(name) { kept.push(name); }
+        i += 1;
+    }
+    assert(names@.take(i as int) =~= names@);
+    kept
+}
+
+/// Compare ordered names or paths without dropping duplicates, including a missing tail.
 pub fn difference(expected: &[&[u8]], actual: &[&[u8]]) -> (mismatch: Option<usize>)
     ensures
         mismatch.is_none() == (expected@ == actual@),
@@ -124,6 +174,28 @@ pub fn solution_line(project: bool, truth: bool) -> (hit: bool)
     ensures hit == (project && truth),
 {
     project && truth
+}
+
+/// Form the input to single() from the actual method table. A method name
+/// or prefix cannot select a different test with a similar identifier.
+pub fn matching_ids(keys: &[&str], id: &str) -> (matches: Vec<bool>)
+    ensures
+        matches.len() == keys.len(),
+        forall|i: int| 0 <= i < keys.len() ==>
+            #[trigger] matches@[i] == (keys@[i].spec_bytes() == id.spec_bytes()),
+{
+    let mut matches = Vec::new();
+    let mut i = 0usize;
+    while i < keys.len()
+        invariant i <= keys.len(), matches.len() == i,
+            forall|j: int| 0 <= j < i ==>
+                #[trigger] matches@[j] == (keys@[j].spec_bytes() == id.spec_bytes()),
+        decreases keys.len() - i,
+    {
+        matches.push(equal(keys[i].as_bytes(), id.as_bytes()));
+        i += 1;
+    }
+    matches
 }
 
 /// Saturate at two matches. The exact count is used only for diagnostics.

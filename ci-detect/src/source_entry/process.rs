@@ -120,6 +120,7 @@ pub(super) fn bounded(input: impl Read, limit: usize) -> Result<Vec<u8>> {
 // codes retain their own diagnostics.
 pub(super) struct Failure {
     pub native_error: Option<i32>,
+    pub timed_out: bool,
     pub detail: String,
 }
 
@@ -127,6 +128,7 @@ impl Failure {
     fn other(detail: impl Into<String>) -> Self {
         Self {
             native_error: None,
+            timed_out: false,
             detail: detail.into(),
         }
     }
@@ -140,6 +142,7 @@ fn start_error(executable: &Path, path: &Path, error: io::Error) -> Failure {
     let message = raw.split(" (os error ").next().unwrap_or(&raw);
     Failure {
         native_error: error.raw_os_error(),
+        timed_out: false,
         detail: format!(
             "An error occurred trying to start process '{}' with working directory '{root}'. {message}",
             executable.display()
@@ -343,15 +346,37 @@ pub(super) fn run_in<T: Send>(
     capture: Capture,
     read: impl FnOnce(BufReader<Reader<'_>>) -> Result<T> + Send,
 ) -> std::result::Result<Output<T>, Failure> {
+    run_command(
+        path,
+        program,
+        || {
+            if program == "git" {
+                git_command(root, path, args)
+            } else {
+                let mut command = Command::new(program);
+                command.args(args);
+                Ok(command)
+            }
+        },
+        input,
+        timeout,
+        capture,
+        read,
+    )
+}
+
+pub(super) fn run_command<T: Send>(
+    path: &Path,
+    program: &str,
+    command: impl FnOnce() -> std::result::Result<Command, Failure>,
+    input: &[u8],
+    timeout: Duration,
+    capture: Capture,
+    read: impl FnOnce(BufReader<Reader<'_>>) -> Result<T> + Send,
+) -> std::result::Result<Output<T>, Failure> {
     let (cancel, drain) = UnixStream::pair().map_err(|e| Failure::other(e.to_string()))?;
     let cancel = Arc::new(cancel);
-    let mut command = if program == "git" {
-        git_command(root, path, args)?
-    } else {
-        let mut command = Command::new(program);
-        command.args(args);
-        command
-    };
+    let mut command = command()?;
     let mut child = command
         .current_dir(path)
         .stdin(if input.is_empty() {
@@ -369,6 +394,7 @@ pub(super) fn run_in<T: Send>(
         Capture::Streaming(limit) => (true, limit),
     };
     let observations = Observations::new(streaming);
+    let mut timed_out = false;
     let stdin = child.stdin.take();
     // The process owns both read ends until failure cleanup has finished.
     // Dropping a reader task must not break the writer's pipe before the
@@ -459,6 +485,7 @@ pub(super) fn run_in<T: Send>(
                 }
                 let left = deadline.saturating_duration_since(Instant::now());
                 if left.is_zero() {
+                    timed_out = true;
                     return Err(observations.timeout(
                         program,
                         // BoundedProcessRunner formats TotalSeconds with "0".
@@ -508,7 +535,10 @@ pub(super) fn run_in<T: Send>(
             .ok_or("process terminated by signal")?;
         Ok(Output { code, data, error })
     })
-    .map_err(Failure::other)
+    .map_err(|detail| Failure {
+        timed_out,
+        ..Failure::other(detail)
+    })
 }
 pub(super) fn helper(
     root: &Path,

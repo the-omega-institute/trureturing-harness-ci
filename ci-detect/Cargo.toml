@@ -26,6 +26,7 @@ tempfile = "3"
 toml_edit = { version = "0.25", default-features = false, features = ["parse"] }
 unicode-general-category = "1"
 verus_builtin_macros = "=0.0.0-2026-11-22-0344"
+wait-timeout = "0.2"
 zlib-rs = "=0.6.10"
 
 [[test]]
@@ -39,6 +40,11 @@ path = "tests/formalization_capacity.rs"
 harness = false
 
 [[test]]
+name = "judge_surface"
+path = "tests/judge_surface.rs"
+harness = false
+
+[[test]]
 name = "research_header_check"
 path = "tests/research_header_check.rs"
 harness = false
@@ -47,6 +53,3 @@ harness = false
 name = "review_queue"
 path = "tests/review_queue.rs"
 harness = false
-
-[dev-dependencies]
-wait-timeout = "0.2"
