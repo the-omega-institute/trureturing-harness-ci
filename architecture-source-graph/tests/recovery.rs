@@ -591,6 +591,186 @@ mod uses {
         n
     }
 
+    mod witnesses {
+        use super::*;
+        use architecture_source_graph::binding::{CensusReferences, census_declarations};
+        use std::collections::BTreeSet;
+
+        struct Catalog {
+            names: Vec<String>,
+            roots: BTreeSet<String>,
+            interfaces: Option<BTreeSet<String>>,
+        }
+
+        impl CensusReferences for Catalog {
+            fn public_types(&self) -> &[String] {
+                &self.names
+            }
+            fn occupied_roots(&self) -> &BTreeSet<String> {
+                &self.roots
+            }
+            fn public_interfaces(&self) -> Option<&BTreeSet<String>> {
+                self.interfaces.as_ref()
+            }
+        }
+
+        fn witness(
+            s: Source<'_>,
+            extra: &str,
+            needle: &str,
+            kinds: Option<&[&str]>,
+        ) -> Option<String> {
+            let inventory = Catalog {
+                names: vec!["M.Contract`1".into(), "System.Int32".into()],
+                roots: ["M".into(), "System".into()].into(),
+                interfaces: kinds.map(|keys| keys.iter().map(|k| k.to_string()).collect()),
+            };
+            let graph = census_declarations(&[s, file("other.cs", extra)], "", &inventory).unwrap();
+            let d = graph.declarations();
+            let tree = parse(s);
+            let n = at(&tree, s, needle, "identifier");
+            let copied = s.text.to_string();
+            assert!(d.type_witness(file(s.relative_path, &copied), n).is_err());
+            d.type_witness(s, n)
+                .ok()
+                .map(|i| d.types[i as usize].qualified_name.clone())
+        }
+
+        #[test]
+        fn only_affirmative_interface_facts_clear_the_actual_base() {
+            let s = file(
+                "main.cs",
+                "using M; namespace N; interface Sink {}
+                class User : Contract<User> { void Put(Sink? v){} }",
+            );
+            let kinds = ["M.Contract`1"];
+            for facts in [
+                None,
+                Some(&[][..]),
+                Some(&["M.Contract"][..]),
+                Some(&["N.Contract`1"][..]),
+            ] {
+                assert_eq!(witness(s, "", "Sink?", facts), None);
+            }
+            for shadow in [
+                "",
+                "namespace N {class Contract<T> { public class Sink {} }}",
+                "",
+            ] {
+                let answer = witness(s, shadow, "Sink?", Some(&kinds));
+                assert_eq!(answer.as_deref(), shadow.is_empty().then_some("N.Sink"));
+            }
+            let unrelated = file(
+                "main.cs",
+                "namespace N; interface Sink {}
+                class User { void Put(Sink? v){} }",
+            );
+            assert_eq!(
+                witness(unrelated, "", "Sink?", None).as_deref(),
+                Some("N.Sink")
+            );
+        }
+
+        #[test]
+        fn self_fields_and_nested_constructions_require_their_own_declaration() {
+            let s = file(
+                "types.cs",
+                "namespace A; class Outer {
+                private class Node : M.Contract<int> { static Node Instance = new(); }
+                public class Leaf {} }
+                class C { object Build(int Outer) => new Outer.Leaf(); }",
+            );
+            assert_eq!(
+                witness(s, "", "Node Instance", Some(&["M.Contract`1"])).as_deref(),
+                Some("A.Outer.Node")
+            );
+            assert_eq!(
+                witness(s, "", "Leaf();", None).as_deref(),
+                Some("A.Outer.Leaf")
+            );
+            for replacement in [
+                "private class Leaf",
+                "public class Leaf<T>",
+                "public int Leaf; class Other",
+            ] {
+                let changed = s.text.replace("public class Leaf", replacement);
+                assert_eq!(
+                    witness(file("types.cs", &changed), "", "Leaf();", None),
+                    None
+                );
+            }
+            assert_eq!(witness(s, "", "Leaf {}", None), None);
+        }
+
+        #[test]
+        fn switch_patterns_distinguish_nested_types_from_values() {
+            let s = file(
+                "app.cs",
+                "namespace N; partial class C {
+                int X(object o) => o switch { Choice.Tag => 1, _ => 0 }; }",
+            );
+            let exact =
+                "namespace N; public partial record Choice { public partial record Tag(); }";
+            assert_eq!(
+                witness(s, exact, "Tag =>", None).as_deref(),
+                Some("N.Choice.Tag")
+            );
+            for alt in [
+                "namespace N; class Choice { public const int Tag=1; }",
+                "namespace N; class Choice { private class Tag {} }",
+                "namespace N; file class Choice { public class Tag {} }",
+                "namespace N; class Choice { public class Tag {} } partial class C { object Choice => null; }",
+                "namespace N; class Choice { public class Tag {} } partial class C(object Choice) {}",
+                "namespace N; class Choice { public class Tag {} } partial class C { class Choice {} }",
+            ] {
+                assert_eq!(witness(s, alt, "Tag =>", None), None, "{alt}");
+            }
+            let shadow = s.text.replace("object o", "object o, int Choice");
+            assert_eq!(
+                witness(file("app.cs", &shadow), exact, "Tag =>", None),
+                None
+            );
+        }
+
+        #[test]
+        fn receivers_require_type_lookup_and_do_not_supply_a_method_binding() {
+            let api = "namespace N; static class Check { public static int Read(int x)=>x; }
+                enum Tone { Light }";
+            let s = file(
+                "app.cs",
+                "namespace N; record Base {
+                public record Row : Base { public Row(int x) { Check.Read(x); } } }
+                class C { Tone Pick(int i) => i switch {1=>Tone.Light}; }",
+            );
+            for (needle, expected) in [("Check.Read", "N.Check"), ("Tone.Light", "N.Tone")] {
+                assert_eq!(witness(s, api, needle, None).as_deref(), Some(expected));
+            }
+            assert_eq!(witness(s, api, "Read(x)", None), None);
+            let tree = parse(s);
+            let d = declarations(&[s, file("other.cs", api)], "", REFS).unwrap();
+            assert!(
+                d.invocation(s, at(&tree, s, "Check.Read", "invocation_expression"))
+                    .is_err()
+            );
+            for text in [
+                "namespace N; class C { void M(int Check) { Check.Read(0); } }",
+                "namespace N; class C { void M() { int Check=0; Check.Read(0); } }",
+                "namespace N; class C<T> { void M() { Check.Read(0); } }",
+                "namespace N; class C { void M<Check>() { Check.Read(0); } }",
+                "namespace N; class C { void M() {\n#if false\nCheck.Read(0);\n#endif\n} }",
+                "namespace N; class C : Missing { void M() { Check.Read(0); } }",
+                "namespace N; class C { object Check => null; void M() { Check.Read(0); } }",
+                "namespace N; class C { void M() { var f = (int Check) => Check.Read(0); } }",
+            ] {
+                assert_eq!(
+                    witness(file("app.cs", text), api, "Check.Read", None),
+                    None,
+                    "{text}"
+                );
+            }
+        }
+    }
+
     const LIB: Source<'_> = Source {
         relative_path: "lib.cs",
         text: "namespace N; public static class Api {

@@ -249,6 +249,33 @@ records. A match discharges only this identifier. `Ok(None)` leaves the
 name to ordinary binding. Continue querying later names and calls in the
 same file, including uses of the same spelling. Keep failures in order.
 
+### Positive type evidence
+
+For a consumer that needs one confirmed use of a source type, pass the
+selected source and its original identifier node to
+`Declarations::type_witness`. A successful result is the original type
+ID in this compilation. Check the candidate ID and the non-test path in
+the caller. An error supplies no evidence of either use or absence. Keep
+the strict name and invocation queries for complete results.
+
+The query covers a nested class's self-typed field, a nullable interface
+parameter, the last component of a two-part object creation or switch
+type pattern, and an identifier receiver of a method call or switch arm
+value. It requires a direct type in the current namespace or the exact
+nested self type. The receiver alone establishes no method binding.
+Unknown inherited scopes, conflicting names, conditional code and
+unsupported syntax cannot supply evidence. Values can shadow a receiver
+or pattern without shadowing a type-only position.
+
+Supply public top-level interface names from the same authenticated
+inventory through `CensusReferences::public_interfaces`. Preserve CLR
+arity. The default supplies no interface evidence. Ordinary queries are
+independent of this projection. The production Verus policy checks the
+interface or enclosing-record condition, rejects competing local values
+in expression contexts and preserves the selected ID. The syntax walk,
+scope and member inventory, binding of bases, node pairing and reference
+authentication remain trusted inputs.
+
 ### Individual name and invocation queries
 
 The [type policy](https://github.com/the-omega-institute/trureturing-tools/blob/372fa6de8bc85967fceddb2be5e3226894c80fa1/tools/tests/StrataLint.ArchitectureTests/ProductionReachability/ProductionTestOnlyTypePolicy.cs#L120-L175)

@@ -189,6 +189,7 @@ struct Directive<'a> {
 }
 
 struct Base {
+    syntax: Option<Name>,
     scope: usize,
     name: Result<String, String>,
 }
@@ -234,6 +235,7 @@ pub struct Declarations<'a> {
     open_ids: HashMap<Target, usize>,
     opens: Vec<Symbol>,
     references: HashMap<String, usize>,
+    interfaces: HashSet<usize>,
     index: HashMap<String, usize>,
     keys: Vec<String>,
     local: HashMap<usize, HashMap<String, usize>>,
@@ -575,6 +577,12 @@ pub enum NameBinding<'a> {
 pub trait CensusReferences {
     fn public_types(&self) -> &[String];
     fn occupied_roots(&self) -> &std::collections::BTreeSet<String>;
+
+    /// Affirmative public top-level interface definitions in this same
+    /// authenticated inventory, with the same metadata spelling and arity.
+    fn public_interfaces(&self) -> Option<&std::collections::BTreeSet<String>> {
+        None
+    }
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -685,13 +693,19 @@ pub fn census_declarations<'a>(
         }]));
     }
     let mut missing = Vec::new();
-    let graph = compile(
+    let mut graph = compile(
         sources,
         implicit_usings,
         &names,
         None,
         Some((roots, &mut missing)),
     )?;
+    if let Some(interfaces) = references.public_interfaces() {
+        graph.interfaces = interfaces
+            .iter()
+            .filter_map(|k| graph.references.get(k).copied())
+            .collect();
+    }
     let by_site = missing
         .iter()
         .enumerate()

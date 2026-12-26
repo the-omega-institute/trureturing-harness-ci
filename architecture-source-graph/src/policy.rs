@@ -395,6 +395,27 @@ pub fn one_symbol(candidates: &[usize]) -> (out: Option<usize>)
     Some(first)
 }
 
+/// An implemented interface contributes no inherited class members.
+/// A nested record may also derive from the enclosing record which
+/// the lexical walk already checks. Two missing IDs never suffice.
+pub fn witness_base(interface: bool, record: bool, base: Option<u64>, parent: Option<u64>)
+    -> (clear: bool)
+    ensures clear == (interface || (record && base.is_some() && base == parent)),
+{
+    interface || (record && base.is_some() && base == parent)
+}
+
+/// A competing value rules out expression evidence. Type-only positions
+/// are independent of that value. Preserve the original source ID.
+pub fn witness_target(id: u64, exact: bool, expression: bool, local: bool)
+    -> (result: Option<u64>)
+    ensures
+        result.is_some() == (exact && !(expression && local)),
+        result.is_some() ==> result.unwrap() == id,
+{
+    if exact && (!expression || !local) { Some(id) } else { None }
+}
+
 /// The census inspects the direct element type, independently of array rank.
 pub fn string_array(framework_string: bool, array_layers: usize) -> (yes: bool)
     ensures yes == (framework_string && array_layers == 1),
