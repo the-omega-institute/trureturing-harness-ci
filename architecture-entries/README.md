@@ -16,6 +16,12 @@ the authenticated physical input. Source precedence and path safety belong
 to the caller. A missing enumeration is an acquisition error. An empty
 enumeration reaches the ordered assertion with an empty actual sequence.
 
+Use `Method::execute_with` when the caller must acquire the compilation
+references from authenticated files. It invokes the supplier once after
+all selected project and source reads succeed. A supplier error keeps
+the original diagnostic and returns Error before binding. Callers with
+an existing reference slice can use `Method::execute` directly.
+
 ```text
 ordered files -> project XML -> sorted projects -> selected source text
               -> method and global statement sites -> owning executables

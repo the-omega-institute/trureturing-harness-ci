@@ -1601,3 +1601,142 @@ fn reports_cannot_replace_missing_remote_inputs() {
         assert_eq!((run.summary.executed, run.summary.exit), (1, 1));
     }
 }
+
+#[test]
+fn only_the_executable_inventory_may_select_the_entry_producer() {
+    for id in crate::execution::CASES {
+        let entry = id.method_name == "TrackedDotnetExecutableEntryPointsAreEnumerated";
+        assert_eq!(policy::entry_route(id.test_id.as_bytes(), true), entry);
+        assert_eq!(policy::entry_route(id.test_id.as_bytes(), false), !entry);
+    }
+    let method = entries::METHODS[0];
+    assert!(!policy::entry_route(&method.test_id.as_bytes()[..35], true));
+    assert!(!policy::entry_route(
+        method.test_id.to_uppercase().as_bytes(),
+        true
+    ));
+}
+
+#[test]
+fn entry_selection_is_lazy_and_protects_missing_inputs() {
+    let temp = tempfile::tempdir().unwrap();
+    let root = temp.path().join("missing");
+    let output = root.join("out");
+    let mut input = ProjectInputs {
+        commands: invalid(&root),
+        assemblies: &root,
+        registered: &[],
+    };
+    let run = |plan: &Plan, input: ProjectInputs<'_>, export: Option<&Path>| {
+        execute_referenced(plan, input, &[], &[], export)
+    };
+    let entry = Plan::select(|i| i.test_id == entries::METHODS[0].test_id);
+    let other = Plan::select(|i| i.test_id == graph::METHODS[0].test_id());
+    assert_eq!(run(&other, input, None).unwrap().summary.exit, 0);
+    assert!(execute_project(&entry, input, None).is_err());
+    assert!(run(&Plan::select(|_| true), input, Some(&output)).is_err());
+    assert!(run(&entry, input, Some(&output)).is_err());
+    assert!(!root.exists());
+    for export in [None, Some(Path::new("")), Some(temp.path())] {
+        let observed = run(&entry, input, export).unwrap();
+        assert_eq!(
+            observed.summary,
+            Summary {
+                executed: 0,
+                methods: 0,
+                exit: 2
+            }
+        );
+        assert_eq!(
+            observed.results,
+            [CaseResult::Error(
+                "expected an absolute Git executable".into()
+            )]
+        );
+    }
+    let git = root.join("git");
+    input.commands.git = &git;
+    let observed = run(&entry, input, None).unwrap();
+    assert_eq!(
+        observed.summary,
+        Summary {
+            executed: 1,
+            methods: 1,
+            exit: 1
+        }
+    );
+    assert!(matches!(
+        observed.results.as_slice(),
+        [CaseResult::DirectoryNotFound(_)]
+    ));
+    assert!(!root.exists());
+}
+
+#[test]
+fn entry_export_preserves_each_missing_file_and_its_parent() {
+    use crate::platform::Assembly;
+    use std::os::unix::fs::symlink;
+    let temp = tempfile::tempdir().unwrap();
+    let root = temp.path();
+    let link = root.join("alias");
+    symlink(root, &link).unwrap();
+    let program = root.join("Program.cs");
+    let project = root.join("App.csproj");
+    let app = root.join("App.dll");
+    let runtime = root.join("runtime/System.dll");
+    let input = ProjectInputs {
+        commands: invalid(root),
+        assemblies: root,
+        registered: &[
+            checkout::File {
+                relative_path: "tools/App/Program.cs".into(),
+                full_path: program.clone(),
+            },
+            checkout::File {
+                relative_path: "tools/App/App.csproj".into(),
+                full_path: project.clone(),
+            },
+        ],
+    };
+    let entry = Plan::select(|id| id.test_id == entries::METHODS[0].test_id);
+    let other = Plan::select(|id| id.test_id == graph::METHODS[0].test_id());
+    let framework = Assembly {
+        path: &runtime,
+        identity: "",
+        mvid: "",
+        sha256: "",
+    };
+    let application = Assembly {
+        path: &app,
+        ..framework
+    };
+    let run = |plan: &Plan, output: &Path| {
+        execute_referenced(plan, input, &[framework], &[application], Some(output))
+    };
+    let parent = runtime.parent().unwrap();
+    let sibling = parent.join("results");
+    assert!(run(&entry, &sibling).is_err());
+    assert!(!parent.exists());
+    for path in [&program, &project, &app, &runtime] {
+        let alias = link.join(path.strip_prefix(root).unwrap());
+        for output in [
+            path.join("results"),
+            alias.join("..").join("out"),
+            root.join("gap/../alias")
+                .join(path.strip_prefix(root).unwrap())
+                .join("out"),
+        ] {
+            for _ in 0..2 {
+                let err = run(&entry, &output).unwrap_err();
+                assert!(err.to_string().contains("inventory input"), "{err}");
+                assert!(!path.exists() && !root.join("gap").exists());
+            }
+        }
+        fs::create_dir_all(path.parent().unwrap()).unwrap();
+        fs::write(path, b"can restore").unwrap();
+        fs::remove_file(path).unwrap();
+    }
+    let safe = root.join("reports");
+    assert_eq!(run(&entry, &safe).unwrap().summary.exit, 2);
+    assert_eq!(run(&other, &runtime).unwrap().summary.exit, 0);
+}

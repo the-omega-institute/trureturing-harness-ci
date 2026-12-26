@@ -56,7 +56,7 @@ pub struct Method {
     pub class_name: &'static str,
     pub method_name: &'static str,
     pub test_id: &'static str,
-    check: fn(&[File<'_>], &[&str]) -> Result<Vec<String>>,
+    check: fn(&Selection<'_>, &[&str]) -> Result<Vec<String>>,
 }
 
 pub const METHODS: [Method; 1] = [Method {
@@ -80,7 +80,33 @@ impl Method {
     /// ```
     #[must_use]
     pub fn execute(&self, files: &[File<'_>], references: &[&str]) -> Observation {
-        let result = (self.check)(files, references).and_then(|actual| {
+        self.observe(
+            projects::select(files)
+                .map_err(Failure::from)
+                .and_then(|s| (self.check)(&s, references)),
+        )
+    }
+
+    /// Acquire metadata at the compilation boundary. A project or source read
+    /// failure precedes reference lookup, even when the catalog is unavailable.
+    pub fn execute_with(
+        &self,
+        files: &[File<'_>],
+        acquire: impl FnOnce() -> std::result::Result<Vec<String>, String>,
+    ) -> Observation {
+        self.observe(
+            projects::select(files)
+                .map_err(Failure::from)
+                .and_then(|selected| {
+                    let names = acquire().map_err(Failure::Binding)?;
+                    let references: Vec<_> = names.iter().map(String::as_str).collect();
+                    (self.check)(&selected, &references)
+                }),
+        )
+    }
+
+    fn observe(&self, descriptions: Result<Vec<String>>) -> Observation {
+        let result = descriptions.and_then(|actual| {
             let values: Vec<_> = actual.iter().map(String::as_str).collect();
             assert_ordered(&EXPECTED, &values).map_err(Failure::from)
         });
@@ -131,8 +157,7 @@ fn finish(selection: &Selection<'_>, projects: Vec<Entries>) -> Result<Vec<Strin
     Ok(actual)
 }
 
-fn descriptions(files: &[File<'_>], references: &[&str]) -> Result<Vec<String>> {
-    let selected = projects::select(files)?;
+fn descriptions(selected: &Selection<'_>, references: &[&str]) -> Result<Vec<String>> {
     let mut entries: Vec<_> = selected
         .executables
         .iter()
@@ -146,7 +171,7 @@ fn descriptions(files: &[File<'_>], references: &[&str]) -> Result<Vec<String>> 
         .map(|s| s.owners.as_slice())
         .collect();
     if !policy::first_has_source(&owners) {
-        return finish(&selected, entries);
+        return finish(selected, entries);
     }
     sites::discover(&selected.sources, references, |source, site| {
         for &owner in &source.owners {
@@ -162,7 +187,7 @@ fn descriptions(files: &[File<'_>], references: &[&str]) -> Result<Vec<String>> 
         }
     })
     .map_err(Failure::Binding)?;
-    finish(&selected, entries)
+    finish(selected, entries)
 }
 
 #[cfg(test)]
@@ -203,7 +228,7 @@ mod tests {
             full_path,
         });
         assert_eq!(
-            descriptions(&files, &references()).unwrap(),
+            descriptions(&projects::select(&files).unwrap(), &references()).unwrap(),
             [
                 "tools/A/app.csproj::A.B.C.D.Main(int, bool)",
                 "tools/A/app.csproj::A.B.C.Main()",
@@ -238,7 +263,7 @@ mod tests {
             full_path,
         });
         assert_eq!(
-            descriptions(&files, &references()).unwrap(),
+            descriptions(&projects::select(&files).unwrap(), &references()).unwrap(),
             [
                 "tools/A/A.csproj::A.First.Main(int)",
                 "tools/B/B.csproj::B.Second.Main()"
@@ -250,7 +275,7 @@ mod tests {
         )
         .unwrap();
         assert_eq!(
-            descriptions(&files, &references()).unwrap_err(),
+            descriptions(&projects::select(&files).unwrap(), &references()).unwrap_err(),
             Failure::Method(
                 FailureKind::InvalidOperation,
                 "tracked executable project has no discovered C# entry point: tools/A/A.csproj"

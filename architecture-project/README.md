@@ -68,8 +68,41 @@ alongside the command inputs. The runner also selects four independent
 [check-fast assertions](../check-fast-policy/README.md), three
 [source graph checks](../architecture-source-graph/README.md) and 16
 [remote-state cases](../architecture-remote-state/README.md), for
-51 cases from 45 methods. The installed command still requires its own
-source selection, remaining methods and integration.
+51 cases from 45 methods.
+
+[`native::execute_referenced`](src/native.rs) additionally runs the
+[executable inventory](../architecture-entries/README.md), for 52 cases
+from 46 methods. The type census and installed command integration remain
+separate. Plans containing an unsupported case fail as a whole.
+
+Supply the two authenticated [assembly inventories](src/platform.rs) for
+the exact selected framework and application. The caller establishes
+completeness, provenance, paths and membership from the runtime and
+release. A different build can preserve the display names while changing
+module IDs and file digests. Never infer the reference set from adjacent
+DLLs, test adapters or names mentioned in TypeRef records.
+
+Only the inventory row requests these inputs. It enumerates Git and
+registered files once, reads projects and selected sources, then checks
+the reference bytes before binding. Every path must be absolute without
+parent components. Each file must match the declared display identity,
+MVID and SHA-256. Identical repeated entries within a group share one
+read. Conflicting entries stop binding. The sorted public top-level
+definitions retain CLR arity. This projection does not establish the
+absence of namespaces, nonpublic types or forwarded types.
+
+Reference failures and incomplete binding produce an Error with exit 2
+and no executed case. Project and source failures take precedence and
+produce Failed with exit 1. Reports retain the selected row in both
+cases when the destination is independent of the inputs. For a new
+directory, the export preflight checks the paths in the registered
+source map and both assembly manifests only when this row is selected.
+It protects each missing file and its immediate parent, including
+fallbacks that a working copy can mask. It checks paths without reading
+their contents. A conflict stops the plan before any directory creation.
+Verus checks the producer route and metadata decisions on supplied
+facts. File access, hashing, metadata decoding and C# binding remain
+outside those proofs.
 
 The four shared checks look up a registered name before falling back to
 the checkout. Open and decode only the selected file for each invocation,
