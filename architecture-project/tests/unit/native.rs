@@ -1272,3 +1272,172 @@ fn report_cannot_supply_the_next_selections_scratch_parent() {
         }
     }
 }
+
+#[test]
+fn graph_rows_run_independently_of_checkout_and_make() {
+    let temp = tempfile::tempdir().unwrap();
+    let absent = temp.path().join("absent");
+    let inputs = ProjectInputs {
+        commands: invalid(&absent),
+        registered: &[],
+        assemblies: &absent,
+    };
+    let plan = Plan::select(|i| i.class_name.ends_with(".ProductionSourceGraphTests"));
+    assert_eq!(plan.cases().len(), 3);
+    for case in plan.cases() {
+        let single = Plan::select(|i| i.test_id == case.test_id);
+        let run = execute_project(&single, inputs, None).unwrap();
+        assert_eq!(run.results, [CaseResult::Passed]);
+        assert_eq!(run.summary.executed, 1);
+    }
+    let run = execute_project(&plan, inputs, Some(&temp.path().join("results"))).unwrap();
+    assert_eq!(
+        (run.summary.executed, run.summary.methods, run.summary.exit),
+        (3, 3, 0)
+    );
+    assert!(!absent.exists());
+    assert!(execute(&plan, inputs.commands, None).is_err());
+}
+
+#[test]
+fn filtered_banned_checks_use_only_their_registered_file() {
+    let t = tempfile::tempdir().unwrap();
+    let file = t.path().join("violations");
+    let missing = t.path().join("no-checkout");
+    let registered = [checkout::File {
+        relative_path: "tools/tests/BannedApiCompileFailProof/BannedApiViolations.cs".into(),
+        full_path: file.clone(),
+    }];
+    let inputs = ProjectInputs {
+        commands: invalid(&missing),
+        assemblies: &missing,
+        registered: &registered,
+    };
+    let plan = Plan::select(|i| i.test_id.starts_with("e1e987d1"));
+    let source = "// banned-api-proof\n".repeat(27);
+    fs::write(&file, &source).unwrap();
+    let go = || execute_project(&plan, inputs, None).unwrap().results;
+    assert_eq!(go(), [CaseResult::Passed]);
+    fs::write(&file, []).unwrap();
+    assert!(
+        matches!(&go()[..],[CaseResult::Assertion(message)] if message.ends_with("Actual:   0"))
+    );
+    fs::remove_file(&file).unwrap();
+    assert!(matches!(&go()[..], [CaseResult::FileNotFound(_)]));
+    fs::write(&file, &source).unwrap();
+    assert_eq!(go(), [CaseResult::Passed]);
+    assert!(!missing.exists());
+}
+
+#[test]
+fn fast_rows_respect_map_priority_and_keep_independent_failures() {
+    let t = tempfile::tempdir().unwrap();
+    let source = "// banned-api-proof\n".repeat(27);
+    let key = fast::Material::Violations.relative_path();
+    let fallback = t.path().join(key);
+    fs::create_dir_all(fallback.parent().unwrap()).unwrap();
+    fs::write(&fallback, &source).unwrap();
+    let input = ProjectInputs {
+        commands: invalid(t.path()),
+        assemblies: t.path(),
+        registered: &[],
+    };
+    let plan = Plan::select(|i| {
+        i.class_name.ends_with(".BannedApiCoverageTests")
+            || i.class_name.ends_with(".ProductionSourceGraphTests")
+    });
+    let run = |i| execute_project(&plan, i, None).unwrap();
+    let outcomes = run(input);
+    assert_eq!(
+        (
+            outcomes.summary.executed,
+            outcomes.summary.methods,
+            outcomes.summary.exit
+        ),
+        (6, 6, 1)
+    );
+    let absent = t.path().join("not-issued");
+    let registered = [
+        checkout::File {
+            relative_path: key.into(),
+            full_path: absent.clone(),
+        },
+        checkout::File {
+            relative_path: key.into(),
+            full_path: fallback,
+        },
+    ];
+    let with_map = ProjectInputs {
+        registered: &registered,
+        ..input
+    };
+    let failed = run(with_map);
+    for ((id, before), after) in plan
+        .cases()
+        .iter()
+        .zip(&outcomes.results)
+        .zip(&failed.results)
+    {
+        if id.test_id.starts_with("15f516c4") {
+            assert!(matches!(before, CaseResult::DirectoryNotFound(_)));
+            assert_eq!(before, after);
+        } else if id.class_name.ends_with(".BannedApiCoverageTests") {
+            assert_eq!(before, &CaseResult::Passed);
+            assert!(
+                matches!(after,CaseResult::FileNotFound(message) if message.contains("not-issued"))
+            );
+        } else {
+            assert_eq!(before, &CaseResult::Passed);
+            assert_eq!(before, after);
+        }
+    }
+    let encoded: Vec<_> = std::iter::once(0xfeff)
+        .chain(source.encode_utf16())
+        .flat_map(u16::to_be_bytes)
+        .collect();
+    fs::write(&absent, encoded).unwrap();
+    assert_eq!(run(with_map).results, outcomes.results);
+}
+
+#[test]
+fn fast_selection_does_not_require_a_checkout_to_export_registered_results() {
+    let t = tempfile::tempdir().unwrap();
+    let issued = t.path().join("proof");
+    fs::write(&issued, "// banned-api-proof\n".repeat(27)).unwrap();
+    let registered = [checkout::File {
+        relative_path: fast::Material::Violations.relative_path().into(),
+        full_path: issued,
+    }];
+    let plan = Plan::select(|id| id.test_id.starts_with("e1e987d1"));
+    for (files, exit) in [(&registered[..], 0), (&[][..], 1)] {
+        let input = ProjectInputs {
+            commands: invalid(Path::new("")),
+            assemblies: t.path(),
+            registered: files,
+        };
+        let plain = execute_project(&plan, input, None).unwrap();
+        assert_eq!((plain.summary.executed, plain.summary.exit), (1, exit));
+        let report = t.path().join(format!("out-{exit}"));
+        for _ in 0..2 {
+            let run = execute_project(&plan, input, Some(&report)).unwrap();
+            assert_eq!(run.results, plain.results);
+            assert!(run.directory.unwrap().join("canonical.trx").is_file());
+        }
+    }
+}
+
+#[test]
+fn fast_exceptions_have_one_type_and_graph_failures_stay_executed() {
+    let message = "System.InvalidOperationException : Sequence contains no elements";
+    let result = CaseResult::from(fast::Outcome::Failed {
+        kind: fast::FailureKind::InvalidOperation,
+        message: message.into(),
+    });
+    assert_eq!(result, CaseResult::InvalidOperation(message.into()));
+    let result = CaseResult::from(graph::Outcome::Failed {
+        kind: graph::FailureKind::UnsupportedSyntax,
+        message: "syntax".into(),
+    });
+    assert_eq!(result, CaseResult::UnsupportedSyntax("syntax".into()));
+    assert_eq!(result.verdict(), Outcome::Failed);
+}

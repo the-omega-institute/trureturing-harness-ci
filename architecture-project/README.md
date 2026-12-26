@@ -64,9 +64,17 @@ the selected cases in plan order and checks all five identity fields.
 [`native::execute_project`](src/native.rs) also accepts the 21 checks in
 [architecture-policy](../architecture-policy/README.md). Supply the
 authenticated assembly directory and the ordered map of registered sources
-alongside the command inputs. A complete supported selection has 28 cases
-from 25 methods. The installed command still requires its own source
-selection, remaining methods and integration.
+alongside the command inputs. The runner also selects four independent
+[check-fast assertions](../check-fast-policy/README.md) and three
+[source graph checks](../architecture-source-graph/README.md), for
+35 cases from 32 methods. The installed command still requires its own
+source selection, remaining methods and integration.
+
+The four shared checks look up a registered name before falling back to
+the checkout. Open and decode only the selected file for each invocation,
+even when two assertions inspect the same proof. The three graph methods
+use their own embedded sources. They need neither a checkout nor Git.
+The Make assertion belongs to the workflow suite.
 
 Each selected query reads the live checkout afresh. Inventory exceptions
 fail only the corresponding row. Preserve the original identity and record
@@ -101,8 +109,12 @@ that recursive creation would supply, including one left by the next
 parent component. Resume physical lookup when traversal returns to an
 existing directory. A later symlink may traverse a directory that the
 same export would already have created under that physical parent. Link
-targets cannot request additional directories. Bound expansion through
-these planned directories to 40 links to stop cycles before any writes.
+targets cannot request additional directories. When a protected root
+is missing, limit expansion through planned directories to 40 links
+and reject cycles before writing. With all protected roots present,
+recursive creation can leave an empty intermediate directory outside
+the checkout if it encounters a link cycle. No TRX is published on
+that failure. Repair the destination and retry the same invocation.
 A dangling checkout link protects the missing target by its physical path.
 Report creation cannot make a file traversable as a directory, shorten
 the input spelling or resolve a link loop. The selected producer handles

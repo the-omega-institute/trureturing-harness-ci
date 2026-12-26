@@ -5,6 +5,28 @@ use verus_builtin_macros::verus;
 use vstd::prelude::*;
 
 verus! {
+#[derive(Clone, Copy)]
+pub enum ArchitectureCase { TemporaryPaths, DiagnosticLines, Determinism, MarkerCount }
+
+#[derive(Clone, Copy)]
+pub enum Material { TemporaryFileSystem, Violations, BannedSymbols }
+
+impl ArchitectureCase {
+    /// The verifier and the count inspect the same proof file independently.
+    pub fn material(self) -> (source: Material)
+        ensures
+            (source is TemporaryFileSystem) == (self is TemporaryPaths),
+            (source is Violations) == (self is DiagnosticLines || self is MarkerCount),
+            (source is BannedSymbols) == (self is Determinism),
+    {
+        match self {
+            ArchitectureCase::TemporaryPaths => Material::TemporaryFileSystem,
+            ArchitectureCase::DiagnosticLines | ArchitectureCase::MarkerCount => Material::Violations,
+            ArchitectureCase::Determinism => Material::BannedSymbols,
+        }
+    }
+}
+
 pub fn same_bytes(left: &[u8], right: &[u8]) -> (equal: bool)
     ensures equal == (left@ == right@),
 {

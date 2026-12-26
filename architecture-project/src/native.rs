@@ -8,6 +8,8 @@ use architecture_checkout as checkout;
 use architecture_cold_build as cold;
 use architecture_copy_policy as copy;
 use architecture_policy::dispatch::{self, Cardinality};
+use architecture_source_graph as graph;
+use check_fast_policy as fast;
 use rustix::io::Errno;
 use std::{
     fs, io,
@@ -37,6 +39,31 @@ pub struct ProjectInputs<'a> {
 }
 
 impl ProjectInputs<'_> {
+    fn fast(self, method: fast::ArchitectureCase) -> Row {
+        let case = method.case();
+        let (assembly, class_name, method_name, test_id) = case.identity();
+        let result = checkout::file_path(
+            self.commands.checkout,
+            self.registered,
+            method.material().relative_path(),
+        )
+        .and_then(|path| checkout::read_input(&path));
+        Row {
+            assembly,
+            class_name,
+            method_name,
+            test_id,
+            display_name: format!("{class_name}.{method_name}"),
+            result: match result {
+                Err(error) => error.into(),
+                Ok(raw) => case
+                    .execute(&architecture_policy::decode_text(&raw))
+                    .outcome
+                    .into(),
+            },
+        }
+    }
+
     fn invoke(self, method: dispatch::Producer) -> Row {
         if !policy::can_query(method.uses_inventory(), self.commands.git.is_absolute()) {
             return Row::project(
@@ -147,6 +174,34 @@ fn policy_failure(kind: architecture_policy::FailureKind, message: String) -> Ca
     }
 }
 
+impl From<fast::Outcome> for CaseResult {
+    fn from(outcome: fast::Outcome) -> Self {
+        use fast::FailureKind as Kind;
+        match outcome {
+            fast::Outcome::Passed => Self::Passed,
+            fast::Outcome::Failed { kind, message } => match kind {
+                Kind::Assertion => Self::Assertion(message),
+                // This producer supplies the full exception, including the type.
+                Kind::InvalidOperation => Self::InvalidOperation(message),
+                Kind::ArgumentOutOfRange => Self::ArgumentOutOfRange(message),
+                Kind::UnsupportedSyntax => Self::UnsupportedSyntax(message),
+            },
+        }
+    }
+}
+
+impl From<graph::Outcome> for CaseResult {
+    fn from(outcome: graph::Outcome) -> Self {
+        match outcome {
+            graph::Outcome::Passed => Self::Passed,
+            graph::Outcome::Failed { kind, message } => match kind {
+                graph::FailureKind::Assertion => Self::Assertion(message),
+                graph::FailureKind::UnsupportedSyntax => Self::UnsupportedSyntax(message),
+            },
+        }
+    }
+}
+
 impl From<cold::TypedOutcome> for CaseResult {
     fn from(outcome: cold::TypedOutcome) -> Self {
         match outcome {
@@ -158,6 +213,8 @@ impl From<cold::TypedOutcome> for CaseResult {
 
 #[derive(Clone, Copy)]
 enum Case<'a> {
+    Fast(fast::ArchitectureCase, ProjectInputs<'a>),
+    Graph(graph::Method),
     Project(dispatch::Producer, ProjectInputs<'a>),
     Copy(copy::Case),
     Cold(cold::Case),
@@ -166,6 +223,8 @@ enum Case<'a> {
 impl Case<'_> {
     fn id(self) -> &'static str {
         match self {
+            Self::Fast(method, _) => method.case().test_id(),
+            Self::Graph(method) => method.test_id(),
             Self::Project(method, _) => method.identity().2,
             Self::Copy(c) => c.test_id(),
             Self::Cold(c) => c.test_id(),
@@ -174,6 +233,18 @@ impl Case<'_> {
 
     fn execute(self, inputs: Inputs<'_>) -> Row {
         match self {
+            Self::Fast(method, context) => context.fast(method),
+            Self::Graph(method) => {
+                let r = method.execute();
+                Row {
+                    assembly: r.assembly,
+                    class_name: r.class_name,
+                    method_name: r.method_name,
+                    display_name: r.display_name,
+                    test_id: r.test_id,
+                    result: r.outcome.into(),
+                }
+            }
             Self::Project(method, context) => context.invoke(method),
             Self::Copy(case) => {
                 let r = case.execute(copy::Inputs {
@@ -523,7 +594,7 @@ fn guard_export(output: &Path, input: &Path, selected: &[Case<'_>]) -> io::Resul
     // create a directory that a later copy or cold-build case requires.
     let project = selected
         .iter()
-        .any(|case| matches!(case, Case::Project(..)));
+        .any(|case| matches!(case, Case::Project(..) | Case::Fast(..)));
     let copy = selected.iter().any(|case| matches!(case, Case::Copy(_)));
     let cold = selected
         .iter()
@@ -567,7 +638,7 @@ pub fn execute(plan: &Plan, inputs: Inputs<'_>, export_root: Option<&Path>) -> i
     execute_plan(plan, inputs, None, export_root)
 }
 
-/// Run an arbitrary selection of supported file, copy, and cold-build rows.
+/// Run an arbitrary selection of supported file, graph, copy, and cold-build rows.
 /// Resolve every UUID before opening a file, running Git or creating output.
 pub fn execute_project(
     plan: &Plan,
@@ -583,16 +654,16 @@ fn execute_plan(
     project: Option<ProjectInputs<'_>>,
     export_root: Option<&Path>,
 ) -> io::Result<Run> {
-    let table: Vec<_> = copy::CASES
+    let mut table: Vec<_> = copy::CASES
         .into_iter()
         .map(Case::Copy)
         .chain(cold::CASES.into_iter().map(Case::Cold))
-        .chain(
-            project
-                .into_iter()
-                .flat_map(|source| dispatch::producers().map(move |m| Case::Project(m, source))),
-        )
         .collect();
+    if let Some(source) = project {
+        table.extend(dispatch::producers().map(|method| Case::Project(method, source)));
+        table.extend(fast::ARCHITECTURE.map(|method| Case::Fast(method, source)));
+        table.extend(graph::METHODS.map(Case::Graph));
+    }
     let keys: Vec<_> = table.iter().map(|case| case.id()).collect();
     let mut selected = Vec::with_capacity(plan.cases().len());
     for id in plan.cases() {

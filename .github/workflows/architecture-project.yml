@@ -4,6 +4,8 @@ on:
     paths:
       - 'architecture-project/**'
       - 'architecture-policy/**'
+      - 'architecture-source-graph/**'
+      - 'check-fast-policy/**'
       - 'architecture-checkout/**'
       - 'architecture-cold-build/**'
       - 'architecture-inputs/**'
@@ -15,6 +17,8 @@ on:
     paths:
       - 'architecture-project/**'
       - 'architecture-policy/**'
+      - 'architecture-source-graph/**'
+      - 'check-fast-policy/**'
       - 'architecture-checkout/**'
       - 'architecture-cold-build/**'
       - 'architecture-inputs/**'

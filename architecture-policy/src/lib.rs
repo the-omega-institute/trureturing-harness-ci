@@ -77,7 +77,21 @@ fn fail(message: impl Into<String>) -> Check {
 
 /// Read a candidate with the same BOM and text decoding as the architecture scans.
 pub fn read(path: &Path) -> Result<String, (FailureKind, String)> {
-    read_text(path, false).map(|(_, text)| text)
+    architecture_checkout::read_input(path)
+        .map(|raw| decode_text(&raw))
+        .map_err(|e| {
+            (
+                FailureKind::InvalidOperation,
+                format!("{}: {e}", path.display()),
+            )
+        })
+}
+
+/// Decode an already opened plain-text input using File.ReadAllText semantics.
+/// The producer owns file selection and preserves the original read failure.
+pub fn decode_text(raw: &[u8]) -> String {
+    let (encoding, skip) = policy::detect(raw, false);
+    decode(&raw[skip..], encoding, false).expect("plain text replaces invalid code units")
 }
 
 fn read_text(path: &Path, xml: bool) -> Result<(Encoding, String), (FailureKind, String)> {
