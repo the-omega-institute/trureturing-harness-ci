@@ -271,4 +271,13 @@ pub fn active_modifier(conditions: &[bool]) -> (active: bool)
     true
 }
 
+/// Only the exact unescaped contextual keyword designates the root.
+pub fn global_root(token: &[u8]) -> (root: bool)
+    ensures root == (token@ == seq![103u8,108,111,98,97,108]),
+{
+    let keyword = [103u8,108,111,98,97,108];
+    assert(keyword@ =~= seq![103u8,108,111,98,97,108]);
+    equal(token, &keyword)
+}
+
 } // verus!

@@ -26,6 +26,69 @@ fn metadata(s: &Symbol, key: &str) -> bool {
     matches!(&s.target, Target::Metadata(k) if k == key)
 }
 
+impl Symbol {
+    // Construct each segment before looking up the next member. The index
+    // key stays on the definition, while the target carries substitutions.
+    fn apply(
+        mut self,
+        inputs: impl Iterator<Item = Result<Symbol, String>>,
+    ) -> Result<Self, String> {
+        let mut types = Vec::new();
+        let mut names = Vec::new();
+        let mut errors = Vec::new();
+        for input in inputs {
+            match input {
+                Ok(t) if metadata(&t, "System.Void") => errors.push("void type argument".into()),
+                Ok(t) => {
+                    types.push(t.target);
+                    names.push(t.display);
+                }
+                Err(e) => errors.push(e),
+            }
+        }
+        if !errors.is_empty() {
+            return Err(errors.join(", "));
+        }
+        let base = match self.target.original_definition() {
+            Target::Source(_) => {
+                self.display
+                    .rsplit_once('<')
+                    .ok_or("missing generic parameters")?
+                    .0
+            }
+            Target::Metadata(_) => self.display.as_str(),
+            _ => return Err(format!("expected generic type {}", self.key)),
+        };
+        self.display = display(base, &names);
+        match &mut self.target {
+            Target::Constructed { arguments, .. } => *arguments = types,
+            _ => {
+                self.target = Target::Constructed {
+                    definition: Box::new(self.target),
+                    containing: None,
+                    arguments: types,
+                }
+            }
+        }
+        Ok(self)
+    }
+}
+
+impl Target {
+    fn is_string_array(&self) -> bool {
+        let mut current = self;
+        let mut layers = 0;
+        while let Target::Array { element, .. } = current {
+            layers += 1;
+            current = element;
+        }
+        policy::string_array(
+            matches!(current, Target::Metadata(k) if k == "System.String"),
+            layers,
+        )
+    }
+}
+
 impl<'a> Compilation<'a> {
     fn get(&self, key: &str) -> Option<&Symbol> {
         self.index.get(key).map(|&i| &self.symbols[i])
@@ -39,6 +102,38 @@ impl<'a> Compilation<'a> {
         })
     }
 
+    // A simple class base is resolved in the part that declares it, even
+    // when every type in the signature is a predefined keyword.
+    fn check_bases(&self, id: usize, lookup: Option<&str>) -> Result<(), String> {
+        let Some(bases) = self.bases.get(&id) else {
+            return Ok(());
+        };
+        let t = &self.output.types[id];
+        if t.enclosing.is_some() || t.kind != "class_declaration" {
+            return Err(format!("unsupported bases of {}", t.qualified_name));
+        }
+        for Base { scope, name } in bases {
+            let name = name
+                .as_ref()
+                .map_err(|e| format!("unsupported base of {} ({e})", t.qualified_name))?;
+            let bound = self.lookup(*scope, None, name, false)?;
+            if matches!(bound.target, Target::Namespace(_)) || bound.target == Target::Source(t.id)
+            {
+                return Err(format!("invalid base {name} of {}", t.qualified_name));
+            }
+            // Interfaces implemented by a class do not supply inherited
+            // nested types. Other bases require an inheritance query.
+            if let Some(head) = lookup
+                && !matches!(bound.target, Target::Source(i) if self.output.types[i as usize].kind == "interface_declaration")
+            {
+                return Err(format!(
+                    "inherited lookup required for {head} through {name}"
+                ));
+            }
+        }
+        Ok(())
+    }
+
     fn lookup(
         &self,
         mut scope: usize,
@@ -48,32 +143,30 @@ impl<'a> Compilation<'a> {
     ) -> Result<Symbol, String> {
         while let Some(id) = owner {
             let t = &self.output.types[id];
-            if t.parameters.iter().any(|p| p == head) {
-                return Err(format!("type parameter shadows {head}"));
+            if let Some(ordinal) = t.parameters.iter().position(|p| p == head) {
+                return Ok(Symbol {
+                    key: head.into(),
+                    display: escaped(head),
+                    target: Target::Parameter {
+                        owner: t.id,
+                        ordinal,
+                    },
+                });
             }
             if let Some(found) = self.get(&qualify(&self.keys[id], head)) {
+                // A bare nested type inside a generic owner would need
+                // the enclosing type arguments from the declaration scope.
+                let mut parent = Some(id);
+                while let Some(i) = parent {
+                    let owner = &self.output.types[i];
+                    if !owner.parameters.is_empty() {
+                        return Err(format!("implicit generic owner of {head}"));
+                    }
+                    parent = owner.enclosing.map(|i| i as usize);
+                }
                 return Ok(found.clone());
             }
-            // A class implementing only source interfaces has no user
-            // base class from which to inherit a shadowing nested type.
-            // Bind each simple base in the declaring part's own scope.
-            if let Some(bases) = self.bases.get(&id) {
-                if t.enclosing.is_some() || t.kind != "class_declaration" {
-                    return Err(format!("inherited lookup required for {head}"));
-                }
-                for Base { scope, name: base } in bases {
-                    let base = base
-                        .as_ref()
-                        .map_err(|e| format!("unsupported base for {head} ({e})"))?;
-                    let bound = self.lookup(*scope, None, base, false)?;
-                    if !matches!(bound.target,Target::Source(i) if self.output.types[i as usize].kind=="interface_declaration")
-                    {
-                        return Err(format!(
-                            "inherited lookup required for {head} through {base}"
-                        ));
-                    }
-                }
-            }
+            self.check_bases(id, Some(head))?;
             owner = t.enclosing.map(|i| i as usize);
         }
         let mut siblings = using;
@@ -96,17 +189,19 @@ impl<'a> Compilation<'a> {
                     .opens
                     .iter()
                     .chain(global.iter().filter(|_| here.parent == Some(0)));
-                for prefix in imports {
-                    if let Some(&i) = self.index.get(&qualify(prefix, head))
-                        && !matches!(self.symbols[i].target, Target::Namespace(_))
+                // The same member name is sought on every import. Repeated
+                // occurrences of one complete owner are the same candidate.
+                for &id in imports {
+                    if let Some(found) = self.get(&qualify(&self.opens[id].key, head))
+                        && !matches!(found.target, Target::Namespace(_))
                     {
-                        candidates.push(i);
+                        candidates.push(id);
                     }
                 }
                 if !candidates.is_empty() {
-                    return policy::one_symbol(&candidates)
-                        .map(|i| self.symbols[i].clone())
-                        .ok_or_else(|| format!("ambiguous imported type {head}"));
+                    let id = policy::one_symbol(&candidates)
+                        .ok_or_else(|| format!("ambiguous imported type {head}"))?;
+                    return self.member(&self.opens[id], head);
                 }
             } else if let Some(found) = direct {
                 return Ok(found.clone());
@@ -132,6 +227,87 @@ impl<'a> Compilation<'a> {
         Err(format!("unresolved name {head}"))
     }
 
+    fn member(&self, parent: &Symbol, key: &str) -> Result<Symbol, String> {
+        if matches!(
+            parent.target,
+            Target::Parameter { .. } | Target::Array { .. }
+        ) {
+            return Err(format!("unsupported qualifier {}", parent.display));
+        }
+        let path = qualify(&parent.key, key);
+        let mut next = self
+            .get(&path)
+            .ok_or_else(|| format!("unresolved name {path}"))?
+            .clone();
+        if matches!(parent.target, Target::Constructed { .. }) {
+            let Target::Source(id) = next.target else {
+                return Err(format!("unknown nested type {path}"));
+            };
+            let definition = &self.output.types[id as usize];
+            let local = definition
+                .qualified_name
+                .rsplit('.')
+                .next()
+                .ok_or("missing nested name")?;
+            next.display = qualify(&parent.display, local);
+            next.target = Target::Constructed {
+                definition: Box::new(next.target),
+                containing: Some(Box::new(parent.target.clone())),
+                arguments: vec![],
+            };
+        }
+        Ok(next)
+    }
+
+    fn first(
+        &self,
+        n: &Name,
+        scope: usize,
+        owner: Option<usize>,
+        using: bool,
+    ) -> Result<Symbol, String> {
+        let head = n.parts.first().ok_or("empty name")?.key();
+        if n.predefined {
+            let k = SPECIAL
+                .iter()
+                .find(|(word, _)| *word == head)
+                .ok_or_else(|| format!("unsupported keyword {head}"))?
+                .1;
+            if !self.references.contains(k) {
+                return Err(format!("missing predefined type {k}"));
+            }
+            return Ok(Symbol {
+                key: k.into(),
+                display: head,
+                target: Target::Metadata(k.into()),
+            });
+        }
+        match &n.root {
+            Some(Root::Global) => self
+                .get(&head)
+                .cloned()
+                .ok_or_else(|| format!("unresolved global name {head}")),
+            Some(Root::Alias(alias)) => {
+                let mut current = if using {
+                    self.scopes[scope].parent.filter(|&p| p != 0)
+                } else {
+                    Some(scope)
+                };
+                while let Some(i) = current {
+                    if let Some(prefix) = self.alias(i, alias) {
+                        if !matches!(prefix.target, Target::Namespace(_)) {
+                            return Err(format!("expected namespace alias {alias}"));
+                        }
+                        return self.member(prefix, &head);
+                    }
+                    current = self.scopes[i].parent;
+                }
+                Err(format!("unknown alias {alias}"))
+            }
+            None => self.lookup(scope, owner, &head, using),
+        }
+    }
+
     fn resolve(
         &self,
         n: &Name,
@@ -139,88 +315,53 @@ impl<'a> Compilation<'a> {
         owner: Option<usize>,
         using: bool,
     ) -> Result<Symbol, String> {
-        let mut parts = n.parts.clone();
-        let last = parts.last_mut().ok_or("empty name")?;
-        *last = key(last, n.arguments.len());
-        let mut s = if n.predefined {
-            let k = SPECIAL
-                .iter()
-                .find(|(word, _)| *word == parts[0])
-                .ok_or_else(|| format!("unsupported keyword {}", parts[0]))?
-                .1;
-            if !self.references.contains(k) {
-                return Err(format!("missing predefined type {k}"));
+        let mut s = self.first(n, scope, owner, using)?;
+        for (index, part) in n.parts.iter().enumerate() {
+            if index > 0 {
+                s = self.member(&s, &part.key())?;
             }
-            Symbol {
-                key: k.into(),
-                display: parts[0].clone(),
-                target: Target::Metadata(k.into()),
-            }
-        } else {
-            let mut base = match n.root.as_deref() {
-                Some("global") => self
-                    .get(&parts[0])
-                    .cloned()
-                    .ok_or_else(|| format!("unresolved global name {}", parts[0]))?,
-                Some(alias) => {
-                    let mut current = if using {
-                        self.scopes[scope].parent.filter(|&p| p != 0)
-                    } else {
-                        Some(scope)
-                    };
-                    let mut target = None;
-                    while let Some(i) = current {
-                        if let Some(found) = self.alias(i, alias) {
-                            target = Some(found);
-                            break;
-                        }
-                        current = self.scopes[i].parent;
+            if let Target::Source(id) = s.target.original_definition() {
+                let mut current = Some(*id as usize);
+                while let Some(i) = current {
+                    if self.restricted.contains(&i) {
+                        return Err(format!("restricted nested type {}", s.key));
                     }
-                    let prefix = target.ok_or_else(|| format!("unknown alias {alias}"))?;
-                    if !matches!(prefix.target, Target::Namespace(_)) {
-                        return Err(format!("expected namespace alias {alias}"));
-                    }
-                    self.get(&qualify(&prefix.key, &parts[0]))
-                        .cloned()
-                        .ok_or_else(|| format!("unresolved {alias}::{}", parts[0]))?
+                    current = self.output.types[i].enclosing.map(|i| i as usize);
                 }
-                None => self.lookup(scope, owner, &parts[0], using)?,
-            };
-            for part in parts.iter().skip(1) {
-                let next = qualify(&base.key, part);
-                base = self
-                    .get(&next)
-                    .ok_or_else(|| format!("unresolved name {next}"))?
-                    .clone();
             }
-            base
-        };
-        if let Target::Source(id) = s.target {
-            let mut current = Some(id as usize);
-            while let Some(i) = current {
-                if self.restricted.contains(&i) {
-                    return Err(format!("restricted nested type {}", s.key));
-                }
-                current = self.output.types[i].enclosing.map(|i| i as usize);
+            if !part.arguments.is_empty() {
+                let arguments = part
+                    .arguments
+                    .iter()
+                    .map(|arg| self.ty(arg, scope, owner, using));
+                s = s.apply(arguments)?;
             }
-        }
-        if !n.arguments.is_empty() {
-            let arguments = n
-                .arguments
-                .iter()
-                .map(|t| self.ty(t, scope, owner, using).map(|a| a.display))
-                .collect::<Result<Vec<_>, _>>()?;
-            s.display = display(
-                s.display
-                    .rsplit_once('<')
-                    .map_or(s.display.as_str(), |(p, _)| p),
-                &arguments,
-            );
         }
         if let Some((word, _)) = SPECIAL.iter().find(|(_, k)| metadata(&s, k)) {
             s.display = (*word).into();
         }
-        s.display.push_str(&n.ranks);
+        if !n.ranks.is_empty() && matches!(s.target, Target::Namespace(_)) {
+            return Err(format!("expected element type, found namespace {}", s.key));
+        }
+        if !n.ranks.is_empty() && metadata(&s, "System.Void") {
+            return Err("void array element".into());
+        }
+        for &rank in &n.ranks {
+            if rank > 32 {
+                return Err("unsupported array rank".into());
+            }
+            s.display.push('[');
+            if rank > 1 {
+                s.display.push_str(&vec!["*"; rank].join(","));
+            }
+            s.display.push(']');
+        }
+        for &rank in n.ranks.iter().rev() {
+            s.target = Target::Array {
+                element: Box::new(s.target),
+                rank,
+            };
+        }
         Ok(s)
     }
 
@@ -246,8 +387,11 @@ impl<'a> Compilation<'a> {
         }
         let destination = if d.global { 0 } else { d.scope };
         if let Some(alias) = &d.alias {
+            if !self.scopes[d.scope].declared_aliases.insert(alias.clone()) {
+                return Err(format!("duplicate alias {alias}"));
+            }
             if let Some(prior) = self.alias(destination, alias)
-                && (prior.target != symbol.target || prior.display != symbol.display)
+                && prior.target != symbol.target
             {
                 return Err(format!("conflicting alias {alias}"));
             }
@@ -255,9 +399,16 @@ impl<'a> Compilation<'a> {
                 .aliases
                 .insert(alias.clone(), symbol.clone());
         } else {
+            let id = *self
+                .open_ids
+                .entry(symbol.target.clone())
+                .or_insert_with(|| {
+                    self.opens.push(symbol.clone());
+                    self.opens.len() - 1
+                });
             let opens = &mut self.scopes[destination].opens;
-            if !opens.contains(&symbol.key) {
-                opens.push(symbol.key)
+            if !opens.contains(&id) {
+                opens.push(id);
             }
         }
         if d.site.path != "ImplicitUsings.g.cs" {
@@ -274,24 +425,32 @@ impl<'a> Compilation<'a> {
 
     fn main_method(&self, m: Method<'a>) -> Result<Main<'a>, String> {
         let bind = |t: &Name| self.ty(t, m.scope, Some(m.owner), false);
+        let bases = self.check_bases(m.owner, None);
         let result = bind(&m.result);
-        let arguments: Vec<_> = m.parameters.iter().map(bind).collect();
-        let errors: Vec<_> = std::iter::once(&result)
-            .chain(&arguments)
-            .filter_map(|r| r.as_ref().err().map(String::as_str))
-            .collect();
+        let arguments: Vec<_> = m.parameters.iter().map(|(_, ty)| bind(ty)).collect();
+        let mut errors = Vec::new();
+        for error in bases.as_ref().err().into_iter().chain(
+            std::iter::once(&result)
+                .chain(&arguments)
+                .filter_map(|r| r.as_ref().err()),
+        ) {
+            if !errors.contains(&error.as_str()) {
+                errors.push(error.as_str());
+            }
+        }
         if !errors.is_empty() {
             return Err(errors.join(", "));
         }
         let result = result?;
         let parameters = arguments.into_iter().collect::<Result<Vec<_>, _>>()?;
-        let first_is_string_array = parameters.first().is_some_and(|p| {
-            policy::string_array(
-                metadata(p, "System.String"),
-                m.parameters[0].ranks.matches('[').count(),
-            )
-        });
-        let displays: Vec<_> = parameters.iter().map(|p| p.display.as_str()).collect();
+        let first_is_string_array = parameters
+            .first()
+            .is_some_and(|p| p.target.is_string_array());
+        let displays: Vec<_> = parameters
+            .iter()
+            .zip(&m.parameters)
+            .map(|(p, (prefix, _))| format!("{prefix}{}", p.display))
+            .collect();
         let (owner, qualified_name) = match m.extension {
             None => {
                 let t = &self.output.types[m.owner];
@@ -309,14 +468,11 @@ impl<'a> Compilation<'a> {
             }
         };
         let return_name = if m.result.ranks.is_empty() {
-            result
+            let simple = result
                 .key
-                .rsplit('.')
-                .next()
-                .unwrap()
-                .split('`')
-                .next()
-                .unwrap()
+                .rsplit_once('.')
+                .map_or(result.key.as_str(), |(_, s)| s);
+            simple.split_once('`').map_or(simple, |(s, _)| s)
         } else {
             ""
         };
@@ -331,6 +487,8 @@ impl<'a> Compilation<'a> {
             returns_int32: metadata(&result, "System.Int32") && m.result.ranks.is_empty(),
             return_name: return_name.to_owned(),
             parameter_count: parameters.len(),
+            parameter_types: parameters.into_iter().map(|p| p.target).collect(),
+            return_type: result.target,
             first_is_string_array,
         })
     }

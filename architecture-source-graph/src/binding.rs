@@ -45,13 +45,37 @@ impl From<Diagnostics<'_>> for crate::Failure {
     }
 }
 
-#[derive(Debug, Clone, PartialEq, Eq)]
+/// Equality includes the constructed owner, applied arguments and array shape.
+/// Use original_definition only for a projection that erases instantiations.
+#[derive(Debug, Clone, PartialEq, Eq, Hash)]
 pub enum Target {
     Namespace(String),
     /// Index in Declarations.types, shared by every part.
     Source(u64),
     /// Fully qualified metadata name including generic arity.
     Metadata(String),
+    Parameter {
+        owner: u64,
+        ordinal: usize,
+    },
+    Constructed {
+        definition: Box<Target>,
+        containing: Option<Box<Target>>,
+        arguments: Vec<Target>,
+    },
+    Array {
+        element: Box<Target>,
+        rank: usize,
+    },
+}
+
+impl Target {
+    pub fn original_definition(&self) -> &Self {
+        match self {
+            Self::Constructed { definition, .. } => definition,
+            other => other,
+        }
+    }
 }
 
 #[derive(Debug)]
@@ -88,6 +112,8 @@ pub struct Main<'a> {
     pub returns_void: bool,
     pub returns_int32: bool,
     pub parameter_count: usize,
+    pub parameter_types: Vec<Target>,
+    pub return_type: Target,
     pub first_is_string_array: bool,
 }
 
@@ -106,7 +132,8 @@ struct Scope {
     prefix: String,
     parent: Option<usize>,
     aliases: HashMap<String, Symbol>,
-    opens: Vec<String>,
+    opens: Vec<usize>,
+    declared_aliases: HashSet<String>,
 }
 
 #[derive(Clone)]
@@ -116,14 +143,28 @@ struct Symbol {
     target: Target,
 }
 
-// A qualified or alias-qualified name with optional final type arguments.
+enum Root {
+    Global,
+    Alias(String),
+}
+
+struct Part {
+    ident: String,
+    arguments: Vec<Name>,
+}
+
+impl Part {
+    fn key(&self) -> String {
+        key(&self.ident, self.arguments.len())
+    }
+}
+
 #[derive(Default)]
 struct Name {
-    parts: Vec<String>,
-    root: Option<String>,
+    parts: Vec<Part>,
+    root: Option<Root>,
     predefined: bool,
-    arguments: Vec<Name>,
-    ranks: String,
+    ranks: Vec<usize>,
 }
 
 struct Directive<'a> {
@@ -148,7 +189,7 @@ struct Method<'a> {
     is_static: bool,
     is_public: bool,
     result: Name,
-    parameters: Vec<Name>,
+    parameters: Vec<(String, Name)>,
 }
 
 #[derive(Default)]
@@ -157,6 +198,10 @@ struct Compilation<'a> {
     errors: Diagnostics<'a>,
     scopes: Vec<Scope>,
     symbols: Vec<Symbol>,
+    // Intern the complete import identity. The same original definition
+    // can introduce different nested types through different constructions.
+    open_ids: HashMap<Target, usize>,
+    opens: Vec<Symbol>,
     references: HashSet<String>,
     index: HashMap<String, usize>,
     keys: Vec<String>,
@@ -181,6 +226,98 @@ fn key(name: &str, arity: usize) -> String {
     } else {
         format!("{name}`{arity}")
     }
+}
+
+fn escaped(name: &str) -> String {
+    // Reserved words require verbatim spelling in CSharpErrorMessageFormat.
+    if matches!(
+        name,
+        "abstract"
+            | "as"
+            | "base"
+            | "bool"
+            | "break"
+            | "byte"
+            | "case"
+            | "catch"
+            | "char"
+            | "checked"
+            | "class"
+            | "const"
+            | "continue"
+            | "decimal"
+            | "default"
+            | "delegate"
+            | "do"
+            | "double"
+            | "else"
+            | "enum"
+            | "event"
+            | "explicit"
+            | "extern"
+            | "false"
+            | "finally"
+            | "fixed"
+            | "float"
+            | "for"
+            | "foreach"
+            | "goto"
+            | "if"
+            | "implicit"
+            | "in"
+            | "int"
+            | "interface"
+            | "internal"
+            | "is"
+            | "lock"
+            | "long"
+            | "namespace"
+            | "new"
+            | "null"
+            | "object"
+            | "operator"
+            | "out"
+            | "override"
+            | "params"
+            | "private"
+            | "protected"
+            | "public"
+            | "readonly"
+            | "ref"
+            | "return"
+            | "sbyte"
+            | "sealed"
+            | "short"
+            | "sizeof"
+            | "stackalloc"
+            | "static"
+            | "string"
+            | "struct"
+            | "switch"
+            | "this"
+            | "throw"
+            | "true"
+            | "try"
+            | "typeof"
+            | "uint"
+            | "ulong"
+            | "unchecked"
+            | "unsafe"
+            | "ushort"
+            | "using"
+            | "virtual"
+            | "void"
+            | "volatile"
+            | "while"
+    ) {
+        format!("@{name}")
+    } else {
+        name.to_owned()
+    }
+}
+
+fn display_path(path: &str) -> String {
+    path.split('.').map(escaped).collect::<Vec<_>>().join(".")
 }
 
 fn display(name: &str, parameters: &[String]) -> String {
@@ -214,7 +351,7 @@ impl<'a> Compilation<'a> {
             }
             self.insert(Symbol {
                 key: path.into(),
-                display: path.into(),
+                display: display_path(path),
                 target: Target::Namespace(path.into()),
             });
             path = path.rsplit_once('.').map_or("", |(p, _)| p);
@@ -250,6 +387,7 @@ impl<'a> Compilation<'a> {
                 }
                 Target::Namespace(_) => return Err(format!("type conflicts with namespace {k}")),
                 Target::Metadata(_) => {} // A source type hides an imported type.
+                _ => return Err(format!("invalid definition for {k}")),
             }
         }
         let id = self.output.types.len();
@@ -291,7 +429,7 @@ pub fn declarations<'a>(
         }
         c.insert(Symbol {
             key: name.into(),
-            display: name.split('`').next().unwrap().into(),
+            display: display_path(name.split_once('`').map_or(name, |(p, _)| p)),
             target: Target::Metadata(name.into()),
         });
     }

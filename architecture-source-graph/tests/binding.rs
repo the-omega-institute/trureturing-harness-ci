@@ -200,7 +200,7 @@ fn direct_string_element_is_independent_of_rank() {
     let d = declarations(&[f], "", REFS).unwrap();
     assert!(d.mains[0].first_is_string_array);
     assert!(!d.mains[1].first_is_string_array);
-    assert_eq!(d.mains[0].display, "C.Main(string[,])");
+    assert_eq!(d.mains[0].display, "C.Main(string[*,*])");
 }
 
 #[test]
@@ -350,4 +350,217 @@ fn identifier_values_preserve_unicode_and_ignore_format_characters_after_decodin
             "{invalid}"
         );
     }
+}
+
+#[test]
+fn root_qualification_requires_the_literal_global_token() {
+    let other = file(
+        "other.cs",
+        "namespace Example.System { public class String {} }",
+    );
+    let alias = file("alias.cs", "global using @global = Example;");
+    for (prefix, display, framework) in [
+        ("global", "string", true),
+        ("@global", "Example.System.String", false),
+        (r"\u0067lobal", "Example.System.String", false),
+    ] {
+        let text = format!("class P {{ static void Main({prefix}::System.String[] a) {{}} }}");
+        let entry = file("p.cs", &text);
+        let d = declarations(&[entry, other, alias], "", REFS).unwrap();
+        assert_eq!(d.mains[0].display, format!("P.Main({display}[])"));
+        assert_eq!(d.mains[0].first_is_string_array, framework);
+        let missing = declarations(&[entry, other], "", REFS);
+        if framework {
+            assert_eq!(missing.unwrap().mains[0].display, "P.Main(string[])");
+        } else {
+            assert!(
+                missing
+                    .unwrap_err()
+                    .to_string()
+                    .contains("unknown alias global")
+            );
+        }
+    }
+    let inverse = file(
+        "i.cs",
+        "using @global = global::System; public class String {} class P { static void Main(@global::String[] a) {} }",
+    );
+    let d = declarations(&[inverse], "", REFS).unwrap();
+    assert!(d.mains[0].first_is_string_array);
+    assert_eq!(d.mains[0].display, "P.Main(string[])");
+}
+
+const BOXES: &str = "namespace A { public class Box<T> { public class Elem {} public class Pair<U> { public class Leaf {} } } }";
+
+#[test]
+fn applications_retain_the_owner_and_every_argument() {
+    let entry = file(
+        "p.cs",
+        r#"using X = A.Box<int>;
+using Y = A.Box<string>;
+using Z = A.Box<System.Int32>.Pair<string>;
+class P {
+    static X Main(X.Elem a, Y.Elem b, A.Box<int>.Elem c, Z.Leaf d, Y.Pair<string>.Leaf e, X.Pair<int>.Leaf f, X.Pair<string>.Leaf g) => null;
+}"#,
+    );
+    let d = declarations(&[entry, file("box.cs", BOXES)], "", REFS).unwrap();
+    let x = &d.imports[0].target;
+    let y = &d.imports[1].target;
+    assert_ne!(x, y);
+    assert_eq!(x.original_definition(), y.original_definition());
+    let m = &d.mains[0];
+    assert_eq!(&m.return_type, x);
+    assert_eq!(
+        m.display,
+        "P.Main(A.Box<int>.Elem, A.Box<string>.Elem, A.Box<int>.Elem, A.Box<int>.Pair<string>.Leaf, A.Box<string>.Pair<string>.Leaf, A.Box<int>.Pair<int>.Leaf, A.Box<int>.Pair<string>.Leaf)"
+    );
+    let p = &m.parameter_types;
+    assert_eq!(p[0], p[2]);
+    assert_eq!(p[3], p[6]);
+    for (a, b) in [(0, 1), (3, 4), (3, 5)] {
+        assert_ne!(p[a], p[b]);
+        assert_eq!(p[a].original_definition(), p[b].original_definition());
+    }
+}
+
+#[test]
+fn static_imports_agree_only_on_the_complete_construction() {
+    let defs = file("box.cs", BOXES);
+    let one = file("one.cs", "global using static A.Box<int>;");
+    let entry = file(
+        "p.cs",
+        "using static A.Box<System.Int32>; class P { static void Main(Elem[] a){} }",
+    );
+    let other = file("two.cs", "global using static A.Box<string>;");
+    let d = declarations(&[entry, defs, one], "", REFS).unwrap();
+    assert_eq!(d.imports[0].target, d.imports[1].target);
+    assert_eq!(d.mains[0].display, "P.Main(A.Box<int>.Elem[])");
+    for files in [[entry, one, other, defs], [other, one, entry, defs]] {
+        let e = declarations(&files, "", REFS).unwrap_err();
+        assert_eq!(e.0.len(), 1);
+        assert_eq!(e.0[0].site.path, "p.cs");
+        assert_eq!(e.0[0].detail, "ambiguous imported type Elem");
+    }
+    let duplicate = file("d.cs", "using X = A.Box<int>; using X = A.Box<int>;");
+    assert!(declarations(&[duplicate, defs], "", REFS).is_err());
+    let x = file("x.cs", "global using X = A.Box<int>;");
+    let y = file("y.cs", "global using X = A.Box<string>;");
+    assert!(
+        declarations(&[x, y, defs], "", REFS)
+            .unwrap_err()
+            .to_string()
+            .contains("conflicting alias X")
+    );
+}
+
+#[test]
+fn argument_identity_includes_type_parameter_owner_and_array_rank() {
+    // The two source parameters both print T, but have distinct declaring types.
+    let f = file(
+        "p.cs",
+        "class P<T> { static void Main(A.Box<T> a){} } class Q<T> { static void Main(A.Box<T> a){} }",
+    );
+    let d = declarations(&[f, file("b.cs", BOXES)], "", REFS).unwrap();
+    let p = &d.mains[0].parameter_types[0];
+    let q = &d.mains[1].parameter_types[0];
+    assert_ne!(p, q);
+    assert_eq!(p.original_definition(), q.original_definition());
+    let mixed = file(
+        "m.cs",
+        "using static A.Box<int[]>; using static A.Box<int[,]>; class C { static void Main(Elem a){} }",
+    );
+    assert!(
+        declarations(&[mixed, file("b.cs", BOXES)], "", REFS)
+            .unwrap_err()
+            .to_string()
+            .contains("ambiguous imported type Elem")
+    );
+}
+
+#[test]
+fn repeated_nested_static_imports_compare_metadata_arguments_recursively() {
+    let defs = file("box.cs", BOXES);
+    let first = file(
+        "one.cs",
+        "global using static A.Box<int>.Pair<System.Threading.Tasks.Task<string>>;",
+    );
+    for (argument, agrees) in [("System.String", true), ("int", false)] {
+        let text = format!(
+            "using static A.Box<System.Int32>.Pair<System.Threading.Tasks.Task<{argument}>>; class P {{ static void Main(Leaf a){{}} }}"
+        );
+        let result = declarations(&[file("entry.cs", &text), first, defs], "", REFS);
+        if agrees {
+            let d = result.unwrap();
+            assert_eq!(d.imports[0].target, d.imports[1].target);
+            assert_eq!(
+                d.mains[0].display,
+                "P.Main(A.Box<int>.Pair<System.Threading.Tasks.Task<string>>.Leaf)"
+            );
+        } else {
+            assert!(
+                result
+                    .unwrap_err()
+                    .to_string()
+                    .contains("ambiguous imported type Leaf")
+            );
+        }
+    }
+}
+
+#[test]
+fn incomplete_applications_and_unresolved_bases_supply_no_entry() {
+    for text in [
+        "using X = A.Box<>;",
+        "using X = A.Box<Missing>;",
+        "using static A.Box<int,string>;",
+        "using static A.Box<int>.Pair<Missing>;",
+        "class C : Absence { static int Main(string[] a)=>0; }",
+        "class C<T> { public class X {} static void Main(X a){} }",
+        "class C<T> { static void Main(T.String a){} }",
+        "class C<T,T> { static void Main(T a){} }",
+        "class C { static void Main(A.Box a){} }",
+        "class C { static void Main(A.Box<int>.Pair a){} }",
+    ] {
+        assert!(
+            declarations(&[file("p.cs", text), file("box.cs", BOXES)], "", REFS).is_err(),
+            "{text}"
+        );
+    }
+    let f = file(
+        "q.cs",
+        "class Pair<T,U>{} class P{ static void Main(Pair<Absent,Unknown> x){} }",
+    );
+    let message = declarations(&[f], "", REFS).unwrap_err().to_string();
+    assert!(message.contains("Absent") && message.contains("Unknown"));
+}
+
+#[test]
+fn signature_display_preserves_reserved_names_parameter_modes_and_rank_order() {
+    let f = file(
+        "p.cs",
+        r#"using Text = System.String;
+namespace @class {
+    public class @string {}
+    class P { static void Main(ref string[] a, @string[] b, string[][,] c, string[,][] d){} }
+    class C<Text> { static void Main(Text[] a){} }
+}"#,
+    );
+    let d = declarations(&[f], "", REFS).unwrap();
+    let m = &d.mains[0];
+    assert_eq!(
+        m.display,
+        "@class.P.Main(ref string[], @class.@string[], string[][*,*], string[*,*][])"
+    );
+    assert!(m.first_is_string_array);
+    assert_ne!(m.parameter_types[2], m.parameter_types[3]);
+    assert!(matches!(
+        m.parameter_types[2],
+        Target::Array { rank: 1, .. }
+    ));
+    assert!(matches!(
+        m.parameter_types[3],
+        Target::Array { rank: 2, .. }
+    ));
+    assert_eq!(d.mains[1].display, "@class.C<Text>.Main(Text[])");
+    assert!(!d.mains[1].first_is_string_array);
 }

@@ -24,9 +24,11 @@ fn id(s: Source<'_>, n: Node<'_>) -> Result<String, String> {
     // Decode escapes first. Identifier comparison ignores Unicode format
     // characters but retains combining marks and case.
     static IDENTIFIER: LazyLock<Regex> = LazyLock::new(|| {
-        Regex::new(r"\A[_\p{L}\p{Nl}][\p{L}\p{Nl}\p{Nd}\p{Pc}\p{Mn}\p{Mc}\p{Cf}]*\z").unwrap()
+        Regex::new(r"\A[_\p{L}\p{Nl}][\p{L}\p{Nl}\p{Nd}\p{Pc}\p{Mn}\p{Mc}\p{Cf}]*\z")
+            .expect("valid Unicode identifier pattern")
     });
-    static FORMAT: LazyLock<Regex> = LazyLock::new(|| Regex::new(r"\p{Cf}").unwrap());
+    static FORMAT: LazyLock<Regex> =
+        LazyLock::new(|| Regex::new(r"\p{Cf}").expect("valid Unicode identifier pattern"));
     let invalid = || format!("unsupported identifier {}", s.text(n));
     let mut value = s.decoded_identifier(n).map_err(|_| invalid())?;
     if !IDENTIFIER.is_match(&value) {
@@ -41,35 +43,49 @@ fn id(s: Source<'_>, n: Node<'_>) -> Result<String, String> {
 fn name(s: Source<'_>, n: Node<'_>) -> Result<Name, String> {
     let mut out = Name::default();
     match n.kind() {
-        "identifier" => out.parts.push(id(s, n)?),
-        "predefined_type" => {
-            out.predefined = true;
-            out.parts.push(s.text(n).into());
-        }
-        "generic_name" => {
-            let mut cs = children(n);
-            out.parts
-                .push(id(s, cs.next().ok_or("missing generic type")?)?);
-            out.arguments = children(cs.next().ok_or("missing type arguments")?)
-                .map(|t| name(s, t))
-                .collect::<Result<_, _>>()?;
-            if out.arguments.is_empty() {
-                return Err("open generic type".into());
-            }
-        }
-        "qualified_name" | "alias_qualified_name" => {
-            out = name(s, field(n, "name")?)?;
-            if n.kind() == "alias_qualified_name" {
-                out.root = Some(id(s, field(n, "alias")?)?);
-            } else {
-                let mut left = name(s, field(n, "qualifier")?)?;
-                if !left.arguments.is_empty() {
-                    return Err(format!("constructed qualifier {}", s.text(n)));
+        "identifier" | "predefined_type" | "generic_name" => {
+            let part = if n.kind() == "generic_name" {
+                let mut cs = children(n);
+                let ident = id(s, cs.next().ok_or("missing generic type")?)?;
+                let args = cs.next().ok_or("missing type arguments")?;
+                let arguments: Vec<_> = children(args)
+                    .map(|t| name(s, t))
+                    .collect::<Result<_, _>>()?;
+                let commas = args
+                    .children(&mut args.walk())
+                    .filter(|c| c.kind() == ",")
+                    .count();
+                if arguments.len() != commas + 1 {
+                    return Err("open generic type".into());
                 }
-                left.parts.append(&mut out.parts);
-                out.parts = left.parts;
-                out.root = left.root;
-            }
+                Part { ident, arguments }
+            } else {
+                out.predefined = n.kind() == "predefined_type";
+                let ident = if out.predefined {
+                    s.text(n).into()
+                } else {
+                    id(s, n)?
+                };
+                Part {
+                    ident,
+                    arguments: Vec::new(),
+                }
+            };
+            out.parts.push(part);
+        }
+        "qualified_name" => {
+            out = name(s, field(n, "qualifier")?)?;
+            let right = name(s, field(n, "name")?)?;
+            out.parts.extend(right.parts);
+        }
+        "alias_qualified_name" => {
+            out = name(s, field(n, "name")?)?;
+            let alias = field(n, "alias")?;
+            out.root = Some(if policy::global_root(s.text(alias).as_bytes()) {
+                Root::Global
+            } else {
+                Root::Alias(id(s, alias)?)
+            });
         }
         "array_type" => {
             out = name(s, field(n, "type")?)?;
@@ -77,13 +93,12 @@ fn name(s: Source<'_>, n: Node<'_>) -> Result<Name, String> {
             if children(rank).next().is_some() {
                 return Err("nonliteral array rank".into());
             }
-            out.ranks.push('[');
-            out.ranks.extend(
-                rank.children(&mut rank.walk())
+            out.ranks.push(
+                1 + rank
+                    .children(&mut rank.walk())
                     .filter(|n| n.kind() == ",")
-                    .map(|_| ','),
+                    .count(),
             );
-            out.ranks.push(']');
         }
         _ => return Err(format!("unsupported signature type {}", s.text(n))),
     }
@@ -183,10 +198,19 @@ impl<'a> Input<'a, '_> {
         }
         let parameters = children(field(n, "parameters")?)
             .map(|p| {
-                if p.kind() != "parameter" || children(p).any(|n| n.kind() == "modifier") {
-                    return Err("unsupported Main parameter modifier".into());
+                let modifiers: Vec<_> = children(p)
+                    .filter(|n| n.kind() == "modifier")
+                    .map(|n| self.source.text(n))
+                    .collect();
+                if p.kind() != "parameter" {
+                    return Err("unsupported Main parameter".into());
                 }
-                name(self.source, field(p, "type")?)
+                let prefix = match modifiers.as_slice() {
+                    [] => String::new(),
+                    [mode @ ("ref" | "in" | "out")] => format!("{mode} "),
+                    _ => return Err("unsupported Main parameter modifier".into()),
+                };
+                Ok((prefix, name(self.source, field(p, "type")?)?))
             })
             .collect::<Result<_, String>>()?;
         Ok(Some(Method {
@@ -278,10 +302,17 @@ impl<'a> Compilation<'a> {
             }
             "namespace_declaration" | "file_scoped_namespace_declaration" => {
                 let ns = name(s, field(n, "name")?)?;
-                if ns.root.is_some() || !ns.arguments.is_empty() {
+                if ns.root.is_some() || ns.parts.iter().any(|part| !part.arguments.is_empty()) {
                     return Err("unsupported namespace".into());
                 }
-                let prefix = qualify(&self.scopes[scope].prefix, &ns.parts.join("."));
+                let prefix = qualify(
+                    &self.scopes[scope].prefix,
+                    &ns.parts
+                        .iter()
+                        .map(|part| part.ident.as_str())
+                        .collect::<Vec<_>>()
+                        .join("."),
+                );
                 self.namespace(site, &prefix);
                 let child = self.scopes.len();
                 self.scopes.push(Scope {
@@ -309,13 +340,20 @@ impl<'a> Compilation<'a> {
                 let mut parameters = Vec::new();
                 if let Some(list) = children(n).find(|c| c.kind() == "type_parameter_list") {
                     for t in children(list) {
-                        parameters.push(id(s, field(t, "name")?)?)
+                        let parameter = id(s, field(t, "name")?)?;
+                        if parameters.contains(&parameter) {
+                            return Err(format!("duplicate type parameter {parameter}"));
+                        }
+                        parameters.push(parameter);
                     }
                 }
-                let parent = owner.map_or(&self.scopes[scope].prefix, |id| {
-                    &self.output.types[id].qualified_name
-                });
-                let qualified_name = qualify(parent, &display(&simple, &parameters));
+                let parent = owner.map_or_else(
+                    || display_path(&self.scopes[scope].prefix),
+                    |id| self.output.types[id].qualified_name.clone(),
+                );
+                let parameter_names = parameters.iter().map(|p| escaped(p)).collect::<Vec<_>>();
+                let qualified_name =
+                    qualify(&parent, &display(&escaped(&simple), &parameter_names));
                 let kind = if n.kind() == "record_declaration" && token(n, "struct") {
                     "record_struct"
                 } else {

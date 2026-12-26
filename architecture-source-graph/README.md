@@ -89,9 +89,21 @@ display and type parameters. Compatible partial declarations share an ID.
 Conflicting declarations produce diagnostics with both locations. The
 second pass binds namespace, static, alias and global imports to those
 symbols or the supplied metadata. It resolves ordinary Main signatures and
-simple C# 14 extension receivers after import binding. Explicit global
-qualification starts at the root. A failed qualified lookup does not fall
-back to a different first component.
+simple C# 14 extension receivers after import binding. Only a literal
+`global::` starts at the root. An escaped identifier such as `@global::`
+requires a namespace alias. A failed qualification cannot fall back to a
+different first component.
+
+Compare `Target` values within one compilation. Imports, receivers and
+Main's `return_type` and `parameter_types` retain each constructed
+containing type, ordered arguments, parameter owner and ordinal, and array
+layers and ranks. Use `original_definition()` to discard the construction
+of a named type only when the consumer asks for that projection. For
+example, `Box<int>.Elem` and `Box<string>.Elem` share a definition.
+Importing both boxes with `using static` makes an unqualified `Elem`
+ambiguous. Repeated imports of the same construction agree. Displays
+escape reserved identifiers and render multidimensional ranks as in
+`string[*,*]`. The display is never an identity key.
 
 * #1027 owns project inclusion, executable selection, ordering and the
   assertion. Keep every static member in `mains` belonging to that
@@ -112,11 +124,14 @@ back to a different first component.
   have different domains. Do not use one to recover a failed query on the
   other.
 
-The declaration query does not bind arbitrary member signatures, base
-classes, method bodies, simple-name uses or invocations. It rejects
+The query checks simple base names on a class that declares Main. It
+does not bind a general inheritance graph, arbitrary member signatures,
+method bodies, simple-name uses or invocations. It rejects
 unsupported declaration contexts including conditional type declarations,
 file-local types, inherited name lookup, restricted nested targets,
-generic or partial Main methods and unsupported parameter modifiers.
+implicit generic owners of nested types, unbound type arguments, array
+aliases, generic or partial Main methods and unsupported parameter
+modifiers.
 The declaration facts cannot populate complete `BoundFile` rows. Reproducing
 compiler recovery for duplicate non-partial declarations, binding extension
 calls and determining lexical containment remain open under #1044. Until
@@ -134,13 +149,14 @@ The registered test unit is `architecture-source-graph-tests`.
 exclusion, exact receiver/name/parameter matching, uniqueness, result and
 access compatibility, projection of bound declaration indices to paths,
 and required or forbidden membership. For declaration binding it checks
-partial compatibility, using target categories, agreement of all imported
-candidates at one lookup level and the direct array element condition.
-Verus checks these decisions on
-supplied facts. Parsing, escape decoding, scope and delegate lookup, fact
-construction, reference authority, sorting, diagnostic rendering and runner
-integration remain outside the proof. The small graph scans declarations
-per reference. Full-source performance remains unverified.
+partial compatibility, literal global qualification, using target
+categories, agreement of imported candidate IDs at one lookup level,
+guarded modifiers and the direct array element condition. Verus checks
+these decisions on supplied facts. Parsing, escape decoding, scope and
+delegate lookup, constructing and interning targets, reference authority,
+sorting, diagnostic rendering and runner integration remain outside the
+proof. The small graph scans declarations per reference. Full reference
+census performance remains unverified.
 
 The [#459 evidence](https://github.com/the-omega-institute/trureturing-harness-ci/releases/tag/current-admission-v0.1.0-alpha.92.pr.459)
 is a fixed comparison only. The canonical 53-row TRX SHA-256 is
