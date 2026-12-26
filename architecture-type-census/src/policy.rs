@@ -151,12 +151,41 @@ pub fn import_reference(is_static: bool, alias: bool, original: Option<u64>)
     }
 }
 
-pub fn referenced_type(name: Name) -> (id: Option<u64>)
-    ensures id == match name {
+/// Project only a confirmed original source identity. The caller must
+/// propagate lookup errors before this decision.
+pub fn graph_name(alias: bool, source: Option<u64>) -> (name: Name)
+    ensures
+        referenced_type_spec(name) == source,
+        matches!(name, Name::AliasToType(_)) == (alias && source.is_some()),
+        matches!(name, Name::Other) == source.is_none(),
+{
+    match source {
+        Some(id) if alias => Name::AliasToType(id),
+        Some(id) => Name::NamedType(id),
+        None => Name::Other,
+    }
+}
+
+/// A negative answer covers one nonempty identifier in its directive.
+pub fn same_segment(ordered: bool, same_file: bool, site: (usize, usize, usize),
+    expected: (usize, usize, usize)) -> (yes: bool)
+    ensures yes == (ordered && same_file && site.0 < site.1 && site.1 < site.2
+        && site == expected),
+{
+    ordered && same_file && site.0 < site.1 && site.1 < site.2
+        && site.0 == expected.0 && site.1 == expected.1 && site.2 == expected.2
+}
+
+pub open spec fn referenced_type_spec(name: Name) -> Option<u64> {
+    match name {
         Name::NamedType(t) => Some(t),
         Name::AliasToType(t) => Some(t),
         Name::Other => None,
-    },
+    }
+}
+
+pub fn referenced_type(name: Name) -> (id: Option<u64>)
+    ensures id == referenced_type_spec(name),
 {
     match name {
         Name::NamedType(t) | Name::AliasToType(t) => Some(t),

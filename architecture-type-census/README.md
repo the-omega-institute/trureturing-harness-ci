@@ -3,10 +3,39 @@
 This library implements the assertion and the type census over bound observations for
 [ProductionTypesAreNotReferencedOnlyByTests](https://github.com/the-omega-institute/trureturing-tools/blob/372fa6de8bc85967fceddb2be5e3226894c80fa1/tools/tests/StrataLint.ArchitectureTests/ProductionReachability/ProductionTypesReferencedOnlyByTestsTests.cs).
 The library uses the [shared declaration index](../architecture-source-graph/src/binding.rs).
-Complete expression binding and project dispatch are separate integration requirements.
+The native graph covers a subset of expressions. Complete binding and
+project dispatch are separate integration requirements.
 The library has no command, fallback parser, archived answer or result exporter.
 
-## Calling contract
+## Native graph entry
+
+`METHOD.execute_graph(&files, &references)` runs the same assertion with
+the [census query](../architecture-source-graph/src/binding.rs) as the
+only provider. Supply both projections of one authenticated reference
+selection through `CensusReferences`. The caller owns the complete
+assembly selection. The public type list cannot establish the absence of
+an inaccessible type, a namespace or an export. Do not supplement missing
+references with assemblies from a different project.
+
+The traversal merges bound imports and confirmed missing roots in file
+and byte order. A `MissingRoot` answer covers one identifier of one
+ordinary file-level import. Its path, directive, byte range and position
+in the graph's output must agree with the current parser node. Each
+subsequent use requires its own answer, even in the same file. The
+terminal of a bound static or alias import uses its actual target.
+Metadata and namespace targets contribute no source edge. Qualifiers
+and generic arguments still have independent queries.
+
+The graph resolves ordinary names and invocations separately. A source
+type or alias contributes its original definition. A supported ordinary
+static method or exact overload collision contributes no extension
+edge. Its receiver is still visited. Unsupported contexts include
+general instance dispatch, extension lookup and some generic arguments
+inside imports. A site error preserves the first diagnostic, traversal
+continues and the result has no findings. A failure to construct the
+graph stops before traversal.
+
+## Provider entry points
 
 Filter on `METHOD` and its display name. Time one call to
 `METHOD.execute_bound(&files, references, &mut bindings)` for the selected identity. Inspect its
@@ -94,7 +123,8 @@ class, method, display name and full test ID from the observation.
 
 [Strict Verus](src/policy.rs) checks byte comparisons, source and root
 selection, declaration eligibility, the source import decision given
-the bound target and directive kind, alias and extension targets, lexical
+the bound target and directive kind, source ID and alias projection,
+ordered segment matching given the file and span facts, extension targets, lexical
 containment, the Main signature test, vacuous and nonempty reference
 classification, source ID bounds, positional modes, propagation of pattern
 roles and the call decision given the syntax facts, exact allowance and
@@ -106,8 +136,8 @@ witness sets, ordering and rendering remain trusted. The lower-level
 site answers. The [policy tests](tests/production.rs) exercise the row
 interface. These interfaces cannot detect an incorrect semantic answer for an
 otherwise valid site. The parser's node coverage and lexical containment
-are tested boundaries. Full qualification requires the native semantic
-provider and an actual runner call.
+are tested boundaries. Full qualification requires complete semantic
+coverage on the selected inputs and an actual runner call.
 
 Run the registered build and tests with the pinned toolchain in this directory.
 
