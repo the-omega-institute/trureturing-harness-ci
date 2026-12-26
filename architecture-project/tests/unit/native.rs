@@ -660,6 +660,60 @@ fn export_preserves_a_lexically_missing_checkout_across_retries() {
 }
 
 #[test]
+fn parent_components_in_a_report_protect_only_the_directories_it_creates() {
+    let t = tempfile::tempdir().unwrap();
+    let base = t.path();
+    let real = base.join("real");
+    fs::create_dir_all(real.join("child")).unwrap();
+    std::os::unix::fs::symlink("real/child", base.join("via")).unwrap();
+    let checkout = real.join("new/input");
+    let issued = base.join("issued");
+    fs::write(&issued,r#"Project(x) = "Trureturing.Truth.Tests", "tests\Trureturing.Truth.Tests\Trureturing.Truth.Tests.csproj", y"#).unwrap();
+    let registered = [checkout::File {
+        relative_path: "tools/StrataLint.sln".into(),
+        full_path: issued,
+    }];
+    let plan = Plan::select(|i| i.test_id.starts_with("ffab3fc8"));
+    let inputs = ProjectInputs {
+        commands: invalid(&checkout),
+        assemblies: base,
+        registered: &registered,
+    };
+    let control = execute_project(&plan, inputs, None).unwrap();
+    assert_eq!(control.results, [CaseResult::Passed]);
+    for name in [
+        "real/new/input/../../elsewhere",
+        "real/new/gap/../input/report",
+        "outside/../via/../new/input",
+        "via/../other/../new/input/report",
+    ] {
+        let result = execute_project(&plan, inputs, Some(&base.join(name)));
+        assert!(result.unwrap_err().to_string().contains("missing checkout"));
+        assert!(!real.join("new").exists());
+        assert!(!base.join("outside").exists());
+        assert!(!real.join("other").exists());
+    }
+    for name in [
+        "outside/gap/../report",
+        "outside/gap/../report",
+        "real/new/peer/../report",
+        "via/../other/a/../../new/second",
+    ] {
+        let result = execute_project(&plan, inputs, Some(&base.join(name))).unwrap();
+        assert_eq!(result.results, control.results);
+        assert!(result.directory.unwrap().join("canonical.trx").is_file());
+        assert!(!checkout.exists());
+    }
+    assert!(base.join("outside/gap").is_dir());
+    assert!(real.join("other/a").is_dir());
+    assert!(real.join("new/second").is_dir());
+    assert_eq!(
+        execute_project(&plan, inputs, None).unwrap().results,
+        control.results
+    );
+}
+
+#[test]
 fn an_external_report_accepts_cancelled_missing_checkout_components() {
     let t = tempfile::tempdir().unwrap();
     let base = t.path();

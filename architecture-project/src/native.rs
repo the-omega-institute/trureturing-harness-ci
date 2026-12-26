@@ -320,10 +320,8 @@ struct Missing {
     tail: PathBuf,
 }
 
-fn first_missing(input: &Path, report: bool) -> io::Result<Missing> {
-    use rustix::fs::{CWD, Mode, OFlags, openat, readlinkat};
-    use std::os::unix::ffi::OsStringExt;
-    use std::path::Component;
+fn directory_flags() -> rustix::fs::OFlags {
+    use rustix::fs::OFlags;
 
     // Directory search must work without permission to list entries.
     #[cfg(target_os = "linux")]
@@ -332,7 +330,15 @@ fn first_missing(input: &Path, report: bool) -> io::Result<Missing> {
     let search = OFlags::from_bits_retain(libc::O_SEARCH as _);
     #[cfg(not(any(target_os = "linux", target_os = "macos")))]
     let search = OFlags::RDONLY;
-    let flags = search | OFlags::CLOEXEC | OFlags::DIRECTORY;
+    search | OFlags::CLOEXEC | OFlags::DIRECTORY
+}
+
+fn first_missing(input: &Path) -> io::Result<Missing> {
+    use rustix::fs::{CWD, Mode, openat, readlinkat};
+    use std::os::unix::ffi::OsStringExt;
+    use std::path::Component;
+
+    let flags = directory_flags();
     let mut parent = openat(CWD, "/", flags, Mode::empty())?;
     let mut path = std::path::absolute(input)?;
     'resolve: loop {
@@ -348,7 +354,7 @@ fn first_missing(input: &Path, report: bool) -> io::Result<Missing> {
                 Err(err) => return Err(err.into()),
             }
             match readlinkat(&parent, name, Vec::new()) {
-                Ok(target) if !report => {
+                Ok(target) => {
                     // A dangling checkout link may point at the proposed
                     // destination. A leading root resets the directory.
                     let target = std::ffi::OsString::from_vec(target.into_bytes());
@@ -357,16 +363,11 @@ fn first_missing(input: &Path, report: bool) -> io::Result<Missing> {
                 }
                 Err(Errno::NOENT) => {}
                 Err(err) => return Err(err.into()),
-                Ok(_) => return Err(io::Error::other("dangling link in report destination")),
             }
             let mut tail = PathBuf::from(name);
             for part in parts {
                 if part == Component::ParentDir {
                     // Git must reach this directory before traversing '..'.
-                    // A report with a missing parent cannot be planned safely.
-                    if report {
-                        return Err(io::Error::other("unresolved parent in report destination"));
-                    }
                     break;
                 }
                 tail.push(part);
@@ -415,18 +416,57 @@ fn missing_directory(input: &Path, lookup: Lookup) -> io::Result<Option<Missing>
         Err(e) => return Err(e),
     }
 
-    first_missing(input, false).map(Some)
+    first_missing(input).map(Some)
 }
 
 fn supplies_missing_directory(output: &Path, input: &Path, lookup: Lookup) -> io::Result<bool> {
+    use rustix::fs::{CWD, Mode, openat, readlinkat};
     use std::os::unix::fs::MetadataExt;
+    use std::path::Component;
+
     let Some(source) = missing_directory(input, lookup)? else {
         return Ok(false);
     };
-    let destination = first_missing(output, true)?;
-    Ok(source.parent.dev() == destination.parent.dev()
-        && source.parent.ino() == destination.parent.ino()
-        && destination.tail.starts_with(&source.tail))
+    // create_dir_all can create a missing child even when the next ".."
+    // leaves it. Keep the nearest existing parent open and walk the suffix
+    // without creating it. Resume actual lookup when the suffix empties.
+    let flags = directory_flags();
+    let mut parent = fs::File::from(openat(CWD, "/", flags, Mode::empty())?);
+    let mut tail = PathBuf::new();
+    for part in std::path::absolute(output)?.components() {
+        let name = part.as_os_str();
+        if tail.as_os_str().is_empty() {
+            match openat(&parent, name, flags, Mode::empty()) {
+                Ok(dir) => {
+                    parent = dir.into();
+                    continue;
+                }
+                Err(Errno::NOENT) => {}
+                Err(err) => return Err(err.into()),
+            }
+            match readlinkat(&parent, name, Vec::new()) {
+                Err(Errno::NOENT) => {}
+                Err(err) => return Err(err.into()),
+                Ok(_) => return Err(io::Error::other("dangling link in report destination")),
+            }
+        } else if part == Component::ParentDir {
+            tail.pop();
+            continue;
+        }
+        tail.push(name);
+        if tail == source.tail {
+            let destination = parent.metadata()?;
+            if policy::same_parent(
+                source.parent.dev(),
+                source.parent.ino(),
+                destination.dev(),
+                destination.ino(),
+            ) {
+                return Ok(true);
+            }
+        }
+    }
+    Ok(false)
 }
 
 fn guard_export(output: &Path, input: &Path, selected: &[Case<'_>]) -> io::Result<()> {

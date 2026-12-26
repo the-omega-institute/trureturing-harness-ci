@@ -29,6 +29,17 @@ pub(crate) fn protect_roots(project: bool, copy: bool, cold: bool) -> (required:
     project || copy || cold
 }
 
+/// Identical missing suffixes collide only under the same directory.
+pub(crate) fn same_parent(
+    input_device: u64, input_inode: u64, report_device: u64, report_inode: u64,
+) -> (same: bool)
+    ensures
+        same ==> input_device == report_device && input_inode == report_inode,
+        !same ==> input_device != report_device || input_inode != report_inode,
+{
+    input_device == report_device && input_inode == report_inode
+}
+
 /// Export must preserve the roots for the next selection as well.
 pub(crate) fn export_allowed(
     working: bool, lexical: bool, canonical: bool, scratch: bool,

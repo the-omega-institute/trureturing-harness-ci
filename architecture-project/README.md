@@ -95,8 +95,11 @@ fixtures compare the canonical scratch parent with the physical checkout.
 Protect both paths using the same canonicalization as the fixtures. It can
 traverse a long string of separators even when a single metadata lookup
 cannot. An empty pathname stays unresolved regardless of directory
-creation. A report must also leave missing directories before a parent
-component absent.
+creation. A report must also leave missing input directories before a parent
+component absent. For a destination containing `..`, check each directory
+that recursive creation would supply, including one left by the next
+parent component. Resume physical lookup when traversal returns to an
+existing directory. Unrelated destinations can use parent components.
 A dangling checkout link protects the missing target by its physical path.
 Report creation cannot make a file traversable as a directory, shorten
 the input spelling or resolve a link loop. The selected producer handles
@@ -114,7 +117,8 @@ The caller must treat an I/O error as an infrastructure failure.
 Verus checks each position and identity comparison, the distinct method
 count over the supplied identities, the executed-state predicate and
 the status reduction. It checks Git eligibility for a supplied request, verdicts for typed case results and
-the output decision given both overlap flags and consistency of supplied export counts. It checks substring matching on folded bytes,
+the parent comparison given device and inode values, the output decision
+given four overlap flags and consistency of supplied export counts. It checks substring matching on folded bytes,
 comparisons for present and missing fields, operator precedence and
 pointwise composition of row sets. The catalog, lexical analysis, field
 projection and folding, stack management, method dispatch, observation
