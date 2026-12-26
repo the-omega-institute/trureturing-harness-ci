@@ -10,6 +10,55 @@ enum Lookup {
     Site { primary: bool, explicit: bool },
 }
 
+// In a block, conditional directives can be siblings of the statement.
+// Pair them in source order even across syntax scopes. The grammar only
+// exposes syntax for the first arm and keeps alternatives as opaque text.
+fn excluded_regions(
+    source: Source<'_>,
+    root: tree_sitter::Node<'_>,
+) -> Option<Vec<(usize, usize)>> {
+    let mut excluded = Vec::new();
+    if !source.text.contains('#') {
+        return Some(excluded);
+    }
+    let mut guards = Vec::new();
+    let mut cursor = root.walk();
+    loop {
+        let n = cursor.node();
+        match n.kind() {
+            "preproc_if" => {
+                let known_true = n.child_by_field_name("unexpected").is_none()
+                    && n.child_by_field_name("condition").is_some_and(|c| {
+                        c.kind() == "boolean_literal"
+                            && source.text.get(c.byte_range()) == Some("true")
+                    });
+                guards.push((!known_true).then_some(n.start_byte()));
+            }
+            "preproc_else" | "preproc_elif" => {
+                guards.last_mut()?.get_or_insert(n.start_byte());
+            }
+            "preproc_endif" => {
+                if n.child_by_field_name("unexpected").is_some() {
+                    return None;
+                }
+                if let Some(start) = guards.pop()? {
+                    excluded.push((start, n.end_byte()));
+                }
+            }
+            "preproc_invalid" => return None,
+            _ => {}
+        }
+        if cursor.goto_first_child() {
+            continue;
+        }
+        while !cursor.goto_next_sibling() {
+            if !cursor.goto_parent() {
+                return guards.is_empty().then_some(excluded);
+            }
+        }
+    }
+}
+
 const SPECIAL: &[(&str, &str)] = &[
     ("string", "System.String"),
     ("int", "System.Int32"),
@@ -791,7 +840,14 @@ impl<'a> Declarations<'a> {
                     && segment.kind() == "identifier"
                     && !in_bases
                     && !in_attribute
-                    && recovery::check_identifier(source, segment).is_ok(),
+                    && recovery::check_identifier(source, segment).is_ok()
+                    && file
+                        .excluded_regions
+                        .get_or_init(|| excluded_regions(source, root))
+                        .as_ref()
+                        .is_some_and(|ranges| {
+                            policy::active_type_site(segment.start_byte(), ranges)
+                        }),
             },
         };
         let (scope, mut owner) = if let Use::Import(_, byte) = kind {

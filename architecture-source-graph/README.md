@@ -272,7 +272,11 @@ syntax in that scope and cannot identify the symbol on its own.
   type in the use site's lexical chain. The chain uses source identities
   across partial declarations. A primary constructor parameter skips the
   declaring type's body. A nearer declaration wins before access is
-  checked. Unresolved inheritance, generic owners, attributes, base lists,
+  checked. The use must be outside inactive or uncertain conditional
+  regions. Inside a conditional, only the parsed first arm of a literal
+  `#if true` can supply evidence, and every enclosing guard must also
+  hold. Opaque alternatives provide no evidence.
+  Unresolved inheritance, generic owners, attributes, base lists,
   receivers and imports cannot use this rule. The caller must separately
   establish that the source path qualifies as a production reference.
 * `invocation` takes the whole invocation expression. It binds an ordinary

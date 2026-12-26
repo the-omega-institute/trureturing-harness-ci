@@ -266,6 +266,7 @@ struct FileScope<'a> {
     parts: HashMap<usize, (usize, usize)>,
     directives: HashMap<usize, usize>,
     locals: std::sync::OnceLock<Result<HashSet<String>, String>>,
+    excluded_regions: std::sync::OnceLock<Option<Vec<(usize, usize)>>>,
 }
 
 fn qualify(parent: &str, child: &str) -> String {

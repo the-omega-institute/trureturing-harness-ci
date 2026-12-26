@@ -1486,6 +1486,70 @@ mod uses {
     }
 
     #[test]
+    fn conditional_locals_require_an_active_nested_type_use() {
+        for (body, active) in [
+            ("Detail x;", true),
+            ("#if false\n Detail x;\n#endif", false),
+            ("#if true\n Detail x;\n#endif", true),
+            ("#if SYMBOL\n Detail x;\n#endif", false),
+            ("#if true\n Detail x;", false),
+            ("#if true\n Detail x;\n#else\n int x;\n#endif", true),
+            ("#if false\n Detail x;\n#else\n int x;\n#endif", false),
+            ("#if false\n#if true\n { Detail x; }\n#endif\n#endif", false),
+            ("#if true\n#if false\n Detail x;\n#endif\n#endif", false),
+            ("#if true\n#if true\n Detail x;\n#endif\n#endif", true),
+            ("#if false\n int i;\n#endif\n Detail x;", true),
+            ("// #if false\n Detail x;", true),
+            ("Detail x;", true),
+        ] {
+            let text =
+                format!("class Host {{ private class Detail {{}} void M() {{\n{body}\n}} }}");
+            let s = file("tools/StrataLint.Engine/Host.cs", &text);
+            let tree = parse(s);
+            let d = declarations(&[s], "", REFS).unwrap();
+            let actual = d.simple_name(s, at(&tree, s, "Detail x", "identifier"));
+            if active {
+                assert_eq!(actual, Ok(NameBinding::Type(Target::Source(1))), "{body}");
+            } else {
+                assert!(actual.is_err(), "{body}: {actual:?}");
+            }
+        }
+    }
+
+    #[test]
+    fn conditional_regions_are_local_to_each_use_in_the_same_method() {
+        let s = file(
+            "Host.cs",
+            "class Host { private class Detail {} void M() {
+                Detail before;
+                #if false
+                Detail disabled;
+                #endif
+                #if SYMBOL
+                Detail uncertain;
+                #endif
+                Detail after;
+            } }",
+        );
+        let tree = parse(s);
+        let d = declarations(&[s], "", REFS).unwrap();
+        for (needle, active) in [
+            ("Detail after", true),
+            ("Detail uncertain", false),
+            ("Detail before", true),
+            ("Detail disabled", false),
+            ("Detail after", true),
+        ] {
+            let result = d.simple_name(s, at(&tree, s, needle, "identifier"));
+            if active {
+                assert_eq!(result, Ok(NameBinding::Type(Target::Source(1))));
+            } else {
+                assert!(result.is_err(), "{needle}: {result:?}");
+            }
+        }
+    }
+
+    #[test]
     fn nested_witness_uses_the_nearest_declaration_and_recovers() {
         let outer = file("outer.cs", "partial class C { private class Item {} }");
         let uses = file(

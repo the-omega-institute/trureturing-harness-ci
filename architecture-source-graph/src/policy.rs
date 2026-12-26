@@ -512,6 +512,29 @@ pub fn nested_visible(a: NestedAccess, interface_owner: bool) -> (visible: bool)
     a.protected_internal || interface_owner
 }
 
+/// No inactive or unconfirmed region can contain a nested type witness.
+pub fn active_type_site(byte: usize, excluded: &[(usize, usize)]) -> (active: bool)
+    ensures active == (forall|i: int| #![trigger excluded@[i]] 0 <= i < excluded.len()
+        ==> byte < excluded@[i].0 || excluded@[i].1 <= byte),
+{
+    let mut i = 0;
+    while i < excluded.len()
+        invariant
+            i <= excluded.len(),
+            forall|j: int| #![trigger excluded@[j]] 0 <= j < i
+                ==> byte < excluded@[j].0 || excluded@[j].1 <= byte,
+        decreases excluded.len() - i,
+    {
+        let (start, end) = excluded[i];
+        if start <= byte && byte < end {
+            assert(excluded@[i as int] == (start, end));
+            return false;
+        }
+        i += 1;
+    }
+    true
+}
+
 /// A restricted declaration requires its actual owner in the lexical chain.
 /// A primary constructor's parameter type precedes its own type body.
 pub fn nested_type_use(
