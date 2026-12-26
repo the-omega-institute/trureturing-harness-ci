@@ -250,3 +250,25 @@ fn no_fallback_for_missing_references_shadowing_invalid_imports_or_malformed_tre
     assert!(declarations(&[file, file], "", REFS).is_err());
     assert!(declarations(&[file], "", &["System.String", "System.String"]).is_err());
 }
+
+#[test]
+fn only_resolved_interfaces_exclude_inherited_shadowing() {
+    let a = file(
+        "a.cs",
+        "namespace N; partial class Document { private static Formula Main()=>null; } public class Formula {}",
+    );
+    let b = file(
+        "b.cs",
+        "using Contract; namespace N; partial class Document : I {}",
+    );
+    let interface = file("c.cs", "namespace Contract; public interface I {}");
+    let d = declarations(&[a, b, interface], "", &[]).unwrap();
+    assert_eq!(d.mains[0].return_name, "Formula");
+    assert_eq!(d.mains[0].owner, d.types[0].id);
+    assert!(declarations(&[a, b], "", &[]).is_err());
+    let base = file(
+        "c.cs",
+        "namespace Contract; class I { public class Formula {} }",
+    );
+    assert!(declarations(&[a, b, base], "", &[]).is_err());
+}

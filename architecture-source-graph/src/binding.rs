@@ -134,6 +134,11 @@ struct Directive<'a> {
     name: Name,
 }
 
+struct Base {
+    scope: usize,
+    name: Result<String, String>,
+}
+
 struct Method<'a> {
     site: Site<'a>,
     owner: usize,
@@ -153,7 +158,7 @@ struct Compilation<'a> {
     references: HashSet<String>,
     index: HashMap<String, usize>,
     keys: Vec<String>,
-    has_bases: HashSet<usize>,
+    bases: HashMap<usize, Vec<Base>>,
     restricted: HashSet<usize>,
     directives: Vec<Directive<'a>>,
     methods: Vec<Method<'a>>,

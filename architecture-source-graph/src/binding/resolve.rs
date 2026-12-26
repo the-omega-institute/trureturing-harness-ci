@@ -54,8 +54,25 @@ impl<'a> Compilation<'a> {
             if let Some(found) = self.get(&qualify(&self.keys[id], head)) {
                 return Ok(found.clone());
             }
-            if self.has_bases.contains(&id) {
-                return Err(format!("inherited lookup required for {head}"));
+            // A class implementing only source interfaces has no user
+            // base class from which to inherit a shadowing nested type.
+            // Bind each simple base in the declaring part's own scope.
+            if let Some(bases) = self.bases.get(&id) {
+                if t.enclosing.is_some() || t.kind != "class_declaration" {
+                    return Err(format!("inherited lookup required for {head}"));
+                }
+                for Base { scope, name: base } in bases {
+                    let base = base
+                        .as_ref()
+                        .map_err(|e| format!("unsupported base for {head} ({e})"))?;
+                    let bound = self.lookup(*scope, None, base, false)?;
+                    if !matches!(bound.target,Target::Source(i) if self.output.types[i as usize].kind=="interface_declaration")
+                    {
+                        return Err(format!(
+                            "inherited lookup required for {head} through {base}"
+                        ));
+                    }
+                }
             }
             owner = t.enclosing.map(|i| i as usize);
         }

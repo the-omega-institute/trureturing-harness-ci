@@ -279,8 +279,14 @@ impl<'a> Compilation<'a> {
                         parts: vec![site],
                     },
                 )?;
-                if children(n).any(|c| c.kind() == "base_list") {
-                    self.has_bases.insert(index);
+                if let Some(list) = children(n).find(|c| c.kind() == "base_list") {
+                    let bases = self.bases.entry(index).or_default();
+                    for base in children(list) {
+                        bases.push(Base {
+                            scope,
+                            name: id(s, base),
+                        });
+                    }
                 }
                 if owner.is_some()
                     && !input.modifier(n, "public")
