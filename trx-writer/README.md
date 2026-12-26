@@ -41,6 +41,27 @@ report input, assembly loader or reader dependency.
    failing report for diagnostics. Recovery uses a new invocation with
    actual execution of the selected cases.
 
+## Explicit Assert.True text and process exceptions
+
+The [worktree checkout fact](https://github.com/the-omega-institute/trureturing-tools/blob/372fa6de8bc85967fceddb2be5e3226894c80fa1/tools/tests/StrataLint.ArchitectureTests/WorktreeCopyPolicyTests.cs#L8-L14)
+supplies decoded Git stdout to `Assert.True`. For that assertion use
+`Outcome::Failed { kind: FailureKind::AssertTrueWithMessage, message }`.
+Choose the kind from the call that produced the failure. An omitted argument
+uses the ordinary assertion diagnostic. Never infer the kind from the text.
+
+Only `AssertTrueWithMessage` accepts an explicitly empty string or whitespace
+alone. An empty string omits `Message`. A supplied stack still appears in
+`ErrorInfo`. With neither message nor stack, the writer omits `ErrorInfo`
+and retains the output streams, or an empty `Output` if both are absent.
+Nonempty text keeps all whitespace, including leading and trailing line breaks.
+
+For an ordinary fact that failed with an unhandled process exception, use
+`FailureKind::Win32Exception` or `FailureKind::TimeoutException` in
+`Outcome::Failed`. Supply the complete nonblank adapter message including
+the exception type. The writer adds no prefix. Each of these failures,
+including an assertion with empty text, counts as executed and failed.
+The runner decides the exit status independently of export.
+
 ## Worktree copy timeouts
 
 The [copy policy](../architecture-copy-policy/src/git.rs) returns
@@ -79,8 +100,10 @@ Verus verification of the production functions in `src/policy.rs`. The
 contracts cover identifier and display structure, XML character eligibility,
 single-unit diagnostic escaping, the range and reconstruction of surrogate pairs,
 nonzero and fresh numeric identities, count limits, execution and completion
-predicates, timestamp order, outcome labels, exception prefixes, occurrence counts
-and the all-passed summary. They assume the inputs supplied by the Rust caller.
+predicates, timestamp order, outcome labels, acceptance of blank diagnostics,
+message presence and content, text format selection, exception prefixes,
+occurrence counts and the all-passed summary. The Rust caller supplies the
+failure kind and the result of Unicode whitespace classification.
 Selection, execution, provenance of observations, UUID parsing and generation,
 platform clocks, hostname, XML rendering and file publication remain outside
 the proof. The runner owns the link between each trusted method and its ID.
