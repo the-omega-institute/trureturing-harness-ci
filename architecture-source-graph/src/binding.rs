@@ -1,10 +1,13 @@
 //! Compilation-wide declaration binding. This projection cannot supply the
 //! simple-name and invocation traversals required by a reference census.
 mod entries;
+mod members;
 mod parse;
+mod recovery;
 mod resolve;
 
 pub use entries::{EntryMethod, EntrySites, entry_sites};
+pub use members::{Member, StaticBinding};
 
 use crate::{Source, policy, syntax};
 use std::collections::{HashMap, HashSet};
@@ -98,7 +101,13 @@ pub struct Definition<'a> {
     pub qualified_name: String,
     pub kind: String,
     pub parameters: Vec<String>,
+    /// True if every part has an explicit partial modifier.
     pub partial: bool,
+    /// File-local visibility, inherited by nested definitions.
+    pub file_scope: Option<&'a str>,
+    /// Explicit source members, including separate duplicate occurrences.
+    pub members: Vec<Member<'a>>,
+    has_bases: bool,
     pub parts: Vec<Site<'a>>,
 }
 
@@ -132,6 +141,7 @@ pub struct Declarations<'a> {
 
 #[derive(Default)]
 struct Scope {
+    source: usize,
     prefix: String,
     parent: Option<usize>,
     aliases: HashMap<String, Symbol>,
@@ -214,9 +224,12 @@ struct Compilation<'a> {
     // can introduce different nested types through different constructions.
     open_ids: HashMap<Target, usize>,
     opens: Vec<Symbol>,
-    references: HashSet<String>,
+    references: HashMap<String, usize>,
     index: HashMap<String, usize>,
     keys: Vec<String>,
+    local: HashMap<usize, HashMap<String, usize>>,
+    nested: HashMap<u64, HashMap<String, usize>>,
+    signatures: Vec<members::Pending>,
     bases: HashMap<usize, Vec<Base>>,
     restricted: HashSet<usize>,
     directives: Vec<Directive<'a>>,
@@ -369,50 +382,6 @@ impl<'a> Compilation<'a> {
             path = path.rsplit_once('.').map_or("", |(p, _)| p);
         }
     }
-
-    fn declare(&mut self, scope: usize, mut def: Definition<'a>) -> Result<usize, String> {
-        let prefix = def
-            .enclosing
-            .map_or(self.scopes[scope].prefix.as_str(), |id| {
-                self.keys[id as usize].as_str()
-            });
-        let k = qualify(prefix, &key(&def.name, def.parameters.len()));
-        if let Some(&i) = self.index.get(&k) {
-            match self.symbols[i].target {
-                Target::Source(id) => {
-                    let other = &mut self.output.types[id as usize];
-                    if !policy::merge_parts(
-                        other.partial,
-                        def.partial,
-                        other.kind.as_bytes(),
-                        def.kind.as_bytes(),
-                        other.parameters == def.parameters,
-                    ) {
-                        let first = other.parts[0];
-                        return Err(format!(
-                            "conflicting declarations of {k} (first at {}: byte {})",
-                            first.path, first.byte
-                        ));
-                    }
-                    other.parts.append(&mut def.parts);
-                    return Ok(id as usize);
-                }
-                Target::Namespace(_) => return Err(format!("type conflicts with namespace {k}")),
-                Target::Metadata(_) => {} // A source type hides an imported type.
-                _ => return Err(format!("invalid definition for {k}")),
-            }
-        }
-        let id = self.output.types.len();
-        def.id = id as u64;
-        self.insert(Symbol {
-            key: k.clone(),
-            display: def.qualified_name.clone(),
-            target: Target::Source(def.id),
-        });
-        self.keys.push(k);
-        self.output.types.push(def);
-        Ok(id)
-    }
 }
 
 /// Use the caller's ordered selection and implicit global import tree.
@@ -447,10 +416,10 @@ fn query<'a>(
             c.error(meta, format!("invalid or duplicate metadata type {name}"));
             continue;
         }
-        c.references.insert(name.to_owned());
         if let Some((ns, _)) = name.rsplit_once('.') {
             c.namespace(meta, ns);
         }
+        c.references.insert(name.to_owned(), c.symbols.len());
         c.insert(Symbol {
             key: name.into(),
             display: display_path(name.split_once('`').map_or(name, |(p, _)| p)),
@@ -480,6 +449,7 @@ fn query<'a>(
         c.parse(&mut parser, source.relative_path, source.text, false);
     }
     c.parse(&mut parser, "ImplicitUsings.g.cs", implicit_usings, true);
+    c.finish_visibility();
     if let Some(plan) = &c.entry_plan {
         plan.finish_access(&mut c.restricted);
     }
@@ -488,6 +458,7 @@ fn query<'a>(
         plan.bind(&mut c, pending);
     } else {
         c.bind_members(|_| {});
+        c.bind_member_signatures();
     }
     if c.errors.0.is_empty() {
         c.output

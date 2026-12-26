@@ -624,3 +624,106 @@ fn alias_failures_keep_resolved_dependencies_for_activated_imports_only() {
         );
     }
 }
+
+#[test]
+fn scoped_value_parameters_preserve_the_mode_and_resolve_the_underlying_type() {
+    let references = ["System.Void", "System.Int32", "System.Span`1"];
+    let text = r#"namespace N; public ref struct V {}
+        static class E {
+            public static int Main(this scoped System.Span<int> x) => 0;
+            public static int Main(scoped /* trivia */ V x) => 0;
+            public static int Main(this scoped ref V x) => 0;
+            public static int Main(int n, scoped V x) => 0;
+            extension(scoped V x) {public static int Main() => 0;}
+        }"#;
+    let f = file("m", text);
+    let result = entry_sites(&[f], "", &references).unwrap();
+    assert_eq!(
+        result
+            .mains
+            .iter()
+            .map(|m| m.display.as_str())
+            .collect::<Vec<_>>(),
+        [
+            "N.E.Main(scoped System.Span<int>)",
+            "N.E.Main(scoped N.V)",
+            "N.E.Main(scoped ref N.V)",
+            "N.E.Main(int, scoped N.V)",
+            "N.E.extension(scoped N.V).Main()",
+        ]
+    );
+    assert_eq!(
+        result.mains[0].site.byte,
+        text.find("public static").unwrap()
+    );
+    assert!(entry_sites(&[f], "", REFS).is_err());
+    let strict = declarations(&[f], "", &references).unwrap_err();
+    assert!(
+        strict
+            .0
+            .iter()
+            .any(|d| d.detail == "unsupported signature type scoped V")
+    );
+    assert!(
+        strict
+            .0
+            .iter()
+            .any(|d| d.detail == "unsupported Main parameter modifier")
+    );
+}
+
+#[test]
+fn scoped_value_aliases_keep_source_dependencies_and_escaped_names() {
+    let a = file(
+        "entry",
+        r#"using Arg=N.V;
+         static class E {static void Main(this scoped Arg x){} static void Main(@scoped x){} }
+         class @scoped {}"#,
+    );
+    let value = file("value", "namespace N {public ref struct V{}}");
+    let unrelated = file("other", "using Unrelated; class Other {}");
+    let ok = entry_sites(&[a, value, unrelated], "", REFS).unwrap();
+    assert_eq!(ok.mains[0].display, "E.Main(scoped N.V)");
+    assert_eq!(ok.mains[1].display, "E.Main(scoped)");
+    let v = file(
+        "value",
+        "using Missing; namespace N {public ref struct V{}}",
+    );
+    for files in [[v, unrelated, a], [a, unrelated, v]] {
+        let error = entry_sites(&files, "", REFS).unwrap_err();
+        assert_eq!(error.0.len(), 1);
+        assert_eq!(error.0[0].site.path, "value");
+        assert_eq!(error.0[0].detail, "unresolved name Missing");
+    }
+    assert_eq!(entry_sites(&[a, value, unrelated], "", REFS).unwrap(), ok);
+}
+
+#[test]
+fn scoped_values_do_not_hide_unbound_or_conflicting_parameters() {
+    for params in [
+        "this scoped Missing x",
+        "int n, this scoped V x",
+        "this scoped scoped V x",
+        "ref scoped V x",
+    ] {
+        let text = format!("ref struct V {{}} static class E {{static void Main({params}){{}}}}");
+        let e = entry_sites(&[file("p", &text)], "", REFS).unwrap_err();
+        if params.contains("Missing") {
+            assert_eq!(e.0[0].detail, "unresolved name Missing");
+        }
+    }
+    let bad = file(
+        "p",
+        "static class E {static void Main(this scoped Box<R,Bad> x){} }",
+    );
+    let r = file("r", "using Earlier; class R{} ref struct Box<T,U>{}");
+    let errors = entry_sites(&[r, bad], "", REFS).unwrap_err();
+    assert_eq!(
+        errors
+            .0
+            .iter()
+            .map(|e| e.detail.as_str())
+            .collect::<Vec<_>>(),
+        ["unresolved name Earlier", "unresolved name Bad"]
+    );
+}

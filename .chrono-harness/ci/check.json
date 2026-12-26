@@ -37,13 +37,16 @@
       "architecture-source-graph/target/",
       "architecture-cold-build/target/",
       "architecture-inputs/target/",
+      "architecture-checkout/target/",
       "architecture-type-census/target/",
       "check-fast-capacity/target/",
       "admission-selftest/target/",
       "check-fast-policy/target/",
       "admission-check-fast/target/",
       "architecture-project/target/",
-      "admission-partition/target/"
+      "admission-partition/target/",
+      "admission-build-lock/target/",
+      "admission-judge-producer/target/"
     ],
     "required_inputs": [
       ".chrono-harness/ci/check.json",
@@ -169,6 +172,12 @@
         ],
         "report_path": ".chrono-harness/state/architecture-inputs-tests/check.json"
       },
+      "architecture-checkout-tests": {
+        "tests": [
+          "test:architecture-checkout-tests"
+        ],
+        "report_path": ".chrono-harness/state/architecture-checkout-tests/check.json"
+      },
       "architecture-type-census-tests": {
         "tests": [
           "test:architecture-type-census-tests"
@@ -210,6 +219,18 @@
           "test:admission-partition-tests"
         ],
         "report_path": ".chrono-harness/state/admission-partition-tests/check.json"
+      },
+      "admission-build-lock-tests": {
+        "tests": [
+          "test:admission-build-lock-tests"
+        ],
+        "report_path": ".chrono-harness/state/admission-build-lock-tests/check.json"
+      },
+      "admission-judge-producer-tests": {
+        "tests": [
+          "test:admission-judge-producer-tests"
+        ],
+        "report_path": ".chrono-harness/state/admission-judge-producer-tests/check.json"
       }
     },
     "shared_operations": {}

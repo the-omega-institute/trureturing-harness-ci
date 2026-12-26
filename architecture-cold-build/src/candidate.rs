@@ -48,14 +48,39 @@ fn invalid(message: String) -> Outcome {
     }
 }
 
-fn git_error(failure: FixtureError, setup: bool) -> Outcome {
-    match failure {
-        FixtureError::Launch(message) => error(message),
-        FixtureError::Timeout(detail) if !setup => error(detail),
-        FixtureError::Timeout(detail) => Outcome::Skipped {
+// Only typed inventory timeouts carry the process reader's completion snapshot.
+// xUnit renders a recorded inner exception on a separate line.
+fn inventory_timeout(detail: &str) -> String {
+    let mut message = format!("System.TimeoutException : {detail}");
+    if let Some((_, snapshot)) = detail.split_once("; completion observations [")
+        && let Some((_, cause)) = snapshot.split_once("; exception-type=")
+        && let Some((kind, tail)) = cause.split_once("; exception-message=")
+        && let Some((reason, _)) = tail.split_once("; token=")
+        && !kind.is_empty()
+    {
+        message.push_str(&format!("\n---- {kind} : {reason}"));
+    }
+    message
+}
+
+fn git_error(failure: FixtureError, step: Step) -> Outcome {
+    use policy::{GitFault, GitResult};
+    let (fault, detail) = match failure {
+        FixtureError::Launch(message) => (GitFault::Launch, message),
+        FixtureError::Timeout(message) => (GitFault::Timeout, message),
+        FixtureError::Invalid(message) => (GitFault::Invalid, message),
+    };
+    match policy::git_result(step, fault) {
+        GitResult::LaunchFailed => Outcome::LaunchFailed {
+            message: format!("System.ComponentModel.Win32Exception : {detail}"),
+        },
+        GitResult::InventoryTimeout => Outcome::InventoryTimeout {
+            message: inventory_timeout(&detail),
+        },
+        GitResult::SetupTimeout => Outcome::Skipped {
             message: format!("infrastructure-hang-guard expired for git: {detail}"),
         },
-        FixtureError::Invalid(message) => invalid(message),
+        GitResult::InvalidOperation => invalid(detail),
     }
 }
 
@@ -101,14 +126,14 @@ fn fixture(
                         ["add", "."]
                     };
                     exit = setup(root, &args, HANG_GUARD, OUTPUT_LIMIT)
-                        .map_err(|e| git_error(e, true))?;
+                        .map_err(|e| git_error(e, step))?;
                 }
                 Step::Write => {
                     fs::create_dir_all(root.join("tools/tests"))?;
                     fs::write(&file, VIOLATION)?;
                 }
                 Step::Declared => {
-                    let paths = enumerate(root).map_err(|e| git_error(e, false))?;
+                    let paths = enumerate(root).map_err(|e| git_error(e, step))?;
                     let declared = paths
                         .iter()
                         .map(String::as_str)
@@ -117,10 +142,10 @@ fn fixture(
                     assert_ordered(&[CANDIDATE], &declared)?;
                 }
                 Step::Read | Step::Empty => {
-                    items = enumerate(root).map_err(|e| git_error(e, false))?
+                    items = enumerate(root).map_err(|e| git_error(e, step))?
                 }
                 Step::Violation | Step::Clean => {
-                    let paths = enumerate(root).map_err(|e| git_error(e, false))?;
+                    let paths = enumerate(root).map_err(|e| git_error(e, step))?;
                     let full: Vec<_> = paths.iter().map(|p| root.join(p)).collect();
                     let files = paths
                         .iter()

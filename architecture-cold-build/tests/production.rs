@@ -171,7 +171,7 @@ fn setup_failure_or_timeout_stops_before_the_next_read_and_cleans() {
             assert_eq!(result,Err(match mode {
                 0=>assertion("Assert.Equal() Failure: Values differ\nExpected: 0\nActual:   17"),
                 1=>Outcome::Skipped{message:"infrastructure-hang-guard expired for git: git timed out after 300 seconds".into()},
-                2=>error("no executable"),
+                2=>Outcome::LaunchFailed{message:"System.ComponentModel.Win32Exception : no executable".into()},
                 _=>invalid("process output exceeded 1048576 bytes".into()),
             }));
             assert_eq!(observe(pass, |n, _| Ok(current(n))), (Ok(()), 5));
@@ -180,18 +180,65 @@ fn setup_failure_or_timeout_stops_before_the_next_read_and_cleans() {
 }
 
 #[test]
-fn inventory_fault_is_never_a_setup_skip() {
+fn inventory_failures_stop_at_the_first_fault_and_recover() {
+    let detail = "git timed out after 120 seconds; completion observations [record-order-only; exception-type=System.Threading.Tasks.TaskCanceledException; exception-message=A task was canceled.; token=shared-linked]";
     for stop in 1..=5 {
-        let failure = "git timed out after 120 seconds";
-        let actual = observe(pass, |n, _| {
-            if n == stop {
-                Err(FixtureError::Timeout(failure.into()))
-            } else {
-                Ok(current(n))
-            }
-        });
-        assert_eq!(actual, (Err(error(failure)), stop));
+        for (fault, expected) in [
+            (
+                FixtureError::Timeout(detail.into()),
+                Outcome::InventoryTimeout {
+                    message: format!(
+                        "System.TimeoutException : {detail}\n---- System.Threading.Tasks.TaskCanceledException : A task was canceled."
+                    ),
+                },
+            ),
+            (
+                FixtureError::Launch(detail.into()),
+                Outcome::LaunchFailed {
+                    message: format!("System.ComponentModel.Win32Exception : {detail}"),
+                },
+            ),
+            (FixtureError::Invalid(detail.into()), invalid(detail.into())),
+        ] {
+            let mut fault = Some(fault);
+            let actual = observe(pass, |n, _| {
+                if n == stop {
+                    Err(fault.take().unwrap())
+                } else {
+                    Ok(current(n))
+                }
+            });
+            assert_eq!(actual, (Err(expected), stop));
+            assert_eq!(observe(pass, |n, _| Ok(current(n))), (Ok(()), 5));
+        }
     }
+}
+
+#[test]
+fn timeout_keeps_the_supplied_cause_and_never_invents_one() {
+    for detail in [
+        "git timed out after 120 seconds",
+        "git timed out after 120 seconds; completion observations [exception-site=exit-wait.result; exception-type=System.OperationCanceledException]",
+        "git timed out after 120 seconds; exception-type=outside; exception-message=value; token=other",
+    ] {
+        assert_eq!(
+            inventory_timeout(detail),
+            format!("System.TimeoutException : {detail}")
+        );
+    }
+    let detail = "git timed out after 120 seconds; completion observations [record-order-only; exception-type=System.OperationCanceledException; exception-message=Observed; detail; token=other-or-none]";
+    assert_eq!(
+        inventory_timeout(detail),
+        format!(
+            "System.TimeoutException : {detail}\n---- System.OperationCanceledException : Observed; detail"
+        )
+    );
+    assert_eq!(
+        git_error(FixtureError::Timeout(detail.into()), Step::Add),
+        Outcome::Skipped {
+            message: format!("infrastructure-hang-guard expired for git: {detail}")
+        }
+    );
 }
 
 #[test]
