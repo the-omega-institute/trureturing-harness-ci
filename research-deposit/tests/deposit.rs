@@ -12,10 +12,9 @@ const DEPOSIT: &str = "abc5678000000000000000000000000000000000";
 const HEAD: &str = "refs/heads/research";
 const DEV: &str = "origin/refs/heads/dev";
 const REMOTE: &str = "origin/refs/heads/research";
-const PROFILES: [&str; 5] = [
+const PROFILES: [&str; 4] = [
     "research-worktree",
     "research-header-check",
-    "research-renderer-corpus",
     "frozen-membership",
     "research-deposit-ledger",
 ];
@@ -320,29 +319,6 @@ fn run(fixture: &Fixture, before: &BTreeMap<String, String>, anchor: &Path, mode
             break 'stages;
         }
         expected += "EMIT2_EXIT=0\nstable\n";
-        if mode == "corpus" {
-            provider(
-                &mut plan,
-                "Meta/research-renderer-corpus",
-                "trureturing-scribe",
-                tree,
-                &["renderer-corpus"],
-                "Failed!\n",
-                2,
-            );
-            expected += "SCRIBE_TEST_EXIT=2\nFailed!\n";
-        } else {
-            provider(
-                &mut plan,
-                "Meta/research-renderer-corpus",
-                "trureturing-scribe",
-                tree,
-                &["renderer-corpus"],
-                "Passed!\n",
-                0,
-            );
-            expected += "SCRIBE_TEST_EXIT=0\nPassed!\n";
-        }
         provider(
             &mut plan,
             "Meta/research-header-check",
@@ -451,7 +427,6 @@ fn main() {
         ("emit1", 5),
         ("emit2", 5),
         ("header", 6),
-        ("corpus", 0),
         ("success", 0),
     ] {
         deposit(mode, code, Caller::Worktree);

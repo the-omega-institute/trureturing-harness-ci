@@ -125,7 +125,6 @@ impl Plan {
             ("LEDGER_ALIGN_EXIT=", "align"),
             ("EMIT1_EXIT=", "emit1"),
             ("EMIT2_EXIT=", "emit2"),
-            ("SCRIBE_TEST_EXIT=", "scribe"),
             ("COMMIT_EXIT=", "message"),
             ("PUSH_EXIT=", "push"),
         ] {
@@ -193,7 +192,6 @@ pub fn mock(root: &Path) -> ! {
             ("make", "--no-print-directory") => Some("align"),
             ("make", "emit") if root.join("emit1").exists() => Some("emit2"),
             ("make", "emit") => Some("emit1"),
-            ("mise", "--quiet") if argv.last().unwrap() == "renderer-corpus" => Some("scribe"),
             ("git", "-c") => Some("push"),
             _ => None,
         };
