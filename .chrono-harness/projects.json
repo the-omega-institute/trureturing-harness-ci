@@ -76,7 +76,9 @@
     "runtime-project",
     "runtime-project-tests",
     "instruction-contract-project",
-    "instruction-contract-project-tests"
+    "instruction-contract-project-tests",
+    "configuration-project",
+    "configuration-project-tests"
   ],
   "projects": [
     {
@@ -1444,6 +1446,43 @@
           "argv": [
             "-c",
             "cd instruction-contract-project && cargo test --locked -j2 && mkdir -p target && exec verus --crate-type=lib --no-cheating --no-external-by-default src/policy.rs -o target/libinstruction_contract_policy.rlib"
+          ]
+        }
+      }
+    },
+    {
+      "id": "configuration-project",
+      "kind": "production",
+      "language": "rust",
+      "root": "configuration-project",
+      "test_project": "configuration-project-tests",
+      "actions": {
+        "build": {
+          "operation": "build.configuration-project",
+          "tool": "sh",
+          "argv": [
+            "-c",
+            "cd configuration-project && exec cargo build --release --locked -j2"
+          ]
+        }
+      }
+    },
+    {
+      "id": "configuration-project-tests",
+      "kind": "test",
+      "language": "rust",
+      "root": "configuration-project/tests",
+      "tests_for": "configuration-project",
+      "test_groups": {
+        "configuration-project-tests": "execute"
+      },
+      "actions": {
+        "execute": {
+          "operation": "test.configuration-project",
+          "tool": "sh",
+          "argv": [
+            "-c",
+            "cd configuration-project && cargo test --locked -j2 && mkdir -p target && exec verus --crate-type=lib --no-cheating --no-external-by-default src/policy.rs -o target/libconfiguration_policy.rlib"
           ]
         }
       }

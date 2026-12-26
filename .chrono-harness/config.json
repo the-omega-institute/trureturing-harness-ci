@@ -422,6 +422,12 @@
       "owner": "instruction-contract-project",
       "kind": "build-output",
       "tracked": false
+    },
+    {
+      "path": "configuration-project/target/",
+      "owner": "configuration-project",
+      "kind": "build-output",
+      "tracked": false
     }
   ]
 }

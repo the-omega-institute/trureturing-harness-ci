@@ -272,6 +272,10 @@
         {
           "kind": "test-execution",
           "to": "test:instruction-contract-project-tests"
+        },
+        {
+          "kind": "test-execution",
+          "to": "test:configuration-project-tests"
         }
       ]
     },
@@ -425,6 +429,10 @@
         {
           "kind": "test-execution",
           "to": "test:instruction-contract-project-tests"
+        },
+        {
+          "kind": "test-execution",
+          "to": "test:configuration-project-tests"
         }
       ]
     },
@@ -2130,6 +2138,10 @@
         {
           "kind": "test-execution",
           "to": "test:repository-configuration-project-tests"
+        },
+        {
+          "kind": "test-execution",
+          "to": "test:configuration-project-tests"
         }
       ]
     },
@@ -2353,6 +2365,10 @@
         {
           "kind": "test-execution",
           "to": "test:repository-configuration-project-tests"
+        },
+        {
+          "kind": "test-execution",
+          "to": "test:configuration-project-tests"
         }
       ]
     },
@@ -2377,6 +2393,10 @@
         {
           "kind": "test-execution",
           "to": "test:repository-configuration-project-tests"
+        },
+        {
+          "kind": "test-execution",
+          "to": "test:configuration-project-tests"
         }
       ]
     },
@@ -2401,6 +2421,10 @@
         {
           "kind": "test-execution",
           "to": "test:repository-configuration-project-tests"
+        },
+        {
+          "kind": "test-execution",
+          "to": "test:configuration-project-tests"
         }
       ]
     },
@@ -2425,6 +2449,10 @@
         {
           "kind": "test-execution",
           "to": "test:repository-configuration-project-tests"
+        },
+        {
+          "kind": "test-execution",
+          "to": "test:configuration-project-tests"
         }
       ]
     },
@@ -2449,6 +2477,10 @@
         {
           "kind": "test-execution",
           "to": "test:repository-configuration-project-tests"
+        },
+        {
+          "kind": "test-execution",
+          "to": "test:configuration-project-tests"
         }
       ]
     },
@@ -2485,6 +2517,10 @@
         {
           "kind": "test-execution",
           "to": "test:repository-configuration-project-tests"
+        },
+        {
+          "kind": "test-execution",
+          "to": "test:configuration-project-tests"
         }
       ]
     },
@@ -2509,6 +2545,10 @@
         {
           "kind": "test-execution",
           "to": "test:repository-configuration-project-tests"
+        },
+        {
+          "kind": "test-execution",
+          "to": "test:configuration-project-tests"
         }
       ]
     },
@@ -2533,6 +2573,10 @@
         {
           "kind": "test-execution",
           "to": "test:repository-configuration-project-tests"
+        },
+        {
+          "kind": "test-execution",
+          "to": "test:configuration-project-tests"
         }
       ]
     },
@@ -2557,6 +2601,10 @@
         {
           "kind": "test-execution",
           "to": "test:repository-configuration-project-tests"
+        },
+        {
+          "kind": "test-execution",
+          "to": "test:configuration-project-tests"
         }
       ]
     },
@@ -5019,6 +5067,10 @@
         {
           "kind": "test-execution",
           "to": "test:instruction-contract-project-tests"
+        },
+        {
+          "kind": "test-execution",
+          "to": "test:configuration-project-tests"
         }
       ]
     },
@@ -5085,6 +5137,10 @@
         {
           "kind": "test-execution",
           "to": "test:instruction-contract-project-tests"
+        },
+        {
+          "kind": "test-execution",
+          "to": "test:configuration-project-tests"
         }
       ]
     },
@@ -5125,6 +5181,10 @@
         {
           "kind": "test-execution",
           "to": "test:instruction-contract-project-tests"
+        },
+        {
+          "kind": "test-execution",
+          "to": "test:configuration-project-tests"
         }
       ]
     },
@@ -5165,6 +5225,10 @@
         {
           "kind": "test-execution",
           "to": "test:instruction-contract-project-tests"
+        },
+        {
+          "kind": "test-execution",
+          "to": "test:configuration-project-tests"
         }
       ]
     },
@@ -6377,6 +6441,10 @@
         {
           "kind": "test-execution",
           "to": "test:admission-selftest-tests"
+        },
+        {
+          "kind": "test-execution",
+          "to": "test:configuration-project-tests"
         }
       ]
     },
@@ -7307,6 +7375,10 @@
         {
           "kind": "test-execution",
           "to": "test:repository-configuration-project-tests"
+        },
+        {
+          "kind": "test-execution",
+          "to": "test:configuration-project-tests"
         }
       ]
     },
@@ -7331,6 +7403,10 @@
         {
           "kind": "test-execution",
           "to": "test:repository-configuration-project-tests"
+        },
+        {
+          "kind": "test-execution",
+          "to": "test:configuration-project-tests"
         }
       ]
     },
@@ -7355,6 +7431,10 @@
         {
           "kind": "test-execution",
           "to": "test:repository-configuration-project-tests"
+        },
+        {
+          "kind": "test-execution",
+          "to": "test:configuration-project-tests"
         }
       ]
     },
@@ -7379,6 +7459,10 @@
         {
           "kind": "test-execution",
           "to": "test:repository-configuration-project-tests"
+        },
+        {
+          "kind": "test-execution",
+          "to": "test:configuration-project-tests"
         }
       ]
     },
@@ -7403,6 +7487,10 @@
         {
           "kind": "test-execution",
           "to": "test:repository-configuration-project-tests"
+        },
+        {
+          "kind": "test-execution",
+          "to": "test:configuration-project-tests"
         }
       ]
     },
@@ -7427,6 +7515,10 @@
         {
           "kind": "test-execution",
           "to": "test:repository-configuration-project-tests"
+        },
+        {
+          "kind": "test-execution",
+          "to": "test:configuration-project-tests"
         }
       ]
     },
@@ -7499,6 +7591,10 @@
         {
           "kind": "test-execution",
           "to": "test:repository-configuration-project-tests"
+        },
+        {
+          "kind": "test-execution",
+          "to": "test:configuration-project-tests"
         }
       ]
     },
@@ -7523,6 +7619,10 @@
         {
           "kind": "test-execution",
           "to": "test:repository-configuration-project-tests"
+        },
+        {
+          "kind": "test-execution",
+          "to": "test:configuration-project-tests"
         }
       ]
     },
@@ -7547,6 +7647,10 @@
         {
           "kind": "test-execution",
           "to": "test:repository-configuration-project-tests"
+        },
+        {
+          "kind": "test-execution",
+          "to": "test:configuration-project-tests"
         }
       ]
     },
@@ -7571,6 +7675,10 @@
         {
           "kind": "test-execution",
           "to": "test:repository-configuration-project-tests"
+        },
+        {
+          "kind": "test-execution",
+          "to": "test:configuration-project-tests"
         }
       ]
     },
@@ -7595,6 +7703,10 @@
         {
           "kind": "test-execution",
           "to": "test:repository-configuration-project-tests"
+        },
+        {
+          "kind": "test-execution",
+          "to": "test:configuration-project-tests"
         }
       ]
     },
@@ -7619,6 +7731,10 @@
         {
           "kind": "test-execution",
           "to": "test:repository-configuration-project-tests"
+        },
+        {
+          "kind": "test-execution",
+          "to": "test:configuration-project-tests"
         }
       ]
     },
@@ -7643,6 +7759,10 @@
         {
           "kind": "test-execution",
           "to": "test:repository-configuration-project-tests"
+        },
+        {
+          "kind": "test-execution",
+          "to": "test:configuration-project-tests"
         }
       ]
     },
@@ -7667,6 +7787,10 @@
         {
           "kind": "test-execution",
           "to": "test:repository-configuration-project-tests"
+        },
+        {
+          "kind": "test-execution",
+          "to": "test:configuration-project-tests"
         }
       ]
     },
@@ -7691,6 +7815,10 @@
         {
           "kind": "test-execution",
           "to": "test:repository-configuration-project-tests"
+        },
+        {
+          "kind": "test-execution",
+          "to": "test:configuration-project-tests"
         }
       ]
     },
@@ -7715,6 +7843,10 @@
         {
           "kind": "test-execution",
           "to": "test:repository-configuration-project-tests"
+        },
+        {
+          "kind": "test-execution",
+          "to": "test:configuration-project-tests"
         }
       ]
     },
@@ -7739,6 +7871,10 @@
         {
           "kind": "test-execution",
           "to": "test:repository-configuration-project-tests"
+        },
+        {
+          "kind": "test-execution",
+          "to": "test:configuration-project-tests"
         }
       ]
     },
@@ -7763,6 +7899,10 @@
         {
           "kind": "test-execution",
           "to": "test:repository-configuration-project-tests"
+        },
+        {
+          "kind": "test-execution",
+          "to": "test:configuration-project-tests"
         }
       ]
     },
@@ -7787,6 +7927,10 @@
         {
           "kind": "test-execution",
           "to": "test:repository-configuration-project-tests"
+        },
+        {
+          "kind": "test-execution",
+          "to": "test:configuration-project-tests"
         }
       ]
     },
@@ -7811,6 +7955,10 @@
         {
           "kind": "test-execution",
           "to": "test:repository-configuration-project-tests"
+        },
+        {
+          "kind": "test-execution",
+          "to": "test:configuration-project-tests"
         }
       ]
     },
@@ -7835,6 +7983,10 @@
         {
           "kind": "test-execution",
           "to": "test:repository-configuration-project-tests"
+        },
+        {
+          "kind": "test-execution",
+          "to": "test:configuration-project-tests"
         }
       ]
     },
@@ -7859,6 +8011,10 @@
         {
           "kind": "test-execution",
           "to": "test:repository-configuration-project-tests"
+        },
+        {
+          "kind": "test-execution",
+          "to": "test:configuration-project-tests"
         }
       ]
     },
@@ -7883,6 +8039,10 @@
         {
           "kind": "test-execution",
           "to": "test:repository-configuration-project-tests"
+        },
+        {
+          "kind": "test-execution",
+          "to": "test:configuration-project-tests"
         }
       ]
     },
@@ -7907,6 +8067,10 @@
         {
           "kind": "test-execution",
           "to": "test:repository-configuration-project-tests"
+        },
+        {
+          "kind": "test-execution",
+          "to": "test:configuration-project-tests"
         }
       ]
     },
@@ -7931,6 +8095,10 @@
         {
           "kind": "test-execution",
           "to": "test:repository-configuration-project-tests"
+        },
+        {
+          "kind": "test-execution",
+          "to": "test:configuration-project-tests"
         }
       ]
     },
@@ -7955,6 +8123,10 @@
         {
           "kind": "test-execution",
           "to": "test:repository-configuration-project-tests"
+        },
+        {
+          "kind": "test-execution",
+          "to": "test:configuration-project-tests"
         }
       ]
     },
@@ -7979,6 +8151,10 @@
         {
           "kind": "test-execution",
           "to": "test:repository-configuration-project-tests"
+        },
+        {
+          "kind": "test-execution",
+          "to": "test:configuration-project-tests"
         }
       ]
     },
@@ -8003,6 +8179,10 @@
         {
           "kind": "test-execution",
           "to": "test:repository-configuration-project-tests"
+        },
+        {
+          "kind": "test-execution",
+          "to": "test:configuration-project-tests"
         }
       ]
     },
@@ -8027,6 +8207,10 @@
         {
           "kind": "test-execution",
           "to": "test:repository-configuration-project-tests"
+        },
+        {
+          "kind": "test-execution",
+          "to": "test:configuration-project-tests"
         }
       ]
     },
@@ -8051,6 +8235,10 @@
         {
           "kind": "test-execution",
           "to": "test:repository-configuration-project-tests"
+        },
+        {
+          "kind": "test-execution",
+          "to": "test:configuration-project-tests"
         }
       ]
     },
@@ -8075,6 +8263,10 @@
         {
           "kind": "test-execution",
           "to": "test:repository-configuration-project-tests"
+        },
+        {
+          "kind": "test-execution",
+          "to": "test:configuration-project-tests"
         }
       ]
     },
@@ -8099,6 +8291,10 @@
         {
           "kind": "test-execution",
           "to": "test:repository-configuration-project-tests"
+        },
+        {
+          "kind": "test-execution",
+          "to": "test:configuration-project-tests"
         }
       ]
     },
@@ -8123,6 +8319,10 @@
         {
           "kind": "test-execution",
           "to": "test:repository-configuration-project-tests"
+        },
+        {
+          "kind": "test-execution",
+          "to": "test:configuration-project-tests"
         }
       ]
     },
@@ -8147,6 +8347,10 @@
         {
           "kind": "test-execution",
           "to": "test:repository-configuration-project-tests"
+        },
+        {
+          "kind": "test-execution",
+          "to": "test:configuration-project-tests"
         }
       ]
     },
@@ -8171,6 +8375,10 @@
         {
           "kind": "test-execution",
           "to": "test:repository-configuration-project-tests"
+        },
+        {
+          "kind": "test-execution",
+          "to": "test:configuration-project-tests"
         }
       ]
     },
@@ -8195,6 +8403,10 @@
         {
           "kind": "test-execution",
           "to": "test:repository-configuration-project-tests"
+        },
+        {
+          "kind": "test-execution",
+          "to": "test:configuration-project-tests"
         }
       ]
     },
@@ -8219,6 +8431,10 @@
         {
           "kind": "test-execution",
           "to": "test:repository-configuration-project-tests"
+        },
+        {
+          "kind": "test-execution",
+          "to": "test:configuration-project-tests"
         }
       ]
     },
@@ -8243,6 +8459,10 @@
         {
           "kind": "test-execution",
           "to": "test:repository-configuration-project-tests"
+        },
+        {
+          "kind": "test-execution",
+          "to": "test:configuration-project-tests"
         }
       ]
     },
@@ -8267,6 +8487,10 @@
         {
           "kind": "test-execution",
           "to": "test:repository-configuration-project-tests"
+        },
+        {
+          "kind": "test-execution",
+          "to": "test:configuration-project-tests"
         }
       ]
     },
@@ -8291,6 +8515,10 @@
         {
           "kind": "test-execution",
           "to": "test:repository-configuration-project-tests"
+        },
+        {
+          "kind": "test-execution",
+          "to": "test:configuration-project-tests"
         }
       ]
     },
@@ -8315,6 +8543,10 @@
         {
           "kind": "test-execution",
           "to": "test:repository-configuration-project-tests"
+        },
+        {
+          "kind": "test-execution",
+          "to": "test:configuration-project-tests"
         }
       ]
     },
@@ -8339,6 +8571,10 @@
         {
           "kind": "test-execution",
           "to": "test:repository-configuration-project-tests"
+        },
+        {
+          "kind": "test-execution",
+          "to": "test:configuration-project-tests"
         }
       ]
     },
@@ -8363,6 +8599,10 @@
         {
           "kind": "test-execution",
           "to": "test:repository-configuration-project-tests"
+        },
+        {
+          "kind": "test-execution",
+          "to": "test:configuration-project-tests"
         }
       ]
     },
@@ -8387,6 +8627,10 @@
         {
           "kind": "test-execution",
           "to": "test:repository-configuration-project-tests"
+        },
+        {
+          "kind": "test-execution",
+          "to": "test:configuration-project-tests"
         }
       ]
     },
@@ -8411,6 +8655,10 @@
         {
           "kind": "test-execution",
           "to": "test:repository-configuration-project-tests"
+        },
+        {
+          "kind": "test-execution",
+          "to": "test:configuration-project-tests"
         }
       ]
     },
@@ -8435,6 +8683,10 @@
         {
           "kind": "test-execution",
           "to": "test:repository-configuration-project-tests"
+        },
+        {
+          "kind": "test-execution",
+          "to": "test:configuration-project-tests"
         }
       ]
     },
@@ -8459,6 +8711,10 @@
         {
           "kind": "test-execution",
           "to": "test:repository-configuration-project-tests"
+        },
+        {
+          "kind": "test-execution",
+          "to": "test:configuration-project-tests"
         }
       ]
     },
@@ -8483,6 +8739,10 @@
         {
           "kind": "test-execution",
           "to": "test:repository-configuration-project-tests"
+        },
+        {
+          "kind": "test-execution",
+          "to": "test:configuration-project-tests"
         }
       ]
     },
@@ -8507,6 +8767,10 @@
         {
           "kind": "test-execution",
           "to": "test:repository-configuration-project-tests"
+        },
+        {
+          "kind": "test-execution",
+          "to": "test:configuration-project-tests"
         }
       ]
     },
@@ -8531,6 +8795,10 @@
         {
           "kind": "test-execution",
           "to": "test:repository-configuration-project-tests"
+        },
+        {
+          "kind": "test-execution",
+          "to": "test:configuration-project-tests"
         }
       ]
     },
@@ -8555,6 +8823,10 @@
         {
           "kind": "test-execution",
           "to": "test:repository-configuration-project-tests"
+        },
+        {
+          "kind": "test-execution",
+          "to": "test:configuration-project-tests"
         }
       ]
     },
@@ -8579,6 +8851,10 @@
         {
           "kind": "test-execution",
           "to": "test:repository-configuration-project-tests"
+        },
+        {
+          "kind": "test-execution",
+          "to": "test:configuration-project-tests"
         }
       ]
     },
@@ -8603,6 +8879,10 @@
         {
           "kind": "test-execution",
           "to": "test:repository-configuration-project-tests"
+        },
+        {
+          "kind": "test-execution",
+          "to": "test:configuration-project-tests"
         }
       ]
     },
@@ -8627,6 +8907,10 @@
         {
           "kind": "test-execution",
           "to": "test:repository-configuration-project-tests"
+        },
+        {
+          "kind": "test-execution",
+          "to": "test:configuration-project-tests"
         }
       ]
     },
@@ -8651,6 +8935,10 @@
         {
           "kind": "test-execution",
           "to": "test:repository-configuration-project-tests"
+        },
+        {
+          "kind": "test-execution",
+          "to": "test:configuration-project-tests"
         }
       ]
     },
@@ -8675,6 +8963,10 @@
         {
           "kind": "test-execution",
           "to": "test:repository-configuration-project-tests"
+        },
+        {
+          "kind": "test-execution",
+          "to": "test:configuration-project-tests"
         }
       ]
     },
@@ -8699,6 +8991,10 @@
         {
           "kind": "test-execution",
           "to": "test:repository-configuration-project-tests"
+        },
+        {
+          "kind": "test-execution",
+          "to": "test:configuration-project-tests"
         }
       ]
     },
@@ -8723,6 +9019,10 @@
         {
           "kind": "test-execution",
           "to": "test:repository-configuration-project-tests"
+        },
+        {
+          "kind": "test-execution",
+          "to": "test:configuration-project-tests"
         }
       ]
     },
@@ -8747,6 +9047,10 @@
         {
           "kind": "test-execution",
           "to": "test:repository-configuration-project-tests"
+        },
+        {
+          "kind": "test-execution",
+          "to": "test:configuration-project-tests"
         }
       ]
     },
@@ -8771,6 +9075,10 @@
         {
           "kind": "test-execution",
           "to": "test:repository-configuration-project-tests"
+        },
+        {
+          "kind": "test-execution",
+          "to": "test:configuration-project-tests"
         }
       ]
     },
@@ -8795,6 +9103,10 @@
         {
           "kind": "test-execution",
           "to": "test:repository-configuration-project-tests"
+        },
+        {
+          "kind": "test-execution",
+          "to": "test:configuration-project-tests"
         }
       ]
     },
@@ -8819,6 +9131,10 @@
         {
           "kind": "test-execution",
           "to": "test:repository-configuration-project-tests"
+        },
+        {
+          "kind": "test-execution",
+          "to": "test:configuration-project-tests"
         }
       ]
     },
@@ -8843,6 +9159,10 @@
         {
           "kind": "test-execution",
           "to": "test:repository-configuration-project-tests"
+        },
+        {
+          "kind": "test-execution",
+          "to": "test:configuration-project-tests"
         }
       ]
     },
@@ -8867,6 +9187,10 @@
         {
           "kind": "test-execution",
           "to": "test:repository-configuration-project-tests"
+        },
+        {
+          "kind": "test-execution",
+          "to": "test:configuration-project-tests"
         }
       ]
     },
@@ -8891,6 +9215,10 @@
         {
           "kind": "test-execution",
           "to": "test:repository-configuration-project-tests"
+        },
+        {
+          "kind": "test-execution",
+          "to": "test:configuration-project-tests"
         }
       ]
     },
@@ -8915,6 +9243,10 @@
         {
           "kind": "test-execution",
           "to": "test:repository-configuration-project-tests"
+        },
+        {
+          "kind": "test-execution",
+          "to": "test:configuration-project-tests"
         }
       ]
     },
@@ -8939,6 +9271,10 @@
         {
           "kind": "test-execution",
           "to": "test:repository-configuration-project-tests"
+        },
+        {
+          "kind": "test-execution",
+          "to": "test:configuration-project-tests"
         }
       ]
     },
@@ -8963,6 +9299,10 @@
         {
           "kind": "test-execution",
           "to": "test:repository-configuration-project-tests"
+        },
+        {
+          "kind": "test-execution",
+          "to": "test:configuration-project-tests"
         }
       ]
     },
@@ -8987,6 +9327,10 @@
         {
           "kind": "test-execution",
           "to": "test:repository-configuration-project-tests"
+        },
+        {
+          "kind": "test-execution",
+          "to": "test:configuration-project-tests"
         }
       ]
     },
@@ -9011,6 +9355,10 @@
         {
           "kind": "test-execution",
           "to": "test:repository-configuration-project-tests"
+        },
+        {
+          "kind": "test-execution",
+          "to": "test:configuration-project-tests"
         }
       ]
     },
@@ -9035,6 +9383,10 @@
         {
           "kind": "test-execution",
           "to": "test:repository-configuration-project-tests"
+        },
+        {
+          "kind": "test-execution",
+          "to": "test:configuration-project-tests"
         }
       ]
     },
@@ -9059,6 +9411,10 @@
         {
           "kind": "test-execution",
           "to": "test:repository-configuration-project-tests"
+        },
+        {
+          "kind": "test-execution",
+          "to": "test:configuration-project-tests"
         }
       ]
     },
@@ -9083,6 +9439,10 @@
         {
           "kind": "test-execution",
           "to": "test:repository-configuration-project-tests"
+        },
+        {
+          "kind": "test-execution",
+          "to": "test:configuration-project-tests"
         }
       ]
     },
@@ -9107,6 +9467,10 @@
         {
           "kind": "test-execution",
           "to": "test:repository-configuration-project-tests"
+        },
+        {
+          "kind": "test-execution",
+          "to": "test:configuration-project-tests"
         }
       ]
     },
@@ -9131,6 +9495,10 @@
         {
           "kind": "test-execution",
           "to": "test:repository-configuration-project-tests"
+        },
+        {
+          "kind": "test-execution",
+          "to": "test:configuration-project-tests"
         }
       ]
     },
@@ -9155,6 +9523,10 @@
         {
           "kind": "test-execution",
           "to": "test:repository-configuration-project-tests"
+        },
+        {
+          "kind": "test-execution",
+          "to": "test:configuration-project-tests"
         }
       ]
     },
@@ -9179,6 +9551,10 @@
         {
           "kind": "test-execution",
           "to": "test:repository-configuration-project-tests"
+        },
+        {
+          "kind": "test-execution",
+          "to": "test:configuration-project-tests"
         }
       ]
     },
@@ -9203,6 +9579,10 @@
         {
           "kind": "test-execution",
           "to": "test:repository-configuration-project-tests"
+        },
+        {
+          "kind": "test-execution",
+          "to": "test:configuration-project-tests"
         }
       ]
     },
@@ -9227,6 +9607,10 @@
         {
           "kind": "test-execution",
           "to": "test:repository-configuration-project-tests"
+        },
+        {
+          "kind": "test-execution",
+          "to": "test:configuration-project-tests"
         }
       ]
     },
@@ -9251,6 +9635,10 @@
         {
           "kind": "test-execution",
           "to": "test:repository-configuration-project-tests"
+        },
+        {
+          "kind": "test-execution",
+          "to": "test:configuration-project-tests"
         }
       ]
     },
@@ -9275,6 +9663,10 @@
         {
           "kind": "test-execution",
           "to": "test:repository-configuration-project-tests"
+        },
+        {
+          "kind": "test-execution",
+          "to": "test:configuration-project-tests"
         }
       ]
     },
@@ -9299,6 +9691,10 @@
         {
           "kind": "test-execution",
           "to": "test:repository-configuration-project-tests"
+        },
+        {
+          "kind": "test-execution",
+          "to": "test:configuration-project-tests"
         }
       ]
     },
@@ -9335,6 +9731,10 @@
         {
           "kind": "test-execution",
           "to": "test:repository-configuration-project-tests"
+        },
+        {
+          "kind": "test-execution",
+          "to": "test:configuration-project-tests"
         }
       ]
     },
@@ -9371,6 +9771,10 @@
         {
           "kind": "test-execution",
           "to": "test:repository-configuration-project-tests"
+        },
+        {
+          "kind": "test-execution",
+          "to": "test:configuration-project-tests"
         }
       ]
     },
@@ -9395,6 +9799,10 @@
         {
           "kind": "test-execution",
           "to": "test:repository-configuration-project-tests"
+        },
+        {
+          "kind": "test-execution",
+          "to": "test:configuration-project-tests"
         }
       ]
     },
@@ -9419,6 +9827,10 @@
         {
           "kind": "test-execution",
           "to": "test:repository-configuration-project-tests"
+        },
+        {
+          "kind": "test-execution",
+          "to": "test:configuration-project-tests"
         }
       ]
     },
@@ -9455,6 +9867,10 @@
         {
           "kind": "test-execution",
           "to": "test:repository-configuration-project-tests"
+        },
+        {
+          "kind": "test-execution",
+          "to": "test:configuration-project-tests"
         }
       ]
     },
@@ -9479,6 +9895,10 @@
         {
           "kind": "test-execution",
           "to": "test:repository-configuration-project-tests"
+        },
+        {
+          "kind": "test-execution",
+          "to": "test:configuration-project-tests"
         }
       ]
     },
@@ -9503,6 +9923,10 @@
         {
           "kind": "test-execution",
           "to": "test:repository-configuration-project-tests"
+        },
+        {
+          "kind": "test-execution",
+          "to": "test:configuration-project-tests"
         }
       ]
     },
@@ -9539,6 +9963,10 @@
         {
           "kind": "test-execution",
           "to": "test:repository-configuration-project-tests"
+        },
+        {
+          "kind": "test-execution",
+          "to": "test:configuration-project-tests"
         }
       ]
     },
@@ -9563,6 +9991,10 @@
         {
           "kind": "test-execution",
           "to": "test:repository-configuration-project-tests"
+        },
+        {
+          "kind": "test-execution",
+          "to": "test:configuration-project-tests"
         }
       ]
     },
@@ -9587,6 +10019,10 @@
         {
           "kind": "test-execution",
           "to": "test:repository-configuration-project-tests"
+        },
+        {
+          "kind": "test-execution",
+          "to": "test:configuration-project-tests"
         }
       ]
     },
@@ -9611,6 +10047,10 @@
         {
           "kind": "test-execution",
           "to": "test:repository-configuration-project-tests"
+        },
+        {
+          "kind": "test-execution",
+          "to": "test:configuration-project-tests"
         }
       ]
     },
@@ -9635,6 +10075,10 @@
         {
           "kind": "test-execution",
           "to": "test:repository-configuration-project-tests"
+        },
+        {
+          "kind": "test-execution",
+          "to": "test:configuration-project-tests"
         }
       ]
     },
@@ -9659,6 +10103,10 @@
         {
           "kind": "test-execution",
           "to": "test:repository-configuration-project-tests"
+        },
+        {
+          "kind": "test-execution",
+          "to": "test:configuration-project-tests"
         }
       ]
     },
@@ -9683,6 +10131,10 @@
         {
           "kind": "test-execution",
           "to": "test:repository-configuration-project-tests"
+        },
+        {
+          "kind": "test-execution",
+          "to": "test:configuration-project-tests"
         }
       ]
     },
@@ -9707,6 +10159,10 @@
         {
           "kind": "test-execution",
           "to": "test:repository-configuration-project-tests"
+        },
+        {
+          "kind": "test-execution",
+          "to": "test:configuration-project-tests"
         }
       ]
     },
@@ -9731,6 +10187,10 @@
         {
           "kind": "test-execution",
           "to": "test:repository-configuration-project-tests"
+        },
+        {
+          "kind": "test-execution",
+          "to": "test:configuration-project-tests"
         }
       ]
     },
@@ -9755,6 +10215,10 @@
         {
           "kind": "test-execution",
           "to": "test:repository-configuration-project-tests"
+        },
+        {
+          "kind": "test-execution",
+          "to": "test:configuration-project-tests"
         }
       ]
     },
@@ -9779,6 +10243,10 @@
         {
           "kind": "test-execution",
           "to": "test:repository-configuration-project-tests"
+        },
+        {
+          "kind": "test-execution",
+          "to": "test:configuration-project-tests"
         }
       ]
     },
@@ -9803,6 +10271,10 @@
         {
           "kind": "test-execution",
           "to": "test:repository-configuration-project-tests"
+        },
+        {
+          "kind": "test-execution",
+          "to": "test:configuration-project-tests"
         }
       ]
     },
@@ -9827,6 +10299,10 @@
         {
           "kind": "test-execution",
           "to": "test:repository-configuration-project-tests"
+        },
+        {
+          "kind": "test-execution",
+          "to": "test:configuration-project-tests"
         }
       ]
     },
@@ -9851,6 +10327,10 @@
         {
           "kind": "test-execution",
           "to": "test:repository-configuration-project-tests"
+        },
+        {
+          "kind": "test-execution",
+          "to": "test:configuration-project-tests"
         }
       ]
     },
@@ -9875,6 +10355,10 @@
         {
           "kind": "test-execution",
           "to": "test:repository-configuration-project-tests"
+        },
+        {
+          "kind": "test-execution",
+          "to": "test:configuration-project-tests"
         }
       ]
     },
@@ -9899,6 +10383,10 @@
         {
           "kind": "test-execution",
           "to": "test:repository-configuration-project-tests"
+        },
+        {
+          "kind": "test-execution",
+          "to": "test:configuration-project-tests"
         }
       ]
     },
@@ -9923,6 +10411,10 @@
         {
           "kind": "test-execution",
           "to": "test:repository-configuration-project-tests"
+        },
+        {
+          "kind": "test-execution",
+          "to": "test:configuration-project-tests"
         }
       ]
     },
@@ -9947,6 +10439,10 @@
         {
           "kind": "test-execution",
           "to": "test:repository-configuration-project-tests"
+        },
+        {
+          "kind": "test-execution",
+          "to": "test:configuration-project-tests"
         }
       ]
     },
@@ -9971,6 +10467,10 @@
         {
           "kind": "test-execution",
           "to": "test:repository-configuration-project-tests"
+        },
+        {
+          "kind": "test-execution",
+          "to": "test:configuration-project-tests"
         }
       ]
     },
@@ -9995,6 +10495,10 @@
         {
           "kind": "test-execution",
           "to": "test:repository-configuration-project-tests"
+        },
+        {
+          "kind": "test-execution",
+          "to": "test:configuration-project-tests"
         }
       ]
     },
@@ -10019,6 +10523,10 @@
         {
           "kind": "test-execution",
           "to": "test:repository-configuration-project-tests"
+        },
+        {
+          "kind": "test-execution",
+          "to": "test:configuration-project-tests"
         }
       ]
     },
@@ -10043,6 +10551,10 @@
         {
           "kind": "test-execution",
           "to": "test:repository-configuration-project-tests"
+        },
+        {
+          "kind": "test-execution",
+          "to": "test:configuration-project-tests"
         }
       ]
     },
@@ -10067,6 +10579,10 @@
         {
           "kind": "test-execution",
           "to": "test:repository-configuration-project-tests"
+        },
+        {
+          "kind": "test-execution",
+          "to": "test:configuration-project-tests"
         }
       ]
     },
@@ -10091,6 +10607,10 @@
         {
           "kind": "test-execution",
           "to": "test:repository-configuration-project-tests"
+        },
+        {
+          "kind": "test-execution",
+          "to": "test:configuration-project-tests"
         }
       ]
     },
@@ -10115,6 +10635,10 @@
         {
           "kind": "test-execution",
           "to": "test:repository-configuration-project-tests"
+        },
+        {
+          "kind": "test-execution",
+          "to": "test:configuration-project-tests"
         }
       ]
     },
@@ -10139,6 +10663,10 @@
         {
           "kind": "test-execution",
           "to": "test:repository-configuration-project-tests"
+        },
+        {
+          "kind": "test-execution",
+          "to": "test:configuration-project-tests"
         }
       ]
     },
@@ -10163,6 +10691,10 @@
         {
           "kind": "test-execution",
           "to": "test:repository-configuration-project-tests"
+        },
+        {
+          "kind": "test-execution",
+          "to": "test:configuration-project-tests"
         }
       ]
     },
@@ -10187,6 +10719,10 @@
         {
           "kind": "test-execution",
           "to": "test:repository-configuration-project-tests"
+        },
+        {
+          "kind": "test-execution",
+          "to": "test:configuration-project-tests"
         }
       ]
     },
@@ -10211,6 +10747,10 @@
         {
           "kind": "test-execution",
           "to": "test:repository-configuration-project-tests"
+        },
+        {
+          "kind": "test-execution",
+          "to": "test:configuration-project-tests"
         }
       ]
     },
@@ -10247,6 +10787,10 @@
         {
           "kind": "test-execution",
           "to": "test:repository-configuration-project-tests"
+        },
+        {
+          "kind": "test-execution",
+          "to": "test:configuration-project-tests"
         }
       ]
     },
@@ -10271,6 +10815,10 @@
         {
           "kind": "test-execution",
           "to": "test:repository-configuration-project-tests"
+        },
+        {
+          "kind": "test-execution",
+          "to": "test:configuration-project-tests"
         }
       ]
     },
@@ -10295,6 +10843,10 @@
         {
           "kind": "test-execution",
           "to": "test:repository-configuration-project-tests"
+        },
+        {
+          "kind": "test-execution",
+          "to": "test:configuration-project-tests"
         }
       ]
     },
@@ -10331,6 +10883,10 @@
         {
           "kind": "test-execution",
           "to": "test:repository-configuration-project-tests"
+        },
+        {
+          "kind": "test-execution",
+          "to": "test:configuration-project-tests"
         }
       ]
     },
@@ -10355,6 +10911,10 @@
         {
           "kind": "test-execution",
           "to": "test:repository-configuration-project-tests"
+        },
+        {
+          "kind": "test-execution",
+          "to": "test:configuration-project-tests"
         }
       ]
     },
@@ -10379,6 +10939,10 @@
         {
           "kind": "test-execution",
           "to": "test:repository-configuration-project-tests"
+        },
+        {
+          "kind": "test-execution",
+          "to": "test:configuration-project-tests"
         }
       ]
     },
@@ -10415,6 +10979,10 @@
         {
           "kind": "test-execution",
           "to": "test:repository-configuration-project-tests"
+        },
+        {
+          "kind": "test-execution",
+          "to": "test:configuration-project-tests"
         }
       ]
     },
@@ -10439,6 +11007,10 @@
         {
           "kind": "test-execution",
           "to": "test:repository-configuration-project-tests"
+        },
+        {
+          "kind": "test-execution",
+          "to": "test:configuration-project-tests"
         }
       ]
     },
@@ -10463,6 +11035,10 @@
         {
           "kind": "test-execution",
           "to": "test:repository-configuration-project-tests"
+        },
+        {
+          "kind": "test-execution",
+          "to": "test:configuration-project-tests"
         }
       ]
     },
@@ -10487,6 +11063,10 @@
         {
           "kind": "test-execution",
           "to": "test:repository-configuration-project-tests"
+        },
+        {
+          "kind": "test-execution",
+          "to": "test:configuration-project-tests"
         }
       ]
     },
@@ -10511,6 +11091,10 @@
         {
           "kind": "test-execution",
           "to": "test:repository-configuration-project-tests"
+        },
+        {
+          "kind": "test-execution",
+          "to": "test:configuration-project-tests"
         }
       ]
     },
@@ -10547,6 +11131,10 @@
         {
           "kind": "test-execution",
           "to": "test:repository-configuration-project-tests"
+        },
+        {
+          "kind": "test-execution",
+          "to": "test:configuration-project-tests"
         }
       ]
     },
@@ -10571,6 +11159,10 @@
         {
           "kind": "test-execution",
           "to": "test:repository-configuration-project-tests"
+        },
+        {
+          "kind": "test-execution",
+          "to": "test:configuration-project-tests"
         }
       ]
     },
@@ -10607,6 +11199,10 @@
         {
           "kind": "test-execution",
           "to": "test:repository-configuration-project-tests"
+        },
+        {
+          "kind": "test-execution",
+          "to": "test:configuration-project-tests"
         }
       ]
     },
@@ -10643,6 +11239,10 @@
         {
           "kind": "test-execution",
           "to": "test:repository-configuration-project-tests"
+        },
+        {
+          "kind": "test-execution",
+          "to": "test:configuration-project-tests"
         }
       ]
     },
@@ -10667,6 +11267,10 @@
         {
           "kind": "test-execution",
           "to": "test:repository-configuration-project-tests"
+        },
+        {
+          "kind": "test-execution",
+          "to": "test:configuration-project-tests"
         }
       ]
     },
@@ -10703,6 +11307,10 @@
         {
           "kind": "test-execution",
           "to": "test:repository-configuration-project-tests"
+        },
+        {
+          "kind": "test-execution",
+          "to": "test:configuration-project-tests"
         }
       ]
     },
@@ -10727,6 +11335,10 @@
         {
           "kind": "test-execution",
           "to": "test:repository-configuration-project-tests"
+        },
+        {
+          "kind": "test-execution",
+          "to": "test:configuration-project-tests"
         }
       ]
     },
@@ -10751,6 +11363,10 @@
         {
           "kind": "test-execution",
           "to": "test:repository-configuration-project-tests"
+        },
+        {
+          "kind": "test-execution",
+          "to": "test:configuration-project-tests"
         }
       ]
     },
@@ -10775,6 +11391,10 @@
         {
           "kind": "test-execution",
           "to": "test:repository-configuration-project-tests"
+        },
+        {
+          "kind": "test-execution",
+          "to": "test:configuration-project-tests"
         }
       ]
     },
@@ -10799,6 +11419,10 @@
         {
           "kind": "test-execution",
           "to": "test:repository-configuration-project-tests"
+        },
+        {
+          "kind": "test-execution",
+          "to": "test:configuration-project-tests"
         }
       ]
     },
@@ -10823,6 +11447,10 @@
         {
           "kind": "test-execution",
           "to": "test:repository-configuration-project-tests"
+        },
+        {
+          "kind": "test-execution",
+          "to": "test:configuration-project-tests"
         }
       ]
     },
@@ -10859,6 +11487,10 @@
         {
           "kind": "test-execution",
           "to": "test:repository-configuration-project-tests"
+        },
+        {
+          "kind": "test-execution",
+          "to": "test:configuration-project-tests"
         }
       ]
     },
@@ -10883,6 +11515,10 @@
         {
           "kind": "test-execution",
           "to": "test:repository-configuration-project-tests"
+        },
+        {
+          "kind": "test-execution",
+          "to": "test:configuration-project-tests"
         }
       ]
     },
@@ -10907,6 +11543,10 @@
         {
           "kind": "test-execution",
           "to": "test:repository-configuration-project-tests"
+        },
+        {
+          "kind": "test-execution",
+          "to": "test:configuration-project-tests"
         }
       ]
     },
@@ -10931,6 +11571,10 @@
         {
           "kind": "test-execution",
           "to": "test:repository-configuration-project-tests"
+        },
+        {
+          "kind": "test-execution",
+          "to": "test:configuration-project-tests"
         }
       ]
     },
@@ -10955,6 +11599,10 @@
         {
           "kind": "test-execution",
           "to": "test:repository-configuration-project-tests"
+        },
+        {
+          "kind": "test-execution",
+          "to": "test:configuration-project-tests"
         }
       ]
     },
@@ -10979,6 +11627,10 @@
         {
           "kind": "test-execution",
           "to": "test:repository-configuration-project-tests"
+        },
+        {
+          "kind": "test-execution",
+          "to": "test:configuration-project-tests"
         }
       ]
     },
@@ -11003,6 +11655,10 @@
         {
           "kind": "test-execution",
           "to": "test:repository-configuration-project-tests"
+        },
+        {
+          "kind": "test-execution",
+          "to": "test:configuration-project-tests"
         }
       ]
     },
@@ -11027,6 +11683,10 @@
         {
           "kind": "test-execution",
           "to": "test:repository-configuration-project-tests"
+        },
+        {
+          "kind": "test-execution",
+          "to": "test:configuration-project-tests"
         }
       ]
     },
@@ -11063,6 +11723,10 @@
         {
           "kind": "test-execution",
           "to": "test:repository-configuration-project-tests"
+        },
+        {
+          "kind": "test-execution",
+          "to": "test:configuration-project-tests"
         }
       ]
     },
@@ -11087,6 +11751,10 @@
         {
           "kind": "test-execution",
           "to": "test:repository-configuration-project-tests"
+        },
+        {
+          "kind": "test-execution",
+          "to": "test:configuration-project-tests"
         }
       ]
     },
@@ -11111,6 +11779,10 @@
         {
           "kind": "test-execution",
           "to": "test:repository-configuration-project-tests"
+        },
+        {
+          "kind": "test-execution",
+          "to": "test:configuration-project-tests"
         }
       ]
     },
@@ -11135,6 +11807,10 @@
         {
           "kind": "test-execution",
           "to": "test:repository-configuration-project-tests"
+        },
+        {
+          "kind": "test-execution",
+          "to": "test:configuration-project-tests"
         }
       ]
     },
@@ -11159,6 +11835,10 @@
         {
           "kind": "test-execution",
           "to": "test:repository-configuration-project-tests"
+        },
+        {
+          "kind": "test-execution",
+          "to": "test:configuration-project-tests"
         }
       ]
     },
@@ -11183,6 +11863,10 @@
         {
           "kind": "test-execution",
           "to": "test:repository-configuration-project-tests"
+        },
+        {
+          "kind": "test-execution",
+          "to": "test:configuration-project-tests"
         }
       ]
     },
@@ -11207,6 +11891,10 @@
         {
           "kind": "test-execution",
           "to": "test:repository-configuration-project-tests"
+        },
+        {
+          "kind": "test-execution",
+          "to": "test:configuration-project-tests"
         }
       ]
     },
@@ -11231,6 +11919,10 @@
         {
           "kind": "test-execution",
           "to": "test:repository-configuration-project-tests"
+        },
+        {
+          "kind": "test-execution",
+          "to": "test:configuration-project-tests"
         }
       ]
     },
@@ -11255,6 +11947,10 @@
         {
           "kind": "test-execution",
           "to": "test:repository-configuration-project-tests"
+        },
+        {
+          "kind": "test-execution",
+          "to": "test:configuration-project-tests"
         }
       ]
     },
@@ -11279,6 +11975,10 @@
         {
           "kind": "test-execution",
           "to": "test:repository-configuration-project-tests"
+        },
+        {
+          "kind": "test-execution",
+          "to": "test:configuration-project-tests"
         }
       ]
     },
@@ -11303,6 +12003,10 @@
         {
           "kind": "test-execution",
           "to": "test:repository-configuration-project-tests"
+        },
+        {
+          "kind": "test-execution",
+          "to": "test:configuration-project-tests"
         }
       ]
     },
@@ -11327,6 +12031,10 @@
         {
           "kind": "test-execution",
           "to": "test:repository-configuration-project-tests"
+        },
+        {
+          "kind": "test-execution",
+          "to": "test:configuration-project-tests"
         }
       ]
     },
@@ -11363,6 +12071,10 @@
         {
           "kind": "test-execution",
           "to": "test:repository-configuration-project-tests"
+        },
+        {
+          "kind": "test-execution",
+          "to": "test:configuration-project-tests"
         }
       ]
     },
@@ -11399,6 +12111,10 @@
         {
           "kind": "test-execution",
           "to": "test:repository-configuration-project-tests"
+        },
+        {
+          "kind": "test-execution",
+          "to": "test:configuration-project-tests"
         }
       ]
     },
@@ -11423,6 +12139,10 @@
         {
           "kind": "test-execution",
           "to": "test:repository-configuration-project-tests"
+        },
+        {
+          "kind": "test-execution",
+          "to": "test:configuration-project-tests"
         }
       ]
     },
@@ -11459,6 +12179,10 @@
         {
           "kind": "test-execution",
           "to": "test:repository-configuration-project-tests"
+        },
+        {
+          "kind": "test-execution",
+          "to": "test:configuration-project-tests"
         }
       ]
     },
@@ -11483,6 +12207,10 @@
         {
           "kind": "test-execution",
           "to": "test:repository-configuration-project-tests"
+        },
+        {
+          "kind": "test-execution",
+          "to": "test:configuration-project-tests"
         }
       ]
     },
@@ -11507,6 +12235,10 @@
         {
           "kind": "test-execution",
           "to": "test:repository-configuration-project-tests"
+        },
+        {
+          "kind": "test-execution",
+          "to": "test:configuration-project-tests"
         }
       ]
     },
@@ -11531,6 +12263,10 @@
         {
           "kind": "test-execution",
           "to": "test:repository-configuration-project-tests"
+        },
+        {
+          "kind": "test-execution",
+          "to": "test:configuration-project-tests"
         }
       ]
     },
@@ -11567,6 +12303,10 @@
         {
           "kind": "test-execution",
           "to": "test:repository-configuration-project-tests"
+        },
+        {
+          "kind": "test-execution",
+          "to": "test:configuration-project-tests"
         }
       ]
     },
@@ -11591,6 +12331,10 @@
         {
           "kind": "test-execution",
           "to": "test:repository-configuration-project-tests"
+        },
+        {
+          "kind": "test-execution",
+          "to": "test:configuration-project-tests"
         }
       ]
     },
@@ -11723,6 +12467,10 @@
         {
           "kind": "test-execution",
           "to": "test:repository-configuration-project-tests"
+        },
+        {
+          "kind": "test-execution",
+          "to": "test:configuration-project-tests"
         }
       ]
     },
@@ -11759,6 +12507,10 @@
         {
           "kind": "test-execution",
           "to": "test:repository-configuration-project-tests"
+        },
+        {
+          "kind": "test-execution",
+          "to": "test:configuration-project-tests"
         }
       ]
     },
@@ -11795,6 +12547,10 @@
         {
           "kind": "test-execution",
           "to": "test:repository-configuration-project-tests"
+        },
+        {
+          "kind": "test-execution",
+          "to": "test:configuration-project-tests"
         }
       ]
     },
@@ -11819,6 +12575,10 @@
         {
           "kind": "test-execution",
           "to": "test:repository-configuration-project-tests"
+        },
+        {
+          "kind": "test-execution",
+          "to": "test:configuration-project-tests"
         }
       ]
     },
@@ -11843,6 +12603,10 @@
         {
           "kind": "test-execution",
           "to": "test:repository-configuration-project-tests"
+        },
+        {
+          "kind": "test-execution",
+          "to": "test:configuration-project-tests"
         }
       ]
     },
@@ -11867,6 +12631,10 @@
         {
           "kind": "test-execution",
           "to": "test:repository-configuration-project-tests"
+        },
+        {
+          "kind": "test-execution",
+          "to": "test:configuration-project-tests"
         }
       ]
     },
@@ -11891,6 +12659,10 @@
         {
           "kind": "test-execution",
           "to": "test:repository-configuration-project-tests"
+        },
+        {
+          "kind": "test-execution",
+          "to": "test:configuration-project-tests"
         }
       ]
     },
@@ -11927,6 +12699,10 @@
         {
           "kind": "test-execution",
           "to": "test:repository-configuration-project-tests"
+        },
+        {
+          "kind": "test-execution",
+          "to": "test:configuration-project-tests"
         }
       ]
     },
@@ -11951,6 +12727,10 @@
         {
           "kind": "test-execution",
           "to": "test:repository-configuration-project-tests"
+        },
+        {
+          "kind": "test-execution",
+          "to": "test:configuration-project-tests"
         }
       ]
     },
@@ -11987,6 +12767,10 @@
         {
           "kind": "test-execution",
           "to": "test:repository-configuration-project-tests"
+        },
+        {
+          "kind": "test-execution",
+          "to": "test:configuration-project-tests"
         }
       ]
     },
@@ -12011,6 +12795,10 @@
         {
           "kind": "test-execution",
           "to": "test:repository-configuration-project-tests"
+        },
+        {
+          "kind": "test-execution",
+          "to": "test:configuration-project-tests"
         }
       ]
     },
@@ -12047,6 +12835,10 @@
         {
           "kind": "test-execution",
           "to": "test:repository-configuration-project-tests"
+        },
+        {
+          "kind": "test-execution",
+          "to": "test:configuration-project-tests"
         }
       ]
     },
@@ -12071,6 +12863,10 @@
         {
           "kind": "test-execution",
           "to": "test:repository-configuration-project-tests"
+        },
+        {
+          "kind": "test-execution",
+          "to": "test:configuration-project-tests"
         }
       ]
     },
@@ -12119,6 +12915,10 @@
         {
           "kind": "test-execution",
           "to": "test:repository-configuration-project-tests"
+        },
+        {
+          "kind": "test-execution",
+          "to": "test:configuration-project-tests"
         }
       ]
     },
@@ -12155,6 +12955,10 @@
         {
           "kind": "test-execution",
           "to": "test:repository-configuration-project-tests"
+        },
+        {
+          "kind": "test-execution",
+          "to": "test:configuration-project-tests"
         }
       ]
     },
@@ -12179,6 +12983,10 @@
         {
           "kind": "test-execution",
           "to": "test:repository-configuration-project-tests"
+        },
+        {
+          "kind": "test-execution",
+          "to": "test:configuration-project-tests"
         }
       ]
     },
@@ -12215,6 +13023,10 @@
         {
           "kind": "test-execution",
           "to": "test:repository-configuration-project-tests"
+        },
+        {
+          "kind": "test-execution",
+          "to": "test:configuration-project-tests"
         }
       ]
     },
@@ -12263,6 +13075,10 @@
         {
           "kind": "test-execution",
           "to": "test:repository-configuration-project-tests"
+        },
+        {
+          "kind": "test-execution",
+          "to": "test:configuration-project-tests"
         }
       ]
     },
@@ -12299,6 +13115,10 @@
         {
           "kind": "test-execution",
           "to": "test:repository-configuration-project-tests"
+        },
+        {
+          "kind": "test-execution",
+          "to": "test:configuration-project-tests"
         }
       ]
     },
@@ -12323,6 +13143,10 @@
         {
           "kind": "test-execution",
           "to": "test:repository-configuration-project-tests"
+        },
+        {
+          "kind": "test-execution",
+          "to": "test:configuration-project-tests"
         }
       ]
     },
@@ -12347,6 +13171,10 @@
         {
           "kind": "test-execution",
           "to": "test:repository-configuration-project-tests"
+        },
+        {
+          "kind": "test-execution",
+          "to": "test:configuration-project-tests"
         }
       ]
     },
@@ -12383,6 +13211,10 @@
         {
           "kind": "test-execution",
           "to": "test:repository-configuration-project-tests"
+        },
+        {
+          "kind": "test-execution",
+          "to": "test:configuration-project-tests"
         }
       ]
     },
@@ -12407,6 +13239,10 @@
         {
           "kind": "test-execution",
           "to": "test:repository-configuration-project-tests"
+        },
+        {
+          "kind": "test-execution",
+          "to": "test:configuration-project-tests"
         }
       ]
     },
@@ -12431,6 +13267,10 @@
         {
           "kind": "test-execution",
           "to": "test:repository-configuration-project-tests"
+        },
+        {
+          "kind": "test-execution",
+          "to": "test:configuration-project-tests"
         }
       ]
     },
@@ -12455,6 +13295,10 @@
         {
           "kind": "test-execution",
           "to": "test:repository-configuration-project-tests"
+        },
+        {
+          "kind": "test-execution",
+          "to": "test:configuration-project-tests"
         }
       ]
     },
@@ -12491,6 +13335,10 @@
         {
           "kind": "test-execution",
           "to": "test:repository-configuration-project-tests"
+        },
+        {
+          "kind": "test-execution",
+          "to": "test:configuration-project-tests"
         }
       ]
     },
@@ -12515,6 +13363,10 @@
         {
           "kind": "test-execution",
           "to": "test:repository-configuration-project-tests"
+        },
+        {
+          "kind": "test-execution",
+          "to": "test:configuration-project-tests"
         }
       ]
     },
@@ -12563,6 +13415,10 @@
         {
           "kind": "test-execution",
           "to": "test:repository-configuration-project-tests"
+        },
+        {
+          "kind": "test-execution",
+          "to": "test:configuration-project-tests"
         }
       ]
     },
@@ -12587,6 +13443,10 @@
         {
           "kind": "test-execution",
           "to": "test:repository-configuration-project-tests"
+        },
+        {
+          "kind": "test-execution",
+          "to": "test:configuration-project-tests"
         }
       ]
     },
@@ -12611,6 +13471,10 @@
         {
           "kind": "test-execution",
           "to": "test:repository-configuration-project-tests"
+        },
+        {
+          "kind": "test-execution",
+          "to": "test:configuration-project-tests"
         }
       ]
     },
@@ -12635,6 +13499,10 @@
         {
           "kind": "test-execution",
           "to": "test:repository-configuration-project-tests"
+        },
+        {
+          "kind": "test-execution",
+          "to": "test:configuration-project-tests"
         }
       ]
     },
@@ -12659,6 +13527,10 @@
         {
           "kind": "test-execution",
           "to": "test:repository-configuration-project-tests"
+        },
+        {
+          "kind": "test-execution",
+          "to": "test:configuration-project-tests"
         }
       ]
     },
@@ -12683,6 +13555,10 @@
         {
           "kind": "test-execution",
           "to": "test:repository-configuration-project-tests"
+        },
+        {
+          "kind": "test-execution",
+          "to": "test:configuration-project-tests"
         }
       ]
     },
@@ -12707,6 +13583,10 @@
         {
           "kind": "test-execution",
           "to": "test:repository-configuration-project-tests"
+        },
+        {
+          "kind": "test-execution",
+          "to": "test:configuration-project-tests"
         }
       ]
     },
@@ -12731,6 +13611,10 @@
         {
           "kind": "test-execution",
           "to": "test:repository-configuration-project-tests"
+        },
+        {
+          "kind": "test-execution",
+          "to": "test:configuration-project-tests"
         }
       ]
     },
@@ -12755,6 +13639,10 @@
         {
           "kind": "test-execution",
           "to": "test:repository-configuration-project-tests"
+        },
+        {
+          "kind": "test-execution",
+          "to": "test:configuration-project-tests"
         }
       ]
     },
@@ -12779,6 +13667,10 @@
         {
           "kind": "test-execution",
           "to": "test:repository-configuration-project-tests"
+        },
+        {
+          "kind": "test-execution",
+          "to": "test:configuration-project-tests"
         }
       ]
     },
@@ -12803,6 +13695,10 @@
         {
           "kind": "test-execution",
           "to": "test:repository-configuration-project-tests"
+        },
+        {
+          "kind": "test-execution",
+          "to": "test:configuration-project-tests"
         }
       ]
     },
@@ -12827,6 +13723,10 @@
         {
           "kind": "test-execution",
           "to": "test:repository-configuration-project-tests"
+        },
+        {
+          "kind": "test-execution",
+          "to": "test:configuration-project-tests"
         }
       ]
     },
@@ -12851,6 +13751,10 @@
         {
           "kind": "test-execution",
           "to": "test:repository-configuration-project-tests"
+        },
+        {
+          "kind": "test-execution",
+          "to": "test:configuration-project-tests"
         }
       ]
     },
@@ -12875,6 +13779,10 @@
         {
           "kind": "test-execution",
           "to": "test:repository-configuration-project-tests"
+        },
+        {
+          "kind": "test-execution",
+          "to": "test:configuration-project-tests"
         }
       ]
     },
@@ -12899,6 +13807,10 @@
         {
           "kind": "test-execution",
           "to": "test:repository-configuration-project-tests"
+        },
+        {
+          "kind": "test-execution",
+          "to": "test:configuration-project-tests"
         }
       ]
     },
@@ -12923,6 +13835,10 @@
         {
           "kind": "test-execution",
           "to": "test:repository-configuration-project-tests"
+        },
+        {
+          "kind": "test-execution",
+          "to": "test:configuration-project-tests"
         }
       ]
     },
@@ -12947,6 +13863,10 @@
         {
           "kind": "test-execution",
           "to": "test:repository-configuration-project-tests"
+        },
+        {
+          "kind": "test-execution",
+          "to": "test:configuration-project-tests"
         }
       ]
     },
@@ -14025,6 +14945,195 @@
           "to": "test:instruction-contract-project-tests"
         }
       ]
+    },
+    {
+      "path": ".github/workflows/configuration-project.yml",
+      "owner": "host",
+      "surface": "product",
+      "cost": "unmeasured",
+      "edges": []
+    },
+    {
+      "path": "configuration-project/.gitignore",
+      "owner": "host",
+      "surface": "product",
+      "cost": "unmeasured",
+      "edges": []
+    },
+    {
+      "path": "configuration-project/Cargo.toml",
+      "owner": "configuration-project",
+      "surface": "product",
+      "cost": "unmeasured",
+      "edges": [
+        {
+          "kind": "test-execution",
+          "to": "test:configuration-project-tests"
+        }
+      ]
+    },
+    {
+      "path": "configuration-project/Cargo.lock",
+      "owner": "configuration-project",
+      "surface": "product",
+      "cost": "unmeasured",
+      "edges": [
+        {
+          "kind": "test-execution",
+          "to": "test:configuration-project-tests"
+        }
+      ]
+    },
+    {
+      "path": "configuration-project/LICENSE",
+      "owner": "configuration-project",
+      "surface": "product",
+      "cost": "unmeasured",
+      "edges": [
+        {
+          "kind": "test-execution",
+          "to": "test:configuration-project-tests"
+        }
+      ]
+    },
+    {
+      "path": "configuration-project/NOTICE",
+      "owner": "configuration-project",
+      "surface": "product",
+      "cost": "unmeasured",
+      "edges": [
+        {
+          "kind": "test-execution",
+          "to": "test:configuration-project-tests"
+        }
+      ]
+    },
+    {
+      "path": "configuration-project/README.md",
+      "owner": "host",
+      "surface": "documentation",
+      "cost": "unmeasured",
+      "edges": []
+    },
+    {
+      "path": "configuration-project/rust-toolchain.toml",
+      "owner": "configuration-project",
+      "surface": "product",
+      "cost": "unmeasured",
+      "edges": [
+        {
+          "kind": "test-execution",
+          "to": "test:configuration-project-tests"
+        }
+      ]
+    },
+    {
+      "path": "configuration-project/src/main.rs",
+      "owner": "configuration-project",
+      "surface": "product",
+      "cost": "unmeasured",
+      "edges": [
+        {
+          "kind": "test-execution",
+          "to": "test:configuration-project-tests"
+        }
+      ]
+    },
+    {
+      "path": "configuration-project/src/policy.rs",
+      "owner": "configuration-project",
+      "surface": "product",
+      "cost": "unmeasured",
+      "edges": [
+        {
+          "kind": "test-execution",
+          "to": "test:configuration-project-tests"
+        }
+      ]
+    },
+    {
+      "path": "configuration-project/src/routes.rs",
+      "owner": "configuration-project",
+      "surface": "product",
+      "cost": "unmeasured",
+      "edges": [
+        {
+          "kind": "test-execution",
+          "to": "test:configuration-project-tests"
+        }
+      ]
+    },
+    {
+      "path": "configuration-project/src/model.rs",
+      "owner": "configuration-project",
+      "surface": "product",
+      "cost": "unmeasured",
+      "edges": [
+        {
+          "kind": "test-execution",
+          "to": "test:configuration-project-tests"
+        }
+      ]
+    },
+    {
+      "path": "configuration-project/src/fixture.rs",
+      "owner": "configuration-project",
+      "surface": "product",
+      "cost": "unmeasured",
+      "edges": [
+        {
+          "kind": "test-execution",
+          "to": "test:configuration-project-tests"
+        }
+      ]
+    },
+    {
+      "path": "configuration-project/fixtures/FILEMAP.toml",
+      "owner": "configuration-project",
+      "surface": "product",
+      "cost": "unmeasured",
+      "edges": [
+        {
+          "kind": "test-execution",
+          "to": "test:configuration-project-tests"
+        }
+      ]
+    },
+    {
+      "path": "configuration-project/fixtures/domains.yaml",
+      "owner": "configuration-project",
+      "surface": "product",
+      "cost": "unmeasured",
+      "edges": [
+        {
+          "kind": "test-execution",
+          "to": "test:configuration-project-tests"
+        }
+      ]
+    },
+    {
+      "path": "configuration-project/src/cases.rs",
+      "owner": "configuration-project",
+      "surface": "product",
+      "cost": "unmeasured",
+      "edges": [
+        {
+          "kind": "test-execution",
+          "to": "test:configuration-project-tests"
+        }
+      ]
+    },
+    {
+      "path": "configuration-project/tests/command.rs",
+      "owner": "configuration-project-tests",
+      "surface": "product",
+      "cost": "unmeasured",
+      "edges": [
+        {
+          "kind": "test-execution",
+          "to": "test:configuration-project-tests"
+        }
+      ]
     }
   ],
   "project_edges": [],
@@ -14287,6 +15396,13 @@
       ],
       "timeout_seconds": 600,
       "output_limit_bytes": 2097152
+    },
+    "test:configuration-project-tests": {
+      "operations": [
+        "test.configuration-project"
+      ],
+      "timeout_seconds": 600,
+      "output_limit_bytes": 2097152
     }
   },
   "cost_models": {
@@ -14445,6 +15561,10 @@
     },
     {
       "test": "instruction-contract-project-tests",
+      "cost": "unmeasured"
+    },
+    {
+      "test": "configuration-project-tests",
       "cost": "unmeasured"
     }
   ]
