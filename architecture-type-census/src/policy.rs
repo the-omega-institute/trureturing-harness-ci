@@ -136,6 +136,21 @@ pub fn positional(named: bool, other_mode: bool, out: bool, supplied_out: bool) 
     !named && !other_mode && out == supplied_out
 }
 
+/// An alias declaration names the target type on its right hand side.
+/// The alias identifier itself and later alias uses are separate sites.
+pub fn import_reference(is_static: bool, alias: bool, original: Option<u64>)
+    -> (name: Option<Name>)
+    ensures name == match original {
+        Some(id) if is_static != alias => Some(Name::NamedType(id)),
+        _ => None,
+    },
+{
+    match (is_static, alias, original) {
+        (true, false, Some(id)) | (false, true, Some(id)) => Some(Name::NamedType(id)),
+        _ => None,
+    }
+}
+
 pub fn referenced_type(name: Name) -> (id: Option<u64>)
     ensures id == match name {
         Name::NamedType(t) => Some(t),

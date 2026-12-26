@@ -35,7 +35,22 @@ class, method, display name and full test ID from the observation.
    UTF-8 source. Calls in nested types and extension blocks retain their
    enclosing source class.
 
-   The name callback covers a superset of SimpleName sites. It receives
+   To reuse the strict graph's source imports, call
+   `METHOD.execute_with_imports(&files, references, &mut bindings)` with
+   the same inputs. This variant joins each actual using directive to the
+   next bound import by logical path and starting byte. For a static
+   import or an alias with a source type target it takes the target's
+   original definition ID at the terminal simple name on the right.
+   A generic target contributes its definition. Its arguments remain
+   separate visits. A misplaced directive after a declaration or a
+   mismatch with the ordered import index produces `Error`.
+
+   The alias identifier, alias uses, qualifiers, namespace and metadata
+   targets still require site answers. Both entry points ask the provider
+   about every invocation. `execute_bound` also asks about the terminal
+   names covered by the import variant.
+
+   The name traversal covers a superset of SimpleName sites. It visits
    identifier tokens, generic names once at the head plus visits within
    their arguments, implicit types and contextual forms such as `nint`,
    `nuint`, discard tokens, and `notnull` or `unmanaged` constraints.
@@ -78,17 +93,18 @@ class, method, display name and full test ID from the observation.
 ## Verification boundary
 
 [Strict Verus](src/policy.rs) checks byte comparisons, source and root
-selection, declaration eligibility, alias and extension targets, lexical
+selection, declaration eligibility, the source import decision given
+the bound target and directive kind, alias and extension targets, lexical
 containment, the Main signature test, vacuous and nonempty reference
 classification, source ID bounds, positional modes, propagation of pattern
 roles and the call decision given the syntax facts, exact allowance and
 the final universal decision. Enumeration, file decoding, syntax extraction,
-semantic facts, symbol interning, joins, witness sets, ordering
-and rendering remain trusted. The lower-level `METHOD.execute(&files, resolve)`
-accepts complete bound rows and trusts their in-file coverage. The
+semantic facts including import resolution, symbol interning, joins,
+witness sets, ordering and rendering remain trusted. The lower-level
+`METHOD.execute(&files, resolve)` accepts complete bound rows and trusts their in-file coverage. The
 [traversal tests](tests/traversal.rs) use actual temporary files and typed
 site answers. The [policy tests](tests/production.rs) exercise the row
-interface. Neither interface detects an incorrect semantic answer for an
+interface. These interfaces cannot detect an incorrect semantic answer for an
 otherwise valid site. The parser's node coverage and lexical containment
 are tested boundaries. Full qualification requires the native semantic
 provider and an actual runner call.
