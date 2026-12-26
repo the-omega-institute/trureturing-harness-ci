@@ -214,7 +214,27 @@ fn main() {
         if !filter.is_empty() {
             cmd.args(["--filter", filter]);
         }
-        let out = cmd.output().unwrap();
+        let out = if mode == "fifo" {
+            // Never let a blocked open in the selector hang this regression.
+            use std::process::Stdio;
+            let mut child = cmd
+                .stdout(Stdio::piped())
+                .stderr(Stdio::piped())
+                .spawn()
+                .unwrap();
+            let start = Instant::now();
+            while child.try_wait().unwrap().is_none() {
+                if start.elapsed() > Duration::from_secs(5) {
+                    let _ = child.kill();
+                    child.wait().unwrap();
+                    panic!("blocked reading caller FIFO");
+                }
+                std::thread::sleep(Duration::from_millis(10));
+            }
+            child.wait_with_output().unwrap()
+        } else {
+            cmd.output().unwrap()
+        };
         assert_eq!(out.status.code(), Some(exit), "{mode}: {out:?}");
         assert_eq!(fs::read_to_string(dir.join("calls")).unwrap(), calls);
         assert!(
@@ -390,7 +410,100 @@ fn main() {
         "",
         ".github/scripts/next.sh:2  StrataLint:absent-verb",
     );
+    // Preserve the logical filename and line after decoding a single BOM.
+    for suffix in ["missing-verb", "selftest"] {
+        let source = format!("# caller\r\nrun_cli {suffix}\n");
+        for little in [false, true] {
+            let utf16 = std::iter::once(0xfeff)
+                .chain(source.encode_utf16())
+                .flat_map(|word| {
+                    if little {
+                        word.to_le_bytes()
+                    } else {
+                        word.to_be_bytes()
+                    }
+                })
+                .collect::<Vec<_>>();
+            let utf32 = std::iter::once(0xfeff)
+                .chain(source.chars().map(u32::from))
+                .flat_map(|word| {
+                    if little {
+                        word.to_le_bytes()
+                    } else {
+                        word.to_be_bytes()
+                    }
+                })
+                .collect::<Vec<_>>();
+            for bytes in [utf16, utf32] {
+                fs::write(&host, bytes).unwrap();
+                if suffix == "selftest" {
+                    run("pass", LINK, 0, &all[1..2], "", "");
+                } else {
+                    run(
+                        "pass",
+                        LINK,
+                        1,
+                        &[(LINK, "Failed")],
+                        "",
+                        ".github/scripts/next.sh:2  StrataLint:missing-verb",
+                    );
+                }
+            }
+        }
+    }
+    for prefix in ["\u{200d}", "\u{200c}", "\u{10400}", "\u{0903}"] {
+        write(&host, &format!("{prefix}run_cli missing-verb"));
+        run(
+            "pass",
+            LINK,
+            1,
+            &[(LINK, "Failed")],
+            "",
+            "StrataLint:missing-verb",
+        );
+    }
+    for prefix in ["\u{0301}", "\u{203f}", "x", "-"] {
+        write(&host, &format!("{prefix}run_cli missing-verb"));
+        run("pass", LINK, 0, &all[1..2], "", "");
+    }
+    write(&host, "\u{feff}\u{feff}# run_cli missing-verb");
+    run(
+        "pass",
+        LINK,
+        1,
+        &[(LINK, "Failed")],
+        "",
+        "StrataLint:missing-verb",
+    );
     fs::remove_file(&host).unwrap();
+
+    let fifo = dir.join(".github/scripts/pipe.sh");
+    rustix::fs::mkfifoat(rustix::fs::CWD, &fifo, rustix::fs::Mode::RUSR).unwrap();
+    run("fifo", LINK, 1, &[(LINK, "Failed")], "", "pipe.sh");
+    symlink("pipe.sh", &host).unwrap();
+    run("fifo", LINK, 1, &[(LINK, "Failed")], "", "next.sh");
+    fs::remove_file(&host).unwrap();
+    fs::remove_file(&fifo).unwrap();
+    run("pass", "", 0, &all, commands, "");
+
+    let makefile = dir.join("tools/Makefile");
+    fs::create_dir_all(makefile.parent().unwrap()).unwrap();
+    symlink("missing", &makefile).unwrap();
+    run(
+        "pass",
+        "",
+        1,
+        &[
+            all[0],
+            (LINK, "Failed"),
+            (EMIT, "Failed"),
+            (RELEASE, "Failed"),
+        ],
+        commands,
+        "tools/Makefile",
+    );
+    fs::remove_file(&makefile).unwrap();
+    run("pass", "", 0, &all, commands, "");
     write(&dir.join("tools/Makefile"), "");
     run("pass", LINK, 1, &[(LINK, "Failed")], "", "capacity-audit");
     fs::remove_file(dir.join("tools/Makefile")).unwrap();
@@ -408,6 +521,9 @@ fn main() {
             write(&dir.join(path), &text);
         }
     }
+    run("pass", "", 0, &all, commands, "");
+    fs::rename(&makefile, dir.join("tools/actual")).unwrap();
+    symlink("actual", &makefile).unwrap();
     run("pass", "", 0, &all, commands, "");
     write(
         &dir.join("tools/scripts/scribe-release.sh"),

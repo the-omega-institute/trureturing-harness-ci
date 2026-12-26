@@ -1,6 +1,6 @@
 //! Extract references from text only. Retain the first physical line number.
 use crate::{
-    inputs::{HANDLERS, Inputs},
+    inputs::{HANDLERS, Inputs, read_text},
     policy,
 };
 use regex::Regex;
@@ -30,15 +30,28 @@ macro_rules! pattern {
         static $name: LazyLock<Regex> = LazyLock::new(|| Regex::new($text).unwrap());
     };
 }
-pattern!(SEPARATOR, r"(?:^|[^\w-])--\s+([a-z][a-z0-9-]*)");
-pattern!(ASSEMBLY, r#"dotnet\s+"?\$\{?\w+\}?"?\s+([a-z][a-z0-9-]*)"#);
-pattern!(FORWARD, r"(?:^|[^\w-])run_cli\s+([a-z][a-z0-9-]*)");
+// The original regex classifies a single UTF-16 code unit. Join controls,
+// spacing marks and surrogate units are outside its word categories.
+macro_rules! after_boundary {
+    ($name:ident,$tail:literal) => {
+        static $name: LazyLock<Regex> = LazyLock::new(|| {
+            Regex::new(concat!(
+                r"(?:^|[^\p{L}\p{Mn}\p{Nd}\p{Pc}-]|[\x{10000}-\x{10ffff}])",
+                $tail
+            ))
+            .unwrap()
+        });
+    };
+}
+after_boundary!(SEPARATOR, r"--\s+([a-z][a-z0-9-]*)");
+pattern!(
+    ASSEMBLY,
+    r#"dotnet\s+"?\$\{?[\p{L}\p{Mn}\p{Nd}\p{Pc}&&\x00-\x{ffff}]+\}?"?\s+([a-z][a-z0-9-]*)"#
+);
+after_boundary!(FORWARD, r"run_cli\s+([a-z][a-z0-9-]*)");
 pattern!(ASSIGNMENT, r"^\s*(?:local\s+)?([a-z_][a-z0-9_]*)=\(\s*$");
 pattern!(VALUE, r"^([a-z][a-z0-9-]*)(?:\s|$)");
-pattern!(
-    ARRAY,
-    r#"(?:^|[^\w-])run_cli\s+"\$\{([a-z_][a-z0-9_]*)\[@\]\}""#
-);
+after_boundary!(ARRAY, r#"run_cli\s+"\$\{([a-z_][a-z0-9_]*)\[@\]\}""#);
 
 fn arrays<'a>(lines: &[&'a str]) -> HashMap<&'a str, (usize, &'a str)> {
     let mut result = HashMap::new();
@@ -63,11 +76,7 @@ fn arrays<'a>(lines: &[&'a str]) -> HashMap<&'a str, (usize, &'a str)> {
 }
 
 fn scan(file: &str, source: &str, calls: &mut Vec<Call>) {
-    let normalized = source
-        .strip_prefix('\u{feff}')
-        .unwrap_or(source)
-        .replace("\r\n", "\n")
-        .replace('\r', "\n");
+    let normalized = source.replace("\r\n", "\n").replace('\r', "\n");
     let lines: Vec<_> = normalized.split('\n').collect();
     let arrays = arrays(&lines);
     let scribe = lines
@@ -153,17 +162,26 @@ fn scripts(
 
 fn collect(root: &Path, inputs: &Inputs) -> io::Result<Vec<Call>> {
     let mut files = Vec::new();
-    for name in ["Makefile", "tools/Makefile"] {
-        let file = root.join(name);
-        if file.is_file() {
-            files.push(file);
+    // A dangling file symlink still names a caller. Attempt the original
+    // path and propagate its read failure instead of hiding it via fallback.
+    let makefile = root.join("tools/Makefile");
+    for file in [root.join("Makefile"), makefile.clone()] {
+        match fs::symlink_metadata(&file) {
+            Ok(_) if !file.is_dir() => files.push(file),
+            Ok(_) => (),
+            Err(e) if e.kind() == io::ErrorKind::NotFound => (),
+            Err(e) => return Err(io::Error::new(e.kind(), format!("{}: {e}", file.display()))),
         }
     }
-    for name in ["tools/scripts", ".github/scripts"] {
-        let dir = root.join(name);
-        if dir.is_dir() {
-            scripts(&dir, &mut HashSet::new(), &mut files)?;
-        }
+    let has_makefile = files.contains(&makefile);
+    let producer_scripts = root.join("tools/scripts");
+    let has_scripts = producer_scripts.is_dir();
+    if has_scripts {
+        scripts(&producer_scripts, &mut HashSet::new(), &mut files)?;
+    }
+    let host_scripts = root.join(".github/scripts");
+    if host_scripts.is_dir() {
+        scripts(&host_scripts, &mut HashSet::new(), &mut files)?;
     }
     files.sort();
     let mut calls = Vec::new();
@@ -173,14 +191,9 @@ fn collect(root: &Path, inputs: &Inputs) -> io::Result<Vec<Call>> {
             .unwrap()
             .to_string_lossy()
             .replace('\\', "/");
-        let bytes = fs::read(&path)
-            .map_err(|e| io::Error::new(e.kind(), format!("{}: {e}", path.display())))?;
-        scan(&file, &String::from_utf8_lossy(&bytes), &mut calls);
+        scan(&file, &read_text(&path)?, &mut calls);
     }
-    if policy::fallback(
-        root.join("tools/Makefile").is_file(),
-        root.join("tools/scripts").is_dir(),
-    ) {
+    if policy::fallback(has_makefile, has_scripts) {
         for (name, text) in inputs {
             if name != HANDLERS {
                 scan(name, text, &mut calls);
@@ -281,6 +294,19 @@ pub fn check(root: &Path, inputs: &Inputs, case: crate::Case) -> Result<(), Stri
 #[cfg(test)]
 mod tests {
     use super::*;
+    #[test]
+    fn original_word_categories_apply_to_each_caller_form() {
+        let mut calls = Vec::new();
+        scan(
+            "caller",
+            "a=(\n one\n)\n\u{200d}run_cli \"${a[@]}\"\n$PROJECT \u{200d}-- two\ndotnet $JUDGE_DLL\u{200d} three",
+            &mut calls,
+        );
+        assert_eq!(
+            calls.iter().map(|c| c.verb.as_str()).collect::<Vec<_>>(),
+            ["one", "two"]
+        );
+    }
     #[test]
     fn classify_each_form_and_retain_line_numbers() {
         let mut calls = Vec::new();

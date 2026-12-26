@@ -223,4 +223,43 @@ pub fn verdict(selected: usize, total: usize, passed: usize, failed: usize) -> (
     else if failed == 0 { 0 }
     else { 1 }
 }
+
+// BOM priority follows the compile-proof source reader.
+fn prefix<const N: usize>(data: &[u8], mark: &[u8; N]) -> (matches: bool)
+    ensures matches == (N <= data.len() && data@.take(N as int) == mark@),
+{
+    if data.len() < N { return false; }
+    let mut i = 0;
+    while i < N
+        invariant
+            i <= N, N <= data.len(),
+            forall|j: int| 0 <= j < i ==> #[trigger] data@[j] == mark@[j],
+        decreases N - i,
+    {
+        if data[i] != mark[i] { return false; }
+        i += 1;
+    }
+    assert(data@.take(N as int) =~= mark@);
+    true
+}
+
+pub enum Encoding { Utf8, Utf8Bom, Utf16Le, Utf16Be, Utf32Le, Utf32Be }
+
+// The UTF-32 LE signature begins with the complete UTF-16 LE signature.
+pub fn encoding(data: &[u8]) -> (enc: Encoding)
+    ensures
+        enc is Utf32Le <==> data.len() >= 4 && data@.take(4) == seq![255u8,254u8,0u8,0u8],
+        enc is Utf32Be <==> data.len() >= 4 && data@.take(4) == seq![0u8,0u8,254u8,255u8],
+        enc is Utf16Le <==> !(enc is Utf32Le) && data.len() >= 2 && data@.take(2) == seq![255u8,254u8],
+        enc is Utf16Be <==> data.len() >= 2 && data@.take(2) == seq![254u8,255u8],
+        enc is Utf8Bom <==> data.len() >= 3 && data@.take(3) == seq![239u8,187u8,191u8],
+{
+    if prefix(data, &[255,254,0,0]) { Encoding::Utf32Le }
+    else if prefix(data, &[0,0,254,255]) { Encoding::Utf32Be }
+    else if prefix(data, &[255,254]) { Encoding::Utf16Le }
+    else if prefix(data, &[254,255]) { Encoding::Utf16Be }
+    else if prefix(data, &[239,187,191]) { Encoding::Utf8Bom }
+    else { Encoding::Utf8 }
+}
+
 }

@@ -29,7 +29,12 @@ The scanner reads the root Makefile, `tools/Makefile` and shell callers under
 StrataLint and Scribe commands, and records the original line of each
 invocation, including forwarded array literals. It uses the producer fallback
 only when both producer paths are absent. An incomplete checkout stays visible.
-Directory cycles fail the scan. The command vocabulary and case identities
+A dangling Makefile link is a caller read error. Valid file links are read
+through their original names. Checkout text uses one UTF-8, UTF-16 or UTF-32
+signature when present and UTF-8 otherwise. The regex word categories apply
+to UTF-16 code units, so a join control is a delimiter. The reader checks
+the opened descriptor and rejects nonregular inputs without waiting for a
+FIFO writer. Directory cycles fail the scan. The command vocabulary and case identities
 follow the pinned version. This is a static reference check with a specific
 grammar.
 
@@ -68,9 +73,9 @@ Without a results directory, temporary reports expire at command exit.
 The filter and process capture adapt the native-cache-project implementation.
 Run `cargo test --locked -j2` in this directory. Rust tests supply a Make
 double. The production [Verus policy](src/policy.rs) verifies byte and
-filter predicates, selector shape, fallback, checksum characters, exact
+filter predicates, selector shape, fallback, BOM selection, checksum characters, exact
 invocation alternatives, linkage counts and verdicts. The proof assumes
 the observations supplied by the Rust parser and runner. It does not cover
-source acquisition, I/O, extraction, dispatch parsing, the Make process,
+source acquisition, I/O, text decoding, extraction, dispatch parsing, the Make process,
 the real consumer or report serialization. For rollback restore the prior
 private profile and its matching installation as a unit.

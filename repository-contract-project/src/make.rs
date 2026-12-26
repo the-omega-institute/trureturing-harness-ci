@@ -1,12 +1,11 @@
 //! Capture each consumer Make dry run in its own process group.
-use crate::policy;
+use crate::{inputs, policy};
 use rustix::{
     event::{PollFd, PollFlags, Timespec, poll},
     process::{Pid, Signal, kill_process_group},
 };
 use std::os::unix::process::ExitStatusExt;
 use std::{
-    fs,
     io::{self, Read},
     os::unix::process::CommandExt,
     path::Path,
@@ -86,7 +85,7 @@ pub fn check(root: &Path, target: &str) -> Result<(), String> {
     let mut pinned = false;
     let (profile, tool, owner, command) = match target {
         "deposit" => {
-            let source = fs::read_to_string(root.join("Makefile")).map_err(|e| e.to_string())?;
+            let source = inputs::read_text(&root.join("Makefile")).map_err(|e| e.to_string())?;
             pinned = source.contains("trureturing-lean-deposit --packaged ");
             let profile = if !pinned && root.join("Meta/tools-release.json").is_file() {
                 "Meta/lean-deposit"
@@ -124,10 +123,8 @@ pub fn check(root: &Path, target: &str) -> Result<(), String> {
         || ".config/mise/conf.d/scribe.toml".into(),
         |p| format!("{p}/mise.toml"),
     );
-    let config = fs::read_to_string(root.join(&path)).map_err(|e| format!("{path}: {e}"))?;
+    let config = inputs::read_text(&root.join(&path)).map_err(|e| e.to_string())?;
     let document = config
-        .strip_prefix('\u{feff}')
-        .unwrap_or(&config)
         .parse::<toml::Table>()
         .map_err(|e| format!("{path}: {e}"))?;
     if !issued(&document, tool, owner) {
