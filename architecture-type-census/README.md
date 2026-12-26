@@ -2,13 +2,14 @@
 
 This library implements the assertion and the type census over bound observations for
 [ProductionTypesAreNotReferencedOnlyByTests](https://github.com/the-omega-institute/trureturing-tools/blob/372fa6de8bc85967fceddb2be5e3226894c80fa1/tools/tests/StrataLint.ArchitectureTests/ProductionReachability/ProductionTypesReferencedOnlyByTestsTests.cs).
-The shared native C# binder and project runner are separate integration requirements.
+The library uses the [shared declaration index](../architecture-source-graph/src/binding.rs).
+Complete expression binding and project dispatch are separate integration requirements.
 The library has no command, fallback parser, archived answer or result exporter.
 
 ## Calling contract
 
 Filter on `METHOD` and its display name. Time one call to
-`METHOD.execute(&files, resolve)` for the selected identity. Inspect its
+`METHOD.execute_bound(&files, references, &mut bindings)` for the selected identity. Inspect its
 `outcome` even when the caller does not export XML. Preserve the assembly,
 class, method, display name and full test ID from the observation.
 
@@ -19,24 +20,51 @@ class, method, display name and full test ID from the observation.
    the live files. Propagate selection errors before calling. The library
    reads each case-sensitive `.cs` path once per call, including Blueprint.
    A duplicate key or read failure stops before binding.
-2. The resolver receives all selected paths and decoded texts in order and
-   the contents of `ImplicitUsings.g.cs`. Bind a single preview-language DLL
-   compilation named `ProductionTestOnlyTypeAnalysis` with unsafe enabled
-   and the distinct trusted platform references. Traverse only the selected
-   trees. Preserve default original-definition symbol equality across files.
-   Return one ordered `BoundFile` per logical path. Include base type and
-   delegate declarations, extension groupings, CSharpErrorMessageFormat
-   names, simple names, and every Main method on the merged symbol, including
-   other partial declarations outside the candidate roots. Use the return
-   type's simple name, its Int32 special type, void flag and the exact
-   parameter facts. String arrays are tested by element special type.
-3. For each SimpleName bind a named type, an alias targeting a named type
-   or another result. For invocation expressions preserve ReducedFrom,
-   IsExtensionMethod, both containing types for extension groupings and
-   the lexical type chain at the call. Unbound symbols in the original
-   semantic model have no edge. Return an error for unsupported binding or
-   incomplete traversal. File coverage is checked, but a provider that
-   silently drops symbols within a file violates the trusted contract.
+2. Pass the distinct metadata names required by the [strict declaration
+   query](../architecture-source-graph/README.md#strict-declaration-consumers).
+   The inputs describe one preview-language DLL compilation named
+   `ProductionTestOnlyTypeAnalysis` with unsafe code allowed. The synthetic
+   global imports participate only in binding. Each actual declaration part
+   uses its original source identity, display and every Main on that type,
+   including parts outside the candidate roots. Extension groupings have
+   separate IDs and never enter the candidate set.
+3. Implement [Bindings](src/traversal.rs) for the current compilation. The
+   consumer walks each selected syntax tree in preorder. Each visit includes
+   the logical path, decoded source, syntax node, declaration index and
+   innermost-first lexical type chain. Byte offsets refer to the decoded
+   UTF-8 source. Calls in nested types and extension blocks retain their
+   enclosing source class.
+
+   The name callback covers a superset of SimpleName sites. It receives
+   identifier tokens, generic names once at the head plus visits within
+   their arguments, implicit types and contextual forms such as `nint`,
+   `nuint`, discard tokens, and `notnull` or `unmanaged` constraints.
+   Declaration identifiers also need
+   an explicit answer. Use original source IDs for named types and aliases.
+   Return `Name::Other` for a known non-reference, a symbol with no source
+   type in this compilation or a confirmed null symbol. Never infer a type
+   from spelling. The invocation callback distinguishes reduced calls,
+   ordinary extensions, C# 14 groupings and calls without a source edge.
+   A positional pattern such as `input is B(P(_))` visits both type names.
+   The pattern context follows nested arguments, parentheses, tuples and
+   lists. It ends at an expression boundary. In `Real(P(_))` both calls
+   require bindings. The unescaped `nameof` operator also requires an
+   invocation answer, even when the parser reports a recursive pattern.
+   Use the supplied site and byte range to classify that answer.
+
+   After ordinary lookup, binding the receiver and arguments, and selecting
+   one complete accessible tier, use `Visit::static_extension` for a simple
+   positional static call. This checks the actual member identifier (ASCII,
+   optionally verbatim), argument count and passing modes before using the
+   [shared query](../architecture-source-graph/README.md#static-extension-calls-in-a-bound-scope).
+   A known ambiguous result contributes no unique source edge. External
+   interface conversions require independent evidence.
+
+   Return `Err` for missing or unsupported semantic answers. The traversal
+   retains the first site error with its location and continues visiting
+   later sites. An error discards the entire projection. Conditional
+   reference scopes are unsupported. The caller must never use an empty
+   success or `Other` for unknown semantics.
 4. The [census](src/census.rs) combines partial declarations only under
    `tools/StrataLint.Cli/`, `tools/StrataLint.Engine/` and
    `tools/StrataLint.Scribe/`. It collects witnesses from all selected files.
@@ -52,12 +80,18 @@ class, method, display name and full test ID from the observation.
 [Strict Verus](src/policy.rs) checks byte comparisons, source and root
 selection, declaration eligibility, alias and extension targets, lexical
 containment, the Main signature test, vacuous and nonempty reference
-classification, exact allowance and the final universal decision. Enumeration,
-file decoding, semantic facts, symbol interning, joins, witness sets, ordering
-and rendering remain trusted. The [tests](tests/production.rs) use typed
-symbol fixtures and real temporary file I/O. They do not establish parser
-equivalence. Qualification on the full selected compilation requires the
-native resolver and an actual runner call.
+classification, source ID bounds, positional modes, propagation of pattern
+roles and the call decision given the syntax facts, exact allowance and
+the final universal decision. Enumeration, file decoding, syntax extraction,
+semantic facts, symbol interning, joins, witness sets, ordering
+and rendering remain trusted. The lower-level `METHOD.execute(&files, resolve)`
+accepts complete bound rows and trusts their in-file coverage. The
+[traversal tests](tests/traversal.rs) use actual temporary files and typed
+site answers. The [policy tests](tests/production.rs) exercise the row
+interface. Neither interface detects an incorrect semantic answer for an
+otherwise valid site. The parser's node coverage and lexical containment
+are tested boundaries. Full qualification requires the native semantic
+provider and an actual runner call.
 
 Run the registered build and tests with the pinned toolchain in this directory.
 

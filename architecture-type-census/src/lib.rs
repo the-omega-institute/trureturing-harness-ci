@@ -5,6 +5,9 @@
 mod census;
 mod policy;
 mod source;
+mod traversal;
+
+pub use traversal::{Bindings, Call, Visit};
 
 pub use census::Finding;
 pub use policy::{DeclarationKind, Main, Name};
