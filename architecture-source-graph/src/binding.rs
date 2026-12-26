@@ -144,9 +144,14 @@ struct Scope {
     source: usize,
     prefix: String,
     parent: Option<usize>,
-    aliases: HashMap<String, Symbol>,
+    aliases: HashMap<String, Alias>,
     opens: Vec<usize>,
     declared_aliases: HashSet<String>,
+}
+
+struct Alias {
+    source: usize,
+    symbol: Symbol,
 }
 
 #[derive(Clone)]

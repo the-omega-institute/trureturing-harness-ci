@@ -299,6 +299,21 @@ pub fn exact_member(indices: &[usize], complete: bool) -> (resolution: Option<Op
     if !complete || indices.is_empty() { None } else { Some(unique(indices)) }
 }
 
+/// A global alias retains the resolved target. Opening a type with
+/// file-local components would import its members into other sources.
+pub fn reject_global_import(alias: bool, contains_local: bool) -> (reject: bool)
+    ensures reject == (contains_local && !alias),
+{
+    !alias && contains_local
+}
+
+/// Compare syntax tree identities only for a file-local named target.
+pub fn alias_visible(local: bool, origin: usize, caller: usize) -> (visible: bool)
+    ensures visible == (!local || origin == caller),
+{
+    if local { origin == caller } else { true }
+}
+
 pub fn import_target(alias: bool, is_static: bool, namespace: bool) -> (ok: bool)
     ensures ok == (if alias { !is_static } else { is_static != namespace }),
 {

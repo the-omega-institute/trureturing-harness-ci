@@ -113,8 +113,18 @@ Only the declaring source can see a file-local group. Final lookup there
 prefers that group. Elsewhere a separate ordinary type or a referenced
 metadata type can still be visible. Nested types inherit their enclosing
 ID's visibility, including when a later part supplies `file`. The
-`file_scope` field expresses effective visibility. A global import
-exposing a file-local type is unsupported.
+`file_scope` field expresses effective visibility.
+
+Resolve a global using alias in its declaring source. An alias for a
+file-local named type, including a nested type or a constructed file-local
+definition, is usable only in that source. Its declaration still participates
+in alias conflicts. In another source, lookup can continue to other imports.
+For an ordinary type such as `Box<Local>`, the global alias keeps the
+original argument identity even if another source defines its own `Local`.
+This does not expose the argument by its simple name. A global static
+import of a type containing a file-local component is rejected. Entry
+discovery observes signatures without checking whether the compiler allows
+their accessibility or use in an emitted program.
 
 The second pass binds namespace, static, alias and global imports to those
 symbols or the supplied metadata. It resolves ordinary Main signatures and
@@ -246,7 +256,8 @@ exclusion, exact receiver/name/parameter matching, uniqueness, result and
 access compatibility, projection of bound declaration indices to paths,
 and required or forbidden membership. For declaration binding it checks
 class and partial compatibility, ordered declaration grouping, metadata
-fallback, local precedence, ordered retention of exact member matches,
+fallback, local precedence, global import restrictions, alias visibility
+by source identity, ordered retention of exact member matches,
 ambiguity, literal global qualification, using target categories,
 agreement of imported candidate IDs at one lookup level, guarded
 modifiers, the order of active `file` and `partial` modifiers and the

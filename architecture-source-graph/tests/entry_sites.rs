@@ -13,6 +13,134 @@ fn file<'a>(relative_path: &'a str, text: &'a str) -> Source<'a> {
 }
 
 #[test]
+fn a_file_alias_does_not_block_entries_or_hide_other_imports() {
+    let owner = file(
+        "alias.cs",
+        "global using ReviewAlias=ReviewScope.OnlyHere;
+         namespace ReviewScope { file class OnlyHere {} }",
+    );
+    let main = file("cli.cs", "class P { static void Main(string[] args) {} }");
+    let original = entry_sites(&[main], "", REFS).unwrap();
+    for files in [[owner, main], [main, owner]] {
+        assert_eq!(entry_sites(&files, "", REFS).unwrap(), original);
+        let d = declarations(&files, "", REFS).unwrap();
+        assert_eq!(d.imports[0].alias.as_deref(), Some("ReviewAlias"));
+        assert_eq!(d.mains[0].site, original.mains[0].site);
+    }
+    let other = file(
+        "other.cs",
+        "using V; namespace V { class ReviewAlias {} }
+         class Other { static int Main(ReviewAlias a) => 0; }",
+    );
+    let sites = entry_sites(&[owner, other], "", REFS).unwrap();
+    assert_eq!(sites.mains[0].display, "Other.Main(V.ReviewAlias)");
+    let second = file(
+        "second.cs",
+        "global using W; namespace W { class ReviewAlias {} }",
+    );
+    let ambiguous = entry_sites(&[owner, other, second], "", REFS).unwrap_err();
+    assert!(
+        ambiguous
+            .to_string()
+            .contains("ambiguous imported type ReviewAlias")
+    );
+    let same = file(
+        "alias.cs",
+        "global using X=N.Local;
+        namespace N { file class Local {} }
+        namespace Nested { using Y=X; file class P { static void Main(Y y) {} } }",
+    );
+    assert_eq!(
+        entry_sites(&[same], "", REFS).unwrap().mains[0].display,
+        "Nested.P.Main(N.Local)"
+    );
+    let missing = file(
+        "missing.cs",
+        "file class Q { static void Main(ReviewAlias a) {} }",
+    );
+    for files in [[owner, missing], [missing, owner]] {
+        let err = entry_sites(&files, "", REFS).unwrap_err();
+        assert_eq!(err, declarations(&files, "", REFS).unwrap_err());
+        assert_eq!(err.0.len(), 1);
+        assert_eq!(err.0[0].site.path, "missing.cs");
+        assert!(err.0[0].detail.contains("unresolved name ReviewAlias"));
+    }
+    assert_eq!(entry_sites(&[owner, main], "", REFS).unwrap(), original);
+}
+
+#[test]
+fn global_aliases_do_not_enable_invalid_imports_or_qualified_names() {
+    let a = file(
+        "a.cs",
+        "global using X=N.Local; namespace N { file class Local {} }",
+    );
+    for (text, reason) in [
+        (
+            "global using static Box<N.Local>; class Box<T> {}",
+            "unresolved name N.Local",
+        ),
+        (
+            "global using static Local; file class Local {}",
+            "file-local type in global import",
+        ),
+        (
+            "global using X=Local[]; file class Local {}",
+            "unsupported array alias",
+        ),
+        (
+            "global using X=Local.Bad; file class Local { private class Bad {} }",
+            "restricted nested type",
+        ),
+        (
+            "file class Q { static void Main(global::N.Local a) {} }",
+            "unresolved name N.Local",
+        ),
+        (
+            "file class Q { static void Main(X::Item a) {} }",
+            "unknown alias X",
+        ),
+    ] {
+        let files = [a, file("b.cs", text)];
+        let err = entry_sites(&files, "", REFS).unwrap_err();
+        assert_eq!(err, declarations(&files, "", REFS).unwrap_err());
+        assert_eq!(err.0[0].site.path, "b.cs");
+        assert!(err.to_string().contains(reason), "{err}");
+    }
+}
+
+#[test]
+fn alias_visibility_preserves_conflicts_and_dependency_diagnostics() {
+    let a = file("a.cs", "global using X=Local; file class Local {}");
+    let b = file("b.cs", "global using X=Local; file class Local {}");
+    for files in [[a, b], [b, a]] {
+        let errors = entry_sites(&files, "", REFS).unwrap_err();
+        assert_eq!(errors.0[0].site.path, files[1].relative_path);
+        assert_eq!(errors.0[0].detail, "conflicting alias X");
+    }
+    let collision = file("c.cs", "class X {} class P { static int Main(X a)=>0; }");
+    let err = entry_sites(&[a, collision], "", REFS).unwrap_err();
+    assert!(err.to_string().contains("alias conflicts with X"));
+    let owner = file(
+        "owner.cs",
+        "global using X=Box<N.Local>; class Box<T> {}
+        namespace N { using Earlier; file class Local {} }",
+    );
+    let caller = file(
+        "caller.cs",
+        "file class P { static void Main(X x, Bad b) {} }",
+    );
+    let errors = entry_sites(&[owner, caller], "", REFS).unwrap_err();
+    assert_eq!(
+        errors,
+        declarations(&[owner, caller], "", REFS).unwrap_err()
+    );
+    assert_eq!(errors.0.len(), 2);
+    assert!(errors.0[0].detail.contains("Earlier"));
+    assert!(errors.0[1].detail.contains("Bad"));
+    assert!(entry_sites(&[owner], "", REFS).unwrap().mains.is_empty());
+}
+
+#[test]
 fn a_local_import_is_scoped_to_its_declaration_region() {
     let entry = file(
         "same.cs",
