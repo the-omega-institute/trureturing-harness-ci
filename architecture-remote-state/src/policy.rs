@@ -466,4 +466,27 @@ pub fn identifier_unit(code: u32, first: bool, letter: bool, part: bool) -> (ok:
             && (letter || (part && !first))
     }
 }
+
+/// Keep each format character's UTF-8 width in the parser input. In a
+/// directive operand even U+FEFF must reach the identifier position check.
+pub fn format_mask(width: usize, bom: bool, directive: bool) -> (mask: &'static str)
+    ensures
+        2 <= width <= 4 ==> mask.spec_bytes().len() == width,
+        forall|i: int| 0 <= i < mask.spec_bytes().len() ==>
+            #[trigger] mask.spec_bytes()[i] == (if bom && !directive && width == 3 { 32u8 } else { 95u8 }),
+{
+    proof {
+        reveal_strlit("__"); reveal_strlit("___"); reveal_strlit("____"); reveal_strlit("   ");
+        vstd::string::is_ascii_spec_bytes("__");
+        vstd::string::is_ascii_spec_bytes("___");
+        vstd::string::is_ascii_spec_bytes("____");
+        vstd::string::is_ascii_spec_bytes("   ");
+    }
+    match width {
+        2 => "__",
+        3 if bom && !directive => "   ",
+        3 => "___",
+        _ => "____",
+    }
+}
 } // verus!

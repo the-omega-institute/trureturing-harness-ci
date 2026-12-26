@@ -1056,3 +1056,126 @@ fn invalid_escaped_symbol_fails_only_the_selected_row_and_recovers() -> std::io:
     }
     Ok(())
 }
+
+#[test]
+fn literal_format_continuations_match_escapes_in_live_and_excluded_directives() {
+    for (literal, escaped, name) in [
+        ("a\u{00ad}b", r"a\u00adb", "ab"),
+        ("A\u{200b}", r"A\u200b", "A"),
+        ("A\u{feff}B", r"A\uFEFFB", "AB"),
+        ("X\u{200d}Y", r"X\u200dY", "XY"),
+        ("π\u{00ad}\u{200b}2", r"π\u00ad\u200b2", "π2"),
+    ] {
+        for (defined, tested) in [
+            (literal, escaped),
+            (escaped, literal),
+            (literal, name),
+            (name, literal),
+        ] {
+            let active = format!("#define {defined}\n#if {tested}\n{FETCH}\n#endif");
+            let hits = inspect(WORKTREE, &active);
+            assert_eq!(hits.len(), 1, "{active}: {hits:?}");
+            assert_eq!(
+                (hits[0].line, hits[0].operation.as_str()),
+                (3, "git fetch"),
+                "{active}"
+            );
+            for source in [
+                format!("#define {defined}\n#undef {tested}\n#if {defined}\n{FETCH}\n#endif"),
+                format!("#if false\n#define {defined}\n#undef {tested}\n#endif\nclass T {{}}"),
+                format!("#if true\n#elif {tested}\n{FETCH}\n#endif"),
+            ] {
+                let hits = inspect(WORKTREE, &source);
+                assert!(hits.is_empty(), "{source}: {hits:?}");
+            }
+        }
+    }
+}
+
+#[test]
+fn condition_nodes_keep_original_spelling_and_offsets_across_format_characters() {
+    for condition in [
+        "tr\u{00ad}ue && !fa\u{200b}lse",
+        "false || (a\u{00ad}b && !Missing)",
+        r"tr\u00ADue && A\u200B",
+        "a\u{00ad}b && (A\u{200b} || false)",
+        "true && !a\u{00ad}c && A\u{200b}",
+    ] {
+        let source =
+            format!("#define ab\n#define A\n#if false\n#elif {condition}\n{FETCH}\n#endif");
+        let hits = inspect(WORKTREE, &source);
+        assert_eq!(hits.len(), 1, "{condition}: {hits:?}");
+        assert_eq!(
+            (hits[0].line, hits[0].operation.as_str()),
+            (5, "git fetch"),
+            "{condition}"
+        );
+    }
+}
+
+#[test]
+fn format_masks_keep_following_syntax_at_the_original_byte_offset() {
+    for format in ['\u{00ad}', '\u{200b}', '\u{e0001}'] {
+        let source = format!("// {format}\n#if true\n{FETCH}\n#endif");
+        let hits = inspect(WORKTREE, &source);
+        assert_eq!(hits.len(), 1, "{source}: {hits:?}");
+        assert_eq!((hits[0].line, hits[0].operation.as_str()), (3, "git fetch"));
+    }
+}
+
+#[test]
+fn format_characters_cannot_start_directive_identifiers_or_hide_invalid_parts() {
+    for name in [
+        "\u{00ad}X",
+        r"\u00adX",
+        "\u{200b}A",
+        r"\u200bA",
+        "a\u{00ad}-b",
+        "A\u{200b}\\u0020B",
+        "a \u{00ad}b",
+        "\u{200b}",
+        "A\u{e0001}B",
+    ] {
+        for source in [
+            format!("#define {name}\nclass T {{}}"),
+            format!("#if false\n#undef {name}\n#endif\nclass T {{}}"),
+            format!("#if true || {name}\n#endif"),
+        ] {
+            let hits = inspect(WORKTREE, &source);
+            assert_eq!(hits.len(), 1, "{source}: {hits:?}");
+            assert_eq!(hits[0].operation, "unrecognized C#", "{source}");
+        }
+    }
+}
+
+#[test]
+fn selected_file_accepts_literal_format_parts_and_recovers_from_invalid_names()
+-> std::io::Result<()> {
+    let dir = tempfile::tempdir()?;
+    let path = dir.path().join("WorktreeCommandTests.cs");
+    for name in ["a\u{00ad}b", "A\u{200b}", r"a\u00adb", r"A\u200b"] {
+        let valid = format!("#if false\n#define {name}\n#endif\nclass T {{}}\n");
+        fs::write(&path, &valid)?;
+        let rows = evaluate(&path);
+        assert!(
+            rows.iter().all(|row| row.outcome == Outcome::Passed),
+            "{name:?}: {rows:?}"
+        );
+        fs::write(&path, "#if false\n#define \u{00ad}b\n#endif\nclass T {}\n")?;
+        for (row, original) in evaluate(&path).iter().zip(&rows) {
+            if row.test_id == "f67f0615-6c77-bf42-d136-e4892be0764c" {
+                assert!(
+                    matches!(&row.outcome, Outcome::Failed {kind: FailureKind::Assertion, message}
+                    if message.contains(":2: unrecognized C#")),
+                    "{row:?}"
+                );
+            } else {
+                assert_eq!(row, original);
+            }
+        }
+        fs::write(&path, &valid)?;
+        assert_eq!(evaluate(&path), rows);
+        assert_eq!(fs::read_to_string(&path)?, valid);
+    }
+    Ok(())
+}

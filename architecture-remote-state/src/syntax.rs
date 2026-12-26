@@ -7,6 +7,15 @@ fn text<'a>(source: &'a str, node: Node<'_>) -> &'a str {
 }
 static FORMAT: LazyLock<Regex> = LazyLock::new(|| Regex::new(r"\p{Cf}").unwrap());
 
+// The grammar recognizes only a subset of format continuations. Preserve
+// byte offsets for the tree, then validate and look up names in the original.
+fn grammar_view(source: &str, directive: bool) -> Cow<'_, str> {
+    FORMAT.replace_all(source, |m: &regex::Captures<'_>| {
+        let ch = &m[0];
+        policy::format_mask(ch.len(), ch == "\u{feff}", directive)
+    })
+}
+
 // Unicode categories classify one decoded character. The C# grammar supplies
 // the token boundaries and expression structure.
 static LETTER: LazyLock<Regex> = LazyLock::new(|| Regex::new(r"[\p{L}\p{Nl}]").unwrap());
@@ -332,7 +341,7 @@ fn argument<T>(
     project: impl FnOnce(&str, Node<'_>) -> Result<T, &'static str>,
 ) -> Result<T, &'static str> {
     let source = format!("#if {arg}\n");
-    let tree = parse_view(parser, &source)?;
+    let tree = parse_view(parser, &grammar_view(&source, true))?;
     let root = tree.root_node();
     let expr = root
         .named_child(0)
@@ -537,16 +546,7 @@ pub fn parse(source: &str) -> Result<Tree, (usize, String)> {
     parser
         .set_language(&tree_sitter_c_sharp::LANGUAGE.into())
         .map_err(|e| (1, e.to_string()))?;
-    let mut view = FORMAT
-        .replace_all(source, |m: &regex::Captures<'_>| {
-            let ch = &m[0];
-            if ch == "\u{feff}" {
-                " ".repeat(ch.len())
-            } else {
-                "_".repeat(ch.len())
-            }
-        })
-        .into_owned();
+    let mut view = grammar_view(source, false).into_owned();
     if source.contains('#') {
         active_view(&mut parser, source, &mut view)
             .map_err(|(line, msg)| (line, msg.to_owned()))?;

@@ -47,9 +47,13 @@ In directive names supplied to `#define`, `#undef`, `#if` and `#elif`,
 each decoded character must fit a single non-surrogate UTF-16 code unit.
 Letters, letter numbers and underscore can start a name. Decimal digits,
 nonspacing and spacing combining marks, connector punctuation and format
-characters can also continue one. The parser checks each identifier before
-removing format characters or looking up its value. Both operands of a
-condition are checked even when the first determines the result.
+characters can also continue one. The grammar sees a byte-width-preserving
+view of both the full file and each separate directive argument. In the
+argument view each literal format character occupies its original number
+of bytes as underscores. The resulting spans index the original text.
+The parser checks the decoded characters before removing format characters
+or looking up the name. Both operands of a condition are checked even
+when the first determines the result.
 
 Invocation recognition follows syntax
 nodes, method-local declarations and initializer chains with cycle detection.
@@ -87,6 +91,8 @@ boundary checks, argument eligibility, symbol position, value selection,
 decoded boolean precedence, symbol changes and passive directive names.
 For directive identifiers it verifies ASCII eligibility and the UTF-16
 range and position rules given the non-ASCII character categories.
+It also verifies the mask bytes and width for two-, three- and four-byte
+format characters given their width, BOM status and parsing context.
 
 Run locked Rust tests in this directory
 and use the [strict workflow command](../.github/workflows/architecture-remote-state.yml)
