@@ -131,6 +131,16 @@ pub fn launch_observed(route: OutputRoute, settings: bool) -> (known: bool)
     settings && !matches!(route, OutputRoute::Unknown)
 }
 
+// The private trace must match the installation and the selected pipe
+// before this decision. Without an observed interval require the suffix.
+pub fn retire_copy(copies: usize, observed: bool, suffix: bool) -> (remove: bool)
+    ensures
+        remove == (copies == 1 && (observed || suffix)),
+        copies != 1 ==> !remove,
+{
+    copies == 1 && (observed || suffix)
+}
+
 // An exit stop seals the image but does not report the final wait status.
 pub fn pending_muxer_exit(recipient: bool, exit_stop: bool, terminal: bool) -> (pending: bool)
     ensures
@@ -138,6 +148,24 @@ pub fn pending_muxer_exit(recipient: bool, exit_stop: bool, terminal: bool) -> (
         recipient && exit_stop && !pending ==> terminal,
 {
     recipient && exit_stop && !terminal
+}
+
+// A forwarded target must have an observed directory matching the project.
+// A direct launch inherits the current_dir supplied by the caller.
+pub fn project_bound(forwarded: bool, observed: bool, same: bool) -> (bound: bool)
+    ensures
+        bound == (!forwarded || (observed && same)),
+        bound && forwarded ==> observed && same,
+{
+    !forwarded || (observed && same)
+}
+
+// A relay is accounted for only on the path to the unique recipient.
+// Terminal success is required even when the relay's parent returned zero.
+pub fn relays_complete(relays: usize, ancestors: usize, successful: bool) -> (complete: bool)
+    ensures complete == (relays == ancestors && successful),
+{
+    relays == ancestors && successful
 }
 
 // Only a known helper can be classified from an exit stop alone.

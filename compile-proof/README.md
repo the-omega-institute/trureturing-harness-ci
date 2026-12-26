@@ -32,7 +32,11 @@ the Rust driver, a Rust framework resolver, the SDK-generated runtime
 configuration for the Engine target, and the SDK's native nethost library
 with its license and notices. The packager obtains the host pack version,
 platform and SDK path from MSBuild. Assemble the archive twice and compare
-compressed bytes before upload.
+compressed bytes before upload. In the same workflow, unpack the release
+into a private directory and run both installed commands against an empty
+host using direct launch, exec forwarding, missing source and recovery.
+Check the compiler records, both streams and the restored installation.
+The separate Cargo command suite uses Rust doubles for external commands.
 
 ## Execution and evidence
 
@@ -63,7 +67,10 @@ the same request count. Count recipients separately from concurrent
 inventory helpers. For a launcher that forks, require exactly one
 recipient and enough exit observations to classify every job. Require
 the child's successful exit, matching executable, working directory,
-both output routes and runtime settings. Check the child's PID-specific
+both output routes and runtime settings. A non-muxer carrying the intact
+request may relay it only as a successful ancestor of the unique recipient.
+A tagged sibling, incomplete relay or failed relay blocks admission.
+Check the child's PID-specific
 trace against the observed root. If no trace is available, require a
 host/fxr directory there. A trace alone cannot authorize this path.
 An extra argument keyed to the driver PID distinguishes a forwarded
@@ -77,7 +84,14 @@ original arguments. When exec stops are
 unavailable, Linux and macOS can also sample the live child. Check that
 the executable path agrees before and after a sample, then bind the
 observation to the final installation. Never use stdout to select a
-library.
+library. Forwarded execs must also match the physical project directory.
+Linux reads it at the exec stop or live sample. Darwin uses the direct
+child's vnode path and checks argv during the live environment sample.
+A different tagged muxer trace can veto a final exec before restore.
+A trace alone cannot prove a waiting child's exit status. Darwin does not
+supply Linux fork stops. A wait without a confirmed target fails closed.
+Clearing the trace can also leave inventory bytes indistinguishable from
+caller diagnostics.
 
 A direct muxer inherits the driver's pipes and policy. For a forwarded
 muxer compare each of fd 1 and fd 2 with both captured pipes. Remove
@@ -106,7 +120,11 @@ complete copy per observed interval, including overlapping intervals on a
 shared pipe. Count each complete byte range once. An identical inventory
 between requests stays on its original stream along with any surrounding
 diagnostics, including non-UTF-8 text.
-A failed launch without a confirmed successful muxer passes through unchanged.
+If the reference resolver fails, retain its actual failure. Remove only
+one complete inventory identified by the recipient's own trace and pipe,
+inside the observed interval or at the end of the stream without an
+interval. Preserve ambiguous copies. A failed launch without a confirmed
+successful muxer passes through unchanged.
 
 On Linux a launcher can exit without waiting for its muxer. The captured
 pipes can both reach EOF between the muxer's exit stop and its final

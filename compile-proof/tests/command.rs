@@ -26,9 +26,17 @@ fn main() {
         assert_eq!(Path::new(&env::args_os().nth(1).unwrap()), Path::new(&root));
         let case = env::var("CASE").unwrap();
         assert!(!case.starts_with("opaque") && !case.starts_with("unknown route"));
+        assert!(!matches!(
+            case.as_str(),
+            "other tagged call" | "shifted exec" | "waiting shifted"
+        ));
         #[cfg(target_os = "linux")]
         check_roll_forward(&case);
         if env::args().nth(2).as_deref() == Some("--list-runtimes") {
+            if case.starts_with("missing library") {
+                std::io::stderr().write_all(b"resolver\xfe").unwrap();
+                process::exit(2);
+            }
             if !case.starts_with("no framework") {
                 print!("{}", inventory(&root));
             }
@@ -43,8 +51,7 @@ fn main() {
     }
     if Path::new(&env::args_os().next().unwrap())
         .file_name()
-        .unwrap()
-        == "dotnet"
+        .is_some_and(|name| name == "dotnet" || name == "dispatcher")
     {
         mock_compiler();
     }
@@ -497,6 +504,8 @@ fn forwarded(cli: &Path, bin: &Path, host: &Path, scratch: &Path) {
     let opaque = proxy.join("opaque");
     fs::create_dir(&opaque).unwrap();
     fs::copy(env::current_exe().unwrap(), opaque.join("dotnet")).unwrap();
+    #[cfg(target_os = "linux")]
+    fs::copy(env::current_exe().unwrap(), proxy.join("dispatcher")).unwrap();
     let log = proxy.join("log");
     let run = |case: &str, code: i32, stdout: &[u8], stderr: &[u8], steps: &str| {
         #[cfg(target_os = "linux")]
@@ -641,6 +650,41 @@ fn forwarded(cli: &Path, bin: &Path, host: &Path, scratch: &Path) {
         run(case, 2, b"out\xff\x00tail", &diagnostics, "");
     }
     run("unobserved FIFO", 2, b"", unidentified, "");
+    run("shifted exec", 2, b"", unidentified, "");
+    // No job interval identifies which of two tagged traces owns this copy.
+    run(
+        "other tagged call",
+        2,
+        inventory(bin.to_str().unwrap()).as_bytes(),
+        unidentified,
+        "",
+    );
+    #[cfg(target_os = "linux")]
+    run("waiting shifted", 2, b"", unidentified, "");
+    let library_error = b"proxy\nresolver\xfe";
+    let list = inventory(bin.to_str().unwrap());
+    run("missing library", 2, b"", library_error, "");
+    run(
+        "missing library prefix",
+        2,
+        // Without a stopped exec boundary both identical copies are
+        // ambiguous. Neither may be removed from the public stream.
+        &[
+            b"public\0\xff".as_slice(),
+            list.repeat(if cfg!(target_os = "linux") { 1 } else { 2 })
+                .as_bytes(),
+        ]
+        .concat(),
+        library_error,
+        "",
+    );
+    run(
+        "missing library ambiguous",
+        2,
+        list.repeat(2).as_bytes(),
+        library_error,
+        "",
+    );
     #[cfg(target_os = "linux")]
     for case in [
         "waiting two requests",
@@ -672,6 +716,13 @@ fn forwarded(cli: &Path, bin: &Path, host: &Path, scratch: &Path) {
     #[cfg(target_os = "linux")]
     {
         fs::create_dir_all(bin.join("host/fxr")).unwrap();
+        run(
+            "missing library untraced",
+            2,
+            list.as_bytes(),
+            library_error,
+            "",
+        );
         run(
             "waiting parallel untraced",
             2,
@@ -875,11 +926,18 @@ fn forwarded(cli: &Path, bin: &Path, host: &Path, scratch: &Path) {
         for case in [
             "waiting incomplete exec",
             "waiting nested",
+            "waiting sibling chain",
+            "waiting failed chain",
             "unjoined pending exec",
         ] {
             run(case, 2, b"", unidentified, "");
         }
-        for case in ["waiting", "unjoined"] {
+        for case in [
+            "waiting",
+            "unjoined",
+            "waiting chain",
+            "waiting script chain",
+        ] {
             run(case, 0, format!(
                 "{RESTORE}{BAN_ERROR}{BAN_ERROR}EXPECTED_DIAGNOSTIC {{\"proof\":\"{BAN}\",\"diagnostic\":\"RS0030\",\"status\":\"matched\",\"raw_exit\":1}}\n"
             ).as_bytes(), b"", "restore\nbuild\n");
@@ -1326,7 +1384,6 @@ fn check_roll_forward(case: &str) {
 }
 
 fn probe_args(args: &[String]) -> &[String] {
-    #[cfg(target_os = "linux")]
     if let [flag, tag] = args
         && flag == "--list-runtimes"
     {
@@ -1362,6 +1419,20 @@ fn mock_compiler() -> ! {
     let cap = env::var("PROOF").unwrap() == CAP;
     let project = if cap { CAP_PROJECT } else { BAN_PROJECT };
     let args: Vec<_> = env::args().skip(1).collect();
+    #[cfg(target_os = "linux")]
+    if env::current_exe().unwrap().ends_with("dispatcher") {
+        let mut target = Command::new(Path::new(&bin).join("dotnet"));
+        if case == "waiting sibling chain" {
+            process::exit(0);
+        }
+        target.args(args.strip_prefix(&["relay.sh".into()]).unwrap_or(&args));
+        let code = target.status().unwrap().code().unwrap();
+        process::exit(if case == "waiting failed chain" {
+            73
+        } else {
+            code
+        });
+    }
     #[cfg(target_os = "linux")]
     if args.first().is_some_and(|arg| arg == "dispatch") {
         // An independent Rust dispatcher may defer or wait for a request.
@@ -1428,6 +1499,40 @@ fn mock_compiler() -> ! {
                 process::exit(0);
             }
             let mut target = Command::new(Path::new(&bin).join("dotnet"));
+            if matches!(case.as_str(), "shifted exec" | "waiting shifted") {
+                target.current_dir(&bin);
+            }
+            #[cfg(target_os = "linux")]
+            if case.ends_with(" chain") {
+                target = Command::new(Path::new(&bin).join("forwarder/dispatcher"));
+                if case == "waiting script chain" {
+                    target.arg("relay.sh");
+                }
+                if case == "waiting sibling chain" {
+                    assert!(target.args(&args).status().unwrap().success());
+                    target = Command::new(Path::new(&bin).join("dotnet"));
+                }
+                if case == "waiting failed chain" {
+                    assert_eq!(target.args(&args).status().unwrap().code(), Some(73));
+                    process::exit(0);
+                }
+            }
+            if case == "other tagged call" {
+                let dir = env::var_os("DOTNET_HOST_TRACEFILE").unwrap();
+                fs::write(
+                    Path::new(&dir).join("dotnet.1.log"),
+                    format!("--- Invoked dotnet [version: 10] main = {{\ndotnet\n--list-runtimes\n{}\n}}\n{}", args[1], inventory_trace(&bin)),
+                ).unwrap();
+                // The earlier request used a hidden pipe. A complete public
+                // inventory from the final exec must still not authorize work.
+            }
+            if case == "missing library prefix" {
+                std::io::stdout().write_all(b"public\0\xff").unwrap();
+                std::io::stdout()
+                    .write_all(inventory(&bin).as_bytes())
+                    .unwrap();
+                std::io::stdout().flush().unwrap();
+            }
             if matches!(case.as_str(), "waiting static" | "exec static") {
                 // An independent inventory command ignores the forwarded request.
                 target.arg("--list-runtimes");
@@ -1680,7 +1785,9 @@ fn mock_compiler() -> ! {
         };
         if !matches!(
             case.as_str(),
-            "waiting untraced failure tail" | "waiting parallel untraced"
+            "waiting untraced failure tail"
+                | "waiting parallel untraced"
+                | "missing library untraced"
         ) && !case.starts_with("unjoined untraced")
             && !(case == "waiting split untraced" && args.len() == 2)
         {
@@ -1698,6 +1805,9 @@ fn mock_compiler() -> ! {
                 .unwrap_err();
             assert_eq!(error.raw_os_error(), Some(libc::ENOSPC));
         } else if !case.starts_with("no framework") && case != "truncated" {
+            print!("{}", inventory(&bin));
+        }
+        if case == "missing library ambiguous" {
             print!("{}", inventory(&bin));
         }
         if case == "unjoined failed" {

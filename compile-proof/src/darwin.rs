@@ -27,6 +27,32 @@ fn pipe(pid: i32, fd: i32) -> io::Result<PipeInfo> {
     Ok(unsafe { info.assume_init() })
 }
 
+pub(super) fn working_directory(pid: u32) -> Option<std::path::PathBuf> {
+    use std::os::unix::ffi::OsStrExt;
+
+    let mut info = std::mem::MaybeUninit::<libc::proc_vnodepathinfo>::zeroed();
+    let len = size_of::<libc::proc_vnodepathinfo>() as i32;
+    // SAFETY: query only our live child into the matching libproc structure.
+    let n = unsafe {
+        libc::proc_pidinfo(
+            pid as i32,
+            libc::PROC_PIDVNODEPATHINFO,
+            0,
+            info.as_mut_ptr().cast(),
+            len,
+        )
+    };
+    if n != len {
+        return None;
+    }
+    // SAFETY: libproc returned the complete integer/byte structure.
+    let info = unsafe { info.assume_init() };
+    let path = info.pvi_cdir.vip_path.as_flattened();
+    let end = path.iter().position(|&byte| byte == 0)?;
+    let bytes: Vec<_> = path[..end].iter().map(|&byte| byte as u8).collect();
+    Some(std::ffi::OsStr::from_bytes(&bytes).into())
+}
+
 impl Forwarding {
     pub(super) fn output_route(
         pid: u32,
@@ -69,11 +95,14 @@ impl Forwarding {
             .split_first_chunk::<4>()
             .ok_or(io::ErrorKind::InvalidData)?;
         let argc = u32::from_ne_bytes(*count) as usize;
-        let mut fields = data
-            .split(|b| *b == 0)
-            .skip(1)
-            .skip_while(|s| s.is_empty())
-            .skip(argc);
+        let mut fields = data.split(|b| *b == 0).skip(1).skip_while(|s| s.is_empty());
+        if argc != 3
+            || fields.next().is_none()
+            || fields.next() != Some(b"--list-runtimes".as_slice())
+            || fields.next() != Some(super::probe_tag().as_bytes())
+        {
+            return Err(io::ErrorKind::InvalidData.into());
+        }
         let mut settings = RollForward::default();
         let first = fields
             .next()

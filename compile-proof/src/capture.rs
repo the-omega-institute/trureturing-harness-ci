@@ -43,8 +43,6 @@ struct Launcher {
     #[cfg(target_os = "linux")]
     forks: Vec<LaunchChild>,
     #[cfg(target_os = "linux")]
-    exec_cwd: Option<PathBuf>,
-    #[cfg(target_os = "linux")]
     waiting: bool,
     #[cfg(target_os = "linux")]
     incomplete: bool,
@@ -104,6 +102,8 @@ pub struct Forwarding {
     pub error_route: OutputRoute,
     settings: Option<RollForward>,
     observed_host: Option<PathBuf>,
+    target: Option<u32>,
+    cwd: Option<PathBuf>,
     probe_span: Option<std::ops::Range<usize>>,
     pub outer: Option<OuterFailure>,
 }
@@ -201,9 +201,57 @@ impl Forwarding {
             error_route: Self::output_route(pid, 2, pipes).unwrap_or(OutputRoute::Unknown),
             settings: Self::roll_forward(pid).ok(),
             observed_host: Some(host),
+            target: Some(pid),
+            #[cfg(target_os = "linux")]
+            cwd: std::fs::read_link(format!("/proc/{pid}/cwd")).ok(),
+            #[cfg(target_os = "macos")]
+            cwd: darwin::working_directory(pid),
             probe_span: None,
             outer: None,
         }
+    }
+
+    // A failed resolver cannot supply a reference list. Use only the
+    // bound target's private trace and captured interval. Leave conflicting
+    // or incomplete bytes intact, and never scan the resolver's diagnostics.
+    fn retire_traced(&self, output: &mut Output, dir: Option<&Path>, root: &Path, pid: u32) {
+        let pid = self.target.unwrap_or(pid);
+        let Some(trace) = dir.and_then(|d| host_trace(&d.join(format!("dotnet.{pid}.log")))) else {
+            return;
+        };
+        if observed_root(&trace).as_deref() != Some(root) {
+            return;
+        }
+        let Some(rows) = traced_inventory(&trace) else {
+            return;
+        };
+        let Some(pipe) = destination(self.route, &mut output.stdout, &mut output.stderr) else {
+            return;
+        };
+        let span = self.probe_span.clone().unwrap_or(0..pipe.len());
+        let Some(bytes) = pipe.get(span.clone()) else {
+            return;
+        };
+        let copies = inventory_spans(bytes, &rows, 1);
+        if let Some(one) = copies.first()
+            && crate::policy::retire_copy(
+                copies.len(),
+                self.probe_span.is_some(),
+                one.end == bytes.len(),
+            )
+        {
+            pipe.drain(span.start + one.start..span.start + one.end);
+        }
+    }
+
+    fn project_matches(&self, cwd: &Path) -> bool {
+        crate::policy::project_bound(
+            self.observed_host.is_some(),
+            self.cwd.is_some(),
+            self.cwd
+                .as_ref()
+                .is_some_and(|path| cwd.canonicalize().as_ref().ok() == Some(path)),
+        )
     }
 
     // Bind observations to the final muxer. A snapshot of an intermediate
@@ -263,6 +311,39 @@ fn observed_root(trace: &[u8]) -> Option<PathBuf> {
         }
     }
     None
+}
+
+// A launcher may wait for one muxer before replacing itself with another.
+// Without fork events, a second tagged invocation is still a veto. It
+// cannot establish a recipient, its status, or the writer of any bytes.
+fn other_request(dir: &Path, pid: u32) -> Option<bool> {
+    let ours = format!("dotnet.{pid}.log");
+    let tag = probe_tag();
+    let mut remaining = LIMIT;
+    for entry in std::fs::read_dir(dir).ok()? {
+        let path = entry.ok()?.path();
+        let name = path.file_name()?.to_str()?;
+        if name == ours || !name.starts_with("dotnet.") {
+            continue;
+        }
+        name.strip_prefix("dotnet.")?
+            .strip_suffix(".log")?
+            .parse::<u32>()
+            .ok()?;
+        let trace = host_trace(&path)?;
+        remaining = remaining.checked_sub(trace.len())?;
+        let mut lines = trace.split(|&b| b == b'\n');
+        if lines
+            .any(|line| line.starts_with(b"--- Invoked dotnet [") && line.ends_with(b" main = {"))
+            && lines.next().is_some()
+            && lines.next() == Some(b"--list-runtimes".as_slice())
+            && lines.next() == Some(tag.as_bytes())
+            && lines.next() == Some(b"}".as_slice())
+        {
+            return Some(true);
+        }
+    }
+    Some(false)
 }
 
 // A trace can account for private output even if no observed process
@@ -500,7 +581,6 @@ impl Launcher {
     }
 }
 
-#[cfg(target_os = "linux")]
 fn probe_tag() -> String {
     // A single trailing argument is ignored by the pinned .NET 10
     // --list-runtimes parser. Bind a forwarded argv to this invocation
@@ -510,11 +590,24 @@ fn probe_tag() -> String {
 
 #[cfg(target_os = "linux")]
 fn forwarded_probe(pid: u32) -> Option<bool> {
+    probe_arguments(pid, false)
+}
+
+#[cfg(target_os = "linux")]
+fn probe_arguments(pid: u32, relay: bool) -> Option<bool> {
     let tag = probe_tag();
     let expected = format!("--list-runtimes\0{tag}\0");
     let args = std::fs::read(format!("/proc/{pid}/cmdline")).ok()?;
     let tail = args.splitn(2, |&b| b == 0).nth(1)?;
-    if tail == expected.as_bytes() {
+    // An interpreter receives the script path before the original arguments.
+    // Only a non-muxer may carry this prefix. Require a single intact pair.
+    let prefix = tail.strip_suffix(expected.as_bytes());
+    if tail == expected.as_bytes()
+        || (relay
+            && prefix.is_some_and(|p| {
+                p.ends_with(&[0]) && !p.split(|&b| b == 0).any(|word| word == tag.as_bytes())
+            }))
+    {
         Some(true)
     } else if tail.split(|&b| b == 0).any(|word| word == tag.as_bytes()) {
         None
@@ -527,13 +620,15 @@ fn forwarded_probe(pid: u32) -> Option<bool> {
 #[derive(Default)]
 struct LaunchChild {
     pid: i32,
+    // Index in the append-only job list. A completed PID can be reused.
+    parent: Option<usize>,
+    relay: bool,
     started: bool,
     done: bool,
     succeeded: bool,
     uncertain: bool,
     start: Option<usize>,
     end: Option<[usize; 2]>,
-    cwd: Option<PathBuf>,
     forwarding: Forwarding,
 }
 
@@ -543,11 +638,11 @@ impl LaunchChild {
         libc::PTRACE_O_TRACEEXEC | libc::PTRACE_O_TRACEFORK | libc::PTRACE_O_TRACEVFORK;
 
     // Only a creation event in this invocation can register a child.
-    fn from_fork(parent: i32) -> io::Result<Self> {
+    fn from_fork(pid: i32, parent: Option<usize>) -> io::Result<Self> {
         let mut child: libc::c_ulong = 0;
         // SAFETY: the stopped parent reported a fork or vfork. The kernel
         // writes the PID of its automatically stopped child to this word.
-        if unsafe { libc::ptrace(libc::PTRACE_GETEVENTMSG, parent, 0usize, &mut child) } < 0 {
+        if unsafe { libc::ptrace(libc::PTRACE_GETEVENTMSG, pid, 0usize, &mut child) } < 0 {
             return Err(io::Error::last_os_error());
         }
         if child == 0 || child > i32::MAX as libc::c_ulong {
@@ -555,6 +650,7 @@ impl LaunchChild {
         }
         Ok(Self {
             pid: child as i32,
+            parent,
             ..Self::default()
         })
     }
@@ -584,6 +680,7 @@ impl LaunchChild {
         &mut self,
         pipes: [i32; 2],
         output: &[Pipe; 2],
+        index: usize,
         jobs: &mut Vec<Self>,
     ) -> io::Result<()> {
         if self.done {
@@ -636,21 +733,28 @@ impl LaunchChild {
             status >> 16,
             libc::PTRACE_EVENT_FORK | libc::PTRACE_EVENT_VFORK
         ) {
-            jobs.push(Self::from_fork(self.pid)?);
+            jobs.push(Self::from_fork(self.pid, Some(index))?);
             signal = 0;
         } else if status >> 16 == libc::PTRACE_EVENT_EXEC {
             signal = 0;
             self.forwarding = Forwarding::default();
-            self.cwd = None;
             let pid = self.pid as u32;
-            self.uncertain = match (executable(pid), forwarded_probe(pid)) {
-                (Some(path), Some(true)) if path.file_name().is_some_and(|n| n == "dotnet") => {
-                    self.cwd = std::fs::read_link(format!("/proc/{pid}/cwd")).ok();
-                    self.forwarding = Forwarding::sample_target(pid, pipes, path);
-                    false
+            self.relay = false;
+            self.uncertain = if let Some(path) = executable(pid) {
+                let muxer = path.file_name().is_some_and(|n| n == "dotnet");
+                match probe_arguments(pid, !muxer) {
+                    Some(true) if muxer => {
+                        self.forwarding = Forwarding::sample_target(pid, pipes, path);
+                        false
+                    }
+                    Some(tagged) => {
+                        self.relay = tagged;
+                        false
+                    }
+                    None => true,
                 }
-                (Some(_), Some(false)) => false,
-                _ => true,
+            } else {
+                true
             };
             let index = usize::from(self.forwarding.route == OutputRoute::Stderr);
             self.start = Self::positions(pipes, output).map(|offsets| offsets[index]);
@@ -676,19 +780,40 @@ impl Launcher {
     fn pending_muxer_exit(&self) -> bool {
         self.forks.iter().any(|child| {
             crate::policy::pending_muxer_exit(
-                child.forwarding.observed_host.is_some(),
+                child.relay || child.forwarding.observed_host.is_some(),
                 child.end.is_some(),
                 child.done,
             )
         })
     }
 
+    // Fork records precede their descendants. Walk only the ancestry of
+    // this recipient. A tagged sibling or a failing relay cannot be used
+    // to explain away another possible request.
+    fn relays_confirmed(&self, recipient: &LaunchChild) -> bool {
+        let mut parent = recipient.parent;
+        let mut ancestors = 0;
+        let mut relays = 0;
+        let mut successful = true;
+        for (index, child) in self.forks.iter().enumerate().rev() {
+            if child.relay {
+                relays += 1;
+                successful &= child.done && child.succeeded;
+            }
+            if Some(index) == parent {
+                ancestors += usize::from(child.relay);
+                parent = child.parent;
+            }
+        }
+        crate::policy::relays_complete(relays, ancestors, successful)
+    }
+
     fn classified_children(&self) -> bool {
-        // A helper's exit stop seals its final image. A recipient also
-        // needs its terminal status before the proof can proceed.
+        // A helper's exit stop seals its final image. Relays and recipients
+        // also need their terminal statuses before the proof can proceed.
         self.forks.iter().all(|child| {
             crate::policy::launch_child_complete(
-                child.forwarding.observed_host.is_some(),
+                child.relay || child.forwarding.observed_host.is_some(),
                 child.uncertain,
                 child.end.is_some(),
                 child.done,
@@ -714,7 +839,6 @@ impl Launcher {
                 pid: self.pid as i32,
                 done: true,
                 succeeded: output.status.success(),
-                cwd: self.exec_cwd.take(),
                 forwarding: std::mem::take(&mut self.forwarding),
                 ..LaunchChild::default()
             });
@@ -731,10 +855,13 @@ impl Launcher {
         let complete = crate::policy::launch_complete(self.incomplete, self.classified_children());
         let mut requests = self
             .forks
-            .iter_mut()
-            .filter(|child| child.forwarding.observed_host.is_some());
-        let child = requests.next()?;
+            .iter()
+            .enumerate()
+            .filter(|(_, child)| child.forwarding.observed_host.is_some());
+        let (index, child) = requests.next()?;
         let count = 1 + requests.count();
+        let complete = complete && self.relays_confirmed(child);
+        let child = &mut self.forks[index];
         let sample = &mut child.forwarding;
         let host = sample.observed_host.as_ref()?;
         let root = host.parent()?.to_owned();
@@ -742,7 +869,7 @@ impl Launcher {
             trace_dir.and_then(|dir| host_trace(&dir.join(format!("dotnet.{}.log", child.pid))));
         let captured = matches!(sample.route, OutputRoute::Visible | OutputRoute::Stderr);
         let identified = (!captured || sample.probe_span.is_some())
-            && child.cwd.as_ref() == Some(&cwd.canonicalize().ok()?)
+            && sample.project_matches(cwd)
             && match trace {
                 Some(bytes) => observed_root(&bytes).as_ref() == Some(&root),
                 None => root.join("host/fxr").is_dir(),
@@ -880,7 +1007,7 @@ impl Launcher {
         }
         for child in targets {
             if !child.succeeded
-                || child.cwd.as_ref() != Some(&cwd)
+                || child.forwarding.cwd.as_ref() != Some(&cwd)
                 || child.forwarding.route == OutputRoute::Unknown
                 || child.forwarding.error_route == OutputRoute::Unknown
                 || child.forwarding.observed_host != first.observed_host
@@ -922,8 +1049,8 @@ impl Launcher {
 
     fn observe(&mut self, pipes: [i32; 2], output: &[Pipe; 2]) -> io::Result<()> {
         let mut jobs = Vec::new();
-        for child in &mut self.forks {
-            child.poll(pipes, output, &mut jobs)?;
+        for (index, child) in self.forks.iter_mut().enumerate() {
+            child.poll(pipes, output, index, &mut jobs)?;
         }
         self.forks.extend(jobs);
         // SAFETY: wait for stops only, on our direct child. Do not consume
@@ -961,7 +1088,7 @@ impl Launcher {
             libc::PTRACE_EVENT_FORK | libc::PTRACE_EVENT_VFORK
         );
         if fork {
-            self.forks.push(LaunchChild::from_fork(pid)?);
+            self.forks.push(LaunchChild::from_fork(pid, None)?);
             self.waiting = true;
         } else if exec {
             // Retain earlier jobs. finish_exec adds this image to their count.
@@ -978,8 +1105,7 @@ impl Launcher {
                 && path.file_name().is_some_and(|name| name == "dotnet")
             {
                 self.forwarding = Forwarding::sample(self.pid, pipes, path);
-                if self.forwarding.observed_host.is_some() && !self.forks.is_empty() {
-                    self.exec_cwd = std::fs::read_link(format!("/proc/{pid}/cwd")).ok();
+                if self.forwarding.observed_host.is_some() {
                     let index = usize::from(self.forwarding.route == OutputRoute::Stderr);
                     let start = LaunchChild::positions(pipes, output).map(|offsets| offsets[index]);
                     self.forwarding.probe_span = start.map(|n| n..n);
@@ -1034,7 +1160,6 @@ pub fn launch(cwd: &Path, engine: &Path, interrupted: &AtomicUsize) -> Result<La
         .current_dir(cwd)
         .env("ProofEngineAssembly", engine)
         .arg("--list-runtimes");
-    #[cfg(target_os = "linux")]
     command.arg(probe_tag());
     if let Some(dir) = &trace {
         command
@@ -1115,6 +1240,25 @@ pub fn launch(cwd: &Path, engine: &Path, interrupted: &AtomicUsize) -> Result<La
                 forwarding,
             });
         }
+        let retire = |output: &mut Output| {
+            forwarding.retire_traced(output, trace_dir, dir, launcher.pid);
+        };
+        if !waiting && trace_dir.is_some_and(|d| other_request(d, launcher.pid) != Some(false)) {
+            reject_probe(&mut output, forwarding.route, trace_dir);
+            return Ok(Launch {
+                output,
+                root: None,
+                forwarding,
+            });
+        }
+        if !forwarding.project_matches(cwd) {
+            retire(&mut output);
+            return Ok(Launch {
+                output,
+                root: None,
+                forwarding,
+            });
+        }
         let resolve = || {
             let mut cmd = Command::new(&resolver);
             cmd.current_dir(cwd).arg(dir);
@@ -1123,6 +1267,7 @@ pub fn launch(cwd: &Path, engine: &Path, interrupted: &AtomicUsize) -> Result<La
         };
         let inventory = capture(resolve().arg("--list-runtimes"), None, interrupted)?;
         if !inventory.status.success() {
+            retire(&mut output);
             forwarding.append(&mut output, inventory);
             return Ok(Launch {
                 output,
