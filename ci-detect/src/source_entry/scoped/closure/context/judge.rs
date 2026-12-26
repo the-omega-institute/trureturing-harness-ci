@@ -1,4 +1,5 @@
-//! SL-030 materializes findings from the original current snapshot only.
+//! Delta checks read the original current snapshot. The author preflight
+//! supplies working text independently and shares only the text scanner.
 //! Neither shell words nor workflow documents are executed.
 use super::{DeltaRuleContext, Result, Snapshot};
 use crate::{
@@ -9,6 +10,8 @@ use crate::{
 };
 
 mod arguments;
+mod author;
+pub use author::scan_candidate_surface;
 mod shell;
 #[cfg(test)]
 mod tests;
@@ -25,6 +28,16 @@ impl DeltaRuleContext<'_> {
             |path| self.base_fact_affected(path),
         )
     }
+}
+
+fn scan_text(step: Step, text: &str) -> Result<Vec<Vec<u16>>> {
+    let mut messages = Vec::new();
+    match step {
+        Step::Yaml => yaml::scan(text, &mut messages)?,
+        Step::Shell => shell::scan(text, 1, &mut messages)?,
+        _ => return Err(INVALID.into()),
+    }
+    Ok(messages)
 }
 
 fn findings(
@@ -51,12 +64,7 @@ fn findings(
             Step::Affected => return Ok(affected(path).into()),
             Step::Yaml | Step::Shell => {
                 let text = process::strict(entry.bytes())?;
-                let mut messages = Vec::new();
-                if step == Step::Yaml {
-                    yaml::scan(text, &mut messages)?;
-                } else {
-                    shell::scan(text, 1, &mut messages)?;
-                }
+                let messages = scan_text(step, text)?;
                 rows.extend(messages.into_iter().map(|msg| Finding {
                     path: Some(path.encode_utf16().collect()),
                     message: Some(msg),

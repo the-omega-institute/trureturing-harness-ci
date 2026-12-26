@@ -6,8 +6,11 @@ report input, assembly loader or reader dependency.
 
 ## Caller contract
 
-1. Resolve inputs, select the actual cases and create a fresh invocation
-   directory in the runner. Propagate selection and enumeration errors directly.
+1. Export only when `TEST_RESULTS_DIRECTORY` is set and nonempty. Otherwise
+   execute and judge the cases directly without starting a writer or creating
+   report paths. For export, select the actual cases and create a fresh
+   invocation directory in the runner. Propagate selection and enumeration
+   errors directly.
    Pass the number of selected **rows**, including each theory case, to
    `Run::start`. Zero and counts above the signed 32-bit limit are rejected.
 2. Call `run.execute(|| ...)` once per case in selected order. Inside the
@@ -32,10 +35,53 @@ report input, assembly loader or reader dependency.
    file in that directory and persists it as `canonical.trx` without replacing
    existing evidence. On Unix the report uses ordinary file creation
    permissions subject to the caller's umask. Propagate I/O errors to the caller.
-5. A successful write returns counts even for failing tests. Only accept a run
-   if `summary.is_success()` and the runner's independent evidence checks
-   succeed. Retain a failing report for diagnostics. Recovery uses a new
-   invocation with actual execution of the selected cases.
+5. The runner decides the verdict from its observations. When exporting,
+   a successful write returns counts even for failing tests. Check that
+   the summary agrees with execution before reporting success. Retain a
+   failing report for diagnostics. Recovery uses a new invocation with
+   actual execution of the selected cases.
+
+## Explicit Assert.True text and process exceptions
+
+The [worktree checkout fact](https://github.com/the-omega-institute/trureturing-tools/blob/372fa6de8bc85967fceddb2be5e3226894c80fa1/tools/tests/StrataLint.ArchitectureTests/WorktreeCopyPolicyTests.cs#L8-L14)
+supplies decoded Git stdout to `Assert.True`. For that assertion use
+`Outcome::Failed { kind: FailureKind::AssertTrueWithMessage, message }`.
+Choose the kind from the call that produced the failure. An omitted argument
+uses the ordinary assertion diagnostic. Never infer the kind from the text.
+
+Only `AssertTrueWithMessage` accepts an explicitly empty string or whitespace
+alone. An empty string omits `Message`. A supplied stack still appears in
+`ErrorInfo`. With neither message nor stack, the writer omits `ErrorInfo`
+and retains the output streams, or an empty `Output` if both are absent.
+Nonempty text keeps all whitespace, including leading and trailing line breaks.
+
+For an ordinary fact that failed with an unhandled process exception, use
+`FailureKind::Win32Exception` or `FailureKind::TimeoutException` in
+`Outcome::Failed`. Supply the complete nonblank adapter message including
+the exception type. The writer adds no prefix. Each of these failures,
+including an assertion with empty text, counts as executed and failed.
+The runner decides the exit status independently of export.
+
+## Worktree copy timeouts
+
+The [copy policy](../architecture-copy-policy/src/git.rs) returns
+`Skipped { message }` on a Git timeout. Its [original fact and theory](https://github.com/the-omega-institute/trureturing-tools/blob/372fa6de8bc85967fceddb2be5e3226894c80fa1/tools/tests/StrataLint.ArchitectureTests/WorktreeCopyPolicyTests.cs#L6-L22)
+use ordinary xUnit attributes. The [process helper](https://github.com/the-omega-institute/trureturing-tools/blob/372fa6de8bc85967fceddb2be5e3226894c80fa1/tools/TestSupport/StrataLint.ProcessTestSupport/TestProcessRunner.cs#L57-L67)
+throws `Xunit.SkipException`, which these attributes report as a failed test.
+For these cases, map the observed reason to
+`Outcome::Failed { kind: FailureKind::SkipException, message }` and retain
+the raw reason for the runner. The writer adds `Xunit.SkipException : ` to
+the TRX message and encodes the diagnostic once. Supply a stack only if
+the execution produced one.
+
+Each such row contributes one to `total`, `executed` and `failed`. The run
+summary is `Failed`, even alongside passing rows. A genuine adapter skip
+uses `NotExecuted` and follows a different contract. Never infer either
+outcome from message text. For these copy cases, count the failure in the
+runner as well. A complete run with this failure and no execution fault
+returns 1 in both export modes. Decide from the actual observations.
+
+## Report
 
 The same ordered observations populate Results, TestDefinitions and
 TestEntries. Each invocation, settings object and execution has a new UUID.
@@ -54,8 +100,10 @@ Verus verification of the production functions in `src/policy.rs`. The
 contracts cover identifier and display structure, XML character eligibility,
 single-unit diagnostic escaping, the range and reconstruction of surrogate pairs,
 nonzero and fresh numeric identities, count limits, execution and completion
-predicates, timestamp order, outcome labels, occurrence counts and the
-all-passed summary. They assume the inputs supplied by the Rust caller.
+predicates, timestamp order, outcome labels, acceptance of blank diagnostics,
+message presence and content, text format selection, exception prefixes,
+occurrence counts and the all-passed summary. The Rust caller supplies the
+failure kind and the result of Unicode whitespace classification.
 Selection, execution, provenance of observations, UUID parsing and generation,
 platform clocks, hostname, XML rendering and file publication remain outside
 the proof. The runner owns the link between each trusted method and its ID.

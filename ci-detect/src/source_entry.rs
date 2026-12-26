@@ -28,7 +28,53 @@ type Result<T> = std::result::Result<T, String>;
 
 pub use capacity_audit::capacity_audit;
 pub use changed::read_changed_paths;
-pub use git::Prepared;
+pub use git::{Prepared, fixture_files};
+
+#[derive(Debug, PartialEq, Eq)]
+pub enum FixtureError {
+    Launch(String),
+    Timeout(String),
+    Invalid(String),
+}
+
+impl From<process::Failure> for FixtureError {
+    fn from(failure: process::Failure) -> Self {
+        if failure.timed_out {
+            Self::Timeout(failure.detail)
+        } else if failure.native_error.is_some() {
+            Self::Launch(failure.detail)
+        } else {
+            Self::Invalid(failure.detail)
+        }
+    }
+}
+
+impl From<String> for FixtureError {
+    fn from(message: String) -> Self {
+        Self::Invalid(message)
+    }
+}
+
+/// Bound both output pipes of a fixture's setup command. The caller owns
+/// command selection, isolation and the assertion on the exit status.
+pub fn fixture_setup(
+    root: &Path,
+    command: std::process::Command,
+    timeout: std::time::Duration,
+    limit: usize,
+) -> std::result::Result<i32, FixtureError> {
+    process::run_command(
+        root,
+        "git",
+        || Ok(command),
+        &[],
+        timeout,
+        process::Capture::Bounded(limit),
+        |r| process::bounded(r, limit),
+    )
+    .map(|output| output.code)
+    .map_err(FixtureError::from)
+}
 
 fn read_error(path: &Path, error: std::io::Error) -> String {
     use std::io::ErrorKind::*;

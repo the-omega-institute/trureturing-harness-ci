@@ -301,6 +301,99 @@ fn marker_bytes(f: &Fixture) {
     );
 }
 
+fn root_import_bytes(f: &Fixture) {
+    const B: &str = "D5/Dep/B.lean";
+    const DECOY: &str = "D5/Dep/.lean";
+    const BLOCKED: &str =
+        "SL-010 地层违规:G 工件的 import 闭包里有 I/E 事实:\n      D5/Dep/B.lean (generality: I)";
+    const DAMAGED: &str = "SL-010: invalid UTF-8 in root import";
+    f.write(FILE, HEADER);
+    let root = |tail: &[u8]| {
+        fs::write(f.root.join(FILE), [HEADER.as_bytes(), tail].concat()).unwrap();
+    };
+    f.write(B, "b\ngenerality: I\n");
+    root(b"import D5.Dep.B\n");
+    f.reject(BLOCKED);
+
+    // A broken edge must never query the file named by its intact prefix.
+    root(b"import D5.Dep.\xffB\n");
+    f.reject(DAMAGED);
+    f.write(DECOY, "decoy\ngenerality: E\n");
+    f.reject(DAMAGED);
+    fs::remove_file(f.root.join(DECOY)).unwrap();
+    f.reject(DAMAGED);
+
+    for tail in [
+        b"import \xffD5.Dep.B".as_slice(),
+        b"import\x1cD\xfe5.Dep.B\r",
+        b"import \tD5\xc0.Dep.B\r\n",
+        b"import\xc2\xa0D5.\xed\xa0\x80B",
+        b"import D5.Dep.B\xe2\x82",
+        b"-- \xff\rimport D5.Dep.\xffB\rdef x := 1",
+        b"import D5.\xff\nimport D5.Missing",
+    ] {
+        root(tail);
+        f.reject(DAMAGED);
+    }
+    for tail in [
+        b"-- import D5.Dep.\xffB".as_slice(),
+        b"import Mathlib.\xffB",
+        b"import D6.\xffB",
+        b"import D5X.\xffB",
+        b"import D5.Missing -- \xff",
+        b"import D5.Missing/-\xff-/",
+        b"import D5.Missing \xff",
+        b"import D5.Missing\r\xff",
+        b"import D5.Dep.\xef\xbf\xbdB",
+        b"public import D5.Dep.\xffB",
+        b" import D5.Dep.\xffB",
+        b"import\xffD5.Dep.B",
+    ] {
+        root(tail);
+        f.pass(7, 1, "G");
+    }
+    for decl in ["def", "theorem", "namespace", "lemma", "structure"] {
+        for newline in ["\n", "\r", "\r\n"] {
+            root(&[decl.as_bytes(), newline.as_bytes(), b"import D5.Dep.\xffB"].concat());
+            f.pass(if newline == "\r" { 7 } else { 8 }, 1, "G");
+        }
+    }
+    for tail in [
+        b"import D5.Dep.B -- \xff".as_slice(),
+        b"import D5.Dep.B\xef\xbf\xbd",
+        b"-- \xff\r\nimport D5.Dep.B",
+        b"import D5.Dep.B\rdef x := 0\rimport D5.Dep.\xffB",
+    ] {
+        root(tail);
+        f.reject(BLOCKED);
+    }
+    root(b"import D5.Dep.B\nimport D5.Dep.\xffC");
+    f.reject(&format!("{BLOCKED}\n      {DAMAGED}"));
+    root(b"import D5.Dep.\xffC\nimport D5.Dep.B");
+    f.reject(DAMAGED);
+    root(b"import D5.Dep.\xffB");
+    f.files(
+        &["absent", FILE, "later"],
+        1,
+        &format!("  ✗ absent  <- 文件不存在\n  ✗ {FILE}  <- {DAMAGED}\n  ✗ later  <- 文件不存在\n"),
+    );
+    fs::write(
+        f.root.join(FILE),
+        [
+            HEADER.replace("generality: G", "generality: I").as_bytes(),
+            b"import D5.Dep.\xffB",
+        ]
+        .concat(),
+    )
+    .unwrap();
+    f.pass(7, 1, "I");
+    root(b"import D5.Dep.B\n");
+    f.reject(BLOCKED);
+    f.write(B, "b\ngenerality: G\n");
+    f.pass(7, 1, "G");
+    println!("root import errors, token boundaries, declaration stop and recovery passed");
+}
+
 fn decoding(f: &Fixture) {
     let source = format!("{HEADER}import D5.B\n");
     let child = HEADER.replace("generality: G", "generality: I");
@@ -322,7 +415,7 @@ fn decoding(f: &Fixture) {
     f.write("D5/B.lean", &child);
     f.write(FILE, &format!("{source}import D5.C\n"));
     fs::write(f.root.join("D5/C.lean"), invalid).unwrap();
-    f.reject("SL-010: stream did not contain valid UTF-8");
+    f.reject("SL-010 地层违规:G 工件的 import 闭包里有 I/E 事实:\n      D5/B.lean (generality: I)\n      SL-010: stream did not contain valid UTF-8");
     f.write("D5/B.lean", HEADER);
     f.write("D5/C.lean", HEADER);
     f.pass(8, 1, "G");
@@ -606,6 +699,7 @@ fn main() {
         ("closure", closure),
         ("separators", separators),
         ("markers", marker_bytes),
+        ("root-import-bytes", root_import_bytes),
         ("decoding", decoding),
         ("files", file_limits),
         ("directories", directories),

@@ -1,0 +1,5 @@
+namespace Synthetic;
+internal static class InvocationConsumer
+{
+    internal static bool Resolve() => TargetType.Target(1);
+}

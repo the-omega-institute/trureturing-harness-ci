@@ -100,4 +100,288 @@ pub fn test_failure(code: Option<i32>) -> (failure: Option<i32>)
         None => Some(2),
     }
 }
+
+/// A single xUnit case. Theory rows can share the same method.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct Identity<'a> {
+    pub assembly: &'a str,
+    pub class_name: &'a str,
+    pub method_name: &'a str,
+    pub display_name: &'a str,
+    pub test_id: &'a str,
+}
+
+pub open spec fn same_method(a: Identity, b: Identity) -> bool {
+    a.assembly.spec_bytes() == b.assembly.spec_bytes() &&
+    a.class_name.spec_bytes() == b.class_name.spec_bytes() &&
+    a.method_name.spec_bytes() == b.method_name.spec_bytes()
+}
+
+fn matches_method(a: &Identity, b: &Identity) -> (yes: bool)
+    ensures yes == same_method(*a, *b)
+{
+    same_bytes(a.assembly.as_bytes(), b.assembly.as_bytes()) &&
+    same_bytes(a.class_name.as_bytes(), b.class_name.as_bytes()) &&
+    same_bytes(a.method_name.as_bytes(), b.method_name.as_bytes())
+}
+
+pub(crate) fn matches_next(plan: &[Identity], offset: usize, b: &Identity) -> (yes: bool)
+    ensures yes == (offset < plan.len()
+        && same_method(plan@[offset as int], *b)
+        && plan@[offset as int].display_name.spec_bytes() == b.display_name.spec_bytes()
+        && plan@[offset as int].test_id.spec_bytes() == b.test_id.spec_bytes())
+{
+    if offset >= plan.len() { return false; }
+    let a = &plan[offset];
+    matches_method(a, b) &&
+    same_bytes(a.display_name.as_bytes(), b.display_name.as_bytes()) &&
+    same_bytes(a.test_id.as_bytes(), b.test_id.as_bytes())
+}
+
+pub open spec fn first(rows: Seq<Identity>, i: int) -> bool {
+    forall|j:int| 0 <= j < i ==> !same_method(#[trigger] rows[j], rows[i])
+}
+
+fn first_row(rows: &[Identity], i: usize) -> (yes: bool)
+    requires i < rows.len(),
+    ensures yes == first(rows@, i as int)
+{
+    let mut j = 0usize;
+    while j < i
+        invariant j <= i < rows.len(),
+            forall|k:int| 0 <= k < j ==> !same_method(#[trigger] rows@[k], rows@[i as int]),
+        decreases i - j,
+    {
+        if matches_method(&rows[j], &rows[i]) { return false; }
+        j += 1;
+    }
+    true
+}
+
+pub open spec fn distinct(rows: Seq<Identity>, n: nat) -> nat
+    decreases n,
+{
+    if n == 0 { 0 } else {
+        distinct(rows, (n-1) as nat) + if first(rows, n-1) { 1nat } else { 0nat }
+    }
+}
+
+pub(crate) fn methods(rows: &[Identity]) -> (count: usize)
+    ensures count == distinct(rows@, rows.len() as nat),
+        count <= rows.len(), rows.len() > 0 ==> count > 0,
+{
+    let mut i = 0usize;
+    let mut n = 0usize;
+    while i < rows.len()
+        invariant n <= i <= rows.len(), i > 0 ==> n > 0,
+            n == distinct(rows@, i as nat),
+        decreases rows.len() - i,
+    {
+        if first_row(rows, i) { n += 1; }
+        i += 1;
+    }
+    n
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Outcome { Passed, Failed, Skipped, Error }
+
+pub(crate) fn executed(state: Outcome) -> (done: bool)
+    ensures done == (state is Passed || state is Failed)
+{
+    matches!(state, Outcome::Passed | Outcome::Failed)
+}
+
+pub open spec fn occurs(rows: Seq<Outcome>, n: int, value: Outcome) -> bool {
+    exists|j:int| 0 <= j < n && #[trigger] rows[j] == value
+}
+
+/// A failed test process returns before the unresolved hang check. Incomplete
+/// runs and infrastructure failures cannot be classified as assertion results.
+pub(crate) fn execution_exit(expected: usize, rows: &[Outcome]) -> (exit: Option<i32>)
+    ensures
+        exit.is_none() == (expected == 0 || rows.len() != expected),
+        expected > 0 && rows.len() == expected ==> exit == Some(
+            if occurs(rows@, rows.len() as int, Outcome::Error) { 2i32 }
+            else if occurs(rows@, rows.len() as int, Outcome::Failed) { 1i32 }
+            else if occurs(rows@, rows.len() as int, Outcome::Skipped) { 2i32 }
+            else { 0i32 }),
+        (exit == Some(0i32)) == (expected != 0 && rows.len() == expected &&
+            forall|j:int| 0 <= j < rows.len() ==> #[trigger] rows@[j] == Outcome::Passed),
+{
+    if expected == 0 || expected != rows.len() { return None; }
+    let mut i = 0usize;
+    let mut skipped = false;
+    let mut failed = false;
+    while i < rows.len()
+        invariant i <= rows.len(), expected > 0, expected == rows.len(),
+            failed == occurs(rows@, i as int, Outcome::Failed),
+            skipped == occurs(rows@, i as int, Outcome::Skipped),
+            !occurs(rows@, i as int, Outcome::Error),
+        decreases rows.len() - i,
+    {
+        match rows[i] {
+            Outcome::Passed => (),
+            Outcome::Failed => failed = true,
+            Outcome::Skipped => skipped = true,
+            Outcome::Error => return Some(2),
+        }
+        i += 1;
+    }
+    Some(if failed { 1 } else if skipped { 2 } else { 0 })
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(crate) enum Comparison {
+    Equal,
+    NotEqual,
+    Contains,
+    NotContains,
+}
+
+pub open spec fn match_at(text: Seq<u8>, needle: Seq<u8>, i: int) -> bool {
+    0 <= i && i + needle.len() <= text.len() && text.subrange(i, i + needle.len()) == needle
+}
+
+/// Check a substring of the case-folded field. Empty needles match at zero.
+pub(crate) fn contains_bytes(text: &[u8], needle: &[u8]) -> (found: bool)
+    ensures found == (exists|i:int| match_at(text@, needle@, i)),
+{
+    if needle.is_empty() {
+        assert(text@.subrange(0, 0) =~= needle@);
+        assert(match_at(text@, needle@, 0));
+        return true;
+    }
+    let mut i = 0usize;
+    while i < text.len()
+        invariant
+            needle.len() > 0,
+            i <= text.len(),
+            forall|k: int| k < i ==> !match_at(text@, needle@, k),
+        decreases text.len() - i,
+    {
+        if needle.len() > text.len() - i {
+            assert forall|j:int| !match_at(text@, needle@, j) by {};
+            return false;
+        }
+        if same_bytes(&text[i..i + needle.len()], needle) {
+            assert(match_at(text@, needle@, i as int));
+            return true;
+        }
+        assert(!match_at(text@, needle@, i as int));
+        i += 1;
+    }
+    assert forall|j:int| !match_at(text@, needle@, j) by {};
+    false
+}
+
+/// An absent property has no positive match, including on a trait-free case.
+pub(crate) fn accepts(op: Comparison, field: Option<&[u8]>, needle: &[u8]) -> (yes: bool)
+    ensures
+        yes == match field {
+            None => op == Comparison::NotEqual || op == Comparison::NotContains,
+            Some(s) => match op {
+                Comparison::Equal => s@ == needle@,
+                Comparison::NotEqual => s@ != needle@,
+                Comparison::Contains => exists|i:int| match_at(s@, needle@, i),
+                Comparison::NotContains => forall|i:int| !match_at(s@, needle@, i),
+            },
+        },
+{
+    match field {
+        None => matches!(op, Comparison::NotEqual | Comparison::NotContains),
+        Some(s) => match op {
+            Comparison::Equal => same_bytes(s, needle),
+            Comparison::NotEqual => !same_bytes(s, needle),
+            Comparison::Contains => contains_bytes(s, needle),
+            Comparison::NotContains => !contains_bytes(s, needle),
+        },
+    }
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(crate) enum Join {
+    And,
+    Or,
+}
+
+/// Track the only fast-filter constructor failure reachable after a
+/// successful reduction. Before its first condition the VSTest builder
+/// checks the first join against a default equality operation. A leading
+/// OR survives that check even if all later conditions use inequality.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(crate) enum FastFilter {
+    Start,
+    LeadingOr,
+    Other,
+}
+
+impl FastFilter {
+    pub(crate) fn join(self, op: Join) -> (next: Self)
+        ensures
+            next != Self::Start,
+            (next == Self::LeadingOr) == (op == Join::Or && self != Self::Other),
+    {
+        match (self, op) {
+            (Self::Start | Self::LeadingOr, Join::Or) => Self::LeadingOr,
+            _ => Self::Other,
+        }
+    }
+
+    pub(crate) fn condition(self, op: Comparison) -> (next: Self)
+        ensures
+            next != Self::Start,
+            (next == Self::LeadingOr) == (self == Self::LeadingOr && op == Comparison::NotEqual),
+    {
+        match (self, op) {
+            (Self::LeadingOr, Comparison::NotEqual) => Self::LeadingOr,
+            _ => Self::Other,
+        }
+    }
+}
+
+/// An open group is a barrier. Equal precedence is left associative.
+pub(crate) fn reduce_before(top: Option<Join>, incoming: Join) -> (reduce: bool)
+    ensures reduce == (top == Some(Join::And) ||
+        (top == Some(Join::Or) && incoming == Join::Or)),
+{
+    match top {
+        Some(Join::And) => true,
+        Some(Join::Or) => matches!(incoming, Join::Or),
+        None => false,
+    }
+}
+
+/// Keep the positions of the canonical identities, even for overlapping sets.
+pub(crate) fn combine(left: &mut [bool], right: &[bool], op: Join) -> (ok: bool)
+    ensures
+        ok == (old(left).len() == right.len()),
+        left.len() == old(left).len(),
+        !ok ==> left@ == old(left)@,
+        ok ==> forall|i:int| 0 <= i < right.len() ==>
+            #[trigger] left@[i] == if op == Join::And {
+                old(left)@[i] && right@[i]
+            } else {
+                old(left)@[i] || right@[i]
+            },
+{
+    if left.len() != right.len() { return false; }
+    let mut i = 0usize;
+    while i < left.len()
+        invariant
+            i <= left.len() == right.len() == old(left).len(),
+            forall|j:int| i <= j < right.len() ==> #[trigger] left@[j] == old(left)@[j],
+            forall|j:int| 0 <= j < i ==> #[trigger] left@[j] ==
+                if op == Join::And { old(left)@[j] && right@[j] }
+                else { old(left)@[j] || right@[j] },
+        decreases left.len() - i,
+    {
+        left[i] = match op {
+            Join::And => left[i] && right[i],
+            Join::Or => left[i] || right[i],
+        };
+        i += 1;
+    }
+    true
+}
 }

@@ -4,7 +4,7 @@ pub use bootstrap::Delta;
 mod closure;
 pub use closure::{
     Canonical, CheckedScope, DeltaRule, DeltaRuleContext, Finding, ScopedScribe, ScribeFailure,
-    Verification,
+    Verification, scan_candidate_surface,
 };
 mod consumers;
 mod describe;

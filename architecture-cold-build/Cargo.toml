@@ -1,0 +1,19 @@
+[package]
+name = "trureturing-architecture-cold-build"
+version = "0.1.0-alpha.1"
+edition = "2024"
+publish = false
+autotests = false
+license = "Apache-2.0"
+
+[lib]
+name = "architecture_cold_build"
+
+[dependencies]
+trureturing-architecture-policy = { path = "../architecture-policy" }
+trureturing-ci-detect = { path = "../ci-detect" }
+check-fast-capacity = { path = "../check-fast-capacity" }
+sha2 = "0.11"
+tempfile = "3"
+verus_builtin_macros = "=0.0.0-2026-11-22-0344"
+cildec = "=0.1.0"

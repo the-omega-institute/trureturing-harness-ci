@@ -1,0 +1,118 @@
+//! Individually timed ColdBuildBudgetReviewLineTests observations.
+#![forbid(unsafe_code)]
+
+mod budget;
+mod candidate;
+mod policy;
+pub use architecture_policy::FailureKind;
+pub use policy::Case;
+use std::path::Path;
+
+const CLASS: &str = "StrataLint.ArchitectureTests.ColdBuildBudgetReviewLineTests";
+pub const CASES: [Case; 2] = [Case::Budget, Case::Candidate];
+
+#[derive(Debug, Clone, Copy)]
+pub struct Inputs<'a> {
+    /// Invoking checkout. Scratch space must be outside it.
+    pub checkout: &'a Path,
+    /// Absolute trusted Git executable for the private candidate fixture.
+    pub git: &'a Path,
+    /// The installed managed/StrataLint.Lean.dll, read as metadata only.
+    pub lean_assembly: &'a Path,
+}
+
+#[derive(Clone, Debug, Eq, PartialEq)]
+pub enum Outcome {
+    Passed,
+    Failed {
+        kind: FailureKind,
+        message: String,
+    },
+    /// An executed Git call failed to start. Includes the exception type.
+    LaunchFailed {
+        message: String,
+    },
+    /// A direct inventory call timed out outside the setup hang guard.
+    InventoryTimeout {
+        message: String,
+    },
+    Error {
+        message: String,
+    },
+    Skipped {
+        message: String,
+    },
+}
+
+#[derive(Clone, Debug, Eq, PartialEq)]
+pub struct Observation {
+    pub assembly: &'static str,
+    pub class_name: &'static str,
+    pub method_name: &'static str,
+    pub test_id: &'static str,
+    pub display_name: String,
+    pub outcome: Outcome,
+}
+
+impl Case {
+    pub fn test_id(self) -> &'static str {
+        match self {
+            Self::Budget => "5e12f7a6-f27d-7876-bd52-5110cb00cd98",
+            Self::Candidate => "50f3a152-cd28-0ea4-28a0-9412b174542e",
+        }
+    }
+    pub fn method_name(self) -> &'static str {
+        match self {
+            Self::Budget => "CommandCutoffAndConfiguredFloorRemainIndependentlyPinned",
+            Self::Candidate => "CandidateEnumerationAndHangGuardReadUntrackedBytes",
+        }
+    }
+    pub fn display_name(self) -> String {
+        format!("{CLASS}.{}", self.method_name())
+    }
+    /// Call once inside the runner's timed closure for this identity.
+    #[must_use]
+    pub fn execute(self, inputs: Inputs<'_>) -> Observation {
+        let result = match self {
+            Self::Budget => budget::execute(inputs.lean_assembly),
+            Self::Candidate => candidate::execute(inputs.checkout, inputs.git),
+        };
+        Observation {
+            assembly: "StrataLint.ArchitectureTests",
+            class_name: CLASS,
+            method_name: self.method_name(),
+            display_name: self.display_name(),
+            test_id: self.test_id(),
+            outcome: result.err().unwrap_or(Outcome::Passed),
+        }
+    }
+}
+
+type Check<T = ()> = Result<T, Outcome>;
+fn error(message: impl Into<String>) -> Outcome {
+    Outcome::Error {
+        message: message.into(),
+    }
+}
+fn assertion(message: impl Into<String>) -> Outcome {
+    Outcome::Failed {
+        kind: FailureKind::Assertion,
+        message: message.into(),
+    }
+}
+fn difference(expected: i32, actual: i32) -> Outcome {
+    assertion(format!(
+        "Assert.Equal() Failure: Values differ\nExpected: {expected}\nActual:   {actual}"
+    ))
+}
+
+impl From<std::io::Error> for Outcome {
+    fn from(e: std::io::Error) -> Self {
+        error(e.to_string())
+    }
+}
+impl From<(FailureKind, String)> for Outcome {
+    fn from((kind, message): (FailureKind, String)) -> Self {
+        Self::Failed { kind, message }
+    }
+}

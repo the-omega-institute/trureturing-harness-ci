@@ -1,0 +1,283 @@
+//! Executed directly by the source graph. Syntax and name decoding are trusted.
+#![allow(unexpected_cfgs)]
+#[cfg(not(verus_keep_ghost))]
+use verus_builtin_macros::verus;
+#[cfg(verus_keep_ghost)]
+use vstd::prelude::*;
+
+verus! {
+
+/// A qualified declaring type and a zero or one argument static signature.
+/// Empty parameter bytes mean no parameters.
+#[derive(Clone, Copy)]
+pub struct Signature<'a> {
+    pub owner: &'a [u8],
+    pub name: &'a [u8],
+    pub parameter: &'a [u8],
+    pub result: &'a [u8],
+    pub path: &'a [u8],
+    pub private: bool,
+}
+
+#[derive(Clone, Copy)]
+pub enum Query<'a> {
+    Definition { name: &'a [u8] },
+    Reference {
+        receiver: &'a [u8], name: &'a [u8], parameter: &'a [u8],
+    },
+}
+
+fn equal(a: &[u8], b: &[u8]) -> (ok: bool)
+    ensures ok == (a@ == b@),
+{
+    if a.len() != b.len() { return false; }
+    let mut i = 0;
+    while i < a.len()
+        invariant
+            i <= a.len(), a.len() == b.len(),
+            forall|j: int| 0 <= j < i ==> #[trigger] a@[j] == b@[j],
+        decreases a.len() - i,
+    {
+        if a[i] != b[i] { return false; }
+        i += 1;
+    }
+    assert(a@ =~= b@);
+    true
+}
+
+// Lowercase ".scribe.cs", compared ordinally.
+pub open spec fn suffix_bytes() -> Seq<u8> {
+    seq![46u8,115,99,114,105,98,101,46,99,115]
+}
+
+fn scribe(path: &[u8]) -> (yes: bool)
+    ensures yes == (path.len() >= 10 && path@.skip(path.len() - 10) == suffix_bytes()),
+{
+    let suffix = [46u8, 115, 99, 114, 105, 98, 101, 46, 99, 115];
+    assert(suffix@ =~= suffix_bytes());
+    if path.len() < suffix.len() { return false; }
+    let start = path.len() - suffix.len();
+    let mut i = 0;
+    while i < suffix.len()
+        invariant
+            i <= suffix.len(), start + suffix.len() == path.len(),
+            suffix@ == suffix_bytes(),
+            forall|j: int| 0 <= j < i ==> path@[start + j] == #[trigger] suffix@[j],
+        decreases suffix.len() - i,
+    {
+        assert(path@.skip(start as int)[i as int] == path@[start + i]);
+        if path[start + i] != suffix[i] {
+            assert(path@.skip(start as int) != suffix@);
+            return false;
+        }
+        i += 1;
+    }
+    assert(path@.skip(start as int) =~= suffix@);
+    true
+}
+
+pub open spec fn accepts(d: Signature, q: Query) -> bool {
+    match q {
+        Query::Definition { name } =>
+            d.name@ == name@ && !(d.path.len() >= 10 && d.path@.skip(d.path.len() - 10) == suffix_bytes()),
+        Query::Reference { receiver, name, parameter } =>
+            d.owner@ == receiver@ && d.name@ == name@ && d.parameter@ == parameter@,
+    }
+}
+
+fn matches(d: Signature, q: Query) -> (ok: bool)
+    ensures ok == accepts(d, q),
+{
+    match q {
+        Query::Definition { name } => equal(d.name, name) && !scribe(d.path),
+        Query::Reference { receiver, name, parameter } =>
+            equal(d.owner, receiver) && equal(d.name, name) && equal(d.parameter, parameter),
+    }
+}
+
+/// Check the unique candidate only after matching the receiver and parameters.
+/// Neither access nor return type may break a tie between declarations.
+pub fn compatible(d: Signature, caller: &[u8], result: &[u8]) -> (ok: bool)
+    ensures ok == (d.result@ == result@ && (!d.private || caller@ == d.owner@)),
+{
+    equal(d.result, result) && (!d.private || equal(caller, d.owner))
+}
+
+/// Preserve all matching declaration identities, including duplicates.
+pub fn select(defs: &[Signature], q: Query) -> (out: Vec<usize>)
+    ensures
+        forall|i: int| #![trigger out@[i]] 0 <= i < out.len() ==>
+            out@[i] < defs.len() && accepts(defs@[out@[i] as int], q),
+        forall|i: int, j: int| 0 <= i < j < out.len() ==> out@[i] < out@[j],
+        forall|i: int| #![trigger defs@[i]] 0 <= i < defs.len() ==> (accepts(defs@[i], q) ==> out@.contains(i as usize)),
+{
+    let mut found = Vec::<usize>::new();
+    let mut n = 0;
+    while n < defs.len()
+        invariant
+            n <= defs.len(),
+            forall|i: int| #![trigger found@[i]] 0 <= i < found.len() ==>
+                found@[i] < n && accepts(defs@[found@[i] as int], q),
+            forall|i: int, j: int| 0 <= i < j < found.len() ==> found@[i] < found@[j],
+            forall|i: int| #![trigger defs@[i]] 0 <= i < n ==> (accepts(defs@[i], q) ==> found@.contains(i as usize)),
+        decreases defs.len() - n,
+    {
+        if matches(defs[n], q) {
+            let ghost before = found@;
+            found.push(n);
+            assert(found@[before.len() as int] == n);
+            assert forall|j: int| #![trigger defs@[j]] 0 <= j < n && accepts(defs@[j], q)
+                implies found@.contains(j as usize) by {
+                assert(before.contains(j as usize));
+                let k = choose|k: int| 0 <= k < before.len() && before[k] == j;
+                assert(found@[k] == j);
+            }
+            assert(found@.contains(n));
+        }
+        n += 1;
+    }
+    found
+}
+
+pub fn unique(indices: &[usize]) -> (id: Option<usize>)
+    ensures id.is_some() == (indices.len() == 1),
+        id.is_some() ==> id.unwrap() == indices@[0],
+{
+    if indices.len() == 1 { Some(indices[0]) } else { None }
+}
+
+/// Project exactly those sites bound to the chosen declaration index.
+/// The caller sorts and deduplicates these paths for diagnostics.
+pub fn project<'a>(sites: &[(&'a str, usize)], target: usize) -> (out: Vec<&'a str>)
+    ensures
+        forall|i: int| #![trigger sites@[i]] 0 <= i < sites.len() && sites@[i].1 == target
+            ==> out@.contains(sites@[i].0),
+        forall|j: int| #![trigger out@[j]] 0 <= j < out.len() ==> sites@.contains((out@[j], target)),
+{
+    let mut paths = Vec::<&str>::new();
+    let mut n = 0;
+    while n < sites.len()
+        invariant
+            n <= sites.len(),
+            forall|i: int| #![trigger sites@[i]] 0 <= i < n && sites@[i].1 == target
+                ==> paths@.contains(sites@[i].0),
+            forall|j: int| #![trigger paths@[j]] 0 <= j < paths.len() ==> sites@.contains((paths@[j], target)),
+        decreases sites.len() - n,
+    {
+        if sites[n].1 == target {
+            let ghost before = paths@;
+            assert(sites@[n as int] == (sites@[n as int].0, target));
+            assert(sites@.contains((sites@[n as int].0, target)));
+            paths.push(sites[n].0);
+            assert(paths@[before.len() as int] == sites@[n as int].0);
+            assert(paths@.contains(sites@[n as int].0));
+            assert forall|i: int| #![trigger sites@[i]] 0 <= i < n && sites@[i].1 == target
+                implies paths@.contains(sites@[i].0) by {
+                assert(before.contains(sites@[i].0));
+                let k = choose|k: int| 0 <= k < before.len() && before[k] == sites@[i].0;
+                assert(paths@[k] == sites@[i].0);
+            }
+        }
+        n += 1;
+    }
+    paths
+}
+
+/// Produce a failure exactly for a failed Contains or DoesNotContain assertion.
+pub fn failed(paths: &[&[u8]], wanted: &[u8], positive: bool) -> (failure: bool)
+    ensures failure == (positive != (exists|i: int| #![trigger paths@[i]@] 0 <= i < paths.len() && paths@[i]@ == wanted@)),
+{
+    let mut i = 0;
+    while i < paths.len()
+        invariant
+            i <= paths.len(),
+            forall|j: int| 0 <= j < i ==> #[trigger] paths@[j]@ != wanted@,
+        decreases paths.len() - i,
+    {
+        if equal(paths[i], wanted) {
+            assert(paths@[i as int]@ == wanted@);
+            return !positive;
+        }
+        i += 1;
+    }
+    positive
+}
+
+/// Two parts may share an original definition only when both explicitly
+/// declare compatible partial types. The caller keys by owner, name and arity.
+pub fn merge_parts(a: bool, b: bool, kind: &[u8], other: &[u8], parameters_match: bool)
+    -> (merge: bool)
+    ensures merge == (a && b && kind@ == other@ && parameters_match),
+{
+    a && b && equal(kind, other) && parameters_match
+}
+
+pub fn import_target(alias: bool, is_static: bool, namespace: bool) -> (ok: bool)
+    ensures ok == (if alias { !is_static } else { is_static != namespace }),
+{
+    if alias { !is_static } else { namespace != is_static }
+}
+
+/// At one lookup level, repeated imports of one symbol are harmless.
+/// No choice is permitted between distinct identities.
+pub fn one_symbol(candidates: &[usize]) -> (out: Option<usize>)
+    ensures
+        out.is_some() == (candidates.len() > 0 &&
+            forall|j: int| 0 <= j < candidates.len() ==> #[trigger] candidates@[j] == candidates@[0]),
+        out.is_some() ==> out.unwrap() == candidates@[0],
+{
+    if candidates.is_empty() { return None; }
+    let first = candidates[0];
+    let mut i = 1;
+    while i < candidates.len()
+        invariant
+            1 <= i <= candidates.len(), first == candidates@[0],
+            forall|j: int| 0 <= j < i ==> #[trigger] candidates@[j] == first,
+        decreases candidates.len() - i,
+    {
+        if candidates[i] != first {
+            assert(candidates@[i as int] != candidates@[0]);
+            return None;
+        }
+        i += 1;
+    }
+    Some(first)
+}
+
+/// The census inspects the direct element type, independently of array rank.
+pub fn string_array(framework_string: bool, array_layers: usize) -> (yes: bool)
+    ensures yes == (framework_string && array_layers == 1),
+{
+    framework_string && array_layers == 1
+}
+
+/// A modifier is active only when every enclosing literal condition holds.
+pub fn active_modifier(conditions: &[bool]) -> (active: bool)
+    ensures active == (forall|i: int| 0 <= i < conditions.len() ==> #[trigger] conditions@[i]),
+{
+    let mut n = 0;
+    while n < conditions.len()
+        invariant
+            n <= conditions.len(),
+            forall|i: int| 0 <= i < n ==> #[trigger] conditions@[i],
+        decreases conditions.len() - n,
+    {
+        if !conditions[n] {
+            assert(!conditions@[n as int]);
+            return false;
+        }
+        n += 1;
+    }
+    true
+}
+
+/// Only the exact unescaped contextual keyword designates the root.
+pub fn global_root(token: &[u8]) -> (root: bool)
+    ensures root == (token@ == seq![103u8,108,111,98,97,108]),
+{
+    let keyword = [103u8,108,111,98,97,108];
+    assert(keyword@ =~= seq![103u8,108,111,98,97,108]);
+    equal(token, &keyword)
+}
+
+} // verus!
