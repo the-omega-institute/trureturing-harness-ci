@@ -12,7 +12,6 @@ use std::collections::{HashMap, HashSet};
 use toml_edit::{Item, TableLike};
 mod canonical;
 mod documents;
-pub(super) mod project;
 mod snapshot;
 pub(super) use documents::syntax as toml_syntax;
 mod domains;
@@ -195,24 +194,13 @@ pub(super) fn plane(
     Ok(())
 }
 
-#[derive(Clone, Copy, Default, PartialEq, Eq)]
-enum VocabularySyntax {
-    #[default]
-    Admission,
-    RepositoryConfiguration,
-}
-
-pub(super) fn load(snapshot: &Snapshot) -> Result<Policy> {
-    load_with(snapshot, VocabularySyntax::Admission)
-}
-
 // The vocabulary must exist before FILEMAP loading, but its syntax is read last.
-fn load_with(snapshot: &Snapshot, syntax: VocabularySyntax) -> Result<Policy> {
+pub(super) fn load(snapshot: &Snapshot) -> Result<Policy> {
     if !snapshot.files.contains_key(DOMAINS) {
         return Err(format!("current snapshot lacks {DOMAINS}"));
     }
     let (map, evidence) = filemap(snapshot)?;
-    let (domains, canonical_domains) = domains::parse_with_bytes(snapshot.text(DOMAINS)?, syntax)?;
+    let (domains, canonical_domains) = domains::parse_with_bytes(snapshot.text(DOMAINS)?)?;
     Ok(Policy {
         map,
         domains,

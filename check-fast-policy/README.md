@@ -1,36 +1,21 @@
 # Native check-fast assertions
 
-The full check-fast suite and the architecture project share four cases.
-For an individual selection use `ARCHITECTURE`, choose by `case().test_id()`
-and read `material().relative_path()` for that case only. The production
-proof verifies the material choice for every case. Paths, opening, decoding
-and identity binding are tested separately.
-
-Call `architecture` with the decoded text selected for these paths, in order.
-
-* `tools/TestSupport/StrataLint.TestSupport/TemporaryFileSystem.cs`
-* `tools/Architecture/BannedSymbols.Determinism.txt`
-* `tools/tests/BannedApiCompileFailProof/BannedApiViolations.cs`
-
-For check-fast, `evaluate(Inputs)` also calls `make_filter` with the staged
-`tools/Makefile`. The caller resolves overlays, handles file and decoding
-errors, and checks the host's exact filter before dispatch. Never substitute
-an empty string for a missing file. The Make assertion itself drops empty
+The [check-fast runner](../admission-check-fast/src/lib.rs) resolves the
+source overlays, decodes the files and checks the host's exact filter against
+`required_filter()`. Use `Material::relative_path()` for the three source paths.
+Pass their decoded text and the host `Makefile` to `selected(Inputs)`. Never
+substitute an empty string for a missing file. The Make assertion drops empty
 pipe-separated segments after trimming the overall value.
 
-Each returned `Observation` identifies the assembly, class, method, display
-name and original test ID. The array follows the actual call order. The
-wrapper check runs first, followed by the diagnostic comparison, symbol
-coverage, marker count and optional Make check. An error preserves the first
-failing assertion in that case and leaves subsequent cases runnable. The
-original runner can schedule classes concurrently. XML order has no bearing
-on the execution order here.
+Call `case.execute(text)` for each returned pair in order. The wrapper check
+runs first, followed by the diagnostic comparison, symbol coverage, marker
+count and Make check. Each `Observation` carries the display name, original
+test ID and outcome. An error preserves the first failing assertion in that
+case and leaves subsequent cases runnable.
 
 The RS0030 case constructs its own positive and negative diagnostic examples
 from marked lines. They exercise the validator only. A compiler run needs
-separate evidence. This library runs no external commands, writes no TRX
-and provides no partial suite command. The existing driver and its release
-remain independent of this library.
+separate evidence. This library runs no external commands.
 
 ## Validation boundary
 

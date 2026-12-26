@@ -1,7 +1,11 @@
 use super::*;
 use fixtures::{Fault, Git};
 use index::{Access, Entry, File};
-use std::{collections::BTreeMap, fs, path::PathBuf};
+use std::{
+    collections::BTreeMap,
+    fs,
+    path::{Path, PathBuf},
+};
 
 // Capture the actual fixture files once, at the add boundary. Later reads
 // can see only the snapshot, including duplicate objects at distinct paths.
@@ -185,10 +189,7 @@ fn all_original_identities_execute_in_order_and_read_staged_objects() {
         let mut git = Snapshot::default();
         let row = case.execute_with(&mut git);
         assert_eq!(row.outcome, Outcome::Passed, "{row:?}");
-        identities += &format!(
-            "{}\t{}\t{}\t{}\t{}\n",
-            row.assembly, row.class_name, row.method_name, row.display_name, row.test_id
-        );
+        identities += &format!("{}\t{}\n", row.display_name, row.test_id);
         if let Some(root) = git.root {
             assert!(!root.exists());
         }

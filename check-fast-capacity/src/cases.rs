@@ -146,8 +146,7 @@ impl Case {
     }
 
     pub(crate) fn execute_with(&self, git: &mut impl fixtures::Git) -> Observation {
-        let method_name = self.method;
-        let label = format!("{CLASS}.{method_name}");
+        let label = format!("{CLASS}.{}", self.method);
         let display_name = match self.kind {
             Changed(n) => format!("{label}(bodySize: {n})"),
             Invalid(name) => format!("{label}(fault: \"{name}\")"),
@@ -173,9 +172,6 @@ impl Case {
             Err(fixtures::Fault::Error(message)) => Outcome::Error { message },
         };
         Observation {
-            assembly: "StrataLint.Tests",
-            class_name: CLASS,
-            method_name,
             display_name,
             test_id: self.id,
             outcome,

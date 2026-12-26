@@ -4763,18 +4763,6 @@
       ]
     },
     {
-      "path": "ci-detect/src/source_entry/manifest/project.rs",
-      "owner": "ci-detect",
-      "surface": "product",
-      "cost": "unmeasured",
-      "edges": [
-        {
-          "kind": "test-execution",
-          "to": "test:ci-detect-tests"
-        }
-      ]
-    },
-    {
       "path": "ci-detect/src/source_entry/manifest/decisions.rs",
       "owner": "ci-detect",
       "surface": "product",

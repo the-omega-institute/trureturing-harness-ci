@@ -188,14 +188,10 @@ fn paths(
 // The content delegates call Validate on one path. A composition diagnostic
 // belongs to the complete inventory and must not suppress a valid file.
 pub(super) fn valid_path(path: &str, policy: &Policy) -> Result<bool> {
-    Ok(path_issues(path, policy)?.is_empty())
-}
-
-pub(super) fn path_issues(path: &str, policy: &Policy) -> Result<Vec<Diagnostic>> {
     let name: Vec<_> = path.encode_utf16().collect();
     let mut issues = Vec::new();
     validate_paths(0, &[&name], |_| Some(path), policy, &mut issues)?;
-    Ok(issues)
+    Ok(issues.is_empty())
 }
 
 pub(super) fn resolved(path: &str, policy: &Policy) -> Result<bool> {
