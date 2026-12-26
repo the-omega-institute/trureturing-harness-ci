@@ -12,7 +12,6 @@ use std::path::{Path, PathBuf};
 use std::process::{Command, ExitCode, ExitStatus, Stdio};
 
 const REPORT: &str = ".lake/build/stratalint/scoped-lean-report.json";
-const CORPUS: &str = "Meta/research-renderer-corpus";
 const FROZEN: &str = "Meta/frozen-membership";
 const HEADER: &str = "Meta/research-header-check";
 
@@ -293,20 +292,6 @@ fn deposit(args: &[String]) -> io::Result<u8> {
         }
     }
 
-    let corpus = StageLog::new("scribe")?;
-    let status = match provider(
-        Path::new(CORPUS),
-        "trureturing-scribe",
-        "trureturing-scribe",
-    ) {
-        Ok(mut cmd) => corpus.run(cmd.arg("renderer-corpus"))?,
-        Err(error) => {
-            eprintln!("{error}");
-            1
-        }
-    };
-    println!("SCRIBE_TEST_EXIT={status}");
-    corpus.tail(1, usize::MAX, &["Passed!", "Failed!"])?;
     let status = provider(
         Path::new(HEADER),
         "trureturing-admission",

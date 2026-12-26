@@ -1,8 +1,8 @@
 # Research deposit
 
-From the checkout that owns the research worktree profile, run `trureturing-research-deposit WORKTREE MODULE BRANCH TITLE [TRAILER]`. MODULE is relative to the worktree and omits the Lean extension. The worktree, research ledger, frozen membership, renderer corpus and header tools come from the host's independent pins.
+From the checkout that owns the research worktree profile, run `trureturing-research-deposit WORKTREE MODULE BRANCH TITLE [TRAILER]`. MODULE is relative to the worktree and omits the Lean extension. The worktree, research ledger, frozen membership and header tools come from the host's independent pins.
 
-The command checks worktree identity, merges origin/dev, generates a scoped Lean report, freezes the module, renders twice, checks the corpus and header, then commits the files and pushes BRANCH. As in the historical command, a corpus failure is reported and the header check decides whether to proceed. Inspect PUSH_EXIT for the push outcome.
+The command checks worktree identity, merges origin/dev, generates a scoped Lean report, freezes the module, runs `make emit` twice and checks the header before staging. A failed emission exits with 5. A header refusal exits with 6. After staging, the command commits the files and pushes BRANCH. Inspect `PUSH_EXIT` for the push outcome.
 
 The Verus policy proves the worktree, ancestry, frozen-file, emission and header refusal codes. Run `cargo test --locked` in this directory. The tests run the production command with an isolated PATH of Rust mocks and check command order, arguments, both output streams, exit codes and the commit message.
 
