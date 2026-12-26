@@ -189,7 +189,11 @@ sources and storage are outside these proofs.
 
 Call `registered_sources(checkout, install, git)` once at the start of
 an invocation. Supply the actual working directory, authenticated install
-root and trusted Git executable as absolute paths. Pass the resulting
+root and trusted Git executable as absolute paths. An installation path
+with `..` is resolved physically once, before locating either the catalog
+or a body. Other spellings, including the checkout passed to Git, stay
+unchanged. A historical replay needs the actual HEAD commit and index
+to reproduce staged deletions. Pass the resulting
 slice to `native::ProjectInputs::registered`. An empty slice leaves all
 lookups to the checkout. The selector returns file locations in catalog
 key order. It reads neither the source bodies nor a test assembly. Only

@@ -195,13 +195,27 @@ fn selected_inventory(
 }
 
 /// Resolve the invoking checkout's catalog before dispatch. The caller
-/// authenticates the installation. The returned paths are read lazily by
+/// authenticates the installation. Resolve parent components in its root
+/// before joining catalog and payload names. Read the paths lazily in
 /// the selected cases. An absent catalog leaves all discovery to Git.
 pub fn registered_sources(host: &Path, install: &Path, git: &Path) -> Result<Vec<File>> {
     if !host.is_absolute() || !install.is_absolute() || !git.is_absolute() {
         return Err("expected absolute checkout, installation and Git paths".into());
     }
     architecture_checkout::find_root(host)?;
+    // open_regular resolves '..' in the kernel. The native consumers
+    // implement Path.GetFullPath before opening any registered file.
+    // Resolve the installation once when those operations can disagree.
+    let resolved;
+    let install = if install
+        .components()
+        .any(|c| c == std::path::Component::ParentDir)
+    {
+        resolved = install.canonicalize()?;
+        &resolved
+    } else {
+        install
+    };
     Ok(select(host, install, git)?.unwrap_or_default())
 }
 

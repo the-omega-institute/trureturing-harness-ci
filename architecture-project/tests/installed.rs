@@ -454,6 +454,35 @@ fn main() {
         "ls-files --others --exclude-standard -z -- tools\n",
     );
     assert_eq!(fs::read_to_string(&requests).unwrap(), ordered);
+    // The kernel follows the link before resolving '..'. Source reads
+    // cancel '..' first, so keep the catalog and payload on the same root.
+    let via = host.join("via");
+    symlink(install.join("project-tests"), &via).unwrap();
+    let indirect = via.join("..");
+    let through_parent =
+        || trureturing_architecture_project::registered_sources(&host, &indirect, &git).unwrap();
+    let leaf = Path::new("architecture-sources").join("a".repeat(64));
+    assert_eq!(through_parent(), issued);
+    put(install.join(&leaf), b"issued");
+    put(host.join(&leaf), b"other");
+    let aliased = through_parent();
+    assert_eq!(
+        architecture_checkout::read_input(&aliased[0].full_path).unwrap(),
+        b"issued"
+    );
+    let plain = host.join("plain");
+    symlink(&install, &plain).unwrap();
+    let linked = trureturing_architecture_project::registered_sources(&host, &plain, &git).unwrap();
+    assert_eq!(linked, expected(plain.join(&leaf)));
+    assert_eq!(
+        architecture_checkout::read_input(&linked[0].full_path).unwrap(),
+        b"issued"
+    );
+    fs::remove_file(install.join(&leaf)).unwrap();
+    fs::remove_file(host.join(&leaf)).unwrap();
+    fs::remove_file(&via).unwrap();
+    assert!(trureturing_architecture_project::registered_sources(&host, &indirect, &git).is_err());
+    assert_eq!(sources().unwrap(), issued);
     put(&requests, []);
     put(host.join("fail-diff"), []);
     assert_eq!(sources().unwrap_err().to_string(), "index unavailable\n");
