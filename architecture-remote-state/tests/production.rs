@@ -1567,3 +1567,114 @@ fn selected_file_reloads_literal_sub_after_an_invalid_escape() -> std::io::Resul
     }
     Ok(())
 }
+
+#[test]
+fn raw_indentation_uses_the_original_prefix_even_in_unused_constants() {
+    for (body, closing) in [
+        ("\x1a", " "),
+        (" ", "\x1a"),
+        ("\t", " "),
+        (" \t", "  "),
+        ("\u{feff}", "\u{2003}"),
+    ] {
+        let literal = format!("\"\"\"\n{body}fetch\n{closing}\"\"\"");
+        for statement in [
+            format!("const string V = {literal};"),
+            format!("var bytes = {literal}u8;"),
+            format!("RunGit(checkout, {literal});"),
+        ] {
+            let hits = method(&statement);
+            assert_eq!(hits.len(), 1, "{statement:?}: {hits:?}");
+            assert_eq!(hits[0].operation, "unrecognized C#", "{statement:?}");
+            assert!(hits[0].message.contains("CS9003"));
+            assert_eq!(hits[0].line, 4);
+        }
+    }
+}
+
+#[test]
+fn raw_blank_lines_can_be_short_only_when_the_prefix_matches() {
+    for line in ["", " ", " \t", " \t  ", " \tcontent"] {
+        let input = format!("var s = \"\"\"\n{line}\n \t\"\"\";");
+        assert!(method(&input).is_empty(), "{input:?}");
+    }
+    for (line, code) in [("\t", "CS9003"), ("  ", "CS9003"), (" x", "CS8999")] {
+        let input = format!("var s = \"\"\"\n{line}\n \t\"\"\";");
+        assert!(method(&input)[0].message.contains(code), "{input:?}");
+    }
+}
+
+#[test]
+fn raw_delimiters_require_separate_lines_and_at_least_one_body_line() {
+    for (raw, code) in [
+        ("\"\"\"x\n \"\"\"", "CS8997"),
+        ("\"\"\"\n \"\"\"", "CS9002"),
+        ("\"\"\"\n x\n y\"\"\"", "CS9000"),
+    ] {
+        assert!(method(&format!("var s = {raw};"))[0].message.contains(code));
+    }
+    assert!(method("var s = \"\"\"one line\"\"\";").is_empty());
+}
+
+#[test]
+fn raw_interpolation_checks_text_and_skips_expression_continuation_lines() {
+    assert!(method("var s = $$\"\"\"\n x {{1 +\n2}} y\n \"\"\";").is_empty());
+    assert!(method("var s = $\"\"\"x{1 +\n2}y\"\"\";").is_empty());
+    for body in ["\t{1}", " {1}\n\x1ay", "{1}"] {
+        let input = format!("var s = $\"\"\"\n{body}\n \"\"\";");
+        assert_eq!(method(&input)[0].operation, "unrecognized C#");
+    }
+}
+
+#[test]
+fn raw_values_preserve_surplus_bytes_and_syntax_precedes_calls() {
+    for indent in ["", " ", "\t", "\x1a", "\u{feff}", " \u{2003}"] {
+        let call = |extra: &str| {
+            format!("RunGit(checkout, \"\"\"\"\r\n{indent}{extra}fetch\r\n{indent}\"\"\"\");")
+        };
+        assert_eq!(ops(&call("")), ["git fetch"]);
+        assert!(ops(&call("\x1a")).is_empty());
+        let invalid = format!("{}\nvar s = \"\"\"\n\tx\n \"\"\";", call(""));
+        assert_eq!(ops(&invalid), ["unrecognized C#", "git fetch"]);
+    }
+}
+
+#[test]
+fn raw_constant_in_active_and_excluded_arms_reloads_on_the_same_path() -> std::io::Result<()> {
+    let dir = tempfile::tempdir()?;
+    let path = dir.path().join("WorktreeCommandTests.cs");
+    let source = |arm: &str, indent: &str| {
+        format!(
+            "#if\x1a{arm}\nclass T {{ const string V = \"\"\"\n{indent}fetch\n \"\"\"; }}\n#endif"
+        )
+    };
+    let selected = CASES
+        .iter()
+        .position(|case| case.required_path() == Some(WORKTREE))
+        .unwrap();
+    fs::write(&path, source("true", " "))?;
+    let clean = evaluate(&path);
+    assert!(clean.iter().all(|row| row.outcome == Outcome::Passed));
+    for indent in ["\x1a", "\t"] {
+        let invalid = source("true", indent);
+        fs::write(&path, &invalid)?;
+        let rows = evaluate(&path);
+        assert_eq!(rows[selected], CASES[selected].execute(&path));
+        assert!(matches!(&rows[selected].outcome,
+            Outcome::Failed { kind: FailureKind::Assertion, message }
+                if message.contains(":3: unrecognized C#") && message.contains("CS9003")
+        ));
+        for (i, row) in rows.iter().enumerate() {
+            if i != selected {
+                assert_eq!(*row, clean[i]);
+            }
+        }
+        assert_eq!(fs::read_to_string(&path)?, invalid);
+        for valid in [source("false", indent), source("true", " ")] {
+            fs::write(&path, &valid)?;
+            assert_eq!(evaluate(&path), clean);
+            assert_eq!(fs::read_to_string(&path)?, valid);
+        }
+    }
+    Ok(())
+}

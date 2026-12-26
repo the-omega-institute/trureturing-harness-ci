@@ -51,3 +51,29 @@ fn sub_in_the_parser_view_keeps_literal_offsets_and_values() {
     });
     assert_eq!(values, [(source.find('"').unwrap(), "a\x1ab".to_owned())]);
 }
+
+#[test]
+fn raw_literal_decoding_retains_blank_lines_and_exact_surplus_whitespace() {
+    let source = "class C { string s = \"\"\" \n \n \t\x1aa\n \t \n\n \t\"\"\"; }";
+    let tree = syntax::parse(source).unwrap();
+    let mut values = Vec::new();
+    syntax::walk(tree.root_node(), |node| {
+        if let Some(value) = syntax::literal(source, node) {
+            values.push(value);
+        }
+    });
+    assert_eq!(values, ["\n\x1aa\n \n"]);
+}
+
+#[test]
+fn raw_indentation_error_keeps_the_recovered_literal_token() {
+    let source = "class T { string v = \"\"\"\n\x1afetch\n \"\"\"; }";
+    let tree = syntax::parse(source).unwrap();
+    let mut tokens = Vec::new();
+    syntax::walk(tree.root_node(), |node| {
+        if node.kind() == "raw_string_literal" {
+            tokens.push(syntax::literal(source, node).unwrap());
+        }
+    });
+    assert_eq!(tokens, ["\n\x1afetch\n \"\"\""]);
+}

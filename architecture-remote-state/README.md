@@ -55,6 +55,14 @@ for directive discovery, active and excluded operands and the final tree.
 The spelling `\u001A` remains an escape. Literal values and findings
 use the original source spans.
 
+Every active multiline raw string is checked before calls, including
+unused constants and UTF-8 literals. The closing line sets the exact
+whitespace prefix. A shorter blank line must match the corresponding
+prefix. Any bytes after a complete match belong to the literal. Lines
+that start inside an interpolation expression use the expression's
+own syntax. Excluded text supplies no literals. An indentation error
+produces a syntax finding and preserves the recovered string token.
+
 In directive names supplied to `#define`, `#undef`, `#if` and `#elif`,
 each decoded character must fit a single non-surrogate UTF-16 code unit.
 Letters, letter numbers and underscore can start a name. Decimal digits,
@@ -104,6 +112,9 @@ revisions, dispatch and minimum arity, command sets, the operand scan up to
 count, location and detail checks. It also verifies the first comment
 delimiter in a symbol argument, the choice between else and elif, a region
 depth transition and direct name eligibility for the projected syntax role.
+Given the original leading and closing whitespace slices and whether a
+line is blank, it verifies the byte comparison and the four outcomes
+for matching, shorter blank, insufficient and differing indentation.
 It verifies that SUB projection preserves length, changes each literal
 0x1A to 0x20 and leaves every other byte unchanged. It verifies the
 maximal lowercase ASCII prefix and the boundary check

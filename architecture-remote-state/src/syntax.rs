@@ -212,6 +212,98 @@ pub fn receiver(call: Node<'_>) -> Option<Node<'_>> {
     access.child_by_field_name("expression")
 }
 
+// The grammar locates the delimiters in the active view. Indentation and
+// literal values depend on the original whitespace at those byte offsets.
+pub fn raw_lines(
+    source: &str,
+    node: Node<'_>,
+    mut emit: impl FnMut(&str),
+) -> Result<(), (usize, &'static str)> {
+    use policy::RawIndent;
+    let mut cursor = node.walk();
+    let mut quotes = node.children(&mut cursor).filter(|n| {
+        matches!(
+            n.kind(),
+            "raw_string_start" | "raw_string_end" | "interpolation_quote"
+        )
+    });
+    let (Some(start), Some(end)) = (quotes.next(), quotes.next()) else {
+        return Ok(()); // An incomplete node has its own grammar diagnostic.
+    };
+    if start.byte_range().len() < 3 {
+        return Ok(());
+    }
+    let raw = &source[start.end_byte()..end.start_byte()];
+    let Some((opening, rest)) = raw.split_once('\n') else {
+        emit(raw);
+        return Ok(());
+    };
+    // A single-line interpolated string can span lines inside a hole.
+    if node.kind() == "interpolated_string_expression"
+        && !node
+            .children(&mut node.walk())
+            .any(|n| n.kind() == "string_content" && n.start_position().row != n.end_position().row)
+    {
+        return Ok(());
+    }
+    let opening_line = start.start_position().row + 1;
+    let closing_line = end.start_position().row + 1;
+    if !opening.chars().all(csharp_space) {
+        return Err((opening_line, "CS8997: Unterminated raw string literal"));
+    }
+    let Some((body, indent)) = rest.rsplit_once('\n') else {
+        return Err((
+            closing_line,
+            "CS9002: Multi-line raw string literals must contain at least one line of content",
+        ));
+    };
+    if !indent.chars().all(csharp_space) {
+        return Err((
+            closing_line,
+            "CS9000: Raw string literal delimiter must be on its own line",
+        ));
+    }
+
+    let mut cursor = node.walk();
+    let mut holes = node
+        .children(&mut cursor)
+        .filter(|n| n.kind() == "interpolation")
+        .peekable();
+    for (index, line) in body.split('\n').enumerate() {
+        let row = opening_line + index;
+        // Only lines beginning in literal text take the outer indentation.
+        while holes
+            .next_if(|hole| hole.end_position().row < row)
+            .is_some()
+        {}
+        if holes
+            .peek()
+            .is_some_and(|hole| hole.start_position().row < row)
+        {
+            continue;
+        }
+        let text = line.trim_start_matches(csharp_space);
+        let leading = &line.as_bytes()[..line.len() - text.len()];
+        match policy::raw_indent(leading, indent.as_bytes(), text.is_empty()) {
+            RawIndent::Strip => emit(&line[indent.len()..]),
+            RawIndent::Blank => emit(""),
+            RawIndent::Short => {
+                return Err((
+                    row + 1,
+                    "CS8999: Line does not start with the same whitespace as the closing line of the raw string literal",
+                ));
+            }
+            RawIndent::Different => {
+                return Err((
+                    row + 1,
+                    "CS9003: Line contains different whitespace than the closing line of the raw string literal",
+                ));
+            }
+        }
+    }
+    Ok(())
+}
+
 pub fn literal(source: &str, node: Node<'_>) -> Option<String> {
     let s = text(source, node);
     if !s.ends_with('"') {
@@ -225,21 +317,21 @@ pub fn literal(source: &str, node: Node<'_>) -> Option<String> {
                 .replace("\"\"", "\""),
         ),
         "raw_string_literal" => {
-            let content = children(node)
-                .into_iter()
-                .find(|n| n.kind() == "raw_string_content")?;
-            let raw = text(source, content);
-            if let Some((_, body)) = raw.split_once('\n') {
-                let (body, indent) = body.rsplit_once('\n').unwrap_or(("", body));
-                Some(
-                    body.split('\n')
-                        .map(|line| line.strip_prefix(indent).unwrap_or(line))
-                        .collect::<Vec<_>>()
-                        .join("\n"),
-                )
-            } else {
-                Some(raw.to_owned())
+            let mut value = String::new();
+            let mut first = true;
+            let decoded = raw_lines(source, node, |line| {
+                if !first {
+                    value.push('\n');
+                }
+                first = false;
+                value.push_str(line);
+            });
+            // On indentation errors the token is still a string literal.
+            // Its recovery value includes everything after the opening quotes.
+            if decoded.is_err() {
+                return Some(s.trim_start_matches('"').to_owned());
             }
+            Some(value)
         }
         _ => None,
     }
@@ -460,7 +552,7 @@ impl Directives {
                     arm.had_else,
                     closing,
                     conditional,
-                    arg.chars().all(directive_space),
+                    arg.chars().all(csharp_space),
                 ) {
                     return Err(if arm.regions != 0 {
                         UNCLOSED
@@ -535,8 +627,8 @@ fn in_text(tree: &Tree, hash: usize) -> bool {
     false
 }
 
-fn directive_space(ch: char) -> bool {
-    ch.is_whitespace() || ch == '\u{feff}'
+fn csharp_space(ch: char) -> bool {
+    ch.is_whitespace() || matches!(ch, '\u{feff}' | '\x1a')
 }
 
 fn active_view(
@@ -551,7 +643,7 @@ fn active_view(
     let mut lexical = None;
     for (index, line) in source.split_inclusive('\n').enumerate() {
         let end = start + line.len();
-        let trimmed = line.trim_start_matches(directive_space);
+        let trimmed = line.trim_start_matches(csharp_space);
         let mut keep = active;
         if let Some(tail) = trimmed.strip_prefix('#') {
             let hash = end - trimmed.len();
@@ -562,7 +654,7 @@ fn active_view(
             if policy::directive_visible(active, shielded)
                 && !policy::excluded_file_directive(tail.as_bytes(), active)
             {
-                let (word, rest) = directive_parts(tail.trim_start_matches(directive_space))
+                let (word, rest) = directive_parts(tail.trim_start_matches(csharp_space))
                     .ok_or((index + 1, INVALID_WORD))?;
                 keep = directives
                     .apply(parser, word, rest, &mut active)
@@ -577,7 +669,7 @@ fn active_view(
                     )
                     && let Some(c) = rest.chars().next()
                     && !c.is_ascii()
-                    && !directive_space(c)
+                    && !csharp_space(c)
                 {
                     let offset = end - rest.len();
                     view.replace_range(offset..offset + c.len_utf8(), &"...."[..c.len_utf8()]);

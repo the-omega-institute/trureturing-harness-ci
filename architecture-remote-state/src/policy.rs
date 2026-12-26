@@ -296,6 +296,39 @@ pub fn verdict(single: bool, count: usize, same_path: bool, same_line: bool, det
     else { Verdict::Pass }
 }
 
+pub enum RawIndent { Strip, Blank, Short, Different }
+
+pub open spec fn compatible_prefix(a: Seq<u8>, b: Seq<u8>) -> bool {
+    forall|j:int| 0 <= j < a.len() && j < b.len() ==> #[trigger] a[j] == b[j]
+}
+
+/// Compare the original whitespace bytes. A blank line can omit a suffix
+/// of the closing indentation. Extra bytes after a full match are content.
+pub fn raw_indent(leading: &[u8], closing: &[u8], blank: bool) -> (r: RawIndent)
+    ensures
+        (r is Different) == !compatible_prefix(leading@, closing@),
+        (r is Strip) == (compatible_prefix(leading@, closing@) && leading.len() >= closing.len()),
+        (r is Blank) == (compatible_prefix(leading@, closing@) && leading.len() < closing.len() && blank),
+        (r is Short) == (compatible_prefix(leading@, closing@) && leading.len() < closing.len() && !blank),
+{
+    let mut i = 0;
+    while i < leading.len() && i < closing.len()
+        invariant
+            i <= leading.len(), i <= closing.len(),
+            forall|j:int| 0 <= j < i ==> #[trigger] leading@[j] == closing@[j],
+        decreases leading.len() - i,
+    {
+        if leading[i] != closing[i] {
+            assert(!compatible_prefix(leading@, closing@));
+            return RawIndent::Different;
+        }
+        i += 1;
+    }
+    if i == closing.len() { RawIndent::Strip }
+    else if blank { RawIndent::Blank }
+    else { RawIndent::Short }
+}
+
 /// C# treats the literal ASCII substitute character as whitespace. Map it
 /// before lexing, leaving every other byte (including escapes) in place.
 pub fn project_sub(bytes: &mut [u8])

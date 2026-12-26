@@ -354,6 +354,18 @@ pub fn inspect(path: &str, source: &str) -> Vec<Finding> {
     let mut regions = 0;
     let first = first_token(root);
     walk(root, |n| {
+        if matches!(
+            n.kind(),
+            "raw_string_literal" | "interpolated_string_expression"
+        ) && let Err((line, message)) = raw_lines(&source, n, |_| {})
+        {
+            out.findings.push(Finding {
+                path: path.to_owned(),
+                line,
+                operation: "unrecognized C#".into(),
+                message: message.into(),
+            });
+        }
         if matches!(n.kind(), "preproc_define" | "preproc_undef")
             && !policy::symbol_position(n.start_byte(), first)
         {
