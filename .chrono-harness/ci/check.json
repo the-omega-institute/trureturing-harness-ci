@@ -22,7 +22,6 @@
       "ci-detect/target/",
       "operator-await/target/",
       "restore-inputs/target/",
-      "solution-filemap/target/",
       "tool-headroom/target/",
       "transcript-selfaudit/target/",
       "nyx-broker/target/",
@@ -126,12 +125,6 @@
           "test:restore-inputs-tests"
         ],
         "report_path": ".chrono-harness/state/restore-inputs-tests/check.json"
-      },
-      "solution-filemap-tests": {
-        "tests": [
-          "test:solution-filemap-tests"
-        ],
-        "report_path": ".chrono-harness/state/solution-filemap-tests/check.json"
       },
       "tool-headroom-tests": {
         "tests": [

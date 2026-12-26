@@ -11,8 +11,13 @@ on:
       - 'check-fast-policy/**'
       - 'architecture-checkout/**'
       - 'architecture-cold-build/**'
-      - 'architecture-inputs/**'
-      - 'admission-selftest/**'
+      - 'architecture-copy-policy/**'
+      - 'check-fast-capacity/**'
+      - 'ci-detect/src/**'
+      - 'ci-detect/Cargo.toml'
+      - 'ci-detect/historical-delta-sources.json'
+      - 'ci-detect/rule-build-materials.json'
+      - 'trx-writer/**'
       - '.github/workflows/architecture-project.yml'
       - '.config/mise/conf.d/chrono-harness.toml'
   push:
@@ -27,8 +32,13 @@ on:
       - 'check-fast-policy/**'
       - 'architecture-checkout/**'
       - 'architecture-cold-build/**'
-      - 'architecture-inputs/**'
-      - 'admission-selftest/**'
+      - 'architecture-copy-policy/**'
+      - 'check-fast-capacity/**'
+      - 'ci-detect/src/**'
+      - 'ci-detect/Cargo.toml'
+      - 'ci-detect/historical-delta-sources.json'
+      - 'ci-detect/rule-build-materials.json'
+      - 'trx-writer/**'
       - '.github/workflows/architecture-project.yml'
       - '.config/mise/conf.d/chrono-harness.toml'
 permissions:
@@ -55,18 +65,13 @@ jobs:
           version: 2026.11.12
           install: false
           cache: false
-      - uses: actions/setup-dotnet@26b0ec14cb23fa6904739307f278c14f94c95bf1
-        env:
-          DOTNET_INSTALL_DIR: ${{ runner.temp }}/architecture-dotnet
-        with:
-          dotnet-version: '10.0.103'
-      - name: Build and test the standalone command
+      - name: Build and test the Rust library
         working-directory: architecture-project
         run: |
           cargo fmt --check
           cargo test --locked -j2
           cargo build --release --locked -j2
-      - name: Verify selection, source precedence and test status propagation
+      - name: Verify source selection, reference checks and native outcomes
         if: matrix.platform != 'linux-aarch64'
         run: |
           rustup toolchain install 1.95.0 --profile minimal
@@ -74,29 +79,3 @@ jobs:
           mise install http:verus
           "$(mise which verus)" --crate-type=lib --no-cheating --no-external-by-default \
             architecture-project/src/policy.rs -o "$RUNNER_TEMP/architecture-project-policy.rlib"
-      - name: Build the four source catalogs from their pinned inputs
-        run: |
-          (cd admission-selftest && cargo build --release --locked -j2 &&
-            target/release/package-selftest "$RUNNER_TEMP/selftest.tar.gz")
-          (cd architecture-inputs && cargo build --release --locked -j2 &&
-            target/release/package-architecture-inputs "$RUNNER_TEMP/selftest.tar.gz" "$RUNNER_TEMP/catalog.tar.gz")
-      - name: Compare two locked builds and installation packages
-        working-directory: architecture-project
-        run: |
-          release=https://github.com/the-omega-institute/trureturing-harness-ci/releases/download
-          source="$RUNNER_TEMP/tools-226.pack"
-          curl -fsSL "$release/solution-source-v0.1.0-alpha.3.pr.896/tools-226.pack" -o "$source"
-          archive="$RUNNER_TEMP/trureturing-admission-${{ matrix.platform }}.tar.gz"
-          target/release/build-architecture-assemblies "$source" "$RUNNER_TEMP/first"
-          target/release/package-architecture "$RUNNER_TEMP/first" "$RUNNER_TEMP/catalog.tar.gz" "$archive"
-          mkdir "$RUNNER_TEMP/architecture-scratch"
-          ln -s "$RUNNER_TEMP/architecture-scratch" "$RUNNER_TEMP/architecture-alias"
-          TMPDIR="$RUNNER_TEMP/architecture-alias" \
-            target/release/build-architecture-assemblies "$source" "$RUNNER_TEMP/second"
-          target/release/package-architecture "$RUNNER_TEMP/second" "$RUNNER_TEMP/catalog.tar.gz" "$RUNNER_TEMP/repeat.tar.gz"
-          cmp "$archive" "$RUNNER_TEMP/repeat.tar.gz"
-      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9
-        with:
-          name: trureturing-admission-${{ matrix.platform }}
-          path: ${{ runner.temp }}/trureturing-admission-${{ matrix.platform }}.tar.gz
-          if-no-files-found: error

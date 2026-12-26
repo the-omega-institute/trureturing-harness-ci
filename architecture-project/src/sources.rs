@@ -313,12 +313,12 @@ pub fn registered_sources(host: &Path, install: &Path, git: &Path) -> Result<Reg
     architecture_checkout::find_root(host)?;
     let (root, alias) = installation(install)?;
     Ok(RegisteredSources {
-        paths: select(host, &root, git)?.unwrap_or_default(),
+        paths: select(host, &root, git)?,
         _alias: alias,
     })
 }
 
-fn select(host: &Path, install: &Path, git: &Path) -> Result<Option<Vec<File>>> {
+fn select(host: &Path, install: &Path, git: &Path) -> Result<Vec<File>> {
     let materials = install.join("selftest-sources");
     let selected = host.join(SELECTION).try_exists()?;
     let pin = host.join("Meta/tools-release.json");
@@ -332,7 +332,7 @@ fn select(host: &Path, install: &Path, git: &Path) -> Result<Option<Vec<File>>> 
             let source = pin.source()?;
             (materials.join(source), source.to_owned())
         }
-        Catalog::Absent => return Ok(None),
+        Catalog::Absent => return Ok(Vec::new()),
     };
     let catalog: BTreeMap<String, String> =
         serde_json::from_slice(&read(&directory.join("architecture.json"))?)?;
@@ -366,23 +366,5 @@ fn select(host: &Path, install: &Path, git: &Path) -> Result<Option<Vec<File>>> 
             full_path,
         });
     }
-    Ok(Some(sources))
-}
-
-/// Only the assembly consumer requires a temporary map. Preserve the
-/// distinction between no selector and an explicit empty selection.
-pub(crate) fn architecture_sources(
-    host: &Path,
-    install: &Path,
-) -> Result<Option<tempfile::NamedTempFile>> {
-    let Some(files) = select(host, install, Path::new("git"))? else {
-        return Ok(None);
-    };
-    let sources: BTreeMap<_, _> = files
-        .into_iter()
-        .map(|f| (f.relative_path, f.full_path))
-        .collect();
-    let file = tempfile::NamedTempFile::new()?;
-    serde_json::to_writer(file.as_file(), &sources)?;
-    Ok(Some(file))
+    Ok(sources)
 }

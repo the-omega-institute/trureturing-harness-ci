@@ -1314,187 +1314,6 @@
       "edges": []
     },
     {
-      "path": ".github/workflows/solution-filemap.yml",
-      "owner": "host",
-      "surface": "product",
-      "cost": "unmeasured",
-      "edges": []
-    },
-    {
-      "path": "solution-source/filemap.patch",
-      "owner": "host",
-      "surface": "product",
-      "cost": "unmeasured",
-      "edges": [],
-      "verification": {
-        "role": "data",
-        "roots": []
-      }
-    },
-    {
-      "path": "solution-filemap/.gitignore",
-      "owner": "host",
-      "surface": "product",
-      "cost": "unmeasured",
-      "edges": []
-    },
-    {
-      "path": "solution-filemap/Cargo.lock",
-      "owner": "solution-filemap",
-      "surface": "product",
-      "cost": "unmeasured",
-      "edges": [
-        {
-          "kind": "test-execution",
-          "to": "test:solution-filemap-tests"
-        }
-      ]
-    },
-    {
-      "path": "solution-filemap/Cargo.toml",
-      "owner": "solution-filemap",
-      "surface": "product",
-      "cost": "unmeasured",
-      "edges": [
-        {
-          "kind": "test-execution",
-          "to": "test:solution-filemap-tests"
-        }
-      ]
-    },
-    {
-      "path": "solution-filemap/rust-toolchain.toml",
-      "owner": "solution-filemap",
-      "surface": "product",
-      "cost": "unmeasured",
-      "edges": [
-        {
-          "kind": "test-execution",
-          "to": "test:solution-filemap-tests"
-        }
-      ]
-    },
-    {
-      "path": "solution-filemap/src/lib.rs",
-      "owner": "solution-filemap",
-      "surface": "product",
-      "cost": "unmeasured",
-      "edges": [
-        {
-          "kind": "test-execution",
-          "to": "test:solution-filemap-tests"
-        }
-      ]
-    },
-    {
-      "path": "solution-filemap/src/main.rs",
-      "owner": "solution-filemap",
-      "surface": "product",
-      "cost": "unmeasured",
-      "edges": [
-        {
-          "kind": "test-execution",
-          "to": "test:solution-filemap-tests"
-        }
-      ]
-    },
-    {
-      "path": "solution-filemap/src/policy.rs",
-      "owner": "solution-filemap",
-      "surface": "product",
-      "cost": "unmeasured",
-      "edges": [
-        {
-          "kind": "test-execution",
-          "to": "test:solution-filemap-tests"
-        }
-      ]
-    },
-    {
-      "path": "solution-filemap/src/fixture.rs",
-      "owner": "solution-filemap",
-      "surface": "product",
-      "cost": "unmeasured",
-      "edges": [
-        {
-          "kind": "test-execution",
-          "to": "test:solution-filemap-tests"
-        }
-      ]
-    },
-    {
-      "path": "solution-filemap/src/inventory.rs",
-      "owner": "solution-filemap",
-      "surface": "product",
-      "cost": "unmeasured",
-      "edges": [
-        {
-          "kind": "test-execution",
-          "to": "test:solution-filemap-tests"
-        }
-      ]
-    },
-    {
-      "path": "solution-filemap/tests/policy.rs",
-      "owner": "solution-filemap-tests",
-      "surface": "product",
-      "cost": "unmeasured",
-      "edges": [
-        {
-          "kind": "test-execution",
-          "to": "test:solution-filemap-tests"
-        }
-      ]
-    },
-    {
-      "path": "solution-filemap/tests/inventory.rs",
-      "owner": "solution-filemap-tests",
-      "surface": "product",
-      "cost": "unmeasured",
-      "edges": [
-        {
-          "kind": "test-execution",
-          "to": "test:solution-filemap-tests"
-        }
-      ]
-    },
-    {
-      "path": "solution-filemap/tests/fixture.rs",
-      "owner": "solution-filemap-tests",
-      "surface": "product",
-      "cost": "unmeasured",
-      "edges": [
-        {
-          "kind": "test-execution",
-          "to": "test:solution-filemap-tests"
-        }
-      ]
-    },
-    {
-      "path": "solution-filemap/tests/dispatch.rs",
-      "owner": "solution-filemap-tests",
-      "surface": "product",
-      "cost": "unmeasured",
-      "edges": [
-        {
-          "kind": "test-execution",
-          "to": "test:solution-filemap-tests"
-        }
-      ]
-    },
-    {
-      "path": "solution-filemap/tests/handoff.rs",
-      "owner": "solution-filemap-tests",
-      "surface": "product",
-      "cost": "unmeasured",
-      "edges": [
-        {
-          "kind": "test-execution",
-          "to": "test:solution-filemap-tests"
-        }
-      ]
-    },
-    {
       "path": ".github/workflows/restore-inputs.yml",
       "owner": "host",
       "surface": "product",
@@ -1607,72 +1426,6 @@
       "path": "solution-source/README.md",
       "owner": "host",
       "surface": "documentation",
-      "cost": "unmeasured",
-      "edges": [],
-      "verification": {
-        "role": "data",
-        "roots": []
-      }
-    },
-    {
-      "path": "solution-source/fixtures.patch",
-      "owner": "host",
-      "surface": "product",
-      "cost": "unmeasured",
-      "edges": [],
-      "verification": {
-        "role": "data",
-        "roots": []
-      }
-    },
-    {
-      "path": "solution-source/lean-build-lock.patch",
-      "owner": "host",
-      "surface": "product",
-      "cost": "unmeasured",
-      "edges": [],
-      "verification": {
-        "role": "data",
-        "roots": []
-      }
-    },
-    {
-      "path": "solution-source/lean-contributor.patch",
-      "owner": "host",
-      "surface": "product",
-      "cost": "unmeasured",
-      "edges": [],
-      "verification": {
-        "role": "data",
-        "roots": []
-      }
-    },
-    {
-      "path": "solution-source/registry.patch",
-      "owner": "host",
-      "surface": "product",
-      "cost": "unmeasured",
-      "edges": [],
-      "verification": {
-        "role": "data",
-        "roots": []
-      }
-    },
-    {
-      "path": "solution-source/workflow-dispatch.patch",
-      "owner": "host",
-      "surface": "product",
-      "cost": "unmeasured",
-      "edges": [],
-      "verification": {
-        "role": "data",
-        "roots": []
-      }
-    },
-    {
-      "path": "solution-source/worktree-deposit.patch",
-      "owner": "host",
-      "surface": "product",
       "cost": "unmeasured",
       "edges": [],
       "verification": {
@@ -7149,13 +6902,6 @@
       "edges": []
     },
     {
-      "path": "architecture-project/BUILD.md",
-      "owner": "host",
-      "surface": "documentation",
-      "cost": "unmeasured",
-      "edges": []
-    },
-    {
       "path": "architecture-project/Cargo.lock",
       "owner": "architecture-project",
       "surface": "product",
@@ -7187,67 +6933,7 @@
       "edges": []
     },
     {
-      "path": "architecture-project/assemblies.txt",
-      "owner": "architecture-project",
-      "surface": "product",
-      "cost": "unmeasured",
-      "edges": [
-        {
-          "kind": "test-execution",
-          "to": "test:architecture-project-tests"
-        }
-      ]
-    },
-    {
-      "path": "architecture-project/inputs.patch",
-      "owner": "architecture-project",
-      "surface": "product",
-      "cost": "unmeasured",
-      "edges": [
-        {
-          "kind": "test-execution",
-          "to": "test:architecture-project-tests"
-        }
-      ]
-    },
-    {
-      "path": "architecture-project/inputs.txt",
-      "owner": "architecture-project",
-      "surface": "product",
-      "cost": "unmeasured",
-      "edges": [
-        {
-          "kind": "test-execution",
-          "to": "test:architecture-project-tests"
-        }
-      ]
-    },
-    {
       "path": "architecture-project/rust-toolchain.toml",
-      "owner": "architecture-project",
-      "surface": "product",
-      "cost": "unmeasured",
-      "edges": [
-        {
-          "kind": "test-execution",
-          "to": "test:architecture-project-tests"
-        }
-      ]
-    },
-    {
-      "path": "architecture-project/src/bin/build-architecture-assemblies.rs",
-      "owner": "architecture-project",
-      "surface": "product",
-      "cost": "unmeasured",
-      "edges": [
-        {
-          "kind": "test-execution",
-          "to": "test:architecture-project-tests"
-        }
-      ]
-    },
-    {
-      "path": "architecture-project/src/bin/package-architecture.rs",
       "owner": "architecture-project",
       "surface": "product",
       "cost": "unmeasured",
@@ -7284,18 +6970,6 @@
     },
     {
       "path": "architecture-project/src/lib.rs",
-      "owner": "architecture-project",
-      "surface": "product",
-      "cost": "unmeasured",
-      "edges": [
-        {
-          "kind": "test-execution",
-          "to": "test:architecture-project-tests"
-        }
-      ]
-    },
-    {
-      "path": "architecture-project/src/main.rs",
       "owner": "architecture-project",
       "surface": "product",
       "cost": "unmeasured",
@@ -15304,13 +14978,6 @@
       "timeout_seconds": 600,
       "output_limit_bytes": 2097152
     },
-    "test:solution-filemap-tests": {
-      "operations": [
-        "test.solution-filemap"
-      ],
-      "timeout_seconds": 600,
-      "output_limit_bytes": 2097152
-    },
     "test:tool-headroom-tests": {
       "operations": [
         "test.tool-headroom"
@@ -15525,10 +15192,6 @@
     },
     {
       "test": "restore-inputs-tests",
-      "cost": "unmeasured"
-    },
-    {
-      "test": "solution-filemap-tests",
       "cost": "unmeasured"
     },
     {

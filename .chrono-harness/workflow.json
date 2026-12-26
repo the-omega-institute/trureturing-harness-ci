@@ -22,7 +22,6 @@
       "ci-detect-tests",
       "operator-await-tests",
       "restore-inputs-tests",
-      "solution-filemap-tests",
       "tool-headroom-tests",
       "transcript-selfaudit-tests",
       "nyx-broker-tests",
@@ -80,6 +79,24 @@
       "id": "setup",
       "replacement": null,
       "reason": "宿主通过 mise 使用发布方的安装脚本，模板源码由其发布方验证。"
+    },
+    {
+      "kind": "test",
+      "id": "solution-filemap-tests",
+      "replacement": null,
+      "reason": "The withdrawn C# suite was the only consumer of this solution wrapper. Host FILEMAP checks run independently."
+    },
+    {
+      "kind": "project",
+      "id": "solution-filemap",
+      "replacement": null,
+      "reason": "Only the withdrawn solution test uses this component. Host FILEMAP checks and dependency queries run independently."
+    },
+    {
+      "kind": "project",
+      "id": "solution-filemap-tests",
+      "replacement": null,
+      "reason": "Only the withdrawn solution test uses this component. Host FILEMAP checks and dependency queries run independently."
     }
   ],
   "migrations": [],

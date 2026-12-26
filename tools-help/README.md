@@ -16,13 +16,8 @@ alternatives are separated by `|`.
   `tools-229.pack` or `tools-226.pack`. Run `dotnet`, `capacity-audit` and
   `research-readouts-test` with `make -C tools` from that checkout's root.
   For a different index, give `capacity-audit` an absolute `REPOSITORY` path.
-- **Private contributor checkout.** The [full solution instructions][test]
-  pair the host inputs with `tools-213.pack`. The full check runs FILEMAP
-  before the managed `test` target. Use this prepared checkout for
-  `compiled-dependencies` and `compiled-dependencies-test` too.
-- **Scribe.** After an intentional renderer change, run
-  `make -C tools update-renderer-contract` in [Scribe][scribe] at the
-  [pinned tag][renderer]. Review the updated digest with the change.
+- **Compiled dependencies.** Use the [pinned dependency inputs](../solution-source/README.md#compiled-dependency-inputs)
+  in a private checkout for `compiled-dependencies` and `compiled-dependencies-test`.
 - **Original experiments.** Run the `xi-quantization` and `prime-slab-*`
   commands from the standalone checkout. For the GPU slab input,
   `EXPERIMENTS_ROOT` defaults to a sibling
@@ -38,9 +33,6 @@ Include the [Apache 2.0 license](LICENSE) with the distribution.
 
 [host]: https://github.com/the-omega-institute/trureturing
 [build]: https://github.com/the-omega-institute/trureturing/blob/9f9ebf168fb3566be52f52c4f6e3596a2db8adae/docs/CONTRIBUTING.md#build-the-managed-tools-solution
-[test]: https://github.com/the-omega-institute/trureturing/blob/9f9ebf168fb3566be52f52c4f6e3596a2db8adae/docs/CONTRIBUTING.md#test-the-full-managed-solution
-[scribe]: https://github.com/the-omega-institute/trureturing-harness-scribe
-[renderer]: https://github.com/the-omega-institute/trureturing/blob/9f9ebf168fb3566be52f52c4f6e3596a2db8adae/Meta/scribe-test-project/mise.toml
 [data]: https://github.com/the-omega-institute/trureturing-experiments
 [reader]: https://github.com/the-omega-institute/trureturing/blob/9f9ebf168fb3566be52f52c4f6e3596a2db8adae/Makefile#L191-L195
 [source]: https://github.com/the-omega-institute/trureturing-harness-ci/blob/d980733d4c32e759b9efdc7a41458b4f84ce82a4/tools-help/trureturing-tools-help.txt
