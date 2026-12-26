@@ -60,17 +60,59 @@ The original model can use Roslyn candidate symbols on invalid calls. Here
 ambiguous, inaccessible, shadowed or inexact references fail the query.
 There is no general C# compiler or diagnostic equivalence guarantee.
 
-* #1027 owns project inclusion, executable selection and entry point policy.
-  Use the method declarations on supported sources. Full selection still
-  needs broader signatures, namespaces, method bodies and global statements.
-* #1028 owns the separate all-source universe including Blueprint. Map each
-  selected path and text to a borrowed Source. A bound `receiver_type` can
-  witness a type use. An unqualified call supplies no receiver type, even
-  when the method has an owner. Intern declarations within the same graph
-  before assigning type IDs. Full type discovery, partial declarations,
-  aliases, extensions and other type uses remain open. Until complete,
-  return an error from the census resolver. Never supply partial BoundFile
-  records or treat a rejected selection as a zero-reference finding.
+## Declaration and entry sites
+
+Call `binding::declarations(sources, implicit_usings, references)` once on
+the complete ordered selection. Pass decoded source texts and the caller's
+explicit synthetic global imports. [Entry discovery](https://github.com/the-omega-institute/trureturing-tools/blob/372fa6de8bc85967fceddb2be5e3226894c80fa1/tools/tests/StrataLint.ArchitectureTests/ProductionReachability/ProductionSourceGraph.cs#L315-L327)
+includes System.Collections.Immutable among eight imports. The
+[type census](https://github.com/the-omega-institute/trureturing-tools/blob/372fa6de8bc85967fceddb2be5e3226894c80fa1/tools/tests/StrataLint.ArchitectureTests/ProductionReachability/ProductionTestOnlyTypePolicy.cs#L225-L236)
+has seven. The synthetic tree supplies bindings only.
+
+The caller must supply the distinct visible top-level metadata type names,
+including CLR generic arity, from its authenticated reference set. An
+example is `System.Threading.Tasks.Task` followed by a backtick and `1`.
+Resolve assembly and reference conflicts before passing this list. The
+library rejects duplicate names and missing targets. It cannot detect a
+missing assembly that would introduce an additional candidate. Keyword
+types require the corresponding metadata entry. No machine search, archive
+or implicit framework catalog supplies missing facts.
+
+The first pass indexes declared classes, structs, records, interfaces,
+enums and delegates across all files. An original definition has a
+compilation-local ID, ordered parts, a containing ID when nested, a qualified
+display and type parameters. Compatible partial declarations share an ID.
+Conflicting declarations produce diagnostics with both locations. The
+second pass binds namespace, static, alias and global imports to those
+symbols or the supplied metadata. It resolves ordinary Main signatures and
+simple C# 14 extension receivers after import binding. Explicit global
+qualification starts at the root. A failed qualified lookup does not fall
+back to a different first component.
+
+* #1027 owns project inclusion, executable selection, ordering and the
+  assertion. Keep every static member in `mains` belonging to that
+  executable, including overloads. Use its normalized `display`. Keep
+  every `globals` site in the selected project. Offsets are UTF-8 bytes.
+* #1028 can associate all Main facts with any part by `owner`. A nested
+  source type and a framework type with the same simple name have distinct
+  identities. Only a direct System.String array element satisfies the
+  string-array fact. Extension records identify the receiver and source
+  container, without adding synthesized grouping types as candidates.
+* On failure the result contains ordered diagnostics and no partial index.
+  Keep the entire diagnostic text. The fixture graph and declaration query
+  have different domains. Do not use one to recover a failed query on the
+  other.
+
+The declaration query does not bind arbitrary member signatures, base
+classes, method bodies, simple-name uses or invocations. It rejects
+unsupported declaration contexts including conditional declarations,
+file-local types, inherited name lookup, restricted nested targets,
+generic or partial Main methods and unsupported parameter modifiers.
+The declaration facts cannot populate complete `BoundFile` rows. Reproducing
+compiler recovery for duplicate non-partial declarations, binding extension
+calls and determining lexical containment remain open under #1044. Until
+the full traversal is available the #1028 resolver must return an error.
+Keep that message on the observation that supplies the identity and status.
 
 ## Verification and delivery
 
@@ -82,9 +124,12 @@ The registered test unit is `architecture-source-graph-tests`.
 `src/policy.rs` is the production code for definition selection and suffix
 exclusion, exact receiver/name/parameter matching, uniqueness, result and
 access compatibility, projection of bound declaration indices to paths,
-and required or forbidden membership. Verus checks these decisions on
+and required or forbidden membership. For declaration binding it checks
+partial compatibility, using target categories, agreement of all imported
+candidates at one lookup level and the direct array element condition.
+Verus checks these decisions on
 supplied facts. Parsing, escape decoding, scope and delegate lookup, fact
-construction, sorting, deduplication, diagnostic rendering and runner
+construction, reference authority, sorting, diagnostic rendering and runner
 integration remain outside the proof. The small graph scans declarations
 per reference. Full-source performance remains unverified.
 

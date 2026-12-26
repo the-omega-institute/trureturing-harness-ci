@@ -1,0 +1,252 @@
+use architecture_source_graph::{
+    Failure, FailureKind, Source,
+    binding::{Target, declarations},
+};
+
+const REFS: &[&str] = &[
+    "System.String",
+    "System.Int32",
+    "System.Void",
+    "System.Threading.Tasks.Task`1",
+];
+fn file<'a>(relative_path: &'a str, text: &'a str) -> Source<'a> {
+    Source {
+        relative_path,
+        text,
+    }
+}
+
+#[test]
+fn same_entry_bytes_different_sibling() {
+    let entry = file(
+        "Program.cs",
+        "namespace StrataLint.Cli; static class Program { public static int Main(System.String[] args) => 0; }",
+    );
+    let shadow = file(
+        "AssemblyInfo.cs",
+        "namespace StrataLint.Cli { internal static class System { public sealed class String {} } }",
+    );
+    for (files, wanted, special) in [
+        (vec![entry], "string", true),
+        (vec![entry, shadow], "StrataLint.Cli.System.String", false),
+        (vec![entry], "string", true),
+    ] {
+        let d = declarations(&files, "global using System;", REFS).unwrap();
+        let m = &d.mains[0];
+        assert_eq!(
+            m.display,
+            format!("StrataLint.Cli.Program.Main({wanted}[])")
+        );
+        assert_eq!(m.first_is_string_array, special);
+        assert_eq!(m.site.byte, entry.text.find("public").unwrap());
+        assert!(m.is_static && m.is_public && m.returns_int32);
+    }
+    let rooted = entry.text.replace("System.String", "global::System.String");
+    let d = declarations(&[shadow, file("Program.cs", &rooted)], "", REFS).unwrap();
+    assert!(d.mains[0].first_is_string_array);
+}
+
+#[test]
+fn global_alias_sees_later_declarations_and_normalizes_the_target() {
+    let entry = file("p.cs", "class P { static int Main(ArgText[] args) => 0; }");
+    for (sibling, expected) in [
+        (
+            "global using ArgText = global::System.String;",
+            "P.Main(string[])",
+        ),
+        (
+            "global using ArgText = global::Example.Value; namespace Example { public class Value {} }",
+            "P.Main(Example.Value[])",
+        ),
+    ] {
+        let d = declarations(&[entry, file("q.cs", sibling)], "", REFS).unwrap();
+        assert_eq!(d.mains[0].display, expected);
+        assert_eq!(d.imports[0].alias.as_deref(), Some("ArgText"));
+        assert!(d.imports[0].global);
+    }
+}
+
+#[test]
+fn blueprint_imports_reference_the_original_type_even_when_it_follows_the_use() {
+    let s = file(
+        "TailBounds.scribe.cs",
+        r#"using static StrataLint.Scribe.DefinitionDsl;
+using static StrataLint.Scribe.FormulaDsl;
+using F = StrataLint.Scribe.FormulaDsl;
+namespace StrataLint.Scribe.Blueprint.D5.S0.Asymptotics.Bonferroni;
+internal sealed class TailBoundsDocument {}"#,
+    );
+    let defs = file(
+        "dsl.cs",
+        "namespace StrataLint.Scribe { static class DefinitionDsl {} static class FormulaDsl {} }",
+    );
+    let d = declarations(&[s, defs], "", &[]).unwrap();
+    assert_eq!(d.imports.len(), 3);
+    for (i, n) in ["DefinitionDsl", "FormulaDsl", "FormulaDsl"]
+        .into_iter()
+        .enumerate()
+    {
+        let Target::Source(id) = d.imports[i].target else {
+            panic!()
+        };
+        assert_eq!(d.types[id as usize].name, n);
+        assert_eq!(d.imports[i].is_static, i != 2);
+    }
+    let errors = declarations(&[s], "", &[]).unwrap_err();
+    assert_eq!(errors.0.len(), 3);
+    assert_eq!(errors.0[0].site.byte, 0);
+}
+
+#[test]
+fn definitions_share_partial_owners_across_paths_but_separate_arity() {
+    let d=declarations(&[
+        file("a.cs","namespace A; partial class P { public static void Main() {} class Inner {} } class P<T> {}"),
+        file("b.cs","namespace A { partial class P { public int @Main(int n) => n; } delegate void D(); }")
+    ],"",REFS).unwrap();
+    assert_eq!(d.types.len(), 4);
+    assert_eq!(d.types[0].parts.len(), 2);
+    assert_eq!(d.types[1].enclosing, Some(d.types[0].id));
+    assert_eq!(d.types[1].qualified_name, "A.P.Inner");
+    assert_eq!(d.types[2].qualified_name, "A.P<T>");
+    assert_eq!(d.types[3].kind, "delegate_declaration");
+    assert_eq!(d.mains.len(), 2);
+    assert_eq!(d.mains[0].owner, d.mains[1].owner);
+    assert!(d.mains[0].returns_void);
+    assert!(!d.mains[1].is_static);
+}
+
+#[test]
+fn extension_grouping_is_not_a_source_candidate() {
+    let d=declarations(&[file("x.cs","namespace X; class R {} static class Extensions { extension(R) { public static int Value() => 1; } }")],"",&[]).unwrap();
+    assert_eq!(d.types.len(), 2);
+    assert_eq!(d.extensions[0].container, d.types[1].id);
+    assert_eq!(d.extensions[0].receiver, Target::Source(d.types[0].id));
+}
+
+#[test]
+fn namespace_alias_static_imports_and_synthetic_tree_have_distinct_scopes() {
+    let f = file(
+        "a.cs",
+        r#"using N = Types;
+using static Types.Outer;
+namespace Client { class P { static Task<int> Main(N::Value x, Inner y) => null; } }
+namespace Types { class Value {} static class Outer { public class Inner {} } }"#,
+    );
+    let d = declarations(&[f], "global using System.Threading.Tasks;", REFS).unwrap();
+    assert_eq!(d.imports.len(), 2);
+    assert_eq!(
+        d.mains[0].display,
+        "Client.P.Main(Types.Value, Types.Outer.Inner)"
+    );
+    assert_eq!(d.mains[0].return_name, "Task");
+    assert!(
+        declarations(&[f], "", REFS)
+            .unwrap_err()
+            .to_string()
+            .contains("Task")
+    );
+    assert!(declarations(&[f], "class Unexpected {}", REFS).is_err());
+}
+
+#[test]
+fn report_every_conflict_and_every_bad_signature_in_source_order() {
+    let files = [
+        file("first.cs", "class D {} class E {}"),
+        file("second.cs", "using Absent; class D {} class E {}"),
+        file(
+            "third.cs",
+            "class P { static Missing Main(Unknown x, Other y) => null; }",
+        ),
+        file("fourth.cs", "using static No.Such.Class;"),
+    ];
+    let errors = declarations(&files, "", &[]).unwrap_err();
+    assert_eq!(errors.0.len(), 5);
+    let message = errors.to_string();
+    for word in [
+        "Absent",
+        "first.cs",
+        "Missing",
+        "Unknown",
+        "Other",
+        "fourth.cs",
+    ] {
+        assert!(message.contains(word), "{message}")
+    }
+    assert_eq!(errors.0[0].site.path, "second.cs");
+    assert_eq!(errors.0[0].site.byte, 0);
+    let failure = Failure::from(errors);
+    assert_eq!(failure.kind, FailureKind::UnsupportedSyntax);
+    assert_eq!(failure.message, message);
+}
+
+#[test]
+fn imports_are_ordered_and_distinct_candidates_are_ambiguous() {
+    let local = file("entry.cs", "using A; class P { static void Main(T x) {} }");
+    let a = file("a.cs", "global using A; namespace A { class T {} }");
+    let b = file("b.cs", "global using B; namespace B { class T {} }");
+    let d = declarations(&[local, a], "", REFS).unwrap();
+    assert_eq!(d.imports[0].site.path, local.relative_path);
+    assert_eq!(d.mains[0].display, "P.Main(A.T)");
+    let e = declarations(&[local, a, b], "", REFS).unwrap_err();
+    assert!(e.to_string().contains("ambiguous imported type"));
+}
+
+#[test]
+fn direct_string_element_is_independent_of_rank() {
+    let f = file(
+        "arrays.cs",
+        "class C { static void Main(string[,] a){} static void Main(string[][] b){} }",
+    );
+    let d = declarations(&[f], "", REFS).unwrap();
+    assert!(d.mains[0].first_is_string_array);
+    assert!(!d.mains[1].first_is_string_array);
+    assert_eq!(d.mains[0].display, "C.Main(string[,])");
+}
+
+#[test]
+fn global_statements_keep_offsets_and_local_functions_are_not_methods() {
+    let f = file("script.cs", "// é\nPrint();\nvoid Main() {}\nPrint();");
+    let d = declarations(&[f], "", REFS).unwrap();
+    assert!(d.mains.is_empty());
+    let offsets: Vec<_> = d.globals.iter().map(|s| s.byte).collect();
+    assert_eq!(
+        offsets,
+        [
+            f.text.find("Print").unwrap(),
+            f.text.find("void").unwrap(),
+            f.text.rfind("Print").unwrap()
+        ]
+    );
+}
+
+#[test]
+fn no_fallback_for_missing_references_shadowing_invalid_imports_or_malformed_trees() {
+    for text in [
+        "class P { static void Main(System.String[] a){} }",
+        "class P { static void Main(string[] a){} }",
+    ] {
+        assert!(declarations(&[file("p", text)], "", &["System.Void"]).is_err());
+    }
+    for text in [
+        "using X = System; using Y = X.String;",
+        "using static System;",
+        "using System.String;",
+        "using A = System.String; using A = System.Int32;",
+        "class P { class System {} static void Main(System.String[] a) {} }",
+        "class P { static void Main<T>(T x) {} }",
+        "class P { static void Main( }",
+        "class B { public class System {} } class P : B { static void Main(System.String[] x){} }",
+        "class Outer { private class Hidden {} } class P { static void Main(Outer.Hidden x){} }",
+        "partial class P {} partial struct P {}",
+        "partial class P<T> {} partial class P<U> {}",
+        "#if A\nclass P {}\n#endif",
+    ] {
+        assert!(
+            declarations(&[file("p", text)], "", REFS).is_err(),
+            "{text}"
+        );
+    }
+    let file = file("same.cs", "class P {}");
+    assert!(declarations(&[file, file], "", REFS).is_err());
+    assert!(declarations(&[file], "", &["System.String", "System.String"]).is_err());
+}

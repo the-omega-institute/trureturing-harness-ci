@@ -203,4 +203,52 @@ pub fn failed(paths: &[&[u8]], wanted: &[u8], positive: bool) -> (failure: bool)
     positive
 }
 
+/// Two parts may share an original definition only when both explicitly
+/// declare compatible partial types. The caller keys by owner, name and arity.
+pub fn merge_parts(a: bool, b: bool, kind: &[u8], other: &[u8], parameters_match: bool)
+    -> (merge: bool)
+    ensures merge == (a && b && kind@ == other@ && parameters_match),
+{
+    a && b && equal(kind, other) && parameters_match
+}
+
+pub fn import_target(alias: bool, is_static: bool, namespace: bool) -> (ok: bool)
+    ensures ok == (if alias { !is_static } else { is_static != namespace }),
+{
+    if alias { !is_static } else { namespace != is_static }
+}
+
+/// At one lookup level, repeated imports of one symbol are harmless.
+/// No choice is permitted between distinct identities.
+pub fn one_symbol(candidates: &[usize]) -> (out: Option<usize>)
+    ensures
+        out.is_some() == (candidates.len() > 0 &&
+            forall|j: int| 0 <= j < candidates.len() ==> #[trigger] candidates@[j] == candidates@[0]),
+        out.is_some() ==> out.unwrap() == candidates@[0],
+{
+    if candidates.is_empty() { return None; }
+    let first = candidates[0];
+    let mut i = 1;
+    while i < candidates.len()
+        invariant
+            1 <= i <= candidates.len(), first == candidates@[0],
+            forall|j: int| 0 <= j < i ==> #[trigger] candidates@[j] == first,
+        decreases candidates.len() - i,
+    {
+        if candidates[i] != first {
+            assert(candidates@[i as int] != candidates@[0]);
+            return None;
+        }
+        i += 1;
+    }
+    Some(first)
+}
+
+/// The census inspects the direct element type, independently of array rank.
+pub fn string_array(framework_string: bool, array_layers: usize) -> (yes: bool)
+    ensures yes == (framework_string && array_layers == 1),
+{
+    framework_string && array_layers == 1
+}
+
 } // verus!

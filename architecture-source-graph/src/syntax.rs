@@ -50,7 +50,7 @@ pub fn collect<'a>(parser: &mut Parser, source: Source<'a>, graph: &mut Graph<'a
 }
 
 impl<'a> Source<'a> {
-    fn text(self, node: Node<'_>) -> &'a str {
+    pub(crate) fn text(self, node: Node<'_>) -> &'a str {
         &self.text[node.byte_range()]
     }
 
@@ -66,7 +66,7 @@ impl<'a> Source<'a> {
             .ok_or_else(|| self.error(node, field))
     }
 
-    fn id(self, node: Node<'_>) -> Result<String> {
+    pub(crate) fn id(self, node: Node<'_>) -> Result<String> {
         let invalid = || self.error(node, "unsupported identifier");
         if node.kind() != "identifier" {
             return Err(invalid());
