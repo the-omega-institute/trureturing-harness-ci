@@ -221,6 +221,29 @@ pub fn merge_parts(a: bool, b: bool, kind: &[u8], other: &[u8], parameters_match
     parameters_match && equal(kind, other) && ((a && b) || equal(kind, &class))
 }
 
+/// Declaration grouping precedes visibility. Once a source has a local
+/// group, its subsequent declarations join that group. A file declaration
+/// can join an ordinary group only when its first part is in this source.
+pub fn declaration_group(
+    local: Option<usize>, ordinary: Option<usize>, file: bool, same_source: bool,
+) -> (prior: Option<usize>)
+    ensures
+        local.is_some() ==> prior == local,
+        local.is_none() && file && !same_source ==> prior.is_none(),
+        local.is_none() && (!file || same_source) ==> prior == ordinary,
+{
+    if local.is_some() { local }
+    else if file && !same_source { None }
+    else { ordinary }
+}
+
+/// A group that acquired file scope can no longer shadow metadata globally.
+pub fn ordinary_slot(source: usize, local: bool, metadata: Option<usize>) -> (slot: Option<usize>)
+    ensures slot == (if local { metadata } else { Some(source) }),
+{
+    if local { metadata } else { Some(source) }
+}
+
 /// A file definition shadows the ordinary name only in its own source.
 pub fn visible(local: Option<usize>, ordinary: Option<usize>) -> (result: Option<usize>)
     ensures result == (if local.is_some() { local } else { ordinary }),

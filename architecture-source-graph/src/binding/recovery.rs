@@ -41,6 +41,34 @@ impl<'a> Compilation<'a> {
         }
     }
 
+    // Keep the first declaration's grouping key until the last input.
+    // When an ordinary group acquires file scope, later ordinary parts
+    // can still join it, but lookup outside that file must not see it.
+    pub(super) fn finish_visibility(&mut self) {
+        // A child can precede the part that gives its owner file scope.
+        // IDs are allocated parent first, including for merged types.
+        let types = &mut self.output.types;
+        for i in 0..types.len() {
+            if let Some(parent) = types[i].enclosing {
+                types[i].file_scope = types[parent as usize].file_scope;
+            }
+        }
+        self.index.retain(|path, slot| {
+            let Target::Source(id) = self.symbols[*slot].target else {
+                return true;
+            };
+            let local = types[id as usize].file_scope.is_some();
+            if let Some(visible) =
+                policy::ordinary_slot(*slot, local, self.references.get(path).copied())
+            {
+                *slot = visible;
+                true
+            } else {
+                false
+            }
+        });
+    }
+
     pub(super) fn declare(
         &mut self,
         scope: usize,
@@ -53,17 +81,22 @@ impl<'a> Compilation<'a> {
             });
         let simple = key(&def.name, def.parameters.len());
         let path = qualify(prefix, &simple);
-        let (index, slot) = if let Some(parent) = def.enclosing {
-            (self.nested.entry(parent).or_default(), simple)
-        } else if def.file_scope.is_some() {
-            (
-                self.local.entry(self.scopes[scope].source).or_default(),
-                path.clone(),
-            )
+        let source = self.scopes[scope].source;
+        let prior = if let Some(parent) = def.enclosing {
+            self.nested
+                .get(&parent)
+                .and_then(|m| m.get(&simple))
+                .copied()
         } else {
-            (&mut self.index, path.clone())
+            let local = self.local.get(&source).and_then(|m| m.get(&path)).copied();
+            let ordinary = self.index.get(&path).copied();
+            let same_source = ordinary.is_some_and(|i| {
+                matches!(self.symbols[i].target, Target::Source(id)
+                    if self.output.types[id as usize].parts[0].path == def.parts[0].path)
+            });
+            policy::declaration_group(local, ordinary, def.file_scope.is_some(), same_source)
         };
-        if let Some(&i) = index.get(&slot) {
+        if let Some(i) = prior {
             match self.symbols[i].target {
                 Target::Source(id) => {
                     let other = &mut self.output.types[id as usize];
@@ -80,6 +113,13 @@ impl<'a> Compilation<'a> {
                             first.path, first.byte
                         ));
                     }
+                    if def.enclosing.is_none()
+                        && def.file_scope.is_some()
+                        && other.file_scope.is_none()
+                    {
+                        other.file_scope = def.file_scope;
+                        self.local.entry(source).or_default().insert(path, i);
+                    }
                     other.partial &= def.partial;
                     other.parts.append(&mut def.parts);
                     return Ok(id as usize);
@@ -93,7 +133,20 @@ impl<'a> Compilation<'a> {
         }
         let id = self.output.types.len();
         def.id = id as u64;
-        index.insert(slot, self.symbols.len());
+        let symbol = self.symbols.len();
+        if let Some(parent) = def.enclosing {
+            self.nested
+                .entry(parent)
+                .or_default()
+                .insert(simple, symbol);
+        } else if def.file_scope.is_some() {
+            self.local
+                .entry(source)
+                .or_default()
+                .insert(path.clone(), symbol);
+        } else {
+            self.index.insert(path.clone(), symbol);
+        }
         self.symbols.push(Symbol {
             key: path.clone(),
             display: def.qualified_name.clone(),

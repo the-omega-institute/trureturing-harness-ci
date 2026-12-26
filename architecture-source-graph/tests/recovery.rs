@@ -288,3 +288,135 @@ fn unsupported_overload_cannot_be_hidden_by_an_exact_candidate() {
         Ok(StaticBinding::Bound(_))
     ));
 }
+
+#[test]
+fn mixed_class_parts_share_one_local_identity_in_both_orders() {
+    for (first, second) in [("file ", ""), ("", "file ")] {
+        let text = format!(
+            "namespace A.B {{ {first}class C {{ public class N {{}} public static int M()=>1; public static int P=>1; }} }}
+             namespace A {{ namespace B {{ {second}class C {{ public class N {{}} public static int M()=>2; public static int P=>2; }}
+               class C<T> {{}} class Check {{ static void Main(C x, C.N y) {{}} }} }} }}"
+        );
+        let a = file("a.cs", &text);
+        let defs = declarations(&[a], "", REFS).unwrap();
+        assert_eq!(defs.types.len(), 4);
+        let c = &defs.types[0];
+        assert_eq!(c.file_scope, Some("a.cs"));
+        assert_eq!(c.parts.len(), 2);
+        assert_eq!(defs.types[1].enclosing, Some(c.id));
+        assert_eq!(defs.types[1].file_scope, Some("a.cs"));
+        assert_eq!(defs.types[1].parts.len(), 2);
+        assert_eq!(defs.types[2].file_scope, None);
+        assert_eq!(
+            defs.mains[0].parameter_types,
+            [Target::Source(0), Target::Source(1)]
+        );
+        for (name, result) in [
+            ("M", c.exact_static_call("a.cs", "M", &[])),
+            ("P", c.static_property("a.cs", "P")),
+        ] {
+            let sites = c
+                .members
+                .iter()
+                .filter(|m| m.name == name)
+                .map(|m| m.site)
+                .collect::<Vec<_>>();
+            assert_eq!(sites.len(), 2);
+            assert_eq!(result, Ok(StaticBinding::Ambiguous(sites)));
+        }
+        assert!(c.exact_static_call("b.cs", "M", &[]).is_err());
+        assert!(c.static_property("b.cs", "P").is_err());
+        for body in [
+            "using Alias=A.B.C;",
+            "using Alias=A.B.C.N;",
+            "class T { static void Main(A.B.C x) {} }",
+        ] {
+            let diagnostics = declarations(&[a, file("b.cs", body)], "", REFS).unwrap_err();
+            assert_eq!(diagnostics.0[0].site.path, "b.cs");
+        }
+        let caller = file("b.cs", "using Alias=A.B.C;");
+        let defs = declarations(&[a, caller], "", &["A.B.C", "System.Void"]).unwrap();
+        assert_eq!(defs.imports[0].target, Target::Metadata("A.B.C".into()));
+    }
+}
+
+#[test]
+fn declaration_order_and_lookup_visibility_are_distinct() {
+    let local = "file class C { public static int M()=>1; }";
+    let ordinary = "class C { public static int M()=>2; }";
+    let other = file("z.cs", ordinary);
+    let caller = file("b.cs", "using Outside=C;");
+    for (first, second, other_first, counts) in [
+        (local, ordinary, false, (2, 1)),
+        (local, ordinary, true, (2, 1)),
+        (ordinary, local, true, (1, 2)),
+        (ordinary, local, false, (3, 0)),
+    ] {
+        let body = format!("using Inside=C; {first} {second}");
+        let mixed = file("a.cs", &body);
+        let files = if other_first {
+            [other, mixed]
+        } else {
+            [mixed, other]
+        };
+        let d = declarations(&files, "", REFS).unwrap();
+        let local = d.types.iter().find(|t| t.file_scope.is_some()).unwrap();
+        assert_eq!(local.file_scope, Some("a.cs"));
+        assert_eq!(local.parts.len(), counts.0);
+        assert_eq!(d.imports[0].target, Target::Source(local.id));
+        let call = local.exact_static_call("a.cs", "M", &[]).unwrap();
+        assert_eq!(matches!(call, StaticBinding::Bound(_)), counts.0 == 1);
+        let outside = declarations(&[files[0], files[1], caller], "", REFS);
+        if counts.1 == 0 {
+            assert_eq!(d.types.len(), 1);
+            assert_eq!(outside.unwrap_err().0[0].site.path, "b.cs");
+        } else {
+            let d = outside.unwrap();
+            let global = d.types.iter().find(|t| t.file_scope.is_none()).unwrap();
+            assert_eq!(global.parts.len(), counts.1);
+            assert_eq!(d.imports[1].target, Target::Source(global.id));
+            let call = global.exact_static_call("b.cs", "M", &[]).unwrap();
+            assert_eq!(matches!(call, StaticBinding::Bound(_)), counts.1 == 1);
+        }
+    }
+}
+
+#[test]
+fn only_active_type_modifiers_contribute_to_identity_and_access() {
+    let caller = file("b.cs", "class D { static void Main(C c) {} }");
+    for guard in [
+        "",
+        "#if false\nfile\n#endif\n",
+        "#if true\n#if false\nfile\n#endif\n#endif\n",
+    ] {
+        let text = format!("internal\n{guard}class C {{ public static int M()=>1; }}");
+        let d = declarations(&[file("a.cs", &text), caller], "", REFS).unwrap();
+        assert_eq!(d.types[0].file_scope, None);
+        assert_eq!(d.mains[0].parameter_types, [Target::Source(0)]);
+        assert!(matches!(
+            d.types[0].exact_static_call("b.cs", "M", &[]),
+            Ok(StaticBinding::Bound(_))
+        ));
+    }
+    let visible = file("a.cs", "static\n#if true\nfile\n#endif\nclass C {}");
+    assert_eq!(
+        declarations(&[visible], "", REFS).unwrap().types[0].file_scope,
+        Some("a.cs")
+    );
+    assert!(declarations(&[visible, caller], "", REFS).is_err());
+    let plain = file("a.cs", "internal\n#if false\npartial\n#endif\nclass C {}");
+    assert!(!declarations(&[plain], "", REFS).unwrap().types[0].partial);
+    let nested = file(
+        "a.cs",
+        "class Outer { static\n#if false\npublic\n#endif\nclass C {} }",
+    );
+    assert!(declarations(&[nested, file("b.cs", "using Alias=Outer.C;")], "", REFS).is_err());
+    for guard in [
+        "#if UNKNOWN\nfile\n#endif",
+        "#if false\nfile\n#else\npartial\n#endif",
+    ] {
+        let text = format!("internal\n{guard}\nclass C {{}}");
+        let err = declarations(&[file("a.cs", &text)], "", REFS).unwrap_err();
+        assert_eq!(err.0[0].site.path, "a.cs");
+    }
+}

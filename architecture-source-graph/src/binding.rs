@@ -213,7 +213,7 @@ struct Compilation<'a> {
     // can introduce different nested types through different constructions.
     open_ids: HashMap<Target, usize>,
     opens: Vec<Symbol>,
-    references: HashSet<String>,
+    references: HashMap<String, usize>,
     index: HashMap<String, usize>,
     keys: Vec<String>,
     local: HashMap<usize, HashMap<String, usize>>,
@@ -393,10 +393,10 @@ pub fn declarations<'a>(
             c.error(meta, format!("invalid or duplicate metadata type {name}"));
             continue;
         }
-        c.references.insert(name.to_owned());
         if let Some((ns, _)) = name.rsplit_once('.') {
             c.namespace(meta, ns);
         }
+        c.references.insert(name.to_owned(), c.symbols.len());
         c.insert(Symbol {
             key: name.into(),
             display: display_path(name.split_once('`').map_or(name, |(p, _)| p)),
@@ -426,6 +426,7 @@ pub fn declarations<'a>(
         c.parse(&mut parser, source.relative_path, source.text, false);
     }
     c.parse(&mut parser, "ImplicitUsings.g.cs", implicit_usings, true);
+    c.finish_visibility();
     c.bind();
     c.bind_member_signatures();
     if c.errors.0.is_empty() {

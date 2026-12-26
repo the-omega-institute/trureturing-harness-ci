@@ -119,10 +119,6 @@ impl<'a> Input<'a, '_> {
         }
     }
 
-    fn modifier(&self, n: Node<'_>, m: &str) -> bool {
-        children(n).any(|c| c.kind() == "modifier" && self.source.text(c) == m)
-    }
-
     fn directive(&self, scope: usize, n: Node<'_>) -> Result<Directive<'a>, String> {
         let alias = n
             .child_by_field_name("name")
@@ -150,7 +146,7 @@ impl<'a> Input<'a, '_> {
     // The grammar keeps modifiers inside inactive regions. Only interpret
     // complete literal guards within the modifier list. In particular an
     // alternative branch may have been swallowed by a single syntax node.
-    fn method_modifiers(&self, n: Node<'_>) -> Result<Vec<&str>, String> {
+    fn active_modifiers(&self, n: Node<'_>, subject: &str) -> Result<Vec<&str>, String> {
         let mut active = Vec::new();
         let mut guards = Vec::new();
         for item in children(n) {
@@ -158,12 +154,14 @@ impl<'a> Input<'a, '_> {
                 "preproc_if" => {
                     let condition = field(item, "condition")?;
                     if condition.kind() != "boolean_literal" {
-                        return Err("nonliteral Main modifier condition".into());
+                        return Err(format!("nonliteral {subject} modifier condition"));
                     }
                     guards.push(self.source.text(condition) == "true");
                 }
                 "preproc_endif" => {
-                    guards.pop().ok_or("unmatched Main modifier guard")?;
+                    guards
+                        .pop()
+                        .ok_or_else(|| format!("unmatched {subject} modifier guard"))?;
                 }
                 "modifier" => {
                     if policy::active_modifier(&guards) {
@@ -171,10 +169,13 @@ impl<'a> Input<'a, '_> {
                     }
                 }
                 kind if kind.starts_with("preproc_") || !guards.is_empty() => {
-                    return Err(format!("unsupported conditional Main syntax ({kind})"));
+                    return Err(format!("unsupported conditional {subject} syntax ({kind})"));
                 }
                 _ => {}
             }
+        }
+        if !guards.is_empty() {
+            return Err(format!("unmatched {subject} modifier guard"));
         }
         Ok(active)
     }
@@ -192,7 +193,7 @@ impl<'a> Input<'a, '_> {
         {
             return Ok(None);
         }
-        let modifiers = self.method_modifiers(n)?;
+        let modifiers = self.active_modifiers(n, "Main")?;
         if n.child_by_field_name("type_parameters").is_some() || modifiers.contains(&"partial") {
             return Err("generic or partial Main requires method normalization".into());
         }
@@ -341,7 +342,8 @@ impl<'a> Compilation<'a> {
             | "record_declaration"
             | "delegate_declaration"
             | "enum_declaration" => {
-                let file_scope = if input.modifier(n, "file") {
+                let modifiers = input.active_modifiers(n, "type")?;
+                let file_scope = if modifiers.contains(&"file") {
                     if owner.is_some() {
                         return Err("nested file-local declaration".into());
                     }
@@ -381,7 +383,7 @@ impl<'a> Compilation<'a> {
                         kind: kind.into(),
                         qualified_name,
                         parameters,
-                        partial: input.modifier(n, "partial"),
+                        partial: modifiers.contains(&"partial"),
                         file_scope,
                         members: Vec::new(),
                         has_bases: false,
@@ -399,8 +401,8 @@ impl<'a> Compilation<'a> {
                     }
                 }
                 if owner.is_some()
-                    && !input.modifier(n, "public")
-                    && (!input.modifier(n, "internal") || input.modifier(n, "private"))
+                    && !modifiers.contains(&"public")
+                    && (!modifiers.contains(&"internal") || modifiers.contains(&"private"))
                 {
                     self.restricted.insert(index);
                 }

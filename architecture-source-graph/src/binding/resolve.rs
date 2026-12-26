@@ -269,7 +269,7 @@ impl<'a> Compilation<'a> {
                 .find(|(word, _)| *word == head)
                 .ok_or_else(|| format!("unsupported keyword {head}"))?
                 .1;
-            if !self.references.contains(k) {
+            if !self.references.contains_key(k) {
                 return Err(format!("missing predefined type {k}"));
             }
             return Ok(Symbol {

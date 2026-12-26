@@ -93,11 +93,20 @@ duplicate-definition diagnostics. Keep every declaration site, including
 those outside candidate roots. Incompatible kinds and unsupported
 parameter mismatches produce diagnostics with both locations.
 
-A top-level `file` type belongs to its declaring source. Inside that source
-it takes precedence over an ordinary type at the same namespace level.
-Nested names use the enclosing ID. Neither a same-display type elsewhere
-nor an ordinary type with that name supplies its nested members. A global
-import exposing a file-local type is unsupported.
+Group top-level declarations in input order before resolving any imports.
+A compatible class part joins an existing file-local group in its source.
+Otherwise an ordinary part uses the ordinary group. A `file` part can join
+that group only if its first declaration was in this same source. In that
+case the group retains its original ID and continues to collect ordinary
+parts, even from later sources. When the first declaration is file-local,
+an ordinary part in another source can form a separate group.
+
+Only the declaring source can see a file-local group. Final lookup there
+prefers that group. Elsewhere a separate ordinary type or a referenced
+metadata type can still be visible. Nested types inherit their enclosing
+ID's visibility, including when a later part supplies `file`. The
+`file_scope` field expresses effective visibility. A global import
+exposing a file-local type is unsupported.
 
 The second pass binds namespace, static, alias and global imports to those
 symbols or the supplied metadata. It resolves ordinary Main signatures and
@@ -121,7 +130,7 @@ escape reserved identifiers and render multidimensional ranks as in
   assertion. Keep every static member in `mains` belonging to that
   executable, including overloads. Use its normalized `display`. Keep
   every `globals` site in the selected project. Offsets are UTF-8 bytes.
-  Within a Main modifier list, balanced literal `#if true` and `#if false`
+  Within a type or Main modifier list, literal `#if true` and `#if false`
   regions contribute only active modifiers. Unsupported guards and
   alternative branches in that list fail the query.
 * #1028 can associate all Main facts with any part by `owner`. A nested
@@ -182,16 +191,17 @@ The registered test unit is `architecture-source-graph-tests`.
 exclusion, exact receiver/name/parameter matching, uniqueness, result and
 access compatibility, projection of bound declaration indices to paths,
 and required or forbidden membership. For declaration binding it checks
-class and partial compatibility, local precedence, ordered retention of
-exact member matches, ambiguity, literal global qualification, using target
-categories, agreement of imported candidate IDs at one lookup level,
+class and partial compatibility, ordered declaration grouping, metadata
+fallback, local precedence, ordered retention of exact member matches,
+ambiguity, literal global qualification, using target categories,
+agreement of imported candidate IDs at one lookup level,
 guarded modifiers and the direct array element condition. Verus checks
 these decisions on supplied facts. Parsing, escape decoding, scope and
 delegate lookup, member extraction, applicability flags, constructing
-and interning targets, reference authority,
-sorting, diagnostic rendering and runner integration remain outside the
-proof. The small graph scans declarations per reference. Full reference
-census performance remains unverified.
+and interning targets, propagating visibility to nested types, reference
+authority, sorting, diagnostic rendering and runner integration remain
+outside the proof. The small graph scans declarations per reference.
+Full reference census performance remains unverified.
 
 The [#459 evidence](https://github.com/the-omega-institute/trureturing-harness-ci/releases/tag/current-admission-v0.1.0-alpha.92.pr.459)
 is a fixed comparison only. The canonical 53-row TRX SHA-256 is
