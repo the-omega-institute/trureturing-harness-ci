@@ -1,0 +1,217 @@
+//! Fresh architecture inputs. Catalog selection belongs to the caller.
+#![forbid(unsafe_code)]
+
+mod git;
+mod links;
+mod policy;
+mod projection;
+mod release;
+#[cfg(test)]
+#[path = "../tests/cases/mod.rs"]
+mod tests;
+
+use std::collections::HashSet;
+use std::path::{Path, PathBuf};
+use std::{fmt, io};
+
+/// One logical key and the physical path selected by the checkout or catalog.
+#[derive(Clone, Debug, Eq, PartialEq)]
+pub struct File {
+    pub relative_path: String,
+    pub full_path: PathBuf,
+}
+
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+pub enum FailureKind {
+    Argument,
+    DirectoryNotFound,
+    FileNotFound,
+    UnauthorizedAccess,
+    Io,
+    InvalidOperation,
+    InvalidData,
+    DecoderFallback,
+    Json,
+    KeyNotFound,
+    Timeout,
+    Process,
+}
+
+#[derive(Debug, Eq, PartialEq)]
+pub struct Failure {
+    pub kind: FailureKind,
+    pub message: String,
+}
+impl fmt::Display for Failure {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        f.write_str(&self.message)
+    }
+}
+impl std::error::Error for Failure {}
+pub type Result<T> = std::result::Result<T, Failure>;
+
+impl Failure {
+    fn new(kind: FailureKind, message: impl Into<String>) -> Self {
+        Self {
+            kind,
+            message: message.into(),
+        }
+    }
+    fn invalid(message: impl Into<String>) -> Self {
+        Self::new(FailureKind::InvalidOperation, message)
+    }
+    fn data(message: impl Into<String>) -> Self {
+        Self::new(FailureKind::InvalidData, message)
+    }
+    fn io(path: &Path, e: io::Error) -> Self {
+        use io::ErrorKind::*;
+        let p = path.display();
+        match e.kind() {
+            NotFound if path.parent().is_some_and(Path::is_dir) => Self::new(
+                FailureKind::FileNotFound,
+                format!("Could not find file '{p}'."),
+            ),
+            NotFound | NotADirectory => Self::new(
+                FailureKind::DirectoryNotFound,
+                format!("Could not find a part of the path '{p}'."),
+            ),
+            PermissionDenied | IsADirectory => Self::new(
+                FailureKind::UnauthorizedAccess,
+                format!("Access to the path '{p}' is denied."),
+            ),
+            _ => Self::new(FailureKind::Io, format!("{p}: {e}")),
+        }
+    }
+}
+
+/// Validate the caller's explicit checkout without canonicalizing its spelling.
+pub fn find_root(checkout: &Path) -> Result<PathBuf> {
+    if !checkout.is_absolute() || !checkout.is_dir() {
+        return Err(Failure::new(
+            FailureKind::DirectoryNotFound,
+            format!(
+                "Expected an absolute architecture test checkout at '{}'.",
+                checkout.display()
+            ),
+        ));
+    }
+    Ok(checkout.to_owned())
+}
+
+/// Direct lookup has the opposite precedence to enumeration. A hit requires no checkout I/O.
+pub fn file_path(checkout: &Path, registered: &[File], relative: &str) -> Result<PathBuf> {
+    let keys: Vec<_> = registered
+        .iter()
+        .map(|f| f.relative_path.as_bytes())
+        .collect();
+    if let Some(index) = policy::lookup(&keys, relative.as_bytes()) {
+        return Ok(registered[index].full_path.clone());
+    }
+    Ok(find_root(checkout)?.join(relative))
+}
+
+/// Read the complete candidate and append missing registered keys in caller order.
+pub fn enumerate(root: &Path, checkout: &Path, registered: &[File]) -> Result<Vec<File>> {
+    current(root, checkout, registered, &git::System)
+}
+
+/// Re-read the complete candidate before applying the literal prefix plus slash.
+pub fn enumerate_declared(
+    root: &Path,
+    checkout: &Path,
+    registered: &[File],
+    prefix: &str,
+) -> Result<Vec<File>> {
+    declared(root, checkout, registered, prefix, &git::System)
+}
+
+fn declared(
+    root: &Path,
+    checkout: &Path,
+    registered: &[File],
+    prefix: &str,
+    git: &dyn git::Git,
+) -> Result<Vec<File>> {
+    let mut files = current(root, checkout, registered, git)?;
+    files.retain(|f| policy::declared(f.relative_path.as_bytes(), prefix.as_bytes()));
+    Ok(files)
+}
+
+/// The engine's topology input. Registration appends its own missing sources later.
+pub fn enumerate_tracked(root: &Path) -> Result<Vec<File>> {
+    tracked(root, &git::System)
+}
+
+fn current(
+    root: &Path,
+    checkout: &Path,
+    registered: &[File],
+    git: &dyn git::Git,
+) -> Result<Vec<File>> {
+    if root.as_os_str().as_encoded_bytes().is_empty()
+        || root.to_str().is_some_and(|s| s.trim().is_empty())
+    {
+        return Err(Failure::new(
+            FailureKind::Argument,
+            "Expected a nonempty repositoryRoot.",
+        ));
+    }
+    let mut files = projection::read(root, git)?;
+    // Path equality collapses dots and repeated separators. Checkout matching must not.
+    let same = policy::equal(
+        root.as_os_str().as_encoded_bytes(),
+        checkout.as_os_str().as_encoded_bytes(),
+    );
+    if !registered.is_empty() {
+        let mut seen: HashSet<_> = files.iter().map(|f| f.relative_path.as_str()).collect();
+        let occupied: Vec<_> = registered
+            .iter()
+            .map(|f| !seen.insert(f.relative_path.as_str()))
+            .collect();
+        files.extend(
+            policy::additions(same, &occupied)
+                .into_iter()
+                .map(|i| registered[i].clone()),
+        );
+    }
+    Ok(files)
+}
+
+fn tracked(root: &Path, git: &dyn git::Git) -> Result<Vec<File>> {
+    let mut names: Vec<_> = git::index(root, git)?.into_keys().collect();
+    // This route keeps index/release duplicates. It never asks Git for other files.
+    names.extend(release::members(root)?.into_keys());
+    order(&mut names);
+    Ok(names
+        .into_iter()
+        .filter_map(|relative_path| {
+            let full_path = root.join(&relative_path);
+            exists(&full_path).then_some(File {
+                relative_path,
+                full_path,
+            })
+        })
+        .collect())
+}
+
+fn order(names: &mut [String]) {
+    names.sort_by_cached_key(|name| Ordinal(name.encode_utf16().collect()));
+}
+
+#[derive(Eq, PartialEq)]
+struct Ordinal(Vec<u16>);
+impl PartialOrd for Ordinal {
+    fn partial_cmp(&self, other: &Self) -> Option<std::cmp::Ordering> {
+        Some(self.cmp(other))
+    }
+}
+impl Ord for Ordinal {
+    fn cmp(&self, other: &Self) -> std::cmp::Ordering {
+        policy::ordinal(&self.0, &other.0).cmp(&0)
+    }
+}
+
+fn exists(path: &Path) -> bool {
+    // File.Exists excludes a directory (including an alias to a directory).
+    std::fs::metadata(path).map_or_else(|_| path.is_symlink(), |m| !m.is_dir())
+}

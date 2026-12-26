@@ -36,6 +36,7 @@
       "architecture-source-graph-tests",
       "architecture-cold-build-tests",
       "architecture-inputs-tests",
+      "architecture-checkout-tests",
       "architecture-type-census-tests",
       "check-fast-capacity-tests",
       "admission-selftest-tests",

@@ -1,0 +1,198 @@
+//! Stream the stage listing. Only diagnostics and the separate untracked read are capped.
+use crate::{Failure, FailureKind, Result, policy};
+use rustix::{
+    event::{PollFd, PollFlags, poll},
+    process::{Pid, Signal, kill_process_group},
+};
+use std::collections::HashMap;
+use std::io::{self, Read};
+use std::os::unix::process::CommandExt;
+use std::path::Path;
+use std::process::{Command, Stdio};
+use std::time::{Duration, Instant};
+
+const LIMIT: usize = 64 * 1024 * 1024;
+const STAGE: &[&str] = &["ls-files", "--stage", "-z"];
+const OTHERS: &[&str] = &["ls-files", "--others", "--exclude-standard", "-z"];
+pub(crate) type Sink<'a> = dyn FnMut(&[u8]) -> Result<()> + 'a;
+pub(crate) trait Git {
+    fn run(&self, root: &Path, args: &[&str], receive: &mut Sink<'_>) -> Result<(bool, Vec<u8>)>;
+}
+pub(crate) struct System;
+
+fn io_error(e: io::Error) -> Failure {
+    Failure::new(FailureKind::Io, format!("git: {e}"))
+}
+fn bounded(buffer: &mut Vec<u8>, chunk: &[u8]) -> Result<()> {
+    if chunk.len() > LIMIT - buffer.len() {
+        return Err(Failure::invalid(format!(
+            "process output exceeded {LIMIT} bytes"
+        )));
+    }
+    buffer.extend_from_slice(chunk);
+    Ok(())
+}
+
+impl Git for System {
+    fn run(&self, root: &Path, args: &[&str], receive: &mut Sink<'_>) -> Result<(bool, Vec<u8>)> {
+        let mut child = Command::new("git")
+            .current_dir(root)
+            .args(args)
+            .stdin(Stdio::null())
+            .stdout(Stdio::piped())
+            .stderr(Stdio::piped())
+            .process_group(0)
+            .spawn()
+            .map_err(|e| {
+                Failure::new(
+                    FailureKind::Process,
+                    format!("git in '{}': {e}", root.display()),
+                )
+            })?;
+        let deadline = Instant::now() + Duration::from_secs(120);
+        let mut output = child.stdout.take().unwrap();
+        let mut error = child.stderr.take().unwrap();
+        let mut diagnostic = Vec::new();
+        let mut done = [false; 2];
+        let mut buffer = [0u8; 65536];
+        let result = (|| loop {
+            if Instant::now() >= deadline {
+                return Err(Failure::new(
+                    FailureKind::Timeout,
+                    "git timed out after 120 seconds",
+                ));
+            }
+            if done == [true, true] {
+                if let Some(status) = child.try_wait().map_err(io_error)? {
+                    return Ok((status.success(), diagnostic));
+                }
+                std::thread::sleep(Duration::from_millis(2));
+                continue;
+            }
+            let mut fds = Vec::with_capacity(2);
+            if !done[0] {
+                fds.push(PollFd::new(&output, PollFlags::IN));
+            }
+            if !done[1] {
+                fds.push(PollFd::new(&error, PollFlags::IN));
+            }
+            let wait = Duration::from_millis(100).try_into().unwrap();
+            match poll(&mut fds, Some(&wait)) {
+                Err(rustix::io::Errno::INTR) => continue,
+                Err(e) => return Err(io_error(e.into())),
+                Ok(0) => continue,
+                Ok(_) => {}
+            }
+            let stdout = !done[0] && !fds[0].revents().is_empty();
+            let stderr = !done[1] && !fds.last().unwrap().revents().is_empty();
+            if stdout {
+                let n = output.read(&mut buffer).map_err(io_error)?;
+                if n == 0 {
+                    done[0] = true;
+                } else {
+                    receive(&buffer[..n])?;
+                }
+            }
+            if stderr {
+                let n = error.read(&mut buffer).map_err(io_error)?;
+                done[1] = n == 0;
+                bounded(&mut diagnostic, &buffer[..n])?;
+            }
+        })();
+        if result.is_err() {
+            if let Some(pid) = Pid::from_raw(child.id() as i32) {
+                let _ = kill_process_group(pid, Signal::KILL);
+            }
+            let _ = child.kill();
+            let _ = child.wait();
+        }
+        result
+    }
+}
+
+fn strict(bytes: &[u8]) -> Result<&str> {
+    std::str::from_utf8(bytes).map_err(|e| {
+        let at = e.valid_up_to();
+        let bad = &bytes[at..at + e.error_len().unwrap_or(bytes.len() - at)];
+        let escaped: String = bad.iter().map(|b| format!("[{b:02X}]")).collect();
+        Failure::new(
+            FailureKind::DecoderFallback,
+            format!("Unable to translate bytes {escaped} at index {at} from specified code page to Unicode."),
+        )
+    })
+}
+fn success((ok, error): (bool, Vec<u8>), fallback: &str) -> Result<()> {
+    if ok {
+        return Ok(());
+    }
+    let detail = strict(&error)?.trim();
+    Err(Failure::invalid(if detail.is_empty() {
+        fallback
+    } else {
+        detail
+    }))
+}
+
+fn add(entries: &mut HashMap<String, String>, record: &[u8]) -> Result<()> {
+    let tab = record
+        .iter()
+        .position(|&b| b == b'\t')
+        .filter(|&i| i > 0)
+        .ok_or_else(|| Failure::invalid("git index emitted invalid metadata"))?;
+    let metadata = strict(&record[..tab])?;
+    let path = strict(&record[tab + 1..])?;
+    let mut fields = metadata.split(' ');
+    let mode = fields.next().unwrap();
+    let oid = fields.next();
+    let stage = fields.next();
+    let count = 1
+        + usize::from(oid.is_some())
+        + usize::from(stage.is_some())
+        + usize::from(fields.next().is_some());
+    if !policy::accept_record(count, stage == Some("0"), entries.contains_key(path)) {
+        return Err(Failure::invalid(format!(
+            "unmerged or duplicate repository entry: {path}"
+        )));
+    }
+    entries.insert(path.into(), mode.into());
+    Ok(())
+}
+
+pub(crate) fn index(root: &Path, git: &dyn Git) -> Result<HashMap<String, String>> {
+    let mut entries = HashMap::new();
+    let mut carry = Vec::new();
+    let result = git.run(root, STAGE, &mut |bytes| {
+        for part in bytes.split_inclusive(|b| *b == 0) {
+            if let Some(row) = part.strip_suffix(&[0]) {
+                if carry.is_empty() {
+                    add(&mut entries, row)?;
+                } else {
+                    carry.extend_from_slice(row);
+                    add(&mut entries, &carry)?;
+                    carry.clear();
+                }
+            } else {
+                carry.extend_from_slice(part);
+            }
+        }
+        Ok(())
+    })?;
+    if !carry.is_empty() {
+        return Err(Failure::invalid("git index emitted an unterminated entry"));
+    }
+    success(result, "git ls-files --stage failed")?;
+    Ok(entries)
+}
+
+pub(crate) fn others(root: &Path, git: &dyn Git) -> Result<Vec<String>> {
+    let mut bytes = Vec::new();
+    success(
+        git.run(root, OTHERS, &mut |part| bounded(&mut bytes, part))?,
+        "git command failed",
+    )?;
+    bytes
+        .split(|b| *b == 0)
+        .filter(|p| !p.is_empty())
+        .map(|p| strict(p).map(String::from))
+        .collect()
+}

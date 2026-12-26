@@ -310,6 +310,12 @@
       "tracked": false
     },
     {
+      "path": "architecture-checkout/target/",
+      "owner": "architecture-checkout",
+      "kind": "build-output",
+      "tracked": false
+    },
+    {
       "path": "architecture-type-census/target/",
       "owner": "architecture-type-census",
       "kind": "build-output",

@@ -39,6 +39,8 @@
     "architecture-cold-build-tests",
     "architecture-inputs",
     "architecture-inputs-tests",
+    "architecture-checkout",
+    "architecture-checkout-tests",
     "architecture-type-census",
     "architecture-type-census-tests",
     "check-fast-capacity",
@@ -715,6 +717,43 @@
           "argv": [
             "-c",
             "cd architecture-inputs && exec cargo test --locked -j2"
+          ]
+        }
+      }
+    },
+    {
+      "id": "architecture-checkout",
+      "kind": "production",
+      "language": "rust",
+      "root": "architecture-checkout",
+      "test_project": "architecture-checkout-tests",
+      "actions": {
+        "build": {
+          "operation": "build.architecture-checkout",
+          "tool": "sh",
+          "argv": [
+            "-c",
+            "cd architecture-checkout && exec cargo build --release --locked -j2"
+          ]
+        }
+      }
+    },
+    {
+      "id": "architecture-checkout-tests",
+      "kind": "test",
+      "language": "rust",
+      "root": "architecture-checkout/tests",
+      "tests_for": "architecture-checkout",
+      "test_groups": {
+        "architecture-checkout-tests": "execute"
+      },
+      "actions": {
+        "execute": {
+          "operation": "test.architecture-checkout",
+          "tool": "sh",
+          "argv": [
+            "-c",
+            "cd architecture-checkout && exec cargo test --locked -j2"
           ]
         }
       }
