@@ -36,6 +36,7 @@
       "trx-writer/target/",
       "architecture-copy-policy/target/",
       "architecture-policy/target/",
+      "architecture-remote-state/target/",
       "architecture-source-graph/target/",
       "architecture-cold-build/target/",
       "architecture-inputs/target/",
@@ -168,6 +169,12 @@
           "test:architecture-policy-tests"
         ],
         "report_path": ".chrono-harness/state/architecture-policy-tests/check.json"
+      },
+      "architecture-remote-state-tests": {
+        "tests": [
+          "test:architecture-remote-state-tests"
+        ],
+        "report_path": ".chrono-harness/state/architecture-remote-state-tests/check.json"
       },
       "architecture-source-graph-tests": {
         "tests": [

@@ -36,6 +36,7 @@
       "trx-writer-tests",
       "architecture-copy-policy-tests",
       "architecture-policy-tests",
+      "architecture-remote-state-tests",
       "architecture-source-graph-tests",
       "architecture-cold-build-tests",
       "architecture-inputs-tests",

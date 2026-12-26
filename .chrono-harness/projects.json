@@ -39,6 +39,8 @@
     "architecture-copy-policy-tests",
     "architecture-policy",
     "architecture-policy-tests",
+    "architecture-remote-state",
+    "architecture-remote-state-tests",
     "architecture-source-graph",
     "architecture-source-graph-tests",
     "architecture-cold-build",
@@ -748,6 +750,43 @@
           "argv": [
             "-c",
             "cd architecture-policy && exec cargo test --locked -j2"
+          ]
+        }
+      }
+    },
+    {
+      "id": "architecture-remote-state",
+      "kind": "production",
+      "language": "rust",
+      "root": "architecture-remote-state",
+      "test_project": "architecture-remote-state-tests",
+      "actions": {
+        "build": {
+          "operation": "build.architecture-remote-state",
+          "tool": "sh",
+          "argv": [
+            "-c",
+            "cd architecture-remote-state && exec cargo build --release --locked -j2"
+          ]
+        }
+      }
+    },
+    {
+      "id": "architecture-remote-state-tests",
+      "kind": "test",
+      "language": "rust",
+      "root": "architecture-remote-state/tests",
+      "tests_for": "architecture-remote-state",
+      "test_groups": {
+        "architecture-remote-state-tests": "execute"
+      },
+      "actions": {
+        "execute": {
+          "operation": "test.architecture-remote-state",
+          "tool": "sh",
+          "argv": [
+            "-c",
+            "cd architecture-remote-state && exec cargo test --locked -j2"
           ]
         }
       }

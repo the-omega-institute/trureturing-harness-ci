@@ -1,0 +1,11 @@
+Architecture remote state
+Copyright 2026 The Omega Institute
+
+This Rust implementation adapts the assertions, literal test inputs, names
+and finding text in RemoteStateIndependencePolicy.cs and
+RemoteStateIndependencePolicyTests.cs from
+https://github.com/the-omega-institute/trureturing-tools
+at 372fa6de8bc85967fceddb2be5e3226894c80fa1 under the Apache License,
+Version 2.0. The identifier projection and byte comparison adapt
+check-fast-policy and architecture-policy in this repository under the
+same license. See LICENSE and README.md.

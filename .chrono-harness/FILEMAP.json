@@ -3808,6 +3808,178 @@
       ]
     },
     {
+      "path": ".github/workflows/architecture-remote-state.yml",
+      "owner": "host",
+      "surface": "product",
+      "cost": "unmeasured",
+      "edges": []
+    },
+    {
+      "path": "architecture-remote-state/.gitignore",
+      "owner": "host",
+      "surface": "product",
+      "cost": "unmeasured",
+      "edges": []
+    },
+    {
+      "path": "architecture-remote-state/Cargo.lock",
+      "owner": "architecture-remote-state",
+      "surface": "product",
+      "cost": "unmeasured",
+      "edges": [
+        {
+          "kind": "test-execution",
+          "to": "test:architecture-remote-state-tests"
+        }
+      ]
+    },
+    {
+      "path": "architecture-remote-state/Cargo.toml",
+      "owner": "architecture-remote-state",
+      "surface": "product",
+      "cost": "unmeasured",
+      "edges": [
+        {
+          "kind": "test-execution",
+          "to": "test:architecture-remote-state-tests"
+        }
+      ]
+    },
+    {
+      "path": "architecture-remote-state/LICENSE",
+      "owner": "host",
+      "surface": "documentation",
+      "cost": "unmeasured",
+      "edges": []
+    },
+    {
+      "path": "architecture-remote-state/NOTICE",
+      "owner": "architecture-remote-state",
+      "surface": "product",
+      "cost": "unmeasured",
+      "edges": [
+        {
+          "kind": "test-execution",
+          "to": "test:architecture-remote-state-tests"
+        }
+      ]
+    },
+    {
+      "path": "architecture-remote-state/README.md",
+      "owner": "host",
+      "surface": "documentation",
+      "cost": "unmeasured",
+      "edges": []
+    },
+    {
+      "path": "architecture-remote-state/rust-toolchain.toml",
+      "owner": "architecture-remote-state",
+      "surface": "product",
+      "cost": "unmeasured",
+      "edges": [
+        {
+          "kind": "test-execution",
+          "to": "test:architecture-remote-state-tests"
+        }
+      ]
+    },
+    {
+      "path": "architecture-remote-state/src/cases.rs",
+      "owner": "architecture-remote-state",
+      "surface": "product",
+      "cost": "unmeasured",
+      "edges": [
+        {
+          "kind": "test-execution",
+          "to": "test:architecture-remote-state-tests"
+        }
+      ]
+    },
+    {
+      "path": "architecture-remote-state/src/fixtures.rs",
+      "owner": "architecture-remote-state",
+      "surface": "product",
+      "cost": "unmeasured",
+      "edges": [
+        {
+          "kind": "test-execution",
+          "to": "test:architecture-remote-state-tests"
+        }
+      ]
+    },
+    {
+      "path": "architecture-remote-state/src/inspect.rs",
+      "owner": "architecture-remote-state",
+      "surface": "product",
+      "cost": "unmeasured",
+      "edges": [
+        {
+          "kind": "test-execution",
+          "to": "test:architecture-remote-state-tests"
+        }
+      ]
+    },
+    {
+      "path": "architecture-remote-state/src/lib.rs",
+      "owner": "architecture-remote-state",
+      "surface": "product",
+      "cost": "unmeasured",
+      "edges": [
+        {
+          "kind": "test-execution",
+          "to": "test:architecture-remote-state-tests"
+        }
+      ]
+    },
+    {
+      "path": "architecture-remote-state/src/policy.rs",
+      "owner": "architecture-remote-state",
+      "surface": "product",
+      "cost": "unmeasured",
+      "edges": [
+        {
+          "kind": "test-execution",
+          "to": "test:architecture-remote-state-tests"
+        }
+      ]
+    },
+    {
+      "path": "architecture-remote-state/src/syntax.rs",
+      "owner": "architecture-remote-state",
+      "surface": "product",
+      "cost": "unmeasured",
+      "edges": [
+        {
+          "kind": "test-execution",
+          "to": "test:architecture-remote-state-tests"
+        }
+      ]
+    },
+    {
+      "path": "architecture-remote-state/tests/production.rs",
+      "owner": "architecture-remote-state-tests",
+      "surface": "product",
+      "cost": "unmeasured",
+      "edges": [
+        {
+          "kind": "test-execution",
+          "to": "test:architecture-remote-state-tests"
+        }
+      ]
+    },
+    {
+      "path": "architecture-remote-state/tests/unit/assertions.rs",
+      "owner": "architecture-remote-state-tests",
+      "surface": "product",
+      "cost": "unmeasured",
+      "edges": [
+        {
+          "kind": "test-execution",
+          "to": "test:architecture-remote-state-tests"
+        }
+      ]
+    },
+    {
       "path": ".github/workflows/architecture-source-graph.yml",
       "owner": "host",
       "surface": "product",
@@ -12028,6 +12200,13 @@
       "timeout_seconds": 600,
       "output_limit_bytes": 2097152
     },
+    "test:architecture-remote-state-tests": {
+      "operations": [
+        "test.architecture-remote-state"
+      ],
+      "timeout_seconds": 600,
+      "output_limit_bytes": 2097152
+    },
     "test:architecture-source-graph-tests": {
       "operations": [
         "test.architecture-source-graph"
@@ -12207,6 +12386,10 @@
     },
     {
       "test": "architecture-policy-tests",
+      "cost": "unmeasured"
+    },
+    {
+      "test": "architecture-remote-state-tests",
       "cost": "unmeasured"
     },
     {
