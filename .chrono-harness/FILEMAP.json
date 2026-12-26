@@ -4803,6 +4803,10 @@
         {
           "kind": "test-execution",
           "to": "test:architecture-entries-tests"
+        },
+        {
+          "kind": "test-execution",
+          "to": "test:architecture-project-tests"
         }
       ]
     },
@@ -4853,6 +4857,10 @@
         {
           "kind": "test-execution",
           "to": "test:architecture-entries-tests"
+        },
+        {
+          "kind": "test-execution",
+          "to": "test:architecture-project-tests"
         }
       ]
     },
@@ -4865,6 +4873,10 @@
         {
           "kind": "test-execution",
           "to": "test:architecture-entries-tests"
+        },
+        {
+          "kind": "test-execution",
+          "to": "test:architecture-project-tests"
         }
       ]
     },
@@ -4877,6 +4889,10 @@
         {
           "kind": "test-execution",
           "to": "test:architecture-entries-tests"
+        },
+        {
+          "kind": "test-execution",
+          "to": "test:architecture-project-tests"
         }
       ]
     },
@@ -4889,6 +4905,10 @@
         {
           "kind": "test-execution",
           "to": "test:architecture-entries-tests"
+        },
+        {
+          "kind": "test-execution",
+          "to": "test:architecture-project-tests"
         }
       ]
     },
@@ -7004,6 +7024,18 @@
     },
     {
       "path": "architecture-project/src/native.rs",
+      "owner": "architecture-project",
+      "surface": "product",
+      "cost": "unmeasured",
+      "edges": [
+        {
+          "kind": "test-execution",
+          "to": "test:architecture-project-tests"
+        }
+      ]
+    },
+    {
+      "path": "architecture-project/src/platform.rs",
       "owner": "architecture-project",
       "surface": "product",
       "cost": "unmeasured",

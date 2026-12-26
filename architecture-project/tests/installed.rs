@@ -192,11 +192,105 @@ fn typed_inventory(host: &Path) {
     }
 }
 
+fn entries_git(args: &[String]) {
+    let marker = match args.join(" ").as_str() {
+        "ls-files --stage -z" => b'i',
+        "ls-files --others --exclude-standard -z" => b'u',
+        other => panic!("unexpected inventory request {other}"),
+    };
+    fs::OpenOptions::new()
+        .create(true)
+        .append(true)
+        .open("visits")
+        .unwrap()
+        .write_all(&[marker])
+        .unwrap();
+    if marker == b'u' {
+        std::io::stdout()
+            .write_all(b"tools/App/App.csproj\0")
+            .unwrap();
+    }
+}
+
+fn reference_order(host: &Path) {
+    use trureturing_architecture_project::{
+        execution::Plan,
+        native::{self, CaseResult, Inputs, ProjectInputs},
+    };
+    let uuid = "48be99a4-083d-6755-88ed-37b7be6a4b44";
+    let plan = Plan::select(|id| id.test_id == uuid);
+    let git = host.join("entries-git");
+    symlink(env::current_exe().unwrap(), &git).unwrap();
+    let source = host.join("registered.cs");
+    let app = host.join("tools/App/App.csproj");
+    let inputs = ProjectInputs {
+        commands: Inputs {
+            git: &git,
+            checkout: host,
+            lean_assembly: host,
+        },
+        assemblies: host,
+        registered: &[architecture_checkout::File {
+            relative_path: "tools/App/Program.cs".into(),
+            full_path: source.clone(),
+        }],
+    };
+    let visits = host.join("visits");
+    let report = host.join("reports");
+    assert!(native::execute_project(&plan, inputs, Some(&report)).is_err());
+    let all = Plan::select(|_| true);
+    assert!(native::execute_referenced(&all, inputs, &[], &[], Some(&report)).is_err());
+    assert!(!report.exists() && !visits.exists());
+
+    for root in [None, Some(Path::new("")), Some(report.as_path())] {
+        for step in 0..4 {
+            match step {
+                0 => put(&app, "<Project>"),
+                1 => put(&app, "<Project/>"),
+                2 => put(&source, "class C {}"),
+                _ => fs::remove_file(&source).unwrap(),
+            }
+            let run = native::execute_referenced(&plan, inputs, &[], &[], root).unwrap();
+            assert_eq!(fs::read(&visits).unwrap(), b"iu");
+            fs::remove_file(&visits).unwrap();
+            let count = usize::from(step != 2);
+            assert_eq!(
+                (run.summary.exit, run.summary.executed, run.summary.methods),
+                (if step == 2 { 2 } else { 1 }, count, count)
+            );
+            match (&run.results[..], step) {
+                ([CaseResult::UnsupportedSyntax(_)], 0) => {}
+                ([CaseResult::InvalidOperation(text)], 1 | 3) => {
+                    assert!(text.contains("registered.cs"))
+                }
+                ([CaseResult::Error(text)], 2) => assert!(text.contains("references")),
+                other => panic!("{other:?}"),
+            }
+            assert_eq!(run.directory.is_some(), root == Some(report.as_path()));
+            if let Some(dir) = run.directory {
+                let xml = fs::read_to_string(dir.join("canonical.trx")).unwrap();
+                let doc = roxmltree::Document::parse(&xml).unwrap();
+                let rows: Vec<_> = doc
+                    .descendants()
+                    .filter(|n| n.has_tag_name("UnitTestResult"))
+                    .collect();
+                assert_eq!(rows.len(), 1);
+                assert_eq!(rows[0].attribute("testId"), Some(uuid));
+                assert_eq!(
+                    rows[0].attribute("outcome"),
+                    Some(if step == 2 { "Error" } else { "Failed" })
+                );
+            }
+        }
+    }
+}
+
 fn main() {
     let args: Vec<_> = env::args().collect();
     match Path::new(&args[0]).file_name().unwrap().to_str().unwrap() {
         "dotnet" => return sdk(&args[1..]),
         "git" => return git(&args[1..]),
+        "entries-git" => return entries_git(&args[1..]),
         name @ ("stage-raw" | "stage-literal" | "others-raw" | "others-literal") => {
             return failed_inventory(name, &args[1..]);
         }
@@ -206,6 +300,7 @@ fn main() {
     let host = temp.path().canonicalize().unwrap();
     let inventory = tempfile::tempdir().unwrap();
     typed_inventory(&inventory.path().canonicalize().unwrap());
+    reference_order(&inventory.path().canonicalize().unwrap());
     let install = host.join("release");
     let binary = install.join("trureturing-admission");
     fs::create_dir(&install).unwrap();

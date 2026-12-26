@@ -50,6 +50,17 @@ dependencies = [
 ]
 
 [[package]]
+name = "architecture-entries"
+version = "0.1.0-alpha.1"
+dependencies = [
+ "architecture-source-graph",
+ "roxmltree",
+ "trureturing-architecture-policy",
+ "verus_builtin_macros",
+ "xmlparser",
+]
+
+[[package]]
 name = "architecture-remote-state"
 version = "0.1.0-alpha.1"
 dependencies = [
@@ -1050,9 +1061,11 @@ version = "0.1.0-alpha.1"
 dependencies = [
  "architecture-checkout",
  "architecture-copy-policy",
+ "architecture-entries",
  "architecture-remote-state",
  "architecture-source-graph",
  "check-fast-policy",
+ "cildec",
  "flate2",
  "libc",
  "regex",
@@ -1060,6 +1073,7 @@ dependencies = [
  "rustix",
  "serde",
  "serde_json",
+ "sha1",
  "sha2",
  "tar",
  "tempfile",

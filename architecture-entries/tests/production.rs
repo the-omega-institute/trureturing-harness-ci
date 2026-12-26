@@ -629,3 +629,61 @@ fn unmarked_utf16_project_precedes_later_read_failures() {
         assert_eq!(repo.run(), original);
     }
 }
+
+#[test]
+fn reference_acquisition_is_after_all_selected_reads_and_before_binding() {
+    let mut repo = Repository::new();
+    let execute = |repo: &Repository, expected, error: Option<&str>| {
+        let files: Vec<_> = repo
+            .files
+            .iter()
+            .map(|(name, path)| File {
+                relative_path: name,
+                full_path: path,
+            })
+            .collect();
+        let mut calls = 0;
+        let result = METHODS[0].execute_with(&files, || {
+            calls += 1;
+            match error {
+                Some(message) => Err(message.to_owned()),
+                None => Ok(references().into_iter().map(str::to_owned).collect()),
+            }
+        });
+        assert_eq!(calls, expected);
+        result
+    };
+    assert_eq!(execute(&repo, 1, None), repo.run());
+    let problem = "reference scope unavailable";
+    assert_eq!(
+        execute(&repo, 1, Some(problem)).outcome,
+        Outcome::Error {
+            message: problem.into()
+        }
+    );
+    let path = repo
+        .files
+        .iter()
+        .find(|(s, _)| s == MAIN)
+        .unwrap()
+        .1
+        .clone();
+    let original = fs::read(&path).unwrap();
+    fs::remove_file(&path).unwrap();
+    let failed = execute(&repo, 0, Some(problem));
+    assert!(matches!(failed.outcome, Outcome::Failed { .. }));
+    assert_eq!(failed, repo.run());
+    repo.put(CLI, "<Project>");
+    let failed = execute(&repo, 0, Some(problem));
+    assert!(matches!(
+        failed.outcome,
+        Outcome::Failed {
+            kind: FailureKind::UnsupportedSyntax,
+            ..
+        }
+    ));
+    assert_eq!(failed, repo.run());
+    repo.put(CLI, APP);
+    fs::write(path, original).unwrap();
+    assert_eq!(execute(&repo, 1, None).outcome, Outcome::Passed);
+}

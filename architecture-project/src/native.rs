@@ -7,6 +7,7 @@ use crate::{
 use architecture_checkout as checkout;
 use architecture_cold_build as cold;
 use architecture_copy_policy as copy;
+use architecture_entries as entries;
 use architecture_policy::dispatch::{self, Cardinality};
 use architecture_remote_state as remote;
 use architecture_source_graph as graph;
@@ -39,7 +40,60 @@ pub struct ProjectInputs<'a> {
     pub registered: &'a [checkout::File],
 }
 
+#[derive(Clone, Copy)]
+struct References<'a> {
+    framework: &'a [crate::platform::Assembly<'a>],
+    application: &'a [crate::platform::Assembly<'a>],
+}
+
 impl ProjectInputs<'_> {
+    fn entries(self, method: entries::Method, catalog: References<'_>) -> Row {
+        let failed = |result| Row {
+            assembly: architecture_policy::ASSEMBLY,
+            class_name: method.class_name,
+            method_name: method.method_name,
+            test_id: method.test_id,
+            display_name: format!("{}.{}", method.class_name, method.method_name),
+            result,
+        };
+        if !policy::can_query(true, self.commands.git.is_absolute()) {
+            return failed(CaseResult::Error(
+                "expected an absolute Git executable".into(),
+            ));
+        }
+        let inventory = checkout::Checkout {
+            root: self.commands.checkout,
+            git: self.commands.git,
+            registered: self.registered,
+        };
+        let files = match inventory.enumerate() {
+            Ok(files) => files,
+            Err(error) => return failed(error.into()),
+        };
+        let selected: Vec<_> = files
+            .iter()
+            .map(|file| architecture_policy::File {
+                relative_path: &file.relative_path,
+                full_path: &file.full_path,
+            })
+            .collect();
+        let observed = method.execute_with(&selected, || {
+            crate::platform::references(catalog.framework, catalog.application)
+        });
+        Row {
+            assembly: observed.assembly,
+            class_name: observed.class_name,
+            method_name: observed.method_name,
+            test_id: observed.test_id,
+            display_name: observed.display_name,
+            result: match observed.outcome {
+                entries::Outcome::Passed => CaseResult::Passed,
+                entries::Outcome::Failed { kind, message } => policy_failure(kind, message),
+                entries::Outcome::Error { message } => CaseResult::Error(message),
+            },
+        }
+    }
+
     fn remote(self, method: remote::Case) -> Row {
         let observed = method.execute_with(|name| {
             let path = checkout::file_path(self.commands.checkout, self.registered, name)?;
@@ -254,6 +308,7 @@ impl From<cold::TypedOutcome> for CaseResult {
 
 #[derive(Clone, Copy)]
 enum Case<'a> {
+    Entries(entries::Method, ProjectInputs<'a>, References<'a>),
     Fast(fast::ArchitectureCase, ProjectInputs<'a>),
     Graph(graph::Method),
     Remote(remote::Case, ProjectInputs<'a>),
@@ -266,6 +321,7 @@ impl Case<'_> {
     fn id(self) -> &'static str {
         match self {
             Self::Fast(method, _) => method.case().test_id(),
+            Self::Entries(method, ..) => method.test_id,
             Self::Graph(method) => method.test_id(),
             Self::Remote(method, _) => method.test_id,
             Self::Project(method, _) => method.identity().2,
@@ -278,6 +334,7 @@ impl Case<'_> {
         match self {
             Self::Fast(method, context) => context.fast(method),
             Self::Remote(method, context) => context.remote(method),
+            Self::Entries(method, context, catalog) => context.entries(method, catalog),
             Self::Graph(method) => {
                 let r = method.execute();
                 Row {
@@ -630,6 +687,20 @@ fn supplies_missing_directory(output: &Path, input: &Path, lookup: Lookup) -> io
     Ok(false)
 }
 
+// Protect the path the regular-file reader actually uses. An empty
+// spelling stays unresolved, regardless of what the export creates.
+fn conflicts_with_file(output: &Path, input: &Path) -> io::Result<bool> {
+    if input.as_os_str().is_empty() {
+        return Ok(false);
+    }
+    let path = checkout::probe_root(input).map_err(io::Error::other)?;
+    let parent = path.parent().unwrap_or(&path);
+    Ok(policy::file_conflict(
+        supplies_missing_directory(output, parent, Lookup::Direct)?,
+        supplies_missing_directory(output, &path, Lookup::Direct)?,
+    ))
+}
+
 fn guard_export(output: &Path, input: &Path, selected: &[Case<'_>]) -> io::Result<()> {
     if output.is_dir() {
         return Ok(());
@@ -638,8 +709,28 @@ fn guard_export(output: &Path, input: &Path, selected: &[Case<'_>]) -> io::Resul
     // create a directory that a later copy or cold-build case requires.
     let mut project = selected
         .iter()
-        .any(|case| matches!(case, Case::Project(..) | Case::Fast(..)));
+        .any(|case| matches!(case, Case::Project(..) | Case::Fast(..) | Case::Entries(..)));
     for case in selected {
+        if let Case::Entries(_, context, catalog) = case {
+            // A later invocation can select a registered fallback even if
+            // a working copy or an earlier failure masks it on this run.
+            let sources = context
+                .registered
+                .iter()
+                .map(|file| file.full_path.as_path());
+            let libraries = catalog
+                .framework
+                .iter()
+                .chain(catalog.application)
+                .map(|assembly| assembly.path);
+            for path in sources.chain(libraries) {
+                if conflicts_with_file(output, path)? {
+                    return Err(io::Error::other(
+                        "report would create an inventory input path",
+                    ));
+                }
+            }
+        }
         if let Case::Remote(method, context) = case
             && let Some(name) = method.required_path()
         {
@@ -647,19 +738,11 @@ fn guard_export(output: &Path, input: &Path, selected: &[Case<'_>]) -> io::Resul
             // On a missing fallback root, preserve the timed producer's
             // error unless this export would supply that root.
             if let Ok(path) = checkout::file_path(input, context.registered, name)
-                && !path.as_os_str().is_empty()
+                && conflicts_with_file(output, &path)?
             {
-                // No directory could turn an empty file name into a path.
-                // Preserve that read failure as an executed observation.
-                let path = checkout::probe_root(&path).map_err(io::Error::other)?;
-                let parent = path.parent().unwrap_or(&path);
-                if supplies_missing_directory(output, parent, Lookup::Direct)?
-                    || supplies_missing_directory(output, &path, Lookup::Direct)?
-                {
-                    return Err(io::Error::other(
-                        "report would create a remote-state input path",
-                    ));
-                }
+                return Err(io::Error::other(
+                    "report would create a remote-state input path",
+                ));
             }
         }
     }
@@ -703,7 +786,7 @@ fn guard_roots(output: &Path, input: &Path, temp: &Path) -> io::Result<()> {
 /// with an empty or unsupported plan cannot run a partial suite. A nonempty
 /// export root requests a fresh invocation directory for this call alone.
 pub fn execute(plan: &Plan, inputs: Inputs<'_>, export_root: Option<&Path>) -> io::Result<Run> {
-    execute_plan(plan, inputs, None, export_root)
+    execute_plan(plan, inputs, None, None, export_root)
 }
 
 /// Run an arbitrary selection of supported file, graph, copy, and cold-build rows.
@@ -713,13 +796,36 @@ pub fn execute_project(
     inputs: ProjectInputs<'_>,
     export_root: Option<&Path>,
 ) -> io::Result<Run> {
-    execute_plan(plan, inputs.commands, Some(inputs), export_root)
+    execute_plan(plan, inputs.commands, Some(inputs), None, export_root)
+}
+
+/// Include the executable inventory. The caller authenticates both manifests
+/// against the selected runtime and release. Open their files only for this
+/// row, after reading its project inputs and before binding its sources.
+pub fn execute_referenced(
+    plan: &Plan,
+    inputs: ProjectInputs<'_>,
+    framework: &[crate::platform::Assembly<'_>],
+    application: &[crate::platform::Assembly<'_>],
+    export_root: Option<&Path>,
+) -> io::Result<Run> {
+    execute_plan(
+        plan,
+        inputs.commands,
+        Some(inputs),
+        Some(References {
+            framework,
+            application,
+        }),
+        export_root,
+    )
 }
 
 fn execute_plan(
     plan: &Plan,
     inputs: Inputs<'_>,
     project: Option<ProjectInputs<'_>>,
+    references: Option<References<'_>>,
     export_root: Option<&Path>,
 ) -> io::Result<Run> {
     let mut table: Vec<_> = copy::CASES
@@ -731,6 +837,9 @@ fn execute_plan(
         table.extend(dispatch::producers().map(|method| Case::Project(method, source)));
         table.extend(fast::ARCHITECTURE.map(|method| Case::Fast(method, source)));
         table.extend(graph::METHODS.map(Case::Graph));
+        if let Some(catalog) = references {
+            table.extend(entries::METHODS.map(|method| Case::Entries(method, source, catalog)));
+        }
         table.extend(remote::CASES.map(|method| Case::Remote(method, source)));
     }
     let keys: Vec<_> = table.iter().map(|case| case.id()).collect();
@@ -752,6 +861,12 @@ fn execute_plan(
                 "unexpected remote-state input for {}",
                 id.test_id
             )));
+        }
+        if !policy::entry_route(
+            id.test_id.as_bytes(),
+            matches!(table[index], Case::Entries(..)),
+        ) {
+            return Err(io::Error::other("unexpected executable inventory producer"));
         }
         selected.push(table[index]);
     }

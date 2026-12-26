@@ -8,6 +8,22 @@ use vstd::string::StringSliceAdditionalSpecFns;
 
 verus! {
 
+/// Only the executable inventory may request the entry metadata capability.
+/// A producer registered against the wrong row must stop the entire plan.
+pub(crate) fn entry_route(id: &[u8], entries: bool) -> (ok: bool)
+    ensures ok == (entries == (id@ == "48be99a4-083d-6755-88ed-37b7be6a4b44".spec_bytes())),
+{
+    entries == same_bytes(id, "48be99a4-083d-6755-88ed-37b7be6a4b44".as_bytes())
+}
+
+/// Creating the input as a directory prevents restoration. Creating
+/// its missing parent changes the observed failure on the next run.
+pub(crate) fn file_conflict(parent: bool, file: bool) -> (reject: bool)
+    ensures reject == (parent || file),
+{
+    parent || file
+}
+
 /// An inventory must use the caller's trusted absolute Git command.
 /// A direct read does not require Git.
 pub(crate) fn can_query(inventory: bool, absolute_git: bool) -> (ok: bool)
@@ -113,6 +129,51 @@ pub fn same_bytes(left: &[u8], right: &[u8]) -> (equal: bool)
     }
     assert(left@ =~= right@);
     true
+}
+
+pub(crate) enum ReferenceStep { Read, Reuse, Conflict }
+
+/// Only identical declarations of a path in one scope share a read.
+pub(crate) fn reference_step(
+    repeat: Option<bool>, new_owner: bool, new_module: bool,
+) -> (step: ReferenceStep)
+    ensures
+        (step is Read) == (repeat.is_none() && new_owner && new_module),
+        (step is Reuse) == (repeat == Some(true)),
+        (step is Conflict) == (repeat == Some(false)
+            || (repeat.is_none() && (!new_owner || !new_module))),
+{
+    match repeat {
+        Some(true) => ReferenceStep::Reuse,
+        None if new_owner && new_module => ReferenceStep::Read,
+        _ => ReferenceStep::Conflict,
+    }
+}
+
+/// Both the assembly display identity and the module version ID must match.
+pub(crate) fn reference_identity(
+    identity: &[u8], expected_identity: &[u8], mvid: &[u8], expected_mvid: &[u8],
+) -> (ok: bool)
+    ensures ok == (identity@ == expected_identity@ && mvid@ == expected_mvid@),
+{
+    same_bytes(identity, expected_identity) && same_bytes(mvid, expected_mvid)
+}
+
+/// ECMA-335 II.23.1.15. Check visibility against the NestedClass table.
+/// None means the definition cannot be classified consistently.
+pub(crate) fn public_definition(flags: u32, nested: bool, name: &[u8]) -> (decision: Option<bool>)
+    ensures
+        decision == Some(true) <==> name.len() > 0 && !nested && (flags & 7u32) == 1,
+        decision == Some(false) <==> name.len() > 0 && (
+            (!nested && (flags & 7u32) == 0) || (nested && (flags & 7u32) >= 2)),
+        decision.is_none() <==> name.len() == 0 || nested != ((flags & 7u32) >= 2),
+{
+    let visibility = flags & 7;
+    if name.is_empty() || nested != (visibility >= 2) {
+        None
+    } else {
+        Some(visibility == 1)
+    }
 }
 
 #[derive(Debug, PartialEq, Eq)]

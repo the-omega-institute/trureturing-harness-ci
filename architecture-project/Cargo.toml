@@ -6,9 +6,11 @@ license = "Apache-2.0"
 publish = false
 
 [dependencies]
+architecture-entries = { path = "../architecture-entries" }
 architecture-remote-state = { path = "../architecture-remote-state" }
 architecture-source-graph = { path = "../architecture-source-graph" }
 check-fast-policy = { path = "../check-fast-policy" }
+cildec = "=0.1.0"
 architecture-checkout = { path = "../architecture-checkout" }
 architecture-copy-policy = { path = "../architecture-copy-policy" }
 trureturing-architecture-cold-build = { path = "../architecture-cold-build" }
@@ -18,6 +20,7 @@ regex = "1"
 rustix = { version = "1", features = ["fs"] }
 serde = { version = "1", features = ["derive"] }
 serde_json = { version = "1", features = ["raw_value", "preserve_order"] }
+sha1 = "0.11"
 sha2 = "0.11"
 tempfile = "3"
 verus_builtin_macros = "=0.0.0-2026-11-22-0344"
