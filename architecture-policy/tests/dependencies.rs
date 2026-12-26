@@ -1,8 +1,8 @@
-//! Inert PE data with a CLI header and two metadata streams. No code or loader.
+//! Inert PE and metadata fixtures. No code or loader.
 use architecture_policy::{
     FailureKind::{self, Assertion, InvalidOperation, UnsupportedSyntax},
     Observation, Outcome,
-    dependencies::{Inputs, METHODS, evaluate},
+    dependencies::{Inputs, METHODS, assembly_metadata, evaluate, extract_metadata, metadata_only},
 };
 use std::{fs, path::PathBuf};
 
@@ -378,4 +378,201 @@ fn reject_competing_table_streams() {
     bytes[root + 65] = b'-';
     fs::write(fixture.path(3), bytes).unwrap();
     failure(fixture.run(3), UnsupportedSyntax);
+}
+
+// Add one Module row, MVID, public key token, user strings and an external
+// resource to the inert Assembly and AssemblyRef records used above.
+fn complete_image(owner: &str, refs: &[&str], kind: &[u8]) -> Vec<u8> {
+    let mut pe = image(owner, refs);
+    let root = 0x248;
+    let old = root + 0x40;
+    let mut tables = pe[old..old + 24].to_vec();
+    tables[8] = 1;
+    tables.extend_from_slice(&1u32.to_le_bytes());
+    tables.extend_from_slice(&pe[old + 24..old + 32]);
+    let len = 2 + owner.len() + refs.iter().map(|s| s.len() + 1).sum::<usize>();
+    let mut strings = pe[root + 0x1c0..][..len].to_vec();
+    tables.extend_from_slice(&[0, 0]);
+    tables.extend_from_slice(&(len as u16).to_le_bytes());
+    tables.extend_from_slice(&[1, 0, 0, 0, 0, 0]);
+    tables.extend_from_slice(&pe[old + 32..][..22 + 20 * refs.len()]);
+    tables[68 + 12] = 1; // First AssemblyRef.PublicKeyOrToken
+    tables.extend_from_slice(&[0; 4]);
+    strings.extend_from_slice(b"fixture.dll\0");
+    strings.resize(strings.len().next_multiple_of(4), 0);
+
+    let streams: [(&[u8], &[u8]); 5] = [
+        (kind, &tables),
+        (b"#Strings", &strings),
+        (b"#US", &[0, 7, b'U', 0, b'S', 0, b'R', 0, 0, 0, 0, 0]),
+        (b"#GUID", &[1; 16]),
+        (b"#Blob", &[0, 8, 1, 2, 3, 4, 5, 6, 7, 8, 0, 0]),
+    ];
+    let mut data = b"BSJB\x01\0\x01\0\0\0\0\0\x0c\0\0\0v4.0.30319\0\0\0\0\x05\0".to_vec();
+    let mut offset = 108u32;
+    for (name, bytes) in streams {
+        data.extend_from_slice(&offset.to_le_bytes());
+        data.extend_from_slice(&(bytes.len() as u32).to_le_bytes());
+        data.extend_from_slice(name);
+        data.resize((data.len() + 1).next_multiple_of(4), 0);
+        offset += bytes.len() as u32;
+    }
+    assert_eq!(data.len(), 108);
+    for (_, bytes) in streams {
+        data.extend_from_slice(bytes);
+    }
+    pe[0x20c..0x210].copy_from_slice(&offset.to_le_bytes());
+    pe[0x218..0x21c].copy_from_slice(&0x23e0u32.to_le_bytes());
+    pe[0x21c] = 8;
+    pe[root..].fill(0);
+    pe[root..root + data.len()].copy_from_slice(&data);
+    pe[0x5e0..0x5e8].copy_from_slice(b"resource");
+    pe
+}
+
+#[test]
+fn projection_keeps_exact_streams_and_separates_inputs() {
+    let (owner, _, _, refs) = CASES[0];
+    for kind in ["#~", "#-"] {
+        let pe = complete_image(owner, refs, kind.as_bytes());
+        let source = assembly_metadata(&pe, owner).unwrap();
+        let bytes = extract_metadata(&pe, owner).unwrap();
+        let view = metadata_only(&bytes, owner).unwrap();
+        assert_eq!(view.streams().len(), 4);
+        assert!(view.stream("#US").is_none());
+        let mut end = 96;
+        for name in [kind, "#Strings", "#GUID", "#Blob"] {
+            let stream = view.stream(name).unwrap();
+            assert_eq!(stream.offset, end);
+            assert_eq!(stream.data, source.stream(name).unwrap().data);
+            end += stream.size;
+        }
+        assert_eq!(bytes.len(), end as usize);
+        assert_eq!(source.bytes().len(), bytes.len() + 12 + 12);
+        assert!(metadata_only(source.bytes(), owner).is_err());
+        assert!(metadata_only(&pe, owner).is_err());
+        assert!(assembly_metadata(&bytes, owner).is_err());
+        assert!(extract_metadata(&bytes, owner).is_err());
+        assert!(metadata_only(&bytes, "Other").is_err());
+        assert!(extract_metadata(&pe, "Other").is_err());
+
+        let mut no_users = pe.clone();
+        no_users[0x20c..0x210].copy_from_slice(&end.to_le_bytes());
+        no_users[0x248..0x248 + bytes.len()].copy_from_slice(&bytes);
+        assert_eq!(extract_metadata(&no_users, owner).unwrap(), bytes);
+    }
+    // A PE with only the old reader's required streams remains a PE input.
+    assert!(assembly_metadata(&image(owner, refs), owner).is_ok());
+    assert!(extract_metadata(&image(owner, refs), owner).is_err());
+}
+
+#[test]
+fn metadata_rejects_foreign_streams_gaps_overlaps_and_unclaimed_payload() {
+    let (owner, _, _, refs) = CASES[2];
+    let pe = complete_image(owner, refs, b"#~");
+    let bytes = extract_metadata(&pe, owner).unwrap();
+    for n in 0..bytes.len() {
+        assert!(metadata_only(&bytes[..n], owner).is_err());
+    }
+    let mut extra = bytes.clone();
+    extra.extend_from_slice(b"tail");
+    assert!(metadata_only(&extra, owner).is_err());
+    let table = 96;
+    let strings = table + 68 + refs.len() * 20 + 4;
+    for (at, bad) in [
+        (8, &b"x"[..]),
+        (30, &[3]),
+        (32, &[92]),
+        (32, &[100]),
+        (36, &[111]),
+        (43, &[1]),
+        (52, b"#~\0"),
+        (72, b"#US\0"),
+        (88, b"#Pdb\0"),
+        (84, &[255; 4]),
+        (table + 6, &[64]),
+        (table + 40, &[0]),
+        (table + 38, &[255; 2]),
+        (table + 80, &[2]),
+        (table + 80, &[0]),
+        (strings - 1, &[1]),
+        (strings + 1, &[255]),
+        (bytes.len() - 28, &[0; 16]),
+        (bytes.len() - 11, &[127]),
+        (bytes.len() - 1, &[1]),
+    ] {
+        let mut damaged = bytes.clone();
+        damaged[at..at + bad.len()].copy_from_slice(bad);
+        assert!(metadata_only(&damaged, owner).is_err(), "offset {at}");
+    }
+    for (at, bad) in [
+        (0x218, &0x2048u32.to_le_bytes()[..]),
+        (0x20c, &[255; 4]),
+        (0x248 + 72, b"#XX"),
+        (0x248 + 64, &[108, 0, 0, 0]),
+        (0x248 + 108 + 40, &[0]),
+    ] {
+        let mut damaged = pe.clone();
+        damaged[at..at + bad.len()].copy_from_slice(bad);
+        assert!(extract_metadata(&damaged, owner).is_err(), "offset {at}");
+    }
+    assert_eq!(extract_metadata(&pe, owner).unwrap(), bytes);
+}
+
+#[test]
+fn explicit_metadata_reuses_the_five_comparisons_and_project_order() {
+    let fixture = Fixture::new();
+    for (i, method) in METHODS.into_iter().enumerate() {
+        let (owner, _, _, refs) = CASES[i];
+        assert_eq!(method.owner(), owner);
+        let mut names = refs.to_vec();
+        names.push("System.IO");
+        for duplicate in [false, true, false] {
+            if duplicate {
+                names.push(refs[0]);
+            }
+            let pe = complete_image(owner, &names, b"#~");
+            fs::write(fixture.path(i), &pe).unwrap();
+            let data = extract_metadata(&pe, owner).unwrap();
+            let mut opened = false;
+            let row = method
+                .execute_metadata_with(&data, || {
+                    opened = true;
+                    Ok::<_, ()>(fixture.project.clone())
+                })
+                .unwrap();
+            assert_eq!(opened, i == 2 && !duplicate);
+            assert_eq!(row, method.execute(fixture.inputs()));
+            if duplicate {
+                failure(row.outcome, Assertion);
+                names.pop();
+            } else {
+                assert_eq!(row.outcome, Outcome::Passed);
+            }
+        }
+    }
+    let method = METHODS[2];
+    let pe = complete_image(method.owner(), CASES[2].3, b"#~");
+    let data = extract_metadata(&pe, method.owner()).unwrap();
+    for bad in [&pe[..], &data[1..]] {
+        let row = method
+            .execute_metadata_with::<()>(bad, || panic!("early lookup"))
+            .unwrap();
+        failure(row.outcome, UnsupportedSyntax);
+    }
+    assert_eq!(
+        method.execute_metadata_with(&data, || Err("lookup")),
+        Err("lookup")
+    );
+    fs::remove_file(&fixture.project).unwrap();
+    let lookup = || Ok::<_, ()>(fixture.project.clone());
+    failure(
+        method.execute_metadata_with(&data, lookup).unwrap().outcome,
+        InvalidOperation,
+    );
+    fs::write(&fixture.project, PROJECT).unwrap();
+    assert_eq!(
+        method.execute_metadata_with(&data, lookup).unwrap().outcome,
+        Outcome::Passed
+    );
 }

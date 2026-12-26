@@ -1,11 +1,11 @@
 //! The two observations come from ECMA-335 Constant rows of the issued policy.
 //! Never load, link or execute managed code.
 use crate::{
-    Check, difference, error,
+    Check, Outcome, difference, error,
     policy::{self, Field},
 };
-use architecture_policy::dependencies::assembly_metadata;
-use cildec::{Rid, TableId, Token, tables::TypeDefRow};
+use architecture_policy::dependencies::{assembly_metadata, metadata_only};
+use cildec::{Metadata, Rid, TableId, Token, tables::TypeDefRow};
 use sha2::{Digest, Sha256};
 use std::{fs, io::Read, path::Path};
 
@@ -17,6 +17,22 @@ const ISSUED: [&str; 3] = [
     "96bb296a43f94c76f5123eebf44e6932d0e5a7ddc1f831d88c489ddfde59f558",
 ];
 const MEMBER_SIZE: u64 = 150_016;
+const OWNER: &str = "StrataLint.Lean";
+
+fn digest(bytes: &[u8]) -> String {
+    Sha256::digest(bytes)
+        .iter()
+        .map(|b| format!("{b:02x}"))
+        .collect()
+}
+
+pub(super) fn from_metadata(bytes: &[u8]) -> Check {
+    let invalid = || error("Expected issued StrataLint.Lean metadata.");
+    if bytes.len() != 68_172 || !policy::trusted_metadata(&digest(bytes)) {
+        return Err(invalid());
+    }
+    constants(metadata_only(bytes, OWNER).map_err(error)?, invalid)
+}
 
 pub(super) fn execute(path: &Path) -> Check {
     let invalid = || {
@@ -32,14 +48,13 @@ pub(super) fn execute(path: &Path) -> Check {
     fs::File::open(path)?
         .take(MEMBER_SIZE + 1)
         .read_to_end(&mut bytes)?;
-    let digest: String = Sha256::digest(&bytes)
-        .iter()
-        .map(|b| format!("{b:02x}"))
-        .collect();
-    if !policy::trusted(&digest, &ISSUED) {
+    if !policy::trusted(&digest(&bytes), &ISSUED) {
         return Err(invalid());
     }
-    let metadata = assembly_metadata(&bytes, "StrataLint.Lean").map_err(error)?;
+    constants(assembly_metadata(&bytes, OWNER).map_err(error)?, invalid)
+}
+
+fn constants(metadata: Metadata<'_>, invalid: impl Fn() -> Outcome) -> Check {
     let tables = metadata.tables();
     let strings = metadata.strings();
     let invalid_row = |e: cildec::Error| error(e.to_string());
@@ -61,7 +76,7 @@ pub(super) fn execute(path: &Path) -> Check {
                 let value = tables
                     .constant_of(Token::new(TableId::Field, id))
                     .map_err(invalid_row)?
-                    .ok_or_else(invalid)?;
+                    .ok_or_else(&invalid)?;
                 // ELEMENT_TYPE_I4 with zero padding (ECMA-335 II.22.9).
                 if !policy::int32_literal(field.is_static(), field.is_literal(), value.type_raw) {
                     return Err(invalid());
@@ -106,5 +121,39 @@ mod tests {
             );
             assert_eq!(compare(21_600, 300), Ok(()));
         }
+    }
+
+    #[test]
+    fn metadata_failure_preserves_the_budget_identity_and_read_error() {
+        use crate::{Case, TypedOutcome, budget_from_metadata};
+        let case = Case::Budget;
+        let failure = budget_from_metadata(Err("missing metadata"));
+        assert_eq!(
+            failure,
+            case.observation(TypedOutcome::Standard(error("missing metadata")))
+        );
+        for len in [0, 68_171, 68_172, 68_173, 150_016] {
+            let row = budget_from_metadata(Ok(&vec![0; len]));
+            assert_eq!(row.test_id, case.test_id());
+            assert!(matches!(
+                row.outcome,
+                TypedOutcome::Standard(crate::Outcome::Error { .. })
+            ));
+        }
+    }
+
+    #[test]
+    fn metadata_pins_exclude_the_original_pe_digests() {
+        for digest in [policy::LINUX_X64, policy::LINUX_ARM64, policy::MACOS_ARM64] {
+            assert!(policy::trusted_metadata(digest));
+            assert!(!policy::trusted(digest, &ISSUED));
+            assert!(!policy::trusted_metadata(&digest[..digest.len() - 1]));
+            assert!(!policy::trusted_metadata(&format!("{digest}0")));
+        }
+        for digest in ISSUED {
+            assert!(!policy::trusted_metadata(digest));
+        }
+        assert!(!policy::trusted_metadata(""));
+        assert!(!policy::trusted_metadata(&"0".repeat(64)));
     }
 }

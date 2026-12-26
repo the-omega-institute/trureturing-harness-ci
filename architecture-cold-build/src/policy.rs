@@ -155,6 +155,23 @@ pub fn trusted(digest: &str, pins: &[&str]) -> (ok: bool)
     false
 }
 
+// SHA-256 of the inert table projections of the three issued #839 members.
+// Only metadata is evaluated against these pins. The PE reader keeps its own.
+pub type MetadataPin = &'static str;
+pub const LINUX_X64: MetadataPin = "8f8d137fdbf3540ed3409521977fba5d5f436bcd9c0cf01d5822646217b2f98c";
+pub const LINUX_ARM64: MetadataPin = "218ceb65a87d813fcfb93d4ce958c7fdd427a8f34aaeee6b1fd33f142053e2d6";
+pub const MACOS_ARM64: MetadataPin = "4ac22288a2e5513c1b99e29b7025999a983f653f3d3fc826fee6dea64126a246";
+
+pub fn trusted_metadata(digest: &str) -> (ok: bool)
+    ensures ok == (
+        digest.spec_bytes() == LINUX_X64.spec_bytes()
+        || digest.spec_bytes() == LINUX_ARM64.spec_bytes()
+        || digest.spec_bytes() == MACOS_ARM64.spec_bytes()
+    ),
+{
+    same(digest, LINUX_X64) || same(digest, LINUX_ARM64) || same(digest, MACOS_ARM64)
+}
+
 pub fn policy_type(namespace: &str, name: &str) -> (selected: bool)
     ensures selected == (
         namespace.spec_bytes() == "StrataLint.EngineeringScope".spec_bytes()
