@@ -31,12 +31,18 @@
       "research-deposit/target/",
       "research-amend/target/",
       "trx-writer/target/",
+      "architecture-copy-policy/target/",
+      "architecture-policy/target/",
+      "architecture-source-graph/target/",
+      "architecture-cold-build/target/",
       "architecture-inputs/target/",
+      "architecture-type-census/target/",
       "check-fast-capacity/target/",
       "admission-selftest/target/",
       "check-fast-policy/target/",
       "admission-check-fast/target/",
       "architecture-project/target/",
+      "admission-partition/target/",
       "admission-build-lock/target/"
     ],
     "required_inputs": [
@@ -127,11 +133,41 @@
         ],
         "report_path": ".chrono-harness/state/trx-writer-tests/check.json"
       },
+      "architecture-copy-policy-tests": {
+        "tests": [
+          "test:architecture-copy-policy-tests"
+        ],
+        "report_path": ".chrono-harness/state/architecture-copy-policy-tests/check.json"
+      },
+      "architecture-policy-tests": {
+        "tests": [
+          "test:architecture-policy-tests"
+        ],
+        "report_path": ".chrono-harness/state/architecture-policy-tests/check.json"
+      },
+      "architecture-source-graph-tests": {
+        "tests": [
+          "test:architecture-source-graph-tests"
+        ],
+        "report_path": ".chrono-harness/state/architecture-source-graph-tests/check.json"
+      },
+      "architecture-cold-build-tests": {
+        "tests": [
+          "test:architecture-cold-build-tests"
+        ],
+        "report_path": ".chrono-harness/state/architecture-cold-build-tests/check.json"
+      },
       "architecture-inputs-tests": {
         "tests": [
           "test:architecture-inputs-tests"
         ],
         "report_path": ".chrono-harness/state/architecture-inputs-tests/check.json"
+      },
+      "architecture-type-census-tests": {
+        "tests": [
+          "test:architecture-type-census-tests"
+        ],
+        "report_path": ".chrono-harness/state/architecture-type-census-tests/check.json"
       },
       "check-fast-capacity-tests": {
         "tests": [
@@ -162,6 +198,12 @@
           "test:architecture-project-tests"
         ],
         "report_path": ".chrono-harness/state/architecture-project-tests/check.json"
+      },
+      "admission-partition-tests": {
+        "tests": [
+          "test:admission-partition-tests"
+        ],
+        "report_path": ".chrono-harness/state/admission-partition-tests/check.json"
       },
       "admission-build-lock-tests": {
         "tests": [

@@ -116,7 +116,8 @@ fn result(out: &mut impl Write, row: &Row<'_>, computer: &Xml<'_>) -> io::Result
     if let Some(text) = message {
         writeln!(
             out,
-            "        <ErrorInfo>\n          <Message>{}</Message>",
+            "        <ErrorInfo>\n          <Message>{}{}</Message>",
+            case.outcome.message_prefix(),
             Xml::Diagnostic(text)
         )?;
         if !output.stack_trace.is_empty() {

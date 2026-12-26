@@ -17,6 +17,7 @@ mod module_state;
 mod narrative;
 mod utility;
 pub use affected::DeltaRule;
+pub use judge::scan_candidate_surface;
 
 pub struct DeltaRuleContext<'a> {
     delta: Delta<'a>,

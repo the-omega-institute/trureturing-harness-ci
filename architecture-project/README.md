@@ -17,6 +17,51 @@ retain the child directory and its `canonical.trx`. VSTest failure
 propagates directly. After VSTest success the verifier must find test
 results for the requested assembly. An empty selection fails verification.
 
+## Native execution library
+
+The installed command still uses VSTest. The Rust library in
+[execution.rs](src/execution.rs) accepts a filter predicate over 53
+canonical case identities. Its catalog contains the assembly stem, class,
+method, display name and test UUID. The fixture in
+[execution tests](tests/execution.rs) checks the SHA-256 of both ordered and sorted
+five-field, tab-delimited UTF-8 records with LF terminators.
+
+Use [`Plan::from_filter`](src/filter.rs) to select rows before execution.
+An absent filter selects the full catalog. A bare value searches
+`FullyQualifiedName` (class and method). Use `DisplayName` for theory
+arguments. None of these cases has traits. An unknown property has no
+values, so only negative comparisons match. Operators `=`, `!=`, `~`
+and `!~` compare for equality or substring without case distinctions.
+The catalog uses ASCII and uncased middle dots. Backslash quotes a
+backslash or one of `()&|=!~`. Parentheses group expressions. Conjunction
+`&` binds more tightly than disjunction `|`. Evaluate groups on explicit
+stacks. Once reduction succeeds, a leading disjunction with only
+`!=` comparisons and `|` joins fails VSTest fast-filter construction.
+A later conjunction or different comparison disables that shortcut.
+A syntax or construction error returns `FilterError`. A valid empty selection
+returns an empty plan.
+
+Call `Plan::select` for a custom predicate and `Plan::start` once
+per invocation. Execute the cases in plan order. Pass the identity and
+outcome returned by each implementation to `Execution::record`. An
+unexpected identity invalidates that invocation permanently. Treat
+`finish()` returning `None` as infrastructure failure, including for an
+empty selection or missing result.
+
+A complete run counts executed cases and distinct executed methods
+separately. Errors have exit 2. An assertion failure has exit 1 even if
+another case hit a hang guard. An unresolved skip with no assertion
+failure has exit 2. Every selected case must pass for exit 0.
+Decisions use actual observations independently of XML export.
+
+Verus checks each position and identity comparison, the distinct method
+count over the supplied identities, the executed-state predicate and
+the status reduction. It also checks substring matching on folded bytes,
+comparisons for present and missing fields, operator precedence and
+pointwise composition of row sets. The catalog, lexical analysis, field
+projection and folding, stack management, method dispatch, observation
+sources and storage are outside these proofs.
+
 ## Source selection
 
 `Meta/admission-selftest/source.json` chooses the revision and pins its

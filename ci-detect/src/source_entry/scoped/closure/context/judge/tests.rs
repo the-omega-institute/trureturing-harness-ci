@@ -49,6 +49,49 @@ fn scan(path: &str, body: &str) -> Vec<String> {
 }
 
 #[test]
+fn author_and_current_agree_on_the_same_selected_text() {
+    use serde_json::{Value, json};
+    use std::fs;
+    let dir = tempfile::tempdir().unwrap();
+    for (path, body) in [
+        (ACTION, "run: git show OLD:p"),
+        ("tools/ci/actions/a.yaml", "run: git show HEAD:p"),
+        ("tools/ci/workflows/a.yml", "run: ["),
+        ("tools/scripts/workflow/x.yaml", "git show OLD:p"),
+        (SCRIPT, "git show OLD:p\ngit archive T"),
+    ] {
+        let current: Vec<_> = scan(path, body).into_iter().map(|s| s + SUFFIX).collect();
+        let file = dir.path().join(path);
+        fs::create_dir_all(file.parent().unwrap()).unwrap();
+        fs::write(file, body).unwrap();
+        let mut output = Vec::new();
+        author::scan(dir.path(), std::iter::once(path.into()), &mut output).unwrap();
+        let rows: Vec<Value> = serde_json::Deserializer::from_slice(&output)
+            .into_iter()
+            .map(|r| r.unwrap())
+            .collect();
+        assert_eq!(
+            rows,
+            [
+                json!({"path": path, "messages": current}),
+                json!({"files": 1, "findings": current.len()}),
+            ]
+        );
+    }
+}
+
+#[test]
+fn complete_counts_never_wrap() {
+    use crate::policy::judge_inputs::add_record;
+    assert_eq!(
+        add_record(u64::MAX - 1, u64::MAX - 2, 2),
+        Some((u64::MAX, u64::MAX))
+    );
+    assert_eq!(add_record(u64::MAX, 0, 0), None);
+    assert_eq!(add_record(1, u64::MAX, 1), None);
+}
+
+#[test]
 fn scope_before_opaque_before_impact_before_utf8() {
     let mut now = Snapshot::default();
     for p in [

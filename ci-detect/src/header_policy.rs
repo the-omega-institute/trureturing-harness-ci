@@ -20,6 +20,63 @@ pub fn separator(c: char) -> (yes: bool)
             | 0x2028 | 0x2029 | 0x202f | 0x205f | 0x3000)
 }
 
+// The input is the valid UTF-8 prefix after the import separators.
+// A decoded non-module character ends the token, including a literal U+FFFD.
+pub open spec fn module_byte(b: u8) -> bool {
+    65 <= b <= 90 || 97 <= b <= 122 || 48 <= b <= 57 || b == 95 || b == 46
+}
+
+pub open spec fn possible_d5(bytes: Seq<u8>) -> bool {
+    (bytes.len() < 1 || bytes[0] == 68) &&
+    (bytes.len() < 2 || bytes[1] == 53) &&
+    (bytes.len() < 3 || bytes[2] == 46)
+}
+
+pub enum Import {
+    Skip,
+    Damaged,
+    Follow(usize),
+}
+
+// Never queue a path if the decoder stopped inside a possible D5 token.
+pub fn import_token(bytes: &[u8], invalid_tail: bool) -> (result: Import)
+    ensures
+        (result is Damaged) == (invalid_tail && possible_d5(bytes@) &&
+            forall|j: int| 0 <= j < bytes.len() ==> #[trigger] module_byte(bytes@[j])),
+        (result is Follow) == (possible_d5(bytes@) && bytes.len() > 3 &&
+            module_byte(bytes@[3]) && !(result is Damaged)),
+        result matches Import::Follow(n) ==> 3 < n <= bytes.len()
+            && (forall|j: int| 0 <= j < n ==> #[trigger] module_byte(bytes@[j]))
+            && (n < bytes.len() ==> !module_byte(bytes@[n as int]))
+            && (invalid_tail ==> n < bytes.len()),
+{
+    // ASCII prefix D5.
+    if (!bytes.is_empty() && bytes[0] != 68u8) ||
+       (bytes.len() >= 2 && bytes[1] != 53u8) ||
+       (bytes.len() >= 3 && bytes[2] != 46u8) {
+        return Import::Skip;
+    }
+    let mut i = 0;
+    while i < bytes.len()
+        invariant i <= bytes.len(),
+            possible_d5(bytes@),
+            forall|j: int| 0 <= j < i ==> #[trigger] module_byte(bytes@[j]),
+        decreases bytes.len() - i,
+    {
+        if !matches!(bytes[i], 65u8..=90u8 | 97u8..=122u8 | 48u8..=57u8 | 95u8 | 46u8) {
+            assert(!module_byte(bytes@[i as int]));
+            assert(i >= 3) by {
+                if i < 3 { assert(i == 0 || i == 1 || i == 2); }
+            }
+            return if i > 3 { Import::Follow(i) } else { Import::Skip };
+        }
+        i += 1;
+    }
+    if invalid_tail { Import::Damaged }
+    else if i > 3 { Import::Follow(i) }
+    else { Import::Skip }
+}
+
 pub fn first_nul(raw: &[u8]) -> (at: Option<usize>)
     ensures
         at matches Some(i) ==> i < raw.len() && raw@[i as int] == 0

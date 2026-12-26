@@ -104,6 +104,37 @@ fn gateway_result<T>(
 fn bytes(root: &Path, args: &[&str]) -> Result<Vec<u8>> {
     Ok(gateway(root, args, &[], false, |r| process::bounded(r, GIT_LIMIT))?.data)
 }
+// A linked worktree's Git directory may be outside the checkout.
+fn bare_diff(root: &Path, cwd: &Path, args: &[&str]) -> Result<Vec<u8>> {
+    let result = process::run_in(
+        (root, cwd),
+        "git",
+        args,
+        &[],
+        std::time::Duration::from_secs(GIT_SECONDS),
+        process::Capture::Bounded(GIT_LIMIT),
+        |r| process::bounded(r, GIT_LIMIT),
+    );
+    Ok(gateway_result(args, false, result)?.data)
+}
+// A full author scan must not mistake a subdirectory's relative index for
+// the complete surface. Git paths can contain whitespace and non-UTF-8 bytes.
+pub(super) fn require_worktree_root(root: &Path) -> Result<()> {
+    use std::{ffi::OsStr, os::unix::ffi::OsStrExt};
+    let path = bytes(root, &["rev-parse", "--show-toplevel"])?;
+    let top = path
+        .strip_suffix(b"\n")
+        .ok_or("invalid Git worktree root")?;
+    let top = Path::new(OsStr::from_bytes(top));
+    if !top.is_absolute()
+        || top.canonicalize().map_err(|e| e.to_string())?
+            != root.canonicalize().map_err(|e| e.to_string())?
+    {
+        return Err("expected the root of the Git worktree".into());
+    }
+    Ok(())
+}
+
 fn text(root: &Path, args: &[&str]) -> Result<String> {
     Ok(process::strict(&bytes(root, args)?)?.trim().to_owned())
 }
@@ -137,7 +168,8 @@ fn name_status(root: &Path, revision: &str) -> Result<Vec<u8>> {
     let head = text(root, &["rev-parse", "HEAD"])?;
     if matches(root, &head)? {
         let dir = text(root, &["rev-parse", "--absolute-git-dir"])?;
-        let status = bytes(
+        let status = bare_diff(
+            root,
             Path::new(&dir),
             &[
                 &format!("--git-dir={dir}"),
@@ -444,6 +476,56 @@ fn records(mut input: impl BufRead, tree: bool) -> Result<Vec<Row>> {
         });
     }
     Ok(rows)
+}
+
+/// Enumerate a private, unpinned architecture fixture. Each call streams the
+/// complete index and reads untracked names, then probes current disk modes.
+/// The caller supplies a trusted Git command isolated from the parent index.
+pub fn fixture_files(
+    root: &Path,
+    git: impl Fn() -> std::process::Command,
+) -> std::result::Result<Vec<String>, super::FixtureError> {
+    let run = |args: &[&str]| {
+        let mut command = git();
+        command.args(args);
+        command
+    };
+    let timeout = std::time::Duration::from_secs(GIT_SECONDS);
+    let tracked = process::run_command(
+        root,
+        "git",
+        || Ok(run(&["ls-files", "--stage", "-z"])),
+        &[],
+        timeout,
+        process::Capture::Streaming(GIT_LIMIT),
+        |r| records(r, false),
+    )?
+    .success("git ls-files --stage failed")?;
+    let data = process::run_command(
+        root,
+        "git",
+        || Ok(run(OTHERS)),
+        &[],
+        timeout,
+        process::Capture::Bounded(GIT_LIMIT),
+        |r| process::bounded(r, GIT_LIMIT),
+    )?
+    .success("git command failed")?;
+    let untracked = git_inventory::untracked(&data)
+        .map_err(|code| inventory_error(code).to_owned())?
+        .into_iter()
+        .map(str::to_owned)
+        .collect();
+    let files = snapshot::project(root, None, |_| false, tracked, untracked, None)?.files;
+    if let Some((path, _)) = files.iter().find(|(_, f)| f.mode == "120000") {
+        return Err(format!(
+            "non-regular repository entry {path}: symlink target must exactly match its FILEMAP declaration"
+        ).into());
+    }
+    Ok(files
+        .into_keys()
+        .filter(|path| root.join(path).is_file())
+        .collect())
 }
 
 // Index-only clients must not enumerate the working tree.
@@ -842,14 +924,18 @@ mod tests {
 
     #[test]
     fn git_start_failures_keep_the_gateway_code_and_plain_index_detail() {
-        use std::{fs, os::unix::fs::PermissionsExt, process::Command};
+        use std::{
+            fs,
+            os::unix::fs::{PermissionsExt, symlink},
+            process::Command,
+        };
 
         // Give only the fixture process an isolated PATH. No real Git runs.
         const FIXTURE: &str = "fixture-git-start";
         if std::env::args().next_back().as_deref() != Some(FIXTURE) {
             let dir = tempfile::tempdir().unwrap();
             let root = dir.path().canonicalize().unwrap();
-            let paths = std::env::join_paths([root.clone(), root.join("second")]).unwrap();
+            let paths = std::env::join_paths([root.join("first"), root.join("second")]).unwrap();
             let output = Command::new(std::env::current_exe().unwrap())
                 .args(["--exact", std::thread::current().name().unwrap(), FIXTURE])
                 .current_dir(&root)
@@ -861,12 +947,15 @@ mod tests {
                 "{}",
                 String::from_utf8_lossy(&output.stdout)
             );
-            assert!(dir.path().join("git").exists());
+            assert!(dir.path().join("first/git").exists());
             return;
         }
 
-        let root = std::env::current_dir().unwrap();
-        let git = root.join("git");
+        let base = std::env::current_dir().unwrap();
+        let root = base.join("checkout");
+        fs::create_dir(&root).unwrap();
+        fs::create_dir("first").unwrap();
+        let git = base.join("first/git");
         let missing = format!(
             "An error occurred trying to start process 'git' with working directory '{}'. No such file or directory",
             root.display()
@@ -910,6 +999,35 @@ mod tests {
             )
         );
         assert_eq!(bytes(&root, &verify).unwrap(), b"recovered");
+
+        // A checkout file is data when it is not on the selected path.
+        let local = root.join("git");
+        fs::write(&local, b"fixture").unwrap();
+        fs::set_permissions(&local, fs::Permissions::from_mode(0o700)).unwrap();
+        assert_eq!(bytes(&root, &verify).unwrap(), b"recovered");
+        fs::remove_file(&git).unwrap();
+        symlink(&local, &git).unwrap();
+        let denied = format!(
+            "An error occurred trying to start process '{}' with working directory '{}'. Permission denied",
+            git.display(),
+            root.display()
+        );
+        assert_eq!(index(&root, None).err().unwrap(), denied);
+        assert_eq!(
+            bytes(&root, &verify).unwrap_err(),
+            format!(
+                "Git infrastructure failure: git rev-parse HEAD [process, native-error 13, detail: {denied}]"
+            )
+        );
+        assert_eq!(fs::read(&local).unwrap(), b"fixture");
+        let metadata = base.join("metadata");
+        fs::create_dir(&metadata).unwrap();
+        let error = bare_diff(&root, &metadata, &["--bare", "diff-tree"]).unwrap_err();
+        assert!(error.contains("[process, native-error 13,"));
+        assert!(error.contains(&format!("working directory '{}'", metadata.display())));
+        fs::remove_file(&git).unwrap();
+        symlink("../second/git", &git).unwrap();
+        assert_eq!(bytes(&root, &verify).unwrap(), b"fallback");
     }
 
     #[test]
