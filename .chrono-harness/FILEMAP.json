@@ -3006,6 +3006,26 @@
       ]
     },
     {
+      "path": "architecture-policy/src/dispatch.rs",
+      "owner": "architecture-policy",
+      "surface": "product",
+      "cost": "unmeasured",
+      "edges": [
+        {
+          "kind": "test-execution",
+          "to": "test:architecture-cold-build-tests"
+        },
+        {
+          "kind": "test-execution",
+          "to": "test:architecture-policy-tests"
+        },
+        {
+          "kind": "test-execution",
+          "to": "test:architecture-project-tests"
+        }
+      ]
+    },
+    {
       "path": "architecture-policy/src/lib.rs",
       "owner": "architecture-policy",
       "surface": "product",
@@ -3187,6 +3207,18 @@
     },
     {
       "path": "architecture-policy/tests/dependencies.rs",
+      "owner": "architecture-policy-tests",
+      "surface": "product",
+      "cost": "unmeasured",
+      "edges": [
+        {
+          "kind": "test-execution",
+          "to": "test:architecture-policy-tests"
+        }
+      ]
+    },
+    {
+      "path": "architecture-policy/tests/dispatch.rs",
       "owner": "architecture-policy-tests",
       "surface": "product",
       "cost": "unmeasured",
