@@ -79,12 +79,20 @@ pub(super) fn block(
     Ok(methods)
 }
 
-/// A positional argument with a known compile-time type. The caller supplies
-/// the closed interfaces implemented by that type, including type arguments.
+/// A positional argument with a known compile-time type.
 pub enum Argument<'t> {
+    /// For source definitions supply the implemented closed interfaces.
+    /// Unknown or external boxing eligibility permits identity only.
     Value {
         ty: &'t Target,
         interfaces: &'t [Target],
+    },
+    /// For a metadata type the caller must establish which closed interfaces
+    /// admit implicit reference or boxing conversions. InterfaceImpl rows
+    /// alone are insufficient. Omit every unknown or disallowed conversion.
+    MetadataValue {
+        ty: &'t Target,
+        implicit_interfaces: &'t [Target],
     },
     Out(&'t Target),
 }
@@ -182,12 +190,34 @@ impl<'a> Declarations<'a> {
                 .iter()
                 .zip(arguments)
                 .map(|((ty, out), arg)| {
-                    let (supplied, interface) = match arg {
+                    let (supplied, interface, eligible) = match arg {
                         Argument::Value {
                             ty: actual,
                             interfaces,
-                        } => (*actual, interfaces.contains(ty)),
-                        Argument::Out(actual) => (*actual, false),
+                        } => {
+                            let ref_like = match actual.original_definition() {
+                                Target::Source(id) => self
+                                    .types
+                                    .get(*id as usize)
+                                    .filter(|d| d.id == *id)
+                                    .map(|d| d.ref_like),
+                                _ => None,
+                            };
+                            (
+                                *actual,
+                                interfaces.contains(ty),
+                                policy::source_interface(ref_like),
+                            )
+                        }
+                        Argument::MetadataValue {
+                            ty: actual,
+                            implicit_interfaces,
+                        } => (
+                            *actual,
+                            implicit_interfaces.contains(ty),
+                            matches!(actual.original_definition(), Target::Metadata(_)),
+                        ),
+                        Argument::Out(actual) => (*actual, false, false),
                     };
                     !matches!(supplied, Target::Namespace(_) | Target::Parameter { .. })
                         && policy::extension_argument(
@@ -195,6 +225,7 @@ impl<'a> Declarations<'a> {
                             matches!(arg, Argument::Out(_)),
                             supplied == ty,
                             interface,
+                            eligible,
                         )
                 })
                 .collect();

@@ -167,3 +167,157 @@ fn local_container_never_exports_a_method_to_another_file() {
     assert!(query("other.cs").is_err());
     assert!(matches!(query("local.cs"), Ok(ExtensionBinding::Bound(_))));
 }
+
+#[test]
+fn interface_membership_cannot_box_a_ref_struct_or_hide_an_identity_match() {
+    let inner = file(
+        "inner.cs",
+        "namespace N { public static class E { extension(R) { public static int F(I x)=>1; } } }",
+    );
+    for (modifier, convertible) in [
+        ("ref struct", false),
+        ("struct", true),
+        ("class", true),
+        ("readonly ref struct", false),
+        ("\n#if false\nref\n#endif\nstruct", true),
+        ("\n#if true\nref\n#endif\nstruct", false),
+    ] {
+        let outer = format!(
+            "namespace N {{ public interface I {{}} public {modifier} S : I {{}} public class R {{}} public class C {{ public static int Run(S x)=>R.F(x); }} }} public static class A {{ extension(N.R) {{ public static int F(N.S x)=>2; }} }}"
+        );
+        let inputs = [inner, file("outer.cs", &outer)];
+        let d = declarations(&inputs, "", REFS).unwrap();
+        let s = Target::Source(source(&d, "S"));
+        let r = Target::Source(source(&d, "R"));
+        let interfaces = [Target::Source(source(&d, "I"))];
+        let query = |container| {
+            d.static_extension_call(
+                "outer.cs",
+                &[source(&d, container)],
+                &r,
+                "F",
+                &[Argument::Value {
+                    ty: &s,
+                    interfaces: &interfaces,
+                }],
+            )
+        };
+        let own = query("E");
+        if convertible {
+            assert!(
+                matches!(own, Ok(ExtensionBinding::Bound(m)) if m.site == Site {path:"inner.cs", byte:53})
+            );
+        } else {
+            assert!(own.is_err(), "{modifier}: {own:?}");
+            // The metadata-only path cannot override a source definition.
+            assert!(
+                d.static_extension_call(
+                    "outer.cs",
+                    &[source(&d, "E")],
+                    &r,
+                    "F",
+                    &[Argument::MetadataValue {
+                        ty: &s,
+                        implicit_interfaces: &interfaces
+                    }],
+                )
+                .is_err()
+            );
+        }
+        assert!(
+            matches!(query("A"), Ok(ExtensionBinding::Bound(m)) if m.site == Site {path:"outer.cs", byte:outer.find("public static int F").unwrap()})
+        );
+    }
+}
+
+#[test]
+fn ref_like_status_follows_the_generic_definition_across_parts() {
+    let first = file("first.cs", "interface I {} ref partial struct S<T> : I {}");
+    let second = file(
+        "second.cs",
+        "partial struct S<T> {}
+        static class E { extension(string) {
+            public static int F(I x)=>1;
+            public static int G(S<int> x)=>2;
+        } }",
+    );
+    for files in [[first, second], [second, first]] {
+        let d = declarations(&files, "", REFS).unwrap();
+        let arg = Target::Constructed {
+            definition: Box::new(Target::Source(source(&d, "S"))),
+            containing: None,
+            arguments: vec![Target::Metadata("System.Int32".into())],
+        };
+        let interfaces = [Target::Source(source(&d, "I"))];
+        let query = |name| {
+            d.static_extension_call(
+                "use.cs",
+                &[source(&d, "E")],
+                &Target::Metadata("System.String".into()),
+                name,
+                &[Argument::Value {
+                    ty: &arg,
+                    interfaces: &interfaces,
+                }],
+            )
+        };
+        assert!(query("F").is_err());
+        assert!(matches!(query("G"), Ok(ExtensionBinding::Bound(_))));
+    }
+}
+
+#[test]
+fn metadata_membership_without_conversion_evidence_does_not_bind() {
+    let d = declarations(
+        &[file(
+            "m.cs",
+            "using Lib; static class E { extension(string) {
+        public static int F(Items<int> x)=>1;
+        public static int G(Set<int> x)=>2;
+    } }",
+        )],
+        "",
+        REFS,
+    )
+    .unwrap();
+    let int = Target::Metadata("System.Int32".into());
+    let ty = generic("Set", int.clone());
+    let interfaces = [generic("Items", int)];
+    let query = |name, arg| {
+        d.static_extension_call(
+            "m.cs",
+            &[0],
+            &Target::Metadata("System.String".into()),
+            name,
+            &[arg],
+        )
+    };
+    assert!(
+        query(
+            "F",
+            Argument::Value {
+                ty: &ty,
+                interfaces: &interfaces
+            }
+        )
+        .is_err()
+    );
+    for targets in [&[][..], &interfaces[..]] {
+        let result = query(
+            "F",
+            Argument::MetadataValue {
+                ty: &ty,
+                implicit_interfaces: targets,
+            },
+        );
+        if targets.is_empty() {
+            assert!(result.is_err());
+        } else {
+            assert!(matches!(result, Ok(ExtensionBinding::Bound(_))));
+        }
+    }
+    assert!(matches!(
+        query("G", value(&ty)),
+        Ok(ExtensionBinding::Bound(_))
+    ));
+}

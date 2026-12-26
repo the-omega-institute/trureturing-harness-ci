@@ -299,13 +299,27 @@ pub fn exact_member(indices: &[usize], complete: bool) -> (resolution: Option<Op
     if !complete || indices.is_empty() { None } else { Some(unique(indices)) }
 }
 
-/// Only value arguments can use an implicit conversion to an interface.
-/// An out argument requires an identity conversion in the supported subset.
-pub fn extension_argument(out: bool, argument_out: bool, identity: bool, interface: bool)
-    -> (ok: bool)
-    ensures ok == (out == argument_out && (identity || (!out && interface))),
+/// A source interface implementation can be used for conversion only
+/// when the definition is known and is not ref-like.
+pub fn source_interface(ref_like: Option<bool>) -> (eligible: bool)
+    ensures eligible == (ref_like == Some(false)),
 {
-    out == argument_out && (identity || (!out && interface))
+    match ref_like {
+        Some(marked) => !marked,
+        None => false,
+    }
+}
+
+/// Interface membership requires separate evidence that conversion is
+/// allowed. Identity is independent of boxing, including for out arguments.
+pub fn extension_argument(
+    out: bool, argument_out: bool, identity: bool, interface: bool, eligible: bool,
+) -> (ok: bool)
+    ensures
+        ok == (out == argument_out && (identity || (!out && interface && eligible))),
+        !eligible && !identity ==> !ok,
+{
+    out == argument_out && (identity || (!out && interface && eligible))
 }
 
 /// All supplied positions must apply, including the last one.

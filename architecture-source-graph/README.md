@@ -216,12 +216,23 @@ ordinary member lookup. Supply a bound receiver, the complete tier of
 accessible extension containers, a decoded method name and positional
 arguments in source order. These inputs must belong to the same compilation.
 The caller establishes static dispatch, scope, receiver identity and
-argument types. For each value argument, supply its closed implemented
-interfaces for boxing and implicit reference conversions. An `out`
-argument needs the identical type. Verus checks mode and conversion
-eligibility on these facts, both arities, every position and occurrence
-count. The parser, type identities, supplied interface relations and
-candidate collection remain trusted.
+argument types. A receiver must match the declared receiver exactly.
+Base and interface receiver conversions are outside this query.
+
+For `Argument::Value`, supply the closed interfaces implemented by the
+source type. The original definition determines whether conversion is
+allowed. An active `ref` on any struct part rules out boxing, including
+for constructed instances. A type with unknown eligibility can match
+only by identity. Use `Argument::MetadataValue` for external arguments
+with independently established implicit interface conversions. Include
+only targets with a known boxing or implicit reference conversion.
+An interface implementation alone cannot establish either. An `out`
+argument requires identity.
+
+Verus checks the use of eligibility and mode facts, both arities, every
+position and occurrence count. The parser, modifier extraction, source
+identities, supplied interface and metadata conversion facts and candidate
+collection remain trusted.
 
 A supported tier has one parameter signature for the given name, arity
 and argument modes. The result retains the source site, extension group

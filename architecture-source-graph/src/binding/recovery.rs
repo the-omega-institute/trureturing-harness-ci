@@ -120,6 +120,7 @@ impl<'a> Compilation<'a> {
                         other.file_scope = def.file_scope;
                         self.local.entry(source).or_default().insert(path, i);
                     }
+                    other.ref_like |= def.ref_like;
                     other.partial &= def.partial;
                     other.parts.append(&mut def.parts);
                     return Ok(id as usize);

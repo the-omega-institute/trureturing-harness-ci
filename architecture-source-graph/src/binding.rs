@@ -110,6 +110,7 @@ pub struct Definition<'a> {
     /// Explicit source members, including separate duplicate occurrences.
     pub members: Vec<Member<'a>>,
     has_bases: bool,
+    ref_like: bool,
     pub parts: Vec<Site<'a>>,
 }
 
