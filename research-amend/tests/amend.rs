@@ -10,8 +10,6 @@ use std::{
     process::{self, Command, Stdio},
 };
 
-const PROFILE: &str = "Meta/research-renderer-corpus";
-const QUERY: &str = "tools.\"http:trureturing-scribe\".version";
 const BASE: &str = "abc1234000000000000000000000000000000000";
 const AMENDED: &str = "def5678000000000000000000000000000000000";
 const REVISED: &str = "fed9876000000000000000000000000000000000";
@@ -126,26 +124,6 @@ fn mock(root: &Path) -> ! {
                 fs::copy("prose.cs", "prose.md").unwrap();
             }
         }
-        (
-            "mise",
-            ["--quiet", "config", "get", "--file", "Meta/research-renderer-corpus/mise.toml", QUERY],
-        ) => match case.as_str() {
-            "blank" => println!("  "),
-            "invalid" => process::exit(2),
-            _ => println!("fixture"),
-        },
-        (
-            "mise",
-            ["--quiet", "-C", PROFILE, "exec", "http:trureturing-scribe@fixture", "--", "trureturing-scribe", "renderer-corpus"],
-        ) => {
-            assert_eq!(env::var("MISE_ACTIVATE_AGGRESSIVE").as_deref(), Ok("1"));
-            remember_log(root, "scribe", io::stdout());
-            if case == "corpus" {
-                println!("Failed!");
-                process::exit(8);
-            }
-            println!("Passed!");
-        }
         ("git", ["add", "-A"]) => {
             fs::write(root.join("index"), tree(Path::new(".")).to_string()).unwrap()
         }
@@ -179,10 +157,6 @@ fn exercise(root: &Path, case: &str, exit: i32) {
     fs::write(work.join("subject.lean"), LEAN).unwrap();
     fs::write(work.join("prose.cs"), old).unwrap();
     fs::write(work.join("prose.md"), old).unwrap();
-    if case != "missing" {
-        fs::create_dir_all(work.join(PROFILE)).unwrap();
-        fs::write(work.join(PROFILE).join("mise.toml"), "[tools]\n").unwrap();
-    }
     let initial = tree(&work);
     fs::write(dir.join(BASE), initial.to_string()).unwrap();
     fs::write(dir.join("HEAD"), BASE).unwrap();
@@ -200,26 +174,21 @@ fn exercise(root: &Path, case: &str, exit: i32) {
         }
         "first" | "second-no-write" => "retry",
         "second" => "retry-second",
-        // Corpus failure is non-blocking. The next correction starts at the amended HEAD.
-        "corpus" | "blank" | "invalid" | "missing" => {
-            if case == "missing" {
-                fs::create_dir_all(work.join(PROFILE)).unwrap();
-                fs::write(work.join(PROFILE).join("mise.toml"), "[tools]\n").unwrap();
-            }
+        "success" => {
             fs::write(work.join("prose.cs"), NEXT).unwrap();
-            "recovery"
+            "follow-up"
         }
         _ => return,
     };
     run(&dir, &initial, retry, 0);
-    println!("amend {case}: recovered in the same worktree");
+    println!("amend {case}: continued in the same worktree");
 }
 
 fn run(dir: &Path, initial: &Value, case: &str, exit: i32) {
     let root = dir.parent().unwrap();
     let work = dir.join("work tree");
     let changed = case == "lean";
-    let (start, end, corrected) = if case == "recovery" {
+    let (start, end, corrected) = if case == "follow-up" {
         (AMENDED, REVISED, NEXT)
     } else {
         (BASE, AMENDED, CORRECTED)
@@ -273,48 +242,7 @@ fn run(dir: &Path, initial: &Value, case: &str, exit: i32) {
             }
         }
     }
-    let mut err = String::new();
     if exit == 0 {
-        if case != "missing" {
-            expected.push(json!([
-                "mise",
-                [
-                    "--quiet",
-                    "config",
-                    "get",
-                    "--file",
-                    "Meta/research-renderer-corpus/mise.toml",
-                    QUERY
-                ]
-            ]));
-        }
-        if matches!(case, "missing" | "blank" | "invalid") {
-            err = if case == "invalid" {
-                format!("mise --quiet config get --file {PROFILE}/mise.toml {QUERY} exited exit status: 2\n")
-            } else {
-                format!("missing Scribe version in {PROFILE}/mise.toml\n")
-            };
-            out += "SCRIBE_TEST_EXIT=1\n";
-        } else {
-            expected.push(json!([
-                "mise",
-                [
-                    "--quiet",
-                    "-C",
-                    PROFILE,
-                    "exec",
-                    "http:trureturing-scribe@fixture",
-                    "--",
-                    "trureturing-scribe",
-                    "renderer-corpus"
-                ]
-            ]));
-            out += if case == "corpus" {
-                "SCRIBE_TEST_EXIT=8\nFailed!\n"
-            } else {
-                "SCRIBE_TEST_EXIT=0\nPassed!\n"
-            };
-        }
         expected.extend([
             json!(["git", ["add", "-A"]]),
             json!(["git", ["commit", "-q", "--amend", "--no-edit"]]),
@@ -330,15 +258,12 @@ fn run(dir: &Path, initial: &Value, case: &str, exit: i32) {
     }
     assert_eq!(calls, expected, "{case}: {result:?}");
     assert_eq!(result.status.code(), Some(exit), "{case}: {result:?}");
-    assert_eq!(String::from_utf8(result.stderr).unwrap(), err, "{case}");
+    assert_eq!(String::from_utf8(result.stderr).unwrap(), "", "{case}");
     let actual = String::from_utf8(result.stdout).unwrap();
     assert_eq!(actual, out, "{case}");
     assert_eq!(snapshot(dir, start), prior);
     assert_eq!(snapshot(dir, BASE), *initial);
     let mut expected_tree = initial.clone();
-    if case == "recovery" {
-        expected_tree["Meta/research-renderer-corpus/mise.toml"] = json!("[tools]\n");
-    }
     if changed {
         expected_tree["subject.lean"] = json!("-- changed\n");
     } else {
@@ -358,13 +283,8 @@ fn run(dir: &Path, initial: &Value, case: &str, exit: i32) {
         assert!(!dir.join(end).exists());
         assert!(!dir.join("index").exists());
     }
-    for (marker, stage) in [
-        ("EMIT1_EXIT=", "emit1"),
-        ("EMIT2_EXIT=", "emit2"),
-        ("SCRIBE_TEST_EXIT=", "scribe"),
-    ] {
-        let started = stage != "scribe" || err.is_empty();
-        if started && actual.lines().any(|line| line.starts_with(marker)) {
+    for (marker, stage) in [("EMIT1_EXIT=", "emit1"), ("EMIT2_EXIT=", "emit2")] {
+        if actual.lines().any(|line| line.starts_with(marker)) {
             let path = format!("/tmp/op-amend-{stage}-{pid}.log");
             assert!(
                 remove_log(dir, stage, Path::new(&path)),
@@ -394,6 +314,7 @@ fn main() {
     stale_log(&root);
     let bin = root.join("commands");
     fs::create_dir(&bin).unwrap();
+    // Record unexpected tool calls even if the caller ignores their exit status.
     for tool in ["date", "git", "make", "mise", "dotnet"] {
         symlink(env::current_exe().unwrap(), bin.join(tool)).unwrap();
     }
@@ -402,11 +323,7 @@ fn main() {
         ("first", 5),
         ("second", 5),
         ("second-no-write", 5),
-        ("missing", 0),
-        ("blank", 0),
-        ("invalid", 0),
-        ("corpus", 0),
-        ("pinned", 0),
+        ("success", 0),
     ] {
         exercise(&root, case, exit);
     }

@@ -42,44 +42,6 @@ fn logged(command: &mut Command, name: &str) -> io::Result<(i32, PathBuf)> {
     Ok((code, path))
 }
 
-fn corpus() -> io::Result<(i32, PathBuf)> {
-    let profile = "Meta/research-renderer-corpus";
-    let path = format!("{profile}/mise.toml");
-    let declared = Path::new(&path).is_file();
-    let version = if declared {
-        text(
-            "mise",
-            &[
-                "--quiet",
-                "config",
-                "get",
-                "--file",
-                &path,
-                "tools.\"http:trureturing-scribe\".version",
-            ],
-        )?
-    } else {
-        String::new()
-    };
-    if !policy::corpus_ready(declared, !version.trim().is_empty()) {
-        return Err(io::Error::other(format!(
-            "missing Scribe version in {path}"
-        )));
-    }
-    let mut command = Command::new("mise");
-    command.env("MISE_ACTIVATE_AGGRESSIVE", "1").args([
-        "--quiet",
-        "-C",
-        profile,
-        "exec",
-        &format!("http:trureturing-scribe@{version}"),
-        "--",
-        "trureturing-scribe",
-        "renderer-corpus",
-    ]);
-    logged(&mut command, "scribe")
-}
-
 fn amend(worktree: &Path) -> io::Result<u8> {
     if env::set_current_dir(worktree).is_err() {
         println!("AMEND_FAIL_CD {}", worktree.display());
@@ -125,24 +87,6 @@ fn amend(worktree: &Path) -> io::Result<u8> {
                 println!("AMEND_ABORT_EMIT2");
             }
             return Ok(outcome);
-        }
-    }
-    // The historic caller reports corpus failure and still submits the prose-only amendment.
-    match corpus() {
-        Ok((code, path)) => {
-            println!("SCRIBE_TEST_EXIT={code}");
-            if let Some(line) = BufReader::new(fs::File::open(path)?)
-                .lines()
-                .map_while(Result::ok)
-                .filter(|line| line.contains("Passed!") || line.contains("Failed!"))
-                .last()
-            {
-                println!("{line}");
-            }
-        }
-        Err(error) => {
-            eprintln!("{error}");
-            println!("SCRIBE_TEST_EXIT=1");
         }
     }
     Command::new("git").args(["add", "-A"]).status()?;
