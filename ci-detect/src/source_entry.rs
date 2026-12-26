@@ -106,12 +106,11 @@ fn setup_until(
     limit: usize,
     cancelled: Option<&AtomicUsize>,
 ) -> std::result::Result<i32, FixtureError> {
-    process::run_command(
+    process::run_fixture(
         root,
-        "git",
-        || Ok(command),
-        &[],
-        (timeout, cancelled),
+        || command,
+        timeout,
+        cancelled,
         process::Capture::Bounded(limit),
         |r| process::bounded(r, limit),
     )
@@ -367,6 +366,39 @@ mod tests {
                 thread::park_timeout(Duration::from_secs(12));
                 std::process::exit(1);
             }
+            #[cfg(target_os = "linux")]
+            Some("git-helper") => {
+                let socket = std::env::var_os("HELPER_READY").unwrap();
+                std::fs::write("helper.pid", std::process::id().to_ne_bytes()).unwrap();
+                UnixDatagram::unbound()
+                    .unwrap()
+                    .send_to(b"x", socket)
+                    .unwrap();
+                thread::sleep(Duration::from_secs(4));
+                std::fs::write("late", b"escaped").unwrap();
+                std::process::exit(0);
+            }
+            #[cfg(target_os = "linux")]
+            Some(role @ ("git-term" | "git-hold" | "git-exit")) => {
+                use rustix::process::{Signal, getpid, kill_process};
+                let socket = UnixDatagram::bind(role).unwrap();
+                socket
+                    .set_read_timeout(Some(Duration::from_secs(3)))
+                    .unwrap();
+                let mut helper = command("git-helper");
+                if role != "git-hold" {
+                    helper.stdout(Stdio::null()).stderr(Stdio::null());
+                }
+                // The isolated driver adopts the helper after this leader exits.
+                let _helper = helper.env("HELPER_READY", role).spawn().unwrap();
+                socket.recv(&mut [0]).unwrap();
+                if role == "git-term" {
+                    kill_process(getpid(), Signal::TERM).unwrap();
+                    thread::park_timeout(Duration::from_secs(3));
+                    std::process::exit(1);
+                }
+                std::process::exit(0);
+            }
             Some("git-ok") => std::process::exit(0),
             Some("git-driver") => {}
             _ => {
@@ -426,6 +458,29 @@ mod tests {
             ));
             assert_eq!(flag.swap(0, Ordering::SeqCst), 15);
             assert_eq!(run("git-ok"), Ok(0));
+        }
+        #[cfg(target_os = "linux")]
+        {
+            use rustix::process::{Signal, set_child_subreaper};
+            set_child_subreaper(Some(Pid::INIT)).unwrap();
+            for role in ["git-term", "git-hold", "git-exit"] {
+                let result = if role == "git-term" {
+                    run(role)
+                } else {
+                    fixture_setup(root, command(role), Duration::from_secs(1), 4096)
+                };
+                let bytes = std::fs::read("helper.pid").unwrap();
+                let pid = Pid::from_raw(i32::from_ne_bytes(bytes.try_into().unwrap())).unwrap();
+                let (_, status) = waitpid(Some(pid), WaitOptions::empty()).unwrap().unwrap();
+                assert_eq!(status.terminating_signal(), Some(Signal::KILL.as_raw()));
+                assert!(!root.join("late").exists());
+                match role {
+                    "git-term" => assert_eq!(result, Ok(128 + Signal::TERM.as_raw())),
+                    "git-hold" => assert!(matches!(result, Err(FixtureError::Timeout(_)))),
+                    _ => assert_eq!(result, Ok(0)),
+                }
+                assert_eq!(run("git-ok"), Ok(0));
+            }
         }
     }
 

@@ -2,7 +2,7 @@ use super::Result;
 use rustix::{
     event::{PollFd, PollFlags, poll},
     fs::{OFlags, fcntl_getfl, fcntl_setfl},
-    process::{Pid, Signal, kill_process_group},
+    process::{Pid, Signal, WaitId, WaitIdOptions, kill_process_group, waitid},
 };
 use std::{
     io::{self, BufReader, Read, Write},
@@ -382,22 +382,50 @@ pub(super) fn run_in<T: Send>(
                 Ok(command)
             }
         },
-        input,
-        (timeout, None),
+        Invocation::Shared(input),
+        timeout,
         capture,
         read,
     )
 }
 
-pub(super) fn run_command<T: Send>(
+enum Invocation<'a> {
+    Shared(&'a [u8]),
+    Fixture(Option<&'a AtomicUsize>),
+}
+
+pub(super) fn run_fixture<T: Send>(
     path: &Path,
-    program: &str,
-    command: impl FnOnce() -> std::result::Result<Command, Failure>,
-    input: &[u8],
-    (timeout, cancelled): (Duration, Option<&AtomicUsize>),
+    command: impl FnOnce() -> Command,
+    timeout: Duration,
+    cancelled: Option<&AtomicUsize>,
     capture: Capture,
     read: impl FnOnce(BufReader<Reader<'_>>) -> Result<T> + Send,
 ) -> std::result::Result<Output<T>, Failure> {
+    run_command(
+        path,
+        "git",
+        || Ok(command()),
+        Invocation::Fixture(cancelled),
+        timeout,
+        capture,
+        read,
+    )
+}
+
+fn run_command<T: Send>(
+    path: &Path,
+    program: &str,
+    command: impl FnOnce() -> std::result::Result<Command, Failure>,
+    invocation: Invocation<'_>,
+    timeout: Duration,
+    capture: Capture,
+    read: impl FnOnce(BufReader<Reader<'_>>) -> Result<T> + Send,
+) -> std::result::Result<Output<T>, Failure> {
+    let (input, fixture, cancelled) = match invocation {
+        Invocation::Shared(input) => (input, false, None),
+        Invocation::Fixture(flag) => (&[][..], true, flag),
+    };
     let check_signal = || {
         if cancelled.is_some_and(|flag| flag.load(Ordering::SeqCst) != 0) {
             Err("Git fixture interrupted")
@@ -409,7 +437,7 @@ pub(super) fn run_command<T: Send>(
     let (cancel, drain) = UnixStream::pair().map_err(|e| Failure::other(e.to_string()))?;
     let cancel = Arc::new(cancel);
     let mut command = command()?;
-    if cancelled.is_some() {
+    if fixture {
         command.process_group(0);
         check_signal().map_err(Failure::other)?;
     }
@@ -504,23 +532,48 @@ pub(super) fn run_command<T: Send>(
             // part of the timed wait for the readers and child exit.
             drop(tx);
         });
-        let mut status = None;
+        let mut group = fixture.then(|| Pid::from_child(&child));
+        let mut exited = false;
         let mut pending_readers = 2;
         let result = (|| {
             loop {
                 check_signal()?;
-                // Keep a supervised leader's PID reserved until both readers
-                // finish. A descendant may retain a pipe after Git exits.
-                if status.is_none() && (cancelled.is_none() || pending_readers == 0) {
-                    status = child.try_wait().map_err(|e| e.to_string())?;
-                    if status.is_some() {
+                if !exited {
+                    // Observe fixture exit without releasing the group ID.
+                    // A helper can outlive both the leader and the pipes.
+                    exited = if let Some(pid) = group {
+                        match waitid(
+                            WaitId::Pid(pid),
+                            WaitIdOptions::EXITED | WaitIdOptions::NOWAIT | WaitIdOptions::NOHANG,
+                        ) {
+                            Ok(Some(status)) => {
+                                // A signal can target just Git. Stop pipe holders
+                                // immediately, then drain any already written bytes.
+                                if status.terminating_signal().is_some()
+                                    && kill_process_group(pid, Signal::KILL).is_ok()
+                                {
+                                    group = None;
+                                }
+                                true
+                            }
+                            Ok(None) => false,
+                            Err(rustix::io::Errno::INTR) => continue,
+                            Err(e) => {
+                                if e == rustix::io::Errno::CHILD {
+                                    group = None;
+                                }
+                                return Err(e.to_string());
+                            }
+                        }
+                    } else {
+                        child.try_wait().map_err(|e| e.to_string())?.is_some()
+                    };
+                    if exited {
                         observations.record("exit-wait.complete", "completed");
                     }
                 }
-                if let Some(exit) = status
-                    && pending_readers == 0
-                {
-                    return Ok(exit);
+                if exited && pending_readers == 0 {
+                    return Ok(());
                 }
                 let left = deadline.saturating_duration_since(Instant::now());
                 if left.is_zero() {
@@ -529,7 +582,7 @@ pub(super) fn run_command<T: Send>(
                         program,
                         // BoundedProcessRunner formats TotalSeconds with "0".
                         timeout.as_secs_f64().round() as u64,
-                        status.is_some(),
+                        exited,
                     ));
                 }
                 let wait = left.min(Duration::from_millis(1));
@@ -549,16 +602,17 @@ pub(super) fn run_command<T: Send>(
                 }
             }
         })();
-        if result.is_err() {
-            if status.is_none() {
-                if cancelled.is_some() {
-                    let _ = kill_process_group(Pid::from_child(&child), Signal::KILL);
-                    let _ = child.kill();
-                } else {
-                    tree::terminate(&mut child);
-                }
+        // Finish the private group before reaping, including on a successful
+        // Git exit. Shared commands keep their original live-tree cleanup.
+        if let Some(pid) = group {
+            if kill_process_group(pid, Signal::KILL).is_err() && !exited {
+                let _ = child.kill();
             }
-            let _ = child.wait();
+        } else if !fixture && result.is_err() && !exited {
+            tree::terminate(&mut child);
+        }
+        let status = child.wait();
+        if result.is_err() {
             let end = Instant::now() + Duration::from_secs(5);
             // All three workers release their senders when done.
             while rx
@@ -567,7 +621,8 @@ pub(super) fn run_command<T: Send>(
             {}
             drop(drain);
         }
-        let status = result?;
+        result?;
+        let status = status.map_err(|e| e.to_string())?;
         let data = out.join().map_err(|_| "process reader failed")??;
         let error = err.join().map_err(|_| "process error reader failed")??;
         // A descendant may still own the read end. Settle stdin after the

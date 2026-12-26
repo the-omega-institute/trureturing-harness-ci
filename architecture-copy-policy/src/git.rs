@@ -109,6 +109,7 @@ pub(super) fn run(
     check_cancelled(cancelled)?;
     let mut child = cmd.spawn().map_err(|e| launch_failure(git, root, e))?;
     let deadline = Instant::now() + timeout;
+    let pid = Pid::from_child(&child);
     let result = std::thread::scope(|scope| {
         let result = (|| {
             let out = child
@@ -119,21 +120,23 @@ pub(super) fn run(
                 .stderr
                 .as_mut()
                 .ok_or_else(|| io::Error::other("missing stderr"))?;
-            let stdout = collect(out, err, deadline, timeout, cancelled)?;
+            let stdout = collect(out, err, deadline, timeout, cancelled, Some(pid))?;
             // Both pipes may close before the child exits. Do not busy-wait or
             // give this part of the command a fresh budget.
-            if !exited(scope, Pid::from_child(&child), deadline, cancelled)? {
+            if !exited(scope, pid, deadline, cancelled)? {
                 return Err(expired(timeout));
             }
             check_cancelled(cancelled)?;
             Ok(stdout)
         })();
-        if result.is_err() {
-            // Wake a blocked exit waiter before joining it. The unreaped
-            // leader still identifies the group even if only a descendant
-            // holds a pipe.
-            let _ = kill_process_group(Pid::from_child(&child), Signal::KILL);
-            let _ = child.kill();
+        // Git may have exited while a helper with closed pipes is still
+        // writing. Stop the group before reaping its leader. On error this
+        // also wakes the blocking exit waiter before the scope joins it.
+        if result.is_ok() || observe(pid, WaitIdOptions::NOHANG).is_ok() {
+            let _ = kill_process_group(pid, Signal::KILL);
+            if result.is_err() {
+                let _ = child.kill();
+            }
         }
         result
     });
@@ -146,6 +149,18 @@ pub(super) fn run(
     Ok(Output { exit, stdout })
 }
 
+fn observe(pid: Pid, flags: WaitIdOptions) -> io::Result<Option<rustix::process::WaitIdStatus>> {
+    loop {
+        match waitid(
+            WaitId::Pid(pid),
+            WaitIdOptions::EXITED | WaitIdOptions::NOWAIT | flags,
+        ) {
+            Err(rustix::io::Errno::INTR) => continue,
+            result => return result.map_err(io::Error::from),
+        }
+    }
+}
+
 // A non-reaping wait prevents PID reuse until group cleanup and child.wait().
 // Use a blocking waiter only when the exit has not yet been observed.
 fn exited<'scope>(
@@ -155,19 +170,7 @@ fn exited<'scope>(
     cancelled: Option<&AtomicUsize>,
 ) -> Result<bool, Outcome> {
     use std::sync::mpsc;
-    let wait = move |flags| loop {
-        match waitid(
-            WaitId::Pid(pid),
-            WaitIdOptions::EXITED | WaitIdOptions::NOWAIT | flags,
-        ) {
-            Err(rustix::io::Errno::INTR) => continue,
-            result => {
-                return result
-                    .map(|status| status.is_some())
-                    .map_err(io::Error::from);
-            }
-        }
-    };
+    let wait = move |flags| observe(pid, flags).map(|status| status.is_some());
     check_cancelled(cancelled)?;
     if wait(WaitIdOptions::NOHANG)? {
         return Ok(true);
@@ -205,6 +208,7 @@ pub(super) fn collect(
     deadline: Instant,
     budget: Duration,
     cancelled: Option<&AtomicUsize>,
+    mut leader: Option<Pid>,
 ) -> Result<Vec<u8>, Outcome> {
     let mut stdout = Vec::new();
     let mut count = [0usize; 2];
@@ -212,6 +216,14 @@ pub(super) fn collect(
     let mut buf = [0u8; 8192];
     while open[0] || open[1] {
         check_cancelled(cancelled)?;
+        if let Some(pid) = leader
+            && let Some(status) = observe(pid, WaitIdOptions::NOHANG)?
+        {
+            leader = None;
+            if status.terminating_signal().is_some() {
+                let _ = kill_process_group(pid, Signal::KILL);
+            }
+        }
         let ready = {
             let mut fds = Vec::with_capacity(2);
             if open[0] {
@@ -223,7 +235,11 @@ pub(super) fn collect(
             let left = deadline
                 .checked_duration_since(Instant::now())
                 .ok_or_else(|| expired(budget))?;
-            let left = wait_slice(left, cancelled);
+            let left = if leader.is_some() {
+                left.min(Duration::from_millis(25))
+            } else {
+                wait_slice(left, cancelled)
+            };
             let timeout = Timespec {
                 tv_sec: left.as_secs() as _,
                 tv_nsec: left.subsec_nanos().into(),

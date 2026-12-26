@@ -616,6 +616,7 @@ fn stream_limits_are_independent_and_inclusive() -> io::Result<()> {
             std::time::Instant::now() + TIMEOUT,
             TIMEOUT,
             None,
+            None,
         );
         if stdout > BOUND || stderr > BOUND {
             assert_eq!(

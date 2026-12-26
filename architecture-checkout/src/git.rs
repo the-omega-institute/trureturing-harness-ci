@@ -2,7 +2,7 @@
 use crate::{Failure, FailureKind, Result, policy};
 use rustix::{
     event::{PollFd, PollFlags, poll},
-    process::{Pid, Signal, kill_process_group},
+    process::{Pid, Signal, WaitId, WaitIdOptions, kill_process_group, waitid},
 };
 use std::collections::{BTreeSet, HashMap};
 use std::io::{self, Read};
@@ -143,6 +143,17 @@ fn capture_until(
     let mut diagnostic = Vec::new();
     let mut done = [false; 2];
     let mut buffer = [0u8; 65536];
+    let pid = Pid::from_child(&child);
+    let observe = || loop {
+        match waitid(
+            WaitId::Pid(pid),
+            WaitIdOptions::EXITED | WaitIdOptions::NOHANG | WaitIdOptions::NOWAIT,
+        ) {
+            Err(rustix::io::Errno::INTR) => continue,
+            result => return result,
+        }
+    };
+    let mut exited = false;
     let result = (|| loop {
         interrupted()?;
         if Instant::now() >= deadline {
@@ -151,9 +162,17 @@ fn capture_until(
                 "git timed out after 120 seconds",
             ));
         }
+        if !exited && let Some(status) = observe().map_err(|e| io_error(e.into()))? {
+            exited = true;
+            // Close any pipes inherited by helpers when only Git was
+            // signaled. Drain already buffered bytes as usual.
+            if status.terminating_signal().is_some() {
+                let _ = kill_process_group(pid, Signal::KILL);
+            }
+        }
         if done == [true, true] {
-            if let Some(status) = child.try_wait().map_err(io_error)? {
-                return Ok((status.success(), diagnostic));
+            if exited {
+                return Ok(());
             }
             std::thread::sleep(Duration::from_millis(2));
             continue;
@@ -188,14 +207,17 @@ fn capture_until(
             bounded(&mut diagnostic, &buffer[..n])?;
         }
     })();
-    if result.is_err() {
-        if let Some(pid) = Pid::from_raw(child.id() as i32) {
-            let _ = kill_process_group(pid, Signal::KILL);
+    // A helper can close both output streams and outlive a signaled Git.
+    // Stop the group while the leader still reserves its process ID.
+    if exited || observe().is_ok() {
+        let _ = kill_process_group(pid, Signal::KILL);
+        if result.is_err() && !exited {
+            let _ = child.kill();
         }
-        let _ = child.kill();
-        let _ = child.wait();
     }
-    result
+    let status = child.wait();
+    result?;
+    Ok((status.map_err(io_error)?.success(), diagnostic))
 }
 
 fn strict(bytes: &[u8]) -> Result<&str> {

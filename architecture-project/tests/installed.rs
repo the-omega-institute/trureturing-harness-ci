@@ -23,6 +23,47 @@ fn sha(data: &[u8]) -> String {
 }
 
 fn git(args: &[String]) {
+    if let Some(path) = env::var_os("GIT_LOCK_HELPER") {
+        let lock = fs::File::open(&path).unwrap();
+        lock.lock().unwrap();
+        fs::write(Path::new(&path).with_extension("held"), b"ready").unwrap();
+        std::thread::sleep(std::time::Duration::from_secs(12));
+        fs::write(Path::new(&path).with_extension("late"), b"survived").unwrap();
+        return;
+    }
+    if let Some(path) = env::var_os("GIT_LEADER") {
+        // Only Git receives TERM. Its helper holds a lock, with or
+        // without inherited pipes, until group cleanup releases it.
+        use std::process::Stdio;
+        let pipe = || {
+            if env::var_os("GIT_PIPE").as_deref() == Some("open".as_ref()) {
+                Stdio::inherit()
+            } else {
+                Stdio::null()
+            }
+        };
+        let mut child = Command::new(env::current_exe().unwrap())
+            .env_remove("GIT_LEADER")
+            .env("GIT_LOCK_HELPER", &path)
+            .stdin(Stdio::null())
+            .stdout(pipe())
+            .stderr(pipe())
+            .spawn()
+            .unwrap();
+        let end = std::time::Instant::now() + std::time::Duration::from_secs(6);
+        while !Path::new(&path).with_extension("held").exists() {
+            if std::time::Instant::now() >= end || child.try_wait().unwrap().is_some() {
+                let _ = child.kill();
+                let _ = child.wait();
+                panic!("helper did not acquire the lock");
+            }
+            std::thread::sleep(std::time::Duration::from_millis(5));
+        }
+        eprintln!("Git interrupted");
+        rustix::process::kill_process(rustix::process::getpid(), rustix::process::Signal::TERM)
+            .unwrap();
+        exit(91);
+    }
     if let Some(ready) = env::var_os("GIT_WAIT") {
         fs::write(ready, std::process::id().to_string()).unwrap();
         std::thread::sleep(std::time::Duration::from_secs(15));
@@ -486,6 +527,36 @@ fn interrupted_query(host: &Path, binary: &Path, filter: &str) {
         os::unix::process::{CommandExt, ExitStatusExt},
         time::{Duration, Instant},
     };
+    for pipe in ["closed", "open"] {
+        let tmp = tempfile::tempdir_in(host).unwrap();
+        let scratch = tempfile::tempdir().unwrap();
+        let path = tmp.path().join("lock");
+        let lock = fs::File::create(&path).unwrap();
+        let code = if filter == FILTER { 2 } else { 1 };
+        run_installed(
+            binary,
+            host,
+            &[ARCHITECTURE_PROJECT, "--filter", filter],
+            &[
+                ("GIT_LEADER", path.to_str().unwrap()),
+                ("GIT_PIPE", pipe),
+                ("TMPDIR", scratch.path().to_str().unwrap()),
+            ],
+            code,
+        );
+        assert!(path.with_extension("held").exists());
+        assert_eq!(fs::read_dir(scratch.path()).unwrap().count(), 0);
+        let end = Instant::now() + Duration::from_secs(2);
+        while lock.try_lock().is_err() {
+            assert!(
+                Instant::now() < end,
+                "Git helper still holds the lock after {filter}"
+            );
+            std::thread::sleep(Duration::from_millis(10));
+        }
+        assert!(!path.with_extension("late").exists());
+        run_installed(binary, host, &SELECTED, &[], 0);
+    }
     for by_group in [false, true] {
         let tmp = tempfile::tempdir_in(host).unwrap();
         let ready = tmp.path().join("git.pid");

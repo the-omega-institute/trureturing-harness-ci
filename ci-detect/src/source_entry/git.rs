@@ -520,23 +520,21 @@ fn fixture_files_until(
         command.args(args);
         command
     };
-    let budget = (std::time::Duration::from_secs(GIT_SECONDS), cancelled);
-    let tracked = process::run_command(
+    let timeout = std::time::Duration::from_secs(GIT_SECONDS);
+    let tracked = process::run_fixture(
         root,
-        "git",
-        || Ok(run(&["ls-files", "--stage", "-z"])),
-        &[],
-        budget,
+        || run(&["ls-files", "--stage", "-z"]),
+        timeout,
+        cancelled,
         process::Capture::Streaming(GIT_LIMIT),
         |r| records(r, false),
     )?
     .fixture_success("git ls-files --stage failed")?;
-    let data = process::run_command(
+    let data = process::run_fixture(
         root,
-        "git",
-        || Ok(run(OTHERS)),
-        &[],
-        budget,
+        || run(OTHERS),
+        timeout,
+        cancelled,
         process::Capture::Bounded(GIT_LIMIT),
         |r| process::bounded(r, GIT_LIMIT),
     )?
