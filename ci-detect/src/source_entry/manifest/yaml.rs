@@ -256,6 +256,19 @@ impl<'a> Reader<'a> {
                 s = s.trim_start_matches([' ', '\0', '\t']);
             }
             let mut indent = line.len() - s.len();
+            if project && s.starts_with('\t') {
+                // Between tokens, the first tab stops the indentation scan.
+                // Close deeper blocks before skipping even a blank or comment.
+                while stack.last().is_some_and(|&(depth, _)| depth > indent) {
+                    stack.pop();
+                    pending = None;
+                }
+                if stack.last().is_some_and(|&(depth, _)| depth == indent) {
+                    return Err(TAB.into());
+                }
+                s = white(s);
+                indent = line.len() - s.len();
+            }
             if empty(white(s)) {
                 continue;
             }
@@ -1074,6 +1087,55 @@ mod tests {
                     }
                 }
             }
+        }
+    }
+
+    #[test]
+    fn configuration_tabs_between_tokens_unroll_block_indentation() {
+        use super::{Document, VocabularySyntax::RepositoryConfiguration};
+        for br in ["\n", "\r\n", "\u{85}", "\u{2028}", "\u{2029}"] {
+            for token in [
+                "one # end",
+                "'one'",
+                "\"one\" # end",
+                "[one]",
+                "{key: one} # end",
+                "one\n      two # end",
+                "|-\n      one",
+                ">-\n      one",
+                "",
+            ] {
+                for tail in ["", "# note", " \t# note"] {
+                    for spaces in 0..=6 {
+                        let padding = " ".repeat(spaces);
+                        let prefix = format!("root:\n  a:\n    b: {token}\n{padding}\t{tail}\n");
+                        // An outdent closes inner blocks even on a comment-only line.
+                        for level in [0, 2, 4] {
+                            let peer = " ".repeat(level);
+                            let text = format!("{prefix}{peer}next: value\n").replace('\n', br);
+                            let expected = ![0, 2, 4].contains(&spaces) && spaces > level;
+                            assert_eq!(
+                                Document::parse(&text, RepositoryConfiguration).is_ok(),
+                                expected,
+                                "{text:?}"
+                            );
+                        }
+                    }
+                }
+            }
+        }
+        for (text, accepted) in [
+            ("\troot: value", true),
+            ("root:\n\tkey: value", false),
+            ("root:\n \tkey: value", true),
+            ("root: {key: 'end'\n\t}", true),
+            ("root: {key: one\n\t}", false),
+        ] {
+            assert_eq!(
+                Document::parse(text, RepositoryConfiguration).is_ok(),
+                accepted,
+                "{text:?}"
+            );
         }
     }
 
