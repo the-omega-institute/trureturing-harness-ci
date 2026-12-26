@@ -254,6 +254,13 @@ fn dispatch(py: Python<'_>) -> PyResult<bool> {
     Ok(true)
 }
 
+// Keep the expected integer only when the subject compares equal to it.
+// Index conversion can accept unrelated objects and excludes equal floats.
+pub fn integer_match(expected: i64, value: &Obj<'_>) -> PyResult<Option<i64>> {
+    let equal = expected.into_pyobject(value.py())?.as_any().eq(value)?;
+    Ok(equal.then_some(expected))
+}
+
 fn memory(m: &Obj<'_>, dir: &Path) -> PyResult<bool> {
     for (name, text) in [
         ("memory.current", "1234"),
@@ -272,16 +279,15 @@ fn memory(m: &Obj<'_>, dir: &Path) -> PyResult<bool> {
     let events = sample.get_item("memory.events")?;
     let pressure = sample.get_item("memory.pressure")?;
     let some = pressure.get_item("some")?;
-    let number = |v: Obj<'_>| v.extract::<i64>().unwrap_or(-1);
     Ok(policy::memory(
-        number(sample.get_item("memory.current")?),
+        integer_match(1234, &sample.get_item("memory.current")?)?,
         sample.get_item("memory.max")?.eq("max")?,
-        number(sample.get_item("memory.swap.current")?),
-        number(events.get_item("oom")?),
-        number(events.get_item("oom_kill")?),
+        integer_match(12, &sample.get_item("memory.swap.current")?)?,
+        integer_match(2, &events.get_item("oom")?)?,
+        integer_match(1, &events.get_item("oom_kill")?)?,
         some.get_item("avg10")?.eq(1.25)?,
         some.get_item("avg300")?.eq(3.75)?,
-        number(pressure.get_item("full")?.get_item("total")?),
+        integer_match(5, &pressure.get_item("full")?.get_item("total")?)?,
     ))
 }
 
@@ -310,8 +316,7 @@ fn console(m: &Obj<'_>, status: i32, stderr: usize) -> PyResult<bool> {
     let records = fixture::records(&text)?;
     let sender = records
         .first()
-        .and_then(|r| r["si_pid"].as_i64())
-        .unwrap_or(-1);
+        .and_then(|r| fixture::reported_pid(&r["si_pid"]));
     Ok(policy::console(
         status,
         stderr,

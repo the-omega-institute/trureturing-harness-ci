@@ -102,6 +102,35 @@ fn disabled_exec_requires_pid_literals_status_and_silence() {
 }
 
 #[test]
+fn disabled_exec_compares_json_numbers_without_coercing_strings() {
+    let check = |pid, token: &str| {
+        let line = format!(r#"[{token}, ["literal space", "$(literal)"]]"#);
+        fixture::verify_wrapper(pid, 7, false, &result(7, line.as_bytes(), b"")).is_ok()
+    };
+    for token in ["123", "123.0", "1.23e2", "123.000000000000001"] {
+        assert!(check(123, token), "{token}");
+    }
+    for token in [
+        "123.00000000000001",
+        "123.25",
+        "9007199254740993",
+        "18446744073709551615",
+        "true",
+        "null",
+        r#""123""#,
+    ] {
+        assert!(!check(123, token), "{token}");
+    }
+    assert!(check(1, "true"));
+    assert!(check(0, "false"));
+    assert!(check(0, "-0.0"));
+    assert!(!check(0, "-0.5"));
+    assert!(check(u32::MAX, "4294967295.0"));
+    assert!(!check(u32::MAX, "4294967296.0"));
+    assert!(!check(u32::MAX, "18446744073709551615"));
+}
+
+#[test]
 fn first_status_failure_precedes_invalid_record() {
     let out = result(2, b"RUNNER_DIAGNOSTICS {", b"");
     assert!(matches!(
@@ -157,17 +186,62 @@ fn dispatch_requires_exact_source_and_literal_opt_in() {
 }
 
 #[test]
+fn memory_compares_values_without_rounding_integers_or_parsing_strings() {
+    use pyo3::prelude::*;
+    Python::attach(|py| {
+        let check = |expected, value: Bound<'_, PyAny>| {
+            api::integer_match(expected, &value).unwrap() == Some(expected)
+        };
+        for n in [1234, 12, 2, 1, 5] {
+            assert!(check(n, n.into_pyobject(py).unwrap().into_any()));
+            assert!(check(n, (n as f64).into_pyobject(py).unwrap().into_any()));
+            assert!(!check(
+                n,
+                (n as f64 + 0.25).into_pyobject(py).unwrap().into_any()
+            ));
+            assert!(!check(
+                n,
+                n.to_string().into_pyobject(py).unwrap().into_any()
+            ));
+        }
+        let truth = true.into_pyobject(py).unwrap().to_owned().into_any();
+        assert!(check(1, truth.clone()));
+        assert!(!check(2, truth));
+        assert!(check(
+            0,
+            false.into_pyobject(py).unwrap().to_owned().into_any()
+        ));
+        assert!(!check(1, py.None().into_bound(py)));
+        for other in [f64::NAN, f64::INFINITY, 5.0_f64.next_up()] {
+            assert!(!check(5, other.into_pyobject(py).unwrap().into_any()));
+        }
+        let big = (1_i64 << 53) + 1;
+        let integer = big.into_pyobject(py).unwrap().into_any();
+        assert!(check(big, integer.clone()));
+        assert!(!check(big - 1, integer));
+        assert!(!check(
+            big,
+            (big as f64).into_pyobject(py).unwrap().into_any()
+        ));
+        assert!(!check(
+            i64::MAX,
+            u128::MAX.into_pyobject(py).unwrap().into_any()
+        ));
+    });
+}
+
+#[test]
 fn memory_checks_both_pressures_and_both_oom_counts() {
     let check = |v: [i64; 8]| {
         policy::memory(
-            v[0],
+            Some(v[0]),
             v[1] == 1,
-            v[2],
-            v[3],
-            v[4],
+            Some(v[2]),
+            Some(v[3]),
+            Some(v[4]),
             v[5] == 1,
             v[6] == 1,
-            v[7],
+            Some(v[7]),
         )
     };
     let sample = [1234, 1, 12, 2, 1, 1, 1, 5];
@@ -237,14 +311,32 @@ fn partial_start_requires_exception_status_and_process_absence() {
 }
 #[test]
 fn console_requires_exact_sender_and_final_newline() {
-    assert!(policy::console(7, 0, 123, true));
+    assert!(policy::console(7, 0, Some(123), true));
+    assert!(!policy::console(7, 0, None, true));
     for (code, len, pid, end) in [
         (1, 0, 123, true),
         (7, 1, 123, true),
         (7, 0, 124, true),
         (7, 0, 123, false),
     ] {
-        assert!(!policy::console(code, len, pid, end));
+        assert!(!policy::console(code, len, Some(pid), end));
+    }
+}
+#[test]
+fn console_compares_the_numeric_sender_in_the_first_record() {
+    for (token, ok) in [
+        ("123", true),
+        ("123.0", true),
+        ("123.00000000000001", false),
+        ("123.5", false),
+        ("true", false),
+        (r#""123""#, false),
+        ("null", false),
+    ] {
+        let line = format!("RUNNER_DIAGNOSTICS {{\"si_pid\":{token}}}\n");
+        let records = fixture::records(line.as_bytes()).unwrap();
+        let sender = fixture::reported_pid(&records[0]["si_pid"]);
+        assert_eq!(policy::console(7, 0, sender, true), ok, "{token}");
     }
 }
 #[test]
@@ -290,6 +382,16 @@ fn privileged_detach_demands_at_least_one_real_stop_and_checks_all_reported_pids
 fn invalid_or_inaccessible_tracer_is_not_a_success() {
     let row = json!({"kind":"tracer_joined","pid":3,"stopped_tracer_pids":[4]});
     let memory = json!({"kind":"memory","MemAvailable_kb":1});
+    for pid in [json!(3.0), json!(true), json!("3")] {
+        let mut invalid = row.clone();
+        invalid["pid"] = pid;
+        assert!(
+            linux::verify_joins(&[invalid, memory.clone()], 2, true, |_| {
+                panic!("a non-integer cannot be probed")
+            })
+            .is_err()
+        );
+    }
     assert!(
         linux::verify_joins(&[row, memory.clone()], 2, true, |_| Err(
             io::ErrorKind::PermissionDenied.into()

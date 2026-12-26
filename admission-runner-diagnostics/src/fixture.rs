@@ -166,6 +166,21 @@ pub fn records(bytes: &[u8]) -> io::Result<Vec<Value>> {
         .collect()
 }
 
+// Only for equality assertions. IDs used for process probes still require integers.
+pub fn reported_pid(value: &Value) -> Option<u32> {
+    match value {
+        Value::Bool(b) => Some(u32::from(*b)),
+        Value::Number(n) if n.is_f64() => {
+            // Every u32 is exactly representable. Reject truncation and saturation.
+            let observed = n.as_f64()?;
+            let pid = observed as u32;
+            (f64::from(pid) == observed).then_some(pid)
+        }
+        Value::Number(n) => n.as_u64()?.try_into().ok(),
+        _ => None,
+    }
+}
+
 pub fn verify_wrapper(pid: u32, code: i32, enabled: bool, out: &Output) -> Verdict {
     let status = out.status.code().unwrap_or(-1);
     require(status == code, "business exit changed")?;
@@ -189,7 +204,7 @@ pub fn verify_wrapper(pid: u32, code: i32, enabled: bool, out: &Output) -> Verdi
                 code,
                 status,
                 pid,
-                value[0].as_i64().unwrap_or(-1),
+                reported_pid(&value[0]),
                 args,
                 out.stderr.len(),
             ),

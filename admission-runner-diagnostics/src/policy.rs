@@ -55,11 +55,11 @@ pub fn contains(text: &[u8], part: &[u8]) -> (ok: bool)
     false
 }
 
-pub fn transparent(expected: i32, status: i32, child: u32, reported: i64,
+pub fn transparent(expected: i32, status: i32, child: u32, reported: Option<u32>,
     args: bool, stderr: usize) -> (ok: bool)
-    ensures ok == (status == expected && child as int == reported && args && stderr == 0),
+    ensures ok == (status == expected && reported == Some(child) && args && stderr == 0),
 {
-    expected == status && reported == child as i64 && args && stderr == 0
+    expected == status && reported == Some(child) && args && stderr == 0
 }
 
 pub fn observed(expected: i32, status: i32, records: usize, traceback: bool) -> (ok: bool)
@@ -69,13 +69,13 @@ pub fn observed(expected: i32, status: i32, records: usize, traceback: bool) -> 
 }
 
 #[allow(clippy::too_many_arguments)]
-pub fn memory(current: i64, unlimited: bool, swap: i64, oom: i64, kills: i64,
-              some10: bool, some300: bool, full: i64) -> (ok: bool)
-    ensures ok == (current == 1234 && unlimited && swap == 12 && oom == 2 &&
-        kills == 1 && some10 && some300 && full == 5),
+pub fn memory(current: Option<i64>, unlimited: bool, swap: Option<i64>, oom: Option<i64>,
+              kills: Option<i64>, some10: bool, some300: bool, full: Option<i64>) -> (ok: bool)
+    ensures ok == (current == Some(1234i64) && unlimited && swap == Some(12i64) && oom == Some(2i64) &&
+        kills == Some(1i64) && some10 && some300 && full == Some(5i64)),
 {
-    current == 1234 && unlimited && swap == 12 && oom == 2 &&
-        kills == 1 && some10 && some300 && full == 5
+    current == Some(1234) && unlimited && swap == Some(12) && oom == Some(2) &&
+        kills == Some(1) && some10 && some300 && full == Some(5)
 }
 
 // Require the four exact source fields and forbid any unrequested fifth field.
@@ -112,10 +112,10 @@ pub fn startup_rollback(raised: bool, returned: bool, gone: bool) -> (ok: bool)
     raised && returned && gone
 }
 
-pub fn console(status: i32, stderr: usize, sender: i64, newline: bool) -> (ok: bool)
-    ensures ok == (status == 7 && stderr == 0 && sender == 123 && newline),
+pub fn console(status: i32, stderr: usize, sender: Option<u32>, newline: bool) -> (ok: bool)
+    ensures ok == (status == 7 && stderr == 0 && sender == Some(123u32) && newline),
 {
-    status == 7 && stderr == 0 && sender == 123 && newline
+    status == 7 && stderr == 0 && sender == Some(123) && newline
 }
 
 pub fn business(cancel: bool, code: i32, sampler_done: bool, reader_done: bool,
