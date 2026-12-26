@@ -188,17 +188,92 @@ fn local_and_ordinary_names_coexist_without_nested_leakage() {
 }
 
 #[test]
-fn file_local_types_do_not_escape_through_global_imports_or_type_arguments() {
+fn global_static_imports_reject_file_local_components_and_invalid_nesting() {
     for text in [
-        "global using X=Local; file class Local {}",
         "global using static Local; file class Local {}",
-        "global using X=Box<Local>; file class Local {} class Box<T> {}",
-        "global using X=Local.Child; file class Local { public class Child {} }",
+        "global using static Box<Local>; file class Local {} class Box<T> {}",
+        "global using static Local.Child; file class Local { public class Child {} }",
+        "global using static Box<Local>.Child; file class Local {} class Box<T> { public class Child {} }",
         "class Parent { file class Bad {} }",
     ] {
         let errors = declarations(&[file("bad.cs", text)], "", REFS).unwrap_err();
         assert_eq!(errors.0[0].site.path, "bad.cs");
         assert!(errors.to_string().contains("file-local"), "{errors}");
+    }
+}
+
+#[test]
+fn global_aliases_to_file_types_and_their_children_are_source_bound() {
+    let owner = file(
+        "owner.cs",
+        "
+        global using X=Local;
+        global using Y=Local.Child;
+        global using Z=Generic<int>;
+        file class Local { public class Child {} }
+        file class Generic<T> {}
+        file class P { static void Main(X a, Y b, Z c) {} }",
+    );
+    let other = file("other.cs", "file class Local {} file class Generic<T> {}");
+    for files in [[owner, other], [other, owner]] {
+        let d = declarations(&files, "", REFS).unwrap();
+        assert_eq!(d.imports.len(), 3);
+        let main = &d.mains[0];
+        assert_eq!(main.display, "P.Main(Local, Local.Child, Generic<int>)");
+        for (import, parameter) in d.imports.iter().zip(&main.parameter_types) {
+            assert!(import.global);
+            assert_eq!(import.target, *parameter);
+            let Target::Source(id) = parameter.original_definition() else {
+                panic!()
+            };
+            assert_eq!(d.types[*id as usize].file_scope, Some(owner.relative_path));
+        }
+    }
+    for alias in ["X", "Y", "Z"] {
+        let text =
+            format!("file class Local {{}} file class Q {{ static void Main({alias} a) {{}} }}");
+        let user = file("user.cs", &text);
+        for files in [[owner, user], [user, owner]] {
+            let err = declarations(&files, "", REFS).unwrap_err();
+            assert_eq!(err.0.len(), 1);
+            assert_eq!(err.0[0].site.path, "user.cs");
+            assert!(
+                err.0[0]
+                    .detail
+                    .contains(&format!("unresolved name {alias}"))
+            );
+        }
+    }
+}
+
+#[test]
+fn ordinary_alias_preserves_its_file_local_argument_across_sources() {
+    let a = file(
+        "a.cs",
+        "global using X=Box<Local>; global using Y=Box<Local>.Child;
+        file class Local {} class Box<T> { public class Child {} }",
+    );
+    let b = file(
+        "b.cs",
+        "file class Local {} file class P {static void Main(X x, Y y, Local z) {}}",
+    );
+    for files in [[a, b], [b, a]] {
+        let d = declarations(&files, "", REFS).unwrap();
+        let args = &d.mains[0].parameter_types;
+        assert_eq!(args[0], d.imports[0].target);
+        assert_eq!(args[1], d.imports[1].target);
+        let Target::Constructed { arguments, .. } = &args[0] else {
+            panic!()
+        };
+        let Target::Source(id) = arguments[0] else {
+            panic!()
+        };
+        assert_eq!(d.types[id as usize].file_scope, Some("a.cs"));
+        assert_ne!(args[2], arguments[0]);
+        let Target::Constructed { containing, .. } = &args[1] else {
+            panic!()
+        };
+        assert_eq!(containing.as_deref(), Some(&args[0]));
     }
 }
 
