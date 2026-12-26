@@ -42,7 +42,8 @@
       "admission-selftest-tests",
       "check-fast-policy-tests",
       "admission-check-fast-tests",
-      "architecture-project-tests"
+      "architecture-project-tests",
+      "admission-build-lock-tests"
     ],
     "bind": [
       "base",

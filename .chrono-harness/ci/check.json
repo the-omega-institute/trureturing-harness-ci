@@ -43,7 +43,8 @@
       "check-fast-policy/target/",
       "admission-check-fast/target/",
       "architecture-project/target/",
-      "admission-partition/target/"
+      "admission-partition/target/",
+      "admission-build-lock/target/"
     ],
     "required_inputs": [
       ".chrono-harness/ci/check.json",
@@ -210,6 +211,12 @@
           "test:admission-partition-tests"
         ],
         "report_path": ".chrono-harness/state/admission-partition-tests/check.json"
+      },
+      "admission-build-lock-tests": {
+        "tests": [
+          "test:admission-build-lock-tests"
+        ],
+        "report_path": ".chrono-harness/state/admission-build-lock-tests/check.json"
       }
     },
     "shared_operations": {}

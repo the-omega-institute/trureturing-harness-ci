@@ -54,7 +54,9 @@
     "admission-check-fast-tests",
     "architecture-project-tests",
     "admission-partition",
-    "admission-partition-tests"
+    "admission-partition-tests",
+    "admission-build-lock",
+    "admission-build-lock-tests"
   ],
   "projects": [
     {
@@ -1015,6 +1017,43 @@
           "argv": [
             "-c",
             "cd admission-partition && exec cargo test --locked -j2"
+          ]
+        }
+      }
+    },
+    {
+      "id": "admission-build-lock",
+      "kind": "production",
+      "language": "rust",
+      "root": "admission-build-lock",
+      "test_project": "admission-build-lock-tests",
+      "actions": {
+        "build": {
+          "operation": "build.admission-build-lock",
+          "tool": "sh",
+          "argv": [
+            "-c",
+            "cd admission-build-lock && exec cargo build --release --locked -j2"
+          ]
+        }
+      }
+    },
+    {
+      "id": "admission-build-lock-tests",
+      "kind": "test",
+      "language": "rust",
+      "root": "admission-build-lock/tests",
+      "tests_for": "admission-build-lock",
+      "test_groups": {
+        "admission-build-lock-tests": "execute"
+      },
+      "actions": {
+        "execute": {
+          "operation": "test.admission-build-lock",
+          "tool": "sh",
+          "argv": [
+            "-c",
+            "cd admission-build-lock && exec cargo test --locked -j2"
           ]
         }
       }
