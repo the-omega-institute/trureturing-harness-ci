@@ -33,12 +33,14 @@ fn files(dir: &Path, suffix: &str, found: &mut Vec<PathBuf>) -> io::Result<()> {
         let kind = file.file_type()?;
         if kind.is_dir() {
             files(&file.path(), suffix, found)?;
-        } else if kind.is_file()
-            && file
-                .file_name()
-                .as_encoded_bytes()
-                .ends_with(suffix.as_bytes())
+        } else if file
+            .file_name()
+            .as_encoded_bytes()
+            .ends_with(suffix.as_bytes())
+            && (kind.is_file() || (kind.is_symlink() && !file.path().is_dir()))
         {
+            // Count names, including dangling links. Keep the entry path so
+            // each read follows it anew and setup removal unlinks only it.
             found.push(file.path());
         }
     }

@@ -1,6 +1,7 @@
 use std::{
     env, fs,
     io::Write,
+    os::unix::fs::symlink,
     path::Path,
     process::{self, Command},
 };
@@ -71,6 +72,17 @@ fn elan() {
         }
         fs::write(ir.join("keep.json"), b"keep").unwrap();
         match mode.as_str() {
+            "alias" => symlink("Fixture.olean", lib.join("Third.olean")).unwrap(),
+            "broken" => symlink("missing", lib.join("Third.olean")).unwrap(),
+            "setup-alias" => symlink("Fixture.setup.json", ir.join("Third.setup.json")).unwrap(),
+            "pair" | "retarget" => {
+                fs::rename(lib.join("Fixture.olean"), lib.join("real")).unwrap();
+                symlink("real", lib.join("Fixture.olean")).unwrap();
+            }
+            "setup-pair" => {
+                fs::rename(ir.join("Fixture.setup.json"), ir.join("real")).unwrap();
+                symlink("real", ir.join("Fixture.setup.json")).unwrap();
+            }
             "few" => fs::remove_file(lib.join("Fixture.olean")).unwrap(),
             "many" => fs::write(lib.join("third.olean"), []).unwrap(),
             "ir" => fs::remove_file(ir.join("Fixture.setup.json")).unwrap(),
@@ -86,6 +98,15 @@ fn elan() {
             if mode == stem {
                 fs::write(file, b"changed").unwrap();
             }
+        }
+        if mode == "setup-pair" {
+            assert!(ir.join("real").is_file());
+            assert!(!ir.join("Fixture.setup.json").is_symlink());
+        }
+        if mode == "retarget" {
+            let link = lib.join("Fixture.olean");
+            fs::remove_file(&link).unwrap();
+            symlink("Fixture/Dependency.olean", link).unwrap();
         }
         if mode == "gone" {
             fs::remove_file(lib.join("Fixture.olean")).unwrap();
@@ -263,6 +284,10 @@ fn main() {
         "build",
         "few",
         "many",
+        "alias",
+        "broken",
+        "setup-alias",
+        "retarget",
         "ir",
         "extra",
         "reuse",
@@ -272,7 +297,7 @@ fn main() {
         "stdout",
         "stderr",
     ] {
-        let second = ["reuse", "Fixture", "Fixture/Dependency", "gone"].contains(&mode);
+        let second = ["reuse", "Fixture", "Fixture/Dependency", "gone", "retarget"].contains(&mode);
         let report = invoke(mode, &project, 1, 1 + usize::from(second), Some("Failed"));
         if mode == "build" || mode == "reuse" {
             assert!(report.contains("lake outlake err"));
@@ -281,6 +306,8 @@ fn main() {
             assert!(report.contains("process output exceeded 1048576 bytes"));
         }
     }
+    invoke("pair", &project, 0, 2, Some("Passed"));
+    invoke("setup-pair", &project, 0, 2, Some("Passed"));
     invoke("limit", &project, 0, 2, Some("Passed"));
     invoke("", &project, 0, 2, Some("Passed"));
 
