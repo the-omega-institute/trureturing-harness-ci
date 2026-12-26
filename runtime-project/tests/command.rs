@@ -214,6 +214,7 @@ fn exit_combinations(dir: &Path) {
         (format!("{GUARD}|{FAILED}"), "err", 1, [0, 4, 1]),
         (GUARD.into(), "err", 2, [0, 0, 1]),
         (FAILED.into(), "err", 1, [0, 4, 0]),
+        (NORMAL.into(), "read-only", 2, [1, 0, 0]),
         (NORMAL.into(), "out", 2, [1, 0, 0]),
         (NORMAL.into(), "both", 2, [1, 0, 0]),
         (NORMAL.into(), "", 0, [1, 0, 0]),
@@ -231,6 +232,9 @@ fn exit_combinations(dir: &Path) {
             .stderr(Stdio::piped());
         if matches!(broken, "err" | "both") {
             cmd.stderr(closed_sink());
+        }
+        if broken == "read-only" {
+            cmd.stdout(fs::File::open(env::current_exe().unwrap()).unwrap());
         }
         if matches!(broken, "out" | "both") {
             cmd.stdout(closed_sink());

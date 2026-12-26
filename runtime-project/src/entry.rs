@@ -26,6 +26,25 @@ fn empty(directory: &Path) -> io::Result<()> {
 }
 const USAGE: &str = "USAGE: trureturing-admission project-test PROJECT [--filter FILTER] (select a published canonical project)";
 
+// StdoutLock treats EBADF as a successful write. Use the descriptor
+// directly for the required evidence line, including short writes.
+fn accept(methods: usize) -> io::Result<()> {
+    let line = format!(
+        "TEST_ASSEMBLY_EVIDENCE_ACCEPTED assembly={ASSEMBLY} evidence=trx executed={methods}\n"
+    );
+    let output = io::stdout().lock();
+    let mut remaining = line.as_bytes();
+    while !remaining.is_empty() {
+        match rustix::io::write(&output, remaining) {
+            Ok(0) => return Err(io::ErrorKind::WriteZero.into()),
+            Ok(count) => remaining = &remaining[count..],
+            Err(rustix::io::Errno::INTR) => continue,
+            Err(error) => return Err(error.into()),
+        }
+    }
+    Ok(())
+}
+
 fn execute() -> Result<u8, Box<dyn std::error::Error>> {
     let mut args = env::args_os().skip(1);
     if args.next().as_deref() != Some("project-test".as_ref()) {
@@ -132,14 +151,7 @@ fn execute() -> Result<u8, Box<dyn std::error::Error>> {
         summary.error,
     );
     match code {
-        0 => {
-            let mut output = io::stdout().lock();
-            writeln!(
-                output,
-                "TEST_ASSEMBLY_EVIDENCE_ACCEPTED assembly={ASSEMBLY} evidence=trx executed={methods}"
-            )?;
-            output.flush()?;
-        }
+        0 => accept(methods)?,
         1 => (),
         _ if !guards.is_empty() => {
             return Err(format!(
