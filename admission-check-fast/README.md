@@ -1,6 +1,6 @@
 # Admission check-fast
 
-The [host Make target](https://github.com/the-omega-institute/trureturing/blob/2d07d4536a2357e877bb01b9088810b550361749/Makefile#L238-L241)
+The [host Make target](https://github.com/the-omega-institute/trureturing/blob/e6c7b6cee49d419cabf8a4e1351ad67fdf0291ec/Makefile#L232-L235)
 runs `trureturing-admission check-fast` in the repository root. This
 installation serves that command alone. It requires Git on PATH and a
 writable temporary directory for private repository fixtures.
@@ -51,24 +51,15 @@ case](../check-fast-policy/README.md). A failed assertion prints its name on
 stderr and its original diagnostic on stdout. Later cases still execute.
 Exit 0 requires 26 distinct, ordered, resolved passes. An assertion failure
 returns 1, including unsupported syntax. Usage, missing inputs, incomplete
-execution, execution faults, stdout write failures and report publication
-errors return 2. If only stderr is unavailable, the assertion diagnostics
-and totals still go to stdout and the assertion failure still returns 1.
-
-Only a nonempty `TEST_RESULTS_DIRECTORY` requests a report. Each such call
-retains a new `invocation.*/canonical.trx` using the
-[shared writer](../trx-writer/README.md). It measures each actual call,
-including failed assertions. Exit status is determined from the in-memory
-results. No report is read or used for selection. Existing reports remain
-untouched. After interruption or a write failure, rerun in a fresh invocation.
+execution, execution faults and stdout write failures return 2. If only
+stderr is unavailable, the assertion diagnostics and totals still go to
+stdout and the assertion failure still returns 1. Correct the input or
+restore the output stream and rerun the command.
 
 Strict Verus checks filter decisions, identity uniqueness, ordered coverage
-against the selected plan, the in-memory verdict, the passed count and
-agreement with the writer's total, passed count and success flag. The
+against the selected plan, the in-memory verdict and the passed count. The
 source identities require comparison with the original suite. External Git
-behavior, file access, decoding, projection into those decisions, console and
-XML serialization require separate checks. The syntax implementation does
-not promise arbitrary Roslyn error recovery. The reference for differential
-checks and rollback is
-[the historical operator](https://github.com/the-omega-institute/trureturing-harness-ci/releases/tag/admission-check-fast-v0.1.0-alpha.1.pr.934).
-Restore the previous host version and platform digests to roll back.
+behavior, file access, decoding, projection into those decisions and console
+output require separate checks. The syntax implementation does not promise
+arbitrary Roslyn error recovery. Restore the previous host version and
+platform digests to roll back.

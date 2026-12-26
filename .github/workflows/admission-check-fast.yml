@@ -7,8 +7,6 @@ on:
       - 'check-fast-capacity/src/**'
       - 'check-fast-policy/Cargo.toml'
       - 'check-fast-policy/src/**'
-      - 'trx-writer/Cargo.toml'
-      - 'trx-writer/src/**'
       - '.github/workflows/admission-check-fast.yml'
       - '.config/mise/conf.d/chrono-harness.toml'
   push:
@@ -19,8 +17,6 @@ on:
       - 'check-fast-capacity/src/**'
       - 'check-fast-policy/Cargo.toml'
       - 'check-fast-policy/src/**'
-      - 'trx-writer/Cargo.toml'
-      - 'trx-writer/src/**'
       - '.github/workflows/admission-check-fast.yml'
       - '.config/mise/conf.d/chrono-harness.toml'
 permissions:

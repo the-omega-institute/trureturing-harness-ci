@@ -1,7 +1,0 @@
-namespace Synthetic;
-internal delegate bool SomeDelegate(int value);
-internal static class MethodGroupConsumer
-{
-    internal static SomeDelegate Resolve() =>
-        (SomeDelegate)TargetType.Target;
-}
