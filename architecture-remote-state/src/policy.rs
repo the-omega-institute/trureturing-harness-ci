@@ -467,13 +467,21 @@ pub fn identifier_unit(code: u32, first: bool, letter: bool, part: bool) -> (ok:
     }
 }
 
-/// Keep each format character's UTF-8 width in the parser input. In a
-/// directive operand even U+FEFF must reach the identifier position check.
-pub fn format_mask(width: usize, bom: bool, directive: bool) -> (mask: &'static str)
+/// A literal U+FEFF between directive tokens is whitespace. A run inside
+/// a name stays attached to it. Escaped characters never enter this path.
+pub fn format_separator(feff: bool, directive: bool, after_part: bool, adjacent_space: bool)
+    -> (space: bool)
+    ensures space == (feff && !(directive && after_part && !adjacent_space)),
+{
+    feff && (!directive || !after_part || adjacent_space)
+}
+
+/// Keep each format character's UTF-8 width in the parser input.
+pub fn format_mask(width: usize, separator: bool) -> (mask: &'static str)
     ensures
         2 <= width <= 4 ==> mask.spec_bytes().len() == width,
         forall|i: int| 0 <= i < mask.spec_bytes().len() ==>
-            #[trigger] mask.spec_bytes()[i] == (if bom && !directive && width == 3 { 32u8 } else { 95u8 }),
+            #[trigger] mask.spec_bytes()[i] == (if separator && width == 3 { 32u8 } else { 95u8 }),
 {
     proof {
         reveal_strlit("__"); reveal_strlit("___"); reveal_strlit("____"); reveal_strlit("   ");
@@ -484,7 +492,7 @@ pub fn format_mask(width: usize, bom: bool, directive: bool) -> (mask: &'static 
     }
     match width {
         2 => "__",
-        3 if bom && !directive => "   ",
+        3 if separator => "   ",
         3 => "___",
         _ => "____",
     }

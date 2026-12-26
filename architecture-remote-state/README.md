@@ -48,9 +48,12 @@ each decoded character must fit a single non-surrogate UTF-16 code unit.
 Letters, letter numbers and underscore can start a name. Decimal digits,
 nonspacing and spacing combining marks, connector punctuation and format
 characters can also continue one. The grammar sees a byte-width-preserving
-view of both the full file and each separate directive argument. In the
-argument view each literal format character occupies its original number
-of bytes as underscores. The resulting spans index the original text.
+view of both the full file and each separate directive argument. In an
+argument, literal U+FEFF between tokens acts as whitespace. After a name
+character it continues the name, including repeated U+FEFF characters.
+The ASCII escape `\uFEFF` is checked as part of an identifier and cannot
+start one. The grammar sees spaces for separators and underscores for
+other format characters. The resulting spans index the original text.
 The parser checks the decoded characters before removing format characters
 or looking up the name. Both operands of a condition are checked even
 when the first determines the result.
@@ -91,8 +94,9 @@ boundary checks, argument eligibility, symbol position, value selection,
 decoded boolean precedence, symbol changes and passive directive names.
 For directive identifiers it verifies ASCII eligibility and the UTF-16
 range and position rules given the non-ASCII character categories.
-It also verifies the mask bytes and width for two-, three- and four-byte
-format characters given their width, BOM status and parsing context.
+It also verifies separator selection given the literal character and
+adjacency facts, and the mask bytes and width for two-, three- and
+four-byte format characters.
 
 Run locked Rust tests in this directory
 and use the [strict workflow command](../.github/workflows/architecture-remote-state.yml)

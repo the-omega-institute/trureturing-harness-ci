@@ -10,9 +10,26 @@ static FORMAT: LazyLock<Regex> = LazyLock::new(|| Regex::new(r"\p{Cf}").unwrap()
 // The grammar recognizes only a subset of format continuations. Preserve
 // byte offsets for the tree, then validate and look up names in the original.
 fn grammar_view(source: &str, directive: bool) -> Cow<'_, str> {
+    let mut separator_end = None;
     FORMAT.replace_all(source, |m: &regex::Captures<'_>| {
-        let ch = &m[0];
-        policy::format_mask(ch.len(), ch == "\u{feff}", directive)
+        let ch = m.get(0).expect("the full format character match");
+        let feff = ch.as_str() == "\u{feff}";
+        // The last hexadecimal digit of an escape also continues a name.
+        // A run of literal separators must not start a new identifier.
+        let after_part = feff
+            && directive
+            && source[..ch.start()]
+                .chars()
+                .next_back()
+                .is_some_and(|c| identifier_unit(c, false));
+        let separator = policy::format_separator(
+            feff,
+            directive,
+            after_part,
+            separator_end == Some(ch.start()),
+        );
+        separator_end = separator.then_some(ch.end());
+        policy::format_mask(ch.len(), separator)
     })
 }
 
@@ -69,6 +86,17 @@ fn identifier_value(raw: &str) -> Cow<'_, str> {
         .unwrap_or_else(|_| raw.into())
 }
 
+fn identifier_unit(ch: char, first: bool) -> bool {
+    let mut bytes = [0; 4];
+    let unit = ch.encode_utf8(&mut bytes);
+    policy::identifier_unit(
+        ch as u32,
+        first,
+        !ch.is_ascii() && LETTER.is_match(unit),
+        !ch.is_ascii() && PART.is_match(unit),
+    )
+}
+
 fn directive_identifier(raw: &str, symbol: bool) -> Result<Cow<'_, str>, &'static str> {
     let invalid = |offset| match (offset, symbol) {
         (0, true) => MISSING_SYMBOL,
@@ -77,14 +105,7 @@ fn directive_identifier(raw: &str, symbol: bool) -> Result<Cow<'_, str>, &'stati
     };
     let decoded = decode_identifier(raw).map_err(invalid)?;
     for (offset, ch) in decoded.char_indices() {
-        let mut bytes = [0; 4];
-        let unit = ch.encode_utf8(&mut bytes);
-        if !policy::identifier_unit(
-            ch as u32,
-            offset == 0,
-            !ch.is_ascii() && LETTER.is_match(unit),
-            !ch.is_ascii() && PART.is_match(unit),
-        ) {
+        if !identifier_unit(ch, offset == 0) {
             return Err(invalid(offset));
         }
     }
@@ -341,20 +362,22 @@ fn argument<T>(
     project: impl FnOnce(&str, Node<'_>) -> Result<T, &'static str>,
 ) -> Result<T, &'static str> {
     let source = format!("#if {arg}\n");
-    let tree = parse_view(parser, &grammar_view(&source, true))?;
+    let view = grammar_view(&source, true);
+    let tree = parse_view(parser, &view)?;
+    let operand = view["#if ".len()..].trim();
     let root = tree.root_node();
     let expr = root
         .named_child(0)
         .and_then(|n| n.child_by_field_name("condition"))
         .ok_or(if symbol { MISSING_SYMBOL } else { UNEXPECTED })?;
     if !policy::valid_argument(
-        !root.has_error() && text(&source, expr) == arg && !arg.contains('@'),
+        !root.has_error() && text(&view, expr) == operand && !arg.contains('@'),
         symbol,
         expr.kind() == "identifier",
     ) {
         return Err(if !symbol {
             UNEXPECTED
-        } else if expr.kind() == "identifier" && arg.starts_with(text(&source, expr)) {
+        } else if expr.kind() == "identifier" && operand.starts_with(text(&view, expr)) {
             TRAILING
         } else {
             MISSING_SYMBOL
@@ -418,7 +441,7 @@ impl Directives {
                     arm.had_else,
                     closing,
                     conditional,
-                    arg.is_empty(),
+                    arg.chars().all(directive_space),
                 ) {
                     return Err(if arm.regions != 0 {
                         UNCLOSED
@@ -443,17 +466,19 @@ impl Directives {
                 return Ok(*active);
             }
             "define" | "undef" => {
-                let name = argument(parser, arg, true, |_, _| directive_identifier(arg, true))?;
-                match policy::symbol_change(*active, word == "define") {
-                    SymbolChange::Ignore => return Ok(false),
-                    SymbolChange::Define => {
-                        self.defined.insert(name.into_owned());
+                return argument(parser, arg, true, |source, expr| {
+                    let name = directive_identifier(text(source, expr), true)?;
+                    match policy::symbol_change(*active, word == "define") {
+                        SymbolChange::Ignore => return Ok(false),
+                        SymbolChange::Define => {
+                            self.defined.insert(name.into_owned());
+                        }
+                        SymbolChange::Undefine => {
+                            self.defined.remove(name.as_ref());
+                        }
                     }
-                    SymbolChange::Undefine => {
-                        self.defined.remove(name.as_ref());
-                    }
-                }
-                return Ok(true);
+                    Ok(true)
+                });
             }
             _ if !*active && !policy::passive_directive(word.as_bytes()) => {
                 return Err("CS1024: Preprocessor directive expected");
@@ -493,6 +518,10 @@ fn in_text(tree: &Tree, hash: usize) -> bool {
     false
 }
 
+fn directive_space(ch: char) -> bool {
+    ch.is_whitespace() || ch == '\u{feff}'
+}
+
 fn active_view(
     parser: &mut Parser,
     source: &str,
@@ -505,7 +534,7 @@ fn active_view(
     let mut lexical = None;
     for (index, line) in source.split_inclusive('\n').enumerate() {
         let end = start + line.len();
-        let trimmed = line.trim_start_matches(|c: char| c.is_whitespace() || c == '\u{feff}');
+        let trimmed = line.trim_start_matches(directive_space);
         let mut keep = active;
         if let Some(tail) = trimmed.strip_prefix('#') {
             let hash = end - trimmed.len();
@@ -514,7 +543,7 @@ fn active_view(
             }
             let shielded = lexical.as_ref().is_some_and(|tree| in_text(tree, hash));
             if policy::directive_visible(active, shielded) {
-                let rest = tail.trim_start();
+                let rest = tail.trim_start_matches(directive_space);
                 let len = rest
                     .find(|c: char| !c.is_alphanumeric() && c != '_')
                     .unwrap_or(rest.len());

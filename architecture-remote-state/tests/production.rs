@@ -1179,3 +1179,113 @@ fn selected_file_accepts_literal_format_parts_and_recovers_from_invalid_names()
     }
     Ok(())
 }
+
+#[test]
+fn literal_feff_separates_tokens_but_escaped_feff_cannot_start_a_name() {
+    for prefix in [
+        "#define {gap}A\n",
+        "#if false\n#define {gap}A\n#endif\n",
+        "#undef {gap}A\n",
+        "#if {gap}A\n#endif\n",
+        "#define A {gap}\n",
+        "#if false || ({gap}true)\n#endif\n",
+        "#if !A {gap}// marker\n#endif\n",
+        "#if false && {gap}true\n#endif\n",
+        "#if false\n#else {gap}// marker\n#endif {gap}\n",
+    ] {
+        for gap in [" ", "\u{feff}", "\u{feff}\u{feff}\t\u{feff}"] {
+            let source = prefix.replace("{gap}", gap) + "class T {}\n";
+            let hits = inspect(WORKTREE, &source);
+            assert!(hits.is_empty(), "{source:?}: {hits:?}");
+        }
+        for gap in [r"\uFEFF", r"\U0000feff", "\u{00ad}", "\u{200b}"] {
+            let source = prefix.replace("{gap}", gap) + "class T {}\n";
+            let hits = inspect(WORKTREE, &source);
+            assert_eq!(hits.len(), 1, "{source:?}: {hits:?}");
+            assert_eq!(hits[0].operation, "unrecognized C#");
+        }
+    }
+}
+
+#[test]
+fn literal_feff_preserves_branch_selection_on_both_sides_of_operators() {
+    for condition in [
+        "\u{feff}!\u{feff}false",
+        "!\u{feff}(\u{feff}false\u{feff})\u{feff}",
+        "false\u{feff}||\u{feff}true",
+        "false\u{feff}||\u{feff}\u{feff}true",
+        "true \u{feff}&&\u{feff} A\u{feff}B",
+        "A\u{feff}B\u{feff}==\u{feff}true",
+        "false\u{feff}!=\u{feff}A\\uFEFFB",
+        "(\u{feff}AB) \u{feff}// \u{feff}",
+    ] {
+        let source = format!("#define AB\n#if false\n#elif {condition}\n{FETCH}\n#endif");
+        let hits = inspect(WORKTREE, &source);
+        assert_eq!(hits.len(), 1, "{condition:?}: {hits:?}");
+        assert_eq!(
+            (hits[0].line, hits[0].operation.as_str()),
+            (4, "git fetch"),
+            "{condition:?}"
+        );
+    }
+}
+
+#[test]
+fn feff_after_a_name_unit_is_a_continuation_even_after_escapes() {
+    for (spelling, name) in [
+        ("A\u{feff}\u{feff}B", "AB"),
+        ("A\\uFEFF\u{feff}B", "AB"),
+        ("\\u0041\u{feff}B", "AB"),
+        ("α\u{0301}\u{feff}2", "α\u{0301}2"),
+        ("A\u{200b}\u{feff}B", "AB"),
+    ] {
+        let source = format!("#define \u{feff}{spelling}\n#if {name}\n{FETCH}\n#endif");
+        let hits = inspect(WORKTREE, &source);
+        assert_eq!(hits.len(), 1, "{spelling:?}: {hits:?}");
+        assert_eq!(hits[0].operation, "git fetch");
+        let removed =
+            format!("#define {name}\n#undef \u{feff}{spelling}\n#if {name}\n{FETCH}\n#endif");
+        assert!(inspect(WORKTREE, &removed).is_empty(), "{removed:?}");
+    }
+    for broken in [
+        "A \u{feff} B",
+        "A\u{feff} B",
+        "\u{feff}1A",
+        "\u{feff}\\uFEFFA",
+    ] {
+        let hits = inspect(WORKTREE, &format!("#define {broken}\nclass T {{}}"));
+        assert_eq!(hits.len(), 1, "{broken:?}");
+        assert_eq!(hits[0].operation, "unrecognized C#");
+    }
+}
+
+#[test]
+fn selected_file_distinguishes_literal_and_escaped_feff_and_recovers() -> std::io::Result<()> {
+    let dir = tempfile::tempdir()?;
+    let path = dir.path().join("WorktreeCommandTests.cs");
+    let input = "#if false\n#define \u{feff}A\n#endif\nclass T {}\n";
+    fs::write(&path, input)?;
+    let expected = evaluate(&path);
+    assert!(expected.iter().all(|o| o.outcome == Outcome::Passed));
+    fs::write(&path, input.replace('\u{feff}', r"\uFEFF"))?;
+    let rows = evaluate(&path);
+    let selected = rows
+        .iter()
+        .position(|o| o.test_id == "f67f0615-6c77-bf42-d136-e4892be0764c")
+        .unwrap();
+    for (index, row) in rows.iter().enumerate() {
+        if index == selected {
+            assert!(
+                matches!(&row.outcome, Outcome::Failed {kind: FailureKind::Assertion, message}
+                if message.contains(":2: unrecognized C#") && message.contains("CS1001")),
+                "{row:?}"
+            );
+        } else {
+            assert_eq!(*row, expected[index]);
+        }
+    }
+    fs::write(&path, input)?;
+    assert_eq!(evaluate(&path), expected);
+    assert_eq!(fs::read_to_string(&path)?, input);
+    Ok(())
+}
