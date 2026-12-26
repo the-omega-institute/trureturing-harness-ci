@@ -1097,3 +1097,46 @@ fn graph_requires_segment_evidence_for_intrinsic_keywords() {
         }
     }
 }
+
+#[test]
+fn selected_fifo_never_waits_for_a_writer_or_supplies_an_empty_source() {
+    use rustix::fs::{CWD, Mode, mkfifoat};
+    let dir = tempfile::tempdir().unwrap();
+    let path = dir.path().join("input");
+    let alias = dir.path().join("alias");
+    mkfifoat(CWD, &path, Mode::RUSR | Mode::WUSR).unwrap();
+    std::os::unix::fs::symlink(&path, &alias).unwrap();
+    for p in [&path, &alias] {
+        let files = [File {
+            relative_path: USE,
+            full_path: p,
+        }];
+        let result = METHOD.execute(&files, |_, _| panic!("binding a pipe"));
+        assert!(matches!(
+            result.outcome,
+            Outcome::Failed {
+                kind: FailureKind::InvalidOperation,
+                ..
+            }
+        ));
+        assert!(result.census.is_empty());
+    }
+    fs::remove_file(&path).unwrap();
+    fs::write(&path, b"class C {}").unwrap();
+    let files = [File {
+        relative_path: USE,
+        full_path: &alias,
+    }];
+    assert_eq!(
+        METHOD
+            .execute_graph(
+                &files,
+                &Catalog {
+                    public: REFS.iter().map(|s| s.to_string()).collect(),
+                    roots: ["System".into(), "Hidden".into()].into()
+                }
+            )
+            .outcome,
+        Outcome::Passed
+    );
+}

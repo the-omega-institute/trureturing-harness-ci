@@ -252,6 +252,7 @@ name = "trureturing-architecture-type-census"
 version = "0.1.0-alpha.1"
 dependencies = [
  "architecture-source-graph",
+ "rustix",
  "tempfile",
  "tree-sitter",
  "tree-sitter-c-sharp",
