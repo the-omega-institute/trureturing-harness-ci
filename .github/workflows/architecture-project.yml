@@ -11,8 +11,13 @@ on:
       - 'check-fast-policy/**'
       - 'architecture-checkout/**'
       - 'architecture-cold-build/**'
-      - 'architecture-inputs/**'
-      - 'admission-selftest/**'
+      - 'architecture-copy-policy/**'
+      - 'check-fast-capacity/**'
+      - 'trx-writer/**'
+      - 'ci-detect/src/**'
+      - 'ci-detect/Cargo.toml'
+      - 'ci-detect/historical-delta-sources.json'
+      - 'ci-detect/rule-build-materials.json'
       - '.github/workflows/architecture-project.yml'
       - '.config/mise/conf.d/chrono-harness.toml'
   push:
@@ -27,8 +32,13 @@ on:
       - 'check-fast-policy/**'
       - 'architecture-checkout/**'
       - 'architecture-cold-build/**'
-      - 'architecture-inputs/**'
-      - 'admission-selftest/**'
+      - 'architecture-copy-policy/**'
+      - 'check-fast-capacity/**'
+      - 'trx-writer/**'
+      - 'ci-detect/src/**'
+      - 'ci-detect/Cargo.toml'
+      - 'ci-detect/historical-delta-sources.json'
+      - 'ci-detect/rule-build-materials.json'
       - '.github/workflows/architecture-project.yml'
       - '.config/mise/conf.d/chrono-harness.toml'
 permissions:
@@ -55,11 +65,6 @@ jobs:
           version: 2026.11.12
           install: false
           cache: false
-      - uses: actions/setup-dotnet@26b0ec14cb23fa6904739307f278c14f94c95bf1
-        env:
-          DOTNET_INSTALL_DIR: ${{ runner.temp }}/architecture-dotnet
-        with:
-          dotnet-version: '10.0.103'
       - name: Build and test the standalone command
         working-directory: architecture-project
         run: |
@@ -74,29 +79,50 @@ jobs:
           mise install http:verus
           "$(mise which verus)" --crate-type=lib --no-cheating --no-external-by-default \
             architecture-project/src/policy.rs -o "$RUNNER_TEMP/architecture-project-policy.rlib"
-      - name: Build the four source catalogs from their pinned inputs
-        run: |
-          (cd admission-selftest && cargo build --release --locked -j2 &&
-            target/release/package-selftest "$RUNNER_TEMP/selftest.tar.gz")
-          (cd architecture-inputs && cargo build --release --locked -j2 &&
-            target/release/package-architecture-inputs "$RUNNER_TEMP/selftest.tar.gz" "$RUNNER_TEMP/catalog.tar.gz")
-      - name: Compare two locked builds and installation packages
+      - name: Package the native component twice and exercise a clean installation
         working-directory: architecture-project
+        env:
+          PLATFORM: ${{ matrix.platform }}
         run: |
-          release=https://github.com/the-omega-institute/trureturing-harness-ci/releases/download
-          source="$RUNNER_TEMP/tools-226.pack"
-          curl -fsSL "$release/solution-source-v0.1.0-alpha.3.pr.896/tools-226.pack" -o "$source"
-          archive="$RUNNER_TEMP/trureturing-admission-${{ matrix.platform }}.tar.gz"
-          target/release/build-architecture-assemblies "$source" "$RUNNER_TEMP/first"
-          target/release/package-architecture "$RUNNER_TEMP/first" "$RUNNER_TEMP/catalog.tar.gz" "$archive"
-          mkdir "$RUNNER_TEMP/architecture-scratch"
-          ln -s "$RUNNER_TEMP/architecture-scratch" "$RUNNER_TEMP/architecture-alias"
-          TMPDIR="$RUNNER_TEMP/architecture-alias" \
-            target/release/build-architecture-assemblies "$source" "$RUNNER_TEMP/second"
-          target/release/package-architecture "$RUNNER_TEMP/second" "$RUNNER_TEMP/catalog.tar.gz" "$RUNNER_TEMP/repeat.tar.gz"
+          set -euo pipefail
+          binary=target/release/trureturing-admission
+          package=target/release/package-architecture
+          digest=$(shasum -a 256 "$binary" | cut -d' ' -f1)
+          archive="$RUNNER_TEMP/architecture-project-$PLATFORM.tar.gz"
+          "$package" "$digest" "$archive"
+          cargo clean --release -p trureturing-architecture-project
+          cargo build --release --locked --bins -j2
+          "$package" "$digest" "$RUNNER_TEMP/repeat.tar.gz"
           cmp "$archive" "$RUNNER_TEMP/repeat.tar.gz"
+          test "$(tar -tzf "$archive" | LC_ALL=C sort)" = "$(printf '%s\n' LICENSE trureturing-admission)"
+          install="$RUNNER_TEMP/native installation"
+          host="$RUNNER_TEMP/test checkout"
+          mkdir "$install" "$host" "$host/tools"
+          tar -xzf "$archive" -C "$install"
+          cli="$install/trureturing-admission"
+          test -x "$cli"
+          cmp "$binary" "$cli"
+          cmp LICENSE "$install/LICENSE"
+          cd "$host"
+          project=tools/tests/StrataLint.ArchitectureTests/StrataLint.ArchitectureTests.csproj
+          select_case() {
+            env -i PATH=/usr/bin:/bin HOME="$host" "$cli" project-test "$project" --filter "FullyQualifiedName~$1"
+          }
+          solution=CanonicalSolutionIncludesTruthOwnedTestProjectExactlyOnce
+          valid='Project(x) = "Trureturing.Truth.Tests", "tests\Trureturing.Truth.Tests\Trureturing.Truth.Tests.csproj", y'
+          printf '%s\n' "$valid" > tools/StrataLint.sln
+          select_case "$solution"
+          printf 'invalid\n' > tools/StrataLint.sln
+          status=0
+          select_case "$solution" || status=$?
+          test "$status" = 1
+          status=0
+          select_case CommandCutoffAndConfiguredFloorRemainIndependentlyPinned || status=$?
+          test "$status" = 2
+          printf '%s\n' "$valid" > tools/StrataLint.sln
+          select_case "$solution"
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9
         with:
-          name: trureturing-admission-${{ matrix.platform }}
-          path: ${{ runner.temp }}/trureturing-admission-${{ matrix.platform }}.tar.gz
+          name: architecture-project-${{ matrix.platform }}
+          path: ${{ runner.temp }}/architecture-project-${{ matrix.platform }}.tar.gz
           if-no-files-found: error

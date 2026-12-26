@@ -1,69 +1,61 @@
-# Build the architecture test and TRX verifier
+# Build the native architecture component
 
-Use Git, the Rust toolchain pinned in this directory and .NET SDK 10.0.103
-on Linux or macOS. Put that SDK first on `PATH`. NuGet needs access to its
-packages and audit feed. From this directory run
+Use the Rust toolchain in [rust-toolchain.toml](rust-toolchain.toml). Run the
+following from this directory on Linux x86-64, Linux ARM64 or macOS ARM64.
+The commands assume Cargo's default target directory. For an explicit
+`CARGO_TARGET_DIR`, use its `release` directory for both binaries.
 
 ```sh
-cargo run --release --locked --bin build-architecture-assemblies -- \
-  /path/to/tools-226.pack /path/to/empty-or-new-directory
+set -eu
+cargo build --release --locked --bins
+bin=target/release
+digest=$(shasum -a 256 "$bin/trureturing-admission")
+digest=${digest%% *}
+out=$(mktemp -d)
+"$bin/package-architecture" "$digest" "$out/architecture-command.tar.gz"
+"$bin/package-architecture" "$digest" "$out/repeat.tar.gz"
+cmp "$out/architecture-command.tar.gz" "$out/repeat.tar.gz"
+mkdir "$out/install"
+tar -xzf "$out/architecture-command.tar.gz" -C "$out/install"
+cmp "$bin/trureturing-admission" "$out/install/trureturing-admission"
+cmp LICENSE "$out/install/LICENSE"
 ```
 
-The command installs the complete tree on success and returns zero. A wrong
-pack, source digest, SDK, failed locked build or occupied destination causes
-a nonzero exit. The build uses a private bare Git repository and a temporary
-source directory. It requires neither a Tools checkout nor the #459 release.
+## Inputs and publication
 
-## Source boundary
+`package-architecture EXPECTED_SHA256 OUTPUT.tar.gz` takes the lowercase
+SHA-256 recorded for the command from the trusted locked build. Preserve
+that value independently when staging or retrying. Computing a new digest
+from an untrusted replacement would defeat this check. The packager opens
+only the sibling `trureturing-admission` as payload input. It requires a
+regular file with owner execute permission and the platform's native magic.
+The digest covers the bytes passed to the archive writer. The magic alone
+does not establish build provenance.
 
-The [#459 producer](https://github.com/the-omega-institute/trureturing-harness-ci/blob/3d7d751d86afb9995e84f73b1c75ea5997af6c8d/ci-detect/admission-source.json)
-pins `372fa6de8bc85967fceddb2be5e3226894c80fa1`. Its architecture project
-references the verifier and reaches 16 projects including itself. Use
-[CI's #896 tools-226.pack](../solution-source/README.md#locked-builds-with-yamldotnet-1812)
-from `solution-source-v0.1.0-alpha.3.pr.896`. The builder verifies SHA-256
-`cfb1ffdf614cdae4876e6ba2e081cc218f03054ad514e149853b9ec102373cef`
-before indexing the pack and selects commit
-`9f4354443e8c3688fbbcc0266b1744ca8f4c9030`.
+The archive contains exactly two regular files in order.
 
-[inputs.txt](inputs.txt) selects the project directories, build settings,
-analyzer inputs, embedded resources, copy items and licenses.
-[inputs.patch](inputs.patch) restores the #459 versions of 54 C# files
-(47 edits and seven additions, including nine architecture files in total)
-and the CLI and Scribe project files. It contains zero-context Git hunks
-with full blob IDs. The project references reach the same 16 roots in both
-snapshots. All 329 C# files and all 16 project files match #459 after patching.
+| Path | Mode | Source |
+| --- | --- | --- |
+| `trureturing-admission` | `0755` | The verified release binary |
+| `LICENSE` | `0644` | The component license and notices embedded at build time |
 
-Keep the #896 central version table and locked packages. Seven locks are
-identical. In the other nine the only changes are YamlDotNet version
-references from 16.3.0 to 18.1.2 and its NuGet content hash. The build
-enables auditing of direct and transitive packages at the low threshold
-and retains the source's warnings-as-errors policy.
+Timestamps and numeric owner IDs are zero. The destination parent must
+already exist. The writer finishes a private archive in that directory
+and publishes it without replacing any existing entry. On failure restore
+the trusted command and retry with the original digest and an unused
+output path. Extract into a fresh directory to keep the prior installation
+available for rollback.
 
-Before running the SDK, the builder checks all 382 reconstructed files
-against SHA-256 `8f86da349b9d1a13768aea69e4bd99b679920f765dbb6f23fe25f1669a2c5241`.
-To reproduce this digest independently, select the same paths from #459,
-substitute only the #896 version table and locks, and sort relative paths
-by byte value. Hash the concatenation of each slash-separated path, a NUL
-byte and the 32 raw SHA-256 bytes of its contents.
+## Verification boundary
 
-## Runtime layout and comparison
+Run `cargo test --locked` and `cargo fmt --check`. The production Verus
+checks in [policy.rs](src/policy.rs) cover source eligibility, byte-count
+and digest comparisons, and the permitted member names and modes. File
+observations, hash computation, archive encoding and publication are
+checked separately.
 
-The Release build maps its physical source root to `/trureturing-tools`.
-The two SDK dependency manifests select the DLLs for each consumer.
-
-- `project-tests/assemblies/` contains the architecture DLL, its dependency
-  and runtime configuration files, the VSTest 18.0.1 host and dependencies,
-  and the xUnit 3.1.4 adapter supplied as a separate build item.
-- `managed/` contains `StrataLint.TestEvidence.dll`, its runtime configuration,
-  `StrataLint.Engineering.dll` and `StrataLint.Runtime.dll`. As in #459, the
-  verifier loads its neighbors directly. The test host has its own copies.
-- `LICENSE` and `LICENSE.KaTeX` retain the Apache 2.0 and embedded KaTeX notices.
-
-Compare the [50 output paths](assemblies.txt) and their file hashes across
-two builds in different directories. For an independent reference, build
-the full #459 source with just the lock repair above and the same SDK and
-flags. Compare each runtime file with the corresponding build output.
-The historical archive is a layout and behavior reference. Its verifier
-PDB records compiler 5.9.0 and runtime 10.0.16, while SDK 10.0.103 uses
-compiler 5.0.0 and runtime 10.0.3. The architecture dependency manifest
-also changes for YamlDotNet. Byte equality with #459 is not expected.
+This component supplies the native command and notices. It does not
+supply reference metadata, source catalogs or a managed runtime.
+A selection that requires unavailable authenticated data must fail.
+See [the project contract](README.md) for invocation and input requirements.
+Keep the component artifact separate from a qualified host release.

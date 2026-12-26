@@ -1,7 +1,6 @@
 # Architecture test project
 
-The host uses this installation for one canonical `make test-project`
-path. Git must be executable on the caller's PATH. Both command forms
+This component implements one canonical host `make test-project` path. Git must be executable on the caller's PATH. Both command forms
 select tests from the native Rust plan and run them on the invoking checkout.
 
 ```sh
@@ -247,7 +246,9 @@ The installed command supervises its Git processes during source selection,
 inventory queries, copy checks and cold-build fixtures. On INT, TERM or HUP,
 it stops the owned Git group, reaps the child and terminates by signal before
 any success report. Inherited ignored signals stay ignored. This behavior
-covers members of the owned process group. The library installs no handlers.
+covers members of the owned process group. When Git alone receives a
+signal the runner stops helpers in its group before reaping the leader.
+The library installs no signal handlers.
 
 Each selected query reads the live checkout afresh. Inventory exceptions
 fail only the corresponding row. Preserve the original identity and record
@@ -369,14 +370,26 @@ replay profile on every target. The separate `budget.ecma335` input must
 match the executable's own operating system and architecture. A failure
 in one required input does not stop unrelated assertions. An unavailable
 list fails when the case needs it, preserving earlier source failures.
+Export protects missing manifests, budget data and member paths in both
+groups, including during a run that selects no cases. Keep reports outside
+the installation.
 
-This command is under qualification. The [existing build](BUILD.md)
-produces a historical layout and cannot supply a complete native
-installation. Do not release that layout with this executable. Release
-requires independent input provenance, redistribution authority and a
-qualified replacement for the historical source catalog. A local
-comparison against a private reference selection does not qualify a
-platform release.
+## Component package
+
+The [three target builds](../.github/workflows/architecture-project.yml)
+produce `architecture-project-<platform>.tar.gz`. Each contains only the
+Rust executable and its license. The installed command can run a selected
+case that reads the caller's live files without any reference material.
+For example, in a checkout with a live solution and no inventory selector,
+use the project command above with
+`--filter FullyQualifiedName~CanonicalSolutionIncludesTruthOwnedTestProjectExactlyOnce`.
+A selected case requiring missing reference data must fail.
+
+[Build the component](BUILD.md) separately from the installed input profiles.
+The component alone cannot run the complete project on the current host.
+Qualification requires source authority for the selected revision, permission
+to distribute the required facts, and a verified installation of the full
+profile. Keep existing host pins until those checks and rollback succeed.
 
 ## Verification boundary
 

@@ -7180,6 +7180,18 @@
       ]
     },
     {
+      "path": "architecture-project/LICENSE",
+      "owner": "architecture-project",
+      "surface": "product",
+      "cost": "unmeasured",
+      "edges": [
+        {
+          "kind": "test-execution",
+          "to": "test:architecture-project-tests"
+        }
+      ]
+    },
+    {
       "path": "architecture-project/README.md",
       "owner": "host",
       "surface": "documentation",
@@ -7187,55 +7199,7 @@
       "edges": []
     },
     {
-      "path": "architecture-project/assemblies.txt",
-      "owner": "architecture-project",
-      "surface": "product",
-      "cost": "unmeasured",
-      "edges": [
-        {
-          "kind": "test-execution",
-          "to": "test:architecture-project-tests"
-        }
-      ]
-    },
-    {
-      "path": "architecture-project/inputs.patch",
-      "owner": "architecture-project",
-      "surface": "product",
-      "cost": "unmeasured",
-      "edges": [
-        {
-          "kind": "test-execution",
-          "to": "test:architecture-project-tests"
-        }
-      ]
-    },
-    {
-      "path": "architecture-project/inputs.txt",
-      "owner": "architecture-project",
-      "surface": "product",
-      "cost": "unmeasured",
-      "edges": [
-        {
-          "kind": "test-execution",
-          "to": "test:architecture-project-tests"
-        }
-      ]
-    },
-    {
       "path": "architecture-project/rust-toolchain.toml",
-      "owner": "architecture-project",
-      "surface": "product",
-      "cost": "unmeasured",
-      "edges": [
-        {
-          "kind": "test-execution",
-          "to": "test:architecture-project-tests"
-        }
-      ]
-    },
-    {
-      "path": "architecture-project/src/bin/build-architecture-assemblies.rs",
       "owner": "architecture-project",
       "surface": "product",
       "cost": "unmeasured",

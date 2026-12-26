@@ -1043,4 +1043,40 @@ pub(crate) fn combine(left: &mut [bool], right: &[bool], op: Join) -> (ok: bool)
     }
     true
 }
+
+/// The archive reads a regular command executable by its owner.
+pub fn package_source(regular: bool, mode: u32, size: u64) -> (ok: bool)
+    ensures ok == (regular && (mode & 0o100u32) != 0 && size > 0),
+{
+    regular && (mode & 0o100u32) != 0 && size > 0
+}
+
+/// The bounded reader must consume the entire original file. The caller
+/// supplies lowercase SHA-256 over exactly the bytes sent to the archive.
+pub fn package_matches(
+    remaining: u64, initial: u64, final_size: u64, digest: &[u8], expected: &[u8],
+) -> (ok: bool)
+    ensures ok == (remaining == 0 && initial == final_size &&
+        digest.len() == 64 && digest@ == expected@),
+{
+    remaining == 0 && initial == final_size && digest.len() == 64 && same_bytes(digest, expected)
+}
+
+pub fn package_mode(name: &[u8]) -> (mode: Option<u32>)
+    ensures mode == if name@ == "trureturing-admission".spec_bytes() {
+        Some(0o755u32)
+    } else if name@ == "LICENSE".spec_bytes() {
+        Some(0o644u32)
+    } else {
+        None
+    },
+{
+    if same_bytes(name, "trureturing-admission".as_bytes()) {
+        Some(0o755)
+    } else if same_bytes(name, "LICENSE".as_bytes()) {
+        Some(0o644)
+    } else {
+        None
+    }
+}
 }
