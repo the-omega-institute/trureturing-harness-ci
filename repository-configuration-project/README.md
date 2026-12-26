@@ -15,6 +15,11 @@ from the caller. It validates the original snapshot with both the loaded and
 the reloaded canonical policy. Domain bytes must be canonical. The expanded
 FILEMAP must round-trip without its fragments. Both capabilities and their
 SHA-256 digests must agree. No path-admission pass participates in this fact.
+The selector opens named documents relative to a directory handle. Reading
+the directory listing is unnecessary. Its domain reader uses the repository
+configuration mode of the shared YAML parser. Explicit keys include entries
+with omitted values. A valid split key can preserve the route model while
+changing the snapshot bytes. Admission and Actions keep their own rules.
 
 The [three theory rows](https://github.com/the-omega-institute/trureturing-tools/blob/0fec2a109572746575deca258deb22cbe4aa9116/tools/tests/StrataLint.RepositoryConfiguration.Tests/RepositoryRouteTests.cs)
 compute a Chronicle, paper recipe or frozen paper address and skeleton.

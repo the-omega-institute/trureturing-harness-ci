@@ -1,5 +1,5 @@
 //! Byte-only view of the existing repository policy. No Git or filesystem discovery.
-use super::{DOMAINS, MAP, Policy, Result, Snapshot, documents, load};
+use super::{DOMAINS, MAP, Policy, Result, Snapshot, VocabularySyntax, documents, load_with};
 use crate::{
     gid,
     source_entry::{rules, snapshot::Entry},
@@ -33,7 +33,7 @@ impl RepositoryConfiguration {
         }
         snapshot.files.insert(DOMAINS.into(), entry(domains));
         snapshot.decode()?;
-        let policy = load(&snapshot)?;
+        let policy = load_with(&snapshot, VocabularySyntax::RepositoryConfiguration)?;
         Ok(Self { snapshot, policy })
     }
 

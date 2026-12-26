@@ -177,10 +177,17 @@ impl Route {
 }
 
 pub fn check(route: Option<Route>) -> Result<(), String> {
+    // Resolve named documents relative to one directory without listing it.
+    #[cfg(target_os = "linux")]
+    let access = OFlags::PATH;
+    #[cfg(target_os = "macos")]
+    let access = OFlags::from_bits_retain(libc::O_SEARCH as _);
+    #[cfg(not(any(target_os = "linux", target_os = "macos")))]
+    let access = OFlags::RDONLY;
     let meta = File::from(
         open(
             "Meta",
-            OFlags::DIRECTORY | OFlags::RDONLY | OFlags::NOFOLLOW | OFlags::CLOEXEC,
+            OFlags::DIRECTORY | access | OFlags::NOFOLLOW | OFlags::CLOEXEC,
             Mode::empty(),
         )
         .map_err(|e| format!("Meta: {e}"))?,

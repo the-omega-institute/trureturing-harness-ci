@@ -1,7 +1,7 @@
 //! Event order for the domain vocabulary. Keep scalar spellings (including
 //! null and numbers), key order, and document boundaries until validation.
 //! Containers refer to arena slots so malformed nesting needs no recursion.
-use super::Result;
+use super::{Result, VocabularySyntax};
 use std::collections::HashSet;
 use std::iter::Peekable;
 use std::str::SplitInclusive;
@@ -25,6 +25,7 @@ pub(in crate::source_entry) enum Node {
 
 #[derive(Default)]
 pub(super) struct Document {
+    syntax: VocabularySyntax,
     pub nodes: Vec<Node>,
     pub root: usize,
 }
@@ -70,12 +71,19 @@ impl Document {
         Ok(())
     }
 
-    pub fn parse(text: &str) -> Result<Self> {
-        let normalized = text.replace("\r\n", "\n").replace('\r', "\n");
+    pub(super) fn parse(text: &str, syntax: VocabularySyntax) -> Result<Self> {
+        let text = text.replace("\r\n", "\n");
+        let normalized = match syntax {
+            VocabularySyntax::Admission => text.replace('\r', "\n"),
+            VocabularySyntax::RepositoryConfiguration => text.replace(['\r', '\u{85}'], "\n"),
+        };
         let mut reader = Reader {
             lines: Lines::new(normalized.trim_end_matches('\0')),
             actions: None,
-            doc: Self::default(),
+            doc: Self {
+                syntax,
+                ..Self::default()
+            },
         };
         let roots = reader.documents()?;
         for &root in &roots {
@@ -194,6 +202,11 @@ fn colon(s: &str) -> Option<usize> {
 
 impl<'a> Reader<'a> {
     fn documents(&mut self) -> Result<Vec<usize>> {
+        enum Explicit {
+            Key(usize),
+            Value { map: usize, slot: usize },
+        }
+        let project = self.doc.syntax == VocabularySyntax::RepositoryConfiguration;
         let mut roots = vec![];
         let mut stack: Vec<(usize, usize)> = vec![];
         let mut pending = None;
@@ -264,7 +277,7 @@ impl<'a> Reader<'a> {
                 pending = Some(root);
                 start = false;
                 s = white(&s[3..]);
-                if self.actions.is_some() {
+                if self.actions.is_some() || project {
                     if marker(s, "-") {
                         return Err(
                             "Block sequence entries are not allowed in this context.".into()
@@ -389,8 +402,19 @@ impl<'a> Reader<'a> {
             }
             if marker(s, "?") {
                 let key = self.doc.slot();
-                self.value(key, white(&s[1..]), Some(indent))?;
-                explicit = Some(key);
+                let inline = self.value(key, white(&s[1..]), Some(indent))?;
+                if project {
+                    // An explicit key is an entry even if no value indicator follows.
+                    // An indented scalar can still fill the key on the next line.
+                    let slot = self.doc.slot();
+                    self.doc.pair(parent, key, slot)?;
+                    explicit = Some(Explicit::Value { map: parent, slot });
+                    if !inline {
+                        pending = Some(key);
+                    }
+                } else {
+                    explicit = Some(Explicit::Key(key));
+                }
                 continue;
             }
             let Some(i) = colon(s) else {
@@ -424,18 +448,24 @@ impl<'a> Reader<'a> {
                 }
                 return Err(BLOCK.into());
             };
-            let key = if let Some(key) = explicit.take() {
-                if i != 0 {
-                    return Err(BLOCK.into());
+            let value = match explicit.take() {
+                Some(Explicit::Value { map, slot }) if parent == map && i == 0 => slot,
+                previous => {
+                    let key = if let Some(Explicit::Key(key)) = previous {
+                        if i != 0 {
+                            return Err(BLOCK.into());
+                        }
+                        key
+                    } else {
+                        let key = self.doc.slot();
+                        self.value(key, s[..i].trim_end_matches([' ', '\t']), None)?;
+                        key
+                    };
+                    let value = self.doc.slot();
+                    self.doc.pair(parent, key, value)?;
+                    value
                 }
-                key
-            } else {
-                let key = self.doc.slot();
-                self.value(key, s[..i].trim_end_matches([' ', '\t']), None)?;
-                key
             };
-            let value = self.doc.slot();
-            self.doc.pair(parent, key, value)?;
             if !self.value(value, white(&s[i + 1..]), Some(indent))? {
                 pending = Some(value)
             }
@@ -452,6 +482,7 @@ impl<'a> Reader<'a> {
     }
 
     fn value(&mut self, slot: usize, s: &'a str, parent: Option<usize>) -> Result<bool> {
+        let project = self.doc.syntax == VocabularySyntax::RepositoryConfiguration;
         let s = self.properties(slot, s)?;
         if empty(s) {
             return Ok(false);
@@ -461,13 +492,16 @@ impl<'a> Reader<'a> {
         }
         let tail = match s.as_bytes()[0] {
             b'*' if self.actions.is_some() => self.alias(slot, s)?,
-            b']' | b'}' | b',' if self.actions.is_some() => return Err(NODE.into()),
-            b'?' if self.actions.is_some() && marker(s, "?") => {
+            b']' | b'}' | b',' if self.actions.is_some() || project => return Err(NODE.into()),
+            b'?' if (self.actions.is_some() || project) && marker(s, "?") => {
                 return Err("Mapping keys are not allowed in this context.".into());
             }
             b'[' | b'{' => self.flow(slot, s, parent)?,
             b'"' | b'\'' => {
                 let (value, tail) = self.quoted(s, parent)?;
+                if project && tail.starts_with('#') {
+                    return Err(BLOCK.into());
+                }
                 self.doc.nodes[slot] = Node::Scalar(value);
                 tail
             }

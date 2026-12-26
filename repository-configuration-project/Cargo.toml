@@ -18,6 +18,9 @@ trx-writer = { path = "../trx-writer" }
 uuid = { version = "1", features = ["v4", "v8"] }
 verus_builtin_macros = "=0.0.0-2026-11-22-0344"
 
+[target.'cfg(target_os = "macos")'.dependencies]
+libc = "0.2"
+
 [[test]]
 name = "command"
 path = "tests/command.rs"

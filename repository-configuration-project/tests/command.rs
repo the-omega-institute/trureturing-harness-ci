@@ -2,7 +2,7 @@
 use sha2::{Digest, Sha256};
 use std::{
     fs,
-    os::unix::fs::symlink,
+    os::unix::fs::{PermissionsExt, symlink},
     path::Path,
     process::{Command, Stdio},
     time::Duration,
@@ -166,6 +166,47 @@ fn main() {
     call(dir, POLICY, 1, 1, 1);
     call(dir, ROUTE, 0, 3, 0);
     write(domains, DOMAINS);
+    // A noncanonical spelling alone changes the snapshot, not the route model.
+    for text in [
+        DOMAINS.replacen("domains:", "? domains\n:", 1),
+        DOMAINS.replacen("domains:", "?\n  domains\n:", 1),
+        DOMAINS.replace("    stratum:", "    ?\n      stratum\n    :"),
+        DOMAINS.replace("text", "\",value\" # valid comment"),
+        DOMAINS.replace("text", "'? extra'"),
+    ] {
+        write(domains, &text);
+        call(dir, "", 1, 4, 1);
+        call(dir, ROUTE, 0, 3, 0);
+    }
+    for text in [
+        DOMAINS.replace("text", ",value"),
+        DOMAINS.replace("text", "]value"),
+        DOMAINS.replace("text", "}value"),
+        DOMAINS.replace("text", "? extra"),
+        DOMAINS.replace("text", "\"value\"#comment"),
+        DOMAINS.replace("text", "value\u{85}    extra"),
+        format!("--- {DOMAINS}"),
+        format!("{DOMAINS}? extra\n"),
+        format!("{DOMAINS}    ? extra\n"),
+        format!("{DOMAINS}? extra\n...\n"),
+    ] {
+        write(domains, &text);
+        call(dir, "", 1, 4, 4);
+        call(dir, ROUTE, 1, 3, 3);
+    }
+    write(domains, DOMAINS);
+    let meta = dir.join("Meta");
+    let original = fs::metadata(&meta).unwrap().permissions();
+    fs::set_permissions(&meta, fs::Permissions::from_mode(0o111)).unwrap();
+    call(dir, "", 0, 4, 0);
+    fs::set_permissions(&meta, original).unwrap();
+    let moved = dir.join("moved");
+    fs::rename(&meta, &moved).unwrap();
+    symlink("moved", &meta).unwrap();
+    call(dir, "", 1, 4, 4);
+    fs::remove_file(&meta).unwrap();
+    fs::rename(moved, &meta).unwrap();
+    call(dir, "", 0, 4, 0);
     for (pattern, bad) in [
         ("Chronicle/**/*.md", 1),
         ("Papers/recipes/D5-P001.yaml", 1),

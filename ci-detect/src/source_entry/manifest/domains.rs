@@ -1,6 +1,6 @@
 //! Validate the whole vocabulary's syntax before identity and canonicalization.
 use super::{
-    Result, decisions, ordinal, policy,
+    Result, VocabularySyntax, decisions, ordinal, policy,
     yaml::{Document, Node},
 };
 use indexmap::IndexMap;
@@ -55,11 +55,14 @@ fn mapping<'a>(
 
 #[cfg(test)]
 pub(super) fn parse(text: &str) -> Result<HashMap<String, i32>> {
-    parse_with_bytes(text).map(|(domains, _)| domains)
+    parse_with_bytes(text, VocabularySyntax::Admission).map(|(domains, _)| domains)
 }
 
-pub(super) fn parse_with_bytes(text: &str) -> Result<(HashMap<String, i32>, Vec<u8>)> {
-    let doc = Document::parse(text)?;
+pub(super) fn parse_with_bytes(
+    text: &str,
+    syntax: VocabularySyntax,
+) -> Result<(HashMap<String, i32>, Vec<u8>)> {
+    let doc = Document::parse(text, syntax)?;
     let root = mapping(
         &doc,
         &doc.nodes[doc.root],
