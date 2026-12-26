@@ -232,7 +232,15 @@ pub fn summarize(rows: &[State]) -> (s: Summary)
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub enum FailureKind { Assertion, InvalidOperation, ArgumentOutOfRange, UnsupportedSyntax, DecoderFallback }
+pub enum FailureKind {
+    Assertion,
+    InvalidOperation,
+    ArgumentOutOfRange,
+    UnsupportedSyntax,
+    DecoderFallback,
+    /// An ordinary xUnit fact or theory threw Xunit.SkipException. Supply its raw reason.
+    SkipException,
+}
 
 #[derive(Debug)]
 pub enum Outcome {
@@ -242,6 +250,21 @@ pub enum Outcome {
 }
 
 impl Outcome {
+    /// The adapter includes the exception type for an unhandled skip.
+    pub(crate) fn message_prefix(&self) -> (prefix: &'static str)
+        ensures
+            match self {
+                Outcome::Failed { kind: FailureKind::SkipException, .. } =>
+                    prefix@ == "Xunit.SkipException : "@,
+                _ => prefix@ == ""@,
+            },
+    {
+        match self {
+            Outcome::Failed { kind: FailureKind::SkipException, .. } => "Xunit.SkipException : ",
+            _ => "",
+        }
+    }
+
     pub fn state(&self) -> (s: State)
         ensures
             (s is Passed) == (self is Passed),
