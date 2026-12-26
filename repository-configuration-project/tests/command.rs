@@ -216,6 +216,19 @@ fn main() {
     }
     // A single successful route must not conceal a policy load failure.
     for (source, valid) in [
+        (
+            "domains:\n  A: {stratum: S2, definition: one\n  \ttwo}\n".to_owned(),
+            false,
+        ),
+        (
+            "domains:\n  A: {stratum: S2, definition: one\n   \ttwo}\n".to_owned(),
+            true,
+        ),
+        (flow("one\n\t, "), false),
+        (flow("one\ttwo"), true),
+        (flow("'one'\n\t, "), true),
+        (DOMAINS.replace("text", "one\n    \ttwo"), false),
+        (DOMAINS.replace("text", "one\n     \ttwo"), true),
         (flow("-"), false),
         (flow("-, "), false),
         (flow("-- text"), true),

@@ -146,6 +146,19 @@ struct Reader<'a> {
 fn white(s: &str) -> &str {
     s.trim_start_matches([' ', '\t'])
 }
+
+// A tab may separate content only after spaces have satisfied the enclosing
+// block's indentation. Check before skipping a blank line or a flow delimiter.
+fn plain_continuation(raw: &str, parent: Option<usize>) -> Result<&str> {
+    let rest = raw.trim_start_matches(' ');
+    if rest.starts_with('\t') && parent.is_some_and(|depth| raw.len() - rest.len() <= depth) {
+        return Err(
+            "While scanning a plain scalar, found a tab character that violate indentation.".into(),
+        );
+    }
+    Ok(white(rest))
+}
+
 fn empty(s: &str) -> bool {
     s.is_empty() || s.starts_with('#')
 }
@@ -564,7 +577,11 @@ impl<'a> Reader<'a> {
         let mut blanks = 0;
         while let Some(&line) = self.lines.peek() {
             let raw = line.trim_end_matches('\n');
-            let text = raw.trim_start_matches(' ');
+            let text = if self.doc.syntax == VocabularySyntax::RepositoryConfiguration {
+                plain_continuation(raw, parent)?
+            } else {
+                raw.trim_start_matches(' ')
+            };
             if text.is_empty() {
                 self.lines.next();
                 blanks += 1;
@@ -754,21 +771,23 @@ impl<'a> Reader<'a> {
     }
 
     fn spacing(&mut self, mut s: &'a str, parent: Option<usize>, plain: bool) -> Result<&'a str> {
+        let continuation = plain && self.doc.syntax == VocabularySyntax::RepositoryConfiguration;
         s = white(s);
         while empty(s) {
             // A comment ends a plain token. The enclosing flow state will
             // consume it and require a separator before any further value.
-            if plain
-                && self.doc.syntax == VocabularySyntax::RepositoryConfiguration
-                && s.starts_with('#')
-            {
+            if continuation && s.starts_with('#') {
                 break;
             }
             let Some(line) = self.lines.next() else {
                 return Ok("");
             };
             let raw = line.trim_end_matches('\n');
-            s = white(raw);
+            s = if continuation {
+                plain_continuation(raw, parent)?
+            } else {
+                white(raw)
+            };
             if let (Some(a), Some(depth)) = (&mut self.actions, parent)
                 && !empty(s)
                 && !s.starts_with([']', '}', ','])
@@ -1059,6 +1078,40 @@ mod tests {
     }
 
     #[test]
+    fn configuration_plain_tabs_require_the_minimum_spaces_first() {
+        use super::{Document, Node, VocabularySyntax::RepositoryConfiguration};
+        for br in ["\n", "\r\n", "\u{85}", "\u{2028}", "\u{2029}"] {
+            for (prefix, suffix, depth) in [
+                ("domains:\n  A:\n    definition: ", "", 4),
+                ("domains:\n  A: {definition: ", "}", 2),
+            ] {
+                for spaces in [0, depth, depth + 1, depth + 2] {
+                    let padding = " ".repeat(spaces);
+                    let input = format!("{prefix}one{br}{padding}\t  two{suffix}");
+                    let doc = Document::parse(&input, RepositoryConfiguration);
+                    if spaces <= depth {
+                        assert!(doc.is_err(), "{input:?}");
+                    } else {
+                        let join = if matches!(br, "\u{2028}" | "\u{2029}") {
+                            br
+                        } else {
+                            " "
+                        };
+                        let expected = format!("one{join}two");
+                        assert!(
+                            doc.unwrap()
+                                .nodes
+                                .iter()
+                                .any(|node| matches!(node, Node::Scalar(s) if *s == expected)),
+                            "{input:?}"
+                        );
+                    }
+                }
+            }
+        }
+    }
+
+    #[test]
     fn configuration_flow_tokens_preserve_breaks_and_end_at_comments() {
         use super::{Document, Node, VocabularySyntax};
         for (input, expected) in [
@@ -1072,6 +1125,15 @@ mod tests {
             ("one\n  - two", Some("one - two")),
             ("one\n  ? two", Some("one ? two")),
             ("one#two", Some("one#two")),
+            ("one\ttwo", Some("one\ttwo")),
+            ("one\n\t  two", None),
+            ("one\n\t\n  two", None),
+            ("one\n\t, ", None),
+            ("one\n\t", None),
+            ("one\n \t, ", Some("one")),
+            ("one\n \t", Some("one")),
+            ("one # end\n\t, ", Some("one")),
+            ("\"one\"\n\t, ", Some("one")),
         ] {
             let text = format!("root: {{key: {input}}}");
             let doc = Document::parse(&text, VocabularySyntax::RepositoryConfiguration);
