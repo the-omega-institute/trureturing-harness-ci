@@ -6825,6 +6825,135 @@
           "to": "test:ci-detect-tests"
         }
       ]
+    },
+    {
+      "path": ".github/workflows/release-deployment.yml",
+      "owner": "host",
+      "surface": "product",
+      "cost": "unmeasured",
+      "edges": []
+    },
+    {
+      "path": "release-deployment/.gitignore",
+      "owner": "host",
+      "surface": "product",
+      "cost": "unmeasured",
+      "edges": []
+    },
+    {
+      "path": "release-deployment/Cargo.lock",
+      "owner": "release-deployment",
+      "surface": "product",
+      "cost": "unmeasured",
+      "edges": [
+        {
+          "kind": "test-execution",
+          "to": "test:release-deployment-tests"
+        }
+      ]
+    },
+    {
+      "path": "release-deployment/Cargo.toml",
+      "owner": "release-deployment",
+      "surface": "product",
+      "cost": "unmeasured",
+      "edges": [
+        {
+          "kind": "test-execution",
+          "to": "test:release-deployment-tests"
+        }
+      ]
+    },
+    {
+      "path": "release-deployment/README.md",
+      "owner": "host",
+      "surface": "documentation",
+      "cost": "unmeasured",
+      "edges": []
+    },
+    {
+      "path": "release-deployment/rust-toolchain.toml",
+      "owner": "release-deployment",
+      "surface": "product",
+      "cost": "unmeasured",
+      "edges": [
+        {
+          "kind": "test-execution",
+          "to": "test:release-deployment-tests"
+        }
+      ]
+    },
+    {
+      "path": "release-deployment/src/api.rs",
+      "owner": "release-deployment",
+      "surface": "product",
+      "cost": "unmeasured",
+      "edges": [
+        {
+          "kind": "test-execution",
+          "to": "test:release-deployment-tests"
+        }
+      ]
+    },
+    {
+      "path": "release-deployment/src/history.rs",
+      "owner": "release-deployment",
+      "surface": "product",
+      "cost": "unmeasured",
+      "edges": [
+        {
+          "kind": "test-execution",
+          "to": "test:release-deployment-tests"
+        }
+      ]
+    },
+    {
+      "path": "release-deployment/src/main.rs",
+      "owner": "release-deployment",
+      "surface": "product",
+      "cost": "unmeasured",
+      "edges": [
+        {
+          "kind": "test-execution",
+          "to": "test:release-deployment-tests"
+        }
+      ]
+    },
+    {
+      "path": "release-deployment/src/policy.rs",
+      "owner": "release-deployment",
+      "surface": "product",
+      "cost": "unmeasured",
+      "edges": [
+        {
+          "kind": "test-execution",
+          "to": "test:release-deployment-tests"
+        }
+      ]
+    },
+    {
+      "path": "release-deployment/src/tests.rs",
+      "owner": "release-deployment-tests",
+      "surface": "product",
+      "cost": "unmeasured",
+      "edges": [
+        {
+          "kind": "test-execution",
+          "to": "test:release-deployment-tests"
+        }
+      ]
+    },
+    {
+      "path": "release-deployment/tests/deployment.rs",
+      "owner": "release-deployment-tests",
+      "surface": "product",
+      "cost": "unmeasured",
+      "edges": [
+        {
+          "kind": "test-execution",
+          "to": "test:release-deployment-tests"
+        }
+      ]
     }
   ],
   "project_edges": [],
@@ -6940,6 +7069,13 @@
       ],
       "timeout_seconds": 600,
       "output_limit_bytes": 2097152
+    },
+    "test:release-deployment-tests": {
+      "operations": [
+        "test.release-deployment"
+      ],
+      "timeout_seconds": 600,
+      "output_limit_bytes": 2097152
     }
   },
   "cost_models": {
@@ -7014,6 +7150,10 @@
     },
     {
       "test": "admission-check-fast-tests",
+      "cost": "unmeasured"
+    },
+    {
+      "test": "release-deployment-tests",
       "cost": "unmeasured"
     }
   ]

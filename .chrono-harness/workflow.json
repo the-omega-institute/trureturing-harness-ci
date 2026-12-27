@@ -33,7 +33,8 @@
       "check-fast-capacity-tests",
       "admission-selftest-tests",
       "check-fast-policy-tests",
-      "admission-check-fast-tests"
+      "admission-check-fast-tests",
+      "release-deployment-tests"
     ],
     "bind": [
       "base",
