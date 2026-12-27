@@ -159,6 +159,7 @@ pub(super) struct RegistryInputs<'a> {
     pub lean_report: bool,
     pub reg_inspector: bool,
     pub omega_release: bool,
+    pub omega_path_rejected: bool,
     pub admission: bool,
     pub gate_authority: bool,
     pub headroom: Option<&'static str>,
@@ -374,6 +375,15 @@ pub(super) fn inspect_verifiers(
     findings: &mut Vec<Finding>,
 ) {
     use crate::policy::DataVerifier;
+    // A declaration cannot opt out of the path requirement by changing its kind.
+    if registry_inputs.omega_path_rejected {
+        add(
+            findings,
+            "FILEMAP-DATA-VERIFIER",
+            super::omega_release::DATA,
+            "expected a unique literal judge data registration with a verified OmegaMathRelease executable",
+        );
+    }
     let scoped_lean_program =
         scoped_lean_source && manifest.registered_judge_program(compiled_judge::SOURCE);
     for entry in manifest
@@ -414,10 +424,12 @@ pub(super) fn inspect_verifiers(
                 !general && RULE.is_match(name),
             )
         };
-        if !entry
-            .verifiers
-            .iter()
-            .any(|name| matches!(resolve(name), DataVerifier::Resolved))
+        let reported = registry_inputs.omega_path_rejected && path == super::omega_release::DATA;
+        if !reported
+            && !entry
+                .verifiers
+                .iter()
+                .any(|name| matches!(resolve(name), DataVerifier::Resolved))
         {
             add(
                 findings,

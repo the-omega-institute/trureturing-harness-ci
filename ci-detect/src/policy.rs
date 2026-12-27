@@ -491,6 +491,21 @@ pub fn filemap_scribe_report_role(
             || (same_bytes(name.as_bytes(), "StatementProjectionReconciliation".as_bytes()) && same_bytes(field.as_bytes(), "consumed_by".as_bytes())))
 }
 
+/// None denotes an absent path. A present file with no declaration has Some(0).
+pub fn filemap_omega_path_rejected(
+    in_scope: bool, matches: Option<usize>, pattern: &str, data: bool, judge: bool, verified: bool,
+) -> (rejected: bool)
+    ensures rejected == (in_scope && matches.is_some() && !(matches.unwrap() == 1
+        && pattern.spec_bytes() == "Meta/omegamath-release.json".spec_bytes()
+        && data && judge && verified)),
+{
+    match matches {
+        None => false,
+        Some(count) => in_scope && (count != 1 || !data || !judge || !verified
+            || !same_bytes(pattern.as_bytes(), "Meta/omegamath-release.json".as_bytes())),
+    }
+}
+
 pub fn filemap_omega_registration(
     disposition: &str, unlinked: bool, verifiers: &[String], profile: bool,
 ) -> (selected: bool)

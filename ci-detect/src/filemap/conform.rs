@@ -144,6 +144,20 @@ impl<'a> Candidate<'a> {
         &self.matches[path]
     }
 
+    fn omega_path_rejected(&self, verified: bool) -> bool {
+        let path = super::omega_release::DATA;
+        let matches = self.matches.get(path);
+        let entry = matches.and_then(|entries| entries.first().copied());
+        policy::filemap_omega_path_rejected(
+            self.scope.includes(path),
+            matches.map(Vec::len),
+            entry.map_or("", Entry::pattern),
+            entry.is_some_and(|entry| entry.kind == Kind::Data),
+            entry.is_some_and(|entry| entry.plane == Plane::Judge),
+            verified,
+        )
+    }
+
     pub(super) fn registered_judge_data(&self, path: &str) -> Option<&Entry> {
         let row = self.by_path.get(path)?;
         if row.kind != FileKind::Regular
@@ -694,8 +708,10 @@ pub(super) fn inspect(
         ) && entry.verifies("lean-inspector")
     }) && lean_report::reg_inspector_selected(candidate.registry, worktree)?;
     let (counts, headroom) = super::headroom::observe(&candidate)?;
+    let omega_release = super::omega_release::selected(&candidate)?;
     let registry_inputs = super::actors::RegistryInputs {
-        omega_release: super::omega_release::selected(&candidate)?,
+        omega_release,
+        omega_path_rejected: candidate.omega_path_rejected(omega_release),
         headroom: policy::filemap_verified_headroom(
             counts,
             matches!(headroom, admission::Observation::Verified),
@@ -1111,11 +1127,15 @@ mod tests {
         };
         let findings = |registry: &Registry, selected, path: &str| {
             let mut findings = Vec::new();
+            let inventory = [row(DATA), row(PROFILE)];
+            let scope = Scope::WHOLE_TREE;
+            let candidate = Candidate::new(registry, &inventory, &scope);
             actors::inspect_verifiers(
                 registry,
                 &HashSet::from(["ScribeCompiler", "ScribeEmitter"]),
                 &actors::RegistryInputs {
                     omega_release: selected,
+                    omega_path_rejected: candidate.omega_path_rejected(selected),
                     ..Default::default()
                 },
                 false,
@@ -1178,9 +1198,52 @@ mod tests {
             "ScribeEmitter".into(),
         ];
         assert!(findings(&registry, false, "Meta/other.json").is_empty());
+        registry.entries[0] = program(DATA);
+        for verifier in ["repository-policy", "ScribeEmitter", "OmegaMathRelease"] {
+            registry.entries[0].verifiers = vec![verifier.into()];
+            assert!(!registered(&registry, &rows));
+            assert_eq!(findings(&registry, false, DATA), ["FILEMAP-DATA-VERIFIER"]);
+        }
         registry.entries[0] = release(DATA);
         assert!(registered(&registry, &rows));
         assert!(findings(&registry, true, DATA).is_empty());
+    }
+
+    #[test]
+    fn omega_release_path_requires_one_literal_judge_data_match_in_scope() {
+        use super::super::omega_release::DATA;
+        let mut scope = Scope::WHOLE_TREE;
+        scope.actors = false;
+        scope.paths = Some(HashSet::from([DATA.to_owned()]));
+        let mut registry = Registry {
+            entries: vec![],
+            residence_violations: 0,
+            evidence: vec![],
+            documents: vec![],
+        };
+        let mut rows = [row(DATA)];
+        let rejected = |registry: &Registry, rows: &[WorktreeRow], scope: &Scope, verified| {
+            Candidate::new(registry, rows, scope).omega_path_rejected(verified)
+        };
+        assert!(!rejected(&registry, &[], &scope, false));
+        assert!(rejected(&registry, &rows, &scope, true));
+        registry.entries.push(data("Meta/*.json"));
+        assert!(rejected(&registry, &rows, &scope, true));
+        registry.entries.insert(0, data(DATA));
+        assert!(rejected(&registry, &rows, &scope, true));
+        registry.entries.pop();
+        registry.entries[0].plane = Plane::Content;
+        assert!(rejected(&registry, &rows, &scope, true));
+        registry.entries[0].plane = Plane::Judge;
+        assert!(!rejected(&registry, &rows, &scope, true));
+        assert!(rejected(&registry, &rows, &scope, false));
+        registry.entries[0].kind = Kind::Program;
+        assert!(rejected(&registry, &rows, &scope, true));
+        rows[0].effective_mode = None;
+        rows[0].kind = FileKind::Absent;
+        assert!(!rejected(&registry, &rows, &scope, false));
+        scope.paths = Some(HashSet::from(["Meta/other.json".to_owned()]));
+        assert!(!rejected(&registry, &[row(DATA)], &scope, false));
     }
 
     #[test]
