@@ -88,6 +88,7 @@ impl Release<'_> {
     }
 
     pub(super) fn recover(&self, api: &mut impl Api, runs: &Runs) -> Result<()> {
+        let mut deferred = None;
         let entries: Vec<_> = runs.iter().collect();
         for batch in entries.chunks(50) {
             let mut query = String::from("{ ");
@@ -141,13 +142,28 @@ impl Release<'_> {
                                 .to_ascii_lowercase()
                         })
                         .unwrap_or_default();
-                    if policy::pending(self.publisher.current, key, &latest) {
-                        self.reconcile(api, key, history, existing, &latest)?;
+                    if policy::pending(self.publisher.current, key, &latest)
+                        && let Err(error) = self.reconcile(api, key, history, existing, &latest)
+                    {
+                        // A shared failure stops the scan. An attempt-specific failure
+                        // gets one warning per activation and no immediate retry.
+                        if matches!(
+                            error,
+                            Error::Transport(_)
+                                | Error::InvalidLimit
+                                | Error::Api {
+                                    fault: policy::Fault::Limited,
+                                    ..
+                                }
+                        ) {
+                            return Err(error);
+                        }
+                        deferred.get_or_insert(error);
                     }
                 }
             }
         }
-        Ok(())
+        deferred.map_or(Ok(()), Err)
     }
 
     fn reconcile(

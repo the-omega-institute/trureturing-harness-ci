@@ -427,6 +427,50 @@ pub fn work(owner: Workflow, key: Attempt, job: Attempt, runner: u64, name: &str
     }
 }
 
+// An empty pin output denotes no start. Nonempty outputs are canonical
+// positive decimal attempt numbers. Invalid prefixes remain invalid.
+pub open spec fn marker_value(bytes: Seq<u8>, n: nat) -> int
+    recommends n <= bytes.len(),
+    decreases n,
+{
+    if n == 0 { 0 } else {
+        let previous = marker_value(bytes, (n - 1) as nat);
+        let digit = bytes[n - 1] as int - 48;
+        let value = previous * 10 + digit;
+        if previous < 0 || !(0 <= digit <= 9) || !(1 <= value <= 9007199254740991) {
+            -1
+        } else { value }
+    }
+}
+
+// None rejects the handoff. Only a start in this exact attempt forbids allocation.
+pub fn finish_guard(current: u64, marker: &[u8]) -> (guard: Option<bool>)
+    ensures
+        (guard == Some(true)) == (0 < current && marker_value(marker@, marker@.len()) == current),
+        (guard == Some(false)) == (0 <= marker_value(marker@, marker@.len()) < current),
+        guard.is_none() == (current == 0 || marker_value(marker@, marker@.len()) < 0
+            || marker_value(marker@, marker@.len()) > current),
+{
+    let mut value = 0i64;
+    let mut i = 0;
+    while i < marker.len()
+        invariant
+            i <= marker.len(),
+            -1 <= value <= 9007199254740991,
+            value == marker_value(marker@, i as nat),
+        decreases marker.len() - i,
+    {
+        let digit = marker[i] as i64 - 48;
+        let next = value * 10 + digit;
+        value = if value < 0 || !matches!(digit, 0..=9) || !matches!(next, 1..=9007199254740991) {
+            -1
+        } else { next };
+        i += 1;
+    }
+    if current == 0 || value < 0 || value as u64 > current { None }
+    else { Some(value as u64 == current) }
+}
+
 #[derive(Debug, Copy, Clone, PartialEq, Eq)]
 pub enum Action { Use(u64), Create, Reread, Conflict }
 
@@ -447,14 +491,15 @@ pub fn resolve(source: &str, pinned: &str, found: Option<u64>, create_blocked: b
 #[derive(Debug, Copy, Clone, PartialEq, Eq)]
 pub enum Fault { Permanent, Limited, Transient }
 
-pub fn classify(code: u16, limit_hint: bool, network: bool) -> (fault: Fault)
+pub fn classify(code: u16, limit_hint: bool, success: bool, network: bool) -> (fault: Fault)
     ensures
         (fault == Fault::Limited) == (code == 429 || (code == 403 && limit_hint)),
-        (fault == Fault::Transient) == ((code == 0 && network)
+        (fault == Fault::Transient) == ((!success && network && (code == 0 || 200 <= code < 300))
             || code == 500 || code == 502 || code == 503 || code == 504),
 {
     if code == 429 || (code == 403 && limit_hint) { Fault::Limited }
-    else if matches!(code, 500 | 502 | 503 | 504) || (code == 0 && network) { Fault::Transient }
+    else if matches!(code, 500 | 502 | 503 | 504)
+        || (!success && network && matches!(code, 0 | 200..=299)) { Fault::Transient }
     else { Fault::Permanent }
 }
 

@@ -3,6 +3,7 @@
 use crate::policy::{self, Fault};
 use crate::{Error, Result};
 use serde_json::Value;
+use std::borrow::Cow;
 use std::io::Write;
 use std::process::{Command, Stdio};
 use std::time::{SystemTime, UNIX_EPOCH};
@@ -56,11 +57,46 @@ impl Api for Gh {
 }
 
 pub(crate) fn parse(success: bool, stdout: &[u8], stderr: &[u8], now: u64) -> Result<Page> {
-    let output = std::str::from_utf8(stdout).map_err(|_| Error::Protocol)?;
-    let Some((headers, body)) = output
+    // A reset can split a UTF-8 sequence after the status line. Read the status
+    // before decoding JSON and never accept a repaired response as a success.
+    let output = if success {
+        Cow::Borrowed(std::str::from_utf8(stdout).map_err(|_| Error::Protocol)?)
+    } else {
+        String::from_utf8_lossy(stdout)
+    };
+    let (headers, body) = output
         .split_once("\r\n\r\n")
         .or_else(|| output.split_once("\n\n"))
-    else {
+        .unwrap_or((&output, ""));
+    let mut status = headers
+        .lines()
+        .next()
+        .unwrap_or_default()
+        .split_whitespace();
+    let code = if status
+        .next()
+        .is_some_and(|version| version.starts_with("HTTP/"))
+    {
+        status
+            .next()
+            .and_then(|s| s.parse::<u16>().ok())
+            .ok_or(Error::Protocol)?
+    } else {
+        0
+    };
+    let fields = headers
+        .lines()
+        .skip(1)
+        .filter_map(|line| line.split_once(':'));
+    let header = |name: &str| {
+        fields
+            .clone()
+            .find_map(|(key, value)| key.eq_ignore_ascii_case(name).then(|| value.trim()))
+    };
+    if !success || !(200..300).contains(&code) {
+        let retry = header("retry-after");
+        let exhausted = header("x-ratelimit-remaining") == Some("0");
+        let hint = retry.is_some() || exhausted || body.to_ascii_lowercase().contains("rate limit");
         let message = String::from_utf8_lossy(stderr).to_ascii_lowercase();
         let network = [
             "econnreset",
@@ -73,42 +109,11 @@ pub(crate) fn parse(success: bool, stdout: &[u8], stderr: &[u8], now: u64) -> Re
         ]
         .iter()
         .any(|term| message.contains(term));
-        if !success && network {
-            return Err(Error::Api {
-                code: 0,
-                fault: policy::classify(0, false, network),
-                after: None,
-                reset: 0,
-            });
+        let fault = policy::classify(code, hint, success, network);
+        if fault == Fault::Permanent && code < 400 {
+            return Err(Error::Protocol);
         }
-        return Err(Error::Protocol);
-    };
-    let mut status = headers.split_whitespace();
-    if !status
-        .next()
-        .is_some_and(|version| version.starts_with("HTTP/"))
-    {
-        return Err(Error::Protocol);
-    }
-    let code: u16 = status
-        .next()
-        .and_then(|s| s.parse().ok())
-        .ok_or(Error::Protocol)?;
-    let fields = headers
-        .lines()
-        .skip(1)
-        .filter_map(|line| line.split_once(':'));
-    let header = |name: &str| {
-        fields
-            .clone()
-            .find_map(|(key, value)| key.eq_ignore_ascii_case(name).then(|| value.trim()))
-    };
-    if !(200..300).contains(&code) {
-        let retry = header("retry-after");
-        let exhausted = header("x-ratelimit-remaining") == Some("0");
-        let hint = retry.is_some() || exhausted || body.to_ascii_lowercase().contains("rate limit");
-        let fault = policy::classify(code, hint, false);
-        let seconds = |s: &str| s.parse::<u64>().map_err(|_| Error::Protocol);
+        let seconds = |s: &str| s.parse::<u64>().map_err(|_| Error::InvalidLimit);
         let (after, reset) = if fault == Fault::Limited {
             let until = if exhausted {
                 header("x-ratelimit-reset")
@@ -130,9 +135,6 @@ pub(crate) fn parse(success: bool, stdout: &[u8], stderr: &[u8], now: u64) -> Re
             after,
             reset,
         });
-    }
-    if !success {
-        return Err(Error::Protocol);
     }
     let next = fields
         .filter(|(key, _)| key.eq_ignore_ascii_case("link"))

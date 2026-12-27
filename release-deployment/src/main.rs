@@ -26,6 +26,8 @@ enum Error {
     Conflict,
     #[error("unexpected GitHub deployment response")]
     Protocol,
+    #[error("invalid GitHub rate limit headers")]
+    InvalidLimit,
     #[error("gh transport failed")]
     Transport(#[from] std::io::Error),
     #[error("GitHub API request failed (HTTP {code})")]
@@ -96,10 +98,26 @@ fn conclusion(owner: Workflow, jobs: &Value) -> Result<&'static str> {
     })
 }
 
+fn started_this_attempt(jobs: &Value, current: u64) -> Result<bool> {
+    let marker = match jobs["pin"].get("outputs") {
+        None => "",
+        Some(outputs) => match outputs
+            .as_object()
+            .ok_or(Error::Jobs)?
+            .get("deployment_attempt")
+        {
+            None => "",
+            Some(value) => value.as_str().ok_or(Error::Jobs)?,
+        },
+    };
+    policy::finish_guard(current, marker.as_bytes()).ok_or(Error::Jobs)
+}
+
 struct Release<'a> {
     publisher: Publisher<'a>,
     owner: Workflow,
     conclusion: &'static str,
+    started_this_attempt: bool,
 }
 
 impl Release<'_> {
@@ -202,7 +220,7 @@ impl Release<'_> {
 
     fn track(&self, api: &mut impl Api, sleep: impl Fn(Duration)) -> Result<()> {
         let start = Instant::now();
-        let mut create_blocked = false;
+        let mut create_blocked = self.started_this_attempt;
         let mut round = 0;
         loop {
             let Err(error) = self.record(api, &mut create_blocked) else {
@@ -245,19 +263,21 @@ fn run() -> Result<()> {
         source: &read("RELEASE_SOURCE")?,
     };
     let owner = policy::admit(&publisher).ok_or(Error::Publisher)?;
-    let conclusion = if finish {
+    let (conclusion, started_this_attempt) = if finish {
         let input = env::var("RELEASE_JOBS").map_err(|_| Error::Jobs)?;
-        conclusion(
-            owner,
-            &serde_json::from_str(&input).map_err(|_| Error::Jobs)?,
-        )?
+        let jobs = serde_json::from_str(&input).map_err(|_| Error::Jobs)?;
+        (
+            conclusion(owner, &jobs)?,
+            started_this_attempt(&jobs, publisher.current.number)?,
+        )
     } else {
-        ""
+        ("", false)
     };
     Release {
         publisher,
         owner,
         conclusion,
+        started_this_attempt,
     }
     .track(&mut Gh, std::thread::sleep)
 }
