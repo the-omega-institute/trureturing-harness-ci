@@ -7,6 +7,32 @@ use vstd::{prelude::*, string::StringSliceAdditionalSpecFns};
 
 verus! {
 
+// UTF-8 is injective. Compare the original bytes without allocating or normalizing.
+fn same(a: &str, b: &str) -> (equal: bool)
+    ensures equal == (a@ == b@),
+{
+    proof {
+        vstd::utf8::encode_utf8_decode_utf8(a@);
+        vstd::utf8::encode_utf8_decode_utf8(b@);
+    }
+    let x = a.as_bytes();
+    let y = b.as_bytes();
+    if x.len() != y.len() { return false; }
+    let mut i = 0;
+    while i < x.len()
+        invariant
+            (x@ == y@) == (a@ == b@),
+            i <= x.len(), x.len() == y.len(),
+            forall|j: int| 0 <= j < i ==> #[trigger] x@[j] == y@[j],
+        decreases x.len() - i,
+    {
+        if x[i] != y[i] { return false; }
+        i += 1;
+    }
+    assert(x@ =~= y@);
+    true
+}
+
 #[derive(Debug, Copy, Clone, PartialEq, Eq)]
 pub enum Workflow { Cache, Truth }
 
@@ -71,6 +97,19 @@ pub open spec fn protected(p: Publisher) -> bool {
     && sha(p.source.spec_bytes())
 }
 
+proof fn distinct_descriptions()
+    ensures
+        "Cache Release Publish"@ != "DAG and truth release"@,
+        "Cache Release Publish"@ != "Cache Release Publish (writer v2)"@,
+        "DAG and truth release"@ != "Cache Release Publish (writer v2)"@,
+{
+    reveal_strlit("Cache Release Publish");
+    reveal_strlit("DAG and truth release");
+    reveal_strlit("Cache Release Publish (writer v2)");
+    assert("Cache Release Publish"@.len() != "Cache Release Publish (writer v2)"@.len());
+    assert("Cache Release Publish"@[0] != "DAG and truth release"@[0]);
+}
+
 pub fn admit(p: &Publisher) -> (owner: Option<Workflow>)
     ensures
         (owner == Some(Workflow::Cache)) == (protected(*p)
@@ -82,18 +121,19 @@ pub fn admit(p: &Publisher) -> (owner: Option<Workflow>)
             && p.workflow_ref@ == "the-omega-institute/trureturing/.github/workflows/truth-release-publish.yml@refs/heads/dev"@
             && p.event@ == "workflow_run"@),
 {
-    if p.repository != "the-omega-institute/trureturing" || p.server != "https://github.com"
-        || p.git_ref != "refs/heads/dev" || p.protected != "true"
+    proof { distinct_descriptions(); }
+    if !same(p.repository, "the-omega-institute/trureturing") || !same(p.server, "https://github.com")
+        || !same(p.git_ref, "refs/heads/dev") || !same(p.protected, "true")
         || !valid_id(p.current.run) || !valid_id(p.current.number) || !valid_source(p.source.as_bytes()) {
         return None;
     }
-    if p.name == "Cache Release Publish"
-        && p.workflow_ref == "the-omega-institute/trureturing/.github/workflows/cache-release-publish.yml@refs/heads/dev"
-        && (p.event == "push" || p.event == "schedule" || p.event == "workflow_dispatch") {
+    if same(p.name, "Cache Release Publish")
+        && same(p.workflow_ref, "the-omega-institute/trureturing/.github/workflows/cache-release-publish.yml@refs/heads/dev")
+        && (same(p.event, "push") || same(p.event, "schedule") || same(p.event, "workflow_dispatch")) {
         Some(Workflow::Cache)
-    } else if p.name == "DAG and truth release"
-        && p.workflow_ref == "the-omega-institute/trureturing/.github/workflows/truth-release-publish.yml@refs/heads/dev"
-        && p.event == "workflow_run" {
+    } else if same(p.name, "DAG and truth release")
+        && same(p.workflow_ref, "the-omega-institute/trureturing/.github/workflows/truth-release-publish.yml@refs/heads/dev")
+        && same(p.event, "workflow_run") {
         Some(Workflow::Truth)
     } else {
         None
@@ -103,6 +143,20 @@ pub fn admit(p: &Publisher) -> (owner: Option<Workflow>)
 #[derive(Debug, Copy, Clone, PartialEq, Eq)]
 pub enum Job { Success, Failure, Skipped, Cancelled }
 
+proof fn distinct_results()
+    ensures
+        "success"@ != "failure"@, "success"@ != "cancelled"@,
+        "failure"@ != "cancelled"@, "success"@ != "skipped"@,
+        "failure"@ != "skipped"@, "cancelled"@ != "skipped"@,
+{
+    reveal_strlit("success");
+    reveal_strlit("failure");
+    reveal_strlit("cancelled");
+    reveal_strlit("skipped");
+    assert("success"@[1] != "skipped"@[1]);
+    assert("success"@[0] != "failure"@[0]);
+}
+
 pub fn job(s: &str) -> (j: Option<Job>)
     ensures
         (j == Some(Job::Success)) == (s@ == "success"@),
@@ -110,10 +164,11 @@ pub fn job(s: &str) -> (j: Option<Job>)
         (j == Some(Job::Skipped)) == (s@ == "skipped"@),
         (j == Some(Job::Cancelled)) == (s@ == "cancelled"@),
 {
-    if s == "success" { Some(Job::Success) }
-    else if s == "failure" { Some(Job::Failure) }
-    else if s == "skipped" { Some(Job::Skipped) }
-    else if s == "cancelled" { Some(Job::Cancelled) }
+    proof { distinct_results(); }
+    if same(s, "success") { Some(Job::Success) }
+    else if same(s, "failure") { Some(Job::Failure) }
+    else if same(s, "skipped") { Some(Job::Skipped) }
+    else if same(s, "cancelled") { Some(Job::Cancelled) }
     else { None }
 }
 
@@ -128,6 +183,7 @@ pub fn cache_result(pin: Job, plan: Job, prepare: Job, coordinate: Job, finish: 
             && (coordinate == Job::Success || coordinate == Job::Skipped)),
         result@ == "success"@ || result@ == "cancelled"@ || result@ == "failure"@,
 {
+    proof { distinct_results(); }
     if matches!(pin, Job::Cancelled) || matches!(plan, Job::Cancelled)
         || matches!(prepare, Job::Cancelled) || matches!(coordinate, Job::Cancelled)
         || matches!(finish, Job::Cancelled) {
@@ -152,6 +208,7 @@ pub fn truth_result(pin: Job, older: bool, older_build: Job, older_publish: Job,
             && (!older || (older_build == Job::Success && older_publish == Job::Success))),
         result@ == "success"@ || result@ == "cancelled"@ || result@ == "failure"@,
 {
+    proof { distinct_results(); }
     if matches!(pin, Job::Cancelled) || matches!(build, Job::Cancelled)
         || matches!(publish, Job::Cancelled) || (older
             && (matches!(older_build, Job::Cancelled) || matches!(older_publish, Job::Cancelled))) {
@@ -172,7 +229,13 @@ pub open spec fn terminal_state(s: Seq<char>) -> bool {
 fn terminal(s: &str) -> (done: bool)
     ensures done == terminal_state(s@),
 {
-    s == "success" || s == "failure" || s == "inactive" || s == "error"
+    same(s, "success") || same(s, "failure") || same(s, "inactive") || same(s, "error")
+}
+
+proof fn empty_utf8(s: &str)
+    ensures (s@.len() == 0) == (s.spec_bytes().len() == 0),
+{
+    vstd::utf8::encode_utf8_decode_utf8(s@);
 }
 
 pub fn status(latest: &str, conclusion: &str) -> (write: Option<&'static str>)
@@ -186,13 +249,14 @@ pub fn status(latest: &str, conclusion: &str) -> (write: Option<&'static str>)
             else if conclusion@ == "success"@ || conclusion@ == "failure"@ { conclusion@ }
             else { "error"@ }),
 {
+    proof { empty_utf8(conclusion); }
     let state = if conclusion.is_empty() {
         if terminal(latest) { return None; }
         "in_progress"
-    } else if conclusion == "success" { "success" }
-    else if conclusion == "failure" { "failure" }
+    } else if same(conclusion, "success") { "success" }
+    else if same(conclusion, "failure") { "failure" }
     else { "error" };
-    if state == latest { None } else { Some(state) }
+    if same(state, latest) { None } else { Some(state) }
 }
 
 // Cache's original observer and loning share one description on subsequent attempts.
@@ -209,14 +273,20 @@ pub fn owned(owner: Workflow, creator: &str, description: &str) -> (g: Option<Ge
                 || (owner == Workflow::Truth && description@ == "DAG and truth release"@)))
             || (owner == Workflow::Cache && creator@ == "loning"@ && description@ == "Lean 编译缓存发布"@)),
 {
-    if matches!(owner, Workflow::Cache) && creator == "loning" && description == "Lean 编译缓存发布" {
+    proof {
+        distinct_descriptions();
+        reveal_strlit("loning");
+        reveal_strlit("github-actions[bot]");
+        assert("loning"@.len() != "github-actions[bot]"@.len());
+    }
+    if matches!(owner, Workflow::Cache) && same(creator, "loning") && same(description, "Lean 编译缓存发布") {
         return Some(Generation::Original);
     }
-    if creator != "github-actions[bot]" { return None; }
+    if !same(creator, "github-actions[bot]") { return None; }
     match owner {
-        Workflow::Cache if description == "Cache Release Publish (writer v2)" => Some(Generation::WriterV2),
-        Workflow::Cache if description == "Cache Release Publish" => Some(Generation::Original),
-        Workflow::Truth if description == "DAG and truth release" => Some(Generation::Original),
+        Workflow::Cache if same(description, "Cache Release Publish (writer v2)") => Some(Generation::WriterV2),
+        Workflow::Cache if same(description, "Cache Release Publish") => Some(Generation::Original),
+        Workflow::Truth if same(description, "DAG and truth release") => Some(Generation::Original),
         _ => None,
     }
 }
@@ -229,6 +299,7 @@ pub fn description(owner: Workflow, previous: Option<Generation>) -> (name: &'st
         (name@ == "Cache Release Publish (writer v2)"@) == (owner == Workflow::Cache
             && previous != Some(Generation::Original)),
 {
+    proof { distinct_descriptions(); }
     match owner {
         Workflow::Truth => "DAG and truth release",
         Workflow::Cache if matches!(previous, Some(Generation::Original)) => "Cache Release Publish",
@@ -240,7 +311,7 @@ pub fn consistent(source: &str, generation: Generation, row_sha: &str, row: Gene
                   duplicate: bool) -> (ok: bool)
     ensures ok == (!duplicate && source@ == row_sha@ && generation == row && sha(row_sha.spec_bytes())),
 {
-    !duplicate && source == row_sha && valid_source(row_sha.as_bytes())
+    !duplicate && same(source, row_sha) && valid_source(row_sha.as_bytes())
         && matches!((generation, row), (Generation::Original, Generation::Original)
             | (Generation::WriterV2, Generation::WriterV2))
 }
@@ -248,7 +319,7 @@ pub fn consistent(source: &str, generation: Generation, row_sha: &str, row: Gene
 pub fn accepted(id: u64, source: &str, returned_sha: &str) -> (ok: bool)
     ensures ok == (1 <= id <= 9007199254740991 && source@ == returned_sha@),
 {
-    valid_id(id) && source == returned_sha
+    valid_id(id) && same(source, returned_sha)
 }
 
 pub fn window(run: u64, observed: u64, first: u64, last: u64) -> (bounds: Option<(u64, u64)>)
@@ -299,17 +370,18 @@ pub fn recovery(owner: Workflow, key: Attempt, run: &Historical, existing: Optio
                 && (run.event@ == "workflow_run"@ || run.event@ == "schedule"@ || run.event@ == "workflow_dispatch"@),
         }),
 {
-    if key.run != run.key.run || key.number != run.key.number || run.branch != "dev"
-        || run.repository != "the-omega-institute/trureturing" || run.status != "completed"
+    proof { empty_utf8(run.conclusion); }
+    if key.run != run.key.run || key.number != run.key.number || !same(run.branch, "dev")
+        || !same(run.repository, "the-omega-institute/trureturing") || !same(run.status, "completed")
         || run.conclusion.is_empty() {
         return Recovery::Ignore;
     }
-    let historical = run.event == "schedule" || run.event == "workflow_dispatch";
+    let historical = same(run.event, "schedule") || same(run.event, "workflow_dispatch");
     let authorized = match owner {
-        Workflow::Cache => run.name == "Cache Release Publish"
-            && run.path == ".github/workflows/cache-release-publish.yml" && (historical || run.event == "push"),
-        Workflow::Truth => run.name == "DAG and truth release"
-            && run.path == ".github/workflows/truth-release-publish.yml" && (historical || run.event == "workflow_run"),
+        Workflow::Cache => same(run.name, "Cache Release Publish")
+            && same(run.path, ".github/workflows/cache-release-publish.yml") && (historical || same(run.event, "push")),
+        Workflow::Truth => same(run.name, "DAG and truth release")
+            && same(run.path, ".github/workflows/truth-release-publish.yml") && (historical || same(run.event, "workflow_run")),
     };
     if !authorized { Recovery::Ignore }
     else if let Some(id) = existing { Recovery::Update(id) }
@@ -349,9 +421,9 @@ pub fn work(owner: Workflow, key: Attempt, job: Attempt, runner: u64, name: &str
     if key.run != job.run || key.number != job.number || runner == 0 { return false; }
     match owner {
         Workflow::Cache => has_suffix_after(name.as_bytes(), "publish / ".as_bytes())
-            && name != "publish / pin" && name != "publish / deployment / status",
-        Workflow::Truth => name == "build" || name == "publish"
-            || name == "older-build" || name == "older-publish",
+            && !same(name, "publish / pin") && !same(name, "publish / deployment / status"),
+        Workflow::Truth => same(name, "build") || same(name, "publish")
+            || same(name, "older-build") || same(name, "older-publish"),
     }
 }
 
@@ -366,7 +438,7 @@ pub fn resolve(source: &str, pinned: &str, found: Option<u64>, create_blocked: b
         (action == Action::Reread) == (source@ == pinned@ && found.is_none() && create_blocked),
         (action == Action::Create) == (source@ == pinned@ && found.is_none() && !create_blocked),
 {
-    if source != pinned { Action::Conflict }
+    if !same(source, pinned) { Action::Conflict }
     else if let Some(id) = found { Action::Use(id) }
     else if create_blocked { Action::Reread }
     else { Action::Create }
