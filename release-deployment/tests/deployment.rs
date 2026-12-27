@@ -6,6 +6,7 @@ use std::{
     os::unix::fs::{DirBuilderExt, symlink},
     path::{Path, PathBuf},
     process::{self, Command},
+    time::{Duration, Instant},
 };
 
 const REPO: &str = "the-omega-institute/trureturing";
@@ -76,6 +77,17 @@ fn reply(code: u16, header: &str, body: Value) {
     }
 }
 
+fn truncated(status: &str, diagnostic: Option<&str>) -> ! {
+    let prefix = if status == "200 OK" { "[{" } else { "{\"id\":" };
+    print!("HTTP/2.0 {status}\r\nContent-Type: application/json\r\n\r\n{prefix}");
+    io::stdout().flush().unwrap();
+    if let Some(message) = diagnostic {
+        eprintln!("gh: {message} ({DIAGNOSTIC})");
+        process::exit(1);
+    }
+    process::exit(0);
+}
+
 fn page(path: &str, items: Vec<Value>, jobs: bool) {
     let offset = if path.ends_with("&page=2") { 100 } else { 0 };
     let header = if offset == 100 {
@@ -105,8 +117,21 @@ fn get(path: &str) {
     let list = format!("deployments?environment={environment}&task=deploy&per_page=100");
     let base = path.strip_suffix("&page=2").unwrap_or(path);
     if base == list {
+        if fault("partial-list") {
+            truncated("200 OK", Some("connection reset by peer"));
+        }
+        if fault("invalid-list") {
+            truncated("200 OK", None);
+        }
+        if fault("failed-list") {
+            truncated("200 OK", Some("invalid data"));
+        }
+        if fault("forbidden-reset") {
+            truncated("403 Forbidden", Some("connection reset by peer"));
+        }
         if Path::new("deployments").exists() && fault("visibility-lag") {
-            return reply(200, "", json!([]));
+            let visible = rows("deployments").into_iter().skip(1).collect();
+            return page(path, visible, false);
         }
         if fault("limited") {
             return reply(429, "Retry-After: 1\r\n", json!({"message":"rate limit"}));
@@ -130,6 +155,9 @@ fn get(path: &str) {
         }
         ["actions", "runs", run, "attempts", attempt] => {
             assert_eq!(base, path);
+            if (*run, *attempt) == ("100", "2") && fault("attempt-404") {
+                return reply(404, "", json!({"message":"Not Found"}));
+            }
             reply(200, "", read(&format!("attempt-{run}-{attempt}")));
         }
         [
@@ -140,6 +168,9 @@ fn get(path: &str) {
             attempt,
             "jobs?per_page=100",
         ] => {
+            if (*run, *attempt) == ("100", "2") && fault("jobs-503") {
+                return reply(503, "", json!({"message":"Service Unavailable"}));
+            }
             page(
                 path,
                 serde_json::from_value(read(&format!("jobs-{run}-{attempt}"))).unwrap(),
@@ -197,6 +228,9 @@ fn post(path: &str, body: Value) {
     append("writes", json!([path, body]));
     match path.split('/').collect::<Vec<_>>().as_slice() {
         ["deployments"] => {
+            if body["payload"]["workflow_run_id"] == 100 && fault("create-422") {
+                return reply(422, "", json!({"message":"Validation Failed"}));
+            }
             let mut all = rows("deployments");
             let id = 1000 + all.len();
             let mut row = body;
@@ -209,6 +243,12 @@ fn post(path: &str, body: Value) {
             }
             all.insert(0, row.clone());
             save("deployments", Value::Array(all));
+            if fault("partial-create") {
+                truncated("201 Created", Some("connection reset by peer"));
+            }
+            if fault("invalid-create") {
+                truncated("201 Created", None);
+            }
             if fault("lost-response") {
                 return reply(502, "", json!({"message":"Bad Gateway"}));
             }
@@ -216,6 +256,9 @@ fn post(path: &str, body: Value) {
         }
         ["deployments", id, "statuses"] => {
             save(&format!("status-{id}"), json!([body]));
+            if fault("partial-status") {
+                truncated("201 Created", Some("connection reset by peer"));
+            }
             if fault("lost-status") {
                 fs::File::create("visibility-lag").unwrap();
                 eprintln!("gh: connection reset by peer ({DIAGNOSTIC})");
@@ -329,7 +372,9 @@ impl Tracker {
         fs::write("calls", "").unwrap();
         save("writes", json!([]));
         save("batches", json!([]));
-        let defer = Path::new("defer").exists();
+        let deferred = ["defer", "attempt-404", "jobs-503", "create-422"]
+            .into_iter()
+            .find(|name| Path::new(name).exists());
         let output = cmd.envs(overrides.iter().copied()).output().unwrap();
         let calls = fs::read_to_string("calls").unwrap();
         if let Ok(error) = fs::read_to_string("unexpected") {
@@ -347,8 +392,8 @@ impl Tracker {
             let text = String::from_utf8_lossy(text);
             assert!(!text.contains(DIAGNOSTIC) && !text.contains("private-response-body"));
         }
-        if defer {
-            assert!(!Path::new("defer").exists());
+        if let Some(fault) = deferred {
+            assert!(!Path::new(fault).exists(), "missed {fault}");
             assert!(String::from_utf8_lossy(&output.stderr).contains("deferred"));
         }
         if needs.is_some() {
@@ -525,6 +570,73 @@ fn actual(wf: Workflow, run: u64, attempt: u64, conclusion: &str) -> Value {
            "event":wf.event,"status":"completed","conclusion":conclusion})
 }
 
+fn pin_handoff(tracker: &Tracker, mut jobs: Value, description: &str) {
+    let old = deployment(9, 99, OLD, BOT, description);
+    save("deployments", json!([old]));
+    save("status-9", json!([{"state":"success"}]));
+    tracker.start(1);
+    assert_eq!(
+        rows("writes"),
+        [
+            tracker.create(CURRENT, 1, SOURCE, description),
+            tracker.status(1001, CURRENT, 1, "in_progress")
+        ]
+    );
+
+    // Finish initially sees only the previous run. It must find the deployment
+    // created by start before it may record the outcome.
+    jobs["pin"]["outputs"]["deployment_attempt"] = json!("1");
+    fs::File::create("visibility-lag").unwrap();
+    let calls = tracker.run(1, Some(&jobs), &[], 0);
+    assert_eq!(
+        rows("writes"),
+        [tracker.status(1001, CURRENT, 1, "success")]
+    );
+    assert_eq!(calls.matches("deployments?environment=").count(), 2);
+
+    // A failed-jobs-only rerun inherits attempt one's pin but owns a new deployment.
+    tracker.run(2, Some(&jobs), &[], 0);
+    assert_eq!(
+        rows("writes"),
+        [
+            tracker.create(CURRENT, 2, SOURCE, description),
+            tracker.status(1002, CURRENT, 2, "success")
+        ]
+    );
+    jobs["pin"]["outputs"]["deployment_attempt"] = json!("");
+    tracker.run(3, Some(&jobs), &[], 0);
+    assert_eq!(
+        rows("writes"),
+        [
+            tracker.create(CURRENT, 3, SOURCE, description),
+            tracker.status(1003, CURRENT, 3, "success")
+        ]
+    );
+
+    // A current marker can also mean start failed before returning an ID.
+    // Exhaust the read budget without inferring that a new allocation is safe.
+    jobs["pin"]["outputs"]["deployment_attempt"] = json!("4");
+    let calls = tracker.run(4, Some(&jobs), &[], 1);
+    assert_eq!(calls.matches("deployments?environment=").count(), 4);
+    assert_eq!(calls.lines().count(), 4);
+    assert!(rows("writes").is_empty());
+
+    for invalid in [
+        json!("0"),
+        json!("01"),
+        json!("+1"),
+        json!("1 "),
+        json!("１"),
+        json!("2"),
+        json!("9007199254740992"),
+        json!(1),
+        Value::Null,
+    ] {
+        jobs["pin"]["outputs"]["deployment_attempt"] = invalid;
+        tracker.reject(Some(&jobs), &[]);
+    }
+}
+
 fn lifecycle(cache: &Tracker) {
     // The mock server commits the allocation, loses its reply and returns a stale first read.
     fs::File::create("lost-response").unwrap();
@@ -591,14 +703,55 @@ fn conflicting_history(cache: &Tracker) {
         cache.run(1, None, &[], 1);
         assert!(rows("writes").is_empty());
     }
-    save("deployments", json!([]));
-    fs::File::create("wrong-sha").unwrap();
-    cache.run(1, None, &[], 1);
-    assert_eq!(rows("writes"), [cache.create(CURRENT, 1, SOURCE, WRITER)]);
+    for fault in ["wrong-sha", "invalid-create"] {
+        save("deployments", json!([]));
+        fs::File::create(fault).unwrap();
+        let calls = cache.run(1, None, &[], 1);
+        assert_eq!(calls.lines().count(), 2);
+        assert_eq!(rows("writes"), [cache.create(CURRENT, 1, SOURCE, WRITER)]);
+    }
+}
+
+fn interrupted_body(cache: &Tracker, failure: &str, finish: bool) {
+    let mut jobs = cache_jobs();
+    if finish {
+        cache.start(1);
+        jobs["pin"]["outputs"]["deployment_attempt"] = json!("1");
+    }
+    fs::File::create(failure).unwrap();
+    let now = Instant::now();
+    let calls = cache.run(1, finish.then_some(&jobs), &[], 0);
+    assert!(
+        now.elapsed() >= Duration::from_secs(1),
+        "no backoff on {failure}"
+    );
+    assert_eq!(
+        calls.matches("deployments?environment=").count(),
+        2,
+        "{calls}"
+    );
+    assert_eq!(rows("deployments").len(), 1);
+    if finish {
+        assert_eq!(rows("writes"), [cache.status(1000, CURRENT, 1, "success")]);
+    } else {
+        assert_eq!(
+            rows("writes"),
+            [
+                cache.create(CURRENT, 1, SOURCE, WRITER),
+                cache.status(1000, CURRENT, 1, "in_progress")
+            ]
+        );
+    }
 }
 
 fn rate_limits(truth: &Tracker) {
-    for fault in ["forbidden", "beyond-deadline"] {
+    for fault in [
+        "forbidden",
+        "beyond-deadline",
+        "forbidden-reset",
+        "invalid-list",
+        "failed-list",
+    ] {
         fs::File::create(fault).unwrap();
         assert_eq!(truth.run(1, None, &[], 1).lines().count(), 1);
         assert!(rows("writes").is_empty());
@@ -664,6 +817,57 @@ fn paged_history(cache: &Tracker) {
                 .all(|batch| batch.get(format!("r{}", 300 + n)).is_none())
         );
     }
+}
+
+fn independent_runs(cache: &Tracker, failure: &str) {
+    // The older run needs a deployment. The newer one only needs its
+    // cancelled attempt closed, even if the older run cannot be repaired.
+    save(
+        "deployments",
+        json!([
+            deployment(30, CURRENT, SOURCE, BOT, WRITER),
+            deployment(10, 100, OLD, BOT, WRITER)
+        ]),
+    );
+    save("status-30", json!([{"state":"in_progress"}]));
+    save("status-10", json!([{"state":"success"}]));
+    for run in [100, CURRENT] {
+        save(&format!("r{run}"), json!({"databaseId":run,"runAttempt":2}));
+    }
+    save(
+        &format!("attempt-{CURRENT}-1"),
+        actual(CACHE, CURRENT, 1, "cancelled"),
+    );
+    save("attempt-100-2", actual(CACHE, 100, 2, "success"));
+    save(
+        "jobs-100-2",
+        json!([{"name":"publish / coordinate","run_id":100,
+                             "run_attempt":2,"runner_id":87}]),
+    );
+
+    fs::File::create(failure).unwrap();
+    let calls = cache.start(2);
+    let writes = rows("writes");
+    let current = cache.create(CURRENT, 2, SOURCE, WRITER);
+    let opened = cache.status(1002, CURRENT, 2, "in_progress");
+    let closed = cache.status(30, CURRENT, 1, "cancelled");
+    let retry = cache.create(100, 2, OLD, WRITER);
+    assert!(writes.starts_with(&[current, opened]));
+    assert!(
+        writes.contains(&closed),
+        "{failure} blocked recovery: {calls} {writes:?}"
+    );
+    let rejected = failure == "create-422";
+    assert_eq!(writes.contains(&retry), rejected);
+    assert_eq!(writes.len(), 3 + usize::from(rejected));
+
+    cache.start(2);
+    assert_eq!(
+        rows("writes"),
+        [retry, cache.status(1003, 100, 2, "success")]
+    );
+    cache.start(2);
+    assert!(rows("writes").is_empty());
 }
 
 fn job(name: &str) -> Value {
@@ -784,6 +988,23 @@ fn exercise(package: &Path) {
         exe,
         workflow: TRUTH,
     };
+    scenario("cache-pin-handoff", || {
+        pin_handoff(&cache, cache_jobs(), WRITER)
+    });
+    scenario("truth-pin-handoff", || {
+        pin_handoff(&truth, truth_jobs(), TRUTH.name)
+    });
+    for (name, failure, finish) in [
+        ("partial-status", "partial-status", true),
+        ("partial-create", "partial-create", false),
+        ("partial-list-start", "partial-list", false),
+        ("partial-list-finish", "partial-list", true),
+    ] {
+        scenario(name, || interrupted_body(&cache, failure, finish));
+    }
+    for failure in ["create-422", "attempt-404", "jobs-503"] {
+        scenario(failure, || independent_runs(&cache, failure));
+    }
     scenario("protected-publisher", || publisher_identity(&cache, &truth));
     scenario("cache-finish", || cache_conclusions(&cache));
     scenario("truth-finish", || truth_conclusions(&truth));
