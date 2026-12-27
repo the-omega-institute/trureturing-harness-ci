@@ -34,7 +34,9 @@
     "check-fast-policy",
     "check-fast-policy-tests",
     "admission-check-fast",
-    "admission-check-fast-tests"
+    "admission-check-fast-tests",
+    "release-deployment",
+    "release-deployment-tests"
   ],
   "projects": [
     {
@@ -625,6 +627,43 @@
           "argv": [
             "-c",
             "cd admission-check-fast && cargo test --locked -j2 && mkdir -p target && exec verus --crate-type=lib --no-cheating --no-external-by-default src/policy.rs -o target/libcheck_fast_suite_proof.rlib"
+          ]
+        }
+      }
+    },
+    {
+      "id": "release-deployment",
+      "kind": "production",
+      "language": "rust",
+      "root": "release-deployment",
+      "test_project": "release-deployment-tests",
+      "actions": {
+        "build": {
+          "operation": "build.release-deployment",
+          "tool": "sh",
+          "argv": [
+            "-c",
+            "cd release-deployment && exec cargo build --release --locked"
+          ]
+        }
+      }
+    },
+    {
+      "id": "release-deployment-tests",
+      "kind": "test",
+      "language": "rust",
+      "root": "release-deployment/tests",
+      "tests_for": "release-deployment",
+      "test_groups": {
+        "release-deployment-tests": "execute"
+      },
+      "actions": {
+        "execute": {
+          "operation": "test.release-deployment",
+          "tool": "sh",
+          "argv": [
+            "-c",
+            "cd release-deployment && exec cargo test --locked"
           ]
         }
       }

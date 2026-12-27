@@ -302,6 +302,12 @@
       "owner": "admission-check-fast",
       "kind": "build-output",
       "tracked": false
+    },
+    {
+      "path": "release-deployment/target/",
+      "owner": "release-deployment",
+      "kind": "build-output",
+      "tracked": false
     }
   ]
 }

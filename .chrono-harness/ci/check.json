@@ -33,7 +33,8 @@
       "check-fast-capacity/target/",
       "admission-selftest/target/",
       "check-fast-policy/target/",
-      "admission-check-fast/target/"
+      "admission-check-fast/target/",
+      "release-deployment/target/"
     ],
     "required_inputs": [
       ".chrono-harness/ci/check.json",
@@ -140,6 +141,12 @@
           "test:admission-check-fast-tests"
         ],
         "report_path": ".chrono-harness/state/admission-check-fast-tests/check.json"
+      },
+      "release-deployment-tests": {
+        "tests": [
+          "test:release-deployment-tests"
+        ],
+        "report_path": ".chrono-harness/state/release-deployment-tests/check.json"
       }
     },
     "shared_operations": {}
