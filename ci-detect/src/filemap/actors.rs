@@ -83,10 +83,6 @@ const DATA_VERIFIERS: &[(&str, &str)] = &[
         "tools/StrataLint.Engine/Snapshot/ToolsRelease.cs",
     ),
     (
-        "OmegaMathRelease",
-        ".github/scripts/verify-omegamath-release.py",
-    ),
-    (
         super::archive_paths::VERIFIER,
         "tools/scripts/worktree/lean_actions.py",
     ),
@@ -162,6 +158,7 @@ pub(super) struct RegistryInputs<'a> {
     pub engineering: bool,
     pub lean_report: bool,
     pub reg_inspector: bool,
+    pub omega_release: bool,
     pub admission: bool,
     pub gate_authority: bool,
     pub headroom: Option<&'static str>,
@@ -386,6 +383,7 @@ pub(super) fn inspect_verifiers(
         let path = entry.pattern();
         let resolves = |name: &str| {
             available.contains(name)
+                || crate::policy::filemap_omega_verifier(registry_inputs.omega_release, path, name)
                 || crate::policy::filemap_scoped_lean_verifier(
                     scoped_lean_program,
                     registry_inputs.reg_inspector,

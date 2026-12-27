@@ -695,6 +695,7 @@ pub(super) fn inspect(
     }) && lean_report::reg_inspector_selected(candidate.registry, worktree)?;
     let (counts, headroom) = super::headroom::observe(&candidate)?;
     let registry_inputs = super::actors::RegistryInputs {
+        omega_release: super::omega_release::selected(&candidate)?,
         headroom: policy::filemap_verified_headroom(
             counts,
             matches!(headroom, admission::Observation::Verified),
@@ -1081,6 +1082,83 @@ mod tests {
             link_target: None,
             published_contents: None,
         }
+    }
+
+    #[test]
+    fn omega_release_requires_a_unique_tracked_pair_and_resolves_only_its_own_data() {
+        use super::super::{actors, omega_release};
+        const DATA: &str = "Meta/omegamath-release.json";
+        const PROFILE: &str = "Meta/omegamath-verifier/mise.toml";
+        let release = |path| {
+            let mut entry = data(path);
+            entry.verifiers = vec!["OmegaMathRelease".into()];
+            entry
+        };
+        let program = |path| {
+            let mut entry = data(path);
+            entry.kind = Kind::Program;
+            entry
+        };
+        let mut registry = Registry {
+            entries: vec![release(DATA), release("Meta/other.json"), program(PROFILE)],
+            residence_violations: 0,
+            evidence: vec![],
+            documents: vec![],
+        };
+        let mut rows = [row(DATA), row(PROFILE)];
+        let registered = |registry: &Registry, rows: &[WorktreeRow]| {
+            omega_release::registered(&Candidate::new(registry, rows, &Scope::WHOLE_TREE))
+        };
+        let findings = |registry: &Registry, selected, path: &str| {
+            let mut findings = Vec::new();
+            actors::inspect_verifiers(
+                registry,
+                &HashSet::new(),
+                &actors::RegistryInputs {
+                    omega_release: selected,
+                    ..Default::default()
+                },
+                false,
+                false,
+                false,
+                false,
+                &mut findings,
+            );
+            findings
+                .into_iter()
+                .filter(|f| f.path == path)
+                .map(|f| f.code)
+                .collect::<Vec<_>>()
+        };
+        let rejected = ["FILEMAP-DATA-VERIFIER", "FILEMAP-DATA-VERIFIER-DANGLING"];
+        assert!(registered(&registry, &rows));
+        assert_eq!(findings(&registry, false, DATA), rejected);
+        assert!(findings(&registry, true, DATA).is_empty());
+        assert_eq!(findings(&registry, true, "Meta/other.json"), rejected);
+        for i in 0..2 {
+            rows[i].index_mode = None;
+            assert!(!registered(&registry, &rows));
+            rows[i].index_mode = Some(Mode::Plain);
+        }
+        for overlap in [release("Meta/*.json"), program("Meta/*/mise.toml")] {
+            registry.entries.push(overlap);
+            assert!(!registered(&registry, &rows));
+            registry.entries.pop();
+        }
+        let profile = registry.entries.pop().unwrap();
+        assert!(!registered(&registry, &rows));
+        registry.entries.push(profile);
+        registry.entries[2].plane = Plane::Content;
+        assert!(!registered(&registry, &rows));
+        registry.entries[2].plane = Plane::Judge;
+        registry.entries[0].row.runtime_disposition = "run-local".into();
+        assert!(!registered(&registry, &rows));
+        registry.entries[0] = release(DATA);
+        registry.entries[0].verifiers = vec!["OtherVerifier".into()];
+        assert!(!registered(&registry, &rows));
+        assert_eq!(findings(&registry, true, DATA), rejected);
+        registry.entries[0] = release(DATA);
+        assert!(registered(&registry, &rows));
     }
 
     #[test]

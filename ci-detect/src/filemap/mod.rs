@@ -22,6 +22,7 @@ mod lean_build;
 mod lean_report;
 mod links;
 mod materials;
+mod omega_release;
 mod paths;
 pub mod release;
 mod report_workspace;

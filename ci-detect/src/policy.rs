@@ -491,6 +491,30 @@ pub fn filemap_scribe_report_role(
             || (same_bytes(name.as_bytes(), "StatementProjectionReconciliation".as_bytes()) && same_bytes(field.as_bytes(), "consumed_by".as_bytes())))
 }
 
+pub fn filemap_omega_registration(disposition: &str, unlinked: bool, verifies: bool, profile: bool) -> (selected: bool)
+    ensures selected == (disposition.spec_bytes() == "committed-source".spec_bytes()
+        && unlinked && verifies && profile),
+{
+    profile && verifies && unlinked && same_bytes(disposition.as_bytes(), "committed-source".as_bytes())
+}
+
+pub fn filemap_omega_executable(installed: Option<&str>, issued: &str) -> (verified: bool)
+    ensures verified == (installed.is_some() && installed.unwrap().spec_bytes() == issued.spec_bytes()),
+{
+    match installed {
+        Some(digest) => same_bytes(digest.as_bytes(), issued.as_bytes()),
+        None => false,
+    }
+}
+
+pub fn filemap_omega_verifier(selected: bool, path: &str, name: &str) -> (resolved: bool)
+    ensures resolved == (selected && path.spec_bytes() == "Meta/omegamath-release.json".spec_bytes()
+        && name.spec_bytes() == "OmegaMathRelease".spec_bytes()),
+{
+    selected && same_bytes(name.as_bytes(), "OmegaMathRelease".as_bytes())
+        && same_bytes(path.as_bytes(), "Meta/omegamath-release.json".as_bytes())
+}
+
 pub fn filemap_registered_verifier(validated: bool, same_registry: bool, contract_role: bool) -> (resolved: bool)
     ensures resolved == (validated && same_registry && contract_role),
 {
