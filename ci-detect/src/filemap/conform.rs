@@ -1113,7 +1113,7 @@ mod tests {
             let mut findings = Vec::new();
             actors::inspect_verifiers(
                 registry,
-                &HashSet::new(),
+                &HashSet::from(["ScribeCompiler", "ScribeEmitter"]),
                 &actors::RegistryInputs {
                     omega_release: selected,
                     ..Default::default()
@@ -1157,8 +1157,30 @@ mod tests {
         registry.entries[0].verifiers = vec!["OtherVerifier".into()];
         assert!(!registered(&registry, &rows));
         assert_eq!(findings(&registry, true, DATA), rejected);
+        for other in ["ScribeCompiler", "ScribeEmitter", "SL-002"] {
+            registry.entries[0].verifiers = vec![other.into()];
+            assert!(!registered(&registry, &rows));
+            for selected in [false, true] {
+                assert_eq!(findings(&registry, selected, DATA), rejected);
+            }
+            registry.entries[0]
+                .verifiers
+                .insert(0, "OmegaMathRelease".into());
+            assert!(!registered(&registry, &rows));
+            assert_eq!(
+                findings(&registry, true, DATA),
+                ["FILEMAP-DATA-VERIFIER-DANGLING"]
+            );
+        }
+        registry.entries[1].verifiers = vec![
+            "SL-002".into(),
+            "ScribeCompiler".into(),
+            "ScribeEmitter".into(),
+        ];
+        assert!(findings(&registry, false, "Meta/other.json").is_empty());
         registry.entries[0] = release(DATA);
         assert!(registered(&registry, &rows));
+        assert!(findings(&registry, true, DATA).is_empty());
     }
 
     #[test]

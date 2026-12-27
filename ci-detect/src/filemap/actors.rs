@@ -373,6 +373,7 @@ pub(super) fn inspect_verifiers(
     scoped_lean_source: bool,
     findings: &mut Vec<Finding>,
 ) {
+    use crate::policy::DataVerifier;
     let scoped_lean_program =
         scoped_lean_source && manifest.registered_judge_program(compiled_judge::SOURCE);
     for entry in manifest
@@ -381,9 +382,8 @@ pub(super) fn inspect_verifiers(
         .filter(|entry| entry.kind == Kind::Data)
     {
         let path = entry.pattern();
-        let resolves = |name: &str| {
-            available.contains(name)
-                || crate::policy::filemap_omega_verifier(registry_inputs.omega_release, path, name)
+        let resolve = |name: &str| {
+            let general = available.contains(name)
                 || crate::policy::filemap_scoped_lean_verifier(
                     scoped_lean_program,
                     registry_inputs.reg_inspector,
@@ -405,9 +405,20 @@ pub(super) fn inspect_verifiers(
                     native_unit_registry,
                     path == crate::CI_UNIT_REGISTRY,
                     name == CI_UNIT_CONTRACT,
-                )
+                );
+            crate::policy::filemap_data_verifier(
+                path,
+                name,
+                registry_inputs.omega_release,
+                general,
+                !general && RULE.is_match(name),
+            )
         };
-        if !entry.verifiers.iter().any(|name| resolves(name)) {
+        if !entry
+            .verifiers
+            .iter()
+            .any(|name| matches!(resolve(name), DataVerifier::Resolved))
+        {
             add(
                 findings,
                 "FILEMAP-DATA-VERIFIER",
@@ -416,14 +427,20 @@ pub(super) fn inspect_verifiers(
             );
         }
         for name in &entry.verifiers {
-            if !resolves(name) && !RULE.is_match(name) {
+            if matches!(resolve(name), DataVerifier::Dangling) {
                 add(
                     findings,
                     "FILEMAP-DATA-VERIFIER-DANGLING",
                     path,
-                    format!(
-                        "verified_by names {name}, which is neither a known loader/schema verifier nor a rule id"
-                    ),
+                    if path == super::omega_release::DATA {
+                        format!(
+                            "verified_by names {name}, but this data requires OmegaMathRelease alone with a verified executable"
+                        )
+                    } else {
+                        format!(
+                            "verified_by names {name}, which is neither a known loader/schema verifier nor a rule id"
+                        )
+                    },
                 );
             }
         }

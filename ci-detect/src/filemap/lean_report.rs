@@ -525,11 +525,11 @@ pub(super) fn scoped_executable_with(
             .strip_suffix(b"\n")
             .filter(|line| !line.contains(&b'\n'))
             .ok_or_else(|| format!("expected one path for {program}"))?;
-        let path = Path::new(OsStr::from_bytes(line));
-        if !path.is_absolute() || path.file_name() != Some(OsStr::new(program)) {
+        // Path::file_name normalizes trailing slashes and dot components.
+        if !policy::filemap_executable_path(line, program.as_bytes()) {
             return Err(format!("expected an absolute path to {program}"));
         }
-        Ok(path.to_owned())
+        Ok(Path::new(OsStr::from_bytes(line)).to_owned())
     })
 }
 
