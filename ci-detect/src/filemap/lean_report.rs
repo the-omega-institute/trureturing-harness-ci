@@ -493,6 +493,16 @@ pub(super) fn scoped_executable(
     tool: &str,
     program: &str,
 ) -> Result<std::path::PathBuf> {
+    scoped_executable_with(host, profile_path, tool, program, Command::output)
+}
+
+pub(super) fn scoped_executable_with(
+    host: &Path,
+    profile_path: &str,
+    tool: &str,
+    program: &str,
+    output: impl FnOnce(&mut Command) -> std::io::Result<Output>,
+) -> Result<std::path::PathBuf> {
     let profile = host.join(profile_path);
     let root_profile = Path::new(profile_path).parent() == Some(Path::new(".config/mise/conf.d"));
     let (directory, filename, ceiling) = if root_profile {
@@ -500,26 +510,26 @@ pub(super) fn scoped_executable(
     } else {
         (profile.parent().unwrap(), "mise.toml", host.join("Meta"))
     };
-    let output = Command::new("mise")
+    let mut command = Command::new("mise");
+    command
         .env("MISE_OVERRIDE_CONFIG_FILENAMES", filename)
         .env("MISE_CEILING_PATHS", ceiling)
         .env("MISE_ACTIVATE_AGGRESSIVE", "1")
         .arg("-q")
         .arg("-C")
         .arg(directory)
-        .args(["exec", tool, "--", "/usr/bin/which", program])
-        .output()
-        .map_err(|error| format!("{profile_path}: {error}"))?;
+        .args(["exec", tool, "--", "/usr/bin/which", program]);
+    let output = output(&mut command).map_err(|error| format!("{profile_path}: {error}"))?;
     facts::decode_output(profile_path, &output, |bytes| {
         let line = bytes
             .strip_suffix(b"\n")
             .filter(|line| !line.contains(&b'\n'))
             .ok_or_else(|| format!("expected one path for {program}"))?;
-        let path = Path::new(OsStr::from_bytes(line));
-        if !path.is_absolute() || path.file_name() != Some(OsStr::new(program)) {
+        // Path::file_name normalizes trailing slashes and dot components.
+        if !policy::filemap_executable_path(line, program.as_bytes()) {
             return Err(format!("expected an absolute path to {program}"));
         }
-        Ok(path.to_owned())
+        Ok(Path::new(OsStr::from_bytes(line)).to_owned())
     })
 }
 

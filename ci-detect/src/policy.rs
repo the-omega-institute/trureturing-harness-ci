@@ -491,6 +491,147 @@ pub fn filemap_scribe_report_role(
             || (same_bytes(name.as_bytes(), "StatementProjectionReconciliation".as_bytes()) && same_bytes(field.as_bytes(), "consumed_by".as_bytes())))
 }
 
+/// None denotes an absent path. A present file with no declaration has Some(0).
+pub fn filemap_omega_path_rejected(
+    in_scope: bool, matches: Option<usize>, pattern: &str, data: bool, judge: bool, verified: bool,
+) -> (rejected: bool)
+    ensures rejected == (in_scope && matches.is_some() && !(matches.unwrap() == 1
+        && pattern.spec_bytes() == "Meta/omegamath-release.json".spec_bytes()
+        && data && judge && verified)),
+{
+    match matches {
+        None => false,
+        Some(count) => in_scope && (count != 1 || !data || !judge || !verified
+            || !same_bytes(pattern.as_bytes(), "Meta/omegamath-release.json".as_bytes())),
+    }
+}
+
+pub fn filemap_omega_registration(
+    disposition: &str, unlinked: bool, verifiers: &[String], profile: bool,
+) -> (selected: bool)
+    ensures selected == (disposition.spec_bytes() == "committed-source".spec_bytes()
+        && unlinked && profile && verifiers@.len() == 1
+        && vstd::utf8::encode_utf8(verifiers@[0]@) == "OmegaMathRelease".spec_bytes()),
+{
+    if !profile || !unlinked || verifiers.len() != 1 { return false; }
+    let verifier = verifiers[0].as_str();
+    same_bytes(verifier.as_bytes(), "OmegaMathRelease".as_bytes())
+        && same_bytes(disposition.as_bytes(), "committed-source".as_bytes())
+}
+
+pub struct OmegaProfile {
+    pub version: Vec<u8>,
+    pub program: Vec<u8>,
+    pub url: Vec<u8>,
+    pub checksum: Vec<u8>,
+    pub canonical: Vec<u8>,
+    pub issued: Vec<u8>,
+}
+
+impl OmegaProfile {
+    pub open spec fn pinned(self) -> bool {
+        self.version@ == "0.1.0-alpha.1".spec_bytes()
+        && self.program@ == "trureturing-omega-release".spec_bytes()
+        && self.url@ == self.canonical@
+        && self.checksum@ == "sha256:".spec_bytes() + self.issued@
+        && self.issued@.len() == 64
+        && forall|i: int| 0 <= i < self.issued@.len() ==>
+            (48 <= #[trigger] self.issued@[i] <= 57 || 97 <= self.issued@[i] <= 102)
+    }
+}
+
+/// Neither callback supplies a verdict. A failed observation retains its error.
+pub fn filemap_omega_selection<P, F>(registered: bool, profile: P, installed: F) -> (result: Result<bool, String>)
+    where P: FnOnce() -> Result<OmegaProfile, String>,
+          F: FnOnce() -> Result<Option<Vec<u8>>, String>,
+    requires
+        registered ==> profile.requires(()),
+        registered && (exists|p: OmegaProfile| #[trigger] profile.ensures((), Ok(p)) && p.pinned())
+            ==> installed.requires(()),
+    ensures
+        if !registered { result == Ok::<bool, String>(false) } else {
+            exists|pin: Result<OmegaProfile, String>| #[trigger] profile.ensures((), pin) && match pin {
+                Err(e) => result == Err::<bool, String>(e),
+                Ok(p) => if !p.pinned() { result == Ok::<bool, String>(false) } else {
+                    exists|read: Result<Option<Vec<u8>>, String>| #[trigger] installed.ensures((), read)
+                        && result == match read {
+                            Err(e) => Err(e),
+                            Ok(None) => Ok(false),
+                            Ok(Some(digest)) => Ok(digest@ == p.issued@),
+                        }
+                },
+            }
+        },
+{
+    if !registered { return Ok(false); }
+    let p = profile()?;
+    let algorithm = "sha256:".as_bytes();
+    if p.checksum.len() < algorithm.len() { return Ok(false); }
+    let (prefix, digest) = p.checksum.as_slice().split_at(algorithm.len());
+    proof {
+        assert(p.checksum@ =~= prefix@ + digest@);
+        if p.checksum@ == algorithm@ + p.issued@ {
+            assert(prefix@ =~= algorithm@);
+            assert(digest@ =~= p.issued@);
+        }
+    }
+    if !same_bytes(prefix, algorithm) || !filemap_issued_runtime_pin(
+        same_bytes(p.version.as_slice(), "0.1.0-alpha.1".as_bytes()),
+        same_bytes(p.program.as_slice(), "trureturing-omega-release".as_bytes()),
+        same_bytes(p.url.as_slice(), p.canonical.as_slice()),
+        digest, p.issued.as_slice(),
+    ) {
+        return Ok(false);
+    }
+    match installed() {
+        Err(e) => Err(e),
+        Ok(None) => Ok(false),
+        Ok(Some(digest)) => Ok(same_bytes(digest.as_slice(), p.issued.as_slice())),
+    }
+}
+
+pub fn filemap_omega_installed<F: FnOnce() -> Result<Option<Vec<u8>>, String>>(
+    version: &[u8], read: F,
+) -> (result: Result<Option<Vec<u8>>, String>)
+    requires version@ == "0.1.0-alpha.1".spec_bytes() ==> read.requires(()),
+    ensures if version@ == "0.1.0-alpha.1".spec_bytes() { read.ensures((), result) } else { result == Ok::<Option<Vec<u8>>, String>(None) },
+{
+    if same_bytes(version, "0.1.0-alpha.1".as_bytes()) { read() } else { Ok(None) }
+}
+
+pub enum DataVerifier { Resolved, Rule, Dangling }
+
+pub fn filemap_data_verifier(
+    path: &str, name: &str, omega: bool, available: bool, rule: bool,
+) -> (status: DataVerifier)
+    ensures
+        (status is Resolved) == (if path.spec_bytes() == "Meta/omegamath-release.json".spec_bytes() {
+            omega && name.spec_bytes() == "OmegaMathRelease".spec_bytes()
+        } else { available }),
+        (status is Rule) == (path.spec_bytes() != "Meta/omegamath-release.json".spec_bytes() && !available && rule),
+        (status is Dangling) == (!(status is Resolved) && !(status is Rule)),
+{
+    if same_bytes(path.as_bytes(), "Meta/omegamath-release.json".as_bytes()) {
+        if omega && same_bytes(name.as_bytes(), "OmegaMathRelease".as_bytes()) {
+            DataVerifier::Resolved
+        } else { DataVerifier::Dangling }
+    } else if available {
+        DataVerifier::Resolved
+    } else if rule {
+        DataVerifier::Rule
+    } else { DataVerifier::Dangling }
+}
+
+pub fn filemap_executable_path(path: &[u8], program: &[u8]) -> (valid: bool)
+    ensures valid == (0 < program@.len() < path@.len() && path@[0] == 47 &&
+        path@[path@.len() - program@.len() - 1] == 47 &&
+        path@.subrange(path@.len() - program@.len(), path@.len() as int) == program@),
+{
+    if program.is_empty() || path.len() <= program.len() || path[0] != 47 { return false; }
+    let start = path.len() - program.len();
+    path[start - 1] == 47 && same_bytes(path.split_at(start).1, program)
+}
+
 pub fn filemap_registered_verifier(validated: bool, same_registry: bool, contract_role: bool) -> (resolved: bool)
     ensures resolved == (validated && same_registry && contract_role),
 {
