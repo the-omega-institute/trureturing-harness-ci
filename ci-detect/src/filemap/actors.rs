@@ -83,10 +83,6 @@ const DATA_VERIFIERS: &[(&str, &str)] = &[
         "tools/StrataLint.Engine/Snapshot/ToolsRelease.cs",
     ),
     (
-        "OmegaMathRelease",
-        ".github/scripts/verify-omegamath-release.py",
-    ),
-    (
         super::archive_paths::VERIFIER,
         "tools/scripts/worktree/lean_actions.py",
     ),
@@ -162,6 +158,8 @@ pub(super) struct RegistryInputs<'a> {
     pub engineering: bool,
     pub lean_report: bool,
     pub reg_inspector: bool,
+    pub omega_release: bool,
+    pub omega_path_rejected: bool,
     pub admission: bool,
     pub gate_authority: bool,
     pub headroom: Option<&'static str>,
@@ -376,6 +374,16 @@ pub(super) fn inspect_verifiers(
     scoped_lean_source: bool,
     findings: &mut Vec<Finding>,
 ) {
+    use crate::policy::DataVerifier;
+    // A declaration cannot opt out of the path requirement by changing its kind.
+    if registry_inputs.omega_path_rejected {
+        add(
+            findings,
+            "FILEMAP-DATA-VERIFIER",
+            super::omega_release::DATA,
+            "expected a unique literal judge data registration with a verified OmegaMathRelease executable",
+        );
+    }
     let scoped_lean_program =
         scoped_lean_source && manifest.registered_judge_program(compiled_judge::SOURCE);
     for entry in manifest
@@ -384,8 +392,8 @@ pub(super) fn inspect_verifiers(
         .filter(|entry| entry.kind == Kind::Data)
     {
         let path = entry.pattern();
-        let resolves = |name: &str| {
-            available.contains(name)
+        let resolve = |name: &str| {
+            let general = available.contains(name)
                 || crate::policy::filemap_scoped_lean_verifier(
                     scoped_lean_program,
                     registry_inputs.reg_inspector,
@@ -407,9 +415,22 @@ pub(super) fn inspect_verifiers(
                     native_unit_registry,
                     path == crate::CI_UNIT_REGISTRY,
                     name == CI_UNIT_CONTRACT,
-                )
+                );
+            crate::policy::filemap_data_verifier(
+                path,
+                name,
+                registry_inputs.omega_release,
+                general,
+                !general && RULE.is_match(name),
+            )
         };
-        if !entry.verifiers.iter().any(|name| resolves(name)) {
+        let reported = registry_inputs.omega_path_rejected && path == super::omega_release::DATA;
+        if !reported
+            && !entry
+                .verifiers
+                .iter()
+                .any(|name| matches!(resolve(name), DataVerifier::Resolved))
+        {
             add(
                 findings,
                 "FILEMAP-DATA-VERIFIER",
@@ -418,14 +439,20 @@ pub(super) fn inspect_verifiers(
             );
         }
         for name in &entry.verifiers {
-            if !resolves(name) && !RULE.is_match(name) {
+            if matches!(resolve(name), DataVerifier::Dangling) {
                 add(
                     findings,
                     "FILEMAP-DATA-VERIFIER-DANGLING",
                     path,
-                    format!(
-                        "verified_by names {name}, which is neither a known loader/schema verifier nor a rule id"
-                    ),
+                    if path == super::omega_release::DATA {
+                        format!(
+                            "verified_by names {name}, but this data requires OmegaMathRelease alone with a verified executable"
+                        )
+                    } else {
+                        format!(
+                            "verified_by names {name}, which is neither a known loader/schema verifier nor a rule id"
+                        )
+                    },
                 );
             }
         }

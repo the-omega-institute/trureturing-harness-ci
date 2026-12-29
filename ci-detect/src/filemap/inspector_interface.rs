@@ -65,7 +65,7 @@ pub(super) fn supply(
         .ok_or("Inspector interface requires the host's registered report workspace executable")?;
     let package = release::open_root(executable.parent().unwrap())?;
     let published = members(&package, expected)?;
-    facts::supply_published(root, rows, published)
+    super::workspace_package::supply_plain_snapshot(root, rows, published)
 }
 
 #[cfg(test)]

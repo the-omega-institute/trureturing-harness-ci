@@ -3,6 +3,7 @@ use super::{
     facts::{self, entry_exists, read_error},
     release,
     scope::Scope,
+    workspace_package::{staged_program_matches, supply_snapshot},
 };
 use crate::policy;
 use rustix::fd::OwnedFd;
@@ -11,6 +12,8 @@ use std::{ffi::OsStr, fs, path::Path};
 pub(super) const LEAN_BUILD: &str = "lean-build";
 pub(super) const SOURCE: &str = "tools/scripts/worktree/lean-cache-run.sh";
 const PARTITION: &str = "tools/scripts/worktree/lean-cache-input.sh";
+const SOURCE_DIGEST: &str = "0d2c772e13ebc3576fde8f9c49531f956d16f0027cd63b6757df58db270c254b";
+const PARTITION_DIGEST: &str = "04c0587304c61849c8e7d5ca7e94fb3928018d1ff009d7ca9aa22165d998225f";
 const PROVIDER: &str = "TRURETURING_FILEMAP_COMPILED_JUDGE_RUNTIME";
 const RUNTIME: &str = "trureturing-compiled-judge-runtime";
 const DRIVER: &str = "trureturing-compiled-judge";
@@ -56,6 +59,15 @@ pub(super) fn selected_tool(host: &Path, name: &str) -> Result<toml::Table> {
 }
 
 pub(super) fn verify_runtime_pin(tool: &toml::Table, platform: &str, asset: &str) -> Result<()> {
+    verify_transport(tool, platform, asset, false)
+}
+
+pub(super) fn verify_transport(
+    tool: &toml::Table,
+    platform: &str,
+    asset: &str,
+    lake: bool,
+) -> Result<()> {
     let version = tool
         .get("version")
         .and_then(toml::Value::as_str)
@@ -69,9 +81,13 @@ pub(super) fn verify_runtime_pin(tool: &toml::Table, platform: &str, asset: &str
         .and_then(toml::Value::as_integer)
         == Some(0)
         && tool.get("bin_path").and_then(toml::Value::as_str) == Some(".");
-    let tag = format!("compiled-judge-runtime-v{version}");
+    let (prefix, name) = if lake {
+        ("lake-build-runtime", "lake")
+    } else {
+        ("compiled-judge-runtime", RUNTIME)
+    };
     let url = format!(
-        "https://github.com/the-omega-institute/trureturing-harness-lean/releases/download/{tag}/{RUNTIME}-{asset}.tar.gz"
+        "https://github.com/the-omega-institute/trureturing-harness-lean/releases/download/{prefix}-v{version}/{name}-{asset}.tar.gz"
     );
     let transport = tool.get("platforms").and_then(|p| p.get(platform));
     let canonical = transport
@@ -92,7 +108,69 @@ pub(super) fn verify_runtime_pin(tool: &toml::Table, platform: &str, asset: &str
     Ok(())
 }
 
+pub(super) fn verified_workspace(
+    host: &Path,
+    registry: &Registry,
+    rows: &[facts::WorktreeRow],
+) -> Result<OwnedFd> {
+    for path in [
+        ".config/mise/conf.d/compiled-judge-runtime.toml",
+        ".config/mise/conf.d/compiled-judge.toml",
+    ] {
+        if !registry.tracked_judge_program(path, rows.iter().find(|row| row.path == path)) {
+            return Err(format!("{path}: missing registered compiled workspace"));
+        }
+    }
+    let command = std::env::var_os(PROVIDER).ok_or_else(|| format!("missing {PROVIDER}"))?;
+    open_package(host, Path::new(&command), true)
+}
+
+const WORKSPACE_ARCHIVES: &[(&str, &str)] = &[
+    (
+        "linux-arm64",
+        "sha256:a002826d155daecf398c13a00ac1f2f54e881e47c74461f89d8ef2dcf1f60abe",
+    ),
+    (
+        "linux-x64",
+        "sha256:6aea30c992ae2fa4138f3a5e480071157e25da839c6be8c00bcc8c36af518a21",
+    ),
+    (
+        "macos-arm64",
+        "sha256:7c73d94b76f523db2ee829cbfb5f63f6faaf5c9f05b5d95b51356451638bfacd",
+    ),
+];
+
+fn verify_reader_pin(tool: &toml::Table, platform: &str) -> Result<()> {
+    let version = tool
+        .get("version")
+        .and_then(toml::Value::as_str)
+        .unwrap_or("");
+    let checksum = tool
+        .get("platforms")
+        .and_then(|p| p.get(platform))
+        .and_then(|p| p.get("checksum"))
+        .and_then(toml::Value::as_str)
+        .unwrap_or("");
+    if !WORKSPACE_ARCHIVES.iter().any(|&(name, digest)| {
+        policy::filemap_workspace_release(
+            version,
+            platform,
+            checksum,
+            "0.1.0-alpha.66.pr.839.from.459",
+            name,
+            digest,
+        )
+    }) {
+        return Err("expected the issued compiled workspace for shared readers".into());
+    }
+    Ok(())
+}
+
 fn verified_package(host: &Path, reference: &Path) -> Result<OwnedFd> {
+    open_package(host, reference, false)
+}
+
+fn open_package(host: &Path, reference: &Path, shared_readers: bool) -> Result<OwnedFd> {
     if !reference.is_absolute() {
         return Err("expected an absolute executable path".into());
     }
@@ -104,7 +182,11 @@ fn verified_package(host: &Path, reference: &Path) -> Result<OwnedFd> {
     }
     selected_tool(host, DRIVER)?;
     let (platform, asset, launcher) = runtime_platform()?;
-    verify_runtime_pin(&selected_tool(host, RUNTIME)?, platform, asset)?;
+    let runtime = selected_tool(host, RUNTIME)?;
+    verify_runtime_pin(&runtime, platform, asset)?;
+    if shared_readers {
+        verify_reader_pin(&runtime, platform)?;
+    }
     let package = release::open_root(executable.parent().unwrap())?;
     release::verified_package_member(&package, RUNTIME, Some(0o755), launcher)?;
     // These exact files bind the audited tools revision and the launcher's
@@ -131,28 +213,57 @@ pub(super) struct Launcher {
     contents: Vec<u8>,
 }
 
-fn observe(host: &Path, aggregate: bool, reference: Option<&OsStr>) -> Result<Option<Launcher>> {
+fn observe(
+    host: &Path,
+    aggregate: bool,
+    reference: Option<&OsStr>,
+    rows: &[facts::WorktreeRow],
+) -> Result<Option<Launcher>> {
     let Some(reference) = reference else {
         return Ok(None);
     };
     let aggregate = aggregate || entry_exists(&host.join(release::PIN))?;
-    let live = !aggregate && entry_exists(&host.join(SOURCE))?;
+    let live = !aggregate
+        && !staged_program_matches(
+            host,
+            SOURCE,
+            SOURCE_DIGEST,
+            &facts::indexed_tools_paths(host, rows)?,
+        )?;
     if !policy::filemap_package_source_selected(aggregate, live) {
         return Ok(None);
     }
     let package = verified_package(host, Path::new(reference))?;
-    let contents = release::verified_package_member(
-        &package,
-        SOURCE,
-        Some(0o755),
-        "0d2c772e13ebc3576fde8f9c49531f956d16f0027cd63b6757df58db270c254b",
-    )?;
+    let contents = release::verified_package_member(&package, SOURCE, Some(0o755), SOURCE_DIGEST)?;
     Ok(Some(Launcher { package, contents }))
 }
 
-pub(super) fn selected_launcher(host: &Path, aggregate: bool) -> Result<Option<Launcher>> {
-    observe(host, aggregate, std::env::var_os(PROVIDER).as_deref())
-        .map_err(|error| format!("{PROVIDER}: {error}"))
+// Reject malformed configuration before starting the inventory process.
+// An existing source still gets to supersede a broken provider.
+pub(super) fn launcher_reference(
+    host: &Path,
+    aggregate: bool,
+) -> Result<Option<std::ffi::OsString>> {
+    if aggregate {
+        return Ok(None);
+    }
+    let reference = std::env::var_os(PROVIDER);
+    if reference
+        .as_ref()
+        .is_some_and(|s| !Path::new(s).is_absolute())
+        && !entry_exists(&host.join(SOURCE))?
+    {
+        return Err(format!("{PROVIDER}: expected an absolute executable path"));
+    }
+    Ok(reference)
+}
+
+pub(super) fn selected_launcher(
+    host: &Path,
+    reference: Option<&OsStr>,
+    rows: &[facts::WorktreeRow],
+) -> Result<Option<Launcher>> {
+    observe(host, false, reference, rows).map_err(|error| format!("{PROVIDER}: {error}"))
 }
 
 fn partition_source(package: &OwnedFd) -> Result<Vec<u8>> {
@@ -163,12 +274,7 @@ fn partition_source(package: &OwnedFd) -> Result<Vec<u8>> {
         Some(0o644),
         "f6b1c5a77b8ed75c7348c90051302677c676b0c326c39aeacbb4d8a9c2b1a5ac",
     )?;
-    release::verified_package_member(
-        package,
-        PARTITION,
-        Some(0o755),
-        "04c0587304c61849c8e7d5ca7e94fb3928018d1ff009d7ca9aa22165d998225f",
-    )
+    release::verified_package_member(package, PARTITION, Some(0o755), PARTITION_DIGEST)
 }
 
 pub(super) fn supply(
@@ -188,7 +294,12 @@ pub(super) fn supply(
     if in_scope(PARTITION)
         && let Some(reference) = std::env::var_os(PROVIDER)
         && !entry_exists(&root.join(release::PIN))?
-        && !facts::host_owns(root, PARTITION, &facts::indexed_tools_paths(root, rows)?)?
+        && staged_program_matches(
+            root,
+            PARTITION,
+            PARTITION_DIGEST,
+            &facts::indexed_tools_paths(root, rows)?,
+        )?
     {
         let contents = match launcher.as_ref() {
             Some(selected) => partition_source(&selected.package),
@@ -209,7 +320,7 @@ pub(super) fn supply(
         ));
     }
     if !members.is_empty() {
-        facts::supply_published_with_modes(root, rows, members)?;
+        supply_snapshot(root, rows, members)?;
     }
     Ok(())
 }
@@ -220,6 +331,32 @@ mod tests {
     use crate::sha256_hex;
     use std::os::unix::fs::PermissionsExt;
     use std::os::unix::fs::symlink;
+
+    #[test]
+    fn shared_readers_require_the_selected_compiled_workspace() {
+        for &(platform, _) in WORKSPACE_ARCHIVES {
+            for &(other, checksum) in WORKSPACE_ARCHIVES {
+                let pin = format!(
+                    r#"
+                    version = "0.1.0-alpha.66.pr.839.from.459"
+                    [platforms.{platform}]
+                    checksum = "{checksum}"
+                "#
+                );
+                assert_eq!(
+                    verify_reader_pin(&pin.parse().unwrap(), platform).is_ok(),
+                    platform == other
+                );
+                for wrong in [
+                    pin.replace(".459", ".451"),
+                    pin.replace("sha256:", ""),
+                    pin.replace(platform, "unknown"),
+                ] {
+                    assert!(verify_reader_pin(&wrong.parse().unwrap(), platform).is_err());
+                }
+            }
+        }
+    }
 
     #[test]
     fn transport_version_selects_the_pinned_release_and_platform() {
@@ -265,6 +402,15 @@ mod tests {
         let host = tempfile::tempdir().unwrap();
         let root = host.path();
         let invalid = Some(OsStr::new("relative"));
+        assert!(
+            std::process::Command::new("git")
+                .args(["init", "-q"])
+                .current_dir(root)
+                .status()
+                .unwrap()
+                .success()
+        );
+        let observe = |host: &Path, aggregate, reference| observe(host, aggregate, reference, &[]);
 
         assert!(observe(root, false, None).unwrap().is_none());
         assert!(observe(root, false, invalid).is_err());
@@ -283,6 +429,43 @@ mod tests {
         assert_eq!(fs::read(&live).unwrap(), b"existing source");
         fs::remove_file(&live).unwrap();
         assert!(observe(root, false, invalid).is_err());
+    }
+
+    #[test]
+    fn a_staged_launcher_deletion_supersedes_a_bad_provider() {
+        let fixture = tempfile::tempdir().unwrap();
+        let root = fixture.path();
+        let git = |args: &[&str]| {
+            assert!(
+                std::process::Command::new("git")
+                    .current_dir(root)
+                    .args(args)
+                    .status()
+                    .unwrap()
+                    .success()
+            );
+        };
+        git(&["init", "-q"]);
+        let source = root.join(SOURCE);
+        fs::create_dir_all(source.parent().unwrap()).unwrap();
+        fs::write(&source, b"tracked").unwrap();
+        git(&["add", "-f", SOURCE]);
+        git(&[
+            "-c",
+            "user.name=test",
+            "-c",
+            "user.email=test@example.org",
+            "commit",
+            "--no-gpg-sign",
+            "-qm",
+            "launcher",
+        ]);
+        git(&["rm", "-q", SOURCE]);
+        assert!(
+            observe(root, false, Some(OsStr::new("/missing")), &[])
+                .unwrap()
+                .is_none()
+        );
     }
 
     #[test]

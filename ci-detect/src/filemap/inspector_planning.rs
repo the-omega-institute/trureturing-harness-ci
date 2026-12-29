@@ -130,7 +130,7 @@ pub(super) fn supply(
     let files = sources(&package, &binding, expected, |p| {
         scope.includes(p) && selected(p)
     })?;
-    facts::supply_published(root, rows, files)
+    super::workspace_package::supply_plain_snapshot(root, rows, files)
 }
 
 #[cfg(test)]

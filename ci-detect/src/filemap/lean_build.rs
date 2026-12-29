@@ -1,4 +1,7 @@
-use super::{Registry, Result, facts, release, scope::Scope, workspace_package};
+use super::{
+    Registry, Result, facts, release, scope::Scope, workspace_package,
+    workspace_package::supply_snapshot,
+};
 use std::collections::BTreeSet;
 use std::path::Path;
 
@@ -123,6 +126,106 @@ const PACKAGE: workspace_package::Package = workspace_package::Package {
                 ),
             ],
         },
+        workspace_package::Release {
+            version: "0.1.0-beta.3.pr.449",
+            assets: &[
+                (
+                    "linux-arm64",
+                    "sha256:ca1eb685ddce81954f58eb1d464faa7b900f49e94b87bec245c61b924bcff8da",
+                    "8f6a903ee4086992ff3a32d477217d7b904698d581b500422e46f82d470a7de5",
+                ),
+                (
+                    "linux-x64",
+                    "sha256:6e704dbd329cd563d423dc0f41f63d04ebd15cd46d32f7e45c418714497fe9f4",
+                    "de56020b21eea79868fe221c929b38a73ceb8887e94fa596dbbbfc516d2f20d8",
+                ),
+                (
+                    "macos-arm64",
+                    "sha256:77e10152d65fb8033bc8ca6554fa3a3e9deb7af09fc3fde9d60e627d09dca7ee",
+                    "4855ac02a011b72c71048e56c3005d813dff0be01061aee8a5f673bae54febfb",
+                ),
+            ],
+        },
+        workspace_package::Release {
+            version: "0.1.0-beta.4.pr.450",
+            assets: &[
+                (
+                    "linux-arm64",
+                    "sha256:67b47f717630982a93bbe2e2802f4cdad96b5f2f4b8dbc67e3bfaa911f3f93cc",
+                    "2780c9a9e7cf32c603e755422bbefdd917d992908cdf222d0b2fb1a54f858af9",
+                ),
+                (
+                    "linux-x64",
+                    "sha256:4536096a70569c073fb70104cc98e2e4c57f3276f1de63a5b339d4bae5ef097f",
+                    "42103aa8b9bd824061b27af254264e7dcd1d0f04a0bddc53f729978432a0ed56",
+                ),
+                (
+                    "macos-arm64",
+                    "sha256:7eb089f41f35e529d1b9fced5ac92e641bc3ceb5e3afe320cbb7a608fbafc83d",
+                    "5e235c14b802ec18e00ee654f6c9b93d0420121b29765b9ff25de56671e145e8",
+                ),
+            ],
+        },
+        workspace_package::Release {
+            version: "0.1.0-beta.5.pr.451",
+            assets: &[
+                (
+                    "linux-arm64",
+                    "sha256:20dcb19b4724b22810ac1217396af287928034ab964e13d59f7c2c33a9280955",
+                    "709ca984142d5c848ad528a02f37b498303df982aed088136bd269981f3f18e3",
+                ),
+                (
+                    "linux-x64",
+                    "sha256:a27f03fe0b00c11c24ef7ca24034435c0833b1996f9c5dd4fd0a90c671d9f837",
+                    "351694216eeb84d7b0fd4cf42e826e0c5e8258feffe17f16d2332cf92521f087",
+                ),
+                (
+                    "macos-arm64",
+                    "sha256:a1dcb34ea9c577cda75d27c6bccbeacbe02b9959f1c81e6fcc2184ad12a92aff",
+                    "d0a4bfe5abb740ff4a859823d7d24804a379db1122cd63dfcec9fc3c8bfb27be",
+                ),
+            ],
+        },
+        workspace_package::Release {
+            version: "0.1.0-alpha.66.pr.839.from.451",
+            assets: &[
+                (
+                    "linux-arm64",
+                    "sha256:ec74eaf7ab09b2f83a39e58e329e1d60f8a781b58b6ef1152bfac318945b1dc6",
+                    "709ca984142d5c848ad528a02f37b498303df982aed088136bd269981f3f18e3",
+                ),
+                (
+                    "linux-x64",
+                    "sha256:51a9680ca0c15ad80e325685eefd080eabaaf9cd899292cf5f13d782a153b0f0",
+                    "351694216eeb84d7b0fd4cf42e826e0c5e8258feffe17f16d2332cf92521f087",
+                ),
+                (
+                    "macos-arm64",
+                    "sha256:364a9bf6682fa3cdfb8a479a2dade6ce10d462c2939197fdfd8be648e23dc939",
+                    "d0a4bfe5abb740ff4a859823d7d24804a379db1122cd63dfcec9fc3c8bfb27be",
+                ),
+            ],
+        },
+        workspace_package::Release {
+            version: "0.1.0-alpha.1.pr.1114",
+            assets: &[
+                (
+                    "linux-arm64",
+                    "sha256:a73e134fdb98cefc1eb186148229b9dac360987c8bbaf3797a8cc1b5e09b9261",
+                    "6986dfbe6f6131b4d3e79c1f4e427e6840c6fcc895f9b0f19d81ff09e889a00c",
+                ),
+                (
+                    "linux-x64",
+                    "sha256:f2dfd283e42a79032162686ce586df2693b157ebb8610c37729efa3189569c8c",
+                    "c2da933148f12977e5b46e9e10fbfdc1839c5c8b7f44e76897a0896a7d8180d9",
+                ),
+                (
+                    "macos-arm64",
+                    "sha256:59ce5767a7de563a019ca1615bef4755d907d7c1c730b20d40c7ead8d641ee94",
+                    "adbc1c230df2e1fb62a29071a097fe20b2749ce88c0e090192f6bbb5fce0dccd",
+                ),
+            ],
+        },
     ],
 };
 
@@ -130,9 +233,60 @@ fn reader(package: &std::os::fd::OwnedFd, expected: &str) -> Result<Vec<u8>> {
     workspace_package::require_registered_sources(
         package,
         &[(GIT_READER, 0o755)],
-        "public Lean build",
+        "Git reader workspace",
     )?;
     release::verified_package_member(package, GIT_READER, Some(0o755), expected)
+}
+
+// Native Lake never stages Git or Python. The selected compiled judge still
+// uses these workspace members. Its inventory lives at the registered path,
+// while the legacy build kept a separate workspace copy of that file.
+fn reader_package(
+    host: &Path,
+    registry: &Registry,
+    rows: &[facts::WorktreeRow],
+) -> Result<(std::os::fd::OwnedFd, bool)> {
+    let (package, lake) = PACKAGE.open_selected(host)?;
+    if lake {
+        Ok((
+            super::compiled_judge::verified_workspace(host, registry, rows)?,
+            true,
+        ))
+    } else {
+        Ok((package, false))
+    }
+}
+
+// Verify staged copies independently from the private cache and Inspector packages.
+pub(super) fn workspace_reader(
+    host: &Path,
+    registry: &Registry,
+    rows: &[facts::WorktreeRow],
+    path: &str,
+) -> Result<Vec<u8>> {
+    if !registry.tracked_judge_program(PROFILE, rows.iter().find(|row| row.path == PROFILE)) {
+        return Err(format!(
+            "{PROFILE}: missing registered Lean build workspace"
+        ));
+    }
+    let root = std::path::absolute(host).map_err(|e| e.to_string())?;
+    let (package, shared) = reader_package(&root, registry, rows)?;
+    let (member, digest) = match path {
+        "tools/scripts/worktree/lean_artifact_inventory.py" => (
+            if shared {
+                path
+            } else {
+                "workspace/tools/scripts/worktree/lean_artifact_inventory.py"
+            },
+            "261939b371688411002bf69bc43062750be9d22330c56431abeeee1d73ec8685",
+        ),
+        "tools/lean-inspector/build_work.py" => (
+            path,
+            "af2b12e15bf5b262e24f47c6cb7478964b9550f3c44f05c611e07245047e6886",
+        ),
+        _ => return Err(format!("{path}: unexpected workspace reader")),
+    };
+    release::verified_package_member(&package, member, Some(0o644), digest)
 }
 
 fn source_files(
@@ -195,7 +349,7 @@ pub(super) fn supply_sources(
         for &(path, _) in sources {
             if scope.includes(path)
                 && registry.registered_judge_program_pattern(path, registration(path))
-                && !facts::host_owns(host, path, &claimed)?
+                && !facts::claimed_path(path, &claimed)
             {
                 needed.insert(path);
             }
@@ -221,10 +375,10 @@ pub(super) fn supply_sources(
                 .filter(|(path, _, _)| needed.contains(path.as_str())),
         );
     }
-    facts::supply_published_with_modes(&host, rows, files)
+    supply_snapshot(&host, rows, files)
 }
 
-/// The public build workspace stages this executable for the Lake subprocess.
+/// Authenticate the Git adapter still used by the staged Report workspace.
 pub(super) fn supply(
     host: &Path,
     registry: &Registry,
@@ -237,18 +391,18 @@ pub(super) fn supply(
     if !scope.includes(GIT_READER)
         || !registry.registered_judge_program(GIT_READER)
         || !registry.tracked_judge_program(PROFILE, rows.iter().find(|row| row.path == PROFILE))
-        || facts::host_owns(host, GIT_READER, &facts::indexed_tools_paths(host, rows)?)?
+        || facts::claimed_path(GIT_READER, &facts::indexed_tools_paths(host, rows)?)
     {
         return Ok(());
     }
     let host = std::path::absolute(host).map_err(|error| error.to_string())?;
-    let package = PACKAGE.open(&host)?;
+    let (package, _) = reader_package(&host, registry, rows)?;
     let expected = digest
         .to_str()
         .filter(|value| crate::policy::tools_release_digest(value.as_bytes()))
         .ok_or_else(|| format!("{DIGEST}: expected a SHA-256 digest"))?;
     let contents = reader(&package, expected)?;
-    facts::supply_published_with_modes(
+    supply_snapshot(
         &host,
         rows,
         [(GIT_READER.to_owned(), facts::Mode::Executable, contents)],
@@ -263,11 +417,72 @@ mod tests {
         os::unix::fs::{PermissionsExt, symlink},
     };
     #[test]
+    fn native_lake_is_specific_to_the_public_build_and_bound_to_its_archive() {
+        let lake = PACKAGE
+            .releases
+            .iter()
+            .find(|r| r.version == "0.1.0-alpha.1.pr.1114")
+            .unwrap();
+        for &(platform, checksum, native) in lake.assets {
+            let asset = match platform {
+                "linux-arm64" => "linux-aarch64",
+                "linux-x64" => "linux-x86_64",
+                "macos-arm64" => "macos-aarch64",
+                _ => unreachable!(),
+            };
+            let raw = format!(
+                r#"
+                version = "{}"
+                strip_components = 0
+                bin_path = "."
+                [platforms.{platform}]
+                checksum = "{checksum}"
+                url = "https://github.com/the-omega-institute/trureturing-harness-lean/releases/download/lake-build-runtime-v{}/lake-{asset}.tar.gz"
+            "#,
+                lake.version, lake.version
+            );
+            let check =
+                |s: &str| PACKAGE.identity(&s.parse::<toml::Table>().unwrap(), platform, asset);
+            assert_eq!(check(&raw).unwrap(), (native, true));
+            let other = workspace_package::Package {
+                profile: "Meta/report-prepare-workspace/mise.toml",
+                ..PACKAGE
+            };
+            assert!(
+                other
+                    .identity(&raw.parse().unwrap(), platform, asset)
+                    .is_err()
+            );
+            assert!(
+                super::super::compiled_judge::verify_runtime_pin(
+                    &raw.parse().unwrap(),
+                    platform,
+                    asset
+                )
+                .is_err()
+            );
+            for bad in [
+                raw.replace("lake-build-runtime-v", "compiled-judge-runtime-v"),
+                raw.replace(
+                    &format!("lake-{asset}"),
+                    "trureturing-compiled-judge-runtime-linux-x86_64",
+                ),
+                raw.replace("releases/download/", "releases/latest/download/"),
+                raw.replace(lake.version, "0.1.0-alpha.1.pr.11140"),
+                raw.replace(checksum, &format!("sha256:{}", "f".repeat(64))),
+                raw.replace("strip_components = 0", "strip_components = 1"),
+                raw.replace("bin_path = \".\"", "bin_path = \"bin\""),
+            ] {
+                assert!(check(&bad).is_err(), "{bad}");
+            }
+        }
+    }
+
+    #[test]
     fn public_build_checks_version_platform_and_checksum_together() {
-        let [old, current] = PACKAGE.releases else {
-            panic!("expected both issued public builds")
-        };
-        for (release, other) in [(old, current), (current, old)] {
+        assert_eq!(PACKAGE.releases.len(), 7);
+        for release in PACKAGE.releases {
+            assert_eq!(release.assets.len(), 3);
             for &(platform, checksum, native) in release.assets {
                 assert_eq!(
                     PACKAGE
@@ -275,11 +490,15 @@ mod tests {
                         .unwrap(),
                     native
                 );
-                assert!(
-                    PACKAGE
-                        .native_digest(other.version, platform, checksum)
-                        .is_err()
-                );
+                for other in PACKAGE.releases {
+                    if release.version != other.version {
+                        assert!(
+                            PACKAGE
+                                .native_digest(other.version, platform, checksum)
+                                .is_err()
+                        );
+                    }
+                }
                 assert!(
                     PACKAGE
                         .native_digest("unissued", platform, checksum)
@@ -300,6 +519,29 @@ mod tests {
                     }
                 }
             }
+        }
+    }
+
+    #[test]
+    fn reissued_public_build_keeps_the_native_command() {
+        let original = PACKAGE
+            .releases
+            .iter()
+            .find(|r| r.version == "0.1.0-beta.5.pr.451")
+            .unwrap();
+        let reissued = PACKAGE
+            .releases
+            .iter()
+            .find(|r| r.version == "0.1.0-alpha.66.pr.839.from.451")
+            .unwrap();
+        for &(platform, checksum, _) in reissued.assets {
+            let &(_, _, native) = original.assets.iter().find(|a| a.0 == platform).unwrap();
+            assert_eq!(
+                PACKAGE
+                    .native_digest(reissued.version, platform, checksum)
+                    .unwrap(),
+                native
+            );
         }
     }
 
@@ -357,6 +599,115 @@ mod tests {
         fs::write(manifest, registration).unwrap();
         fs::write(fixture.path().join(sources[1].0), "changed").unwrap();
         assert!(source_files(&package, sources, &expected, label).is_err());
+    }
+
+    #[test]
+    fn staged_workspace_readers_cannot_use_the_private_revision() {
+        let fixture = tempfile::tempdir().unwrap();
+        let host = fixture.path();
+        assert!(
+            std::process::Command::new("git")
+                .args(["init", "-q"])
+                .current_dir(host)
+                .status()
+                .unwrap()
+                .success()
+        );
+        for path in [
+            "tools/scripts/worktree/lean_artifact_inventory.py",
+            "tools/lean-inspector/build_work.py",
+        ] {
+            let file = host.join(path);
+            fs::create_dir_all(file.parent().unwrap()).unwrap();
+            let inspect = |bytes: &[u8]| {
+                let mut rows = Vec::new();
+                workspace_package::supply_plain_snapshot(
+                    host,
+                    &mut rows,
+                    vec![(path.to_owned(), bytes.to_vec())],
+                )?;
+                Ok::<_, String>(rows.len())
+            };
+            assert_eq!(inspect(b"private").unwrap(), 1);
+            fs::write(&file, b"workspace").unwrap();
+            fs::set_permissions(&file, fs::Permissions::from_mode(0o644)).unwrap();
+            assert_eq!(inspect(b"workspace").unwrap(), 1);
+            assert!(
+                inspect(b"private")
+                    .unwrap_err()
+                    .contains("differs from its release")
+            );
+            fs::set_permissions(&file, fs::Permissions::from_mode(0o755)).unwrap();
+            assert!(inspect(b"workspace").is_err());
+        }
+    }
+
+    #[test]
+    fn ignored_build_copies_must_match_the_release_and_respect_staged_deletions() {
+        let fixture = tempfile::tempdir().unwrap();
+        let host = fixture.path();
+        let git = |args: &[&str]| {
+            assert!(
+                std::process::Command::new("git")
+                    .current_dir(host)
+                    .args(args)
+                    .status()
+                    .unwrap()
+                    .success()
+            );
+        };
+        git(&["init", "--quiet"]);
+        let copy = host.join(GIT_READER);
+        let bytes = b"verified reader";
+        let inspect = || {
+            let mut rows = Vec::new();
+            supply_snapshot(
+                host,
+                &mut rows,
+                [(
+                    GIT_READER.to_owned(),
+                    facts::Mode::Executable,
+                    bytes.to_vec(),
+                )],
+            )?;
+            Ok::<_, String>(rows)
+        };
+        assert_eq!(inspect().unwrap().len(), 1);
+        fs::create_dir_all(copy.parent().unwrap()).unwrap();
+        fs::write(host.join(".gitignore"), "/tools/\n").unwrap();
+        fs::write(&copy, bytes).unwrap();
+        fs::set_permissions(&copy, fs::Permissions::from_mode(0o755)).unwrap();
+        let rows = inspect().unwrap();
+        assert_eq!(rows.len(), 1);
+        assert_eq!(
+            rows[0].published_contents.as_deref(),
+            Some(bytes.as_slice())
+        );
+        fs::set_permissions(&copy, fs::Permissions::from_mode(0o644)).unwrap();
+        assert!(inspect().is_err());
+        fs::set_permissions(&copy, fs::Permissions::from_mode(0o755)).unwrap();
+        fs::write(&copy, b"modified").unwrap();
+        assert!(inspect().is_err());
+        fs::write(&copy, bytes).unwrap();
+        let target = host.join("reader");
+        fs::rename(&copy, &target).unwrap();
+        symlink(&target, &copy).unwrap();
+        assert!(inspect().is_err());
+        fs::remove_file(&copy).unwrap();
+        fs::rename(&target, &copy).unwrap();
+        git(&["add", "-f", GIT_READER]);
+        git(&[
+            "-c",
+            "user.name=test",
+            "-c",
+            "user.email=test@example.org",
+            "commit",
+            "--no-gpg-sign",
+            "-qm",
+            "stage reader",
+        ]);
+        git(&["rm", "--cached", "-q", GIT_READER]);
+        assert!(inspect().unwrap().is_empty());
     }
 
     #[test]
