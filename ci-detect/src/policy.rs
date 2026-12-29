@@ -638,6 +638,30 @@ pub fn filemap_registered_verifier(validated: bool, same_registry: bool, contrac
     validated && same_registry && contract_role
 }
 
+/// Only the public build profile selects the native Lake archive layout.
+/// The archive lookup and the extracted executable must also match the release.
+pub fn filemap_native_lake(profile: &str, version: &str) -> (lake: bool)
+    ensures lake == (profile.spec_bytes() == "Meta/lean-build-workspace/mise.toml".spec_bytes()
+        && version.spec_bytes() == "0.1.0-alpha.1.pr.1114".spec_bytes()),
+{
+    same_bytes(profile.as_bytes(), "Meta/lean-build-workspace/mise.toml".as_bytes())
+        && same_bytes(version.as_bytes(), "0.1.0-alpha.1.pr.1114".as_bytes())
+}
+
+/// Authenticate a release row only as a complete identity.
+pub fn filemap_workspace_release(
+    version: &str, platform: &str, archive: &str,
+    row_version: &str, row_platform: &str, row_archive: &str,
+) -> (accepted: bool)
+    ensures accepted == (version.spec_bytes() == row_version.spec_bytes()
+        && platform.spec_bytes() == row_platform.spec_bytes()
+        && archive.spec_bytes() == row_archive.spec_bytes()),
+{
+    same_bytes(version.as_bytes(), row_version.as_bytes())
+        && same_bytes(platform.as_bytes(), row_platform.as_bytes())
+        && same_bytes(archive.as_bytes(), row_archive.as_bytes())
+}
+
 pub fn filemap_scoped_lean_runtime_pin(fixed: bool, layout: bool, canonical: bool, digest: &[u8]) -> (valid: bool)
     ensures valid == (fixed && layout && canonical && digest@.len() == 64
         && forall|i: int| 0 <= i < digest@.len() ==>

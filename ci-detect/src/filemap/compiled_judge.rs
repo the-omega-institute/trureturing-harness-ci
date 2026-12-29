@@ -59,6 +59,15 @@ pub(super) fn selected_tool(host: &Path, name: &str) -> Result<toml::Table> {
 }
 
 pub(super) fn verify_runtime_pin(tool: &toml::Table, platform: &str, asset: &str) -> Result<()> {
+    verify_transport(tool, platform, asset, false)
+}
+
+pub(super) fn verify_transport(
+    tool: &toml::Table,
+    platform: &str,
+    asset: &str,
+    lake: bool,
+) -> Result<()> {
     let version = tool
         .get("version")
         .and_then(toml::Value::as_str)
@@ -72,9 +81,13 @@ pub(super) fn verify_runtime_pin(tool: &toml::Table, platform: &str, asset: &str
         .and_then(toml::Value::as_integer)
         == Some(0)
         && tool.get("bin_path").and_then(toml::Value::as_str) == Some(".");
-    let tag = format!("compiled-judge-runtime-v{version}");
+    let (prefix, name) = if lake {
+        ("lake-build-runtime", "lake")
+    } else {
+        ("compiled-judge-runtime", RUNTIME)
+    };
     let url = format!(
-        "https://github.com/the-omega-institute/trureturing-harness-lean/releases/download/{tag}/{RUNTIME}-{asset}.tar.gz"
+        "https://github.com/the-omega-institute/trureturing-harness-lean/releases/download/{prefix}-v{version}/{name}-{asset}.tar.gz"
     );
     let transport = tool.get("platforms").and_then(|p| p.get(platform));
     let canonical = transport
@@ -95,7 +108,69 @@ pub(super) fn verify_runtime_pin(tool: &toml::Table, platform: &str, asset: &str
     Ok(())
 }
 
+pub(super) fn verified_workspace(
+    host: &Path,
+    registry: &Registry,
+    rows: &[facts::WorktreeRow],
+) -> Result<OwnedFd> {
+    for path in [
+        ".config/mise/conf.d/compiled-judge-runtime.toml",
+        ".config/mise/conf.d/compiled-judge.toml",
+    ] {
+        if !registry.tracked_judge_program(path, rows.iter().find(|row| row.path == path)) {
+            return Err(format!("{path}: missing registered compiled workspace"));
+        }
+    }
+    let command = std::env::var_os(PROVIDER).ok_or_else(|| format!("missing {PROVIDER}"))?;
+    open_package(host, Path::new(&command), true)
+}
+
+const WORKSPACE_ARCHIVES: &[(&str, &str)] = &[
+    (
+        "linux-arm64",
+        "sha256:a002826d155daecf398c13a00ac1f2f54e881e47c74461f89d8ef2dcf1f60abe",
+    ),
+    (
+        "linux-x64",
+        "sha256:6aea30c992ae2fa4138f3a5e480071157e25da839c6be8c00bcc8c36af518a21",
+    ),
+    (
+        "macos-arm64",
+        "sha256:7c73d94b76f523db2ee829cbfb5f63f6faaf5c9f05b5d95b51356451638bfacd",
+    ),
+];
+
+fn verify_reader_pin(tool: &toml::Table, platform: &str) -> Result<()> {
+    let version = tool
+        .get("version")
+        .and_then(toml::Value::as_str)
+        .unwrap_or("");
+    let checksum = tool
+        .get("platforms")
+        .and_then(|p| p.get(platform))
+        .and_then(|p| p.get("checksum"))
+        .and_then(toml::Value::as_str)
+        .unwrap_or("");
+    if !WORKSPACE_ARCHIVES.iter().any(|&(name, digest)| {
+        policy::filemap_workspace_release(
+            version,
+            platform,
+            checksum,
+            "0.1.0-alpha.66.pr.839.from.459",
+            name,
+            digest,
+        )
+    }) {
+        return Err("expected the issued compiled workspace for shared readers".into());
+    }
+    Ok(())
+}
+
 fn verified_package(host: &Path, reference: &Path) -> Result<OwnedFd> {
+    open_package(host, reference, false)
+}
+
+fn open_package(host: &Path, reference: &Path, shared_readers: bool) -> Result<OwnedFd> {
     if !reference.is_absolute() {
         return Err("expected an absolute executable path".into());
     }
@@ -107,7 +182,11 @@ fn verified_package(host: &Path, reference: &Path) -> Result<OwnedFd> {
     }
     selected_tool(host, DRIVER)?;
     let (platform, asset, launcher) = runtime_platform()?;
-    verify_runtime_pin(&selected_tool(host, RUNTIME)?, platform, asset)?;
+    let runtime = selected_tool(host, RUNTIME)?;
+    verify_runtime_pin(&runtime, platform, asset)?;
+    if shared_readers {
+        verify_reader_pin(&runtime, platform)?;
+    }
     let package = release::open_root(executable.parent().unwrap())?;
     release::verified_package_member(&package, RUNTIME, Some(0o755), launcher)?;
     // These exact files bind the audited tools revision and the launcher's
@@ -252,6 +331,32 @@ mod tests {
     use crate::sha256_hex;
     use std::os::unix::fs::PermissionsExt;
     use std::os::unix::fs::symlink;
+
+    #[test]
+    fn shared_readers_require_the_selected_compiled_workspace() {
+        for &(platform, _) in WORKSPACE_ARCHIVES {
+            for &(other, checksum) in WORKSPACE_ARCHIVES {
+                let pin = format!(
+                    r#"
+                    version = "0.1.0-alpha.66.pr.839.from.459"
+                    [platforms.{platform}]
+                    checksum = "{checksum}"
+                "#
+                );
+                assert_eq!(
+                    verify_reader_pin(&pin.parse().unwrap(), platform).is_ok(),
+                    platform == other
+                );
+                for wrong in [
+                    pin.replace(".459", ".451"),
+                    pin.replace("sha256:", ""),
+                    pin.replace(platform, "unknown"),
+                ] {
+                    assert!(verify_reader_pin(&wrong.parse().unwrap(), platform).is_err());
+                }
+            }
+        }
+    }
 
     #[test]
     fn transport_version_selects_the_pinned_release_and_platform() {
