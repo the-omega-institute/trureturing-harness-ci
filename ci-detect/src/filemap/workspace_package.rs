@@ -22,12 +22,17 @@ impl Package {
     ) -> Result<&'static str> {
         self.releases
             .iter()
-            .find(|release| release.version == version)
-            .and_then(|release| {
-                release
-                    .assets
-                    .iter()
-                    .find(|&&(name, digest, _)| name == platform && digest == checksum)
+            .find_map(|release| {
+                release.assets.iter().find(|&&(name, digest, _)| {
+                    crate::policy::filemap_workspace_release(
+                        version,
+                        platform,
+                        checksum,
+                        release.version,
+                        name,
+                        digest,
+                    )
+                })
             })
             .map(|&(_, _, native)| native)
             .ok_or_else(|| {
@@ -38,7 +43,29 @@ impl Package {
             })
     }
 
+    pub(super) fn identity(
+        &self,
+        tool: &toml::Table,
+        platform: &str,
+        asset: &str,
+    ) -> Result<(&'static str, bool)> {
+        let version = tool
+            .get("version")
+            .and_then(toml::Value::as_str)
+            .unwrap_or("");
+        let lake = crate::policy::filemap_native_lake(self.profile, version);
+        compiled_judge::verify_transport(tool, platform, asset, lake)?;
+        let checksum = tool["platforms"][platform]["checksum"]
+            .as_str()
+            .unwrap_or_default();
+        Ok((self.native_digest(version, platform, checksum)?, lake))
+    }
+
     pub fn open(&self, host: &Path) -> Result<OwnedFd> {
+        self.open_selected(host).map(|(package, _)| package)
+    }
+
+    pub(super) fn open_selected(&self, host: &Path) -> Result<(OwnedFd, bool)> {
         const TOOL: &str = "http:trureturing-compiled-judge-runtime";
         const PROGRAM: &str = "trureturing-compiled-judge-runtime";
         let profile = self.profile;
@@ -54,16 +81,19 @@ impl Package {
             .and_then(toml::Value::as_table)
             .ok_or_else(|| format!("{profile}: missing {TOOL}"))?;
         let (platform, asset, _) = compiled_judge::runtime_platform()?;
-        compiled_judge::verify_runtime_pin(tool, platform, asset)?;
-        let version = tool["version"].as_str().unwrap_or_default();
-        let checksum = tool["platforms"][platform]["checksum"]
-            .as_str()
-            .unwrap_or_default();
-        let native = self.native_digest(version, platform, checksum)?;
+        let (native, lake) = self.identity(tool, platform, asset)?;
         let executable = lean_report::scoped_executable(host, profile, TOOL, PROGRAM)?;
         let package = release::open_root(executable.parent().unwrap())?;
         release::verified_package_member(&package, PROGRAM, Some(0o755), native)?;
-        Ok(package)
+        if lake {
+            release::verified_package_member(
+                &package,
+                "runtime-files.txt",
+                Some(0o644),
+                "2731a22c3d95901a95af40b78ced5c8686487db54513345b8453677adc64af4a",
+            )?;
+        }
+        Ok((package, lake))
     }
 }
 

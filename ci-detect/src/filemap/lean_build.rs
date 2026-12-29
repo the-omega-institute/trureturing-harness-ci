@@ -206,6 +206,26 @@ const PACKAGE: workspace_package::Package = workspace_package::Package {
                 ),
             ],
         },
+        workspace_package::Release {
+            version: "0.1.0-alpha.1.pr.1114",
+            assets: &[
+                (
+                    "linux-arm64",
+                    "sha256:a73e134fdb98cefc1eb186148229b9dac360987c8bbaf3797a8cc1b5e09b9261",
+                    "6986dfbe6f6131b4d3e79c1f4e427e6840c6fcc895f9b0f19d81ff09e889a00c",
+                ),
+                (
+                    "linux-x64",
+                    "sha256:f2dfd283e42a79032162686ce586df2693b157ebb8610c37729efa3189569c8c",
+                    "c2da933148f12977e5b46e9e10fbfdc1839c5c8b7f44e76897a0896a7d8180d9",
+                ),
+                (
+                    "macos-arm64",
+                    "sha256:59ce5767a7de563a019ca1615bef4755d907d7c1c730b20d40c7ead8d641ee94",
+                    "adbc1c230df2e1fb62a29071a097fe20b2749ce88c0e090192f6bbb5fce0dccd",
+                ),
+            ],
+        },
     ],
 };
 
@@ -213,13 +233,31 @@ fn reader(package: &std::os::fd::OwnedFd, expected: &str) -> Result<Vec<u8>> {
     workspace_package::require_registered_sources(
         package,
         &[(GIT_READER, 0o755)],
-        "public Lean build",
+        "Git reader workspace",
     )?;
     release::verified_package_member(package, GIT_READER, Some(0o755), expected)
 }
 
-// The public build stages different revisions of these two readers than
-// the private cache and Inspector packages. Authenticate both producers.
+// Native Lake never stages Git or Python. The selected compiled judge still
+// uses these workspace members. Its inventory lives at the registered path,
+// while the legacy build kept a separate workspace copy of that file.
+fn reader_package(
+    host: &Path,
+    registry: &Registry,
+    rows: &[facts::WorktreeRow],
+) -> Result<(std::os::fd::OwnedFd, bool)> {
+    let (package, lake) = PACKAGE.open_selected(host)?;
+    if lake {
+        Ok((
+            super::compiled_judge::verified_workspace(host, registry, rows)?,
+            true,
+        ))
+    } else {
+        Ok((package, false))
+    }
+}
+
+// Verify staged copies independently from the private cache and Inspector packages.
 pub(super) fn workspace_reader(
     host: &Path,
     registry: &Registry,
@@ -231,9 +269,15 @@ pub(super) fn workspace_reader(
             "{PROFILE}: missing registered Lean build workspace"
         ));
     }
+    let root = std::path::absolute(host).map_err(|e| e.to_string())?;
+    let (package, shared) = reader_package(&root, registry, rows)?;
     let (member, digest) = match path {
         "tools/scripts/worktree/lean_artifact_inventory.py" => (
-            "workspace/tools/scripts/worktree/lean_artifact_inventory.py",
+            if shared {
+                path
+            } else {
+                "workspace/tools/scripts/worktree/lean_artifact_inventory.py"
+            },
             "261939b371688411002bf69bc43062750be9d22330c56431abeeee1d73ec8685",
         ),
         "tools/lean-inspector/build_work.py" => (
@@ -242,8 +286,7 @@ pub(super) fn workspace_reader(
         ),
         _ => return Err(format!("{path}: unexpected workspace reader")),
     };
-    let root = std::path::absolute(host).map_err(|e| e.to_string())?;
-    release::verified_package_member(&PACKAGE.open(&root)?, member, Some(0o644), digest)
+    release::verified_package_member(&package, member, Some(0o644), digest)
 }
 
 fn source_files(
@@ -335,7 +378,7 @@ pub(super) fn supply_sources(
     supply_snapshot(&host, rows, files)
 }
 
-/// The public build workspace stages this executable for the Lake subprocess.
+/// Authenticate the Git adapter still used by the staged Report workspace.
 pub(super) fn supply(
     host: &Path,
     registry: &Registry,
@@ -353,7 +396,7 @@ pub(super) fn supply(
         return Ok(());
     }
     let host = std::path::absolute(host).map_err(|error| error.to_string())?;
-    let package = PACKAGE.open(&host)?;
+    let (package, _) = reader_package(&host, registry, rows)?;
     let expected = digest
         .to_str()
         .filter(|value| crate::policy::tools_release_digest(value.as_bytes()))
@@ -374,8 +417,70 @@ mod tests {
         os::unix::fs::{PermissionsExt, symlink},
     };
     #[test]
+    fn native_lake_is_specific_to_the_public_build_and_bound_to_its_archive() {
+        let lake = PACKAGE
+            .releases
+            .iter()
+            .find(|r| r.version == "0.1.0-alpha.1.pr.1114")
+            .unwrap();
+        for &(platform, checksum, native) in lake.assets {
+            let asset = match platform {
+                "linux-arm64" => "linux-aarch64",
+                "linux-x64" => "linux-x86_64",
+                "macos-arm64" => "macos-aarch64",
+                _ => unreachable!(),
+            };
+            let raw = format!(
+                r#"
+                version = "{}"
+                strip_components = 0
+                bin_path = "."
+                [platforms.{platform}]
+                checksum = "{checksum}"
+                url = "https://github.com/the-omega-institute/trureturing-harness-lean/releases/download/lake-build-runtime-v{}/lake-{asset}.tar.gz"
+            "#,
+                lake.version, lake.version
+            );
+            let check =
+                |s: &str| PACKAGE.identity(&s.parse::<toml::Table>().unwrap(), platform, asset);
+            assert_eq!(check(&raw).unwrap(), (native, true));
+            let other = workspace_package::Package {
+                profile: "Meta/report-prepare-workspace/mise.toml",
+                ..PACKAGE
+            };
+            assert!(
+                other
+                    .identity(&raw.parse().unwrap(), platform, asset)
+                    .is_err()
+            );
+            assert!(
+                super::super::compiled_judge::verify_runtime_pin(
+                    &raw.parse().unwrap(),
+                    platform,
+                    asset
+                )
+                .is_err()
+            );
+            for bad in [
+                raw.replace("lake-build-runtime-v", "compiled-judge-runtime-v"),
+                raw.replace(
+                    &format!("lake-{asset}"),
+                    "trureturing-compiled-judge-runtime-linux-x86_64",
+                ),
+                raw.replace("releases/download/", "releases/latest/download/"),
+                raw.replace(lake.version, "0.1.0-alpha.1.pr.11140"),
+                raw.replace(checksum, &format!("sha256:{}", "f".repeat(64))),
+                raw.replace("strip_components = 0", "strip_components = 1"),
+                raw.replace("bin_path = \".\"", "bin_path = \"bin\""),
+            ] {
+                assert!(check(&bad).is_err(), "{bad}");
+            }
+        }
+    }
+
+    #[test]
     fn public_build_checks_version_platform_and_checksum_together() {
-        assert_eq!(PACKAGE.releases.len(), 6);
+        assert_eq!(PACKAGE.releases.len(), 7);
         for release in PACKAGE.releases {
             assert_eq!(release.assets.len(), 3);
             for &(platform, checksum, native) in release.assets {
