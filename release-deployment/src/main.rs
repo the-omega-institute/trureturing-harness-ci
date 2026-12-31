@@ -1,9 +1,11 @@
-//! Record the selected Cache or Truth source for a protected publisher.
+//! Record protected deployments and reconcile stalled Release uploads.
 mod api;
 mod history;
 mod policy;
 #[cfg(test)]
 mod tests;
+mod upload_api;
+mod uploads;
 
 use api::{Api, Gh};
 use policy::{Action, Attempt, Fault, Generation, Publisher, Workflow};
@@ -16,8 +18,18 @@ const REPO: &str = "repos/the-omega-institute/trureturing";
 
 #[derive(Debug, thiserror::Error)]
 enum Error {
-    #[error("usage: trureturing-release-deployment start|finish")]
+    #[error("usage: trureturing-release-deployment start|finish|clear-stalled-uploads --apply")]
     Usage,
+    #[error("release upload recovery: {0}")]
+    Upload(&'static str),
+    #[error("release upload recovery: gh api {method} {path} failed ({detail})")]
+    UploadRequest {
+        method: &'static str,
+        path: String,
+        detail: String,
+    },
+    #[error("release upload recovery: asset {0} still exists after DELETE")]
+    AssetPresent(u64),
     #[error("expected a protected release publisher, valid run identity and pinned source")]
     Publisher,
     #[error("invalid RELEASE_JOBS for this publisher")]
@@ -244,6 +256,11 @@ fn run() -> Result<()> {
     ) {
         (Some("start"), None) => false,
         (Some("finish"), None) => true,
+        (Some("clear-stalled-uploads"), Some(apply))
+            if apply == "--apply" && args.next().is_none() =>
+        {
+            return uploads::run();
+        }
         _ => return Err(Error::Usage),
     };
     let read = |name| env::var(name).map_err(|_| Error::Publisher);

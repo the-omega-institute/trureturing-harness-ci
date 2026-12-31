@@ -25,3 +25,15 @@ The current operation has at most four rounds. A retry must fit strictly inside 
 Exit 0 means the current deployment status was recorded or already satisfied the request. This includes recorded failures and cancellations. Exit 1 reports invalid invocation, rejected input, conflicting history or inability to record the current status. The command writes diagnostics to stderr.
 
 `src/policy.rs` is the production Verus root. Parsing, GitHub responses, process execution, the clock and API effects remain outside its proofs. The packaged command test runs against a Rust substitute for `gh` in an isolated directory.
+
+## Interrupted Release uploads
+
+Only the hourly `release-assets` job in `ci-report-deployment.yml` uses this command. The job runs on protected `dev` in `the-omega-institute/trureturing`. It gives `gh` a `GH_TOKEN` with Actions read and contents write access. The tool checks the repository, server, ref, ref protection, schedule event, workflow ref and job name. The workflow selects the hourly schedule.
+
+```sh
+trureturing-release-deployment clear-stalled-uploads --apply
+```
+
+Each scan visits releases updated within a day and one of 24 historical partitions selected by the UTC hour. The tool considers a unique asset name with an unfinished `starter` upload by the Actions bot, no digest and no update in the last hour. A job still running since the upload began protects the reservation. Incomplete run or job listings stop the scan before any deletion.
+
+After 120 seconds the tool checks that each parent release is mutable and the same reservation still exists. It deletes only by asset ID and requires a subsequent 404. Each confirmed removal emits one JSON line. Success exits 0 with release and reservation counts and `apply` set to true. Invalid input, a failed request or an unconfirmed removal exits 1 with a diagnostic on stderr. A later scheduled scan recomputes the inventory.

@@ -536,4 +536,135 @@ pub fn retry(fault: Fault, round: u8, elapsed_ms: u64, after: Option<u64>, reset
     if wait >= 3900 || elapsed_ms >= 3_900_000 - 1000 * wait { None } else { Some(wait) }
 }
 
+pub fn cleanup_allowed(
+    repository: &str,
+    server: &str,
+    git_ref: &str,
+    protected: &str,
+    event: &str,
+    workflow_ref: &str,
+    job: &str,
+) -> (allowed: bool)
+    ensures
+        allowed == (repository@ == "the-omega-institute/trureturing"@
+            && server@ == "https://github.com"@
+            && git_ref@ == "refs/heads/dev"@
+            && protected@ == "true"@
+            && event@ == "schedule"@
+            && workflow_ref@ == "the-omega-institute/trureturing/.github/workflows/ci-report-deployment.yml@refs/heads/dev"@
+            && job@ == "release-assets"@),
+{
+    same(repository, "the-omega-institute/trureturing")
+        && same(server, "https://github.com")
+        && same(git_ref, "refs/heads/dev")
+        && same(protected, "true")
+        && same(event, "schedule")
+        && same(
+            workflow_ref,
+            "the-omega-institute/trureturing/.github/workflows/ci-report-deployment.yml@refs/heads/dev",
+        )
+        && same(job, "release-assets")
+}
+
+// Uploads to older releases can leave the parent release timestamp unchanged.
+pub fn scan_release(id: u64, updated: i128, day_ago: i128, hour: u8) -> (scan: bool)
+    ensures scan == (id > 0 && (updated >= day_ago || (id as int) % 24 == hour as int)),
+{
+    id > 0 && (updated >= day_ago || id % 24 == hour as u64)
+}
+
+pub struct Reservation<'a> {
+    pub id: u64,
+    pub name: &'a str,
+    pub size: u64,
+    pub state: &'a str,
+    pub digestless: bool,
+    pub login: &'a str,
+    pub uploader: Option<u64>,
+    pub created: &'a str,
+    pub updated: &'a str,
+    pub created_at: i128,
+    pub updated_at: i128,
+}
+
+pub open spec fn stale_reservation(row: Reservation, cutoff: i128) -> bool {
+    row.id > 0
+        && row.name.spec_bytes().len() != 0
+        && row.state@ == "starter"@
+        && row.digestless
+        && row.login@ == "github-actions[bot]"@
+        && row.created_at <= row.updated_at <= cutoff
+}
+
+pub fn bot_upload(state: &str, digestless: bool, login: &str) -> (candidate: bool)
+    ensures candidate == (state@ == "starter"@ && digestless && login@ == "github-actions[bot]"@),
+{
+    same(state, "starter") && digestless && same(login, "github-actions[bot]")
+}
+
+pub fn stale_upload(row: &Reservation, cutoff: i128) -> (stale: bool)
+    ensures stale == stale_reservation(*row, cutoff),
+{
+    proof { empty_utf8(row.name); }
+    row.id > 0
+        && !row.name.is_empty()
+        && bot_upload(row.state, row.digestless, row.login)
+        && row.created_at <= row.updated_at
+        && row.updated_at <= cutoff
+}
+
+// Resolve the uploader ID only if both observations still identify the same
+// eligible reservation. None means that the required identity is unavailable.
+pub fn may_remove(
+    first: &Reservation,
+    current: &Reservation,
+    cutoff: i128,
+    unique: bool,
+    active: bool,
+    expected: u64,
+    observed: u64,
+    mutable: bool,
+) -> (remove: Option<bool>)
+    ensures
+        ({
+        let eligible = unique && !active && expected > 0 && expected == observed && mutable
+            && stale_reservation(*first, cutoff) && stale_reservation(*current, cutoff)
+            && first.id == current.id && first.name@ == current.name@ && first.size == current.size
+            && first.created@ == current.created@ && first.updated@ == current.updated@;
+        &&& remove.is_none() == (eligible && (first.uploader.is_none() || current.uploader.is_none()))
+        &&& (remove == Some(true)) == (eligible && first.uploader.is_some() && first.uploader == current.uploader)
+        }),
+{
+    let eligible = unique
+        && !active
+        && expected > 0
+        && expected == observed
+        && mutable
+        && stale_upload(first, cutoff)
+        && stale_upload(current, cutoff)
+        && first.id == current.id
+        && same(first.name, current.name)
+        && first.size == current.size
+        && same(first.created, current.created)
+        && same(first.updated, current.updated);
+    if !eligible { return Some(false); }
+    match (first.uploader, current.uploader) {
+        (Some(a), Some(b)) => Some(a == b),
+        _ => None,
+    }
+}
+
+// The caller supplies the largest reported total and the count of distinct rows.
+pub fn complete_inventory(pages: usize, total: u64, seen: usize) -> (complete: bool)
+    ensures complete == (pages > 0 && total as int <= seen as int),
+{
+    pages > 0 && total as u128 <= seen as u128
+}
+
+pub fn possible_uploader(run: i128, job: i128, created: i128) -> (possible: bool)
+    ensures possible == (run <= created && job <= created),
+{
+    run <= created && job <= created
+}
+
 }

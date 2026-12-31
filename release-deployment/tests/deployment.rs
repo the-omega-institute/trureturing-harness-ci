@@ -288,6 +288,11 @@ fn gh(args: &[&str]) {
     writeln!(log, "{}", args.join(" ")).unwrap();
     let mut stdin = String::new();
     io::stdin().read_to_string(&mut stdin).unwrap();
+    if env::var("GITHUB_JOB").as_deref() == Ok("release-assets") {
+        assert_eq!(env::var("GH_HOST").unwrap(), "github.com");
+        assert!(stdin.is_empty());
+        return inventory(args);
+    }
     match args {
         ["api", "--include", "--method", "GET", path] => {
             assert!(stdin.is_empty());
@@ -976,10 +981,128 @@ fn reject_untrusted_attempts(truth: &Tracker) {
     assert!(rows("writes").is_empty());
 }
 
+fn inventory(args: &[&str]) {
+    let response = match args {
+        [
+            "api",
+            "graphql",
+            "-f",
+            query,
+            "-f",
+            "owner=the-omega-institute",
+            "-f",
+            "repo=trureturing",
+            "--paginate",
+            "--slurp",
+        ] => {
+            assert!(query.starts_with("query="));
+            assert!(query.contains("databaseId updatedAt"));
+            json!([{"data":{"repository":{"releases":{"nodes":[
+                {"databaseId":7, "updatedAt":"2099-01-01T00:00:00Z"},
+                {"databaseId":8, "updatedAt":"2099-01-01T00:00:00Z"}
+            ]}}}}])
+        }
+        ["api", path, "--paginate", "--slurp"]
+            if *path == format!("{PREFIX}releases/7/assets?per_page=100") =>
+        {
+            eprintln!("gh: Not Found (HTTP 404)");
+            process::exit(1);
+        }
+        ["api", path, "--paginate", "--slurp"]
+            if *path == format!("{PREFIX}releases/8/assets?per_page=100") =>
+        {
+            if Path::new("denied").exists() {
+                eprintln!("gh: {DIAGNOSTIC} (HTTP 403)");
+                process::exit(1);
+            }
+            json!([[],[{"id":23, "name":"compiler.tar.gz", "state":"starter",
+                "digest":null, "size":243488604, "uploader":{"login":BOT, "id":41898282},
+                "created_at":"2020-01-01T01:00:00Z","updated_at":"2020-01-01T01:05:00Z"}]])
+        }
+        ["api", path, "--paginate", "--slurp"]
+            if *path == format!("{PREFIX}actions/runs?status=in_progress&per_page=100") =>
+        {
+            json!([{"total_count":1,"workflow_runs":[{"id":12, "run_attempt":2, "run_started_at":"2020-01-01T00:00:00Z"}]}])
+        }
+        ["api", path, "--paginate", "--slurp"]
+            if *path == format!("{PREFIX}actions/runs/12/attempts/2/jobs?per_page=100") =>
+        {
+            json!([{"total_count":1,"jobs":[{"id":88,"status":"in_progress","started_at":"2020-01-01T00:01:00Z"}]}])
+        }
+        _ => panic!("unexpected release inventory request: {args:?}"),
+    };
+    println!("{response}");
+}
+
+fn cleanup_command(exe: &Path) -> Command {
+    let mut cmd = Command::new(exe);
+    cmd.env_clear()
+        .env("PATH", env::current_dir().unwrap().join("bin"))
+        .env("GITHUB_REPOSITORY", REPO)
+        .env("GITHUB_SERVER_URL", "https://github.com")
+        .env("GITHUB_REF", "refs/heads/dev")
+        .env("GITHUB_REF_PROTECTED", "true")
+        .env("GITHUB_JOB", "release-assets")
+        .env("GITHUB_EVENT_NAME", "schedule")
+        .env(
+            "GITHUB_WORKFLOW_REF",
+            format!("{REPO}/.github/workflows/ci-report-deployment.yml@refs/heads/dev"),
+        )
+        .arg("clear-stalled-uploads");
+    cmd
+}
+
+fn protected_cleanup(exe: &Path) {
+    assert_eq!(
+        cleanup_command(exe).output().unwrap().status.code(),
+        Some(1)
+    );
+    for (key, value) in [
+        ("GITHUB_REPOSITORY", "other/repo"),
+        ("GITHUB_REF_PROTECTED", "false"),
+        ("GITHUB_REF", "refs/heads/main"),
+        ("GITHUB_WORKFLOW_REF", "unrelated"),
+        ("GITHUB_EVENT_NAME", "workflow_run"),
+        ("GITHUB_JOB", "observe"),
+    ] {
+        let result = cleanup_command(exe)
+            .arg("--apply")
+            .env(key, value)
+            .output()
+            .unwrap();
+        assert_eq!(result.status.code(), Some(1));
+        assert!(result.stdout.is_empty());
+        assert!(!Path::new("calls").exists());
+    }
+    let mut cmd = cleanup_command(exe);
+    cmd.arg("--apply");
+    fs::write("denied", "").unwrap();
+    let denied = cmd.output().unwrap();
+    assert_eq!(denied.status.code(), Some(1));
+    assert!(!String::from_utf8_lossy(&denied.stderr).contains(DIAGNOSTIC));
+    assert!(String::from_utf8_lossy(&denied.stderr).contains("HTTP 403"));
+    assert!(
+        String::from_utf8_lossy(&denied.stderr).contains(&format!("GET {PREFIX}releases/8/assets"))
+    );
+    assert!(denied.stdout.is_empty());
+    fs::remove_file("denied").unwrap();
+    let result = cmd.output().unwrap();
+    assert!(result.status.success(), "{result:?}");
+    assert_eq!(
+        serde_json::from_slice::<Value>(&result.stdout).unwrap(),
+        json!({"releases":2,"reservations":0,"apply":true})
+    );
+    let calls = fs::read_to_string("calls").unwrap();
+    assert_eq!(calls.matches("api graphql").count(), 2);
+    assert_eq!(calls.matches("/jobs?per_page=100").count(), 1);
+    assert!(!calls.contains("DELETE") && !Path::new("unexpected").exists());
+}
+
 fn exercise(package: &Path) {
     assert!(package.is_absolute());
     let exe = package.to_path_buf();
     assert!(exe.is_file(), "missing {}", exe.display());
+    scenario("protected-cleanup", || protected_cleanup(package));
     let cache = Tracker {
         exe: exe.clone(),
         workflow: CACHE,
