@@ -5,7 +5,7 @@ use std::{
     io::{self, Read, Write},
     os::unix::fs::{DirBuilderExt, symlink},
     path::{Path, PathBuf},
-    process::{self, Command},
+    process::{self, Command, Output},
     time::{Duration, Instant},
 };
 
@@ -288,10 +288,10 @@ fn gh(args: &[&str]) {
     writeln!(log, "{}", args.join(" ")).unwrap();
     let mut stdin = String::new();
     io::stdin().read_to_string(&mut stdin).unwrap();
-    if env::var("GITHUB_JOB").as_deref() == Ok("release-assets") {
+    if Path::new(CLEANUP_REQUESTS).exists() {
         assert_eq!(env::var("GH_HOST").unwrap(), "github.com");
         assert!(stdin.is_empty());
-        return inventory(args);
+        return cleanup_gh(args);
     }
     match args {
         ["api", "--include", "--method", "GET", path] => {
@@ -981,121 +981,283 @@ fn reject_untrusted_attempts(truth: &Tracker) {
     assert!(rows("writes").is_empty());
 }
 
-fn inventory(args: &[&str]) {
-    let response = match args {
-        [
-            "api",
-            "graphql",
-            "-f",
-            query,
-            "-f",
-            "owner=the-omega-institute",
-            "-f",
-            "repo=trureturing",
-            "--paginate",
-            "--slurp",
-        ] => {
-            assert!(query.starts_with("query="));
-            assert!(query.contains("databaseId updatedAt"));
-            json!([{"data":{"repository":{"releases":{"nodes":[
-                {"databaseId":7, "updatedAt":"2099-01-01T00:00:00Z"},
-                {"databaseId":8, "updatedAt":"2099-01-01T00:00:00Z"}
-            ]}}}}])
-        }
-        ["api", path, "--paginate", "--slurp"]
-            if *path == format!("{PREFIX}releases/7/assets?per_page=100") =>
-        {
-            eprintln!("gh: Not Found (HTTP 404)");
-            process::exit(1);
-        }
-        ["api", path, "--paginate", "--slurp"]
-            if *path == format!("{PREFIX}releases/8/assets?per_page=100") =>
-        {
-            if Path::new("denied").exists() {
-                eprintln!("gh: {DIAGNOSTIC} (HTTP 403)");
-                process::exit(1);
+const CLEANUP_REPOSITORY: &str = "example/library";
+const CLEANUP_REF: &str = "refs/heads/trunk";
+const CLEANUP_WORKFLOW: &str = "release.yml";
+const CLEANUP_JOB: &str = "cleanup";
+const CLEANUP_CONFIG: [(&str, &str); 4] = [
+    ("RELEASE_UPLOAD_REPOSITORY", CLEANUP_REPOSITORY),
+    ("RELEASE_UPLOAD_REF", CLEANUP_REF),
+    ("RELEASE_UPLOAD_WORKFLOW", CLEANUP_WORKFLOW),
+    ("RELEASE_UPLOAD_JOB", CLEANUP_JOB),
+];
+const CLEANUP_REQUESTS: &str = "cleanup-requests";
+const CLEANUP_ASSET: &str = "cleanup-asset";
+const PAGINATE: &[&str] = &["--paginate", "--slurp"];
+const RELEASE_QUERY: &str = "query=
+query($owner:String!, $repo:String!, $endCursor:String) {
+  repository(owner:$owner, name:$repo) {
+    releases(first:100, after:$endCursor, orderBy:{field:CREATED_AT,direction:ASC}) {
+      nodes { databaseId updatedAt }
+      pageInfo { hasNextPage endCursor }
+    }
+  }
+}
+";
+
+fn cleanup_gh_error(code: u16, message: &str) -> ! {
+    eprintln!("gh: {message} (HTTP {code})");
+    process::exit(1);
+}
+
+fn cleanup_gh(args: &[&str]) {
+    let mut requests = rows(CLEANUP_REQUESTS);
+    assert!(!requests.is_empty(), "unexpected cleanup request: {args:?}");
+    let request = requests.remove(0);
+    assert_eq!(json!(args), request["args"], "out of order cleanup request");
+    save(CLEANUP_REQUESTS, Value::Array(requests));
+
+    let reply = &request["reply"];
+    match reply.as_str() {
+        Some("missing") => cleanup_gh_error(404, "Not Found"),
+        Some("denied") => cleanup_gh_error(403, DIAGNOSTIC),
+        Some("asset") => match args {
+            ["api", _] if Path::new(CLEANUP_ASSET).exists() => {
+                println!("{}", read(CLEANUP_ASSET));
             }
-            json!([[],[{"id":23, "name":"compiler.tar.gz", "state":"starter",
-                "digest":null, "size":243488604, "uploader":{"login":BOT, "id":41898282},
-                "created_at":"2020-01-01T01:00:00Z","updated_at":"2020-01-01T01:05:00Z"}]])
-        }
-        ["api", path, "--paginate", "--slurp"]
-            if *path == format!("{PREFIX}actions/runs?status=in_progress&per_page=100") =>
-        {
-            json!([{"total_count":1,"workflow_runs":[{"id":12, "run_attempt":2, "run_started_at":"2020-01-01T00:00:00Z"}]}])
-        }
-        ["api", path, "--paginate", "--slurp"]
-            if *path == format!("{PREFIX}actions/runs/12/attempts/2/jobs?per_page=100") =>
-        {
-            json!([{"total_count":1,"jobs":[{"id":88,"status":"in_progress","started_at":"2020-01-01T00:01:00Z"}]}])
-        }
-        _ => panic!("unexpected release inventory request: {args:?}"),
-    };
-    println!("{response}");
+            ["api", _] => cleanup_gh_error(404, "Not Found"),
+            ["api", _, "--method", "DELETE"] => {
+                fs::remove_file(CLEANUP_ASSET).unwrap();
+                // Without --include, gh prints nothing for HTTP 204 and exits successfully.
+            }
+            _ => panic!("unexpected asset request: {args:?}"),
+        },
+        Some(other) => panic!("unknown cleanup mock reply: {other}"),
+        None => println!("{reply}"),
+    }
+}
+
+fn cleanup_releases(ids: &[u64]) -> Value {
+    let nodes: Vec<_> = ids
+        .iter()
+        .map(|id| json!({"databaseId":id,"updatedAt":"2099-01-01T00:00:00Z"}))
+        .collect();
+    json!({
+        "args":["api","graphql","-f",RELEASE_QUERY,"-f","owner=example","-f","repo=library",
+            "--paginate","--slurp"],
+        "reply":[{"data":{"repository":{"releases":{"nodes":nodes,
+            "pageInfo":{"hasNextPage":false,"endCursor":null}}}}}]
+    })
+}
+
+fn cleanup_request(path: &str, flags: &[&str], reply: Value) -> Value {
+    let path = format!("repos/{CLEANUP_REPOSITORY}/{path}");
+    let args: Vec<_> = ["api", path.as_str()]
+        .into_iter()
+        .chain(flags.iter().copied())
+        .collect();
+    json!({"args":args,"reply":reply})
+}
+
+fn cleanup_asset() -> Value {
+    json!({
+        "id":23,"name":"compiler.tar.gz","state":"starter","digest":null,"size":243488604,
+        "uploader":{"login":BOT,"id":41898282},"created_at":"2020-01-01T01:00:00Z",
+        "updated_at":"2020-01-01T01:05:00Z"
+    })
+}
+
+fn cleanup_output(command: &mut Command, code: i32) -> Output {
+    let output = command.output().unwrap();
+    if let Ok(error) = fs::read_to_string("unexpected") {
+        panic!("{command:?}: {error}");
+    }
+    assert_eq!(output.status.code(), Some(code), "{command:?} {output:?}");
+    let remaining = rows(CLEANUP_REQUESTS);
+    assert!(
+        remaining.is_empty(),
+        "unissued cleanup requests: {remaining:?}"
+    );
+    output
+}
+
+fn reject_cleanup(command: &mut Command) {
+    let result = cleanup_output(command, 1);
+    assert!(
+        result.stdout.is_empty() && !result.stderr.is_empty(),
+        "{command:?} {result:?}"
+    );
+    assert!(!Path::new("calls").exists(), "rejected command called gh");
 }
 
 fn cleanup_command(exe: &Path) -> Command {
     let mut cmd = Command::new(exe);
     cmd.env_clear()
         .env("PATH", env::current_dir().unwrap().join("bin"))
-        .env("GITHUB_REPOSITORY", REPO)
+        .envs(CLEANUP_CONFIG)
+        .env("GITHUB_REPOSITORY", CLEANUP_REPOSITORY)
         .env("GITHUB_SERVER_URL", "https://github.com")
-        .env("GITHUB_REF", "refs/heads/dev")
+        .env("GITHUB_REF", CLEANUP_REF)
         .env("GITHUB_REF_PROTECTED", "true")
-        .env("GITHUB_JOB", "release-assets")
+        .env("GITHUB_JOB", CLEANUP_JOB)
         .env("GITHUB_EVENT_NAME", "schedule")
         .env(
             "GITHUB_WORKFLOW_REF",
-            format!("{REPO}/.github/workflows/ci-report-deployment.yml@refs/heads/dev"),
+            format!("{CLEANUP_REPOSITORY}/.github/workflows/{CLEANUP_WORKFLOW}@{CLEANUP_REF}"),
         )
         .arg("clear-stalled-uploads");
     cmd
 }
 
 fn protected_cleanup(exe: &Path) {
-    assert_eq!(
-        cleanup_command(exe).output().unwrap().status.code(),
-        Some(1)
-    );
+    save(CLEANUP_REQUESTS, json!([]));
+    reject_cleanup(&mut cleanup_command(exe));
+    for (key, _) in CLEANUP_CONFIG {
+        reject_cleanup(cleanup_command(exe).arg("--apply").env_remove(key));
+        reject_cleanup(cleanup_command(exe).arg("--apply").env(key, ""));
+    }
     for (key, value) in [
-        ("GITHUB_REPOSITORY", "other/repo"),
+        ("RELEASE_UPLOAD_REPOSITORY", "other/library"),
+        ("RELEASE_UPLOAD_REF", "refs/heads/main"),
+        ("RELEASE_UPLOAD_WORKFLOW", "other.yml"),
+        ("RELEASE_UPLOAD_WORKFLOW", ".github/workflows/release.yml"),
+        ("RELEASE_UPLOAD_JOB", "observe"),
+        ("GITHUB_REPOSITORY", "other/library"),
+        ("GITHUB_SERVER_URL", "https://example.com"),
         ("GITHUB_REF_PROTECTED", "false"),
         ("GITHUB_REF", "refs/heads/main"),
-        ("GITHUB_WORKFLOW_REF", "unrelated"),
+        (
+            "GITHUB_WORKFLOW_REF",
+            "other/library/.github/workflows/release.yml@refs/heads/trunk",
+        ),
+        (
+            "GITHUB_WORKFLOW_REF",
+            "example/library/.github/workflows/release.yml@refs/heads/main",
+        ),
+        (
+            "GITHUB_WORKFLOW_REF",
+            "example/library/.github/workflows/other.yml@refs/heads/trunk",
+        ),
+        (
+            "GITHUB_WORKFLOW_REF",
+            "example/library/workflows/release.yml@refs/heads/trunk",
+        ),
         ("GITHUB_EVENT_NAME", "workflow_run"),
         ("GITHUB_JOB", "observe"),
     ] {
-        let result = cleanup_command(exe)
-            .arg("--apply")
-            .env(key, value)
-            .output()
-            .unwrap();
-        assert_eq!(result.status.code(), Some(1));
-        assert!(result.stdout.is_empty());
-        assert!(!Path::new("calls").exists());
+        reject_cleanup(cleanup_command(exe).arg("--apply").env(key, value));
     }
+    reject_cleanup(
+        cleanup_command(exe)
+            .arg("--apply")
+            .env("RELEASE_UPLOAD_WORKFLOW", "nested/release.yml")
+            .env(
+                "GITHUB_WORKFLOW_REF",
+                "example/library/.github/workflows/nested/release.yml@refs/heads/trunk",
+            ),
+    );
+
     let mut cmd = cleanup_command(exe);
     cmd.arg("--apply");
-    fs::write("denied", "").unwrap();
-    let denied = cmd.output().unwrap();
-    assert_eq!(denied.status.code(), Some(1));
-    assert!(!String::from_utf8_lossy(&denied.stderr).contains(DIAGNOSTIC));
-    assert!(String::from_utf8_lossy(&denied.stderr).contains("HTTP 403"));
-    assert!(
-        String::from_utf8_lossy(&denied.stderr).contains(&format!("GET {PREFIX}releases/8/assets"))
+    save(
+        CLEANUP_REQUESTS,
+        json!([
+            cleanup_releases(&[7, 8]),
+            cleanup_request("releases/7/assets?per_page=100", PAGINATE, json!("missing")),
+            cleanup_request("releases/8/assets?per_page=100", PAGINATE, json!("denied")),
+        ]),
     );
+    let denied = cleanup_output(&mut cmd, 1);
+    let diagnostic = String::from_utf8_lossy(&denied.stderr);
+    assert!(!diagnostic.contains(DIAGNOSTIC));
+    assert!(diagnostic.contains("HTTP 403"));
+    assert!(diagnostic.contains(&format!("GET repos/{CLEANUP_REPOSITORY}/releases/8/assets")));
     assert!(denied.stdout.is_empty());
-    fs::remove_file("denied").unwrap();
-    let result = cmd.output().unwrap();
-    assert!(result.status.success(), "{result:?}");
+
+    save(
+        CLEANUP_REQUESTS,
+        json!([
+            cleanup_releases(&[7, 8]),
+            cleanup_request("releases/7/assets?per_page=100", PAGINATE, json!("missing")),
+            cleanup_request(
+                "releases/8/assets?per_page=100",
+                PAGINATE,
+                json!([[], [cleanup_asset()]])
+            ),
+            cleanup_request(
+                "actions/runs?status=in_progress&per_page=100",
+                PAGINATE,
+                json!([
+                    {"total_count":1,"workflow_runs":[{"id":12,"run_attempt":2,
+                        "run_started_at":"2020-01-01T00:00:00Z"}]}
+                ])
+            ),
+            cleanup_request(
+                "actions/runs/12/attempts/2/jobs?per_page=100",
+                PAGINATE,
+                json!([
+                    {"total_count":1,"jobs":[{"id":88,"status":"in_progress",
+                        "started_at":"2020-01-01T00:01:00Z"}]}
+                ])
+            ),
+        ]),
+    );
+    let result = cleanup_output(&mut cmd, 0);
+    assert!(result.stderr.is_empty(), "{result:?}");
     assert_eq!(
         serde_json::from_slice::<Value>(&result.stdout).unwrap(),
         json!({"releases":2,"reservations":0,"apply":true})
     );
-    let calls = fs::read_to_string("calls").unwrap();
-    assert_eq!(calls.matches("api graphql").count(), 2);
-    assert_eq!(calls.matches("/jobs?per_page=100").count(), 1);
-    assert!(!calls.contains("DELETE") && !Path::new("unexpected").exists());
+}
+
+fn packaged_cleanup(exe: &Path) {
+    let asset = cleanup_asset();
+    save(CLEANUP_ASSET, asset.clone());
+    save(
+        CLEANUP_REQUESTS,
+        json!([
+            cleanup_releases(&[8]),
+            cleanup_request(
+                "releases/8/assets?per_page=100",
+                PAGINATE,
+                json!([[], [asset]])
+            ),
+            cleanup_request(
+                "actions/runs?status=in_progress&per_page=100",
+                PAGINATE,
+                json!([{"total_count":0,"workflow_runs":[]}])
+            ),
+            cleanup_request(
+                "releases/8",
+                &[],
+                json!({"id":8,"immutable":false,"tag_name":"v1"})
+            ),
+            cleanup_request("releases/assets/23", &[], json!("asset")),
+            cleanup_request(
+                "releases/assets/23",
+                &["--method", "DELETE"],
+                json!("asset")
+            ),
+            cleanup_request("releases/assets/23", &[], json!("asset")),
+        ]),
+    );
+    let result = cleanup_output(cleanup_command(exe).arg("--apply"), 0);
+    assert!(result.stderr.is_empty(), "{result:?}");
+    assert!(!Path::new(CLEANUP_ASSET).exists());
+    let stdout = String::from_utf8(result.stdout).unwrap();
+    assert!(stdout.ends_with('\n'));
+    let lines: Vec<Value> = stdout
+        .lines()
+        .map(|line| serde_json::from_str(line).unwrap())
+        .collect();
+    assert_eq!(
+        lines,
+        [
+            json!({"result":"cleared","release":8,"tag":"v1","asset":23,
+                "name":"compiler.tar.gz","size":243488604,"updated":"2020-01-01T01:05:00Z"}),
+            json!({"releases":1,"reservations":1,"apply":true}),
+        ]
+    );
 }
 
 fn exercise(package: &Path) {
@@ -1168,7 +1330,11 @@ fn main() {
         [] => exercise(Path::new(env!(
             "CARGO_BIN_EXE_trureturing-release-deployment"
         ))),
-        ["--package", package] => exercise(Path::new(package)),
+        ["--package", package] => {
+            let package = Path::new(package);
+            exercise(package);
+            scenario("packaged-cleanup", || packaged_cleanup(package));
+        }
         _ => panic!("expected --package ABSOLUTE_PATH"),
     }
 }

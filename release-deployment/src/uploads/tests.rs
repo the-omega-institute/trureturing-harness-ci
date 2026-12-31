@@ -1,4 +1,4 @@
-use super::reconcile;
+use super::{CleanupTarget, cleanup_target, reconcile};
 use crate::{Error, Result};
 use serde_json::{Value, json};
 use std::cell::RefCell;
@@ -6,11 +6,9 @@ use std::collections::VecDeque;
 use std::time::Duration;
 use time::{OffsetDateTime, format_description::well_known::Rfc3339};
 
-const REPO: &str = "repos/the-omega-institute/trureturing";
-const RUNS: &str =
-    "repos/the-omega-institute/trureturing/actions/runs?status=in_progress&per_page=100";
-const JOBS: &str =
-    "repos/the-omega-institute/trureturing/actions/runs/12/attempts/2/jobs?per_page=100";
+const REPO: &str = "repos/example/library";
+const RUNS: &str = "repos/example/library/actions/runs?status=in_progress&per_page=100";
+const JOBS: &str = "repos/example/library/actions/runs/12/attempts/2/jobs?per_page=100";
 const NOW: &str = "2026-12-11T12:00:00Z";
 const OLD: &str = "2026-12-11T10:00:00Z";
 const DAY_AGO: &str = "2026-12-10T12:00:00Z";
@@ -25,6 +23,127 @@ query($owner:String!, $repo:String!, $endCursor:String) {
   }
 }
 "#;
+
+fn target_with(overrides: &[(&str, &str)]) -> Result<CleanupTarget> {
+    cleanup_target(|key| {
+        if let Some((_, value)) = overrides.iter().find(|(name, _)| *name == key) {
+            return (*value).to_owned();
+        }
+        match key {
+            "RELEASE_UPLOAD_REPOSITORY" | "GITHUB_REPOSITORY" => "example/library",
+            "RELEASE_UPLOAD_REF" | "GITHUB_REF" => "refs/heads/trunk",
+            "RELEASE_UPLOAD_WORKFLOW" => "release.yml",
+            "RELEASE_UPLOAD_JOB" | "GITHUB_JOB" => "cleanup",
+            "GITHUB_SERVER_URL" => "https://github.com",
+            "GITHUB_REF_PROTECTED" => "true",
+            "GITHUB_EVENT_NAME" => "schedule",
+            "GITHUB_WORKFLOW_REF" => {
+                "example/library/.github/workflows/release.yml@refs/heads/trunk"
+            }
+            _ => panic!("unexpected environment variable {key}"),
+        }
+        .to_owned()
+    })
+}
+
+#[test]
+fn requires_every_trusted_configuration_value() {
+    for key in [
+        "RELEASE_UPLOAD_REPOSITORY",
+        "RELEASE_UPLOAD_REF",
+        "RELEASE_UPLOAD_WORKFLOW",
+        "RELEASE_UPLOAD_JOB",
+    ] {
+        assert!(target_with(&[(key, "")]).is_err(), "accepted missing {key}");
+    }
+    assert!(target_with(&[("RELEASE_UPLOAD_JOB", ""), ("GITHUB_JOB", "")]).is_err());
+}
+
+#[test]
+fn requires_the_exact_configured_github_identity() {
+    for (key, value) in [
+        ("GITHUB_REPOSITORY", "other/library"),
+        ("GITHUB_REPOSITORY", "Example/library"),
+        ("GITHUB_SERVER_URL", "https://github.com/"),
+        ("GITHUB_REF", "refs/heads/other"),
+        ("GITHUB_REF_PROTECTED", "TRUE"),
+        ("GITHUB_EVENT_NAME", "workflow_dispatch"),
+        ("GITHUB_JOB", "Cleanup"),
+        (
+            "GITHUB_WORKFLOW_REF",
+            "other/library/.github/workflows/release.yml@refs/heads/trunk",
+        ),
+        (
+            "GITHUB_WORKFLOW_REF",
+            "example/library/.github/workflows/other.yml@refs/heads/trunk",
+        ),
+        (
+            "GITHUB_WORKFLOW_REF",
+            "example/library/.github/workflows/release.yml@refs/heads/other",
+        ),
+        (
+            "GITHUB_WORKFLOW_REF",
+            "example/library/.github/workflows/release.yml@refs/heads/trunk/extra",
+        ),
+    ] {
+        assert!(
+            target_with(&[(key, value)]).is_err(),
+            "accepted {key}={value:?}"
+        );
+        assert!(target_with(&[(key, "")]).is_err(), "accepted missing {key}");
+    }
+}
+
+#[test]
+fn rejects_unsafe_target_components_even_when_the_context_matches() {
+    for repository in [
+        "example",
+        "example/",
+        "/library",
+        "./library",
+        "example/..",
+        "example/library/extra",
+        "example/lib%2Frary",
+        "example/lib?rary",
+        "example/lib#rary",
+        "example/lib\\rary",
+        "exämple/library",
+    ] {
+        let workflow_ref = format!("{repository}/.github/workflows/release.yml@refs/heads/trunk");
+        assert!(
+            target_with(&[
+                ("RELEASE_UPLOAD_REPOSITORY", repository),
+                ("GITHUB_REPOSITORY", repository),
+                ("GITHUB_WORKFLOW_REF", &workflow_ref),
+            ])
+            .is_err(),
+            "accepted repository {repository:?}",
+        );
+    }
+    for workflow in ["", ".", "..", "nested/release.yml", "nested\\release.yml"] {
+        let workflow_ref = format!("example/library/.github/workflows/{workflow}@refs/heads/trunk");
+        assert!(
+            target_with(&[
+                ("RELEASE_UPLOAD_WORKFLOW", workflow),
+                ("GITHUB_WORKFLOW_REF", &workflow_ref),
+            ])
+            .is_err(),
+            "accepted workflow {workflow:?}",
+        );
+    }
+    for git_ref in ["", "refs/heads/", "refs/tags/trunk"] {
+        let workflow_ref = format!("example/library/.github/workflows/release.yml@{git_ref}");
+        assert!(
+            target_with(&[
+                ("RELEASE_UPLOAD_REF", git_ref),
+                ("GITHUB_REF", git_ref),
+                ("GITHUB_WORKFLOW_REF", &workflow_ref),
+            ])
+            .is_err(),
+            "accepted ref {git_ref:?}",
+        );
+    }
+}
 
 #[derive(Debug)]
 enum Step {
@@ -43,7 +162,9 @@ fn api(path: &str, flags: &[&str], missing_ok: bool, response: Result<Option<Val
 fn scan(now: &str, steps: impl IntoIterator<Item = Step>) -> (Result<()>, Vec<Value>) {
     let steps = RefCell::new(steps.into_iter().collect::<VecDeque<_>>());
     let mut output = Vec::new();
+    let target = target_with(&[]).expect("valid fixture cleanup target");
     let result = reconcile(
+        &target,
         OffsetDateTime::parse(now, &Rfc3339).expect("valid fixture timestamp"),
         |args, missing_ok| match steps.borrow_mut().pop_front() {
             Some(Step::Request(expected, allow_missing, reply)) => {
@@ -95,9 +216,9 @@ fn release_pages(pages: &[&[(u64, &str)]]) -> Step {
             "-f",
             RELEASE_QUERY,
             "-f",
-            "owner=the-omega-institute",
+            "owner=example",
             "-f",
-            "repo=trureturing",
+            "repo=library",
             "--paginate",
             "--slurp",
         ],

@@ -1,6 +1,6 @@
 //! Clear interrupted Actions uploads after a complete inventory and an identity reread.
-use crate::policy::{self, Reservation};
-use crate::{Error, REPO, Result, upload_api};
+use crate::policy::{self, CleanupConfig, CleanupContext, Reservation};
+use crate::{Error, Result, upload_api};
 use serde_json::Value;
 use std::collections::{HashMap, HashSet};
 use std::io::Write;
@@ -21,22 +21,49 @@ query($owner:String!, $repo:String!, $endCursor:String) {
 }
 ";
 
-pub fn run() -> Result<()> {
-    let read = |key| std::env::var(key).unwrap_or_default();
+struct CleanupTarget {
+    owner: String,
+    repo: String,
+}
+
+fn cleanup_target(read: impl Fn(&str) -> String) -> Result<CleanupTarget> {
+    // The protected workflow supplies the expected identity independently.
+    let repository = read("RELEASE_UPLOAD_REPOSITORY");
+    let (owner, repo) = repository.split_once('/').ok_or(Error::Upload(
+        "RELEASE_UPLOAD_REPOSITORY must be owner/repo",
+    ))?;
     if !policy::cleanup_allowed(
-        &read("GITHUB_REPOSITORY"),
-        &read("GITHUB_SERVER_URL"),
-        &read("GITHUB_REF"),
-        &read("GITHUB_REF_PROTECTED"),
-        &read("GITHUB_EVENT_NAME"),
-        &read("GITHUB_WORKFLOW_REF"),
-        &read("GITHUB_JOB"),
+        &CleanupConfig {
+            owner,
+            repo,
+            git_ref: &read("RELEASE_UPLOAD_REF"),
+            workflow: &read("RELEASE_UPLOAD_WORKFLOW"),
+            job: &read("RELEASE_UPLOAD_JOB"),
+        },
+        &CleanupContext {
+            repository: &read("GITHUB_REPOSITORY"),
+            server: &read("GITHUB_SERVER_URL"),
+            git_ref: &read("GITHUB_REF"),
+            protected: &read("GITHUB_REF_PROTECTED"),
+            event: &read("GITHUB_EVENT_NAME"),
+            workflow_ref: &read("GITHUB_WORKFLOW_REF"),
+            job: &read("GITHUB_JOB"),
+        },
     ) {
         return Err(Error::Upload(
-            "expected the scheduled release-assets job on protected dev",
+            "expected the configured scheduled release upload job on a protected GitHub branch",
         ));
     }
+    Ok(CleanupTarget {
+        owner: owner.to_owned(),
+        repo: repo.to_owned(),
+    })
+}
+
+pub fn run() -> Result<()> {
+    let target = cleanup_target(|key| std::env::var(key).unwrap_or_default())?;
     reconcile(
+        &target,
         OffsetDateTime::now_utc(),
         upload_api::request,
         std::thread::sleep,
@@ -125,8 +152,12 @@ struct ActiveRun {
     jobs: Option<Vec<i128>>,
 }
 
-fn active_runs(request: &mut Request, sleep: &mut impl FnMut(Duration)) -> Result<Vec<ActiveRun>> {
-    let path = format!("{REPO}/actions/runs?status=in_progress&per_page=100");
+fn active_runs(
+    repository: &str,
+    request: &mut Request,
+    sleep: &mut impl FnMut(Duration),
+) -> Result<Vec<ActiveRun>> {
+    let path = format!("{repository}/actions/runs?status=in_progress&per_page=100");
     for delay in [1, 2, 0] {
         if let Some(runs) = inventory(&list(request, &path)?, "workflow_runs")? {
             return runs
@@ -148,7 +179,12 @@ fn active_runs(request: &mut Request, sleep: &mut impl FnMut(Duration)) -> Resul
     Err(Error::Upload("Incomplete inventory of active Actions runs"))
 }
 
-fn active_at(request: &mut Request, runs: &mut [ActiveRun], created: i128) -> Result<bool> {
+fn active_at(
+    repository: &str,
+    request: &mut Request,
+    runs: &mut [ActiveRun],
+    created: i128,
+) -> Result<bool> {
     for run in runs {
         if run.start > created {
             continue;
@@ -157,7 +193,7 @@ fn active_at(request: &mut Request, runs: &mut [ActiveRun], created: i128) -> Re
             Some(starts) => starts,
             None => {
                 let path = format!(
-                    "{REPO}/actions/runs/{}/attempts/{}/jobs?per_page=100",
+                    "{repository}/actions/runs/{}/attempts/{}/jobs?per_page=100",
                     run.run, run.attempt
                 );
                 let jobs = inventory(&list(request, &path)?, "jobs")?
@@ -238,20 +274,23 @@ struct Pending {
 }
 
 fn reconcile(
+    target: &CleanupTarget,
     now: OffsetDateTime,
     mut request: impl FnMut(&[&str], bool) -> Result<Option<Value>>,
     mut sleep: impl FnMut(Duration),
     out: &mut impl Write,
 ) -> Result<()> {
+    let CleanupTarget { owner, repo } = target;
+    let repository = format!("repos/{owner}/{repo}");
     let releases = request(
         &[
             "graphql",
             "-f",
             &format!("query={RELEASES}"),
             "-f",
-            "owner=the-omega-institute",
+            &format!("owner={owner}"),
             "-f",
-            "repo=trureturing",
+            &format!("repo={repo}"),
             "--paginate",
             "--slurp",
         ],
@@ -263,7 +302,7 @@ fn reconcile(
     let mut runs: Option<Vec<ActiveRun>> = None;
     let mut pending = Vec::new();
     for &release in &ids {
-        let path = format!("{REPO}/releases/{release}/assets?per_page=100");
+        let path = format!("{repository}/releases/{release}/assets?per_page=100");
         let Some(pages) = request(&[&path, "--paginate", "--slurp"], true)? else {
             continue;
         };
@@ -289,9 +328,9 @@ fn reconcile(
             }
             let inventory = match &mut runs {
                 Some(runs) => runs,
-                None => runs.insert(active_runs(&mut request, &mut sleep)?),
+                None => runs.insert(active_runs(&repository, &mut request, &mut sleep)?),
             };
-            let active = active_at(&mut request, inventory, first.created_at)?;
+            let active = active_at(&repository, &mut request, inventory, first.created_at)?;
             if !active {
                 pending.push(Pending {
                     release,
@@ -310,7 +349,7 @@ fn reconcile(
     let mut cleared = 0usize;
     for item in pending {
         let release = item.release;
-        let Some(parent) = request(&[&format!("{REPO}/releases/{release}")], true)? else {
+        let Some(parent) = request(&[&format!("{repository}/releases/{release}")], true)? else {
             continue;
         };
         let observed = id(&parent["id"])?;
@@ -319,7 +358,7 @@ fn reconcile(
             continue;
         }
         let first = reservation(&item.asset)?.ok_or(Error::Upload("invalid reservation"))?;
-        let path = format!("{REPO}/releases/assets/{}", first.id);
+        let path = format!("{repository}/releases/assets/{}", first.id);
         let Some(asset) = request(&[&path], true)? else {
             continue;
         };
