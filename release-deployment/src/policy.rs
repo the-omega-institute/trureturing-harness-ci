@@ -536,34 +536,176 @@ pub fn retry(fault: Fault, round: u8, elapsed_ms: u64, after: Option<u64>, reset
     if wait >= 3900 || elapsed_ms >= 3_900_000 - 1000 * wait { None } else { Some(wait) }
 }
 
-pub fn cleanup_allowed(
-    repository: &str,
-    server: &str,
-    git_ref: &str,
-    protected: &str,
-    event: &str,
-    workflow_ref: &str,
-    job: &str,
-) -> (allowed: bool)
-    ensures
-        allowed == (repository@ == "the-omega-institute/trureturing"@
-            && server@ == "https://github.com"@
-            && git_ref@ == "refs/heads/dev"@
-            && protected@ == "true"@
-            && event@ == "schedule"@
-            && workflow_ref@ == "the-omega-institute/trureturing/.github/workflows/ci-report-deployment.yml@refs/heads/dev"@
-            && job@ == "release-assets"@),
+pub struct CleanupConfig<'a> {
+    pub owner: &'a str,
+    pub repo: &'a str,
+    pub git_ref: &'a str,
+    pub workflow: &'a str,
+    pub job: &'a str,
+}
+
+pub struct CleanupContext<'a> {
+    pub repository: &'a str,
+    pub server: &'a str,
+    pub git_ref: &'a str,
+    pub protected: &'a str,
+    pub event: &'a str,
+    pub workflow_ref: &'a str,
+    pub job: &'a str,
+}
+
+pub open spec fn repository_byte(b: u8) -> bool {
+    48 <= b <= 57 || 65 <= b <= 90 || 97 <= b <= 122 || b == 45 || b == 46 || b == 95
+}
+
+pub open spec fn repository_component(name: &str) -> bool {
+    let bytes = name.spec_bytes();
+    bytes.len() > 0 && name@ != "."@ && name@ != ".."@
+    && forall|i: int| 0 <= i < bytes.len() ==> repository_byte(#[trigger] bytes[i])
+}
+
+fn safe_repository_component(name: &str) -> (safe: bool)
+    ensures safe == repository_component(name),
 {
-    same(repository, "the-omega-institute/trureturing")
-        && same(server, "https://github.com")
-        && same(git_ref, "refs/heads/dev")
-        && same(protected, "true")
-        && same(event, "schedule")
-        && same(
-            workflow_ref,
-            "the-omega-institute/trureturing/.github/workflows/ci-report-deployment.yml@refs/heads/dev",
+    let bytes = name.as_bytes();
+    if bytes.len() == 0 || same(name, ".") || same(name, "..") { return false; }
+    let mut i = 0;
+    while i < bytes.len()
+        invariant
+            i <= bytes.len(), bytes@ == name.spec_bytes(),
+            forall|j: int| 0 <= j < i ==> repository_byte(#[trigger] bytes@[j]),
+        decreases bytes.len() - i,
+    {
+        if !matches!(bytes[i], 48..=57 | 65..=90 | 97..=122 | 45 | 46 | 95) {
+            return false;
+        }
+        i += 1;
+    }
+    true
+}
+
+pub open spec fn workflow_filename(name: &str) -> bool {
+    let bytes = name.spec_bytes();
+    bytes.len() > 0 && name@ != "."@ && name@ != ".."@
+    && forall|i: int| 0 <= i < bytes.len() ==> #[trigger] bytes[i] != 47 && bytes[i] != 92
+}
+
+fn is_workflow_filename(name: &str) -> (valid: bool)
+    ensures valid == workflow_filename(name),
+{
+    let bytes = name.as_bytes();
+    if bytes.len() == 0 || same(name, ".") || same(name, "..") { return false; }
+    let mut i = 0;
+    while i < bytes.len()
+        invariant
+            i <= bytes.len(), bytes@ == name.spec_bytes(),
+            forall|j: int| 0 <= j < i ==> #[trigger] bytes@[j] != 47 && bytes@[j] != 92,
+        decreases bytes.len() - i,
+    {
+        if matches!(bytes[i], 47 | 92) { return false; }
+        i += 1;
+    }
+    true
+}
+
+pub open spec fn upload_part(value: Seq<u8>, start: int, part: Seq<u8>) -> bool {
+    0 <= start && start + part.len() <= value.len()
+    && forall|i: int| 0 <= i < part.len() ==> value[start + i] == #[trigger] part[i]
+}
+
+fn upload_part_end(value: &[u8], start: usize, part: &[u8]) -> (end: Option<usize>)
+    ensures
+        end.is_some() == upload_part(value@, start as int, part@),
+        end.is_some() ==> end.unwrap() as int == start as int + part.len(),
+{
+    if start > value.len() || part.len() > value.len() - start { return None; }
+    let mut i = 0;
+    while i < part.len()
+        invariant
+            start + part.len() <= value.len(), i <= part.len(),
+            forall|j: int| 0 <= j < i ==> value@[start + j] == #[trigger] part@[j],
+        decreases part.len() - i,
+    {
+        if value[start + i] != part[i] { return None; }
+        i += 1;
+    }
+    Some(start + part.len())
+}
+
+pub open spec fn upload_repository(value: Seq<u8>, owner: Seq<u8>, repo: Seq<u8>) -> bool {
+    let slash = "/".spec_bytes();
+    let name_start = owner.len() + slash.len();
+    upload_part(value, 0, owner)
+    && upload_part(value, owner.len() as int, slash)
+    && upload_part(value, name_start as int, repo)
+    && value.len() == name_start + repo.len()
+}
+
+fn matches_upload_repository(value: &[u8], owner: &[u8], repo: &[u8]) -> (matched: bool)
+    ensures matched == upload_repository(value@, owner@, repo@),
+{
+    let Some(end) = upload_part_end(value, 0, owner) else { return false; };
+    let Some(end) = upload_part_end(value, end, "/".as_bytes()) else { return false; };
+    let Some(end) = upload_part_end(value, end, repo) else { return false; };
+    end == value.len()
+}
+
+pub open spec fn upload_workflow_ref(
+    value: Seq<u8>, repository: Seq<u8>, workflow: Seq<u8>, git_ref: Seq<u8>,
+) -> bool {
+    let directory = "/.github/workflows/".spec_bytes();
+    let separator = "@".spec_bytes();
+    let filename_start = repository.len() + directory.len();
+    let separator_start = filename_start + workflow.len();
+    let ref_start = separator_start + separator.len();
+    upload_part(value, 0, repository)
+    && upload_part(value, repository.len() as int, directory)
+    && upload_part(value, filename_start as int, workflow)
+    && upload_part(value, separator_start as int, separator)
+    && upload_part(value, ref_start as int, git_ref)
+    && value.len() == ref_start + git_ref.len()
+}
+
+fn matches_upload_workflow_ref(
+    value: &[u8], repository: &[u8], workflow: &[u8], git_ref: &[u8],
+) -> (matched: bool)
+    ensures matched == upload_workflow_ref(value@, repository@, workflow@, git_ref@),
+{
+    let Some(end) = upload_part_end(value, 0, repository) else { return false; };
+    let Some(end) = upload_part_end(value, end, "/.github/workflows/".as_bytes()) else { return false; };
+    let Some(end) = upload_part_end(value, end, workflow) else { return false; };
+    let Some(end) = upload_part_end(value, end, "@".as_bytes()) else { return false; };
+    let Some(end) = upload_part_end(value, end, git_ref) else { return false; };
+    end == value.len()
+}
+
+pub fn cleanup_allowed(config: &CleanupConfig, actual: &CleanupContext) -> (allowed: bool)
+    ensures
+        allowed == (repository_component(config.owner) && repository_component(config.repo)
+            && upload_repository(actual.repository.spec_bytes(), config.owner.spec_bytes(), config.repo.spec_bytes())
+            && actual.server@ == "https://github.com"@
+            && prefix(config.git_ref.spec_bytes(), "refs/heads/".spec_bytes())
+            && actual.git_ref@ == config.git_ref@
+            && actual.protected@ == "true"@
+            && actual.event@ == "schedule"@
+            && workflow_filename(config.workflow)
+            && upload_workflow_ref(actual.workflow_ref.spec_bytes(), actual.repository.spec_bytes(),
+                config.workflow.spec_bytes(), config.git_ref.spec_bytes())
+            && config.job.spec_bytes().len() > 0 && actual.job@ == config.job@),
+{
+    safe_repository_component(config.owner) && safe_repository_component(config.repo)
+        && matches_upload_repository(actual.repository.as_bytes(), config.owner.as_bytes(), config.repo.as_bytes())
+        && same(actual.server, "https://github.com")
+        && has_suffix_after(config.git_ref.as_bytes(), "refs/heads/".as_bytes())
+        && same(actual.git_ref, config.git_ref)
+        && same(actual.protected, "true")
+        && same(actual.event, "schedule")
+        && is_workflow_filename(config.workflow)
+        && matches_upload_workflow_ref(
+            actual.workflow_ref.as_bytes(), actual.repository.as_bytes(),
+            config.workflow.as_bytes(), config.git_ref.as_bytes(),
         )
-        && same(job, "release-assets")
+        && config.job.as_bytes().len() > 0 && same(actual.job, config.job)
 }
 
 // Uploads to older releases can leave the parent release timestamp unchanged.
