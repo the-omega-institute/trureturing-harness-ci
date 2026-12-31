@@ -8,6 +8,8 @@ publish = false
 [dependencies]
 serde_json = "1"
 thiserror = "2"
+time = { version = "0.3", features = ["parsing"] }
+wait-timeout = "0.2"
 verus_builtin_macros = "=0.0.0-2026-11-22-0344"
 
 [[test]]

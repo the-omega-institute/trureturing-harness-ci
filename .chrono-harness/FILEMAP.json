@@ -6944,6 +6944,42 @@
       ]
     },
     {
+      "path": "release-deployment/src/upload_api.rs",
+      "owner": "release-deployment",
+      "surface": "product",
+      "cost": "unmeasured",
+      "edges": [
+        {
+          "kind": "test-execution",
+          "to": "test:release-deployment-tests"
+        }
+      ]
+    },
+    {
+      "path": "release-deployment/src/uploads.rs",
+      "owner": "release-deployment",
+      "surface": "product",
+      "cost": "unmeasured",
+      "edges": [
+        {
+          "kind": "test-execution",
+          "to": "test:release-deployment-tests"
+        }
+      ]
+    },
+    {
+      "path": "release-deployment/src/uploads/tests.rs",
+      "owner": "release-deployment-tests",
+      "surface": "product",
+      "cost": "unmeasured",
+      "edges": [
+        {
+          "kind": "test-execution",
+          "to": "test:release-deployment-tests"
+        }
+      ]
+    },
+    {
       "path": "release-deployment/tests/deployment.rs",
       "owner": "release-deployment-tests",
       "surface": "product",
